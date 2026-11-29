@@ -472,17 +472,20 @@ pub async fn resume(
         .apply_on_resume_variable_injections(&entity)
         .await;
 
-    run_lifecycle_middleware(ctx, MiddlewarePhase::BeforeWorkflowExecution, &entity, None).await?;
+    // Resume replays a persisted input, so this point observes but cannot
+    // rewrite: the snapshot already holds the value the start node will read.
+    let resumed_input = persisted_input.clone().unwrap_or(Value::Null);
+    let rewritten = apply_workflow_input_middleware(ctx, &entity, &resumed_input).await;
+    if rewritten != resumed_input {
+        tracing::warn!(
+            execution_id = entity.id().as_str(),
+            "middleware rewrote the input of a resumed execution; the rewrite is ignored because resume replays the persisted input"
+        );
+    }
 
     match coordinator.execute().await {
         Ok(result) => {
-            run_lifecycle_middleware(
-                ctx,
-                MiddlewarePhase::AfterWorkflowExecution,
-                &entity,
-                Some(&result),
-            )
-            .await?;
+            let result = apply_workflow_output_middleware(ctx, &entity, &result).await;
             Ok(WorkflowOutput {
                 execution_id: entity.id().clone(),
                 result,
@@ -606,22 +609,69 @@ fn attach_host_tool_approval(ctx: &ApiContext, exec_ctx: &mut ExecutorContext, e
     }
 }
 
-/// Plugin lifecycle middleware around workflow executions: run every plugin
-/// middleware registered for `phase` in priority order. The context payload
-/// carries the execution id, workflow id and the workflow input / final
-/// output (when one exists).
-async fn run_lifecycle_middleware(
+/// Apply the `before-workflow-execution` point to the workflow input.
+///
+/// Ordering (intent only, the code below is the source of truth): the
+/// definition is preprocessed first, then this rewrite lands, then the
+/// `WORKFLOW_BEFORE` hook fires and the graph runs. The rewrite therefore
+/// happens before the coordinator is built and the start node reads the
+/// rewritten value.
+///
+/// A plugin failure leaves the input untouched: middleware shapes, it never
+/// blocks an execution.
+async fn apply_workflow_input_middleware(
     ctx: &ApiContext,
-    phase: MiddlewarePhase,
     entity: &WorkflowExecutionEntity,
-    payload: Option<&Value>,
-) -> crate::infra::error::ApiResult<()> {
-    let context = serde_json::json!({
+    input: &Value,
+) -> Value {
+    let body = serde_json::json!({
         "execution_id": entity.id().as_str(),
         "workflow_id": entity.workflow_id().as_str(),
-        "payload": payload.cloned().unwrap_or(Value::Null),
+        "input": input,
     });
-    ctx.run_middleware(phase, &context).await
+    let envelope = wf_execution_shared::middleware::MiddlewareEnvelope::new(
+        MiddlewarePhase::BeforeWorkflowExecution,
+        wf_execution_shared::middleware::MiddlewarePurpose::SingleShot,
+        body,
+    );
+    let run = ctx.middleware_chain().run(envelope).await;
+    if !run.applied {
+        return input.clone();
+    }
+    run.body
+        .get("input")
+        .cloned()
+        .unwrap_or_else(|| input.clone())
+}
+
+/// Apply the `after-workflow-execution` point to the final output.
+///
+/// Ordering: the `WORKFLOW_AFTER` hook fires inside the coordinator, then
+/// this point rewrites the output map the caller receives. The terminal
+/// state is settled before this runs and is not rewritable.
+async fn apply_workflow_output_middleware(
+    ctx: &ApiContext,
+    entity: &WorkflowExecutionEntity,
+    output: &Value,
+) -> Value {
+    let body = serde_json::json!({
+        "execution_id": entity.id().as_str(),
+        "workflow_id": entity.workflow_id().as_str(),
+        "output": output,
+    });
+    let envelope = wf_execution_shared::middleware::MiddlewareEnvelope::new(
+        MiddlewarePhase::AfterWorkflowExecution,
+        wf_execution_shared::middleware::MiddlewarePurpose::SingleShot,
+        body,
+    );
+    let run = ctx.middleware_chain().run(envelope).await;
+    if !run.applied {
+        return output.clone();
+    }
+    run.body
+        .get("output")
+        .cloned()
+        .unwrap_or_else(|| output.clone())
 }
 
 /// Run a workflow against the shared context, driving the entity so
@@ -638,7 +688,14 @@ async fn run_workflow(
     options: WorkflowExecutionOptions,
 ) -> crate::infra::error::ApiResult<WorkflowOutput> {
     let checkpoints_enabled = options.enable_checkpoints.unwrap_or(true);
-    let workflow_input = options.input.clone();
+    let mut options = options;
+    // Middleware input shaping runs before the coordinator exists, so the
+    // start node reads the rewritten input (ordering: preprocess -> rewrite ->
+    // WORKFLOW_BEFORE hook -> execute).
+    if let Some(input) = options.input.clone() {
+        let rewritten = apply_workflow_input_middleware(ctx, &entity, &input).await;
+        options.input = Some(rewritten);
+    }
     let mut exec_ctx = ExecutorContext::new(
         entity.id().clone(),
         entity.workflow_id().clone(),
@@ -659,16 +716,6 @@ async fn run_workflow(
     }
     attach_host_tool_approval(ctx, &mut exec_ctx, entity.id().as_str());
 
-    // Plugin lifecycle middleware (`BeforeWorkflowExecution`) runs before the
-    // state machine starts; a middleware failure aborts the execution.
-    run_lifecycle_middleware(
-        ctx,
-        MiddlewarePhase::BeforeWorkflowExecution,
-        &entity,
-        workflow_input.as_ref(),
-    )
-    .await?;
-
     let _ = entity.state.write().await.start();
 
     // Node hooks publish HOOK_TRIGGERED events on the shared event bus
@@ -686,13 +733,10 @@ async fn run_workflow(
     );
 
     let result = coordinator.execute().await;
-    run_lifecycle_middleware(
-        ctx,
-        MiddlewarePhase::AfterWorkflowExecution,
-        &entity,
-        result.as_ref().ok(),
-    )
-    .await?;
+    let result = match result {
+        Ok(output) => Ok(apply_workflow_output_middleware(ctx, &entity, &output).await),
+        Err(error) => Err(error),
+    };
     match result {
         Ok(output) => {
             // Mirror the final outcome onto the entity exposed through the

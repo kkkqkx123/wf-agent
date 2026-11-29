@@ -64,10 +64,8 @@ impl StatefulInstance for MemoryRememberInstance {
                 ToolError::ValidationFailed("Missing or invalid 'content' parameter".into())
             })?;
 
-        self.store
-            .memory
-            .insert(key.clone(), Value::String(content.into()));
-        Ok(serde_json::json!({ "remembered": true, "key": key }))
+        let persisted = self.store.memory().put(&key, Value::String(content.into()));
+        Ok(serde_json::json!({ "remembered": true, "key": key, "persisted": persisted }))
     }
 }
 

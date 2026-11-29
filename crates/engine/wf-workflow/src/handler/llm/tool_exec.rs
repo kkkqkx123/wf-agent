@@ -3,6 +3,9 @@ use std::sync::Arc;
 use serde_json::Value;
 use wf_agent::VariableBackedVisibilityStore;
 use wf_execution_shared::context::NodeExecutionContext;
+use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+use wf_execution_shared::middleware::tool::{apply_arguments, apply_result};
+use wf_execution_shared::middleware::MiddlewarePurpose;
 use wf_types::message::{LlmToolCall, Message};
 
 use super::events::publish_forced_compression;
@@ -27,8 +30,39 @@ pub async fn call_llm(
     gateway: &wf_llm::LlmGateway,
     request: &wf_types::llm::LlmRequest,
 ) -> WorkflowResult<wf_types::llm::LlmResult> {
+    // One helper for every LLM call, so a tool-loop round is shaped exactly
+    // like the first round of the same node.
+    let shaped = apply_request(
+        &ctx.middleware_chain,
+        MiddlewarePurpose::WorkflowNode,
+        0,
+        request,
+    )
+    .await;
+    let request = shaped.0.as_ref();
     match gateway.generate(request, ctx.cancellation.clone()).await {
-        Ok(result) => Ok(result),
+        Ok(mut result) => {
+            let raw_text = result.content.clone().unwrap_or_default();
+            let meta = wf_execution_shared::middleware::llm::LlmResponseMeta {
+                model: (!result.model.is_empty()).then(|| result.model.clone()),
+                prompt_tokens: result.usage.as_ref().map(|usage| usage.prompt_tokens),
+                completion_tokens: result.usage.as_ref().map(|usage| usage.completion_tokens),
+                raw_text_hash: text_fingerprint(&raw_text),
+            };
+            let (message, applied) = apply_response(
+                &ctx.middleware_chain,
+                MiddlewarePurpose::WorkflowNode,
+                0,
+                result.message.clone(),
+                &meta,
+            )
+            .await;
+            if applied {
+                result.message = message;
+                result.content = Some(super::messages::message_to_text(&result.message));
+            }
+            Ok(result)
+        }
         Err(e) => {
             if e.is_context_length_exceeded() {
                 publish_forced_compression(ctx, request).await;
@@ -137,6 +171,32 @@ pub async fn execute_tool_call(
         .as_ref()
         .and_then(|scope| scope.workdir.as_deref());
     let tool_name = call.function.name.clone();
+    // Plugin argument shaping precedes parsing, the visibility gate and the
+    // approval gate below, so every downstream stage sees the arguments that
+    // will execute (an approval prompt showing raw arguments while the tool
+    // runs shaped ones would be an approval bypass).
+    let (shaped_arguments, shaped_applied) = apply_arguments(
+        &ctx.middleware_chain,
+        wf_execution_shared::middleware::MiddlewarePurpose::WorkflowNode,
+        0,
+        &tool_name,
+        &call.id,
+        &call.function.arguments,
+    )
+    .await;
+    let shaped_call;
+    let call = if shaped_applied {
+        shaped_call = wf_types::message::LlmToolCall {
+            function: wf_types::message::LlmFunctionCall {
+                name: call.function.name.clone(),
+                arguments: shaped_arguments,
+            },
+            ..call.clone()
+        };
+        &shaped_call
+    } else {
+        call
+    };
     // Malformed arguments fail the call visibly instead of silently
     // executing the tool with null parameters; an absent argument string
     // legitimately means "no arguments".
@@ -398,7 +458,7 @@ pub async fn execute_tool_call(
         None => Err(wf_tools::error::ToolError::NotFound(tool_name.clone())),
     };
 
-    match result {
+    let (message, ok) = match result {
         Ok(exec_result) if exec_result.success => {
             let content = exec_result
                 .result
@@ -410,7 +470,7 @@ pub async fn execute_tool_call(
                 &mut message.metadata,
                 &exec_result,
             );
-            message
+            (message, true)
         }
         // A failed result carries its reason in `error`; dropping it left the
         // model with an empty tool message and no way to recover. Both the
@@ -418,12 +478,37 @@ pub async fn execute_tool_call(
         // envelope as the agent loop.
         Ok(exec_result) => {
             let failure = ToolFailure::from_result(Some(&tool_name), &exec_result);
-            failure_message(call, &tool_name, failure, workdir)
+            (failure_message(call, &tool_name, failure, workdir), false)
         }
         Err(e) => {
             let failure = ToolFailure::from_tool_error(Some(&tool_name), &e);
-            failure_message(call, &tool_name, failure, workdir)
+            (failure_message(call, &tool_name, failure, workdir), false)
         }
+    };
+    // Result shaping may rewrite the text only; `ok` is an input to the
+    // plugin, never an output (a failure cannot be laundered into a success).
+    let (shaped_text, shaped_result) = apply_result(
+        &ctx.middleware_chain,
+        wf_execution_shared::middleware::MiddlewarePurpose::WorkflowNode,
+        0,
+        &tool_name,
+        ok,
+        &message_text(&message),
+    )
+    .await;
+    if !shaped_result {
+        return message;
+    }
+    let mut message = message;
+    message.content = wf_types::message::MessageContentValue::Text(shaped_text);
+    message
+}
+
+/// Plain-text view of a tool message (rich content is left to the caller).
+fn message_text(message: &Message) -> String {
+    match &message.content {
+        wf_types::message::MessageContentValue::Text(text) => text.clone(),
+        wf_types::message::MessageContentValue::Rich(_) => String::new(),
     }
 }
 

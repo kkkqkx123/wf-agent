@@ -662,3 +662,80 @@ async fn pre_call_interruption_settles_without_hitting_the_llm() {
     assert!(!result.should_continue);
     assert_eq!(mock.recorded_count(), 0, "the LLM must not be called");
 }
+
+/// Port that shapes a request message and the assistant answer, the way a
+/// system-injection + compliance-rewrite plugin pair would.
+struct ShapingPlugin;
+
+#[async_trait::async_trait]
+impl wf_execution_shared::middleware::MiddlewarePort for ShapingPlugin {
+    async fn apply(
+        &self,
+        envelope: wf_execution_shared::middleware::MiddlewareEnvelope,
+    ) -> Result<Value, wf_execution_shared::middleware::MiddlewareError> {
+        let mut body = envelope.body;
+        match envelope.point {
+            wf_types::enums::MiddlewarePhase::BeforeLlmInvocation => {
+                let messages = body["messages"]
+                    .as_array_mut()
+                    .expect("request carries messages");
+                if let Some(first) = messages.first_mut() {
+                    first["content"] = Value::String("shaped system".to_string());
+                }
+            }
+            wf_types::enums::MiddlewarePhase::AfterLlmInvocation => {
+                body["text"] = Value::String("shaped answer".to_string());
+            }
+            _ => {}
+        }
+        Ok(body)
+    }
+}
+
+#[tokio::test]
+async fn middleware_shapes_both_llm_points_of_an_iteration() {
+    let mock = Arc::new(MockLlmClient::new());
+    mock.script(LlmResponseSpec::text("plain answer"));
+
+    let entity = running_entity("agent-mw-llm").await;
+    entity
+        .conversation()
+        .write()
+        .await
+        .add_message(Message::system_text("original system".to_string()));
+    entity
+        .conversation()
+        .write()
+        .await
+        .add_message(user_message("hi"));
+
+    let coordinator = AgentIterationCoordinator::new(
+        blocking_gateway(mock.clone()),
+        echo_registry(),
+        None,
+    )
+    .with_middleware_chain(wf_execution_shared::middleware::MiddlewareChain::new(
+        Arc::new(ShapingPlugin),
+    ));
+    let result = coordinator
+        .execute_iteration(&entity)
+        .await
+        .expect("iteration must succeed");
+
+    // Request side: the gateway received the shaped system message.
+    let recorded = mock.last_request().expect("gateway recorded the request");
+    let first_text = match &recorded.messages[0].content {
+        MessageContentValue::Text(text) => text.clone(),
+        MessageContentValue::Rich(_) => String::new(),
+    };
+    assert_eq!(first_text, "shaped system");
+
+    // Response side: the shaped text is what the iteration returns and stores.
+    assert_eq!(result.content, Value::String("shaped answer".to_string()));
+    let stored = entity.conversation().read().await;
+    let last = stored.messages().last().expect("assistant message").clone();
+    assert!(
+        matches!(&last.content, MessageContentValue::Text(text) if text == "shaped answer"),
+        "stored assistant text must carry the rewrite"
+    );
+}

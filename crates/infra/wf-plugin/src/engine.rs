@@ -116,6 +116,15 @@ impl PluginEngine {
         Ok(())
     }
 
+    /// Manifest permissions of a registered plugin. Registration sessions
+    /// carry them so capability-gated contributions fail at the source.
+    pub(crate) fn manifest_permissions(&self, plugin_id: &str) -> Vec<PluginPermission> {
+        self.registry
+            .get(plugin_id)
+            .map(|info| info.manifest.permissions.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn sync_manifest_llm_providers(&self, plugin_id: &str) {
         let info = match self.registry.get(plugin_id) {
             Some(info) => info,

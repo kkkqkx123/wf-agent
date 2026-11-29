@@ -319,3 +319,47 @@ async fn test_classify_status() {
         RestErrorKind::ClientError
     );
 }
+
+#[test]
+fn call_parameters_cannot_leave_the_configured_origin() {
+    assert!(same_origin(
+        "https://api.example.com/v1",
+        "https://api.example.com/v1/users?limit=1"
+    ));
+    assert!(!same_origin(
+        "https://api.example.com",
+        "https://other.example.com/x"
+    ));
+    assert!(!same_origin(
+        "https://api.example.com",
+        "http://api.example.com/x"
+    ));
+    assert!(!same_origin(
+        "https://api.example.com:8443",
+        "https://api.example.com/x"
+    ));
+}
+
+#[tokio::test]
+async fn a_call_cannot_reach_a_host_outside_the_base_url() {
+    // The rejection happens before any request is sent, so no server is
+    // needed: an admitted tool must not be steerable at another address by an
+    // argument.
+    let tool = make_rest_tool(
+        "rest_pinned",
+        serde_json::json!({ "base_url": "https://api.example.com" }),
+    );
+    let executor = RestExecutor::new().expect("build REST executor for test");
+    let ctx = ToolExecutionContext::new("e1".into());
+
+    let error = executor
+        .execute(
+            &tool,
+            &serde_json::json!({ "url": "https://169.254.169.254/latest/meta-data" }),
+            &make_options(),
+            &ctx,
+        )
+        .await
+        .expect_err("off-origin call is rejected");
+    assert!(matches!(error, ToolError::ValidationFailed(_)), "{error:?}");
+}

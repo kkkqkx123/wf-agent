@@ -21,6 +21,7 @@ pub mod interactive_script_session;
 pub mod interruption;
 pub mod message_ops;
 pub mod messaging_impl;
+pub mod middleware;
 pub mod recap;
 pub mod readonly_tool_round;
 pub mod script_router;
@@ -52,6 +53,10 @@ pub use handler::{NodeHandler, NodeHandlerRegistry};
 pub use hooks::{
     evaluate_hook_condition, filter_and_sort_hooks, fire, publish_hook_audit_event, HandlerResult,
     HookContext, HookHandler, HookHandlerRegistry, HookOutcome,
+};
+pub use middleware::{
+    MiddlewareChain, MiddlewareEnvelope, MiddlewareError, MiddlewarePort, MiddlewarePurpose,
+    MiddlewareRun,
 };
 pub use interruption::{
     check_execution_interruption, combine_cancellation_tokens, execute_with_interruption_handling,

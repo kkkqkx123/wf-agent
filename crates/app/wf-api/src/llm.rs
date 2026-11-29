@@ -9,6 +9,8 @@
 
 use futures::future::join_all;
 
+use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+use wf_execution_shared::middleware::MiddlewarePurpose;
 use wf_llm::MessageStream;
 use wf_types::llm::{LlmRequest, LlmResult, TokenCountResult};
 
@@ -22,10 +24,45 @@ pub async fn generate(ctx: &ApiContext, request: &LlmRequest) -> ApiResult<LlmRe
             "LLM request must contain at least one message".into(),
         ));
     }
-    ctx.llm_gateway
+    // Direct calls share the plugin points with engine traffic: a title or a
+    // single-shot helper gets the same shaping as a chat turn.
+    let chain = ctx.middleware_chain();
+    let shaped = apply_request(&chain, MiddlewarePurpose::SingleShot, 0, request).await;
+    let request = shaped.0.as_ref();
+    let mut result = ctx
+        .llm_gateway
         .generate(request, None)
         .await
-        .map_err(Into::into)
+        .map_err(ApiError::from)?;
+    let raw_text = result.content.clone().unwrap_or_default();
+    let meta = wf_execution_shared::middleware::llm::LlmResponseMeta {
+        model: (!result.model.is_empty()).then(|| result.model.clone()),
+        prompt_tokens: result.usage.as_ref().map(|usage| usage.prompt_tokens),
+        completion_tokens: result.usage.as_ref().map(|usage| usage.completion_tokens),
+        raw_text_hash: text_fingerprint(&raw_text),
+    };
+    let (message, applied) = apply_response(
+        &chain,
+        MiddlewarePurpose::SingleShot,
+        0,
+        result.message.clone(),
+        &meta,
+    )
+    .await;
+    if applied {
+        result.message = message;
+        result.content = Some(raw_text_of(&result.message));
+    }
+    Ok(result)
+}
+
+/// Plain-text mirror of a message, matching what the gateway puts in
+/// `LlmResult::content`.
+fn raw_text_of(message: &wf_types::message::Message) -> String {
+    match &message.content {
+        wf_types::message::MessageContentValue::Text(text) => text.clone(),
+        wf_types::message::MessageContentValue::Rich(_) => String::new(),
+    }
 }
 
 /// Run a single LLM generation followed by one bounded round of tool

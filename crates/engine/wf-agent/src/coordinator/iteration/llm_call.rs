@@ -7,6 +7,9 @@ use wf_types::agent_execution::{
 use wf_types::llm::LlmRequest;
 use wf_types::message::{LlmToolCall, Message, MessageContentValue, MessageRole};
 
+use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+use wf_execution_shared::middleware::MiddlewarePurpose;
+
 use super::AgentIterationCoordinator;
 use crate::entity::AgentLoopEntity;
 use crate::error::{AgentError, AgentResult};
@@ -73,9 +76,19 @@ impl AgentIterationCoordinator {
         Option<RequestUsage>,
     )> {
         let started_at = wf_common::now();
+        // Plugin request shaping runs before the request event and the
+        // gateway call, so the audit trail records what was actually sent.
+        let shaped = apply_request(
+            &self.middleware_chain,
+            MiddlewarePurpose::AgentIteration,
+            0,
+            request,
+        )
+        .await;
+        let request = shaped.0.as_ref();
         // Publish the request event before the gateway call.
         self.emit_llm_requested(entity, request).await;
-        let llm_result = match self
+        let mut llm_result = match self
             .gateway
             .generate(request, Some(entity.get_abort_signal()))
             .await
@@ -136,6 +149,29 @@ impl AgentIterationCoordinator {
             .usage
             .as_ref()
             .map(wf_execution_shared::RequestUsage::from);
+        // Plugin response shaping: only the assistant text is rewritable, so
+        // the tool-call list the loop depends on stays intact. The content
+        // mirror is refreshed when a rewrite landed, otherwise the audit
+        // trail and the returned message would disagree.
+        let raw_text = text_of(&llm_result.message.content);
+        let meta = wf_execution_shared::middleware::llm::LlmResponseMeta {
+            model: (!llm_result.model.is_empty()).then(|| llm_result.model.clone()),
+            prompt_tokens: usage.as_ref().map(|usage| usage.prompt_tokens),
+            completion_tokens: usage.as_ref().map(|usage| usage.completion_tokens),
+            raw_text_hash: text_fingerprint(&raw_text),
+        };
+        let (reshaped, response_applied) = apply_response(
+            &self.middleware_chain,
+            MiddlewarePurpose::AgentIteration,
+            0,
+            llm_result.message.clone(),
+            &meta,
+        )
+        .await;
+        if response_applied {
+            llm_result.content = Some(text_of(&reshaped.content));
+            llm_result.message = reshaped;
+        }
         // Record the completed call (request/response summaries).
         let content = text_of(&llm_result.message.content);
         let response_summary = build_response_summary(

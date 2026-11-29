@@ -43,6 +43,32 @@ pub async fn title_with_cancel(
                 return Ok(None);
             }
         };
+    // Gate before the side call: a denial means "do not generate", which the
+    // caller already renders as "no title".
+    let mut data = std::collections::HashMap::new();
+    data.insert(
+        "session_id".to_string(),
+        serde_json::Value::String(session_id.clone()),
+    );
+    data.insert(
+        "profile_id".to_string(),
+        serde_json::Value::String(profile_id.clone()),
+    );
+    data.insert(
+        "history_len".to_string(),
+        serde_json::Value::from(history.len()),
+    );
+    let denial = crate::infra::chat_hooks::fire_chat_hook(
+        ctx,
+        &session_id,
+        wf_types::hook::BEFORE_TITLE_GENERATION,
+        data,
+        &cancel.clone().unwrap_or_default(),
+    )
+    .await;
+    if crate::infra::chat_hooks::gate_denial(&denial).is_some() {
+        return Ok(None);
+    }
     Ok(
         wf_execution_shared::title::request_title(&ctx.llm_gateway, &profile_id, &history, cancel)
             .await,

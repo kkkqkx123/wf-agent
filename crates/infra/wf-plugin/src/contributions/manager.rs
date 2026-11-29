@@ -71,7 +71,10 @@ mod tests {
         priority: i32,
         handler: Arc<dyn PluginMiddlewareHandler>,
     ) {
-        manager.start_registration("mw-test");
+        manager.start_registration_with_permissions(
+            "mw-test",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         manager
             .as_registrar()
             .register_middleware(phase.clone(), priority, handler)
@@ -167,22 +170,27 @@ mod tests {
     #[test]
     fn middleware_phase_round_trips_through_registry() {
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         let mut registrar = manager.as_registrar();
         registrar
             .register_middleware(
-                MiddlewarePhase::OnCheckpoint,
+                MiddlewarePhase::BeforeToolExecution,
                 10,
                 Arc::new(NoopMiddlewareHandler),
             )
             .unwrap();
         assert_eq!(
-            manager.get_middleware(&MiddlewarePhase::OnCheckpoint).len(),
+            manager
+                .get_middleware(&MiddlewarePhase::BeforeToolExecution)
+                .len(),
             1
         );
         assert_eq!(
             manager
-                .get_middleware(&MiddlewarePhase::from("on-checkpoint"))
+                .get_middleware(&MiddlewarePhase::from("before-tool-execution"))
                 .len(),
             1
         );
@@ -191,12 +199,66 @@ mod tests {
             .is_empty());
     }
 
+    #[test]
+    fn middleware_without_the_required_permission_is_rejected() {
+        use crate::manifest::PluginPermission;
+
+        let manager = ContributionManager::new();
+        manager.start_registration("no-perms");
+        let error = manager
+            .as_registrar()
+            .register_middleware(
+                MiddlewarePhase::BeforeLlmInvocation,
+                0,
+                Arc::new(NoopMiddlewareHandler),
+            )
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("before-llm-invocation"), "{message}");
+        assert!(message.contains("`llm`"), "{message}");
+        assert!(manager.get_middleware(&MiddlewarePhase::BeforeLlmInvocation).is_empty());
+
+        manager.start_registration_with_permissions("with-llm", vec![PluginPermission::Llm]);
+        manager
+            .as_registrar()
+            .register_middleware(
+                MiddlewarePhase::BeforeLlmInvocation,
+                0,
+                Arc::new(NoopMiddlewareHandler),
+            )
+            .expect("declared permission admits the point");
+    }
+
+    #[test]
+    fn removed_and_unknown_middleware_points_are_rejected() {
+        let manager = ContributionManager::new();
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
+        for (name, needle) in [
+            ("on-checkpoint", "checkpoint"),
+            ("custom-phase", "before-llm-invocation"),
+        ] {
+            let error = manager
+                .as_registrar()
+                .register_middleware(
+                    MiddlewarePhase::from(name),
+                    0,
+                    Arc::new(NoopMiddlewareHandler),
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(name) && error.contains(needle), "{error}");
+        }
+    }
+
     #[tokio::test]
     async fn middleware_rewrite_threads_through_chain() {
         use serde_json::json;
 
         let manager = ContributionManager::new();
-        let phase = MiddlewarePhase::from("rewrite-phase");
+        let phase = MiddlewarePhase::BeforeToolExecution;
         let outer_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let inner_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         register_for_run(
@@ -240,7 +302,7 @@ mod tests {
         use serde_json::json;
 
         let manager = ContributionManager::new();
-        let phase = MiddlewarePhase::from("short-phase");
+        let phase = MiddlewarePhase::AfterToolExecution;
         let inner_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         register_for_run(
             &manager,

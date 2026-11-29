@@ -272,10 +272,13 @@ async fn test_long_term_memory_flow() {
         exponential_backoff: None,
     };
 
+    // Keys carry a test-scoped prefix: the long-term store is process-wide and
+    // the suite runs concurrently, so assertions filter by prefix instead of
+    // assuming the store is empty.
     let _ = registry
         .execute_tool(
             "memory_remember",
-            &serde_json::json!({ "key": "user.name", "content": "Alice" }),
+            &serde_json::json!({ "key": "memflow.user.name", "content": "Alice" }),
             &options,
             &ctx,
         )
@@ -285,7 +288,7 @@ async fn test_long_term_memory_flow() {
     let listed = registry
         .execute_tool(
             "memory_list",
-            &serde_json::json!({ "prefix": "user." }),
+            &serde_json::json!({ "prefix": "memflow." }),
             &options,
             &ctx,
         )
@@ -298,7 +301,7 @@ async fn test_long_term_memory_flow() {
     let removed = registry
         .execute_tool(
             "memory_forget",
-            &serde_json::json!({ "key": "user.name" }),
+            &serde_json::json!({ "key": "memflow.user.name" }),
             &options,
             &ctx,
         )
@@ -307,8 +310,65 @@ async fn test_long_term_memory_flow() {
     assert_eq!(removed.result.unwrap()["removed"], true);
 
     let listed = registry
-        .execute_tool("memory_list", &serde_json::json!({}), &options, &ctx)
+        .execute_tool(
+            "memory_list",
+            &serde_json::json!({ "prefix": "memflow." }),
+            &options,
+            &ctx,
+        )
         .await
         .unwrap();
     assert_eq!(listed.result.unwrap()["total"], 0);
+}
+
+#[tokio::test]
+async fn long_term_memory_survives_a_registry_rebuild() {
+    let path = std::env::temp_dir().join(format!(
+        "wf-memory-tool-{}-{}.json",
+        std::process::id(),
+        wf_common::now()
+    ));
+    install_memory_backend(Arc::new(FileMemoryBackend::open(&path)));
+
+    let options = wf_types::tool::ToolExecutionOptions {
+        timeout: None,
+        retries: None,
+        retry_delay: None,
+        exponential_backoff: None,
+    };
+    let ctx = ToolExecutionContext::new("exec-persist".into());
+
+    let first = ToolRegistry::new();
+    register(&first).unwrap();
+    first.register_tool(MEMORY_REMEMBER.tool_def());
+    first
+        .execute_tool(
+            "memory_remember",
+            &serde_json::json!({ "key": "mempersist.user.timezone", "content": "UTC+8" }),
+            &options,
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    // A rebuilt registry stands in for a restarted host: the tools are new, the
+    // backend is the same file.
+    let second = ToolRegistry::new();
+    register(&second).unwrap();
+    second.register_tool(MEMORY_LIST.tool_def());
+    let listed = second
+        .execute_tool(
+            "memory_list",
+            &serde_json::json!({ "prefix": "mempersist." }),
+            &options,
+            &ctx,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["memories"][0]["content"], "UTC+8");
+
+    let _ = std::fs::remove_file(&path);
 }

@@ -37,6 +37,10 @@ pub fn all_entry_points(manifest: &PluginManifest) -> Vec<String> {
 /// contribution manager. Entries are `Tool` / `ToolDescriptionData` JSON;
 /// malformed entries fail loudly. Called by every backend after guest
 /// declarations so manifest and guest surfaces share one registry path.
+///
+/// A REST tool is additionally checked here rather than at call time: the
+/// executor tolerates a missing or malformed config by falling back to an
+/// empty one, which turns a configuration mistake into a runtime surprise.
 pub fn register_manifest_tools(
     manifest: &PluginManifest,
     registrar: &mut dyn crate::contributions::registrar::ContributionRegistrar,
@@ -48,6 +52,7 @@ pub fn register_manifest_tools(
                 message: format!("invalid manifest tool JSON: {e}"),
             }
         })?;
+        validate_manifest_tool(manifest, &tool)?;
         let id = tool.id.clone();
         registrar.register_tool(&id, tool)?;
     }
@@ -63,4 +68,216 @@ pub fn register_manifest_tools(
         registrar.register_tool_description(&id, description)?;
     }
     Ok(())
+}
+
+/// Longest per-call timeout a manifest-declared REST tool may request. The
+/// executor default is a minute; ten minutes is the ceiling past which a tool
+/// call stops being a call and starts being a stuck execution.
+pub const REST_MAX_TIMEOUT_MS: u64 = wf_types::tool::REST_MAX_TIMEOUT_MS;
+
+/// Highest retry count a manifest-declared REST tool may request.
+pub const REST_MAX_RETRIES: u32 = wf_types::tool::REST_MAX_RETRIES;
+
+/// Admission checks for one manifest tool. Only REST tools need any: every
+/// other tool type either runs in the sandbox or never leaves the process.
+fn validate_manifest_tool(
+    manifest: &PluginManifest,
+    tool: &wf_types::tool::Tool,
+) -> crate::error::PluginResult<()> {
+    if tool.tool_type != wf_types::tool::ToolType::Rest {
+        return Ok(());
+    }
+    if !manifest.permissions.contains(&PluginPermission::Network) {
+        return Err(invalid(
+            manifest,
+            format!(
+                "rest tool '{}' needs the `network` permission: the host issues the request, so the right to reach out must be declared",
+                tool.id
+            ),
+        ));
+    }
+    let Some(config) = tool.config.as_ref() else {
+        return Err(invalid(
+            manifest,
+            format!(
+                "rest tool '{}' has no config block; a base_url is required",
+                tool.id
+            ),
+        ));
+    };
+    let parsed: wf_types::tool::RestToolConfig =
+        serde_json::from_value(config.clone()).map_err(|error| {
+            invalid(
+                manifest,
+                format!("rest tool '{}' has an invalid config: {error}", tool.id),
+            )
+        })?;
+    let Some(base_url) = parsed.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
+    else {
+        return Err(invalid(
+            manifest,
+            format!("rest tool '{}' has no base_url", tool.id),
+        ));
+    };
+    if let Some(reason) = wf_types::tool::rest_base_url_problem(base_url) {
+        return Err(invalid(
+            manifest,
+            format!("rest tool '{}' base_url '{base_url}' is rejected: {reason}", tool.id),
+        ));
+    }
+    if parsed.timeout.is_some_and(|timeout| timeout > REST_MAX_TIMEOUT_MS) {
+        return Err(invalid(
+            manifest,
+            format!(
+                "rest tool '{}' timeout exceeds the {REST_MAX_TIMEOUT_MS} ms ceiling",
+                tool.id
+            ),
+        ));
+    }
+    if parsed.max_retries.is_some_and(|retries| retries > REST_MAX_RETRIES) {
+        return Err(invalid(
+            manifest,
+            format!(
+                "rest tool '{}' max_retries exceeds the {REST_MAX_RETRIES} ceiling",
+                tool.id
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn invalid(manifest: &PluginManifest, message: String) -> crate::error::PluginError {
+    crate::error::PluginError::InvalidContribution {
+        plugin_id: manifest.id.clone(),
+        message,
+    }
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest_with(permissions: &[&str], tool: serde_json::Value) -> PluginManifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "demo.rest",
+            "version": "0.1.0",
+            "name": "demo",
+            "entry_point": "plugin.lua",
+            "plugin_type": "lua",
+            "permissions": permissions,
+            "tools": [tool],
+        }))
+        .expect("manifest deserializes")
+    }
+
+    fn rest_tool(config: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "id": "demo_rest",
+            "name": "demo_rest",
+            "description": "calls a demo API",
+            "tool_type": "rest",
+            "config": config,
+        })
+    }
+
+    fn problem(permissions: &[&str], tool: serde_json::Value) -> String {
+        let manifest = manifest_with(permissions, tool.clone());
+        let parsed: wf_types::tool::Tool =
+            serde_json::from_value(tool).expect("tool deserializes");
+        match validate_manifest_tool(&manifest, &parsed) {
+            Ok(()) => String::new(),
+            Err(crate::error::PluginError::InvalidContribution { message, .. }) => message,
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn rest_tool_without_network_permission_is_rejected() {
+        let message = problem(&[], rest_tool(serde_json::json!({ "base_url": "https://api.example.com" })));
+        assert!(message.contains("network"), "unexpected message: {message}");
+    }
+
+    #[test]
+    fn rest_tool_without_config_is_rejected() {
+        let manifest = manifest_with(&["network"], rest_tool(serde_json::json!(null)));
+        let tool: wf_types::tool::Tool = serde_json::from_value(serde_json::json!({
+            "id": "demo_rest",
+            "name": "demo_rest",
+            "description": "calls a demo API",
+            "tool_type": "rest",
+        }))
+        .expect("tool deserializes");
+        let message = match validate_manifest_tool(&manifest, &tool) {
+            Err(crate::error::PluginError::InvalidContribution { message, .. }) => message,
+            other => panic!("expected rejection, got {other:?}"),
+        };
+        assert!(message.contains("config"), "unexpected message: {message}");
+    }
+
+    #[test]
+    fn plaintext_base_url_is_rejected() {
+        let message = problem(
+            &["network"],
+            rest_tool(serde_json::json!({ "base_url": "http://api.example.com" })),
+        );
+        assert!(message.contains("https"), "unexpected message: {message}");
+    }
+
+    #[test]
+    fn private_base_url_is_rejected() {
+        let message = problem(
+            &["network"],
+            rest_tool(serde_json::json!({ "base_url": "https://169.254.169.254/latest" })),
+        );
+        assert!(message.contains("loopback"), "unexpected message: {message}");
+    }
+
+    #[test]
+    fn oversized_timeout_and_retries_are_rejected() {
+        let timeout = problem(
+            &["network"],
+            rest_tool(serde_json::json!({
+                "base_url": "https://api.example.com",
+                "timeout": REST_MAX_TIMEOUT_MS + 1,
+            })),
+        );
+        assert!(timeout.contains("timeout"), "unexpected message: {timeout}");
+        let retries = problem(
+            &["network"],
+            rest_tool(serde_json::json!({
+                "base_url": "https://api.example.com",
+                "max_retries": REST_MAX_RETRIES + 1,
+            })),
+        );
+        assert!(retries.contains("max_retries"), "unexpected message: {retries}");
+    }
+
+    #[test]
+    fn a_well_formed_rest_tool_passes() {
+        let message = problem(
+            &["network"],
+            rest_tool(serde_json::json!({
+                "base_url": "https://api.example.com/v1",
+                "timeout": 30_000,
+                "max_retries": 2,
+            })),
+        );
+        assert!(message.is_empty(), "unexpected rejection: {message}");
+    }
+
+    #[test]
+    fn non_rest_tools_are_not_checked() {
+        let message = problem(
+            &[],
+            serde_json::json!({
+                "id": "demo_stateful",
+                "name": "demo_stateful",
+                "description": "does nothing",
+                "tool_type": "stateful",
+            }),
+        );
+        assert!(message.is_empty(), "unexpected rejection: {message}");
+    }
 }

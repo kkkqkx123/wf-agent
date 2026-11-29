@@ -477,6 +477,27 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         handler: Arc<dyn PluginMiddlewareHandler>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        // Registered-but-never-dispatched points are the failure mode this
+        // check exists to prevent: reject them here instead of letting a
+        // plugin believe it is wired.
+        if let Err(message) = phase.validate_registration() {
+            tracing::warn!(plugin_id, phase = phase.as_str(), "{message}");
+            return Err(PluginError::InvalidContribution { plugin_id, message });
+        }
+        if let Some(required) = crate::contributions::validation::required_permission_for_phase(&phase)
+        {
+            let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
+                .contains(&required);
+            if !granted {
+                let message = format!(
+                    "middleware phase `{}` requires the `{}` permission, which the manifest does not declare",
+                    phase.as_str(),
+                    required.as_str()
+                );
+                tracing::warn!(plugin_id, "{message}");
+                return Err(PluginError::InvalidContribution { plugin_id, message });
+            }
+        }
         let key = phase.as_str().to_string();
         self.validate(&plugin_id, ContributionType::Middleware, &key)?;
         self.manager

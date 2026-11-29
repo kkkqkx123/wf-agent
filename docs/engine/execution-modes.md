@@ -76,6 +76,20 @@
 
 `crates/app/wf-api/src/chat.rs` 把原语包装成可持久化的会话（`stream` 入口，`chat.rs:55`）：每轮 `ChatSession::new` + `restore(history)` 续接已存会话，`begin_turn` 生成无工具请求，流式生成结束后做双写收尾。它复用 agent 的 `ExecutionStreamEvent`，但语义收敛为 `LlmDelta` / `ReasoningDelta` / `Usage` / `Completed { iterations: 0 }`，**不发布任何 agent loop 事件**。
 
+### 4.3 两种会话形态互斥
+
+同一 `session_id` 只能由一种入口服务：`/chat` 线性入口（消息存储按时间排序）或对话树入口（`/chat/sessions/{id}/...`，一树一文档）。形态记在会话记录的 `AgentRuntimeConfig.session_shape` 上，首次成功写入定形且不翻转：
+
+- 线性入口遇到已有树文档或 `Tree` 标记 → 冲突，提示改用树接口；
+- 树入口遇到 `Linear` 标记 → 冲突，提示新建树会话后重放历史；
+- 树侧的"采纳线性历史"只对未定形的会话生效，已定形的线性会话不再被静默采纳。
+
+### 4.4 会话链的钩子与整形
+
+会话链有四个钩子点（`BEFORE_CHAT_TURN` / `AFTER_CHAT_TURN` / `BEFORE_TITLE_GENERATION` / `BEFORE_RECAP_GENERATION`），进 `CHAT_HOOK_TYPES`。它们以空静态定义触发，只通知动态注册的处理器——会话没有钩子配置面，策略来自插件。前三个是门控点（可拒绝本轮或抑制生成），`AFTER_CHAT_TURN` 只观测。
+
+正文整形走中间件的 `after-llm-invocation`，在落库之前执行，因此树的内容哈希按改写后的正文计算，不需要回写旧正文。请求侧整形走 `before-llm-invocation`，用途标记为 `chat` 或 `readonly_tool_round`。
+
 ## 5. 形态二：Single Shot（单次调用）
 
 ### 5.1 定位

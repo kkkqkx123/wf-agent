@@ -54,4 +54,9 @@ pub struct AgentRuntimeConfig {
     pub hooks: Option<Vec<AgentHook>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkpoint_config: Option<HashMap<String, serde_json::Value>>,
+    /// Which chat entry this session was created through. Absent means the
+    /// session has not been used yet, so the first successful write decides
+    /// the shape; once set it never flips.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_shape: Option<crate::conversation::SessionShape>,
 }

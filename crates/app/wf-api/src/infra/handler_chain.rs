@@ -6,7 +6,7 @@ use serde_json::Value;
 use wf_execution_shared::context::ExecutorContext;
 use wf_execution_shared::context::NodeExecutionResult as NodeHandlerResult;
 use wf_execution_shared::error::ExecutionSharedResult;
-use wf_types::enums::MiddlewarePhase;
+use wf_execution_shared::middleware::MiddlewarePort;
 use wf_types::node::StaticNodeType;
 use wf_types::workflow_execution::WorkflowExecutionOptions;
 use wf_workflow::error::WorkflowError;
@@ -23,12 +23,6 @@ pub trait PluginNodeExecutor: Send + Sync {
     /// Execute a plugin node. `node_id` / `inputs` / `config` mirror the
     /// fields of the engine's node execution context.
     async fn execute(&self, node_id: &str, inputs: &Value, config: &Value) -> ApiResult<Value>;
-}
-
-/// Plugin middleware bridge (lifecycle middleware contributions).
-#[async_trait]
-pub trait PluginMiddlewareBridge: Send + Sync {
-    async fn handle(&self, phase: &MiddlewarePhase, context: &Value) -> ApiResult<()>;
 }
 
 /// Contribution source injected by `wf-runtime`. The handler resolution chain
@@ -57,8 +51,14 @@ pub trait PluginHandlerSource: Send + Sync {
         Vec::new()
     }
 
-    /// Plugin middleware handlers registered for `phase`.
-    fn middleware(&self, phase: &MiddlewarePhase) -> Vec<Arc<dyn PluginMiddlewareBridge>>;
+    /// Plugin middleware port: one adapter over the plugin-side onion chain.
+    ///
+    /// `None` means no plugin engine is wired, so every injection point is a
+    /// no-op. The port returns the rewritten body and hides the chain (and
+    /// therefore plugin priority) from the engine.
+    fn middleware_port(&self) -> Option<Arc<dyn MiddlewarePort>> {
+        None
+    }
 
     /// Versioned CLI snapshot (commands, completions, settings, tool
     /// summaries, Markdown rules) published to shells. Empty by default
@@ -76,9 +76,6 @@ impl PluginHandlerSource for NoopPluginHandlerSource {
         None
     }
 
-    fn middleware(&self, _phase: &MiddlewarePhase) -> Vec<Arc<dyn PluginMiddlewareBridge>> {
-        Vec::new()
-    }
 }
 
 /// Canonical SCREAMING_SNAKE_CASE name of a static node type (mirrors the

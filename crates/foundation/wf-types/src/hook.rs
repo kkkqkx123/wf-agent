@@ -67,12 +67,44 @@ pub const WORKFLOW_HOOK_TYPES: &[&str] = &[
     "WORKFLOW_AFTER",
 ];
 
+/// Chat session hook types: the tool-free session chain (`wf-api` chat and
+/// conversation-tree turns) plus the two side generations it spawns.
+///
+/// These points are fired with an empty static definition list, so only
+/// dynamically registered handlers (plugin `hook-handler` contributions)
+/// are notified. A chat session carries no hook configuration surface: the
+/// policy that wants to gate a turn lives in a plugin, not in per-session
+/// config.
+pub const CHAT_HOOK_TYPES: &[&str] = &[
+    "BEFORE_CHAT_TURN",
+    "AFTER_CHAT_TURN",
+    "BEFORE_TITLE_GENERATION",
+    "BEFORE_RECAP_GENERATION",
+];
+
+/// Fired before a user turn enters the session store: a gate for compliance,
+/// quota and session-level preconditions. A veto rejects the turn before any
+/// message is written.
+pub const BEFORE_CHAT_TURN: &str = "BEFORE_CHAT_TURN";
+
+/// Fired after a turn's answer settled into the conversation: observation
+/// only (length, state, duration). A veto here is recorded, not honored.
+pub const AFTER_CHAT_TURN: &str = "AFTER_CHAT_TURN";
+
+/// Fired before a session title is generated. A veto skips generation so a
+/// plugin can supply the title itself or keep the stored one.
+pub const BEFORE_TITLE_GENERATION: &str = "BEFORE_TITLE_GENERATION";
+
+/// Fired before a session recap is generated. A veto skips generation.
+pub const BEFORE_RECAP_GENERATION: &str = "BEFORE_RECAP_GENERATION";
+
 /// Whether the hook type is a known agent or workflow hook type. Config
 /// validation uses this as the single source of truth; unknown types are
 /// rejected at config boundaries.
 pub fn is_known_hook_point(hook_type: &str) -> bool {
     AGENT_HOOK_TYPES.contains(&hook_type)
         || WORKFLOW_HOOK_TYPES.contains(&hook_type)
+        || CHAT_HOOK_TYPES.contains(&hook_type)
         || INTERNAL_SIGNAL_TYPES.contains(&hook_type)
 }
 
@@ -160,6 +192,12 @@ pub fn hook_effect(hook_type: &str) -> crate::events::EventCategory {
     use crate::events::EventCategory;
     match hook_type {
         s if INTERNAL_SIGNAL_TYPES.contains(&s) => EventCategory::Request,
+        // The two `BEFORE_*` chat points decide whether the guarded step runs
+        // at all, so they are request-shaped: a sync handler is required and
+        // trigger rules cannot substitute for it.
+        "BEFORE_CHAT_TURN" | "BEFORE_TITLE_GENERATION" | "BEFORE_RECAP_GENERATION" => {
+            EventCategory::Request
+        }
         "ON_ERROR" | "WORKFLOW_BEFORE" | "WORKFLOW_AFTER" => EventCategory::Mutated,
         _ => EventCategory::Observable,
     }
@@ -184,13 +222,17 @@ pub fn hook_requires_handler(hook_type: &str) -> bool {
 
 /// Whether a veto at this hook point can block execution. The wired gate
 /// points qualify (`BEFORE_EXECUTE` on the workflow node path,
-/// `BEFORE_TOOL_CALL` on the agent tool path, and the internal
-/// `CONTEXT_COMPRESSION_REQUESTED` signal, where a veto cancels the
-/// compression before the service takes over); at every other point a veto
-/// is recorded on the audit event but the engine proceeds as `Continue`.
+/// `BEFORE_TOOL_CALL` on the agent tool path, the three chat `BEFORE_*`
+/// points, and the internal `CONTEXT_COMPRESSION_REQUESTED` signal, where a
+/// veto cancels the compression before the service takes over); at every
+/// other point a veto is recorded on the audit event but the engine proceeds
+/// as `Continue`.
 pub fn is_gate_hook(hook_type: &str) -> bool {
     hook_type == "BEFORE_EXECUTE"
         || hook_type == "BEFORE_TOOL_CALL"
+        || hook_type == BEFORE_CHAT_TURN
+        || hook_type == BEFORE_TITLE_GENERATION
+        || hook_type == BEFORE_RECAP_GENERATION
         || hook_type == CONTEXT_COMPRESSION_SIGNAL
 }
 
@@ -212,6 +254,9 @@ pub fn hook_checkpoint_timing(hook_type: &str) -> crate::checkpoint::CheckpointT
         "BEFORE_AGENT" | "BEFORE_USER_PROMPT" | "SUBAGENT_START" | "WORKFLOW_BEFORE" => {
             CheckpointTiming::Manual
         }
+        // The chat session chain owns no checkpoint: a snapshot of a session
+        // turn has no restore path, so these points never request one.
+        s if CHAT_HOOK_TYPES.contains(&s) => CheckpointTiming::Manual,
         s if INTERNAL_SIGNAL_TYPES.contains(&s) => CheckpointTiming::Manual,
         _ => CheckpointTiming::Manual,
     }
@@ -602,5 +647,25 @@ mod tests {
             hook_checkpoint_timing("SOME_FUTURE_HOOK"),
             CheckpointTiming::Manual
         );
+    }
+
+    #[test]
+    fn chat_points_are_known_and_gate_the_before_side() {
+        for hook in CHAT_HOOK_TYPES {
+            assert!(is_known_hook_point(hook), "{hook} must be known");
+            assert_eq!(
+                hook_checkpoint_timing(hook),
+                crate::checkpoint::CheckpointTiming::Manual,
+                "{hook} belongs to a chain without checkpoints"
+            );
+        }
+        assert!(is_gate_hook(BEFORE_CHAT_TURN));
+        assert!(is_gate_hook(BEFORE_TITLE_GENERATION));
+        assert!(is_gate_hook(BEFORE_RECAP_GENERATION));
+        assert!(!is_gate_hook(AFTER_CHAT_TURN));
+        assert!(hook_requires_handler(BEFORE_CHAT_TURN));
+        assert!(!hook_requires_handler(AFTER_CHAT_TURN));
+        assert!(!hook_allows_trigger(BEFORE_CHAT_TURN));
+        assert!(hook_allows_trigger(AFTER_CHAT_TURN));
     }
 }

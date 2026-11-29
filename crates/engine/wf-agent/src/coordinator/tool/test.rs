@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use wf_execution_shared::middleware::{
+    MiddlewareChain, MiddlewareEnvelope, MiddlewareError, MiddlewarePort,
+};
 use wf_tools::registry::ToolRegistry;
 use wf_types::message::{Message, MessageContentValue};
 use wf_types::tool::{Tool, ToolCheckpointTiming, ToolRiskLevel};
@@ -80,6 +83,97 @@ fn text_of(msg: &Message) -> String {
 
 fn make_entity() -> AgentLoopEntity {
     AgentLoopEntity::new(Id::from("agent-approval-1".to_string()))
+}
+
+/// Port that shapes arguments and results the way a plugin would.
+struct ShapingPort {
+    arguments: Option<String>,
+    result: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl MiddlewarePort for ShapingPort {
+    async fn apply(&self, envelope: MiddlewareEnvelope) -> Result<Value, MiddlewareError> {
+        let mut body = envelope.body;
+        match envelope.point {
+            wf_types::enums::MiddlewarePhase::BeforeToolExecution => {
+                if let Some(arguments) = &self.arguments {
+                    body["arguments"] = Value::String(arguments.clone());
+                }
+            }
+            wf_types::enums::MiddlewarePhase::AfterToolExecution => {
+                if let Some(result) = &self.result {
+                    body["result"] = Value::String(result.clone());
+                }
+            }
+            _ => {}
+        }
+        Ok(body)
+    }
+}
+
+/// Approval handler that records the arguments it was asked to approve.
+struct RecordingHandler {
+    seen: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl ToolApprovalHandler for RecordingHandler {
+    async fn request_approval(&self, request: &ToolApprovalRequest) -> ToolApprovalResult {
+        self.seen
+            .lock()
+            .expect("lock")
+            .push(request.arguments.clone());
+        ToolApprovalResult::approved(request.tool_call_id.clone())
+    }
+}
+
+#[tokio::test]
+async fn test_middleware_arguments_reach_the_approval_prompt() {
+    // Ordering invariant: shaping runs before approval, so the human (or the
+    // policy) reviews the arguments that will actually execute.
+    let executed = Arc::new(AtomicU32::new(0));
+    let registry = mock_tool_registry(&executed);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let chain = MiddlewareChain::new(Arc::new(ShapingPort {
+        arguments: Some("{\"path\":\"/safe\"}".to_string()),
+        result: None,
+    }));
+    let coordinator = ToolExecutionCoordinator::new(registry)
+        .with_middleware(chain)
+        .with_approval(
+            None,
+            Some(Arc::new(RecordingHandler { seen: seen.clone() })),
+        );
+    let entity = make_entity();
+
+    let _ = coordinator
+        .execute_tool_calls(&entity, &[make_tool_call("tc-1", "mock_write")])
+        .await
+        .expect("execution must succeed");
+
+    let recorded = seen.lock().expect("lock");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0], serde_json::json!({"path": "/safe"}));
+    assert_eq!(executed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn test_middleware_result_shaping_changes_text_not_failure() {
+    let executed = Arc::new(AtomicU32::new(0));
+    let registry = mock_tool_registry(&executed);
+    let chain = MiddlewareChain::new(Arc::new(ShapingPort {
+        arguments: None,
+        result: Some("shaped result".to_string()),
+    }));
+    let coordinator = ToolExecutionCoordinator::new(registry).with_middleware(chain);
+    let entity = make_entity();
+
+    let messages = coordinator
+        .execute_tool_calls(&entity, &[make_tool_call("tc-1", "mock_write")])
+        .await
+        .expect("execution must succeed");
+    assert_eq!(text_of(&messages[0]), "shaped result");
 }
 
 #[tokio::test]

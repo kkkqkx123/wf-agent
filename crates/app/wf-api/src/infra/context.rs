@@ -7,6 +7,7 @@ use wf_core::registry::{ConcurrentRegistry, MutableRegistry, Registry};
 use wf_core::EventBus;
 use wf_execution_shared::execution_state::ExecutionStateManager;
 use wf_execution_shared::hooks::HookHandlerRegistry;
+use wf_execution_shared::middleware::MiddlewareChain;
 use wf_execution_shared::types::execution_entity::{ExecutionEntity, ExecutionStatus};
 use wf_execution_shared::types::execution_instance::ExecutionInstance;
 use wf_llm::LlmGateway;
@@ -15,7 +16,6 @@ use wf_resource::registry::ResourceRegistries;
 use wf_storage::backend::StorageBackend;
 use wf_storage::context::StorageContext;
 use wf_tools::registry::ToolRegistry;
-use wf_types::enums::MiddlewarePhase;
 use wf_types::node::StaticNodeType;
 use wf_workflow::entity::WorkflowExecutionEntity;
 use wf_workflow::handler::{HandlerRegistry, NodeHandler};
@@ -561,16 +561,17 @@ impl ApiContext {
             .map(|handler| handler.as_ref())
     }
 
-    /// Run plugin middleware handlers registered for `phase` in priority order.
-    pub async fn run_middleware(
-        &self,
-        phase: MiddlewarePhase,
-        context: &serde_json::Value,
-    ) -> ApiResult<()> {
-        for middleware in self.plugin_source.middleware(&phase) {
-            middleware.handle(&phase, context).await?;
+    /// Middleware chain over the wired plugin source.
+    ///
+    /// Returns `MiddlewareChain::none()` when no plugin engine is wired, so
+    /// call sites never branch on plugin presence. Failures inside the chain
+    /// fall back to the original payload: this method has no error path by
+    /// design, because a plugin must not fail an execution.
+    pub fn middleware_chain(&self) -> MiddlewareChain {
+        match self.plugin_source.middleware_port() {
+            Some(port) => MiddlewareChain::new(port),
+            None => MiddlewareChain::none(),
         }
-        Ok(())
     }
 
     /// Look up a live workflow execution handle by id.

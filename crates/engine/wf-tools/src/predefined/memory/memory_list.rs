@@ -45,10 +45,11 @@ impl StatefulInstance for MemoryListInstance {
 
         let mut entries: Vec<Value> = self
             .store
-            .memory
-            .iter()
-            .filter(|e| e.key().starts_with(prefix))
-            .map(|e| serde_json::json!({ "key": e.key(), "content": e.value() }))
+            .memory()
+            .load_all()
+            .into_iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, content)| serde_json::json!({ "key": key, "content": content }))
             .collect();
         entries.sort_by_key(|e| e["key"].as_str().unwrap_or("").to_string());
 

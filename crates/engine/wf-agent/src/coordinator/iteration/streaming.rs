@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+use wf_execution_shared::middleware::MiddlewarePurpose;
 use wf_execution_shared::types::execution_entity::ExecutionEntity;
 use wf_execution_shared::RequestUsage;
 use wf_llm::LlmError;
@@ -60,6 +62,16 @@ impl AgentIterationCoordinator {
         Option<RequestUsage>,
     )> {
         let started_at = wf_common::now();
+        // Same request helper as the blocking path: a stream that bypassed
+        // shaping would silently skip every plugin on half the traffic.
+        let shaped = apply_request(
+            &self.middleware_chain,
+            MiddlewarePurpose::AgentIteration,
+            0,
+            request,
+        )
+        .await;
+        let request = shaped.0.as_ref();
         // Publish the request event before the stream opens.
         self.emit_llm_requested(entity, request).await;
         let mut stream = match self
@@ -263,6 +275,28 @@ impl AgentIterationCoordinator {
                 .await;
             }
         }
+
+        // Response shaping mirrors the blocking path; only the assistant
+        // text is rewritable, the accumulated tool calls stay as streamed.
+        // Delta events already left this function, so the shaped text wins
+        // for everything downstream (message, history, audit) while the
+        // consumer has seen the raw stream — a documented property of
+        // shaping a stream, not a bug.
+        let raw_text = text_of(&assistant_msg.content);
+        let meta = wf_execution_shared::middleware::llm::LlmResponseMeta {
+            model: None,
+            prompt_tokens: request_usage.as_ref().map(|usage| usage.prompt_tokens),
+            completion_tokens: request_usage.as_ref().map(|usage| usage.completion_tokens),
+            raw_text_hash: text_fingerprint(&raw_text),
+        };
+        let (assistant_msg, _) = apply_response(
+            &self.middleware_chain,
+            MiddlewarePurpose::AgentIteration,
+            0,
+            assistant_msg,
+            &meta,
+        )
+        .await;
 
         let content = text_of(&assistant_msg.content);
         let response_summary = build_response_summary(

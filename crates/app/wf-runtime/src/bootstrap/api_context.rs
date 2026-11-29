@@ -25,11 +25,15 @@ impl Runtime {
             // fallback) when the plugin engine is enabled.
             #[cfg(feature = "plugins")]
             if let Some(engine) = &self.plugin_engine {
+                let manager = engine.contribution_manager().clone();
                 ctx = ctx.with_plugin_source(std::sync::Arc::new(
-                    crate::plugin_bridge::WfPluginHandlerSource::new(
-                        engine.contribution_manager().clone(),
-                    ),
+                    crate::plugin_bridge::WfPluginHandlerSource::new(manager.clone()),
                 ));
+                // Engines built before the plugin engine existed read the
+                // middleware port from the process-wide install, so the port
+                // is published here rather than threaded through every
+                // constructor.
+                crate::plugin_bridge::install_middleware_port(manager);
             }
             // Wire the durable event persistence backend; the event
             // persistence bridge restarts over the new layer.

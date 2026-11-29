@@ -17,7 +17,6 @@ use wf_execution_shared::turn_accumulator::{AccumAction, TurnAccumulator};
 use wf_execution_shared::ChatSession;
 use wf_llm::MessageStream;
 use wf_storage::adapter::base::BaseStorageAdapter;
-use wf_types::agent_execution::AgentRuntimeConfig;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::execution::ExecutionType;
 use wf_types::{AgentExecution, ExecutionStatus, Id};
@@ -65,6 +64,9 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
     images.extend(mention_images);
     crate::infra::validation::validate_chat_input(&message, &images)?;
     let session_id = resolve_session_id(params.session_id.as_deref());
+    // A session that already has a conversation tree keeps its history there;
+    // serving the same id from the linear entry would fork the transcript.
+    crate::conversation::store::require_linear_shape(ctx, &session_id).await?;
     let directory = params.directory.clone();
     let history = crate::agent::agent_message::conversation_history(ctx, &session_id, None).await?;
     // The conversation of a session is ordered by the stored timestamps, and
@@ -104,17 +106,30 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
         .begin_turn(&message, &images, Some(&session_id))
         .map_err(|e| ApiError::Validation(e.to_string()))?;
 
+    // Request shaping, same helper as the engine paths. Response shaping on
+    // this path lands with the session gating batch: it must also recompute
+    // the stored content hash, which is the session batch's concern.
+    let shaped = wf_execution_shared::middleware::llm::apply_request(
+        &ctx.middleware_chain(),
+        wf_execution_shared::middleware::MiddlewarePurpose::Chat,
+        0,
+        &request,
+    )
+    .await;
+    let request = shaped.0.as_ref();
+
     let mut provider_stream = ctx
         .llm_gateway
-        .generate_stream(&request, None)
+        .generate_stream(request, None)
         .await
         .map_err(ApiError::from)?;
 
     let (tx, rx) = mpsc::channel(256);
     let storage = ctx.storage.clone();
+    let chain = ctx.middleware_chain();
     let started_at = wf_common::now();
     let driver = tokio::spawn(async move {
-        let outcome = drive_turn(&mut provider_stream, &mut session, &tx).await;
+        let outcome = drive_turn(&mut provider_stream, &mut session, &tx, &chain).await;
         finish_turn(
             &storage,
             &session_id,
@@ -157,6 +172,7 @@ async fn drive_turn(
     stream: &mut Box<dyn MessageStream>,
     session: &mut ChatSession,
     tx: &mpsc::Sender<ExecutionStreamEvent>,
+    chain: &wf_execution_shared::middleware::MiddlewareChain,
 ) -> TurnOutcome {
     // Event classification and text/usage folding are shared with the
     // conversation turn driver. Only this sink layer — SSE frames and the
@@ -198,6 +214,22 @@ async fn drive_turn(
             error: acc.missing_message_reason("chat stream ended without a final message"),
         };
     };
+    // Shape the body before it enters the session ledger, so the stored text
+    // and the answer reported to the client are the same one.
+    let message = wf_execution_shared::middleware::llm::apply_response(
+        chain,
+        wf_execution_shared::middleware::MiddlewarePurpose::Chat,
+        0,
+        message,
+        &wf_execution_shared::middleware::llm::LlmResponseMeta {
+            model: None,
+            prompt_tokens: acc.usage.as_ref().map(|usage| usage.prompt_tokens),
+            completion_tokens: acc.usage.as_ref().map(|usage| usage.completion_tokens),
+            raw_text_hash: wf_execution_shared::middleware::llm::text_fingerprint(&acc.answer),
+        },
+    )
+    .await
+    .0;
     session.record_reply(message, acc.usage.as_ref());
     TurnOutcome::Completed { answer: acc.answer }
 }
@@ -268,6 +300,17 @@ async fn finish_turn(
         .as_ref()
         .and_then(|record| record.directory.clone())
         .or(directory);
+    // Carry the stored runtime config forward: the linear entry must not erase
+    // what a previous turn recorded, and the shape it pins here is what keeps
+    // the tree entry from adopting this history later.
+    let mut context = existing
+        .as_ref()
+        .and_then(|record| record.context.clone())
+        .unwrap_or_default();
+    context.profile_id = Some(profile_id.to_string());
+    context
+        .session_shape
+        .get_or_insert(wf_types::conversation::SessionShape::Linear);
     let record = AgentExecution {
         id: Id::from(session_id.to_string()),
         definition_id: Id::from(CHAT_SESSION_DEFINITION_ID.to_string()),
@@ -279,10 +322,7 @@ async fn finish_turn(
         started_at: session_started_at,
         completed_at: Some(wf_common::now()),
         error,
-        context: Some(AgentRuntimeConfig {
-            profile_id: Some(profile_id.to_string()),
-            ..AgentRuntimeConfig::default()
-        }),
+        context: Some(context),
         loop_config: None,
         permanently_failed_tools: None,
         hierarchy: None,

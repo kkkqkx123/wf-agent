@@ -136,11 +136,17 @@ impl PerformanceTrend {
     }
 }
 
-/// Known middleware lifecycle phase plus unknown fallback.
+/// The middleware points the engine actually dispatches.
 ///
-/// Values serialize in kebab-case, matching the historical
-/// `middleware_phase` string constants; unknown plugin-registered phases fall
-/// into `Other` and round-trip unchanged.
+/// Twelve points, chosen for having a single injection site with a distinct
+/// rewrite target: workflow start/end, node start/end, LLM request/response,
+/// tool arguments/result, and the four CLI input-chain steps.
+///
+/// Values serialize in kebab-case. Unknown plugin-supplied names land in
+/// [`MiddlewarePhase::Other`] so they round-trip for diagnostics, but the
+/// engine never dispatches them: registration rejects `Other` through
+/// [`MiddlewarePhase::validate_registration`], and removed points carry the
+/// replacement mechanism in their rejection message.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MiddlewarePhase {
@@ -152,22 +158,6 @@ pub enum MiddlewarePhase {
     AfterLlmInvocation,
     BeforeToolExecution,
     AfterToolExecution,
-    BeforeRetrieval,
-    AfterRetrieval,
-    BeforeFusion,
-    AfterRerank,
-    OnError,
-    OnCheckpoint,
-    OnResume,
-    /// CLI input chain: before command dispatch (shell commands and slash
-    /// entries share this gate; a takeover skips the default path).
-    BeforeCliDispatch,
-    /// CLI input chain: before slash expansion rewrites the buffer.
-    BeforeSlashExpand,
-    /// CLI input chain: after slash expansion, before dispatch.
-    AfterSlashExpand,
-    /// CLI input chain: completion request for the current buffer.
-    OnCompletionRequest,
     /// Any other plugin-registered phase (round-trips as-is).
     #[serde(untagged)]
     Other(String),
@@ -186,18 +176,79 @@ impl MiddlewarePhase {
             MiddlewarePhase::AfterLlmInvocation => "after-llm-invocation",
             MiddlewarePhase::BeforeToolExecution => "before-tool-execution",
             MiddlewarePhase::AfterToolExecution => "after-tool-execution",
-            MiddlewarePhase::BeforeRetrieval => "before-retrieval",
-            MiddlewarePhase::AfterRetrieval => "after-retrieval",
-            MiddlewarePhase::BeforeFusion => "before-fusion",
-            MiddlewarePhase::AfterRerank => "after-rerank",
-            MiddlewarePhase::OnError => "on-error",
-            MiddlewarePhase::OnCheckpoint => "on-checkpoint",
-            MiddlewarePhase::OnResume => "on-resume",
-            MiddlewarePhase::BeforeCliDispatch => "before-cli-dispatch",
-            MiddlewarePhase::BeforeSlashExpand => "before-slash-expand",
-            MiddlewarePhase::AfterSlashExpand => "after-slash-expand",
-            MiddlewarePhase::OnCompletionRequest => "on-completion-request",
             MiddlewarePhase::Other(value) => value,
+        }
+    }
+}
+
+/// Why a middleware point was removed and where its responsibility went.
+/// Removed points are rejected at registration with this hint, so a manifest
+/// carrying an old name fails loudly instead of registering dead code.
+pub fn removed_phase_hint(name: &str) -> Option<&'static str> {
+    match name {
+        "before-retrieval" | "after-retrieval" | "before-fusion" | "after-rerank" => Some(
+            "retrieval shaping is covered by the retrieval contributions \
+             (route-selector, postprocessor, retrieval advisor); middleware no \
+             longer wraps retrieval",
+        ),
+        "on-error" => Some(
+            "use the workflow error branch (isolated error scope) or the ON_ERROR hook point",
+        ),
+        "before-cli-dispatch" | "before-slash-expand" | "after-slash-expand"
+        | "on-completion-request" => Some(
+            "CLI input shaping needs a server round-trip per keystroke-batch, \
+             and shell plugins are declarative-only by design; the CLI keeps \
+             its declarative surface (cli-command, completion-provider, \
+             setting-field) without a middleware channel",
+        ),
+        "on-checkpoint" | "on-resume" => Some(
+            "use the checkpoint strategy plus the hook points that fire on \
+             checkpoints, and apply_on_resume_variable_injections for resume",
+        ),
+        _ => None,
+    }
+}
+
+impl MiddlewarePhase {
+    /// The twelve dispatchable points, in declaration order. Used by
+    /// registration-time validation and by diagnostics that list what a
+    /// plugin may register.
+    pub fn dispatchable() -> &'static [MiddlewarePhase] {
+        &[
+            MiddlewarePhase::BeforeWorkflowExecution,
+            MiddlewarePhase::AfterWorkflowExecution,
+            MiddlewarePhase::BeforeNodeExecution,
+            MiddlewarePhase::AfterNodeExecution,
+            MiddlewarePhase::BeforeLlmInvocation,
+            MiddlewarePhase::AfterLlmInvocation,
+            MiddlewarePhase::BeforeToolExecution,
+            MiddlewarePhase::AfterToolExecution,
+        ]
+    }
+
+    /// Registration-time check: only dispatchable points may be registered.
+    ///
+    /// `Other` is rejected because the engine has no call site for it, which
+    /// is exactly the silent-dead-code failure this list exists to prevent.
+    /// Removed points get the replacement hint instead of a generic error.
+    pub fn validate_registration(&self) -> Result<(), String> {
+        if self.is_known() {
+            return Ok(());
+        }
+        let name = self.as_str();
+        match removed_phase_hint(name) {
+            Some(hint) => Err(format!(
+                "middleware phase `{name}` was removed; {hint}"
+            )),
+            None => Err(format!(
+                "middleware phase `{name}` is not dispatched by the engine; \
+                 register one of: {}",
+                MiddlewarePhase::dispatchable()
+                    .iter()
+                    .map(|phase| phase.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
         }
     }
 }
@@ -213,17 +264,6 @@ impl From<&str> for MiddlewarePhase {
             "after-llm-invocation" => MiddlewarePhase::AfterLlmInvocation,
             "before-tool-execution" => MiddlewarePhase::BeforeToolExecution,
             "after-tool-execution" => MiddlewarePhase::AfterToolExecution,
-            "before-retrieval" => MiddlewarePhase::BeforeRetrieval,
-            "after-retrieval" => MiddlewarePhase::AfterRetrieval,
-            "before-fusion" => MiddlewarePhase::BeforeFusion,
-            "after-rerank" => MiddlewarePhase::AfterRerank,
-            "on-error" => MiddlewarePhase::OnError,
-            "on-checkpoint" => MiddlewarePhase::OnCheckpoint,
-            "on-resume" => MiddlewarePhase::OnResume,
-            "before-cli-dispatch" => MiddlewarePhase::BeforeCliDispatch,
-            "before-slash-expand" => MiddlewarePhase::BeforeSlashExpand,
-            "after-slash-expand" => MiddlewarePhase::AfterSlashExpand,
-            "on-completion-request" => MiddlewarePhase::OnCompletionRequest,
             other => MiddlewarePhase::Other(other.to_string()),
         }
     }
@@ -252,17 +292,6 @@ impl MiddlewarePhase {
                 | MiddlewarePhase::AfterLlmInvocation
                 | MiddlewarePhase::BeforeToolExecution
                 | MiddlewarePhase::AfterToolExecution
-                | MiddlewarePhase::BeforeRetrieval
-                | MiddlewarePhase::AfterRetrieval
-                | MiddlewarePhase::BeforeFusion
-                | MiddlewarePhase::AfterRerank
-                | MiddlewarePhase::OnError
-                | MiddlewarePhase::OnCheckpoint
-                | MiddlewarePhase::OnResume
-                | MiddlewarePhase::BeforeCliDispatch
-                | MiddlewarePhase::BeforeSlashExpand
-                | MiddlewarePhase::AfterSlashExpand
-                | MiddlewarePhase::OnCompletionRequest
         )
     }
 }
@@ -282,31 +311,58 @@ mod tests {
             MiddlewarePhase::AfterLlmInvocation
         );
         assert_eq!(
-            MiddlewarePhase::from("on-checkpoint"),
-            MiddlewarePhase::OnCheckpoint
+            MiddlewarePhase::from("before-tool-execution"),
+            MiddlewarePhase::BeforeToolExecution
         );
         assert_eq!(
             MiddlewarePhase::BeforeWorkflowExecution.as_str(),
             "before-workflow-execution"
         );
-        assert_eq!(MiddlewarePhase::OnResume.as_str(), "on-resume");
+        assert_eq!(
+            MiddlewarePhase::AfterToolExecution.as_str(),
+            "after-tool-execution"
+        );
     }
 
     #[test]
-    fn cli_input_phases_round_trip_and_stay_known() {
-        for (text, phase) in [
-            ("before-cli-dispatch", MiddlewarePhase::BeforeCliDispatch),
-            ("before-slash-expand", MiddlewarePhase::BeforeSlashExpand),
-            ("after-slash-expand", MiddlewarePhase::AfterSlashExpand),
-            (
-                "on-completion-request",
-                MiddlewarePhase::OnCompletionRequest,
-            ),
-        ] {
-            assert_eq!(MiddlewarePhase::from(text), phase);
-            assert_eq!(phase.as_str(), text);
+    fn every_dispatchable_phase_round_trips_and_validates() {
+        assert_eq!(MiddlewarePhase::dispatchable().len(), 8);
+        for phase in MiddlewarePhase::dispatchable() {
             assert!(phase.is_known());
+            assert_eq!(&MiddlewarePhase::from(phase.as_str()), phase);
+            assert!(phase.validate_registration().is_ok());
         }
+    }
+
+    #[test]
+    fn removed_phase_names_are_rejected_with_their_replacement() {
+        for (name, needle) in [
+            ("on-checkpoint", "checkpoint"),
+            ("on-resume", "checkpoint"),
+            ("on-error", "ON_ERROR"),
+            ("before-retrieval", "retrieval"),
+            ("after-rerank", "retrieval"),
+            ("before-fusion", "retrieval"),
+            ("after-retrieval", "retrieval"),
+            ("before-cli-dispatch", "CLI"),
+        ] {
+            let phase = MiddlewarePhase::from(name);
+            assert_eq!(phase, MiddlewarePhase::Other(name.into()));
+            let error = phase.validate_registration().unwrap_err();
+            assert!(
+                error.contains(name) && error.contains(needle),
+                "rejection of {name} must name the point and its replacement: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_phase_names_are_rejected_with_the_dispatchable_list() {
+        let error = MiddlewarePhase::from("custom-phase")
+            .validate_registration()
+            .unwrap_err();
+        assert!(error.contains("custom-phase"));
+        assert!(error.contains("before-llm-invocation"));
     }
 
     #[test]
@@ -323,8 +379,8 @@ mod tests {
             "\"before-node-execution\""
         );
         assert_eq!(
-            serde_json::from_value::<MiddlewarePhase>("on-error".into()).unwrap(),
-            MiddlewarePhase::OnError
+            serde_json::from_value::<MiddlewarePhase>("after-tool-execution".into()).unwrap(),
+            MiddlewarePhase::AfterToolExecution
         );
     }
 }

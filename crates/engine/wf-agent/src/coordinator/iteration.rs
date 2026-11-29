@@ -20,6 +20,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use wf_execution_shared::hooks::HookHandlerRegistry;
+use wf_execution_shared::middleware::MiddlewareChain;
 use wf_execution_shared::types::execution_entity::ExecutionEntity;
 use wf_llm::LlmGateway;
 use wf_metrics::MetricsRegistry;
@@ -87,6 +88,10 @@ pub struct AgentIterationCoordinator {
     event_bus: Option<Arc<wf_core::EventBus>>,
     /// Shared hook receiver registry; hook points dispatch through it.
     hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Plugin middleware chain: LLM request/response shaping here, tool
+    /// argument/result shaping inside the tool coordinator (one chain, one
+    /// purpose marker per point).
+    middleware_chain: MiddlewareChain,
     token_warning_threshold: u32,
     /// Token usage tracking; disabled only by an explicit config switch.
     token_tracking_enabled: bool,
@@ -138,6 +143,7 @@ impl AgentIterationCoordinator {
             event_sink: None,
             event_bus: None,
             hook_handler_registry: None,
+            middleware_chain: MiddlewareChain::installed(),
             token_warning_threshold: DEFAULT_TOKEN_WARNING_THRESHOLD,
             token_tracking_enabled: true,
             general_description: None,
@@ -163,9 +169,11 @@ impl AgentIterationCoordinator {
         let file_scope = self.tool_coordinator.file_scope_config();
         let agent_checkpoint = self.tool_coordinator.agent_checkpoint_config();
         let subagent_tx = self.tool_coordinator.subagent_tx_config();
+        let middleware = self.tool_coordinator.middleware_config();
         self.tool_coordinator = ToolExecutionCoordinator::new(registry)
             .with_event_bus(self.event_bus.clone())
             .with_metrics(self.metrics.clone())
+            .with_middleware(middleware)
             .with_approval(options, handler)
             .with_checkpoint_session(file_observer)
             .with_file_scope(file_scope)
@@ -189,9 +197,11 @@ impl AgentIterationCoordinator {
         let file_scope = self.tool_coordinator.file_scope_config();
         let agent_checkpoint = self.tool_coordinator.agent_checkpoint_config();
         let subagent_tx = self.tool_coordinator.subagent_tx_config();
+        let middleware = self.tool_coordinator.middleware_config();
         self.tool_coordinator = ToolExecutionCoordinator::new(registry)
             .with_event_bus(self.event_bus.clone())
             .with_metrics(self.metrics.clone())
+            .with_middleware(middleware)
             .with_approval(approval_options, approval_handler)
             .with_visibility_store(store)
             .with_checkpoint_session(file_observer)
@@ -282,6 +292,15 @@ impl AgentIterationCoordinator {
         &self,
     ) -> Option<tokio::sync::mpsc::Sender<wf_types::events::ExecutionStreamEvent>> {
         self.tool_coordinator.subagent_tx_config()
+    }
+
+    /// Override the middleware chain for this run. Defaults to the
+    /// process-wide install; tests and nested runs that must stay
+    /// plugin-free pass [`MiddlewareChain::none`].
+    pub fn with_middleware_chain(mut self, chain: MiddlewareChain) -> Self {
+        self.middleware_chain = chain.clone();
+        self.tool_coordinator = self.tool_coordinator.with_middleware(chain);
+        self
     }
 
     /// Attach the event bus token usage and hook events are published to.

@@ -5,6 +5,7 @@
 //! any connection, publishing events as it goes; a client that disconnects
 //! loses the stream, not the answer.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
@@ -12,13 +13,16 @@ use tokio_util::sync::CancellationToken;
 use wf_execution_shared::conversation_tree::{self, TreeEditor};
 use wf_execution_shared::turn_accumulator::{AccumAction, TurnAccumulator};
 use wf_execution_shared::ChatSession;
+use wf_types::hook::{AFTER_CHAT_TURN, BEFORE_CHAT_TURN};
 use wf_types::llm::TokenUsageStats;
 use wf_types::message::{Message, MessageRole};
+use wf_types::conversation::SessionShape;
 use wf_types::{ConversationNode, MessageRef, Reply, ReplyState};
 
 use super::query::{current_fingerprint, session_allowed_tools, session_profile};
 use super::runtime::{self, InflightTurn, SessionRuntime};
 use super::{events, store};
+use crate::infra::chat_hooks;
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
 
@@ -88,6 +92,30 @@ impl GeneratedAnswer {
     }
 }
 
+/// Run one generated answer through `after-llm-invocation`.
+///
+/// Shaping happens before the body is persisted, so the tree hash is computed
+/// from the shaped text and a rewritten answer is not treated as stale. A
+/// failing or malformed rewrite keeps the original text.
+pub(crate) async fn shape_answer(
+    ctx: &ApiContext,
+    purpose: wf_execution_shared::middleware::MiddlewarePurpose,
+    attempt: u32,
+    message: Message,
+    usage: Option<&TokenUsageStats>,
+) -> Message {
+    use wf_execution_shared::middleware::llm::{apply_response, text_fingerprint, LlmResponseMeta};
+    let meta = LlmResponseMeta {
+        model: None,
+        prompt_tokens: usage.map(|usage| usage.prompt_tokens),
+        completion_tokens: usage.map(|usage| usage.completion_tokens),
+        raw_text_hash: text_fingerprint(&message.text_content()),
+    };
+    apply_response(&ctx.middleware_chain(), purpose, attempt, message, &meta)
+        .await
+        .0
+}
+
 /// Submit one turn: write the user node, claim the slot, start the driver.
 pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResult<TurnHandle> {
     let text = request.message.trim().to_string();
@@ -100,6 +128,9 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
     crate::infra::validation::validate_chat_input(&text, &images)?;
 
     super::require_chat_session(&ctx, &request.session_id).await?;
+    // A session the linear entry already served keeps its own history there;
+    // the tree entry answers with a migration hint instead of adopting it.
+    store::require_tree_shape(&ctx, &request.session_id).await?;
     let runtime = runtime::runtime_for(&request.session_id);
     let handle;
     {
@@ -111,6 +142,32 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
                 "session is already generating a turn".into(),
             ));
         }
+        // Gate the turn before anything is written: a denial must leave no
+        // user message and no pending node behind.
+        let mut gate_data = HashMap::new();
+        gate_data.insert(
+            "session_id".to_string(),
+            serde_json::Value::String(request.session_id.clone()),
+        );
+        gate_data.insert(
+            "message_chars".to_string(),
+            serde_json::Value::from(text.chars().count()),
+        );
+        gate_data.insert("image_count".to_string(), serde_json::Value::from(images.len()));
+        let gate = chat_hooks::fire_chat_hook(
+            &ctx,
+            &request.session_id,
+            BEFORE_CHAT_TURN,
+            gate_data,
+            &CancellationToken::new(),
+        )
+        .await;
+        if let Some(reason) = chat_hooks::gate_denial(&gate) {
+            return Err(ApiError::Conflict(format!(
+                "turn rejected by hook: {reason}"
+            )));
+        }
+        store::pin_session_shape(&ctx, &request.session_id, SessionShape::Tree).await?;
         let mut tree = store::load_or_adopt(&ctx, &request.session_id).await?;
         if let Some(expected) = request.if_version {
             if tree.version != expected {
@@ -417,9 +474,18 @@ pub(crate) async fn generate_answer(
         .await;
     }
 
+    let shaped = wf_execution_shared::middleware::llm::apply_request(
+        &ctx.middleware_chain(),
+        wf_execution_shared::middleware::MiddlewarePurpose::Chat,
+        0,
+        &request,
+    )
+    .await;
+    let request = shaped.0.as_ref();
+
     let mut stream = match ctx
         .llm_gateway
-        .generate_stream(&request, Some(cancel.clone()))
+        .generate_stream(request, Some(cancel.clone()))
         .await
     {
         Ok(stream) => stream,
@@ -464,14 +530,24 @@ pub(crate) async fn generate_answer(
     }
 
     match acc.assistant {
-        Some(message) => GeneratedAnswer {
-            message: Some(message),
-            usage: acc.usage,
-            state: ReplyState::Kept,
-            error: None,
-            base: Some(base),
-            trace: Vec::new(),
-        },
+        Some(message) => {
+            let message = shape_answer(
+                ctx,
+                wf_execution_shared::middleware::MiddlewarePurpose::Chat,
+                0,
+                message,
+                acc.usage.as_ref(),
+            )
+            .await;
+            GeneratedAnswer {
+                message: Some(message),
+                usage: acc.usage,
+                state: ReplyState::Kept,
+                error: None,
+                base: Some(base),
+                trace: Vec::new(),
+            }
+        }
         None => {
             // A stream that ends without a message still produced text in
             // most providers; keeping it as an interrupted answer is more
@@ -577,6 +653,14 @@ async fn generate_readonly_answer(
     };
     // Non-streaming: deliver the whole answer in one delta so SSE clients that
     // only render `turn.delta` still show it.
+    let message = shape_answer(
+        ctx,
+        wf_execution_shared::middleware::MiddlewarePurpose::ReadonlyToolRound,
+        0,
+        message,
+        usage.as_ref(),
+    )
+    .await;
     if let wf_types::message::MessageContentValue::Text(text) = &message.content {
         if !text.is_empty() {
             events::turn_delta(ctx, session_id, turn_id, node_id, text);
@@ -877,6 +961,45 @@ pub(crate) async fn converge_answer(
                     .await;
                 }
             }
+            // Observation point: the answer is durable and the status is
+            // recorded, so a handler sees the settled turn. A veto is recorded
+            // on the audit event and changes nothing, which is why this point
+            // is not a gate.
+            let mut data = HashMap::new();
+            data.insert(
+                "session_id".to_string(),
+                serde_json::Value::String(session_id.to_string()),
+            );
+            data.insert(
+                "turn_id".to_string(),
+                serde_json::Value::String(turn_id.to_string()),
+            );
+            data.insert(
+                "node_id".to_string(),
+                serde_json::Value::String(node_id.to_string()),
+            );
+            data.insert(
+                "state".to_string(),
+                serde_json::Value::String(answer.state.as_str().to_string()),
+            );
+            data.insert(
+                "answer_chars".to_string(),
+                serde_json::Value::from(
+                    answer
+                        .message
+                        .as_ref()
+                        .map(|message| message.text_content().chars().count())
+                        .unwrap_or(0),
+                ),
+            );
+            chat_hooks::fire_chat_hook(
+                ctx,
+                turn_id,
+                AFTER_CHAT_TURN,
+                data,
+                &CancellationToken::new(),
+            )
+            .await;
         }
         Err(error) => {
             events::turn_failed(

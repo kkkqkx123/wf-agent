@@ -119,8 +119,8 @@ pub use infra::events::{
     ExecutionListenerStats, ExecutionTimeline, ExecutionTimelinePhase, ExecutionTimelineSummary,
 };
 pub use infra::handler_chain::{
-    node_type_name, NoopPluginHandlerSource, PluginHandlerSource, PluginMiddlewareBridge,
-    PluginNodeAdapter, PluginNodeExecutor, TemplateSubgraphHandler,
+    node_type_name, NoopPluginHandlerSource, PluginHandlerSource, PluginNodeAdapter,
+    PluginNodeExecutor, TemplateSubgraphHandler,
 };
 pub use infra::persistence::{
     BufferedPersistenceLayer, NoOpPersistenceLayer, PersistenceHealth, PersistenceLayer,

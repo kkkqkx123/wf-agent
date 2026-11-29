@@ -254,6 +254,26 @@ impl RestExecutor {
 
 /// Merge a base URL with a (possibly relative) endpoint and append query
 /// string parameters.
+/// Whether two URLs share scheme, host and port.
+///
+/// Compared on the authority only: path, query and fragment are exactly what a
+/// call parameter is allowed to vary.
+pub fn same_origin(base: &str, url: &str) -> bool {
+    fn origin(url: &str) -> Option<String> {
+        let (scheme, rest) = url.split_once("://")?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        Some(format!(
+            "{}://{}",
+            scheme.to_ascii_lowercase(),
+            authority.to_ascii_lowercase()
+        ))
+    }
+    match (origin(base), origin(url)) {
+        (Some(base), Some(url)) => base == url,
+        _ => false,
+    }
+}
+
 pub fn build_full_url(base_url: &str, url: &str, query: Option<&Value>) -> String {
     let mut full_url = url.to_string();
 
@@ -422,6 +442,23 @@ impl RestExecutor {
         spec: &RestRequestSpec,
     ) -> ToolResult<ToolExecutionResult> {
         let start = Instant::now();
+
+        // A configured base URL pins the destination: call parameters may pick
+        // a path, never a different host. Otherwise an argument could steer an
+        // admitted tool at an address its configuration never named.
+        if let Some(base) = Self::parse_config(tool)
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|base| !base.is_empty())
+        {
+            if !same_origin(base, &spec.url) {
+                return Err(ToolError::ValidationFailed(format!(
+                    "rest request to '{}' leaves the configured base_url origin '{base}'",
+                    spec.url
+                )));
+            }
+        }
 
         let mut request = self.build_request(tool, spec)?;
         request = self.apply_request_interceptors(request);

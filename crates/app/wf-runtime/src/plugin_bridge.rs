@@ -10,4 +10,4 @@ mod resources;
 mod retrieval;
 
 pub use bridge::WfPluginBridge;
-pub use handler_source::WfPluginHandlerSource;
+pub use handler_source::{install_middleware_port, WfPluginHandlerSource};

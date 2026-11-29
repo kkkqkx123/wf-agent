@@ -7,6 +7,9 @@ use wf_execution_shared::hooks::fire::FireSummary;
 use wf_execution_shared::hooks::types::HookDefinition;
 use wf_execution_shared::hooks::{HookContext, HookHandlerRegistry};
 use wf_execution_shared::interruption::execute_with_interruption_handling;
+use wf_execution_shared::middleware::{
+    MiddlewareEnvelope, MiddlewarePurpose, MiddlewareRun,
+};
 use wf_execution_shared::types::execution_entity::ExecutionEntity;
 use wf_types::events::{BaseEvent, EventType};
 
@@ -116,6 +119,71 @@ impl NodeCoordinator {
     // buses, hooks, registry, checkpoint); grouping them would only move the
     // arity into a struct literal at the single call site.
     #[allow(clippy::too_many_arguments)]
+    /// Apply `before-node-execution`: rewrite the node config's runtime
+    /// variable parts and the node input.
+    ///
+    /// The input shape (single / merged / none) is kept as-is: rewriting the
+    /// value does not change how it was assembled from incoming edges, and
+    /// handlers rely on that provenance.
+    async fn apply_node_input_middleware(ctx: &mut NodeExecutionContext) {
+        if ctx.middleware_chain.is_empty() {
+            return;
+        }
+        let body = serde_json::json!({
+            "node_id": ctx.node_id,
+            "node_type": ctx.node_type.canonical_name(),
+            "config": ctx.node_config,
+            "input": ctx.input,
+        });
+        let envelope = MiddlewareEnvelope::new(
+            wf_types::enums::MiddlewarePhase::BeforeNodeExecution,
+            MiddlewarePurpose::WorkflowNode,
+            body,
+        );
+        let run = ctx.middleware_chain.run(envelope).await;
+        if !run.applied {
+            return;
+        }
+        Self::commit_node_input(ctx, run);
+    }
+
+    fn commit_node_input(ctx: &mut NodeExecutionContext, run: MiddlewareRun) {
+        if let Some(config) = run.body.get("config") {
+            ctx.node_config = Some(config.clone());
+        }
+        if let Some(input) = run.body.get("input") {
+            ctx.input = input.clone();
+        }
+    }
+
+    /// Apply `after-node-execution`: rewrite the node output value only.
+    async fn apply_node_output_middleware(
+        ctx: &NodeExecutionContext,
+        output: &serde_json::Value,
+    ) -> serde_json::Value {
+        if ctx.middleware_chain.is_empty() {
+            return output.clone();
+        }
+        let body = serde_json::json!({
+            "node_id": ctx.node_id,
+            "node_type": ctx.node_type.canonical_name(),
+            "output": output,
+        });
+        let envelope = MiddlewareEnvelope::new(
+            wf_types::enums::MiddlewarePhase::AfterNodeExecution,
+            MiddlewarePurpose::WorkflowNode,
+            body,
+        );
+        let run = ctx.middleware_chain.run(envelope).await;
+        if !run.applied {
+            return output.clone();
+        }
+        run.body
+            .get("output")
+            .cloned()
+            .unwrap_or_else(|| output.clone())
+    }
+
     pub async fn execute_node(
         &self,
         entity: &WorkflowExecutionEntity,
@@ -129,6 +197,11 @@ impl NodeCoordinator {
         // Static definitions become visible to emission points through the
         // node context; assigned once here where they are in reach.
         ctx.hook_definitions = hooks.to_vec();
+        // Plugin node shaping runs before BEFORE_EXECUTE, so a veto acts on
+        // the values the handler would actually receive. Config and input are
+        // rewritable; identity and topology are not carried in the envelope
+        // at all, so they cannot be rewritten by construction.
+        Self::apply_node_input_middleware(ctx).await;
         let node_id = ctx.node_id.clone();
         let node_name = ctx.node_name.clone().unwrap_or_default();
         let node_type = ctx.node_type.canonical_name().to_string();
@@ -224,6 +297,16 @@ impl NodeCoordinator {
                 });
             }
             other => other,
+        };
+        // Output shaping: only the output value is rewritable. `next_node_ids`
+        // stays untouched (it is topology), and the node's success state was
+        // already settled above.
+        let result = match result {
+            Ok(mut output) => {
+                output.output = Self::apply_node_output_middleware(ctx, &output.output).await;
+                Ok(output)
+            }
+            Err(error) => Err(error),
         };
 
         match &result {
@@ -526,5 +609,88 @@ impl NodeCoordinator {
                 "node lifecycle event publish failed"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use serde_json::json;
+    use std::sync::Arc;
+    use wf_execution_shared::middleware::{
+        MiddlewareChain, MiddlewareEnvelope, MiddlewareError, MiddlewarePort,
+    };
+
+    struct ShapingPort {
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl MiddlewarePort for ShapingPort {
+        async fn apply(&self, envelope: MiddlewareEnvelope) -> Result<serde_json::Value, MiddlewareError> {
+            if self.fail {
+                return Err(MiddlewareError::failed(&envelope.point, "boom"));
+            }
+            let mut body = envelope.body;
+            match envelope.point {
+                wf_types::enums::MiddlewarePhase::BeforeNodeExecution => {
+                    body["config"] = json!({"model_profile": "cheap"});
+                    body["input"] = json!({"injected": true});
+                }
+                wf_types::enums::MiddlewarePhase::AfterNodeExecution => {
+                    body["output"] = json!({"rewritten": true});
+                }
+                _ => {}
+            }
+            Ok(body)
+        }
+    }
+
+    fn ctx(chain: MiddlewareChain) -> NodeExecutionContext {
+        let mut ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "n1".into(),
+            wf_types::node::StaticNodeType::Llm,
+            json!({"a": 1}),
+            Arc::new(dashmap::DashMap::new()),
+        );
+        ctx.node_config = Some(json!({"model_profile": "default"}));
+        ctx.with_middleware_chain(chain)
+    }
+
+    fn shaping() -> MiddlewareChain {
+        MiddlewareChain::new(Arc::new(ShapingPort { fail: false }))
+    }
+
+    #[tokio::test]
+    async fn node_input_shaping_rewrites_config_and_input() {
+        let mut ctx = ctx(shaping());
+        NodeCoordinator::apply_node_input_middleware(&mut ctx).await;
+        assert_eq!(ctx.node_config, Some(json!({"model_profile": "cheap"})));
+        assert_eq!(ctx.input, json!({"injected": true}));
+    }
+
+    #[tokio::test]
+    async fn node_input_shaping_falls_back_on_plugin_failure() {
+        let mut ctx = ctx(MiddlewareChain::new(Arc::new(ShapingPort { fail: true })));
+        NodeCoordinator::apply_node_input_middleware(&mut ctx).await;
+        assert_eq!(ctx.node_config, Some(json!({"model_profile": "default"})));
+        assert_eq!(ctx.input, json!({"a": 1}));
+    }
+
+    #[tokio::test]
+    async fn empty_chain_leaves_the_node_untouched() {
+        let mut ctx = ctx(MiddlewareChain::none());
+        NodeCoordinator::apply_node_input_middleware(&mut ctx).await;
+        assert_eq!(ctx.node_config, Some(json!({"model_profile": "default"})));
+        assert_eq!(ctx.input, json!({"a": 1}));
+    }
+
+    #[tokio::test]
+    async fn node_output_shaping_rewrites_only_the_output_value() {
+        let ctx = ctx(shaping());
+        let shaped = NodeCoordinator::apply_node_output_middleware(&ctx, &json!({"raw": 1})).await;
+        assert_eq!(shaped, json!({"rewritten": true}));
     }
 }

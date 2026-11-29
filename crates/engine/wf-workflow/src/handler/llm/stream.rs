@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use wf_execution_shared::context::NodeExecutionContext;
+use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+use wf_execution_shared::middleware::MiddlewarePurpose;
 use wf_types::events::EventType;
 use wf_types::llm::{LlmRequest, MessageStreamEvent};
 
@@ -48,6 +50,16 @@ pub async fn run_streaming_request(
     token_tracking_enabled: bool,
     token_warning_threshold: u64,
 ) -> WorkflowResult<StreamOutcome> {
+    // Request shaping is shared with the blocking path; a stream that
+    // skipped it would bypass every shaping plugin.
+    let shaped = apply_request(
+        &ctx.middleware_chain,
+        MiddlewarePurpose::WorkflowNode,
+        0,
+        request,
+    )
+    .await;
+    let request = shaped.0.as_ref();
     let mut stream = match gateway
         .generate_stream(request, ctx.cancellation.clone())
         .await
@@ -196,8 +208,36 @@ pub async fn run_streaming_request(
     if token_tracking_enabled {
         emit_token_usage_events(ctx, token_warning_threshold, request).await;
     }
+    // Response shaping applies to the synthesized final message and its
+    // aggregated text together, so downstream nodes read one consistent value.
+    let mut aggregated = content_parts.concat();
+    let final_response = match final_response {
+        Some(mut response) => {
+            let meta = wf_execution_shared::middleware::llm::LlmResponseMeta {
+                model: (!response.model.is_empty()).then(|| response.model.clone()),
+                prompt_tokens: response.usage.as_ref().map(|usage| usage.prompt_tokens),
+                completion_tokens: response.usage.as_ref().map(|usage| usage.completion_tokens),
+                raw_text_hash: text_fingerprint(&aggregated),
+            };
+            let (message, applied) = apply_response(
+                &ctx.middleware_chain,
+                MiddlewarePurpose::WorkflowNode,
+                0,
+                response.message.clone(),
+                &meta,
+            )
+            .await;
+            if applied {
+                aggregated = message_to_text(&message);
+                response.message = message;
+                response.content = Some(aggregated.clone());
+            }
+            Some(response)
+        }
+        None => None,
+    };
     Ok(StreamOutcome {
-        aggregated_content: Some(content_parts.concat()),
+        aggregated_content: Some(aggregated),
         final_response,
     })
 }

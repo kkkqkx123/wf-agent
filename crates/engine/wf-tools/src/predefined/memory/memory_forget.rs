@@ -44,7 +44,7 @@ impl StatefulInstance for MemoryForgetInstance {
             .ok_or_else(|| {
                 ToolError::ValidationFailed("Missing or invalid 'key' parameter".into())
             })?;
-        let removed = self.store.memory.remove(key).is_some();
+        let removed = self.store.memory().remove(key);
         Ok(serde_json::json!({ "removed": removed, "key": key }))
     }
 }

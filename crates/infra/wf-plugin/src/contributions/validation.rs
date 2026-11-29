@@ -7,7 +7,10 @@
 
 use std::str::FromStr;
 
+use wf_types::enums::MiddlewarePhase;
+
 use super::types::ContributionType;
+use crate::manifest::PluginPermission;
 
 /// Check that a contribution type is recognized.
 pub fn is_valid_contribution_type(contribution_type: &str) -> bool {
@@ -29,6 +32,27 @@ pub fn validate_contribution(
         ));
     }
     None
+}
+
+/// Capability table for middleware points: a point that can reshape model
+/// or tool traffic requires the matching permission.
+///
+/// Node and workflow points need no permission: a plugin can already author a
+/// workflow containing those nodes through the unprivileged `workflow`
+/// contribution, so gating them would protect nothing. The table is the
+/// single place the mapping lives; adding a point means adding a row, never a
+/// new check.
+pub fn required_permission_for_phase(phase: &MiddlewarePhase) -> Option<PluginPermission> {
+    match phase {
+        MiddlewarePhase::BeforeLlmInvocation | MiddlewarePhase::AfterLlmInvocation => {
+            Some(PluginPermission::Llm)
+        }
+        MiddlewarePhase::BeforeToolExecution | MiddlewarePhase::AfterToolExecution => {
+            Some(PluginPermission::Tool)
+        }
+        // Node and workflow points carry no permission: see the doc comment.
+        _ => None,
+    }
 }
 
 /// Validate a raw kebab-case contribution type string (e.g. from a
@@ -81,6 +105,21 @@ mod tests {
         // Keys are trimmed for the emptiness check only; the original key
         // is registered unchanged.
         assert!(validate_contribution("p1", ContributionType::EventHandler, "on_error").is_none());
+    }
+
+    #[test]
+    fn middleware_points_require_the_matching_permission() {
+        use PluginPermission::*;
+        for (phase, expected) in [
+            (MiddlewarePhase::BeforeLlmInvocation, Some(Llm)),
+            (MiddlewarePhase::AfterLlmInvocation, Some(Llm)),
+            (MiddlewarePhase::BeforeToolExecution, Some(Tool)),
+            (MiddlewarePhase::AfterToolExecution, Some(Tool)),
+            (MiddlewarePhase::BeforeNodeExecution, None),
+            (MiddlewarePhase::AfterWorkflowExecution, None),
+        ] {
+            assert_eq!(required_permission_for_phase(&phase), expected, "{phase:?}");
+        }
     }
 
     #[test]

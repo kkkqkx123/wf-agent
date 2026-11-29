@@ -21,11 +21,19 @@
 
 当前仅有两个压缩专用挂点，均面向命名策略。
 
-### 2.1 规划建议
+### 2.1 策略决策（现状：不提供建议通道）
 
-插件通过 `compaction-advisor` 贡献规划建议。契约定义在 `crates/foundation/wf-plugin-sdk/src/contributions.rs`，类型注册在 `crates/infra/wf-plugin/src/contributions/types.rs`，原生后端分发在 `crates/infra/wf-plugin/src/native/plugin.rs`，运行时桥接在 `crates/app/wf-runtime/src/plugin_bridge/advisors.rs`，引擎侧进程级注册表与调用点在 `crates/engine/wf-execution-shared/src/compaction.rs`。
+压缩的扩张方式当前只有一种：实现完整的 `CompactionEngine` 贡献
+（`crates/engine/wf-execution-shared/src/compaction/engine.rs` 定义契约，
+`registry.rs` 持有注册表，内置实现见 `builtin.rs`）。
 
-语义为纯整形建议：引擎拥有阈值、版本锚点、写回与审计，插件只建议压哪些区间与删哪些小块。输入为决策快照，输出为条目与丢弃集合。引擎对输出做全量校验与钳制，未知块、越界下标、超配额均被丢弃或截断。缺失、失败或空建议一律回退内建规划。
+早期设计过一条"规划建议"通道（插件建议压哪些区间、丢哪些块，引擎校验夹取），
+该通道已下线：建议通道既不能真正决定压缩行为，又与引擎替换在同一位置形成两套机制，
+插件作者无法判断该实现哪个。想要微调的部署走内置引擎的配置项，想要换策略的实现完整引擎。
+
+仍存在的缺口是"按租户、预算或上下文类型动态选择策略"：压缩发生在请求装配之前，
+中间件的 `before-llm-invocation` 覆盖不到。这一缺口应由"压缩策略选择器"承担，
+不重建建议通道。
 
 ### 2.2 执行链替换
 
@@ -33,7 +41,7 @@
 
 ### 2.3 现有覆盖
 
-已覆盖：新策略的分块规划建议、总结链整体替换、建议的合法性兜底、插件卸载时的注册表清理。
+已覆盖：整条压缩链的策略替换（引擎贡献或同名工作流模板）、插件卸载时的注册表清理。
 
 未覆盖：阈值与判定本身、预算推导、块同步、版本锚点与写回、检查点、交接、重试超时与降级、词元估算、工具蒸馏与文件去重。这些全部由引擎独占，插件无钩子。
 

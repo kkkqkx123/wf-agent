@@ -5,6 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 use wf_execution_shared::hooks::HookContext;
 use wf_execution_shared::hooks::HookHandlerRegistry;
+use wf_execution_shared::middleware::tool::{apply_arguments, apply_result};
+use wf_execution_shared::middleware::{MiddlewareChain, MiddlewarePurpose};
 use wf_execution_shared::types::execution_entity::ExecutionEntity;
 use wf_metrics::MetricsRegistry;
 use wf_tools::registry::ToolRegistry;
@@ -41,6 +43,9 @@ pub struct ToolExecutionCoordinator {
     event_bus: Option<Arc<wf_core::EventBus>>,
     /// Shared hook receiver registry; hook points dispatch through it.
     hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Plugin middleware chain: arguments are shaped before approval, results
+    /// after execution. Shares the run's chain with the LLM points.
+    middleware: MiddlewareChain,
     mode: ToolExecutionMode,
     metrics: Option<Arc<MetricsRegistry>>,
     approval: ToolApprovalGate,
@@ -79,6 +84,7 @@ impl ToolExecutionCoordinator {
             tool_registry,
             event_bus: None,
             hook_handler_registry: None,
+            middleware: MiddlewareChain::installed(),
             mode: ToolExecutionMode::default(),
             metrics: None,
             approval: ToolApprovalGate::new(None, None),
@@ -112,6 +118,18 @@ impl ToolExecutionCoordinator {
     ) -> Self {
         self.hook_handler_registry = registry;
         self
+    }
+
+    /// Inject the plugin middleware chain for the tool points. Rebuilds of
+    /// this coordinator must carry it forward, like the approval wiring.
+    pub fn with_middleware(mut self, chain: MiddlewareChain) -> Self {
+        self.middleware = chain;
+        self
+    }
+
+    /// The chain this coordinator holds, so a rebuild preserves it.
+    pub fn middleware_config(&self) -> MiddlewareChain {
+        self.middleware.clone()
     }
 
     pub fn with_mode(mut self, mode: ToolExecutionMode) -> Self {
@@ -381,6 +399,70 @@ impl ToolExecutionCoordinator {
         }
     }
 
+    /// Plugin argument shaping, applied once per call before any gate that
+    /// inspects the arguments.
+    ///
+    /// It must run before approval, not after: the approval prompt (human or
+    /// policy) has to review the arguments that will actually execute, and
+    /// the hook gate has to veto the same values. Returns the calls unchanged
+    /// (no clone) when no plugin is wired.
+    async fn shape_tool_arguments(&self, tool_calls: &[LlmToolCall]) -> Vec<LlmToolCall> {
+        if self.middleware.is_empty() {
+            return Vec::new();
+        }
+        let mut shaped = Vec::with_capacity(tool_calls.len());
+        for tc in tool_calls {
+            let (arguments, applied) = apply_arguments(
+                &self.middleware,
+                MiddlewarePurpose::AgentIteration,
+                0,
+                &tc.function.name,
+                &tc.id,
+                &tc.function.arguments,
+            )
+            .await;
+            let mut tc = tc.clone();
+            if applied {
+                tc.function.arguments = arguments;
+            }
+            shaped.push(tc);
+        }
+        shaped
+    }
+
+    /// Apply argument shaping in place, falling back to the caller's slice
+    /// when nothing was rewritten.
+    async fn shaped_or_original(&self, tool_calls: &[LlmToolCall]) -> Vec<LlmToolCall> {
+        let shaped = self.shape_tool_arguments(tool_calls).await;
+        if shaped.is_empty() {
+            tool_calls.to_vec()
+        } else {
+            shaped
+        }
+    }
+
+    /// Plugin result shaping: text only, failure stays failure.
+    async fn shape_tool_result(&self, tc: &LlmToolCall, message: Message, ok: bool) -> Message {
+        let wf_types::message::MessageContentValue::Text(text) = &message.content else {
+            return message;
+        };
+        let (shaped, applied) = apply_result(
+            &self.middleware,
+            MiddlewarePurpose::AgentIteration,
+            0,
+            &tc.function.name,
+            ok,
+            text,
+        )
+        .await;
+        if !applied {
+            return message;
+        }
+        let mut message = message;
+        message.content = wf_types::message::MessageContentValue::Text(shaped);
+        message
+    }
+
     pub(crate) fn build_rejection_message(&self, tc: &LlmToolCall, reason: &str) -> Message {
         rejection_message(&self.rejection_builder, tc, reason)
     }
@@ -405,6 +487,11 @@ impl ToolExecutionCoordinator {
         entity: &AgentLoopEntity,
         tc: &LlmToolCall,
     ) -> Result<LlmToolCall, Box<(Message, String)>> {
+        // Argument shaping precedes the exposure gate and approval, exactly
+        // like the batch path; the returned call carries the shaped
+        // arguments into execution.
+        let shaped = self.shaped_or_original(std::slice::from_ref(tc)).await;
+        let tc = &shaped[0];
         if let Some(reason) = self.direct_gate_rejection(entity, &tc.function.name).await {
             return Err(Box::new((
                 self.build_rejection_message(tc, &reason),
@@ -446,6 +533,10 @@ impl ToolExecutionCoordinator {
         entity: &AgentLoopEntity,
         tool_calls: &[LlmToolCall],
     ) -> AgentResult<Vec<Message>> {
+        // Plugin argument shaping precedes every gate below, so approval and
+        // the BEFORE hook both see the arguments that will execute.
+        let shaped = self.shaped_or_original(tool_calls).await;
+        let tool_calls = shaped.as_slice();
         // Exposure gate first: hidden/gated/discoverable-direct calls are
         // rejected without consuming approval interactions; the remaining
         // calls go through the approval batch.
@@ -549,6 +640,9 @@ impl ToolExecutionCoordinator {
         entity: &AgentLoopEntity,
         tool_calls: &[LlmToolCall],
     ) -> AgentResult<Vec<Message>> {
+        // Same insertion point as the sequential path.
+        let shaped = self.shaped_or_original(tool_calls).await;
+        let tool_calls = shaped.as_slice();
         let gate_rejections = self.direct_gate_rejections(entity, tool_calls).await;
         let allowed: Vec<LlmToolCall> = tool_calls
             .iter()
@@ -742,8 +836,13 @@ impl ToolExecutionCoordinator {
                         }
                     }
                     match outcome {
-                        TaskOutcome::Ok(msg) | TaskOutcome::Rejected(msg) => {
-                            messages[idx] = Some(msg);
+                        TaskOutcome::Ok(msg) => {
+                            messages[idx] =
+                                Some(self.shape_tool_result(&tool_calls[idx], msg, true).await);
+                        }
+                        TaskOutcome::Rejected(msg) => {
+                            messages[idx] =
+                                Some(self.shape_tool_result(&tool_calls[idx], msg, false).await);
                         }
                         TaskOutcome::Failed(failure) => {
                             let msg = failure_message(
@@ -752,7 +851,8 @@ impl ToolExecutionCoordinator {
                                 Some(&tool_calls[idx].function.name),
                                 workdir_of(&self.file_scope),
                             );
-                            messages[idx] = Some(msg);
+                            messages[idx] =
+                                Some(self.shape_tool_result(&tool_calls[idx], msg, false).await);
                             if self.cancel_on_failure {
                                 set.abort_all();
                                 aborted = true;
@@ -859,7 +959,7 @@ impl ToolExecutionCoordinator {
             subagent_tx: self.subagent_tx.clone(),
         });
         match run_tool(&ctx, tc, entity.id(), &entity.state).await {
-            Ok(msg) => (msg, None),
+            Ok(msg) => (self.shape_tool_result(tc, msg, true).await, None),
             Err(failure) => {
                 let msg = failure_message(
                     &failure,
@@ -867,6 +967,7 @@ impl ToolExecutionCoordinator {
                     Some(&tc.function.name),
                     workdir_of(&self.file_scope),
                 );
+                let msg = self.shape_tool_result(tc, msg, false).await;
                 (msg, Some(failure))
             }
         }
@@ -887,16 +988,19 @@ impl ToolExecutionCoordinator {
             tool_call_id: Some(tc.id.clone()),
             subagent_tx: self.subagent_tx.clone(),
         });
-        Ok(run_tool(&ctx, tc, entity.id(), &entity.state)
-            .await
-            .unwrap_or_else(|failure| {
+        let (message, ok) = match run_tool(&ctx, tc, entity.id(), &entity.state).await {
+            Ok(message) => (message, true),
+            Err(failure) => (
                 failure_message(
                     &failure,
                     Some(&tc.id),
                     Some(&tc.function.name),
                     workdir_of(&self.file_scope),
-                )
-            }))
+                ),
+                false,
+            ),
+        };
+        Ok(self.shape_tool_result(tc, message, ok).await)
     }
 
     /// Combine the entity abort signal with an optional external cancellation

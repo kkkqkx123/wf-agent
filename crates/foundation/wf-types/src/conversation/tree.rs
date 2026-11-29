@@ -31,6 +31,35 @@ pub enum TreeKind {
     Graft,
 }
 
+/// Which entry a chat session was created through. A session is either an
+/// append-only linear conversation (`/chat`) or a branch tree
+/// (`/chat/sessions/{id}/...`); the same `session_id` must not serve both,
+/// because each shape keeps its own history and would silently mask the
+/// other's.
+///
+/// The marker is written on the session record and never flips: a session
+/// that was used linearly keeps `Linear` even if a tree is later requested,
+/// and the tree entry answers with a migration hint instead of adopting the
+/// linear history behind the caller's back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionShape {
+    /// Append-only history in the message store, no tree document.
+    Linear,
+    /// One conversation tree document per session.
+    Tree,
+}
+
+impl SessionShape {
+    /// Stable wire name used in errors and stored records.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Tree => "tree",
+        }
+    }
+}
+
 /// What one node contributes to the context.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +91,17 @@ pub enum ReplyState {
 }
 
 impl ReplyState {
+    /// Stable wire name, shared by the reply view, hook payloads and errors.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Kept => "kept",
+            Self::Discarded => "discarded",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        }
+    }
+
     /// Whether the reply (and its tool trace) is part of the context and of
     /// the digest a child node folds on.
     pub fn in_context(self) -> bool {

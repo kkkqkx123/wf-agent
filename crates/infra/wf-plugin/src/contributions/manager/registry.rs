@@ -1,4 +1,5 @@
 use super::*;
+use crate::manifest::PluginPermission;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum OverridePolicy {
@@ -10,6 +11,10 @@ pub enum OverridePolicy {
 
 pub struct ContributionManager {
     pub(crate) current_plugin_id: RwLock<String>,
+    /// Permissions declared by the manifest of the plugin whose registration
+    /// session is open. Registration-time capability checks read this; the
+    /// backends never do, so one gate covers Lua, Native and Wasm alike.
+    pub(crate) current_plugin_permissions: RwLock<Vec<PluginPermission>>,
     pub(crate) override_policy: RwLock<OverridePolicy>,
     pub(crate) node_type_registry: Registry<String, Arc<dyn PluginNodeHandler>>,
     pub(crate) tool_type_registry: Registry<String, Arc<dyn PluginToolExecutor>>,
@@ -74,6 +79,7 @@ impl ContributionManager {
     pub fn new() -> Self {
         Self {
             current_plugin_id: RwLock::new(String::new()),
+            current_plugin_permissions: RwLock::new(Vec::new()),
             override_policy: RwLock::new(OverridePolicy::Forbid),
             node_type_registry: Registry::new(),
             tool_type_registry: Registry::new(),
@@ -111,8 +117,24 @@ impl ContributionManager {
         *wf_common::lock::write_ok(self.override_policy.write()) = policy;
     }
 
+    /// Open a registration session for `plugin_id` with no declared
+    /// permissions. Capability-gated contributions (middleware on the LLM,
+    /// tool and CLI points) are rejected under this session; production
+    /// activation goes through [`Self::start_registration_with_permissions`].
     pub fn start_registration(&self, plugin_id: &str) {
+        self.start_registration_with_permissions(plugin_id, Vec::new());
+    }
+
+    /// Open a registration session carrying the manifest's declared
+    /// permissions, so capability-gated contributions can be checked before
+    /// they land in a registry.
+    pub fn start_registration_with_permissions(
+        &self,
+        plugin_id: &str,
+        permissions: Vec<PluginPermission>,
+    ) {
         *wf_common::lock::write_ok(self.current_plugin_id.write()) = plugin_id.to_owned();
+        *wf_common::lock::write_ok(self.current_plugin_permissions.write()) = permissions;
     }
 
     pub fn as_registrar(&self) -> RegistrarGuard<'_> {

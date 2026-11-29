@@ -7,10 +7,87 @@
 use wf_execution_shared::conversation_tree::{self, adopt, DigestIndex, TreeEditor};
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::conversation_tree::ConversationTreeStorageAdapter;
+use wf_types::conversation::SessionShape;
 use wf_types::{ConversationTree, ReplyState, TreeKind};
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
+
+/// The shape a session was created through, `None` when it has not been used
+/// yet.
+pub async fn session_shape(ctx: &ApiContext, session_id: &str) -> Option<SessionShape> {
+    ctx.storage
+        .agent_execution
+        .load(session_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|record| record.context)
+        .and_then(|context| context.session_shape)
+}
+
+/// Pin the session's shape the first time it is used.
+///
+/// A session that already has the other shape is not rewritten: the entry
+/// that notices the mismatch rejects the request long before reaching here,
+/// so this is a write-once marker rather than a switch.
+pub async fn pin_session_shape(
+    ctx: &ApiContext,
+    session_id: &str,
+    shape: SessionShape,
+) -> ApiResult<()> {
+    let Some(mut record) = ctx.storage.agent_execution.load(session_id).await? else {
+        return Ok(());
+    };
+    let mut context = record.context.take().unwrap_or_default();
+    match context.session_shape {
+        Some(existing) if existing != shape => {
+            return Err(ApiError::Conflict(format!(
+                "session '{session_id}' is a {} session and cannot become a {} session",
+                existing.as_str(),
+                shape.as_str()
+            )));
+        }
+        Some(_) => {
+            record.context = Some(context);
+            return Ok(());
+        }
+        None => context.session_shape = Some(shape),
+    }
+    record.context = Some(context);
+    ctx.storage
+        .agent_execution
+        .save(&record)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Reject a session that belongs to the linear chat entry.
+///
+/// Both entries keep their own history for the same `session_id`; serving a
+/// tree request from a linear session would either lose that history or
+/// present an adopted copy that silently diverges from what the linear entry
+/// keeps writing.
+pub async fn require_tree_shape(ctx: &ApiContext, session_id: &str) -> ApiResult<()> {
+    if session_shape(ctx, session_id).await == Some(SessionShape::Linear) {
+        return Err(ApiError::Conflict(format!(
+            "session '{session_id}' is a linear chat session; start a tree session with POST /chat/sessions or keep using the linear chat endpoint"
+        )));
+    }
+    Ok(())
+}
+
+/// Reject a session that belongs to the conversation tree.
+pub async fn require_linear_shape(ctx: &ApiContext, session_id: &str) -> ApiResult<()> {
+    if session_shape(ctx, session_id).await == Some(SessionShape::Tree)
+        || load_existing(ctx, session_id).await?.is_some()
+    {
+        return Err(ApiError::Conflict(format!(
+            "session '{session_id}' belongs to a conversation tree; use the tree endpoints under /chat/sessions/{session_id}"
+        )));
+    }
+    Ok(())
+}
 
 /// Load the session's tree, adopting the stored linear history when the
 /// session predates the tree.
@@ -18,10 +95,15 @@ use crate::infra::error::{ApiError, ApiResult};
 /// Adoption is read-only: a session that is only read never gains a tree
 /// document, so an untouched conversation costs no write. The first mutating
 /// request persists the adopted tree through [`save_tree`].
+///
+/// A session the linear entry already used is never adopted: the caller must
+/// start a tree session instead, otherwise the same history would exist in
+/// two shapes.
 pub async fn load_or_adopt(ctx: &ApiContext, session_id: &str) -> ApiResult<ConversationTree> {
     if let Some(tree) = load_existing(ctx, session_id).await? {
         return Ok(tree);
     }
+    require_tree_shape(ctx, session_id).await?;
     let history = crate::agent::agent_message::conversation_history(ctx, session_id, None).await?;
     let profile_id = ctx
         .storage
@@ -174,6 +256,7 @@ pub async fn create_session(
         allowed_tools,
     )
     .await?;
+    pin_session_shape(ctx, &session_id, SessionShape::Tree).await?;
     Ok(tree)
 }
 

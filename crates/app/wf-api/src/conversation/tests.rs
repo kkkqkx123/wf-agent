@@ -378,3 +378,139 @@ async fn a_rewritten_answer_becomes_the_new_baseline() {
         "the machine answer is archived, not lost"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Session shape and chat hook gating
+// ---------------------------------------------------------------------------
+
+use crate::infra::error::ApiError;
+use wf_execution_shared::hooks::{HookContext, HookHandler, HookHandlerRegistry, HookOutcome};
+use wf_types::conversation::SessionShape;
+
+fn ctx_with_hooks(replies: &[&str], registry: Arc<HookHandlerRegistry>) -> Arc<ApiContext> {
+    let mock = Arc::new(MockLlmClient::new());
+    for reply in replies {
+        mock.script(LlmResponseSpec::text(*reply));
+    }
+    let gateway = Arc::new(LlmGateway::new());
+    gateway.register_mock("mock", mock);
+    let ctx = ApiContext::from_runtime_parts(
+        Arc::new(StorageContext::new_memory()),
+        Arc::new(ResourceRegistries::new()),
+        Arc::new(wf_core::EventBus::new(64)),
+        gateway,
+        Arc::new(wf_tools::create_default_tool_registry()),
+        None,
+    )
+    .with_hook_handler_registry(registry);
+    Arc::new(ctx)
+}
+
+struct VetoTurn;
+
+#[async_trait::async_trait]
+impl HookHandler for VetoTurn {
+    fn name(&self) -> &str {
+        "veto-turn"
+    }
+
+    async fn on_point(&self, _ctx: &HookContext) -> HookOutcome {
+        HookOutcome::Veto {
+            reason: "policy: no turns today".to_string(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn tree_entry_rejects_a_linear_session() {
+    let ctx = make_ctx(&["hello"]);
+    let session_id = "linear-session";
+    store::record_session(&ctx, session_id, Some("mock"), None, None)
+        .await
+        .expect("session record");
+    store::pin_session_shape(&ctx, session_id, SessionShape::Linear)
+        .await
+        .expect("shape pinned");
+
+    let result = submit_turn(
+        ctx.clone(),
+        TurnRequest {
+            session_id: session_id.to_string(),
+            profile_id: Some("mock".to_string()),
+            message: "hi".to_string(),
+            ..TurnRequest::default()
+        },
+    )
+    .await;
+    match result {
+        Err(ApiError::Conflict(message)) => {
+            assert!(message.contains("linear"), "unexpected message: {message}");
+        }
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert!(
+        store::load_existing(&ctx, session_id)
+            .await
+            .expect("load runs")
+            .is_none(),
+        "a rejected tree entry must not adopt or create a tree"
+    );
+}
+
+#[tokio::test]
+async fn linear_entry_rejects_a_tree_session() {
+    let ctx = make_ctx(&["hello"]);
+    let session_id = session(&ctx).await;
+
+    let result = crate::chat::stream(
+        &ctx,
+        crate::chat::ChatTurnParams {
+            profile_id: "mock".to_string(),
+            message: "hi".to_string(),
+            images: Vec::new(),
+            session_id: Some(session_id.clone()),
+            directory: None,
+        },
+    )
+    .await;
+    match result {
+        Err(ApiError::Conflict(message)) => {
+            assert!(
+                message.contains("conversation tree"),
+                "unexpected message: {message}"
+            );
+        }
+        Ok(_) => panic!("expected a conflict, got a stream"),
+        Err(other) => panic!("expected a conflict, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn before_chat_turn_veto_rejects_the_turn_before_any_write() {
+    let registry = Arc::new(HookHandlerRegistry::new());
+    registry.register(wf_types::hook::BEFORE_CHAT_TURN, Arc::new(VetoTurn), 10);
+    let ctx = ctx_with_hooks(&["hello"], registry);
+    let session_id = session(&ctx).await;
+
+    let result = submit_turn(
+        ctx.clone(),
+        TurnRequest {
+            session_id: session_id.clone(),
+            profile_id: Some("mock".to_string()),
+            message: "hi".to_string(),
+            ..TurnRequest::default()
+        },
+    )
+    .await;
+    match result {
+        Err(ApiError::Conflict(message)) => {
+            assert!(message.contains("policy"), "unexpected message: {message}");
+        }
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    // Nothing was written: the tree still has no turn under the root.
+    let tree = store::require_tree(&ctx, &session_id)
+        .await
+        .expect("tree exists");
+    assert!(tree.nodes.is_empty(), "no turn node was written");
+}

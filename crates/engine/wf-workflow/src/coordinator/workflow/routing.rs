@@ -115,6 +115,7 @@ impl WorkflowCoordinator {
         ctx.cancellation = self.entity.as_ref().map(|e| e.get_abort_signal());
         ctx.interruption = self.entity.as_ref().map(|e| e.interruption().clone());
         ctx.hook_handler_registry = self.ctx.hook_handler_registry.clone();
+        ctx.middleware_chain = self.ctx.middleware_chain.clone();
         ctx.tool_approval_handler = self.ctx.tool_approval_handler.clone();
         ctx.tool_approval_options = self.ctx.tool_approval_options.clone();
         ctx.fork_registries = self.ctx.fork_registries.clone();

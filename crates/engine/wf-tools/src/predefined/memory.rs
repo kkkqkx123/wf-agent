@@ -2,10 +2,11 @@
 //!
 //! Session notes (record_note / recall_notes / list_categories) are scoped
 //! per execution. Long-term memory (memory_remember / memory_forget /
-//! memory_list) is shared across executions; these are kept as deprecated
-//! aliases. Each tool lives in its own file; the shared stores live in
-//! [`store`].
+//! memory_list) is shared across executions and goes through the installable
+//! [`backend::MemoryBackend`]; these tools are kept as deprecated aliases.
+//! Each tool lives in its own file; the shared stores live in [`store`].
 
+pub mod backend;
 pub mod list_categories;
 pub mod memory_forget;
 pub mod memory_list;
@@ -16,6 +17,10 @@ pub mod record_note;
 pub mod session_note;
 pub mod store;
 
+pub use backend::{
+    install_memory_backend, memory_backend, FileMemoryBackend, InMemoryBackend, MemoryBackend,
+    MEMORY_FILE_ENV,
+};
 pub use list_categories::LIST_CATEGORIES;
 pub use memory_forget::MEMORY_FORGET;
 pub use memory_list::MEMORY_LIST;

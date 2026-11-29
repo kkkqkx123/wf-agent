@@ -40,6 +40,11 @@ pub struct ExecutorContext {
     /// Shared hook handler registry; hook points and engine signals of this
     /// execution fire through it.
     pub hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Plugin middleware chain of this execution. Defaults to the
+    /// process-wide install, so an execution picks up the wired plugins
+    /// without any constructor plumbing; explicit wiring (tests, nested
+    /// executions that must stay plugin-free) overrides it.
+    pub middleware_chain: crate::middleware::MiddlewareChain,
     /// Tool-level approval: external handler consulted for the tool calls
     /// the policy engine routes to a human (its `Ask` decisions;
     /// policy denials are final and never reach the handler).
@@ -85,6 +90,7 @@ impl ExecutorContext {
             metrics: None,
             token_tracker: Some(Arc::new(tokio::sync::Mutex::new(TokenUsageTracker::new(0)))),
             hook_handler_registry: None,
+            middleware_chain: crate::middleware::MiddlewareChain::installed(),
             tool_approval_handler: None,
             tool_approval_options: None,
             readonly_variables: None,
@@ -159,6 +165,15 @@ impl ExecutorContext {
     /// points and engine signals during this execution).
     pub fn with_hook_handler_registry(mut self, registry: Arc<HookHandlerRegistry>) -> Self {
         self.hook_handler_registry = Some(registry);
+        self
+    }
+
+    /// Override the plugin middleware chain for this execution. The default
+    /// is the process-wide install; `MiddlewareChain::none()` keeps an
+    /// execution plugin-free (sub-workflows that must not be reshaped twice,
+    /// deterministic tests).
+    pub fn with_middleware_chain(mut self, chain: crate::middleware::MiddlewareChain) -> Self {
+        self.middleware_chain = chain;
         self
     }
 
@@ -287,6 +302,8 @@ pub struct NodeExecutionContext {
     pub interruption: Option<wf_core::interruption::InterruptionState>,
     /// Shared hook handler registry inherited from the parent execution.
     pub hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Plugin middleware chain inherited from the parent execution.
+    pub middleware_chain: crate::middleware::MiddlewareChain,
     /// Tool-level approval handler inherited from the parent execution
     /// (consulted for the policy engine's `Ask` decisions; denials are
     /// final). `None` falls back to `tool_approval_options` (policy engine)
@@ -365,6 +382,7 @@ impl NodeExecutionContext {
             cancellation: None,
             interruption: None,
             hook_handler_registry: None,
+            middleware_chain: crate::middleware::MiddlewareChain::installed(),
             tool_approval_handler: None,
             tool_approval_options: None,
             readonly_variables: None,
@@ -480,6 +498,15 @@ impl NodeExecutionContext {
     /// points and engine signals during this node execution).
     pub fn with_hook_handler_registry(mut self, registry: Arc<HookHandlerRegistry>) -> Self {
         self.hook_handler_registry = Some(registry);
+        self
+    }
+
+    /// Override the plugin middleware chain for this execution. The default
+    /// is the process-wide install; `MiddlewareChain::none()` keeps an
+    /// execution plugin-free (sub-workflows that must not be reshaped twice,
+    /// deterministic tests).
+    pub fn with_middleware_chain(mut self, chain: crate::middleware::MiddlewareChain) -> Self {
+        self.middleware_chain = chain;
         self
     }
 

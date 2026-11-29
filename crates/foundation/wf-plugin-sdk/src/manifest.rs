@@ -57,15 +57,10 @@ pub enum PluginPermission {
     Tool,
     /// Contribute tool descriptions (`tool-description` contribution).
     ToolDescription,
-    /// Implement the codec through the native dispatch channel (structured
-    /// codec round-trip). Subdivides the native backend surface.
-    NativeCodec,
-    Storage,
-    /// Shape context compression (`compaction-advisor` contribution:
-    /// which ranges to summarize and which blocks to drop). The engine
-    /// validates every suggestion and falls back to the built-in path.
-    /// Native-only like retrieval shaping; sandboxed backends expose no
-    /// compaction channel. Operators can refuse it through the permission
+    /// Touch the context-compression channel: receive the compression
+    /// signal as a hook and register a compaction engine. This is the only
+    /// gate on that channel, because compression decides what the model is
+    /// allowed to see, so operators can refuse it through the permission
     /// blocklist without touching other capabilities.
     Compaction,
     /// Contribute text analysis and vector encodings (`text-analyzer` and
@@ -81,6 +76,30 @@ pub enum PluginPermission {
     /// The host presents the prompt with its own widgets and returns the
     /// answer; the plugin never touches the terminal directly.
     CliDialog,
+}
+
+impl PluginPermission {
+    /// Manifest wire name (snake_case). Single source of truth for error
+    /// messages and documentation that name the missing permission.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PluginPermission::Filesystem => "filesystem",
+            PluginPermission::Network => "network",
+            PluginPermission::Shell => "shell",
+            PluginPermission::Environment => "environment",
+            PluginPermission::Llm => "llm",
+            PluginPermission::LlmCodec => "llm_codec",
+            PluginPermission::LlmAuth => "llm_auth",
+            PluginPermission::LlmImages => "llm_images",
+            PluginPermission::LlmDiscovery => "llm_discovery",
+            PluginPermission::Tool => "tool",
+            PluginPermission::ToolDescription => "tool_description",
+            PluginPermission::Compaction => "compaction",
+            PluginPermission::VectorEncoding => "vector_encoding",
+            PluginPermission::CliUi => "cli_ui",
+            PluginPermission::CliDialog => "cli_dialog",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

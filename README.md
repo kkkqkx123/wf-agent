@@ -28,8 +28,9 @@ A workflow is a graph of nodes connected by edges. Nodes carry a type (`START`, 
 The runtime applies:
 
 - Per-node and workflow-level timeouts
-- Retry policies with configurable backoff
-- Failure policies (`retry`, `continue`, `fail`)
+- A configurable node retry policy (`retry_policy`: count, base delay, exponential backoff, jitter, with non-retryable errors skipped)
+- Built-in retries in script nodes (configurable count, delay, and exponential backoff)
+- Failure routing via ERROR edges once retries are exhausted (continue, suspend, or interrupt)
 - Checkpointing at configurable boundaries
 - Pause, resume, and cancel through interruption handling
 

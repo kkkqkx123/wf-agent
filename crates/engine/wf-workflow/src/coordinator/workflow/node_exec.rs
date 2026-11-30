@@ -3,19 +3,22 @@ use std::panic::AssertUnwindSafe;
 
 use futures::FutureExt;
 use serde_json::Value;
+use wf_core::failure_policy::FailurePolicyManager;
 use wf_core::EventBus;
 use wf_execution_shared::context::{
     is_internal_variable, NodeExecutionContext, NodeExecutionResult,
 };
+use wf_execution_shared::types::ExecutionEntity;
 use wf_metrics::collectors::node::NodeExecutionRecord as MetricsNodeExecutionRecord;
 use wf_metrics::collectors::node::NodeMetricsCollector;
 use wf_types::checkpoint::NodeCheckpointConfig;
+use wf_types::execution::FailurePolicyConfig;
 use wf_types::node::StaticNodeType;
 
 use crate::coordinator::NodeCoordinator;
 use crate::entity::WorkflowExecutionEntity;
 use crate::error::{WorkflowError, WorkflowResult};
-use crate::error_analysis::workflow_error_record;
+use crate::error_analysis::{analyze_workflow_error, workflow_error_record};
 use crate::state::NodeExecutionRecord;
 
 use super::timeout::{json_size, panic_message, resolve_node_timeout};
@@ -246,6 +249,67 @@ impl WorkflowCoordinator {
                 result?
             }
             None => guarded.await.map_err(panic_failure)?,
+        }
+    }
+
+    /// Execute a node with bounded retries driven by the workflow-level retry
+    /// policy. Each attempt runs through `execute_node_once` so the node-level
+    /// timeout and panic isolation still apply. A fresh node context is built
+    /// per attempt because a failed handler may have mutated the previous one.
+    /// With no policy configured `should_retry` is always false, which keeps
+    /// the historical single-shot behavior.
+    pub(super) async fn execute_node_with_retry(
+        &self,
+        attempt: &NodeAttempt<'_>,
+        node: &wf_types::workflow_execution::WorkflowNode,
+        node_ctx: &mut NodeExecutionContext,
+        event_bus: Option<&EventBus>,
+        node_timeout: Option<u64>,
+    ) -> WorkflowResult<NodeExecutionResult> {
+        let policy = FailurePolicyManager::new(FailurePolicyConfig {
+            retry_policy: self.ctx.retry_policy.clone(),
+            fallback_policy: None,
+            non_retryable_errors: None,
+            metrics_enabled: None,
+        });
+        let abort = attempt.entity.get_abort_signal();
+
+        let mut attempt_no: u32 = 0;
+        loop {
+            // The first attempt reuses the caller's context (built by the
+            // loop); retries rebuild it so a failed handler's mutations do
+            // not leak into the next attempt. The caller's context is also
+            // refreshed so downstream recording observes the final attempt.
+            if attempt_no > 0 {
+                *node_ctx = self
+                    .build_node_context(attempt.node_id, attempt.node_type)
+                    .await?;
+            }
+            match self
+                .execute_node_once(attempt, node, node_ctx, event_bus, node_timeout)
+                .await
+            {
+                Ok(output) => return Ok(output),
+                Err(err) => {
+                    let kind = analyze_workflow_error(&err).kind;
+                    if abort.is_cancelled() || !policy.should_retry(kind, attempt_no) {
+                        return Err(err);
+                    }
+                    let delay = policy.next_delay(attempt_no);
+                    attempt_no += 1;
+                    tracing::warn!(
+                        node_id = attempt.node_id,
+                        attempt = attempt_no,
+                        delay_ms = delay.as_millis(),
+                        error = %err,
+                        "node failed; retrying under workflow retry policy"
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {}
+                        _ = abort.cancelled() => return Err(err),
+                    }
+                }
+            }
         }
     }
 

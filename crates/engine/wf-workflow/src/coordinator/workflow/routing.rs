@@ -128,6 +128,7 @@ impl WorkflowCoordinator {
             self.ctx.options.max_execution_time,
         );
         ctx = ctx.with_parent_checkpoints(self.ctx.options.enable_checkpoints);
+        ctx = ctx.with_parent_retry_policy(self.ctx.retry_policy.clone());
 
         // Message nodes execute trigger actions within one visit; give them a
         // shared session cache so consecutive actions can exchange state.

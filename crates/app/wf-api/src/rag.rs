@@ -583,41 +583,51 @@ pub fn open_keyword_index_with(
             Ok(Some(SharedKeywordIndex::new(index)))
         }
         KeywordIndexLocation::Tantivy(path) => {
-            let index = match path {
-                None => keyword_contracts::open_tantivy_ram_keyword_with(
-                    selection.tokenizer,
-                    selection.analyzer_name.clone(),
-                    extensions.analyzer_registry(),
-                )
-                .map_err(|err| {
-                    ApiError::execution(format!(
-                        "Failed to open in-memory tantivy keyword index: {err}"
-                    ))
-                })?,
-                Some(dir) => {
-                    let raw = dir.to_string_lossy().into_owned();
-                    let format = keyword_contracts::KeywordFormat {
-                        tokenizer: selection.tokenizer,
-                        analyzer_name: selection.analyzer_name.clone(),
-                        policy: selection.format_policy,
-                    };
-                    keyword_contracts::open_tantivy_dir_keyword_format(
-                        &raw,
-                        format,
-                        selection.writer_heap_bytes,
+            #[cfg(feature = "keyword-tantivy")]
+            {
+                let index = match path {
+                    None => keyword_contracts::open_tantivy_ram_keyword_with(
+                        selection.tokenizer,
+                        selection.analyzer_name.clone(),
                         extensions.analyzer_registry(),
                     )
                     .map_err(|err| {
                         ApiError::execution(format!(
-                            "Failed to open tantivy keyword index at '{}': {err}",
-                            dir.display()
+                            "Failed to open in-memory tantivy keyword index: {err}"
                         ))
-                    })?
-                }
-            };
-            ensure_keyword_capabilities(index.as_ref(), selection)?;
-            info!(backend = index.backend_name(), "keyword index opened");
-            Ok(Some(SharedKeywordIndex::new(index)))
+                    })?,
+                    Some(dir) => {
+                        let raw = dir.to_string_lossy().into_owned();
+                        let format = keyword_contracts::KeywordFormat {
+                            tokenizer: selection.tokenizer,
+                            analyzer_name: selection.analyzer_name.clone(),
+                            policy: selection.format_policy,
+                        };
+                        keyword_contracts::open_tantivy_dir_keyword_format(
+                            &raw,
+                            format,
+                            selection.writer_heap_bytes,
+                            extensions.analyzer_registry(),
+                        )
+                        .map_err(|err| {
+                            ApiError::execution(format!(
+                                "Failed to open tantivy keyword index at '{}': {err}",
+                                dir.display()
+                            ))
+                        })?
+                    }
+                };
+                ensure_keyword_capabilities(index.as_ref(), selection)?;
+                info!(backend = index.backend_name(), "keyword index opened");
+                Ok(Some(SharedKeywordIndex::new(index)))
+            }
+            #[cfg(not(feature = "keyword-tantivy"))]
+            {
+                let _ = (path, selection, extensions);
+                Err(ApiError::execution(
+                    "tantivy backend is not compiled; enable wf-api/keyword-tantivy",
+                ))
+            }
         }
         KeywordIndexLocation::Elastic(location) => {
             let index = open_elastic_handle(location, selection, extensions).map_err(|err| {
@@ -642,13 +652,24 @@ fn open_elastic_handle(
     selection: &KeywordTokenizerSelection,
     extensions: &RetrievalExtensions,
 ) -> Result<std::sync::Arc<dyn keyword_contracts::KeywordIndex>, wf_rag::RagError> {
-    let config = elastic_config_with(location, selection);
-    Ok(keyword_contracts::open_elastic_keyword(
-        &config,
-        extensions.analyzer_registry(),
-    )?)
+    #[cfg(feature = "keyword-elastic")]
+    {
+        let config = elastic_config_with(location, selection);
+        Ok(keyword_contracts::open_elastic_keyword(
+            &config,
+            extensions.analyzer_registry(),
+        )?)
+    }
+    #[cfg(not(feature = "keyword-elastic"))]
+    {
+        let _ = (location, selection, extensions);
+        Err(wf_rag::RagError::keyword(
+            "elastic keyword backend is not compiled; enable wf-api/keyword-elastic",
+        ))
+    }
 }
 
+#[cfg(feature = "keyword-elastic")]
 fn elastic_config_with(
     location: &ElasticLocation,
     selection: &KeywordTokenizerSelection,
@@ -692,45 +713,55 @@ pub async fn open_keyword_index_async_with(
 ) -> Result<Option<SharedKeywordIndex>, ApiError> {
     match location {
         KeywordIndexLocation::Elastic(resolved) => {
-            let config = elastic_config_with(resolved, selection);
-            let version = wf_rag::probe_elastic_keyword(&config)
-                .await
-                .map_err(|err| {
-                    ApiError::execution(format!(
-                        "Failed to probe elastic keyword index at '{}': {err}",
-                        resolved.base_url
-                    ))
-                })?;
-            // Version drift policy: warn keeps the legacy startup-continues
-            // behavior; strict fails bootstrap on a major mismatch.
-            let major_matches = version
-                .split('.')
-                .next()
-                .and_then(|major| major.parse::<u64>().ok())
-                == Some(8);
-            if !major_matches {
-                if resolved.version_policy
-                    == wf_types::config::keyword::ElasticVersionPolicy::Strict
-                {
-                    return Err(ApiError::execution(format!(
-                        "elastic keyword version drift: server reports '{version}' but major 8 is required (strict policy)"
-                    )));
+            #[cfg(feature = "keyword-elastic")]
+            {
+                let config = elastic_config_with(resolved, selection);
+                let version = wf_rag::probe_elastic_keyword(&config)
+                    .await
+                    .map_err(|err| {
+                        ApiError::execution(format!(
+                            "Failed to probe elastic keyword index at '{}': {err}",
+                            resolved.base_url
+                        ))
+                    })?;
+                // Version drift policy: warn keeps the legacy startup-continues
+                // behavior; strict fails bootstrap on a major mismatch.
+                let major_matches = version
+                    .split('.')
+                    .next()
+                    .and_then(|major| major.parse::<u64>().ok())
+                    == Some(8);
+                if !major_matches {
+                    if resolved.version_policy
+                        == wf_types::config::keyword::ElasticVersionPolicy::Strict
+                    {
+                        return Err(ApiError::execution(format!(
+                            "elastic keyword version drift: server reports '{version}' but major 8 is required (strict policy)"
+                        )));
+                    }
+                    tracing::warn!(version = %version, "elastic version drift; expected major 8");
+                } else {
+                    info!(version = %version, index = %resolved.index, "elastic keyword version probed");
                 }
-                tracing::warn!(version = %version, "elastic version drift; expected major 8");
-            } else {
-                info!(version = %version, index = %resolved.index, "elastic keyword version probed");
+                let handle = open_elastic_handle(resolved, selection, extensions.as_ref())
+                    .map_err(|err| {
+                        ApiError::execution(format!("Failed to open elastic keyword index: {err}"))
+                    })?;
+                ensure_keyword_capabilities(handle.as_ref(), selection)?;
+                info!(
+                    backend = handle.backend_name(),
+                    index = %resolved.index,
+                    "keyword index opened"
+                );
+                Ok(Some(SharedKeywordIndex::new(handle)))
             }
-            let handle =
-                open_elastic_handle(resolved, selection, extensions.as_ref()).map_err(|err| {
-                    ApiError::execution(format!("Failed to open elastic keyword index: {err}"))
-                })?;
-            ensure_keyword_capabilities(handle.as_ref(), selection)?;
-            info!(
-                backend = handle.backend_name(),
-                index = %resolved.index,
-                "keyword index opened"
-            );
-            Ok(Some(SharedKeywordIndex::new(handle)))
+            #[cfg(not(feature = "keyword-elastic"))]
+            {
+                let _ = (resolved, selection, extensions);
+                Err(ApiError::execution(
+                    "elastic keyword backend is not compiled; enable wf-api/keyword-elastic",
+                ))
+            }
         }
         other => {
             let owned = other.clone();
@@ -1348,6 +1379,7 @@ mod tests {
 
     #[test]
     fn explicit_path_wins_over_derived_placement() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         let dir = unique_temp_dir("wf-keyword-explicit");
         let db = dir.join("app.db");
         let storage = sqlite_storage(&db.to_string_lossy());
@@ -1378,6 +1410,7 @@ mod tests {
 
     #[test]
     fn env_flag_off_disables_index() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         std::env::set_var(KEYWORD_ENABLED_ENV, "off");
         let location = resolve_keyword_location(&memory_storage(), &Default::default());
         std::env::remove_var(KEYWORD_ENABLED_ENV);
@@ -1450,6 +1483,7 @@ mod tests {
 
     #[test]
     fn tantivy_backend_resolves_to_directory_for_file_storage() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         use wf_types::config::keyword::KeywordBackend;
         let dir = unique_temp_dir("wf-keyword-tantivy-resolve");
         let db = dir.join("app.db");
@@ -1499,6 +1533,7 @@ mod tests {
 
     #[test]
     fn elastic_backend_resolves_to_server_location() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         use wf_types::config::keyword::KeywordBackend;
         let storage = memory_storage();
         let config = KeywordIndexConfig {
@@ -1542,6 +1577,7 @@ mod tests {
 
     #[test]
     fn elastic_location_carries_batch_timeout_and_exact_count() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         use wf_types::config::keyword::KeywordBackend;
         let config = KeywordIndexConfig {
             backend: KeywordBackend::Elastic,
@@ -1580,6 +1616,7 @@ mod tests {
 
     #[test]
     fn tokenizer_selection_defaults_to_english_and_env_wins() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
         std::env::remove_var(KEYWORD_TOKENIZER_ENV);
         std::env::remove_var(KEYWORD_ANALYZER_ENV);
         let selection = resolve_keyword_tokenizer(&Default::default());

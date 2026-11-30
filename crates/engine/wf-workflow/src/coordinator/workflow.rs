@@ -417,7 +417,7 @@ impl WorkflowCoordinator {
             };
 
             let result = self
-                .execute_node_once(&attempt, node, &mut node_ctx, event_bus_ref, node_timeout)
+                .execute_node_with_retry(&attempt, node, &mut node_ctx, event_bus_ref, node_timeout)
                 .await;
             let node_duration_ms = (wf_common::now() - node_start) as f64;
 
@@ -508,7 +508,9 @@ impl WorkflowCoordinator {
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use wf_tools::registry::ToolRegistry;
+    use wf_types::execution::RetryPolicy;
     use wf_types::workflow::EdgeType;
     use wf_types::workflow_execution::{WorkflowEdge, WorkflowExecutionOptions, WorkflowNode};
 
@@ -892,5 +894,188 @@ mod tests {
         let (input, shape) = coordinator.compute_node_input("join_v");
         assert_eq!(shape, wf_execution_shared::context::NodeInputShape::Merged);
         assert_eq!(input, serde_json::json!({"a": {"x": 1}, "b": {"y": 2}}));
+    }
+
+    /// Fails the first `fail_times` invocations, then succeeds. Shared counter
+    /// lets a test assert how many attempts the retry loop actually made.
+    struct FlakyHandler {
+        fail_times: u32,
+        calls: Arc<AtomicU32>,
+    }
+
+    #[async_trait]
+    impl NodeHandler for FlakyHandler {
+        fn node_type(&self) -> StaticNodeType {
+            StaticNodeType::Variable
+        }
+
+        async fn execute(
+            &self,
+            ctx: &mut wf_execution_shared::context::NodeExecutionContext,
+        ) -> wf_execution_shared::error::ExecutionSharedResult<
+            wf_execution_shared::context::NodeExecutionResult,
+        > {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n < self.fail_times {
+                Err(WorkflowError::OperationError(format!("transient failure {n}")).into())
+            } else {
+                Ok(wf_execution_shared::context::NodeExecutionResult::simple(
+                    ctx.input.clone(),
+                ))
+            }
+        }
+    }
+
+    fn retry_policy(max_retries: u32, enabled: bool) -> RetryPolicy {
+        RetryPolicy {
+            enabled,
+            max_retries,
+            base_delay_ms: 1,
+            max_delay_ms: Some(2),
+            backoff_multiplier: Some(2.0),
+            jitter: Some(false),
+        }
+    }
+
+    async fn run_with_retry(
+        g: WorkflowGraphStructure,
+        opts: WorkflowExecutionOptions,
+        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
+        policy: Option<RetryPolicy>,
+    ) -> WorkflowResult<Value> {
+        let exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            opts,
+        )
+        .with_retry_policy(policy);
+        let entity = WorkflowExecutionEntity::new(
+            exec_ctx.execution_id.clone(),
+            exec_ctx.workflow_id.clone(),
+        );
+        let mut coordinator = WorkflowCoordinator::new(exec_ctx, g, handlers)?.with_entity(entity);
+        coordinator.execute().await
+    }
+
+    fn flaky_graph() -> WorkflowGraphStructure {
+        graph(vec![
+            node("start", "START", Value::Null),
+            node("flaky", "VARIABLE", Value::Null),
+            node("end", "END", Value::Null),
+        ])
+    }
+
+    #[tokio::test]
+    async fn retry_recovers_after_transient_failures() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(FlakyHandler {
+                fail_times: 2,
+                calls: calls.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let result = run_with_retry(
+            flaky_graph(),
+            options(),
+            handlers,
+            Some(retry_policy(3, true)),
+        )
+        .await;
+        assert!(result.is_ok(), "retry should recover: {result:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "first attempt + 2 retries");
+    }
+
+    #[tokio::test]
+    async fn retry_stops_at_max_retries() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(FlakyHandler {
+                fail_times: 100,
+                calls: calls.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let result = run_with_retry(
+            flaky_graph(),
+            options(),
+            handlers,
+            Some(retry_policy(2, true)),
+        )
+        .await;
+        assert!(result.is_err(), "exhausted retries should fail");
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "initial + 2 retries only");
+    }
+
+    #[tokio::test]
+    async fn disabled_retry_runs_node_once() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(FlakyHandler {
+                fail_times: 100,
+                calls: calls.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let result = run_with_retry(
+            flaky_graph(),
+            options(),
+            handlers,
+            Some(retry_policy(5, false)),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "disabled policy = single shot"
+        );
+    }
+
+    #[tokio::test]
+    async fn absent_retry_policy_runs_node_once() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(FlakyHandler {
+                fail_times: 100,
+                calls: calls.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let result = run_with_retry(flaky_graph(), options(), handlers, None).await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no policy = single shot");
+    }
+
+    #[tokio::test]
+    async fn node_context_inherits_parent_retry_policy_for_nested_executions() {
+        let policy = retry_policy(4, true);
+        let exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            options(),
+        )
+        .with_retry_policy(Some(policy.clone()));
+        let entity = WorkflowExecutionEntity::new(
+            exec_ctx.execution_id.clone(),
+            exec_ctx.workflow_id.clone(),
+        );
+        let handlers = base_handlers(vec![]);
+        let coordinator = WorkflowCoordinator::new(exec_ctx, flaky_graph(), handlers)
+            .expect("coordinator builds")
+            .with_entity(entity);
+        let node_ctx = coordinator
+            .build_node_context("flaky", &StaticNodeType::Variable)
+            .await
+            .expect("node context builds");
+        assert_eq!(
+            node_ctx.parent_retry_policy.as_ref().map(|p| p.max_retries),
+            Some(4),
+            "nested executions must inherit the parent retry policy"
+        );
     }
 }

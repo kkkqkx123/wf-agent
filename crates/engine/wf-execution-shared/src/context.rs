@@ -66,6 +66,10 @@ pub struct ExecutorContext {
     /// Typed signal bus for internal workflow/agent signals
     /// (replaces the `__`-prefixed variable protocol).
     pub signal_bus: Option<Arc<InternalSignalBus>>,
+    /// Workflow-level retry policy for node executions. `None` keeps the
+    /// engine's historical behavior of running each node once; `Some`
+    /// enables bounded, backoff-delayed retries on retryable node failures.
+    pub retry_policy: Option<wf_types::execution::RetryPolicy>,
 }
 
 impl ExecutorContext {
@@ -96,6 +100,7 @@ impl ExecutorContext {
             readonly_variables: None,
             fork_registries: Arc::new(std::collections::HashMap::new()),
             signal_bus: None,
+            retry_policy: None,
         }
     }
 
@@ -150,6 +155,15 @@ impl ExecutorContext {
 
     pub fn with_metrics(mut self, metrics: Arc<MetricsRegistry>) -> Self {
         self.metrics = Some(metrics);
+        self
+    }
+
+    /// Inject the workflow-level node retry policy resolved from the
+    /// definition. A policy whose `enabled` flag is false is stored but never
+    /// consulted by the retry loop, so disabling it is a configuration-only
+    /// change.
+    pub fn with_retry_policy(mut self, policy: Option<wf_types::execution::RetryPolicy>) -> Self {
+        self.retry_policy = policy;
         self
     }
 
@@ -342,6 +356,11 @@ pub struct NodeExecutionContext {
     /// checkpoint-enabled parent yields checkpoint-capable children.
     /// `None` means the parent did not declare a value (treat as enabled).
     pub parent_checkpoints_enabled: Option<bool>,
+    /// The owning execution's node retry policy, inherited by nested
+    /// executions (subgraph, triggered sub-workflow) so a retry-enabled
+    /// parent applies the same policy inside its children. `None` keeps the
+    /// engine's single-shot behavior.
+    pub parent_retry_policy: Option<wf_types::execution::RetryPolicy>,
     /// Resolved execution filesystem scope inherited from the parent
     /// execution. Branch and sub-workflow children derive their own scope
     /// from it; `None` keeps legacy global behavior.
@@ -392,6 +411,7 @@ impl NodeExecutionContext {
             parent_node_timeout_ms: None,
             parent_max_execution_time_ms: None,
             parent_checkpoints_enabled: None,
+            parent_retry_policy: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             hook_definitions: Vec::new(),
         }
@@ -470,6 +490,16 @@ impl NodeExecutionContext {
 
     pub fn with_parent_checkpoints(mut self, enabled: Option<bool>) -> Self {
         self.parent_checkpoints_enabled = enabled;
+        self
+    }
+
+    /// Inject the owning execution's node retry policy so nested executions
+    /// inherit it through the same channel as the wall-clock budgets.
+    pub fn with_parent_retry_policy(
+        mut self,
+        policy: Option<wf_types::execution::RetryPolicy>,
+    ) -> Self {
+        self.parent_retry_policy = policy;
         self
     }
 

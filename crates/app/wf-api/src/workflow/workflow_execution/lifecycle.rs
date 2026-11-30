@@ -10,6 +10,7 @@ use wf_execution_shared::types::execution_entity::{ExecutionEntity, ExecutionSta
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_tools::callback::WorkflowOutput;
 use wf_types::enums::MiddlewarePhase;
+use wf_types::execution::RetryPolicy;
 use wf_types::workflow_execution::{WorkflowExecutionOptions, WorkflowGraphStructure};
 use wf_types::Id;
 use wf_workflow::entity::WorkflowExecutionEntity;
@@ -213,9 +214,13 @@ pub async fn execute(
         params.options,
     );
     let timeout_ms = entry_timeout_ms(&options);
+    let retry_policy = definition
+        .config
+        .as_ref()
+        .and_then(|config| config.retry_policy.clone());
     let result = crate::infra::error::with_timeout(
         Duration::from_millis(timeout_ms),
-        run_workflow(ctx, entity.clone(), graph, hooks, options),
+        run_workflow(ctx, entity.clone(), graph, hooks, options, retry_policy),
     )
     .await;
     match result {
@@ -300,13 +305,24 @@ pub async fn stream(
         params.options,
     );
     let timeout_ms = entry_timeout_ms(&options);
+    let retry_policy = definition
+        .config
+        .as_ref()
+        .and_then(|config| config.retry_policy.clone());
     let execution_key = execution_id.to_string();
     let driver_ctx = ctx.clone();
     let driver_key = execution_key.clone();
     let handle = tokio::spawn(async move {
         let outcome = crate::infra::error::with_timeout(
             Duration::from_millis(timeout_ms),
-            run_workflow(&driver_ctx, entity.clone(), graph, hooks, options),
+            run_workflow(
+                &driver_ctx,
+                entity.clone(),
+                graph,
+                hooks,
+                options,
+                retry_policy,
+            ),
         )
         .await;
         match outcome {
@@ -428,6 +444,10 @@ pub async fn resume(
     let graph =
         super::graph::resolve_graph_for_definition(ctx, &workflow_id, &mut definition).await?;
     let checkpoints_enabled = options.enable_checkpoints.unwrap_or(true);
+    let retry_policy = definition
+        .config
+        .as_ref()
+        .and_then(|config| config.retry_policy.clone());
     let mut exec_ctx = ExecutorContext::new(
         entity.id().clone(),
         entity.workflow_id().clone(),
@@ -435,6 +455,7 @@ pub async fn resume(
         ctx.tool_registry.clone(),
         options,
     )
+    .with_retry_policy(retry_policy)
     .with_resource_registries(ctx.registries.clone());
     if let Some(manager) = entity.hierarchy_manager() {
         exec_ctx = exec_ctx.with_hierarchy_manager(manager);
@@ -686,6 +707,7 @@ async fn run_workflow(
     graph: WorkflowGraphStructure,
     hooks: Vec<HookDefinition>,
     options: WorkflowExecutionOptions,
+    retry_policy: Option<RetryPolicy>,
 ) -> crate::infra::error::ApiResult<WorkflowOutput> {
     let checkpoints_enabled = options.enable_checkpoints.unwrap_or(true);
     let mut options = options;
@@ -703,6 +725,7 @@ async fn run_workflow(
         ctx.tool_registry.clone(),
         options,
     )
+    .with_retry_policy(retry_policy)
     .with_resource_registries(ctx.registries.clone());
     if let Some(manager) = entity.hierarchy_manager() {
         exec_ctx = exec_ctx.with_hierarchy_manager(manager);

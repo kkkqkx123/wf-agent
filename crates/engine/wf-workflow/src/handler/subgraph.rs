@@ -222,6 +222,7 @@ pub(crate) async fn execute_subgraph(
         tool_registry,
         options,
     )
+    .with_retry_policy(ctx.parent_retry_policy.clone())
     .with_hierarchy_manager(child_manager)
     .with_file_scope(ctx.file_scope.inner.clone());
     if let Some(scope) = child_scope.clone() {

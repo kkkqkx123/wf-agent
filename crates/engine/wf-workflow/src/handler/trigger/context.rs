@@ -64,6 +64,10 @@ pub struct TriggerContext {
     /// [`wf_execution_shared::CheckpointScope`]).
     pub checkpoint_scope: Option<wf_execution_shared::CheckpointScope>,
     pub parent_checkpoints_enabled: Option<bool>,
+    /// Node retry policy inherited from the owning execution, so a triggered
+    /// sub-workflow applies the same retry behavior as its parent. `None`
+    /// keeps the engine's single-shot default.
+    pub parent_retry_policy: Option<wf_types::execution::RetryPolicy>,
     pub file_scope: wf_types::config::file_scope::ResolvedExecutionScope,
 }
 
@@ -89,6 +93,7 @@ impl TriggerContext {
             hierarchy_manager: None,
             checkpoint_scope: None,
             parent_checkpoints_enabled: None,
+            parent_retry_policy: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
         }
     }
@@ -170,6 +175,14 @@ impl TriggerContext {
 
     pub fn with_parent_checkpoints(mut self, enabled: Option<bool>) -> Self {
         self.parent_checkpoints_enabled = enabled;
+        self
+    }
+
+    pub fn with_parent_retry_policy(
+        mut self,
+        policy: Option<wf_types::execution::RetryPolicy>,
+    ) -> Self {
+        self.parent_retry_policy = policy;
         self
     }
 

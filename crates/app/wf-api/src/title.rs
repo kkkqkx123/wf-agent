@@ -58,15 +58,14 @@ pub async fn title_with_cancel(
         "history_len".to_string(),
         serde_json::Value::from(history.len()),
     );
-    let denial = crate::infra::chat_hooks::fire_chat_hook(
-        ctx,
+    let denial = ctx.chat_host().fire_hook(
         &session_id,
         wf_types::hook::BEFORE_TITLE_GENERATION,
         data,
         &cancel.clone().unwrap_or_default(),
     )
     .await;
-    if crate::infra::chat_hooks::gate_denial(&denial).is_some() {
+    if wf_chat::gate_denial(&denial).is_some() {
         return Ok(None);
     }
     Ok(

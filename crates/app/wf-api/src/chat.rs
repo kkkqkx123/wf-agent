@@ -62,7 +62,9 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
         crate::agent::composition::resolve_mentions(ctx, &message).await;
     let mut images = params.images;
     images.extend(mention_images);
-    crate::infra::validation::validate_chat_input(&message, &images)?;
+    if let Some(reason) = ctx.chat_host().validate(&message, &images) {
+        return Err(ApiError::Validation(reason));
+    }
     let session_id = resolve_session_id(params.session_id.as_deref());
     // A session that already has a conversation tree keeps its history there;
     // serving the same id from the linear entry would fork the transcript.
@@ -110,7 +112,7 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
     // this path lands with the session gating batch: it must also recompute
     // the stored content hash, which is the session batch's concern.
     let shaped = wf_execution_shared::middleware::llm::apply_request(
-        &ctx.middleware_chain(),
+        &ctx.chat_host().middleware_chain(),
         wf_execution_shared::middleware::MiddlewarePurpose::Chat,
         0,
         &request,
@@ -126,7 +128,7 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
 
     let (tx, rx) = mpsc::channel(256);
     let storage = ctx.storage.clone();
-    let chain = ctx.middleware_chain();
+    let chain = ctx.chat_host().middleware_chain();
     let started_at = wf_common::now();
     let driver = tokio::spawn(async move {
         let outcome = drive_turn(&mut provider_stream, &mut session, &tx, &chain).await;

@@ -4,17 +4,14 @@ use std::time::Duration;
 use serde_json::Value;
 
 use wf_core::registry::MutableRegistry;
-use wf_execution_shared::context::ExecutorContext;
 use wf_execution_shared::hooks::types::HookDefinition;
 use wf_execution_shared::types::execution_entity::{ExecutionEntity, ExecutionStatus};
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_tools::callback::WorkflowOutput;
-use wf_types::enums::MiddlewarePhase;
 use wf_types::execution::RetryPolicy;
 use wf_types::workflow_execution::{WorkflowExecutionOptions, WorkflowGraphStructure};
 use wf_types::Id;
 use wf_workflow::entity::WorkflowExecutionEntity;
-use wf_workflow::WorkflowCoordinator;
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::ApiError;
@@ -448,34 +445,11 @@ pub async fn resume(
         .config
         .as_ref()
         .and_then(|config| config.retry_policy.clone());
-    let mut exec_ctx = ExecutorContext::new(
-        entity.id().clone(),
-        entity.workflow_id().clone(),
-        Some(ctx.event_bus.clone()),
-        ctx.tool_registry.clone(),
-        options,
-    )
-    .with_retry_policy(retry_policy)
-    .with_resource_registries(ctx.registries.clone());
-    if let Some(manager) = entity.hierarchy_manager() {
-        exec_ctx = exec_ctx.with_hierarchy_manager(manager);
-    }
-    exec_ctx.variables = entity.variables().clone();
-    if let Some(ref metrics) = ctx.metrics {
-        metrics
-            .workflow()
-            .record_execution_start(entity.workflow_id());
-        exec_ctx = exec_ctx.with_metrics(metrics.clone());
-    }
-    if let Some(ref registry) = ctx.hook_handler_registry {
-        exec_ctx = exec_ctx.with_hook_handler_registry(registry.clone());
-    }
-    attach_host_tool_approval(ctx, &mut exec_ctx, entity.id().as_str());
+    let exec_ctx = ctx
+        .workflow_host()
+        .executor_context(&entity, options, retry_policy);
 
-    let mut coordinator = WorkflowCoordinator::new(exec_ctx, graph, ctx.handlers())?
-        .with_plugin_handlers(ctx.plugin_handlers())
-        .with_entity_arc(entity.clone())
-        .with_state_manager(ctx.state_manager.clone());
+    let mut coordinator = ctx.workflow_host().coordinator(exec_ctx, graph, &entity)?;
     coordinator = attach_checkpoints(
         coordinator,
         ctx,
@@ -496,7 +470,10 @@ pub async fn resume(
     // Resume replays a persisted input, so this point observes but cannot
     // rewrite: the snapshot already holds the value the start node will read.
     let resumed_input = persisted_input.clone().unwrap_or(Value::Null);
-    let rewritten = apply_workflow_input_middleware(ctx, &entity, &resumed_input).await;
+    let rewritten = ctx
+        .workflow_host()
+        .rewrite_input(&entity, &resumed_input)
+        .await;
     if rewritten != resumed_input {
         tracing::warn!(
             execution_id = entity.id().as_str(),
@@ -506,7 +483,7 @@ pub async fn resume(
 
     match coordinator.execute().await {
         Ok(result) => {
-            let result = apply_workflow_output_middleware(ctx, &entity, &result).await;
+            let result = ctx.workflow_host().rewrite_output(&entity, &result).await;
             Ok(WorkflowOutput {
                 execution_id: entity.id().clone(),
                 result,
@@ -613,88 +590,6 @@ pub(crate) async fn execution_options(
         .unwrap_or_else(default_options)
 }
 
-/// Host-default tool approval: when the context enables it and the
-/// execution carries no caller-supplied wiring, route the tool calls the
-/// policy marks as `Ask` (across agent-loop, fork-join and plain nodes)
-/// through the persisted interaction flow. A no-op keeps the library
-/// default (auto-approve) untouched.
-fn attach_host_tool_approval(ctx: &ApiContext, exec_ctx: &mut ExecutorContext, execution_id: &str) {
-    if exec_ctx.tool_approval_handler.is_some() || exec_ctx.tool_approval_options.is_some() {
-        return;
-    }
-    if let Some(wiring) =
-        crate::workflow::tool_approval_handler::host_tool_approval(ctx, execution_id)
-    {
-        exec_ctx.tool_approval_options = Some(wiring.options);
-        exec_ctx.tool_approval_handler = Some(wiring.handler);
-    }
-}
-
-/// Apply the `before-workflow-execution` point to the workflow input.
-///
-/// Ordering (intent only, the code below is the source of truth): the
-/// definition is preprocessed first, then this rewrite lands, then the
-/// `WORKFLOW_BEFORE` hook fires and the graph runs. The rewrite therefore
-/// happens before the coordinator is built and the start node reads the
-/// rewritten value.
-///
-/// A plugin failure leaves the input untouched: middleware shapes, it never
-/// blocks an execution.
-async fn apply_workflow_input_middleware(
-    ctx: &ApiContext,
-    entity: &WorkflowExecutionEntity,
-    input: &Value,
-) -> Value {
-    let body = serde_json::json!({
-        "execution_id": entity.id().as_str(),
-        "workflow_id": entity.workflow_id().as_str(),
-        "input": input,
-    });
-    let envelope = wf_execution_shared::middleware::MiddlewareEnvelope::new(
-        MiddlewarePhase::BeforeWorkflowExecution,
-        wf_execution_shared::middleware::MiddlewarePurpose::SingleShot,
-        body,
-    );
-    let run = ctx.middleware_chain().run(envelope).await;
-    if !run.applied {
-        return input.clone();
-    }
-    run.body
-        .get("input")
-        .cloned()
-        .unwrap_or_else(|| input.clone())
-}
-
-/// Apply the `after-workflow-execution` point to the final output.
-///
-/// Ordering: the `WORKFLOW_AFTER` hook fires inside the coordinator, then
-/// this point rewrites the output map the caller receives. The terminal
-/// state is settled before this runs and is not rewritable.
-async fn apply_workflow_output_middleware(
-    ctx: &ApiContext,
-    entity: &WorkflowExecutionEntity,
-    output: &Value,
-) -> Value {
-    let body = serde_json::json!({
-        "execution_id": entity.id().as_str(),
-        "workflow_id": entity.workflow_id().as_str(),
-        "output": output,
-    });
-    let envelope = wf_execution_shared::middleware::MiddlewareEnvelope::new(
-        MiddlewarePhase::AfterWorkflowExecution,
-        wf_execution_shared::middleware::MiddlewarePurpose::SingleShot,
-        body,
-    );
-    let run = ctx.middleware_chain().run(envelope).await;
-    if !run.applied {
-        return output.clone();
-    }
-    run.body
-        .get("output")
-        .cloned()
-        .unwrap_or_else(|| output.clone())
-}
-
 /// Run a workflow against the shared context, driving the entity so
 /// external `pause` / `resume` / `cancel` calls apply to the live execution.
 /// The coordinator persists the `WorkflowExecution` record through the shared
@@ -715,38 +610,20 @@ async fn run_workflow(
     // start node reads the rewritten input (ordering: preprocess -> rewrite ->
     // WORKFLOW_BEFORE hook -> execute).
     if let Some(input) = options.input.clone() {
-        let rewritten = apply_workflow_input_middleware(ctx, &entity, &input).await;
+        let rewritten = ctx.workflow_host().rewrite_input(&entity, &input).await;
         options.input = Some(rewritten);
     }
-    let mut exec_ctx = ExecutorContext::new(
-        entity.id().clone(),
-        entity.workflow_id().clone(),
-        Some(ctx.event_bus.clone()),
-        ctx.tool_registry.clone(),
-        options,
-    )
-    .with_retry_policy(retry_policy)
-    .with_resource_registries(ctx.registries.clone());
-    if let Some(manager) = entity.hierarchy_manager() {
-        exec_ctx = exec_ctx.with_hierarchy_manager(manager);
-    }
-    exec_ctx.variables = entity.variables().clone();
-    if let Some(ref metrics) = ctx.metrics {
-        metrics
-            .workflow()
-            .record_execution_start(entity.workflow_id());
-        exec_ctx = exec_ctx.with_metrics(metrics.clone());
-    }
-    attach_host_tool_approval(ctx, &mut exec_ctx, entity.id().as_str());
+    let exec_ctx = ctx
+        .workflow_host()
+        .executor_context(&entity, options, retry_policy);
 
     let _ = entity.state.write().await.start();
 
     // Node hooks publish HOOK_TRIGGERED events on the shared event bus
     // (carried by the execution context).
-    let mut coordinator = WorkflowCoordinator::new(exec_ctx, graph, ctx.handlers())?
-        .with_plugin_handlers(ctx.plugin_handlers())
-        .with_entity_arc(entity.clone())
-        .with_state_manager(ctx.state_manager.clone())
+    let mut coordinator = ctx
+        .workflow_host()
+        .coordinator(exec_ctx, graph, &entity)?
         .with_hooks(hooks);
     coordinator = attach_checkpoints(
         coordinator,
@@ -757,7 +634,7 @@ async fn run_workflow(
 
     let result = coordinator.execute().await;
     let result = match result {
-        Ok(output) => Ok(apply_workflow_output_middleware(ctx, &entity, &output).await),
+        Ok(output) => Ok(ctx.workflow_host().rewrite_output(&entity, &output).await),
         Err(error) => Err(error),
     };
     match result {

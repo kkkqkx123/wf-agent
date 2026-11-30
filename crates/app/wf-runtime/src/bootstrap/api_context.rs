@@ -52,6 +52,9 @@ impl Runtime {
             // Share the hook handler registry so API-executed agents and
             // workflows fire through the same signal points.
             ctx = ctx.with_hook_handler_registry(self.hook_handler_registry.clone());
+            // Share the typed signal bus so host-launched executions share
+            // the trigger control plane instead of running signal-free.
+            ctx = ctx.with_signal_bus(self.signal_bus.clone());
             // Attach the file checkpoint manager (file snapshots + script
             // change capture) when file checkpointing is enabled.
             if let Some(manager) = &self.file_checkpoint_manager {

@@ -16,10 +16,10 @@
 | 功能缺口（配置字段未消费） | 1 | **已实现**：workflow 引擎级 `retry_policy` 节点重试（T9） |
 | 文档失真（宣称超前于实现） | 2 处（中英文 README） | **已修正**：先降级对齐，随 T9 实现后恢复为准确表述 |
 | 设计边界（非缺陷，刻意取舍） | 8 项（其中 3 项已复核修订） | **保留并说明理由**，见第 3 节；修订见第 6 节 |
-| 待产品 / 架构决策 | 5 项 | **已决策并落地**：结果信号收敛、死注册入口删除、多效果统一、前端增量消费、新建 `wf-chat` 引擎包（T10–T15） |
+| 待产品 / 架构决策 | 5 项 | **已决策并落地**：结果信号收敛、死注册入口删除、多效果统一、前端增量消费、新建 `wf-chat` 引擎包与宿主视图（T10–T16） |
 | 复核新发现（冗余 / 语义重复建模） | 3 类 | **已处置**，见第 6 节与新增任务 T10–T12 |
 
-**一句话**：四大能力的主流程均真实实现、无空壳。阻塞性缺陷（RAG feature 门控编译错误）已修复并通过双 feature 组合验证；此前"配置存在但未消费"的 workflow 引擎级重试已真正接通（复用 agent 引擎同款 `FailurePolicyManager`），并补齐 4 个单元测试。第二轮复核留下的五项决策已按最小职责原则收敛：结果只走变量槽、删除无调用点的裸回调注册入口、多效果统一到运行时限额、前端增量消费 `turn.tool`、chat/tree 作为独立引擎包 `wf-chat` 与 agent/workflow 平级；app 门面只保留编排与传输适配。
+**一句话**：四大能力的主流程均真实实现、无空壳。阻塞性缺陷（RAG feature 门控编译错误）已修复并通过双 feature 组合验证；此前"配置存在但未消费"的 workflow 引擎级重试已真正接通（复用 agent 引擎同款 `FailurePolicyManager`），并补齐 4 个单元测试。第二轮复核留下的五项决策已按最小职责原则收敛：结果只走变量槽、删除无调用点的裸回调注册入口、多效果统一到运行时限额、前端增量消费 `turn.tool`、chat/tree 作为独立引擎包 `wf-chat` 与 agent/workflow 平级；`ApiContext` 保留组合根职责，通过宿主视图统一三个能力的装配入口。
 
 ---
 
@@ -120,6 +120,15 @@
 - **结论**：chat 执行链对 workflow 源码零引用；分派 `runChat / runAgent / runWorkflow` 是前端按 `executionType` 选择 HTTP 端点，不是后端依赖。新建 `wf-chat` 后该事实不变，app 门面继续同时汇聚三个引擎，不做按共享性的薄壳拆分。
 - **验证**：源码检索确认 `wf-chat/src/**`、`wf-api/src/chat.rs`、`wf-api/src/conversation/**` 无 `wf_workflow` 引用；新 crate 的依赖只指向 foundation / infra / wf-execution-shared / wf-tools。
 
+### T16 — `ApiContext` 宿主视图演进 【P2 · 已实现阶段一】
+
+- **问题**：`ApiContext` 是 `wf-api` 的组合根，位置正确；但 agent coordinator、workflow 执行上下文和 chat 钩子分别手工映射它的句柄，新增共享句柄时容易漏接（T9 的嵌套继承问题也源于各自装配）。
+- **决策**：不统一上下文类型，只统一装配入口；保留 `ApiContext` 作为 app 组合根，公共能力继续收敛在 `wf-execution-shared`。方案见 `docs/plan/api-context-host-evolution.md`。
+- **方案**：新增 `wf-api/src/infra/hosts.rs` 的借用视图 `AgentHost` / `WorkflowHost`，集中 coordinator 与 `ExecutorContext` 的共享装配；在 `wf-chat` 定义 `ChatHost` 端口（hook registry、event bus、middleware chain）与 chat 输入校验、钩子裁决领域函数；`ApiContext` 提供三个宿主视图入口，chat/title/recap/turn 的钩子与校验改走该端口。
+- **效果**：workflow 的两处入口统一经 `WorkflowHost::wire`，补齐此前一处漏接的 hook registry；agent 的 coordinator 构造收敛为单行委托；未引入第二份状态，也不增加 engine 对 app 的依赖。
+- **验证**：`cargo check --locked` 全工作区通过；`cargo test --locked -p wf-api -p wf-chat --lib` —— 579 / 35 passed / 0 failed。
+- **未实施**：把编排整体迁入 `wf-chat` 让 `ChatHost` 升级为 crate 间端口、host 从借用改为持有、signal bus 统一注入三个引擎；触发条件见演进方案文档。
+
 ### T3 — Chat Session 能力核对 【核对完成 · 无需改动】
 
 - 无工具多轮问答原语（`chat.rs:20/28/122`）、双写落库（`wf-api/src/chat.rs:317-408`）、`ExecutionType::Chat`（`hierarchy.rs:5-12`）、动态上下文注入、全序时间戳均已实现且自洽。
@@ -216,7 +225,8 @@
 - 测试：`cargo test -p wf-workflow --lib retry` —— 7 passed / 0 failed（含 T9 新增 5 个重试/继承测试）
 - 本轮（devs 编译服务器）：`cargo fetch --locked` + `cargo check --locked` 全工作区 **Finished**，0 error；新增告警只来自既有 `simvec` 弃用提示。
 - 本轮（devs 编译服务器）：`cargo test --locked -p wf-core -p wf-workflow -p wf-agent -p wf-config -p wf-api --lib` —— 217 / 600 / 399 / 107 / 403 passed，合计 **1726 passed / 0 failed**（覆盖 T10、T11、T12 与首次归属调整）。
-- 建立 `wf-chat` 后（devs 编译服务器）：`cargo fetch --locked` + 全工作区 `cargo check --locked` 再次 **Finished**，0 error；`cargo test --locked -p wf-chat -p wf-api -p wf-execution-shared --lib` —— 579 / 276 / 35 passed，合计 **890 passed / 0 failed**。
+- 建立 `wf-chat` 后（devs 编译服务器）：`cargo fetch --locked` + 全工作区 `cargo check --locked` 再次 **Finished**，0 error；`cargo test --locked -p wf-chat -p wf-api -p wf-execution-shared --lib` —— wf-api 579 / wf-execution-shared 276 / wf-chat 35 passed，合计 **890 passed / 0 failed**。
+- 宿主视图后（T16，devs 编译服务器）：全工作区 `cargo check --locked` **Finished**，0 error；`cargo test --locked -p wf-api -p wf-chat --lib` —— wf-api 579 / wf-chat 35 passed / 0 failed；修复了校验模块的一处未用导入告警。
 - 本轮前端：`npm run check:preview` —— svelte-check **0 error / 0 warning**；前端按同步指南不在 devs 构建。
 
 > 说明：早期编译环境 Rust `stable 1.100.1`（`rust-toolchain.toml` 写 `stable`），依赖下载使用本地 crates 镜像源以规避间歇性 502；本轮 devs 按指南执行 `cargo fetch --locked`。`wf-chat` 直接依赖 `blake3` / `wf-common`（树规则与手术操作），`wf-api` 不再需要 `blake3`；锁文件同步了新包与传递依赖元数据，无版本变更。

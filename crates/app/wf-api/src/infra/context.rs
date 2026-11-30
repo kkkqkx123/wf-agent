@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use wf_agent::entity::AgentLoopEntity;
 use wf_agent::registry::AgentLoopRegistry;
-use wf_core::registry::{ConcurrentRegistry, MutableRegistry, Registry};
 use wf_core::EventBus;
+use wf_core::internal_signal::InternalSignalBus;
+use wf_core::registry::{ConcurrentRegistry, MutableRegistry, Registry};
 use wf_execution_shared::execution_state::ExecutionStateManager;
 use wf_execution_shared::hooks::HookHandlerRegistry;
 use wf_execution_shared::middleware::MiddlewareChain;
@@ -25,6 +26,7 @@ use crate::infra::error::ApiError;
 use crate::infra::handler_chain::{
     NoopPluginHandlerSource, PluginHandlerSource, PluginNodeAdapter,
 };
+use crate::infra::hosts;
 use crate::infra::persistence::{PersistenceLayer, StorePersistenceLayer};
 use crate::infra::tasks::ExecutionTaskRegistry;
 use crate::ApiResult;
@@ -94,6 +96,11 @@ pub struct ApiContext {
     /// Shared hook handler registry: hook points and engine signals of
     /// executions launched through this context fire through it.
     pub hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Shared typed signal bus for internal workflow/agent control signals.
+    /// `None` keeps the current direct-execution behavior; the runtime
+    /// injects the process-wide bus so host-launched executions observe the
+    /// same stop/pause/skip signals as trigger executions.
+    pub signal_bus: Option<Arc<InternalSignalBus>>,
     /// Optional file checkpoint manager (layertwine-backed): file snapshots
     /// of executions are created/restored through it, and the script handlers
     /// capture workspace changes when it is attached. `None` keeps file
@@ -172,6 +179,7 @@ impl ApiContext {
             handlers,
             trigger_state_registry: Arc::new(wf_workflow::TriggerStateRegistry::new()),
             hook_handler_registry: None,
+            signal_bus: None,
             file_checkpoint_manager: None,
             tool_approval: None,
             execution_limits: None,
@@ -229,6 +237,7 @@ impl ApiContext {
             handlers,
             trigger_state_registry: Arc::new(wf_workflow::TriggerStateRegistry::new()),
             hook_handler_registry: None,
+            signal_bus: None,
             file_checkpoint_manager: None,
             tool_approval: None,
             execution_limits: None,
@@ -274,6 +283,14 @@ impl ApiContext {
     /// signals of executions launched through this context).
     pub fn with_hook_handler_registry(mut self, registry: Arc<HookHandlerRegistry>) -> Self {
         self.hook_handler_registry = Some(registry);
+        self
+    }
+
+    /// Inject the shared typed signal bus so host-launched executions share
+    /// the trigger subsystem control plane. `None` keeps direct executions
+    /// signal-free for tests and embedded use.
+    pub fn with_signal_bus(mut self, bus: Arc<InternalSignalBus>) -> Self {
+        self.signal_bus = Some(bus);
         self
     }
 
@@ -559,6 +576,24 @@ impl ApiContext {
         self.handlers
             .get(&node_type)
             .map(|handler| handler.as_ref())
+    }
+
+    /// Capability views over this composition root. They borrow current
+    /// handles, so builder swaps are visible without rebuilding any view.
+    pub fn agent_host(&self) -> hosts::AgentHost<'_> {
+        hosts::AgentHost::new(self)
+    }
+
+    pub fn workflow_host(&self) -> hosts::WorkflowHost<'_> {
+        hosts::WorkflowHost::new(self)
+    }
+
+    pub fn chat_host(&self) -> wf_chat::ChatHost {
+        wf_chat::ChatHost::new(
+            self.hook_handler_registry.clone(),
+            self.event_bus.clone(),
+            self.middleware_chain(),
+        )
     }
 
     /// Middleware chain over the wired plugin source.

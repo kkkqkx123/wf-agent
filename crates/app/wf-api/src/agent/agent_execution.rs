@@ -119,24 +119,7 @@ pub fn registry(ctx: &ApiContext) -> Arc<AgentLoopRegistry> {
 }
 
 pub(crate) fn coordinator(ctx: &ApiContext) -> AgentLoopCoordinator {
-    let mut coordinator = AgentLoopCoordinator::with_store(
-        ctx.llm_gateway.clone(),
-        ctx.tool_registry.clone(),
-        ctx.checkpoint_store.clone(),
-    )
-    .with_event_bus(ctx.event_bus.clone())
-    .with_entity_registry(ctx.agent_loops.clone())
-    .with_state_manager(ctx.state_manager.clone());
-    if let Some(ref metrics) = ctx.metrics {
-        coordinator = coordinator.with_metrics(metrics.clone());
-    }
-    if let Some(ref registry) = ctx.hook_handler_registry {
-        coordinator = coordinator.with_hook_handler_registry(registry.clone());
-    }
-    if let Some(manager) = ctx.file_checkpoint_manager() {
-        coordinator = coordinator.with_file_checkpoint_manager(manager.clone());
-    }
-    coordinator
+    ctx.agent_host().coordinator()
 }
 
 pub(crate) fn coordinator_for(
@@ -144,28 +127,12 @@ pub(crate) fn coordinator_for(
     params: &RunAgentLoopParams,
     execution_id: Option<&str>,
 ) -> AgentLoopCoordinator {
-    let mut coordinator = coordinator(ctx).with_directory(params.directory.clone());
-    if let Some(options) = params.approval_options.clone() {
-        coordinator = coordinator.with_approval_options(options);
-    }
-    if let Some(handler) = params.approval_handler.clone() {
-        coordinator = coordinator.with_approval_handler(handler);
-    }
-    if params.approval_options.is_none() || params.approval_handler.is_none() {
-        if let Some(execution_id) = execution_id {
-            if let Some(wiring) =
-                crate::workflow::tool_approval_handler::host_tool_approval(ctx, execution_id)
-            {
-                if params.approval_options.is_none() {
-                    coordinator = coordinator.with_approval_options(wiring.options);
-                }
-                if params.approval_handler.is_none() {
-                    coordinator = coordinator.with_approval_handler(wiring.handler);
-                }
-            }
-        }
-    }
-    coordinator
+    ctx.agent_host().coordinator_for(
+        params.directory.clone(),
+        params.approval_options.clone(),
+        params.approval_handler.clone(),
+        execution_id,
+    )
 }
 
 pub(crate) fn live_entity(

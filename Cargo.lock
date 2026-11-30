@@ -8377,6 +8377,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "wf-common",
+ "wf-core",
  "wf-execution-shared",
  "wf-llm",
  "wf-tools",

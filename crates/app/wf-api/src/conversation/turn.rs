@@ -22,7 +22,6 @@ use wf_types::{ConversationNode, MessageRef, Reply, ReplyState};
 use super::query::{current_fingerprint, session_allowed_tools, session_profile};
 use super::runtime::{self, InflightTurn, SessionRuntime};
 use super::{events, store};
-use crate::infra::chat_hooks;
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
 
@@ -111,7 +110,13 @@ pub(crate) async fn shape_answer(
         completion_tokens: usage.map(|usage| usage.completion_tokens),
         raw_text_hash: text_fingerprint(&message.text_content()),
     };
-    apply_response(&ctx.middleware_chain(), purpose, attempt, message, &meta)
+    apply_response(
+        &ctx.chat_host().middleware_chain(),
+        purpose,
+        attempt,
+        message,
+        &meta,
+    )
         .await
         .0
 }
@@ -125,7 +130,9 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
         crate::agent::composition::resolve_mentions(&ctx, &text).await;
     let mut images = request.images;
     images.extend(mention_images);
-    crate::infra::validation::validate_chat_input(&text, &images)?;
+    if let Some(reason) = ctx.chat_host().validate(&text, &images) {
+        return Err(ApiError::Validation(reason));
+    }
 
     super::require_chat_session(&ctx, &request.session_id).await?;
     // A session the linear entry already served keeps its own history there;
@@ -154,15 +161,14 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
             serde_json::Value::from(text.chars().count()),
         );
         gate_data.insert("image_count".to_string(), serde_json::Value::from(images.len()));
-        let gate = chat_hooks::fire_chat_hook(
-            &ctx,
+        let gate = ctx.chat_host().fire_hook(
             &request.session_id,
             BEFORE_CHAT_TURN,
             gate_data,
             &CancellationToken::new(),
         )
         .await;
-        if let Some(reason) = chat_hooks::gate_denial(&gate) {
+        if let Some(reason) = wf_chat::gate_denial(&gate) {
             return Err(ApiError::Conflict(format!(
                 "turn rejected by hook: {reason}"
             )));
@@ -475,7 +481,7 @@ pub(crate) async fn generate_answer(
     }
 
     let shaped = wf_execution_shared::middleware::llm::apply_request(
-        &ctx.middleware_chain(),
+        &ctx.chat_host().middleware_chain(),
         wf_execution_shared::middleware::MiddlewarePurpose::Chat,
         0,
         &request,
@@ -992,8 +998,7 @@ pub(crate) async fn converge_answer(
                         .unwrap_or(0),
                 ),
             );
-            chat_hooks::fire_chat_hook(
-                ctx,
+            ctx.chat_host().fire_hook(
                 turn_id,
                 AFTER_CHAT_TURN,
                 data,

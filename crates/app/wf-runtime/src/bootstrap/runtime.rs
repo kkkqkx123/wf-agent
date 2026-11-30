@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use wf_core::event::EventBus;
+use wf_core::internal_signal::InternalSignalBus;
 use wf_execution_shared::hooks::HookHandlerRegistry;
 use wf_llm::LlmGateway;
 use wf_resource::registry::ResourceRegistries;
@@ -49,6 +50,9 @@ pub struct Runtime {
     /// (context compression) fire through it; the compression service is
     /// registered on the `CONTEXT_COMPRESSION_REQUESTED` signal point.
     pub hook_handler_registry: Arc<HookHandlerRegistry>,
+    /// Shared typed signal bus for internal workflow/agent control signals.
+    /// Retained so host-launched executions share the trigger control plane.
+    pub(super) signal_bus: Arc<InternalSignalBus>,
     /// Shared agent loop registry of the composite execution callback;
     /// injected into the API context so tool-dispatched executions appear in
     /// the server execution views.

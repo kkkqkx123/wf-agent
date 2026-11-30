@@ -745,6 +745,7 @@ impl Runtime {
             trigger_state_registry,
             timer_bindings,
             hook_handler_registry,
+            signal_bus: signal_bus.clone(),
             agent_registry,
             #[cfg(feature = "plugins")]
             plugin_engine,

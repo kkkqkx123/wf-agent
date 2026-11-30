@@ -6,10 +6,12 @@
 //! everything that decides what a chat turn or a tree edit means lives here.
 
 pub mod chat;
+pub mod hooks;
 pub mod readonly_tool_round;
 pub mod tree;
 pub mod turn_accumulator;
 
 pub use chat::{ChatSession, ChatTemplate};
+pub use hooks::{gate_denial, validate_chat_input, ChatHost};
 pub use readonly_tool_round::{generate_readonly_turn, ReadonlyToolExecution, ReadonlyTurnOutcome};
 pub use turn_accumulator::{AccumAction, TurnAccumulator};

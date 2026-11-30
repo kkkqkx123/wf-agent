@@ -2,14 +2,18 @@
 //!
 //! The middle primitive between a pure text generation (no tools) and the
 //! full agent loop: exactly one model generation followed by at most one
-//! bounded round of tool executions. There is no second model round, no
-//! conversation persistence and no checkpoint attribution — the reviewer
-//! runs read-only. Only tools on the caller-provided allow-list ever
-//! execute; anything else the model emits becomes an error.
+//! bounded round of tool executions. Use this when the caller requires a
+//! tool call (for example an approval verdict); use the read-only turn in
+//! `wf-chat` when a plain text answer is valid and tools are optional.
+//! There is no second model round, no conversation persistence and no
+//! checkpoint attribution — the reviewer runs read-only. Only tools on the
+//! caller-provided allow-list ever execute; anything else the model emits
+//! becomes an error.
 
 use wf_llm::LlmGateway;
 use wf_tools::registry::ToolRegistry;
 use wf_types::llm::{LlmRequest, LlmResult};
+use wf_types::message::LlmToolCall;
 use wf_types::tool::{ToolExecutionOptions, ToolExecutionResult};
 
 use crate::error::{ExecutionSharedError, ExecutionSharedResult};
@@ -34,6 +38,79 @@ pub struct SingleShotToolExecution {
 pub struct SingleShotOutcome {
     pub generation: LlmResult,
     pub executions: Vec<SingleShotToolExecution>,
+}
+
+/// Shared execution kernel for one bounded round of allow-listed tools.
+///
+/// Both the single-shot reviewer and the read-only chat turn delegate here
+/// so allow-list enforcement, argument parsing, timeout fallback and the
+/// call bound stay identical. Generation policy stays with the callers: a
+/// missing tool call is valid for a read-only turn but an error for a
+/// reviewer, and trace assembly stays with the read-only turn.
+/// `origin` only prefixes error messages so each caller keeps its log
+/// identity (for example `"single-shot call"` or `"read-only turn"`).
+pub async fn execute_allowlisted_tools(
+    registry: &ToolRegistry,
+    calls: &[LlmToolCall],
+    allowed_tools: &[String],
+    tool_options: Option<ToolExecutionOptions>,
+    execution_id: &str,
+    origin: &str,
+) -> ExecutionSharedResult<Vec<SingleShotToolExecution>> {
+    if calls.len() > MAX_SINGLE_SHOT_TOOL_CALLS {
+        return Err(ExecutionSharedError::Internal(format!(
+            "{origin} returned {} tool calls, exceeding the bound of {MAX_SINGLE_SHOT_TOOL_CALLS}",
+            calls.len(),
+        )));
+    }
+    let base_options = tool_options.unwrap_or(ToolExecutionOptions {
+        timeout: None,
+        retries: None,
+        retry_delay: None,
+        exponential_backoff: None,
+    });
+    let context =
+        wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string());
+    let mut executions = Vec::with_capacity(calls.len());
+    for call in calls {
+        let name = call.function.name.clone();
+        if !allowed_tools.iter().any(|t| t == &name) {
+            return Err(ExecutionSharedError::Internal(format!(
+                "{origin} emitted tool '{name}' outside the allow-list"
+            )));
+        }
+        let trimmed = call.function.arguments.trim();
+        let parameters: serde_json::Value = if trimmed.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(trimmed).map_err(|e| {
+                ExecutionSharedError::Internal(format!(
+                    "{origin} arguments for tool '{name}' are not valid JSON: {e}"
+                ))
+            })?
+        };
+        let mut options = base_options.clone();
+        if options.timeout.is_none() {
+            options.timeout = registry
+                .get_tool(&name)
+                .and_then(|tool| tool.default_timeout_ms);
+        }
+        let result = registry
+            .execute_tool(&name, &parameters, &options, &context)
+            .await
+            .map_err(|e| {
+                ExecutionSharedError::Internal(format!(
+                    "{origin} tool '{name}' execution failed: {e}"
+                ))
+            })?;
+        executions.push(SingleShotToolExecution {
+            tool_call_id: call.id.clone(),
+            tool_name: name,
+            parameters,
+            result,
+        });
+    }
+    Ok(executions)
 }
 
 /// Run one model generation and execute the returned tool calls once.
@@ -83,63 +160,16 @@ pub async fn generate_with_tools_once(
             "single-shot call returned no tool calls".to_string(),
         ));
     }
-    if calls.len() > MAX_SINGLE_SHOT_TOOL_CALLS {
-        return Err(ExecutionSharedError::Internal(format!(
-            "single-shot call returned {} tool calls, exceeding the bound of {MAX_SINGLE_SHOT_TOOL_CALLS}",
-            calls.len(),
-        )));
-    }
 
-    let base_options = tool_options.unwrap_or(ToolExecutionOptions {
-        timeout: None,
-        retries: None,
-        retry_delay: None,
-        exponential_backoff: None,
-    });
-    let context =
-        wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string());
-
-    let mut executions = Vec::with_capacity(calls.len());
-    for call in &calls {
-        let name = call.function.name.clone();
-        if !allowed_tools.iter().any(|t| t == &name) {
-            return Err(ExecutionSharedError::Internal(format!(
-                "single-shot call emitted tool '{name}' outside the allow-list"
-            )));
-        }
-        let trimmed = call.function.arguments.trim();
-        let parameters: serde_json::Value = if trimmed.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_str(trimmed).map_err(|e| {
-                ExecutionSharedError::Internal(format!(
-                    "single-shot call arguments for tool '{name}' are not valid JSON: {e}"
-                ))
-            })?
-        };
-        // Honor the tool definition's own default budget unless the caller
-        // pinned an explicit timeout, matching the agent and workflow loops.
-        let mut options = base_options.clone();
-        if options.timeout.is_none() {
-            options.timeout = registry
-                .get_tool(&name)
-                .and_then(|tool| tool.default_timeout_ms);
-        }
-        let result = registry
-            .execute_tool(&name, &parameters, &options, &context)
-            .await
-            .map_err(|e| {
-                ExecutionSharedError::Internal(format!(
-                    "single-shot tool '{name}' execution failed: {e}"
-                ))
-            })?;
-        executions.push(SingleShotToolExecution {
-            tool_call_id: call.id.clone(),
-            tool_name: name,
-            parameters,
-            result,
-        });
-    }
+    let executions = execute_allowlisted_tools(
+        registry,
+        &calls,
+        allowed_tools,
+        tool_options,
+        execution_id,
+        "single-shot call",
+    )
+    .await?;
 
     Ok(SingleShotOutcome {
         generation,
@@ -477,5 +507,42 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("must not declare tools"));
+    }
+
+    #[tokio::test]
+    async fn shared_kernel_enforces_allow_list_with_caller_origin() {
+        let (_, registry) = setup();
+        let err = execute_allowlisted_tools(
+            &registry,
+            &[tool_call("call-1", "delete_everything", "{}")],
+            &["echo_tool".to_string()],
+            None,
+            "exec-kernel",
+            "read-only turn",
+        )
+        .await
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("read-only turn"));
+        assert!(message.contains("outside the allow-list"));
+    }
+
+    #[tokio::test]
+    async fn shared_kernel_enforces_call_bound() {
+        let (_, registry) = setup();
+        let calls: Vec<_> = (0..MAX_SINGLE_SHOT_TOOL_CALLS + 1)
+            .map(|i| tool_call(&format!("call-{i}"), "echo_tool", "{}"))
+            .collect();
+        let err = execute_allowlisted_tools(
+            &registry,
+            &calls,
+            &["echo_tool".to_string()],
+            None,
+            "exec-kernel",
+            "single-shot call",
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("exceeding the bound"));
     }
 }

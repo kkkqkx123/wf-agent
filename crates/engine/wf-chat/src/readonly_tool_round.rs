@@ -2,15 +2,19 @@
 //!
 //! The narrow driver the branch-tree design calls for in its step 7: one
 //! model generation that *may* use tools, followed by at most one bounded
-//! round of tool executions. Unlike [`generate_with_tools_once`] in
-//! `single_shot`, a plain text answer is valid — a read-only round is a tool
-//! the model *can* call, not one it *must* call. No checkpoint, no approval,
+//! round of tool executions. Use this when a plain text answer is valid and
+//! tools are optional; use [`generate_with_tools_once`](wf_execution_shared::single_shot::generate_with_tools_once)
+//! when the caller requires exactly one reviewer verdict tool call and a
+//! text-only answer is a caller misuse. No checkpoint, no approval,
 //! no workspace writes: tools execute through the caller-provided registry
 //! with a bare execution context, so only the allow-list governs what runs.
 //!
 //! The round-trip messages (assistant `tool_calls` and `tool` results) are
 //! returned so the tree driver can archive them as `reply.trace`, keeping
 //! tool results in the context fold and in path projection.
+//! Execution itself delegates to the shared kernel in `single_shot` so the
+//! allow-list, argument parsing, timeout fallback and call bound stay
+//! identical across both single-round drivers.
 
 use wf_llm::LlmGateway;
 use wf_tools::registry::ToolRegistry;
@@ -19,7 +23,6 @@ use wf_types::message::Message;
 use wf_types::tool::{ToolExecutionOptions, ToolExecutionResult};
 
 use wf_execution_shared::error::{ExecutionSharedError, ExecutionSharedResult};
-use wf_execution_shared::single_shot::MAX_SINGLE_SHOT_TOOL_CALLS;
 
 /// Outcome of one read-only tool round.
 #[derive(Debug, Clone)]
@@ -87,79 +90,42 @@ pub async fn generate_readonly_turn(
     }
 
     // Tool calls present: the allow-list must be configured and respected.
+    // Execution delegates to the shared kernel so both single-round drivers
+    // enforce the same bound, allow-list, argument parsing and timeout.
     if allowed_tools.is_empty() {
         return Err(ExecutionSharedError::Internal(
             "read-only turn returned tool calls but no tool allow-list is configured".to_string(),
         ));
     }
-    if calls.len() > MAX_SINGLE_SHOT_TOOL_CALLS {
-        return Err(ExecutionSharedError::Internal(format!(
-            "read-only turn returned {} tool calls, exceeding the bound of {MAX_SINGLE_SHOT_TOOL_CALLS}",
-            calls.len(),
-        )));
-    }
 
-    for call in &calls {
-        let name = &call.function.name;
-        if !allowed_tools.iter().any(|t| t == name) {
-            return Err(ExecutionSharedError::Internal(format!(
-                "read-only turn emitted tool '{name}' outside the allow-list"
-            )));
-        }
-    }
-
-    let base_options = tool_options.unwrap_or(ToolExecutionOptions {
-        timeout: None,
-        retries: None,
-        retry_delay: None,
-        exponential_backoff: None,
-    });
-    let context = wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string());
+    let shared = wf_execution_shared::single_shot::execute_allowlisted_tools(
+        registry,
+        &calls,
+        allowed_tools,
+        tool_options,
+        execution_id,
+        "read-only turn",
+    )
+    .await?;
 
     // The assistant message carrying the tool_calls is the head of the trace.
     let mut trace = vec![generation.message.clone()];
-    let mut executions = Vec::with_capacity(calls.len());
-    for call in &calls {
-        let name = call.function.name.clone();
-        let trimmed = call.function.arguments.trim();
-        let parameters: serde_json::Value = if trimmed.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_str(trimmed).map_err(|e| {
-                ExecutionSharedError::Internal(format!(
-                    "read-only turn arguments for tool '{name}' are not valid JSON: {e}"
-                ))
-            })?
-        };
-        let mut options = base_options.clone();
-        if options.timeout.is_none() {
-            options.timeout = registry
-                .get_tool(&name)
-                .and_then(|tool| tool.default_timeout_ms);
-        }
-        let result = registry
-            .execute_tool(&name, &parameters, &options, &context)
-            .await
-            .map_err(|e| {
-                ExecutionSharedError::Internal(format!(
-                    "read-only turn tool '{name}' execution failed: {e}"
-                ))
-            })?;
-
-        let content = match &result.result {
+    let mut executions = Vec::with_capacity(shared.len());
+    for execution in shared {
+        let content = match &execution.result.result {
             Some(value) => value.to_string(),
-            None => result.error.clone().unwrap_or_default(),
+            None => execution.result.error.clone().unwrap_or_default(),
         };
         trace.push(Message::tool_result(
-            call.id.clone(),
-            Some(name.clone()),
+            execution.tool_call_id.clone(),
+            Some(execution.tool_name.clone()),
             content,
-            !result.success,
+            !execution.result.success,
         ));
         executions.push(ReadonlyToolExecution {
-            tool_call_id: call.id.clone(),
-            tool_name: name,
-            result,
+            tool_call_id: execution.tool_call_id,
+            tool_name: execution.tool_name,
+            result: execution.result,
         });
     }
 

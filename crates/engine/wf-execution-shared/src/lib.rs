@@ -110,8 +110,8 @@ pub use message_ops::{
 };
 pub use script_router::{RoutedScriptResult, ScriptRouter};
 pub use single_shot::{
-    generate_text_once, generate_with_tools_once, SingleShotOutcome, SingleShotToolExecution,
-    MAX_SINGLE_SHOT_TOOL_CALLS,
+    execute_allowlisted_tools, generate_text_once, generate_with_tools_once, SingleShotOutcome,
+    SingleShotToolExecution, MAX_SINGLE_SHOT_TOOL_CALLS,
 };
 pub use token_events::{
     build_context_compression_completed_event, build_context_compression_discarded_event,

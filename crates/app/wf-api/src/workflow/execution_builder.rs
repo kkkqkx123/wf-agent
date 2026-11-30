@@ -243,7 +243,7 @@ impl ExecutionBuilder {
             }
         });
         // The forwarder loops until the bus is destroyed; track it in the
-        // same registry so teardown (`ctx.shutdown`) aborts it too.
+        // same registry so teardown (`ctx.shutdown_executions`) aborts it too.
         ctx.execution_tasks
             .register(callback_key, handle.abort_handle());
 

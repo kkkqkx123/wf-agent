@@ -121,8 +121,8 @@ pub struct ApiContext {
     pub retention: Option<wf_types::config::retention::RetentionConfig>,
     /// In-memory stale marks for formal workflows whose upstream references
     /// failed revalidation after an update. Cleared when the workflow is
-    /// re-saved formally. Phase three persists this as a lifecycle state.
-    pub stale_workflows: Arc<dashmap::DashSet<String>>,
+    /// re-saved formally. Access goes through the mark query methods below.
+    stale_workflows: Arc<dashmap::DashSet<String>>,
     /// User repository Git configuration (repo root + timeouts). `None`
     /// keeps the user git domain disabled.
     user_git: Option<wf_types::config::user_git::UserGitConfig>,
@@ -145,60 +145,40 @@ pub struct ApiContext {
 
 impl ApiContext {
     pub fn new(storage: StorageContext, registries: Arc<ResourceRegistries>) -> Self {
-        let storage = Arc::new(storage);
-        let event_bus = Arc::new(EventBus::new(1024));
-        let llm_gateway = Arc::new(LlmGateway::new());
-        let agent_loops = Arc::new(AgentLoopRegistry::new());
-        let handlers = wf_workflow::create_default_handlers_with(
-            llm_gateway.clone(),
-            None,
-            None,
-            Some(agent_loops.clone()),
-        );
-        let ctx = Self {
-            storage: storage.clone(),
+        Self::assemble(
+            Arc::new(storage),
             registries,
-            event_bus,
-            metrics: None,
-            llm_gateway,
-            tool_registry: Arc::new(ToolRegistry::new()),
-            sandbox: Arc::new(wf_sandbox::SandboxRuntime::new()),
-            checkpoint_store: Arc::new(storage.checkpoint.store().clone()),
-            keyword_index: None,
-            code_context: None,
-            workflow_executions: ConcurrentRegistry::new(),
-            agent_loops,
-            user_interaction_handler: Arc::new(tokio::sync::RwLock::new(None)),
-            state_manager: ExecutionStateManager::new()
-                .with_workflow_store(Arc::new(storage.workflow_execution.clone()))
-                .with_agent_store(Arc::new(storage.agent_execution.clone())),
-            persistence: Arc::new(StorePersistenceLayer::memory()),
-            plugin_source: Arc::new(NoopPluginHandlerSource),
-            execution_tasks: Arc::new(ExecutionTaskRegistry::new()),
-            persistence_bridge: std::sync::Mutex::new(None),
-            handlers,
-            trigger_state_registry: Arc::new(wf_workflow::TriggerStateRegistry::new()),
-            hook_handler_registry: None,
-            signal_bus: None,
-            file_checkpoint_manager: None,
-            tool_approval: None,
-            execution_limits: None,
-            retention: None,
-            stale_workflows: Arc::new(dashmap::DashSet::new()),
-            user_git: None,
-            rag_handles: None,
-            rag_source_service: None,
-            rag_defaults: None,
-        };
-        // Persist every engine event published on the shared bus.
-        ctx.restart_persistence_bridge();
-        ctx
+            Arc::new(EventBus::new(1024)),
+            Arc::new(LlmGateway::new()),
+            Arc::new(ToolRegistry::new()),
+            None,
+        )
     }
 
     /// Convenience constructor wiring the pieces a runtime bootstrap already
     /// owns: the shared storage context, resource registries, the shared event
     /// bus, the LLM gateway and the shared tool registry.
     pub fn from_runtime_parts(
+        storage: Arc<StorageContext>,
+        registries: Arc<ResourceRegistries>,
+        event_bus: Arc<EventBus>,
+        llm_gateway: Arc<LlmGateway>,
+        tool_registry: Arc<ToolRegistry>,
+        metrics: Option<Arc<MetricsRegistry>>,
+    ) -> Self {
+        Self::assemble(
+            storage,
+            registries,
+            event_bus,
+            llm_gateway,
+            tool_registry,
+            metrics,
+        )
+    }
+
+    /// Shared construction for the two public constructors. Field defaults
+    /// live here so the test entry and the runtime entry cannot drift apart.
+    fn assemble(
         storage: Arc<StorageContext>,
         registries: Arc<ResourceRegistries>,
         event_bus: Arc<EventBus>,
@@ -304,6 +284,9 @@ impl ApiContext {
         self
     }
 
+    /// Replace the whole handler map. Apply before the registry and manager
+    /// swaps below; those swaps rebuild the default set and would drop a
+    /// map installed here. Retrieval handlers always go last.
     pub fn with_handlers(
         mut self,
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
@@ -330,7 +313,9 @@ impl ApiContext {
 
     /// Replace the shared agent loop registry and rebuild the default
     /// handler set so AGENT_LOOP handlers address loops through the new
-    /// registry (nested loops register through its capacity gate).
+    /// registry (nested loops register through its capacity gate). Apply
+    /// before the retrieval handler wiring below; the rebuild drops
+    /// previously registered retrieval handlers.
     pub fn with_agent_loop_registry(mut self, registry: Arc<AgentLoopRegistry>) -> Self {
         self.agent_loops = registry;
         self.handlers = self.build_default_handlers();
@@ -363,6 +348,8 @@ impl ApiContext {
     ///   snapshots alongside execution checkpoints,
     /// - the shared handler set is rebuilt so script handlers capture their
     ///   workspace changes onto the executing actor partition.
+    /// Apply before the retrieval handler wiring below; the rebuild drops
+    /// previously registered retrieval handlers.
     pub fn with_file_checkpoint_manager(
         mut self,
         manager: wf_checkpoint::FileCheckpointManager,
@@ -443,7 +430,11 @@ impl ApiContext {
         self.rag_source_service.as_ref()
     }
 
-    /// Adds RAG workflow handlers to the existing handler map.
+    /// Adds RAG workflow handlers to the existing handler map. Apply after
+    /// the registry, manager, and custom handler swaps above; those swaps
+    /// rebuild the default set and would drop handlers registered here.
+    /// When the map is already shared, rebuild from the default set first
+    /// so the returned context still carries retrieval capability.
     pub fn with_rag_node_handlers(
         mut self,
         handles: wf_workflow::handler::rag::RagNodeHandles,
@@ -452,6 +443,11 @@ impl ApiContext {
             let mut registry = HandlerRegistry::from_map(std::mem::take(map));
             wf_workflow::handler::rag::register_rag_handlers(&mut registry, handles);
             *map = registry.into_map();
+        } else {
+            let owned = Arc::try_unwrap(self.build_default_handlers()).unwrap_or_default();
+            let mut registry = HandlerRegistry::from_map(owned);
+            wf_workflow::handler::rag::register_rag_handlers(&mut registry, handles);
+            self.handlers = Arc::new(registry.into_map());
         }
         self
     }
@@ -468,6 +464,10 @@ impl ApiContext {
     }
 
     /// The shared keyword index, if the host opened one.
+    pub fn keyword_index(&self) -> Option<&std::sync::Arc<dyn keyword_contracts::KeywordIndex>> {
+        self.keyword_index.as_ref()
+    }
+
     /// Inject the live code-context service handle read by the diagnostics
     /// view. The same instance backs the tool handlers and the fold chains.
     pub fn with_code_context(mut self, service: wf_integration::SharedCodeContextService) -> Self {
@@ -478,10 +478,6 @@ impl ApiContext {
     /// Attached code-context service, when the runtime wired one.
     pub fn code_context(&self) -> Option<&wf_integration::SharedCodeContextService> {
         self.code_context.as_ref()
-    }
-
-    pub fn keyword_index(&self) -> Option<&std::sync::Arc<dyn keyword_contracts::KeywordIndex>> {
-        self.keyword_index.as_ref()
     }
 
     /// Effective keyword index shared by execution and observability.
@@ -571,7 +567,7 @@ impl ApiContext {
     ///
     /// Plugin contributions (node executors / middleware) are resolved
     /// through `plugin_source` instead (see [`Self::plugin_handlers`] and
-    /// [`Self::run_middleware`]).
+    /// [`Self::middleware_chain`]).
     pub fn resolve_handler(&self, node_type: StaticNodeType) -> Option<&dyn NodeHandler> {
         self.handlers
             .get(&node_type)
@@ -831,8 +827,10 @@ impl ApiContext {
     /// leaving `Running` records that look like errors or trigger retries.
     /// Stopping is idempotent: already-terminal executions are skipped.
     ///
-    /// This is intentionally async (unlike [`Self::shutdown`]): settling an
-    /// entity publishes its terminal event and releases the capacity permit.
+    /// Settling is async by necessity: stopping an entity publishes its
+    /// terminal event and releases the capacity permit. This is the single
+    /// teardown entry; a dropped context stops nothing, callers shut down
+    /// explicitly.
     pub async fn shutdown_executions(&self) {
         // Agent loops: stop the entity (moves it to Cancelled and releases
         // its gate permit) before aborting the background driver task.
@@ -861,19 +859,6 @@ impl ApiContext {
         self.stop_persistence_bridge();
     }
 
-    /// Abort every tracked execution driver task (workflow `stream()`
-    /// drivers and callback forwarders) still running. Synchronous; the
-    /// authoritative teardown path for `Runtime::shutdown` and embedded
-    /// consumers. Tasks hold an `Arc` to the context, so `Drop` alone cannot
-    /// reach them while they are alive.
-    ///
-    /// Prefer [`Self::shutdown_executions`] during host shutdown so live runs
-    /// settle as `Cancelled` instead of being hard-aborted as `Running`.
-    pub fn shutdown(&self) {
-        self.execution_tasks.abort_all();
-        self.stop_persistence_bridge();
-    }
-
     /// Spawn the event persistence bridge over the current `persistence`
     /// layer, replacing any previous one.
     fn restart_persistence_bridge(&self) {
@@ -885,18 +870,8 @@ impl ApiContext {
     }
 
     fn stop_persistence_bridge(&self) {
-        if let Some(handle) = self.persistence_bridge.lock().expect("bridge lock").take() {
+        if let Some(handle) = wf_common::lock::lock_ok(self.persistence_bridge.lock()).take() {
             handle.abort();
         }
-    }
-}
-
-/// Defensive fallback: abort any tracked driver tasks when the last context
-/// reference disappears without an explicit [`ApiContext::shutdown`] (tests,
-/// embedded usage). In practice tasks hold `Arc<ApiContext>` so this only
-/// fires when no task is alive.
-impl Drop for ApiContext {
-    fn drop(&mut self) {
-        self.shutdown();
     }
 }

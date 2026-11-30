@@ -3,7 +3,7 @@
 //! Workflow driver tasks spawned by [`crate::workflow::workflow_execution::stream`]
 //! are detached (`tokio::spawn` + no handle), so they can outlive their owner
 //! for up to the full execution timeout. This registry keeps an abort handle
-//! per execution so runtime teardown (`ApiContext::shutdown`) and stream
+//! per execution so runtime teardown (`ApiContext::shutdown_executions`) and stream
 //! disconnects can hard-cancel the driver instead of letting it run to
 //! completion.
 

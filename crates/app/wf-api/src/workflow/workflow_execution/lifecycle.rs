@@ -334,7 +334,7 @@ pub async fn stream(
         }
         driver_ctx.execution_tasks.unregister(&driver_key);
     });
-    // Track the detached driver so teardown (`ctx.shutdown`) can abort it
+    // Track the detached driver so teardown (`ctx.shutdown_executions`) can abort it
     // instead of letting it run out the execution timeout. The stream also
     // holds the handle and aborts it when the consumer disconnects.
     ctx.execution_tasks

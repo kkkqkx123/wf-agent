@@ -12,7 +12,22 @@ use tokio_util::sync::CancellationToken;
 use wf_core::EventBus;
 use wf_execution_shared::hooks::{fire, FireSummary, HookContext, HookHandlerRegistry};
 use wf_execution_shared::middleware::MiddlewareChain;
-use wf_types::Id;
+use wf_types::{Id, ReplyState};
+
+/// Authoritative payload keys for the chat hook family.
+///
+/// Every chat entry builds its hook data through the constructors below, so
+/// dynamic handlers see one vocabulary across the linear chain and the
+/// conversation tree.
+pub const KEY_SESSION_ID: &str = "session_id";
+pub const KEY_PROFILE_ID: &str = "profile_id";
+pub const KEY_TURN_ID: &str = "turn_id";
+pub const KEY_NODE_ID: &str = "node_id";
+pub const KEY_MESSAGE_CHARS: &str = "message_chars";
+pub const KEY_IMAGE_COUNT: &str = "image_count";
+pub const KEY_STATE: &str = "state";
+pub const KEY_ANSWER_CHARS: &str = "answer_chars";
+pub const KEY_HISTORY_LEN: &str = "history_len";
 
 /// Capabilities the host must provide to drive one chat capability.
 ///
@@ -66,10 +81,7 @@ impl ChatHost {
         cancel: &CancellationToken,
     ) -> FireSummary {
         let fallback = HookHandlerRegistry::fallback();
-        let registry = self
-            .hook_handler_registry
-            .as_deref()
-            .unwrap_or(fallback);
+        let registry = self.hook_handler_registry.as_deref().unwrap_or(fallback);
         let context = HookContext::new(
             Id::from(execution_id.to_string()),
             hook_type.to_string(),
@@ -90,6 +102,85 @@ impl ChatHost {
 /// Denial reason of a gate fire, `None` when the step may proceed.
 pub fn gate_denial(summary: &FireSummary) -> Option<&str> {
     summary.vetoed_reason()
+}
+
+/// Payload of `BEFORE_CHAT_TURN`.
+///
+/// The linear and tree entries share these keys. A dynamic handler must not
+/// depend on fields unique to one entry.
+pub fn before_turn_data(session_id: &str, text: &str, images: usize) -> HashMap<String, Value> {
+    HashMap::from([
+        (
+            KEY_SESSION_ID.to_string(),
+            Value::String(session_id.to_string()),
+        ),
+        (
+            KEY_MESSAGE_CHARS.to_string(),
+            Value::from(text.chars().count()),
+        ),
+        (KEY_IMAGE_COUNT.to_string(), Value::from(images)),
+    ])
+}
+
+/// Hook vocabulary for one terminal turn state.
+///
+/// `ReplyState` is a tree document field; hooks use execution-facing names so
+/// the linear chain and the tree chain publish the same values.
+pub fn turn_state(state: ReplyState) -> &'static str {
+    match state {
+        ReplyState::Pending => "pending",
+        ReplyState::Kept => "completed",
+        ReplyState::Discarded => "discarded",
+        ReplyState::Interrupted => "cancelled",
+        ReplyState::Failed => "failed",
+    }
+}
+
+/// Payload of `AFTER_CHAT_TURN`.
+///
+/// Tree turns identify the turn and node; the linear chain has neither, so it
+/// passes `None` and leaves those keys absent.
+pub fn after_turn_data(
+    session_id: &str,
+    turn_id: Option<&str>,
+    node_id: Option<&str>,
+    state: &str,
+    answer_chars: usize,
+) -> HashMap<String, Value> {
+    let mut data = HashMap::from([
+        (
+            KEY_SESSION_ID.to_string(),
+            Value::String(session_id.to_string()),
+        ),
+        (KEY_STATE.to_string(), Value::String(state.to_string())),
+        (KEY_ANSWER_CHARS.to_string(), Value::from(answer_chars)),
+    ]);
+    if let Some(turn_id) = turn_id {
+        data.insert(KEY_TURN_ID.to_string(), Value::String(turn_id.to_string()));
+    }
+    if let Some(node_id) = node_id {
+        data.insert(KEY_NODE_ID.to_string(), Value::String(node_id.to_string()));
+    }
+    data
+}
+
+/// Payload shared by the title and recap generation gates.
+pub fn generation_data(
+    session_id: &str,
+    profile_id: &str,
+    history_len: usize,
+) -> HashMap<String, Value> {
+    HashMap::from([
+        (
+            KEY_SESSION_ID.to_string(),
+            Value::String(session_id.to_string()),
+        ),
+        (
+            KEY_PROFILE_ID.to_string(),
+            Value::String(profile_id.to_string()),
+        ),
+        (KEY_HISTORY_LEN.to_string(), Value::from(history_len)),
+    ])
 }
 
 /// Validate the text / image pair of one chat turn.

@@ -12,6 +12,9 @@ pub mod tree;
 pub mod turn_accumulator;
 
 pub use chat::{tool_free_request, ChatSession, ChatTemplate};
-pub use hooks::{gate_denial, validate_chat_input, ChatHost};
+pub use hooks::{
+    after_turn_data, before_turn_data, gate_denial, generation_data, turn_state,
+    validate_chat_input, ChatHost,
+};
 pub use readonly_tool_round::{generate_readonly_turn, ReadonlyToolExecution, ReadonlyTurnOutcome};
 pub use turn_accumulator::{AccumAction, TurnAccumulator};

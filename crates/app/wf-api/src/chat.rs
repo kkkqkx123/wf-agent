@@ -12,14 +12,16 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio_util::sync::CancellationToken;
 
+use wf_chat::hooks::{after_turn_data, before_turn_data, gate_denial, turn_state};
 use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
 use wf_chat::ChatSession;
 use wf_llm::MessageStream;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::execution::ExecutionType;
-use wf_types::{AgentExecution, ExecutionStatus, Id};
+use wf_types::{AgentExecution, ExecutionStatus, Id, ReplyState};
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
@@ -69,6 +71,22 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
     // A session that already has a conversation tree keeps its history there;
     // serving the same id from the linear entry would fork the transcript.
     crate::conversation::store::require_linear_shape(ctx, &session_id).await?;
+    // Gate before any message or session record is written. A denial must
+    // leave the linear session exactly as it was.
+    let gate = ctx
+        .chat_host()
+        .fire_hook(
+            &session_id,
+            wf_types::hook::BEFORE_CHAT_TURN,
+            before_turn_data(&session_id, &message, images.len()),
+            &CancellationToken::new(),
+        )
+        .await;
+    if let Some(reason) = gate_denial(&gate) {
+        return Err(ApiError::Conflict(format!(
+            "turn rejected by hook: {reason}"
+        )));
+    }
     let directory = params.directory.clone();
     let history = crate::agent::agent_message::conversation_history(ctx, &session_id, None).await?;
     // The conversation of a session is ordered by the stored timestamps, and
@@ -128,7 +146,8 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
 
     let (tx, rx) = mpsc::channel(256);
     let storage = ctx.storage.clone();
-    let chain = ctx.chat_host().middleware_chain();
+    let host = ctx.chat_host();
+    let chain = host.middleware_chain();
     let started_at = wf_common::now();
     let driver = tokio::spawn(async move {
         let outcome = drive_turn(&mut provider_stream, &mut session, &tx, &chain).await;
@@ -156,6 +175,15 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
                 reason: reason.clone(),
             },
         };
+        let state = turn_state(outcome.reply_state());
+        let answer_chars = outcome.answer_chars();
+        host.fire_hook(
+            &session_id,
+            wf_types::hook::AFTER_CHAT_TURN,
+            after_turn_data(&session_id, None, None, state, answer_chars),
+            &CancellationToken::new(),
+        )
+        .await;
         let _ = tx.send(event).await;
     });
     Ok(ExecutionEventStream::new(rx).with_task(driver))
@@ -166,6 +194,25 @@ enum TurnOutcome {
     Completed { answer: String },
     Failed { error: String },
     Interrupted { reason: String },
+}
+
+impl TurnOutcome {
+    /// Tree-state equivalent published on the observation hook.
+    fn reply_state(&self) -> ReplyState {
+        match self {
+            Self::Completed { .. } => ReplyState::Kept,
+            Self::Failed { .. } => ReplyState::Failed,
+            Self::Interrupted { .. } => ReplyState::Interrupted,
+        }
+    }
+
+    /// Length of the settled answer, before it is published to subscribers.
+    fn answer_chars(&self) -> usize {
+        match self {
+            Self::Completed { answer } => answer.chars().count(),
+            Self::Failed { .. } | Self::Interrupted { .. } => 0,
+        }
+    }
 }
 
 /// Consume the provider stream, forwarding deltas to the consumer and
@@ -216,8 +263,8 @@ async fn drive_turn(
             error: acc.missing_message_reason("chat stream ended without a final message"),
         };
     };
-    // Shape the body before it enters the session ledger, so the stored text
-    // and the answer reported to the client are the same one.
+    // Shape the body before it enters the session ledger. Streamed deltas
+    // remain provider text; the terminal result follows the stored body.
     let message = wf_execution_shared::middleware::llm::apply_response(
         chain,
         wf_execution_shared::middleware::MiddlewarePurpose::Chat,
@@ -233,7 +280,17 @@ async fn drive_turn(
     .await
     .0;
     session.record_reply(message, acc.usage.as_ref());
-    TurnOutcome::Completed { answer: acc.answer }
+    let stored = session
+        .view_messages()
+        .last()
+        .map(|message| message.text_content())
+        .unwrap_or_default();
+    let answer = if stored.trim().is_empty() {
+        acc.answer.clone()
+    } else {
+        stored
+    };
+    TurnOutcome::Completed { answer }
 }
 
 /// Persist the messages a completed turn added under the session anchor.
@@ -600,6 +657,68 @@ mod tests {
         };
         assert!(matches!(err, ApiError::Validation(_)));
         assert_eq!(mock.recorded_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn before_chat_turn_veto_leaves_the_linear_session_empty() {
+        use wf_execution_shared::hooks::{
+            HookContext, HookHandler, HookHandlerRegistry, HookOutcome,
+        };
+
+        struct VetoLinear;
+
+        #[async_trait::async_trait]
+        impl HookHandler for VetoLinear {
+            fn name(&self) -> &str {
+                "veto-linear-turn"
+            }
+
+            async fn on_point(&self, _ctx: &HookContext) -> HookOutcome {
+                HookOutcome::Veto {
+                    reason: "policy: linear turns are disabled".to_string(),
+                }
+            }
+        }
+
+        let registry = Arc::new(HookHandlerRegistry::new());
+        registry.register(wf_types::hook::BEFORE_CHAT_TURN, Arc::new(VetoLinear), 10);
+        let mock = Arc::new(MockLlmClient::new());
+        mock.script(LlmResponseSpec::text("unused"));
+        let gateway = Arc::new(LlmGateway::new());
+        gateway.register_mock("mock", mock.clone());
+        let ctx = Arc::new(
+            ApiContext::from_runtime_parts(
+                Arc::new(StorageContext::new_memory()),
+                Arc::new(ResourceRegistries::new()),
+                Arc::new(wf_core::EventBus::new(64)),
+                gateway,
+                Arc::new(wf_tools::create_default_tool_registry()),
+                None,
+            )
+            .with_hook_handler_registry(registry),
+        );
+
+        let Err(err) = super::stream(
+            &ctx,
+            ChatTurnParams {
+                profile_id: "mock".to_string(),
+                message: "hi".to_string(),
+                images: Vec::new(),
+                session_id: Some("hooked-linear".to_string()),
+                directory: None,
+            },
+        )
+        .await
+        else {
+            panic!("the gate must reject the turn");
+        };
+        assert!(matches!(&err, ApiError::Conflict(reason) if reason.contains("policy")));
+        assert_eq!(mock.recorded_count(), 0);
+        let history =
+            crate::agent::agent_message::conversation_history(&ctx, "hooked-linear", None)
+                .await
+                .expect("history readable");
+        assert!(history.is_empty(), "a denied turn must write nothing");
     }
 
     #[tokio::test]

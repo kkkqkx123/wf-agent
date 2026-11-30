@@ -11,14 +11,25 @@
 //! *when* an answer went stale. Doing it here means no caller can bump a
 //! version without re-folding, or move a node without marking what it broke.
 
+use serde_json::Value;
 use wf_types::{
     ConversationNode, ConversationTree, GraftOrigin, MessageRef, NodeId, OpRecord,
     ParamsFingerprint, PoolEntry, Reply, ReplyOrigin, ReplyState, CONVERSATION_MAX_OP_RECORDS,
 };
-use serde_json::Value;
 
 use super::digest::{self, DigestIndex};
 use super::invariants::{self, TreeError, MAX_TREE_DEPTH, MAX_TREE_NODES};
+
+/// Capture the structural state an undo must restore.
+///
+/// The operation history is excluded: including it would nest each older
+/// snapshot inside the next one, while `undo_last` already keeps the live
+/// history and only consumes its last record.
+fn undo_snapshot(tree: &ConversationTree) -> Option<Value> {
+    let mut snapshot = tree.clone();
+    snapshot.ops.clear();
+    serde_json::to_value(snapshot).ok()
+}
 
 /// What one surgery did, from the caller's point of view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -63,8 +74,8 @@ pub struct TreeEditor<'a> {
     tree: &'a mut ConversationTree,
     digests: &'a mut DigestIndex,
     now: wf_types::Timestamp,
-    /// Tree document captured before the mutation began, stored in each
-    /// `OpRecord` so the last surgery can be undone by restoring it.
+    /// Structural tree state captured before the mutation began, stored in
+    /// each `OpRecord` so the last surgery can be undone by restoring it.
     before_snapshot: Option<Value>,
 }
 
@@ -77,7 +88,7 @@ impl<'a> TreeEditor<'a> {
         // Capture the pre-mutation document here: `new` is always called
         // before the first verb mutates the tree, so this is the correct undo
         // baseline and every OpRecord written by this editor shares it.
-        let before_snapshot = serde_json::to_value(&*tree).ok();
+        let before_snapshot = undo_snapshot(tree);
         Self {
             tree,
             digests,
@@ -91,7 +102,7 @@ impl<'a> TreeEditor<'a> {
     /// editor before a multi-step mutation; normally `new` already captured it.
     pub fn capture_undo_baseline(&mut self) {
         if self.before_snapshot.is_none() {
-            self.before_snapshot = serde_json::to_value(&*self.tree).ok();
+            self.before_snapshot = undo_snapshot(self.tree);
         }
     }
 
@@ -675,8 +686,8 @@ impl<'a> TreeEditor<'a> {
     /// Undo the most recent recorded surgery by restoring its pre-state
     /// snapshot.
     ///
-    /// The snapshot is the whole tree document captured before the verb ran.
-    /// Restoring the structural fields (`nodes`, `active_leaf`, `pool`,
+    /// The snapshot holds the structural tree state captured before the verb
+    /// ran. Restoring the structural fields (`nodes`, `active_leaf`, `pool`,
     /// `next_ordinal`) is sufficient: staleness is derived from content
     /// digests, so rebuilding the index makes dirty state correct again with
     /// no cleanup. Identity fields (`id`, `session_id`, `kind`, `profile_id`,
@@ -849,6 +860,40 @@ mod tests {
         assert_eq!(outcome.dirty, 0, "freshness restored by snapshot");
         assert!(tree.ops.is_empty(), "undone op is consumed");
         validate_tree(&tree).expect("valid tree");
+    }
+
+    #[test]
+    fn undo_snapshots_do_not_nest_operation_history() {
+        let (mut tree, mut index, a, _b) = chain();
+        let first = ConversationNode::premise(
+            "p1".to_string(),
+            "root".to_string(),
+            0,
+            reference("first premise"),
+            2,
+        );
+        let second = ConversationNode::premise(
+            "p2".to_string(),
+            "root".to_string(),
+            0,
+            reference("second premise"),
+            3,
+        );
+        TreeEditor::new(&mut tree, &mut index, 2)
+            .insert_before(&a, first)
+            .expect("first insert");
+        TreeEditor::new(&mut tree, &mut index, 3)
+            .insert_before(&a, second)
+            .expect("second insert");
+
+        assert_eq!(tree.ops.len(), 2);
+        for record in &tree.ops {
+            let snapshot = record.before.as_ref().expect("undo snapshot");
+            assert!(
+                snapshot.get("ops").is_none(),
+                "snapshots must not carry earlier snapshots"
+            );
+        }
     }
 
     #[test]

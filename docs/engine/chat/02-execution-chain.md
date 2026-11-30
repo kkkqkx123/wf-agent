@@ -7,10 +7,11 @@
 `stream(ctx, ChatTurnParams) -> ExecutionEventStream` 是 chat 会话的一轮：
 
 1. **校验与解析**：`profile_id` 非空；解析 @提及（`resolve_mentions` 得到注入消息、图片与回执）；校验图片载荷；文本与图片不能同时为空。
-2. **恢复历史**：`resolve_session_id` 确定（或新建）会话 id，从 message store 读回 `conversation_history`，用 `ChatSession::restore` 续接；提及消息与回执作为额外上下文注入。
-3. **构造请求**：`begin_turn` 追加用户轮次并生成无工具请求（原语保证无 tools 字段）。
-4. **流式生成**：`llm_gateway.generate_stream` 起 provider 流，`tokio::spawn` 一个 driver 任务消费它。
-5. **收尾双写**（见下）。
+2. **会话门控**：`resolve_session_id` 确定（或新建）会话 id 后，以统一构造器发布 `BEFORE_CHAT_TURN`；否决在恢复历史和任何写入之前返回冲突，模型不会被调用。
+3. **恢复历史**：从 message store 读回 `conversation_history`，用 `ChatSession::restore` 续接；提及消息与回执作为额外上下文注入。
+4. **构造请求**：`begin_turn` 追加用户轮次并生成无工具请求（原语保证无 tools 字段）。
+5. **流式生成**：`llm_gateway.generate_stream` 起 provider 流，`tokio::spawn` 一个 driver 任务消费它。
+6. **收尾双写与观察点**（见下），以统一构造器发布 `AFTER_CHAT_TURN`。
 
 ## 流式驱动：`drive_turn`
 
@@ -22,6 +23,8 @@
 - `refusal`：拒答快照，单独保存、不混入回答文本。
 
 消费者断开发送帧失败、流内错误、或流结束仍无最终消息时返回 `TurnOutcome::Failed`；`Abort` 返回 `Interrupted`。正常结束调用 `session.record_reply(...)` 后返回 `Completed`。
+
+流式增量表示 provider 原文；`Completed.result` 与 message store 中的助手正文都表示响应整形后的最终文本。两者有意不同，避免客户端把尚可修改的中间文本当成最终结论。
 
 ## 双写持久化
 

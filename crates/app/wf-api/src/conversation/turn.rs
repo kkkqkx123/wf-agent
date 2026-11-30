@@ -5,18 +5,18 @@
 //! any connection, publishing events as it goes; a client that disconnects
 //! loses the stream, not the answer.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
+use wf_chat::hooks::{after_turn_data, before_turn_data, turn_state};
 use wf_chat::tree::{self as conversation_tree, TreeEditor};
 use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
 use wf_chat::{tool_free_request, ChatTemplate};
+use wf_types::conversation::SessionShape;
 use wf_types::hook::{AFTER_CHAT_TURN, BEFORE_CHAT_TURN};
 use wf_types::llm::TokenUsageStats;
 use wf_types::message::{Message, MessageRole};
-use wf_types::conversation::SessionShape;
 use wf_types::{ConversationNode, MessageRef, Reply, ReplyState};
 
 use super::query::{current_fingerprint, session_allowed_tools, session_profile};
@@ -117,8 +117,8 @@ pub(crate) async fn shape_answer(
         message,
         &meta,
     )
-        .await
-        .0
+    .await
+    .0
 }
 
 /// Submit one turn: write the user node, claim the slot, start the driver.
@@ -151,23 +151,16 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
         }
         // Gate the turn before anything is written: a denial must leave no
         // user message and no pending node behind.
-        let mut gate_data = HashMap::new();
-        gate_data.insert(
-            "session_id".to_string(),
-            serde_json::Value::String(request.session_id.clone()),
-        );
-        gate_data.insert(
-            "message_chars".to_string(),
-            serde_json::Value::from(text.chars().count()),
-        );
-        gate_data.insert("image_count".to_string(), serde_json::Value::from(images.len()));
-        let gate = ctx.chat_host().fire_hook(
-            &request.session_id,
-            BEFORE_CHAT_TURN,
-            gate_data,
-            &CancellationToken::new(),
-        )
-        .await;
+        let gate_data = before_turn_data(&request.session_id, &text, images.len());
+        let gate = ctx
+            .chat_host()
+            .fire_hook(
+                &request.session_id,
+                BEFORE_CHAT_TURN,
+                gate_data,
+                &CancellationToken::new(),
+            )
+            .await;
         if let Some(reason) = wf_chat::gate_denial(&gate) {
             return Err(ApiError::Conflict(format!(
                 "turn rejected by hook: {reason}"
@@ -470,24 +463,37 @@ pub(crate) async fn generate_answer(
         }
     };
 
-    // A configured tool allow-list opts this turn into the narrow, non-streaming
-    // read-only round. Without one the path is byte-for-byte the streaming path
-    // below, so existing sessions are unaffected.
-    if !allowed_tools.is_empty() {
-        return generate_readonly_answer(
-            ctx, session_id, turn_id, node_id, &request, &base, allowed_tools, cancel,
-        )
-        .await;
-    }
-
+    // Request shaping covers every generation, including the narrow tool
+    // round. The purpose lets a plugin distinguish the two paths.
+    let purpose = if allowed_tools.is_empty() {
+        wf_execution_shared::middleware::MiddlewarePurpose::Chat
+    } else {
+        wf_execution_shared::middleware::MiddlewarePurpose::ReadonlyToolRound
+    };
     let shaped = wf_execution_shared::middleware::llm::apply_request(
         &ctx.chat_host().middleware_chain(),
-        wf_execution_shared::middleware::MiddlewarePurpose::Chat,
+        purpose,
         0,
         &request,
     )
     .await;
     let request = shaped.0.as_ref();
+
+    // A configured tool allow-list opts this turn into the narrow, non-streaming
+    // read-only round. Without one the path stays streaming.
+    if !allowed_tools.is_empty() {
+        return generate_readonly_answer(
+            ctx,
+            session_id,
+            turn_id,
+            node_id,
+            request,
+            &base,
+            allowed_tools,
+            cancel,
+        )
+        .await;
+    }
 
     let mut stream = match ctx
         .llm_gateway
@@ -979,40 +985,21 @@ pub(crate) async fn converge_answer(
             // recorded, so a handler sees the settled turn. A veto is recorded
             // on the audit event and changes nothing, which is why this point
             // is not a gate.
-            let mut data = HashMap::new();
-            data.insert(
-                "session_id".to_string(),
-                serde_json::Value::String(session_id.to_string()),
+            let answer_chars = answer
+                .message
+                .as_ref()
+                .map(|message| message.text_content().chars().count())
+                .unwrap_or(0);
+            let data = after_turn_data(
+                session_id,
+                Some(turn_id),
+                Some(node_id),
+                turn_state(answer.state),
+                answer_chars,
             );
-            data.insert(
-                "turn_id".to_string(),
-                serde_json::Value::String(turn_id.to_string()),
-            );
-            data.insert(
-                "node_id".to_string(),
-                serde_json::Value::String(node_id.to_string()),
-            );
-            data.insert(
-                "state".to_string(),
-                serde_json::Value::String(answer.state.as_str().to_string()),
-            );
-            data.insert(
-                "answer_chars".to_string(),
-                serde_json::Value::from(
-                    answer
-                        .message
-                        .as_ref()
-                        .map(|message| message.text_content().chars().count())
-                        .unwrap_or(0),
-                ),
-            );
-            ctx.chat_host().fire_hook(
-                turn_id,
-                AFTER_CHAT_TURN,
-                data,
-                &CancellationToken::new(),
-            )
-            .await;
+            ctx.chat_host()
+                .fire_hook(turn_id, AFTER_CHAT_TURN, data, &CancellationToken::new())
+                .await;
         }
         Err(error) => {
             events::turn_failed(

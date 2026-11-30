@@ -188,13 +188,14 @@ pub fn removed_phase_hint(name: &str) -> Option<&'static str> {
     match name {
         "before-retrieval" | "after-retrieval" | "before-fusion" | "after-rerank" => Some(
             "retrieval shaping is covered by the retrieval contributions \
-             (route-selector, postprocessor, retrieval advisor); middleware no \
-             longer wraps retrieval",
+             (route-selector, postprocessor); middleware no longer wraps retrieval",
         ),
-        "on-error" => Some(
-            "use the workflow error branch (isolated error scope) or the ON_ERROR hook point",
-        ),
-        "before-cli-dispatch" | "before-slash-expand" | "after-slash-expand"
+        "on-error" => {
+            Some("use the workflow error branch (isolated error scope) or the ON_ERROR hook point")
+        }
+        "before-cli-dispatch"
+        | "before-slash-expand"
+        | "after-slash-expand"
         | "on-completion-request" => Some(
             "CLI input shaping needs a server round-trip per keystroke-batch, \
              and shell plugins are declarative-only by design; the CLI keeps \
@@ -237,9 +238,7 @@ impl MiddlewarePhase {
         }
         let name = self.as_str();
         match removed_phase_hint(name) {
-            Some(hint) => Err(format!(
-                "middleware phase `{name}` was removed; {hint}"
-            )),
+            Some(hint) => Err(format!("middleware phase `{name}` was removed; {hint}")),
             None => Err(format!(
                 "middleware phase `{name}` is not dispatched by the engine; \
                  register one of: {}",

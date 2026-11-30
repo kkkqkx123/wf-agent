@@ -45,26 +45,16 @@ pub async fn title_with_cancel(
         };
     // Gate before the side call: a denial means "do not generate", which the
     // caller already renders as "no title".
-    let mut data = std::collections::HashMap::new();
-    data.insert(
-        "session_id".to_string(),
-        serde_json::Value::String(session_id.clone()),
-    );
-    data.insert(
-        "profile_id".to_string(),
-        serde_json::Value::String(profile_id.clone()),
-    );
-    data.insert(
-        "history_len".to_string(),
-        serde_json::Value::from(history.len()),
-    );
-    let denial = ctx.chat_host().fire_hook(
-        &session_id,
-        wf_types::hook::BEFORE_TITLE_GENERATION,
-        data,
-        &cancel.clone().unwrap_or_default(),
-    )
-    .await;
+    let data = wf_chat::generation_data(&session_id, &profile_id, history.len());
+    let denial = ctx
+        .chat_host()
+        .fire_hook(
+            &session_id,
+            wf_types::hook::BEFORE_TITLE_GENERATION,
+            data,
+            &cancel.clone().unwrap_or_default(),
+        )
+        .await;
     if wf_chat::gate_denial(&denial).is_some() {
         return Ok(None);
     }

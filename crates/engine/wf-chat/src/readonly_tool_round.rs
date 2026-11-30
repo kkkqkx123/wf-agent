@@ -264,7 +264,10 @@ mod tests {
         .unwrap();
         assert!(outcome.trace.is_empty());
         assert!(outcome.executions.is_empty());
-        assert_eq!(outcome.generation.content.as_deref(), Some("here is the answer"));
+        assert_eq!(
+            outcome.generation.content.as_deref(),
+            Some("here is the answer")
+        );
     }
 
     #[tokio::test]

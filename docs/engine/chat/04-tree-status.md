@@ -1,6 +1,6 @@
 # 对话树现状说明
 
-> 范围：会话分支树的运行时形态与存储口径。设计演进见 `docs/plan/conversation-branch-tree-design.md`，流式累加见 `wf-chat` 的轮次累加器，执行形态总览见 `docs/engine/execution-modes.md`。
+> 范围：会话分支树的运行时形态与存储口径。设计演进见 `docs/plan/conversation-branch-tree-design.md`，流式累加见 `wf-chat` 的轮次累加器，执行形态总览见 `../execution-modes.md`，概念与命名见 `05-concepts-and-naming.md`。
 > 定位：现状导航，不复述设计推演，只讲当前实现是什么。
 
 ## 存放与归属

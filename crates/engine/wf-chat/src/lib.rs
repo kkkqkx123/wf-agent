@@ -11,7 +11,7 @@ pub mod readonly_tool_round;
 pub mod tree;
 pub mod turn_accumulator;
 
-pub use chat::{ChatSession, ChatTemplate};
+pub use chat::{tool_free_request, ChatSession, ChatTemplate};
 pub use hooks::{gate_denial, validate_chat_input, ChatHost};
 pub use readonly_tool_round::{generate_readonly_turn, ReadonlyToolExecution, ReadonlyTurnOutcome};
 pub use turn_accumulator::{AccumAction, TurnAccumulator};

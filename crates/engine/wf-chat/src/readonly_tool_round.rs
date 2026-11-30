@@ -75,10 +75,7 @@ pub async fn generate_readonly_turn(
         ExecutionSharedError::Internal(format!("read-only turn generation failed: {e}"))
     })?;
 
-    let mut calls = generation.tool_calls.clone().unwrap_or_default();
-    if calls.is_empty() {
-        calls = generation.message.tool_calls.clone().unwrap_or_default();
-    }
+    let calls = wf_execution_shared::single_shot::collect_tool_calls(&generation);
 
     // Plain text answer: no tools to run, no trace to archive.
     if calls.is_empty() {

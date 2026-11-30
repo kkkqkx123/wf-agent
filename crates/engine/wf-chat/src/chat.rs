@@ -23,6 +23,24 @@ pub struct ChatTemplate {
     pub generation: Option<LlmGenerationParams>,
 }
 
+/// Tool-free request over an explicit message list.
+///
+/// The tree driver collects the projected path into a plain list and calls
+/// here directly, without instantiating a temporary session for the unused
+/// usage and projection bookkeeping. `tools` stays `None`.
+pub fn tool_free_request(
+    template: &ChatTemplate,
+    messages: Vec<Message>,
+    execution_id: Option<&str>,
+) -> LlmRequest {
+    LlmRequest {
+        parameters: template.parameters.clone(),
+        generation: template.generation.clone(),
+        execution_id: execution_id.map(str::to_string),
+        ..wf_types::llm::new_llm_request(template.profile_id.clone(), messages)
+    }
+}
+
 /// Caller-owned multi-turn chat session. All state lives here; nothing is
 /// shared with the agent loop or the checkpoint machinery.
 pub struct ChatSession {
@@ -114,15 +132,11 @@ impl ChatSession {
     /// Tool-free request over the current projection. `tools` stays `None`, so
     /// a caller cannot smuggle tool definitions into a chat generation.
     fn build_request(&mut self, execution_id: Option<&str>) -> LlmRequest {
-        LlmRequest {
-            parameters: self.template.parameters.clone(),
-            generation: self.template.generation.clone(),
-            execution_id: execution_id.map(str::to_string),
-            ..wf_types::llm::new_llm_request(
-                self.template.profile_id.clone(),
-                self.conversation.view_messages(),
-            )
-        }
+        tool_free_request(
+            &self.template,
+            self.conversation.view_messages(),
+            execution_id,
+        )
     }
 
     /// Record the assistant reply produced for the prepared turn.

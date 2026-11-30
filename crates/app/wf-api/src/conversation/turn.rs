@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use wf_chat::tree::{self as conversation_tree, TreeEditor};
 use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
-use wf_chat::ChatSession;
+use wf_chat::{tool_free_request, ChatTemplate};
 use wf_types::hook::{AFTER_CHAT_TURN, BEFORE_CHAT_TURN};
 use wf_types::llm::TokenUsageStats;
 use wf_types::message::{Message, MessageRole};
@@ -703,7 +703,12 @@ async fn prepare_request(
     let node = tree
         .node(node_id)
         .ok_or_else(|| ApiError::not_found("conversation node", node_id))?;
-    let mut session = ChatSession::new(profile_id.to_string());
+    if profile_id.is_empty() {
+        return Err(ApiError::Validation(
+            "chat turn requires a profile id".into(),
+        ));
+    }
+    let mut messages = Vec::new();
     for projected in conversation_tree::project(&tree, &node.parent) {
         if let Some(record) = ctx
             .storage
@@ -712,7 +717,7 @@ async fn prepare_request(
             .await
             .map_err(ApiError::from)?
         {
-            session.restore(vec![record.message]);
+            messages.push(record.message);
         }
     }
     for context in &node.context {
@@ -723,7 +728,7 @@ async fn prepare_request(
             .await
             .map_err(ApiError::from)?
         {
-            session.restore(vec![record.message]);
+            messages.push(record.message);
         }
     }
     if let Some(record) = ctx
@@ -733,17 +738,20 @@ async fn prepare_request(
         .await
         .map_err(ApiError::from)?
     {
-        session.restore(vec![record.message]);
+        messages.push(record.message);
     }
     let base = store::digests(&tree)
         .base(node_id)
         .map(str::to_string)
         .ok_or_else(|| ApiError::not_found("conversation node", node_id))?;
-    let mut request = session
-        .continue_turn(Some(session_id))
-        .map_err(|error| ApiError::Validation(error.to_string()))?;
+    let template = ChatTemplate {
+        profile_id: profile_id.to_string(),
+        parameters: None,
+        generation: None,
+    };
+    let mut request = tool_free_request(&template, messages, Some(session_id));
 
-    // Declare exactly the allow-listed tools to the provider. `ChatSession`
+    // Declare exactly the allow-listed tools to the provider. The base request
     // stays tool-free; declarations are attached to this one request only.
     // The narrow driver re-validates every emitted call against the same list.
     if !allowed_tools.is_empty() {

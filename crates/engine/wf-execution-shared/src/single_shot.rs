@@ -40,6 +40,20 @@ pub struct SingleShotOutcome {
     pub executions: Vec<SingleShotToolExecution>,
 }
 
+/// Collect the tool calls of one generation.
+///
+/// Providers report calls either on the top-level result or embedded in the
+/// assistant message; both shapes mean the same request. Shared by the
+/// reviewer and the read-only turn so the two single-round drivers classify
+/// the same generation identically.
+pub fn collect_tool_calls(generation: &LlmResult) -> Vec<LlmToolCall> {
+    let mut calls = generation.tool_calls.clone().unwrap_or_default();
+    if calls.is_empty() {
+        calls = generation.message.tool_calls.clone().unwrap_or_default();
+    }
+    calls
+}
+
 /// Shared execution kernel for one bounded round of allow-listed tools.
 ///
 /// Both the single-shot reviewer and the read-only chat turn delegate here
@@ -151,10 +165,7 @@ pub async fn generate_with_tools_once(
         ExecutionSharedError::Internal(format!("single-shot generation failed: {e}"))
     })?;
 
-    let mut calls = generation.tool_calls.clone().unwrap_or_default();
-    if calls.is_empty() {
-        calls = generation.message.tool_calls.clone().unwrap_or_default();
-    }
+    let calls = collect_tool_calls(&generation);
     if calls.is_empty() {
         return Err(ExecutionSharedError::Internal(
             "single-shot call returned no tool calls".to_string(),

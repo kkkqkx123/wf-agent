@@ -9,6 +9,8 @@
 | [01-session-primitive.md](01-session-primitive.md) | `ChatSession` 引擎原语：无工具多轮聊天的最小实现，不落库 |
 | [02-execution-chain.md](02-execution-chain.md) | `wf-api` chat 执行链：流式驱动、双写持久化、混入 `agent_execution` 表 |
 | [03-frontend-and-agent-boundary.md](03-frontend-and-agent-boundary.md) | 前端 `ChatSessionController`，以及 chat 与 agent loop / TemporaryMode 的职责边界 |
+| [04-tree-status.md](04-tree-status.md) | 分支树现状：树文档存放、轮次状态、生成与工具、删除收敛 |
+| [05-concepts-and-naming.md](05-concepts-and-naming.md) | 会话概念与命名：历史、能力、树、运行态的分工与使用规范 |
 
 ## 一图总览
 

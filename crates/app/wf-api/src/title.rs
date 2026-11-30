@@ -30,8 +30,9 @@ pub async fn title_with_cancel(
             "title requires a profile id".to_string(),
         ));
     }
-    let history =
-        match crate::agent::agent_message::conversation_history(ctx, &session_id, None).await {
+    let history = match crate::conversation::query::tree_projected_history(ctx, &session_id).await {
+        Ok(Some(tree_history)) => tree_history,
+        Ok(None) => match crate::agent::agent_message::conversation_history(ctx, &session_id, None).await {
             Ok(history) => history,
             Err(error) => {
                 tracing::debug!(
@@ -42,7 +43,17 @@ pub async fn title_with_cancel(
                 );
                 return Ok(None);
             }
-        };
+        },
+        Err(error) => {
+            tracing::debug!(
+                target: "wf_api",
+                session_id = %session_id,
+                error = %error,
+                "title tree history read failed; returning no title"
+            );
+            return Ok(None);
+        }
+    };
     // Gate before the side call: a denial means "do not generate", which the
     // caller already renders as "no title".
     let data = wf_chat::generation_data(&session_id, &profile_id, history.len());

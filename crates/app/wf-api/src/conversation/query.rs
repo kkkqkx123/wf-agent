@@ -240,13 +240,7 @@ pub async fn path_messages(
             .await
             .map_err(ApiError::from)?;
         let Some(record) = loaded else {
-            tracing::warn!(
-                target: "wf_api::conversation",
-                session_id,
-                message_id = %entry.message.id,
-                "message referenced by the tree is missing from the store"
-            );
-            continue;
+            return Err(ApiError::not_found("message", &entry.message.id));
         };
         let dirty = tree
             .node(&entry.node_id)
@@ -260,6 +254,36 @@ pub async fn path_messages(
         });
     }
     Ok(out)
+}
+
+/// Projected history of a tree session in model order, or `None` without a tree.
+///
+/// Strict like `path_messages`: a referenced but missing message is an error so
+/// corruption surfaces instead of rendering a gapped transcript. Side readers
+/// map the error to an empty reading.
+pub async fn tree_projected_history(
+    ctx: &ApiContext,
+    session_id: &str,
+) -> ApiResult<Option<Vec<wf_types::message::Message>>> {
+    let Some(tree) = store::load_existing(ctx, session_id).await? else {
+        return Ok(None);
+    };
+    let Some(leaf) = tree.active_leaf.clone() else {
+        return Ok(Some(Vec::new()));
+    };
+    let projected = conversation_tree::project(&tree, &leaf);
+    let mut out = Vec::with_capacity(projected.len());
+    for entry in projected {
+        let record = ctx
+            .storage
+            .message
+            .load(&entry.message.id)
+            .await
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::not_found("message", &entry.message.id))?;
+        out.push(record.message);
+    }
+    Ok(Some(out))
 }
 
 /// Stale answers of one path, with the culprit that made them stale.

@@ -647,8 +647,8 @@ async fn generate_readonly_answer(
     // assistant message). Keeping both as reply body + trace would inject the
     // tool_calls message twice into projection. Instead: with no tools the
     // model text is the answer; with tools the answer body is the tool results
-    // folded into one assistant message, while `trace` keeps the ordered
-    // round-trip for digest folding and context replay.
+    // folded into one assistant message with tool attribution, while `trace`
+    // keeps the ordered round-trip for digest folding and context replay.
     let message = if outcome.trace.is_empty() {
         outcome.generation.message
     } else {
@@ -656,7 +656,13 @@ async fn generate_readonly_answer(
             .trace
             .iter()
             .filter(|m| m.role == MessageRole::Tool)
-            .map(|m| m.text_content())
+            .map(|m| {
+                let body = m.text_content();
+                match m.tool_name.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => format!("{name}: {body}"),
+                    None => body,
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n")
             .trim()

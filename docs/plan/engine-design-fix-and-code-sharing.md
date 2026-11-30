@@ -37,7 +37,7 @@
 
 ### 2.2 校验三件套去重
 
-- 问题：空文本+空图 / `validate_user_images` / 空 profile 的校验散落在 `wf-execution-shared/src/chat.rs`、`wf-api/src/chat.rs:55-90`、`conversation/turn.rs:84-98`（错误文案略有差异）。
+- 问题：空文本+空图 / `validate_user_images` / 空 profile 的校验散落在 `wf-chat/src/chat.rs`、`wf-api/src/chat.rs:55-90`、`conversation/turn.rs:84-98`（错误文案略有差异）。
 - 改动：保留原语层 `chat.rs` 的校验不动（它在 engine 层、错误类型是 `ExecutionSharedError`）；在 wf-api 内把 app 层共用的"图片校验 + 文本/图片非空"抽到 `infra/validation.rs`（已存在），新增 `validate_chat_input(&str, &[UserImageInput]) -> ApiResult<()>`，chat.rs 与 turn.rs 调用它。profile 校验因取值来源不同（参数/树/会话）保留在各自入口。
 - 验收：chat.rs 与 turn.rs 的图片/空消息校验统一调用同一函数；错误文案保持一致。
 
@@ -59,7 +59,7 @@
 
 | 项 | 结论 | 理由 |
 |----|------|------|
-| 抽 `wf-chat` crate 与 agent/workflow 平级 | 不做 | chat 是交互外壳，分派 runChat/runAgent/runWorkflow；独立会形成 `wf-chat→wf-workflow→…→wf-chat` 环，违反严格 DAG；且 `wf-agent`/`wf-workflow` 对 `conversation_tree` 零引用 |
+| 抽 `wf-chat` crate 与 agent/workflow 平级 | 已做 | 分派发生在前端，后端 chat 对 workflow 零引用；`wf-chat` 只承载领域原语与规则，HTTP/SSE 适配留在 `wf-api`，严格 DAG 无环 |
 | 对话树纯逻辑下沉到 wf-api | 本次不做，列为后续 | 方向正确（调用方唯一），但涉及十余文件 import 变更，单独 PR 更稳 |
 | 流式 sink 抽象 | 本轮已做（纯累加边界） | 只抽 `TurnAccumulator` 做事件分类 + 文本/usage 累加；sink 副作用（mpsc / runtime+events）与断开检查仍在各自调用方，不泛型化传输层 | 详细设计见 `deferred-fixes-implementation-design.md` |
 | M2 删除子树未等待在飞收敛 | 本轮已做 | `delete_session` 改为"锁内取消 → 释放锁 → 锁外等收敛 → 重新拿锁删库"，`SessionRuntime` 加 `Notify` 收敛通知 + 30s 超时 abort 兜底 | 详见第 6 节与本轮方案文档 |

@@ -19,7 +19,7 @@
 
 ## 一、设计合理之处（保留的理由）
 
-1. **原语与执行域分层正确**。`ChatSession`（`wf-execution-shared/src/chat.rs:28`）零副作用、调用方持有状态；single shot（`single_shot.rs:47`、`:155`）无会话、工具结果不回喂；二者都不该与有状态的 agent loop 合并。详见 `execution-modes.md`。
+1. **原语与执行域分层正确**。`ChatSession`（`wf-chat/src/chat.rs:28`）零副作用、调用方持有状态；single shot（`single_shot.rs:47`、`:155`）无会话、工具结果不回喂；二者都不该与有状态的 agent loop 合并。详见 `execution-modes.md`。
 2. **对话树选"C：独立文档存结构 + 消息 append-only"是对的**。消息是外部 crate 的不可变值类型（`llm-suite-types/src/message.rs`），无法加 `parent_id`；独立树文档让手术成为单文档原子写（`conversation-branch-tree-design.md` 的方案 C）。
 3. **脏状态用内容指纹而非布尔传播**，改回即干净、手术往返自动复原（摘要只依赖路径内容序列，不依赖 id/ordinal/时间戳），这是该设计最漂亮的部分（设计文档第 5 节）。
 4. **摘要放 `wf-execution-shared` 而非 `wf-api`** 是有意的：让 CLI 与未来桌面端复用同一判定，避免"服务端一套、TUI 一套"。
@@ -75,11 +75,11 @@
 
 ### 4.1 源码 crate：**不应**抽独立的 `wf-chat`
 
-当前依赖 DAG：`wf-tools ← wf-resource ← wf-execution-shared ← wf-agent ← wf-workflow`，`wf-api` 位于顶端依赖全部五者（`wf-api/Cargo.toml`）。
+当前依赖 DAG：`wf-tools ← wf-resource ← wf-execution-shared ← wf-chat`，`wf-execution-shared ← wf-agent ← wf-workflow`，`wf-api` 位于顶端依赖全部引擎。
 
-- **反对理由（决定性）**：chat 执行链的本质是按会话执行器类型分派 `runChat / runAgent / runWorkflow`（`docs/engine/chat/03:13-14`），是**交互外壳**，不是执行内核。若 `wf-chat` 承载执行链，它必须反向依赖 `wf-agent`、`wf-workflow`；而共享层一旦依赖 `wf-chat`，即形成 `wf-chat → wf-workflow → wf-agent → wf-execution-shared → wf-chat` 的环，直接违反 AGENTS.md 的"严格 DAG"约束。
-- **关键事实**：`wf-agent`、`wf-workflow` 源码中对 `conversation_tree` 的引用为零。对话树只服务 `wf-api`，并非 agent/workflow 的"共享执行设施"。把它留在 `wf-execution-shared` 本身就是职责错位——该 crate 已有 30 个平级模块（含 chat/conversation_tree/single_shot/recap/title/compaction…），呈杂物抽屉特征。
-- **可行建议**：若确要调整，把对话树**纯逻辑**从 `wf-execution-shared` 下沉到唯一调用方 `wf-api/src/conversation/`（无环，因为 `wf-api` 是顶端）；但 `compact`/`hooks`/`token` 等真正共享的部分必须留在 shared。这是一个"按共享性切分"而非"按 chat 名义整体搬走"的调整。
+- **为何不把整个交互外壳搬进包**：按会话执行器类型分派 `runChat / runAgent / runWorkflow` 发生在前端（`docs/engine/chat/03:13-14`），后端 chat 对 `wf-agent` / `wf-workflow` 源码零引用。把 HTTP/SSE 适配塞进引擎包才会制造反向依赖，因此适配层留在 `wf-api`。
+- **关键事实**：`wf-agent`、`wf-workflow` 源码中对 chat 专属原语（`ChatSession`、`TurnAccumulator`、只读工具轮）与 `conversation_tree` 的引用为零；它们只复用 `conversation_session` 与 `middleware`，这两者留在 shared。
+- **已落地调整**：新建 engine 层 `wf-chat`，承载 chat 专属原语与对话树纯逻辑（`wf-chat/src/tree`），与 `wf-agent` 平级且不被 `wf-workflow` 依赖；`wf-api` 只保留会话编排与传输适配，继续对外 re-export 领域类型。
 
 ### 4.2 文档目录：**支持**平级
 
@@ -120,7 +120,7 @@
 
 | 旧优先级 | 上文建议 | 当前实现 |
 |---------|---------|---------|
-| 1 `merge_usage` 逐字重复 | 抽到 `wf-execution-shared` | 已抽取为 `TurnAccumulator`（`wf-execution-shared/src/turn_accumulator.rs`），`chat.rs:164`、`conversation/turn.rs:403` 共用 |
+| 1 `merge_usage` 逐字重复 | 抽到 `wf-execution-shared` | 已抽取为 `TurnAccumulator`（`wf-chat/src/turn_accumulator.rs`），`chat.rs:164`、`conversation/turn.rs:403` 共用 |
 | 2 `LlmRequest` 19 字段构造 | 加 builder | 已抽取 `new_llm_request`（`wf-types/src/llm/request_builder.rs:20`） |
 | 3 chat turn 校验三件套 | 抽 `validate_chat_turn` | 已抽取 `validate_chat_input`（`wf-api/src/infra/validation.rs:24`），`chat.rs:66`、`turn.rs:92` 共用 |
 | 4 流式驱动消费循环 | 抽 usage 合并与事件分类 | 已抽取 `TurnAccumulator::consume` 统一事件分类与用量折叠，各层只保留 sink |

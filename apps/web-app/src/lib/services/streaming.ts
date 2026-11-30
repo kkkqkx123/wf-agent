@@ -40,6 +40,38 @@ export interface AttachmentPayload {
 
 export type TemporaryRunMode = 'restricted' | 'ephemeral';
 
+/** One allow-listed tool executed during a read-only conversation-tree turn. */
+export interface TurnToolFrame {
+	turnId: string;
+	nodeId: string;
+	toolName: string;
+	callId: string;
+	success: boolean;
+}
+
+/** Decode a `turn.tool` frame; malformed frames are dropped. */
+export function decodeTurnToolFrame(data: unknown): TurnToolFrame | null {
+	if (typeof data !== 'object' || data === null) return null;
+	const frame = data as Record<string, unknown>;
+	const { turn_id, node_id, tool_name, call_id, success } = frame;
+	if (
+		typeof turn_id !== 'string' ||
+		typeof node_id !== 'string' ||
+		typeof tool_name !== 'string' ||
+		typeof call_id !== 'string' ||
+		typeof success !== 'boolean'
+	) {
+		return null;
+	}
+	return {
+		turnId: turn_id,
+		nodeId: node_id,
+		toolName: tool_name,
+		callId: call_id,
+		success,
+	};
+}
+
 export interface LoopStreamBody {
 	model: string;
 	message: string;

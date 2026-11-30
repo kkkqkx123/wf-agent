@@ -42,7 +42,7 @@
 
 | # | 任务 | 结论 | 状态 |
 |---|------|------|------|
-| D1 | 把 `conversation_tree` 纯逻辑下沉到唯一调用方 `wf-api` | 方向正确（调用方唯一），但涉及十余文件 import 变更，单独 PR 更稳 | 待办 |
+| D1 | 给 chat / tree 独立引擎边界 | 新建 engine 层 `wf-chat`，树规则与 chat 专属原语迁入，`wf-api` 只保留适配与编排 | 已完成 |
 | D2 | 抽取独立 `wf-chat` crate | **不做**：会形成 `wf-chat → wf-workflow → … → wf-chat` 环，违反严格 DAG | 不做 |
 | D3 | 线性 chat 与对话树双轨统一（同一 `session_id` 入口互斥） | 需明确会话执行类型标记，属产品+架构联合决策 | 待办 |
 | D4 | 强行统一四种形态抽象 / 合并两类会话历史装配 | **不做**：会抹平抽象层差异；`projection.rs`（MessageRef）与 `conversation_session/history.rs`（消息内容）语义不同，`turn.rs` 已组合复用 | 不做 |
@@ -73,7 +73,7 @@ builder 绝不推断路径语义，以下字段由各调用点显式覆盖，行
 |------|------|----------|--------------|
 | `crates/engine/wf-agent/src/agent_request.rs` | `:55` 纯 chat 分支 | 结构更新 | `tool_call_protocol` / `locked_tool_call_protocol` / `execution_id` / `stream` |
 | 同上 | `:183` 常规分支 | 结构更新 | 上述 + `tools` |
-| `crates/engine/wf-execution-shared/src/chat.rs` | `:117` | 结构更新 | `parameters` / `generation` / `execution_id` |
+| `crates/engine/wf-chat/src/chat.rs` | `:117` | 结构更新 | `parameters` / `generation` / `execution_id` |
 | `crates/engine/wf-workflow/src/handler/llm.rs` | `:103` | 结构更新 | `parameters` / `generation` / `tools` / 协议字段 / `violation_policy` / `execution_id` / `dead_loop_detection` / `timeout_ms` |
 | `crates/engine/wf-agent/src/coordinator/iteration/handoff.rs` | `:135` / `:175` | 直接 builder（全默认） | 无 |
 | `crates/engine/wf-execution-shared/src/interactive_script_session/driver.rs` | `:101` | 结构更新 | `execution_id` |

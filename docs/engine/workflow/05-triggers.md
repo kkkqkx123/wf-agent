@@ -34,7 +34,7 @@
 
 - `Unique` 范围：贡献唯一订阅者。
 - `BestWin` 范围：贡献显式优先级最高者（`best_win_winner`，`arbiter.rs:116-151`；优先级缺失/重复则响亮报错）。
-- 同时候中多个范围：经 `dispatch_burst_limit` 限流（`arbiter.rs:76-87`）或多范围策略 `KeepFirst`/`DropAll`（`arbiter.rs:88-103`）裁决。
+- 同时候中多个范围：经 `dispatch_burst_limit` 限流（`arbiter.rs:76-87`）或多范围策略 `KeepFirst`/`DropAll`（`arbiter.rs:88-103`）裁决；这是多效果执行的唯一入口，模板不另行声明。
 
 ## 5. 开火门控（`governor.rs`）
 
@@ -51,7 +51,7 @@
 ### `internal.rs`
 
 - `__` 前缀保留变量：`__completed_{node_id}`（`internal.rs:25-27`）、结果槽 `__trigger_subworkflow_result` / `__trigger_script_result` / `__trigger_agent_result`（`internal.rs:30-35`）。
-- 类型化 `InternalSignalBus` 发布器：stop/pause/resume/skip 信号与子工作流/脚本/agent 结果（`internal.rs:43-132`）——触发动作由此影响运行中执行的协调器循环。
+- 类型化 `InternalSignalBus` 发布器：stop/pause/resume/skip 控制信号——触发动作由此影响运行中执行的协调器循环；子工作流/脚本/agent 的结果只写保留变量槽，不再发结果信号。
 
 ### `states.rs`
 

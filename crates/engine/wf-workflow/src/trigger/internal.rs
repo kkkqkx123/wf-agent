@@ -4,8 +4,8 @@
 //! through two mechanisms:
 //!
 //! 1. **InternalSignalBus** — the typed channel for control signals
-//!    (stop/pause/resume/skip) and async results. This is the only channel
-//!    for control; the coordinators subscribe and react at loop boundaries.
+//!    (stop/pause/resume/skip). Results never travel on this channel; they
+//!    are read from the reserved variables below.
 //!
 //! 2. **Reserved variables** (`__`-prefixed) in the workflow variable map
 //!    for the remaining user-visible contracts: node idempotency markers
@@ -14,7 +14,6 @@
 //!    targets). Keep them centralized here so the contract stays visible
 //!    and user variables cannot collide with them.
 
-use serde_json::Value;
 use wf_core::internal_signal::{InternalSignal, InternalSignalBus};
 use wf_types::Id;
 
@@ -86,48 +85,6 @@ pub fn publish_skip_signal(
         source,
         target_execution_id,
         node_id,
-    });
-}
-
-/// Publish a sub-workflow result signal via the `InternalSignalBus`.
-pub fn publish_subworkflow_result(
-    bus: &InternalSignalBus,
-    source: Id,
-    target_execution_id: Id,
-    result: Value,
-) {
-    bus.publish(InternalSignal::SubworkflowResult {
-        source,
-        target_execution_id,
-        result,
-    });
-}
-
-/// Publish a script result signal via the `InternalSignalBus`.
-pub fn publish_script_result(
-    bus: &InternalSignalBus,
-    source: Id,
-    target_execution_id: Id,
-    result: Value,
-) {
-    bus.publish(InternalSignal::ScriptResult {
-        source,
-        target_execution_id,
-        result,
-    });
-}
-
-/// Publish an agent result signal via the `InternalSignalBus`.
-pub fn publish_agent_result(
-    bus: &InternalSignalBus,
-    source: Id,
-    target_execution_id: Id,
-    result: Value,
-) {
-    bus.publish(InternalSignal::AgentResult {
-        source,
-        target_execution_id,
-        result,
     });
 }
 

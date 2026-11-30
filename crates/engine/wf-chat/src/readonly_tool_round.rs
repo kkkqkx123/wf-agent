@@ -18,8 +18,8 @@ use wf_types::llm::{LlmRequest, LlmResult};
 use wf_types::message::Message;
 use wf_types::tool::{ToolExecutionOptions, ToolExecutionResult};
 
-use crate::error::{ExecutionSharedError, ExecutionSharedResult};
-use crate::single_shot::MAX_SINGLE_SHOT_TOOL_CALLS;
+use wf_execution_shared::error::{ExecutionSharedError, ExecutionSharedResult};
+use wf_execution_shared::single_shot::MAX_SINGLE_SHOT_TOOL_CALLS;
 
 /// Outcome of one read-only tool round.
 #[derive(Debug, Clone)]

@@ -3,11 +3,12 @@
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import {
 		cancelChatStep,
+		decodeTurnToolFrame,
 		fetchChatTree,
 		stepChatSession,
 		subscribeChatSession,
 	} from '#lib/services/streaming';
-	import type { ChatTreeSnapshot } from '#lib/services/streaming';
+	import type { ChatTreeSnapshot, TurnToolFrame } from '#lib/services/streaming';
 
 	interface Props {
 		controller: ChatSessionController;
@@ -19,6 +20,7 @@
 	let snapshot = $state<ChatTreeSnapshot | null>(null);
 	let error = $state('');
 	let jobId = $state('');
+	let toolEvents = $state<TurnToolFrame[]>([]);
 	let streamController: AbortController | null = null;
 
 	async function refresh(id: string): Promise<void> {
@@ -34,8 +36,20 @@
 		streamController?.abort();
 		streamController = new AbortController();
 		const signal = streamController.signal;
+		toolEvents = [];
 		await refresh(id);
-		void subscribeChatSession(id, (event) => {
+		void subscribeChatSession(id, (event, data) => {
+			if (event === 'turn.tool') {
+				const tool = decodeTurnToolFrame(data);
+				if (tool) {
+					const key = `${tool.callId}:${tool.turnId}`;
+					const others = toolEvents.filter(
+						(entry) => `${entry.callId}:${entry.turnId}` !== key,
+					);
+					toolEvents = [...others.slice(-49), tool];
+				}
+				return;
+			}
 			if (
 				event === 'tree.changed' ||
 				event === 'dirty.changed' ||
@@ -54,6 +68,7 @@
 		const id = selectedId;
 		if (!id) {
 			snapshot = null;
+			toolEvents = [];
 			streamController?.abort();
 			streamController = null;
 			return;
@@ -132,4 +147,21 @@
 			<button class="btn btn-error btn-xs" onclick={cancel}>Cancel</button>
 		{/if}
 	</div>
+
+	{#if toolEvents.length > 0}
+		<div class="flex flex-col gap-0.5 border-t border-base-300 pt-1">
+			<span class="text-xs opacity-60">Read-only tools</span>
+			<ul class="max-h-32 overflow-y-auto">
+				{#each toolEvents as tool (`${tool.callId}:${tool.turnId}`)}
+					<li class="flex items-center gap-1 text-xs">
+						<span class:text-success={tool.success} class:text-error={!tool.success}>
+							{tool.success ? '✓' : '✕'}
+						</span>
+						<span class="min-w-0 flex-1 truncate">{tool.toolName}</span>
+						<span class="opacity-50">{tool.nodeId.slice(-6)}</span>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
 </aside>

@@ -20,7 +20,7 @@ wf-api chat::stream (crates/app/wf-api/src/chat.rs)
         │  restore(history) → begin_turn → llm_gateway.generate_stream
         │  drive_turn（流式转发）→ finish_turn + persist_messages（双写）
         ▼
-ChatSession 原语 (crates/engine/wf-execution-shared/src/chat.rs)
+ChatSession 原语 (crates/engine/wf-chat/src/chat.rs)
         │  无工具多轮生成，调用方持有状态，零副作用零落库
         ▼
 LlmGateway（wf-llm）

@@ -90,7 +90,7 @@ pub fn still_stale(tree: &ConversationTree, index: &DigestIndex, node: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation_tree::test_support::{answer, append, new_index, rewrite_user, tree};
+    use crate::tree::test_support::{answer, append, new_index, rewrite_user, tree};
 
     #[test]
     fn plan_lists_stale_answers_in_path_order() {

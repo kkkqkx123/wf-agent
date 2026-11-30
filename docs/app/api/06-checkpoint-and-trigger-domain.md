@@ -57,7 +57,7 @@
 
 ### 2.2 builder.rs（284 行）— TriggerTemplateBuilder（原 builder/template.rs 拆出）
 
-消费式链式 builder；`build()` 经 `wf_config::processor::trigger::validate_trigger_template`；`build_with_validation` 附加域校验器结果。**`register(ctx)` 双持久化**：`validate_trigger_registration`（单模板形态 + 合并 scope 竞争）→ 生成 `TriggerTemplateStorageMetadata`（自动 `generate_id`，`trigger_type = trigger_type_of(condition)`）→ storage.save → **严格注册** `registries.register_trigger_template`（重名 → `Conflict`）。与 save 的差异：builder 严格注册 vs save 覆盖注册；builder 把 `create_checkpoint`/`checkpoint_description_template` 写进类型化模板，save 从 metadata 组装时置 None（metadata 类型无这些字段）。语义注释：priority 仅在 best-win 派发模式生效且同 scope 必须互异；dispatch_mode 缺省 unique；`allow_multi_effect` 需配显式 `effect_order`。
+消费式链式 builder；`build()` 经 `wf_config::processor::trigger::validate_trigger_template`；`build_with_validation` 附加域校验器结果。**`register(ctx)` 双持久化**：`validate_trigger_registration`（单模板形态 + 合并 scope 竞争）→ 生成 `TriggerTemplateStorageMetadata`（自动 `generate_id`，`trigger_type = trigger_type_of(condition)`）→ storage.save → **严格注册** `registries.register_trigger_template`（重名 → `Conflict`）。与 save 的差异：builder 严格注册 vs save 覆盖注册；builder 把 `create_checkpoint`/`checkpoint_description_template` 写进类型化模板，save 从 metadata 组装时置 None（metadata 类型无这些字段）。语义注释：priority 仅在 best-win 派发模式生效且同 scope 必须互异；dispatch_mode 缺省 unique；跨 scope 多效果由运行时限额 `multi_scope_policy` 与 `dispatch_burst_limit` 统一裁决，模板不声明多效果。
 
 ### 2.3 execution.rs（201 行）— 触发执行历史（原 entity/trigger_execution.rs）
 

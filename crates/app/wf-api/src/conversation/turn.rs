@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use wf_execution_shared::conversation_tree::{self, TreeEditor};
-use wf_execution_shared::turn_accumulator::{AccumAction, TurnAccumulator};
-use wf_execution_shared::ChatSession;
+use wf_chat::tree::{self as conversation_tree, TreeEditor};
+use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
+use wf_chat::ChatSession;
 use wf_types::hook::{AFTER_CHAT_TURN, BEFORE_CHAT_TURN};
 use wf_types::llm::TokenUsageStats;
 use wf_types::message::{Message, MessageRole};
@@ -591,7 +591,7 @@ async fn generate_readonly_answer(
         return interrupted;
     }
 
-    let outcome = match wf_execution_shared::generate_readonly_turn(
+    let outcome = match wf_chat::generate_readonly_turn(
         &ctx.llm_gateway,
         &ctx.tool_registry,
         request,

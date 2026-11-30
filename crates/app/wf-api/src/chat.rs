@@ -13,8 +13,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::mpsc::{self, error::TrySendError};
 
-use wf_execution_shared::turn_accumulator::{AccumAction, TurnAccumulator};
-use wf_execution_shared::ChatSession;
+use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
+use wf_chat::ChatSession;
 use wf_llm::MessageStream;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::events::ExecutionStreamEvent;

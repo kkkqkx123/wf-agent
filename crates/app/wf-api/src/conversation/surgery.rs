@@ -20,7 +20,7 @@
 //! generating, checks `if_version`, persists the document and publishes both a
 //! shape event and a dirty event.
 
-use wf_execution_shared::conversation_tree::{self, DigestIndex, SurgeryOutcome, TreeEditor};
+use wf_chat::tree::{self as conversation_tree, DigestIndex, SurgeryOutcome, TreeEditor};
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::message::MessageStorageAdapter;
 use wf_types::message::MessageRole;

@@ -311,7 +311,7 @@ pub fn fold_prefix(segments: &[wf_types::PrefixSegment]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation_tree::test_support::{answer, append, message, new_index, tree};
+    use crate::tree::test_support::{answer, append, message, new_index, tree};
 
     #[test]
     fn message_hash_ignores_id_and_timestamp() {

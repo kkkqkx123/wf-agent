@@ -143,14 +143,6 @@ pub(crate) async fn finish_script_execution(
 
     ctx.variables
         .insert(internal::SCRIPT_RESULT.to_string(), parsed.clone());
-    if let Some(bus) = &ctx.signal_bus {
-        internal::publish_script_result(
-            bus,
-            ctx.execution_id.clone(),
-            ctx.execution_id.clone(),
-            parsed.clone(),
-        );
-    }
 
     emit(
         ctx,

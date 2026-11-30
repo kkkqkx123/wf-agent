@@ -1,11 +1,9 @@
 //! Internal signal bus for type-safe communication between trigger actions,
 //! workflow coordinators, and agent loop coordinators.
 //!
-//! Replaces the `__`-prefixed variable protocol (`__trigger_stop`,
-//! `__trigger_pause`, `__skipped_{node_id}`, etc.) with a typed channel
-//! that carries [`InternalSignal`] values. The old variable-protocol helpers
-//! are retained for backward compatibility during the migration but new code
-//! should prefer `InternalSignalBus`.
+//! Control signals travel through a typed channel carrying [`InternalSignal`]
+//! values. Execution results travel through reserved variables instead: a
+//! signal is a command the coordinator reacts to, never a value carrier.
 //!
 //! # Architecture
 //!
@@ -27,7 +25,7 @@ use wf_types::Id;
 /// Default capacity of the internal signal channel.
 const DEFAULT_CAPACITY: usize = 64;
 
-/// Type-safe signals that replace the `__`-prefixed variable protocol.
+/// Type-safe control signals for running executions.
 ///
 /// Each variant carries a `source` (the execution id that published the
 /// signal) so the consumer can filter signals from other executions (the
@@ -54,24 +52,6 @@ pub enum InternalSignal {
         target_execution_id: Id,
         node_id: String,
     },
-    /// Result of a triggered sub-workflow.
-    SubworkflowResult {
-        source: Id,
-        target_execution_id: Id,
-        result: serde_json::Value,
-    },
-    /// Result of a triggered script.
-    ScriptResult {
-        source: Id,
-        target_execution_id: Id,
-        result: serde_json::Value,
-    },
-    /// Result of a triggered agent execution.
-    AgentResult {
-        source: Id,
-        target_execution_id: Id,
-        result: serde_json::Value,
-    },
 }
 
 impl InternalSignal {
@@ -94,18 +74,6 @@ impl InternalSignal {
                 target_execution_id,
                 ..
             } => target_execution_id,
-            InternalSignal::SubworkflowResult {
-                target_execution_id,
-                ..
-            } => target_execution_id,
-            InternalSignal::ScriptResult {
-                target_execution_id,
-                ..
-            } => target_execution_id,
-            InternalSignal::AgentResult {
-                target_execution_id,
-                ..
-            } => target_execution_id,
         }
     }
 
@@ -116,9 +84,6 @@ impl InternalSignal {
             InternalSignal::PauseWorkflow { .. } => "PauseWorkflow",
             InternalSignal::ResumeWorkflow { .. } => "ResumeWorkflow",
             InternalSignal::SkipNode { .. } => "SkipNode",
-            InternalSignal::SubworkflowResult { .. } => "SubworkflowResult",
-            InternalSignal::ScriptResult { .. } => "ScriptResult",
-            InternalSignal::AgentResult { .. } => "AgentResult",
         }
     }
 }

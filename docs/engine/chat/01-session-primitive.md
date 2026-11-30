@@ -1,6 +1,6 @@
 # ChatSession 引擎原语
 
-> 源码：`crates/engine/wf-execution-shared/src/chat.rs`
+> 源码：`crates/engine/wf-chat/src/chat.rs`
 
 ## 定位
 
@@ -56,4 +56,4 @@ pub struct ChatSession {
 | **ChatSession** | **有会话状态的原语，无任何执行域副作用** |
 | agent loop | 完整生命周期：事件、审批、迭代、checkpoint、执行记录、层级 |
 
-`ChatSession` 是引擎原语层（engine 层 `wf-execution-shared`）的组件，可被任何上层复用——目前的使用方是 `wf-api` 的 chat 执行链（02 文档）。
+`ChatSession` 是 engine 层 `wf-chat` 的会话原语，作为 chat 能力的领域类型由上层门面复用——目前的使用方是 `wf-api` 的 chat 执行链（02 文档）。

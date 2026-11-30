@@ -806,9 +806,9 @@ pub fn graft_index(graft: &ConversationTree) -> DigestIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation_tree::digest::{self, build};
-    use crate::conversation_tree::test_support::{answer, append, new_index, reference, tree};
-    use crate::conversation_tree::validate_tree;
+    use crate::tree::digest::{self, build};
+    use crate::tree::test_support::{answer, append, new_index, reference, tree};
+    use crate::tree::validate_tree;
 
     fn chain() -> (ConversationTree, DigestIndex, String, String) {
         let mut tree = tree();

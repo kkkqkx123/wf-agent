@@ -29,7 +29,7 @@ foundation layer: `wf-types`, `wf-common`, `wf-core`
 
 infra layer: `wf-metrics`, `wf-config`, `wf-storage`, `wf-llm`, `wf-script`, `wf-sandbox`, `wf-shell`, `wf-plugin` (Lua/Native plugin system), `rag/` (RAG subsystem: internal contracts + facade, see below), `checkpoint/` (checkpoint subsystem: state + file history policy + storage engine)
 
-engine layer: `wf-tools` (tool registry, executors, MCP), `wf-resource` (resource management: registries, rendering, custom resources), `wf-execution-shared` (shared execution infrastructure: interaction registry, interactive script session subsystem, single-shot LLM calls), `wf-agent` (agent loop execution engine), `wf-workflow` (workflow graph execution engine)
+engine layer: `wf-tools` (tool registry, executors, MCP), `wf-resource` (resource management: registries, rendering, custom resources), `wf-execution-shared` (shared execution infrastructure: interaction registry, interactive script session subsystem, single-shot LLM calls), `wf-chat` (chat primitive, stream folding, read-only tool round, conversation-tree rules), `wf-agent` (agent loop execution engine), `wf-workflow` (workflow graph execution engine)
 
 app layer: `wf-api` (application-facing API facade), `wf-server` (HTTP transport layer), `wf-runtime` (runtime bootstrap), `cli/` (CLI frontends, peer of a future desktop app), `tui/` (low-level TUI building blocks, no `wf-` prefix)
 
@@ -47,7 +47,7 @@ rag: vector-contracts (leaf: backend-neutral vector storage contracts, memory/si
 
 checkpoint: checkpoint-base (leaf: errors, actors, policies, deltas, diff); checkpoint-state (→ checkpoint-base: execution snapshots, restore); checkpoint-file (→ checkpoint-base: file history, observe, branches, sqlite storage); wf-checkpoint (facade → checkpoint-base/checkpoint-state/checkpoint-file: coordinators + re-exports)
 
-engine: wf-tools ← wf-resource ← wf-execution-shared ← wf-agent ← wf-workflow
+engine: wf-tools ← wf-resource ← wf-execution-shared ← wf-chat; wf-execution-shared ← wf-agent ← wf-workflow（wf-chat 与 wf-agent 平级，workflow 不依赖 chat）
 
 app: wf-api wf-server wf-runtime
 

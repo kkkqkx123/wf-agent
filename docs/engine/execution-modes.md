@@ -1,6 +1,6 @@
 # 四种模型调用形态说明：Chat Session、Single Shot、Agent Loop 与临时对话
 
-> 范围：`crates/engine/wf-execution-shared/src/chat.rs`、`single_shot.rs`、`crates/app/wf-api/src/chat.rs`、`llm.rs`、`crates/engine/wf-agent/src/coordinator/lifecycle/`、`crates/foundation/wf-types/src/agent_execution/temporary.rs`、`crates/foundation/wf-types/src/execution/hierarchy.rs`、`crates/engine/wf-tools/src/tool_exposure.rs`，以及 Web 前端 `apps/web-app/src/lib/chat/chat-session.svelte.ts`。  
+> 范围：`crates/engine/wf-chat/src/chat.rs`、`single_shot.rs`、`crates/app/wf-api/src/chat.rs`、`llm.rs`、`crates/engine/wf-agent/src/coordinator/lifecycle/`、`crates/foundation/wf-types/src/agent_execution/temporary.rs`、`crates/foundation/wf-types/src/execution/hierarchy.rs`、`crates/engine/wf-tools/src/tool_exposure.rs`，以及 Web 前端 `apps/web-app/src/lib/chat/chat-session.svelte.ts`。  
 > 定位：说明文档。回答一个问题——系统里几种"跟模型说话"的形态究竟差在哪里，是不是重复实现，该如何选型。  
 > 结论：**这些形态是刻意分层，保留现状，不改代码**。它们处在抽象层次、执行域、会话状态三个不同维度上；表层能力（如"都不调工具""都只问一次"）的重叠，掩盖不了语义、生命周期、落库归口与晋升方向的不同。原 `docs/engine/chat-and-agent-loop.md` 的完整论证已并入本文档，统一在此说明。
 
@@ -61,7 +61,7 @@
 
 ### 4.1 引擎原语 `ChatSession`
 
-`crates/engine/wf-execution-shared/src/chat.rs` 的模块头把定位写死：
+`crates/engine/wf-chat/src/chat.rs` 的模块头把定位写死：
 
 > "Tool-free multi-turn chat over a caller-owned session ... There is no tool execution, no checkpointing, no approval, no event publishing and no execution-record persistence. The request template carries no tools field, so a tool-carrying chat request cannot be constructed."
 
@@ -261,7 +261,7 @@ chat 流式结束后的 driver 执行两步（`crates/app/wf-api/src/chat.rs:124
 
 | 形态 | 关键位置 |
 |------|----------|
-| ChatSession 原语 | `wf-execution-shared/src/chat.rs:1-8`（模块头）、`:20`（ChatTemplate）、`:28`（ChatSession）、`:122`（tools: None）、`:356`（无工具测试） |
+| ChatSession 原语 | `wf-chat/src/chat.rs:1-8`（模块头）、`:20`（ChatTemplate）、`:28`（ChatSession）、`:122`（tools: None）、`:356`（无工具测试） |
 | chat 执行链 | `wf-api/src/chat.rs:32`（`@chat`）、`:55`（stream）、`:126-142`（双写调用）、`:317-343`（persist_messages）、`:347-408`（finish_turn）、`:380-381`（execution_type/definition_id） |
 | 执行类型 | `wf-types/src/execution/hierarchy.rs:5-12`；`wf-api/src/execution_listing.rs:127`、`:293` |
 | Single Shot | `wf-execution-shared/src/single_shot.rs:1-8`、`:20`（上限）、`:47`（generate_with_tools_once）、`:99-100`（工具上下文）、`:105-119`（allow-list/JSON）、`:144-147`（outcome）、`:155`（generate_text_once）；调用点见「谁在用 single shot」 |

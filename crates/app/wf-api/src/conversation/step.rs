@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use wf_execution_shared::conversation_tree::{self, TreeEditor};
+use wf_chat::tree::{self as conversation_tree, TreeEditor};
 use wf_types::{ReplyOrigin, ReplyState};
 
 use super::query::{current_fingerprint, session_allowed_tools, session_profile};

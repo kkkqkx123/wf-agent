@@ -217,10 +217,7 @@ impl TriggerEventListener {
             .collect()
     }
 
-    /// Turn one winner into its dispatch match, flagging declarations the
-    /// runtime does not execute yet (bypass path: load-time validation
-    /// rejects the multi-effect opt-in, so reaching here means validation
-    /// was bypassed).
+    /// Turn one winner into its dispatch match.
     ///
     /// The builtin compression route keys below the template: its idempotency
     /// unit is one (target array, emission version), so concurrent requests
@@ -228,12 +225,6 @@ impl TriggerEventListener {
     /// in-flight slot. Same-version duplicates keep one key and the loser is
     /// dropped exactly like the pipeline's own claim race would drop it.
     fn dispatchable(&self, template: TriggerTemplate, event: &BaseEvent) -> TriggerMatch {
-        if template.allow_multi_effect == Some(true) {
-            warn!(
-                "Trigger '{}' declares multi-effect execution, which is not implemented; executing the single winner (validation was bypassed)",
-                template.name,
-            );
-        }
         let key = match_key(event, &template.name);
         let key = if template.action.as_ref().is_some_and(|action| {
             matches!(

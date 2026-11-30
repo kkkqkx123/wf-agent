@@ -16,10 +16,10 @@
 | 功能缺口（配置字段未消费） | 1 | **已实现**：workflow 引擎级 `retry_policy` 节点重试（T9） |
 | 文档失真（宣称超前于实现） | 2 处（中英文 README） | **已修正**：先降级对齐，随 T9 实现后恢复为准确表述 |
 | 设计边界（非缺陷，刻意取舍） | 8 项（其中 3 项已复核修订） | **保留并说明理由**，见第 3 节；修订见第 6 节 |
-| 待产品 / 架构决策 | 5 项 | **不在此次改动范围**，见第 4 节与第 6 节 |
-| 复核新发现（冗余 / 语义重复建模） | 3 类 | 仅分析、未改码，见第 6 节 |
+| 待产品 / 架构决策 | 5 项 | **已决策并落地**：结果信号收敛、死注册入口删除、多效果统一、前端增量消费、新建 `wf-chat` 引擎包（T10–T15） |
+| 复核新发现（冗余 / 语义重复建模） | 3 类 | **已处置**，见第 6 节与新增任务 T10–T12 |
 
-**一句话**：四大能力的主流程均真实实现、无空壳。阻塞性缺陷（RAG feature 门控编译错误）已修复并通过双 feature 组合验证；此前"配置存在但未消费"的 workflow 引擎级重试已真正接通（复用 agent 引擎同款 `FailurePolicyManager`），并补齐 4 个单元测试。其余"缺口"经源码核实多数是有意设计边界，不宜以制造依赖环的方式强行"补齐"。第二轮复核进一步区分了"真的冗余"与"看似冗余实为职责边界"，并确认前端 `turn.tool` 帧当前无人消费、chat 源码对 workflow 零直接依赖。
+**一句话**：四大能力的主流程均真实实现、无空壳。阻塞性缺陷（RAG feature 门控编译错误）已修复并通过双 feature 组合验证；此前"配置存在但未消费"的 workflow 引擎级重试已真正接通（复用 agent 引擎同款 `FailurePolicyManager`），并补齐 4 个单元测试。第二轮复核留下的五项决策已按最小职责原则收敛：结果只走变量槽、删除无调用点的裸回调注册入口、多效果统一到运行时限额、前端增量消费 `turn.tool`、chat/tree 作为独立引擎包 `wf-chat` 与 agent/workflow 平级；app 门面只保留编排与传输适配。
 
 ---
 
@@ -74,6 +74,51 @@
 - **验证**：新增 5 个单元测试（`retry_recovers_after_transient_failures`、`retry_stops_at_max_retries`、`disabled_retry_runs_node_once`、`absent_retry_policy_runs_node_once`、`node_context_inherits_parent_retry_policy_for_nested_executions`），`cargo test -p wf-workflow --lib retry` 7 passed / 0 failed。
 - **未覆盖路径**：`trigger_listener/workflow_runner.rs`（事件触发的顶层执行）与 fork 分支的 `BranchContext` 未继承 retry_policy——前者在 `TriggeredSubworkflowConfig` 中没有 retry 配置字段，后者使用独立上下文结构；二者需产品语义/独立设计，属边界保留。
 - **文件**：`wf-execution-shared/src/context.rs`、`wf-workflow/src/coordinator/workflow/node_exec.rs`、`wf-workflow/src/coordinator/workflow.rs`、`wf-workflow/src/coordinator/workflow/routing.rs`、`wf-workflow/src/handler/subgraph.rs`、`wf-workflow/src/handler/trigger/subworkflow.rs`、`wf-workflow/src/handler/trigger/context.rs`、`wf-workflow/src/handler/message_node.rs`、`wf-api/src/workflow/workflow_execution/lifecycle.rs`
+
+### T10 — 收敛触发结果信号空通道 【P2 · 已实现】
+
+- **问题**：子工作流 / 脚本 / agent 的结果同时写保留变量槽与 `InternalSignalBus`，但三个结果变体在 agent 协调器只有 debug 分支、在 workflow 协调器只有通配忽略分支，发布—投递—打日志三步没有消费方；agent 结果发布函数甚至没有任何调用点。
+- **决策**：结果只走变量槽（`__trigger_*_result` 或配置的 `result_variable`），信号总线只承载 stop/pause/resume/skip 控制命令，避免同一份结果两套真相。
+- **方案**：从 `InternalSignal` 删除三个结果变体及其 `target_execution_id` / `variant_name` 分支；删除三个 `publish_*_result` 辅助函数与两处生产端调用；删除 agent 的 debug 分支和 workflow 的通配忽略分支，使两个消费者的 `match` 恢复穷尽。保留结果变量常量与从变量槽读取的测试。
+- **验证**：`cargo test -p wf-core --lib internal_signal`、`cargo test -p wf-workflow --lib trigger`、`cargo test -p wf-agent --lib coordinator::execution`。
+- **文件**：`wf-core/src/internal_signal.rs`、`wf-workflow/src/trigger/internal.rs`、`wf-workflow/src/handler/trigger/script_exec.rs`、`wf-workflow/src/handler/trigger/subworkflow.rs`、`wf-workflow/src/coordinator/workflow/error_branch_flow.rs`、`wf-agent/src/coordinator/execution.rs`。
+
+### T11 — 删除无调用点的回调注册入口 【P2 · 已实现】
+
+- **问题**：`wf-agent/src/callback.rs` 的 `register_builtin_tools` 构造裸 `AgentLoopExecutor`（不带共享 registry、事件总线、限额与 hook）并注册全局槽，全仓零调用点；全局槽 last-wins，误调会把 `wf-runtime` 组装的 agent/workflow 组合回调降级为 agent-only，使 workflow 工具全部返回 unsupported。
+- **决策**：只保留生产路径的唯一注册入口；执行器自身的 trait 实现与 `CompositeExecutionCallback` 转发层不动。
+- **方案**：删除该模块与 `lib.rs` 的模块声明 / 重导出；把 agent 入口文档的第 6 节改为描述 `bootstrap/inner.rs` 中带完整依赖的组合回调注册（全局槽与工具注册表内建回调位同时注册）。
+- **验证**：`cargo check -p wf-agent -p wf-runtime --lib`。
+- **文件**：`wf-agent/src/callback.rs`（删除）、`wf-agent/src/lib.rs`、`docs/engine/agent/06-entrances.md`。
+
+### T12 — 多效果语义统一到运行时限额 【P2 · 已实现】
+
+- **问题**：模板级 `allow_multi_effect` / `effect_order` 从来只用于 load-time 拒绝，运行时跨 scope 多赢家执行已由 `multi_scope_policy = KeepFirst` 与 `dispatch_burst_limit` 实现，同一概念两套建模且 `effect_order` 元素语义从未定义。
+- **决策**：运行时限额是唯一入口；不新增第三态 `dispatch_mode`，因为域内多播缺少可验证的顺序契约，保持 fail-closed 比新增未坐实的语义更安全。
+- **方案**：从 `TriggerTemplate`、自定义资源触发器规格、API builder、配置校验器与全部测试夹具中删除两个字段和 builder 方法；删除 `validate_multi_effect` 及监听器里的绕过告警；文档中明确 `multi_scope_policy` + `dispatch_burst_limit` 为唯一多效果开关。
+- **验证**：`cargo test -p wf-config --lib processor::trigger`、`cargo test -p wf-workflow --lib trigger::arbiter`、`cargo check -p wf-api -p wf-resource --lib`。
+- **文件**：`wf-types/src/trigger/template.rs`、`wf-config/src/processor/trigger/{template,tests,tests_b}.rs`、`wf-api/src/trigger/{builder,active,template}.rs`、`wf-api/src/workflow/validation.rs`、`wf-resource/src/custom/{types.rs,register/triggers.rs}`、`wf-resource/src/resource_assembler.rs`、`wf-workflow/src/trigger/{listener.rs,test_fixtures.rs,reference_closure.rs}`、`wf-runtime/src/trigger_listener/**`、`docs/app/api/06-checkpoint-and-trigger-domain.md`、`docs/engine/workflow/05-triggers.md`。
+
+### T13 — 前端增量消费 `turn.tool` 【P2 · 已实现】
+
+- **问题**：后端为只读工具轮发布 `turn.tool` SSE 帧，但 `ChatTreeRail.svelte` 的 `onFrame` 只处理终态帧并整树刷新，帧无人消费；主执行流的 `tool_start` / `tool_end` 是另一套协议。
+- **决策**：保留该帧并在树面板局部消费，不把它塞进 `handleExecutionFrame`（那是执行流协议，语义不同）。
+- **方案**：在 `services/streaming.ts` 增加严格解码器（五个元数据字段类型不符即丢弃）；`ChatTreeRail` 订阅 `turn.tool` 后写入按 `callId + turnId` 键控、上限 50 条的本地只读工具列表，仅渲染工具名 / 成败 / 节点尾号，不触发 `fetchChatTree`；切换会话时清空列表。
+- **验证**：前端类型检查与预览构建（`npm run check:preview` / `npm run build:preview`），本地预览模式确认只读工具轮帧可见。
+- **文件**：`apps/web-app/src/lib/services/streaming.ts`、`apps/web-app/src/lib/components/chat/ChatTreeRail.svelte`。
+
+### T14 — 新建 `wf-chat` 引擎包，chat / tree 与 agent / workflow 平级 【P2 · 已实现】
+
+- **问题**：chat 专属原语（`ChatSession`、`TurnAccumulator`、只读工具轮）散落在 `wf-execution-shared`，对话树规则只能退而求其次放在 `wf-api`；两者都没有一等公民的引擎边界。此前"抽 `wf-chat` 会成环"的判断建立在"后端 chat 分派 workflow"的错误前提上，实际分派发生在前端。
+- **决策**：在 engine 层新建 `wf-chat`，与 `wf-agent` 平级；`wf-workflow` 不依赖它，`wf-api` 同时依赖三者。真正共享的 `conversation_session` / `middleware` 留在 `wf-execution-shared`。
+- **方案**：把对话树规则（模块根 + 八子模块）、`chat.rs`、`turn_accumulator.rs`、`readonly_tool_round.rs` 迁入 `wf-chat`；模块内跨 crate 引用改为 `wf_execution_shared::*`；`wf-execution-shared` 移除这些模块与重导出；`wf-api` 把会话编排与 HTTP/SSE 适配留在门面，领域类型改从 `wf_chat` 引入并继续对外 re-export。`wf-chat` 依赖 `blake3` / `wf-common`，`wf-api` 不再需要它们。
+- **验证**：`cargo test -p wf-chat --lib`、`cargo test -p wf-api --lib conversation`、`cargo check --locked` 全工作区。
+- **文件**：新增 `engine/wf-chat/{Cargo.toml,src/lib.rs}`；移动 `wf-execution-shared/src/{chat,turn_accumulator,readonly_tool_round}.rs` 与 `wf-api/src/conversation/tree*` 到 `wf-chat/src/`；更新 `wf-execution-shared/src/lib.rs`、`wf-api/src/{lib.rs,chat.rs,conversation.rs}` 与 `conversation/**` 导入、根 `Cargo.toml` 与 `AGENTS.md` DAG。
+
+### T15 — chat 到 workflow 的依赖决策 【P2 · 已核实】
+
+- **结论**：chat 执行链对 workflow 源码零引用；分派 `runChat / runAgent / runWorkflow` 是前端按 `executionType` 选择 HTTP 端点，不是后端依赖。新建 `wf-chat` 后该事实不变，app 门面继续同时汇聚三个引擎，不做按共享性的薄壳拆分。
+- **验证**：源码检索确认 `wf-chat/src/**`、`wf-api/src/chat.rs`、`wf-api/src/conversation/**` 无 `wf_workflow` 引用；新 crate 的依赖只指向 foundation / infra / wf-execution-shared / wf-tools。
 
 ### T3 — Chat Session 能力核对 【核对完成 · 无需改动】
 
@@ -149,13 +194,13 @@
 
 ---
 
-## 4. 待产品 / 架构决策（不在本次改动范围）
+## 4. 产品 / 架构决策（已决策并实现）
 
-1. **对话树源码归属**：是否把 `wf-execution-shared/conversation_tree` 纯逻辑下沉到唯一调用方 `wf-api`。结论先行：不抽 `wf-chat` crate（会形成 `wf-chat → wf-workflow → … → wf-execution-shared → wf-chat` 环，`design-review.md:76-82`）。**复核补充**：`wf-tui/session_tree.rs` 只用 `wf_types::ConversationTree`，不消费 shared 纯逻辑；"唯一调用方是 wf-api" 成立，下沉无环但需权衡收益，见第 6.5 节。
-2. **前端 `turn.tool` 事件渲染**：**复核修订**——后端已发布 `turn.tool` 帧（`conversation.rs:932`），但 Web 前端 `ChatTreeRail.svelte:38-50` 的 `onFrame` 只处理 `tree.changed` / `dirty.changed` / 若干 turn/step 终态帧，**从不消费 `turn.tool`**，也未在任何 `handleExecutionFrame` 分支中出现。即当前帧无人消费，需决定"补前端渲染"还是"删该帧"，见第 6.4 节。
-3. **结果信号去留**：三类 `publish_*_result` + agent debug 分支是空通道，决定收敛（删除）或坐实（agent loop 真正消费），见第 6.1 节。
-4. **多效果语义统一**：模板级 `allow_multi_effect`/`effect_order` 与运行时 `multi_scope_policy`/`dispatch_burst_limit` 重复建模，决定统一到哪一层，见第 6.3 节。
-5. **chat → workflow 依赖处置**：源码层 chat 执行链对 workflow 零依赖，依赖仅在 crate 级 `wf-api` 聚合；决定保留聚合还是按共享性切分，见第 6.6 节。
+1. **对话树源码归属**：决定新建 engine 层 `wf-chat`，与 `wf-agent` 平级（T14）。此前"会成环"的判断源于把前端分派误当后端依赖；实际 `wf-chat` 只依赖 foundation / infra / wf-execution-shared / wf-tools，`wf-workflow` 与它无依赖边。
+2. **前端 `turn.tool` 事件渲染**：决定保留帧并在树面板局部消费（T13）。它是只读工具轮的审计帧，与执行流 `tool_start` / `tool_end` 协议不同，不并入 `handleExecutionFrame`；若未来树 UI 下线，再连同该帧一起删。
+3. **结果信号去留**：决定收敛（T10）。结果只写保留变量槽；删除三个发布器、三个信号变体及两端空消费分支，避免双写冲突。
+4. **多效果语义统一**：决定统一到运行时限额层（T12）。模板级布尔与顺序声明整体删除；跨 scope 多赢家由 `multi_scope_policy` + `dispatch_burst_limit` 表达；域内多播因缺少顺序契约暂不引入。
+5. **chat → workflow 依赖处置**：决定保留 `wf-api` 门面聚合，同时把 chat 领域能力放进 `wf-chat`（T15）。chat 执行链源码对 workflow 零引用，没有可去除的依赖；门面聚合与独立引擎包并不冲突。
 
 > 原第 2 项 "workflow 引擎级 retry" 已在 T9 以复用 `FailurePolicyManager` 的低风险路径实现，不再属于待决策项。
 
@@ -169,53 +214,57 @@
 - 编译告警：修复过程中产生的 `elastic_config_with` dead_code 已通过加 `#[cfg]` 消除
 - 测试：`rag::tests` 两种 feature 组合均 26 passed / 0 failed（T1/T8）
 - 测试：`cargo test -p wf-workflow --lib retry` —— 7 passed / 0 failed（含 T9 新增 5 个重试/继承测试）
+- 本轮（devs 编译服务器）：`cargo fetch --locked` + `cargo check --locked` 全工作区 **Finished**，0 error；新增告警只来自既有 `simvec` 弃用提示。
+- 本轮（devs 编译服务器）：`cargo test --locked -p wf-core -p wf-workflow -p wf-agent -p wf-config -p wf-api --lib` —— 217 / 600 / 399 / 107 / 403 passed，合计 **1726 passed / 0 failed**（覆盖 T10、T11、T12 与首次归属调整）。
+- 建立 `wf-chat` 后（devs 编译服务器）：`cargo fetch --locked` + 全工作区 `cargo check --locked` 再次 **Finished**，0 error；`cargo test --locked -p wf-chat -p wf-api -p wf-execution-shared --lib` —— 579 / 276 / 35 passed，合计 **890 passed / 0 failed**。
+- 本轮前端：`npm run check:preview` —— svelte-check **0 error / 0 warning**；前端按同步指南不在 devs 构建。
 
-> 说明：编译环境 Rust `stable 1.100.1`（`rust-toolchain.toml` 写 `stable`），依赖下载使用本地 crates 镜像源以规避间歇性 502。
+> 说明：早期编译环境 Rust `stable 1.100.1`（`rust-toolchain.toml` 写 `stable`），依赖下载使用本地 crates 镜像源以规避间歇性 502；本轮 devs 按指南执行 `cargo fetch --locked`。`wf-chat` 直接依赖 `blake3` / `wf-common`（树规则与手术操作），`wf-api` 不再需要 `blake3`；锁文件同步了新包与传递依赖元数据，无版本变更。
 
 ---
 
 ## 6. 第二轮复核：冗余辨析、前端消费与依赖归属
 
-> 本节为源码事实核查，逐条附 `file:line`。除文档外未改动任何代码；所有处置均列为决策项。
+> 本节记录的是复核当时的源码事实（含当时的 `file:line`），处置结果已在 T10–T15 落地；行号以复核时刻为准。
 
 ### 6.1 agent 结果信号 debug 分支：功能上冗余，语义未闭环
 
 - **事实链**：`handler/trigger/script_exec.rs:144-152` 与 `subworkflow.rs:344-346` 把结果**同时**写入变量槽 `__trigger_script_result` / `__trigger_subworkflow_result` 并 `publish_*_result`；`agent_runner.rs:248-250` 把 `__trigger_agent_result` 作为子执行默认 `result_variable`。真正消费结果的是**变量槽**（测试 `handler/trigger/tests.rs:148/435` 也从变量槽读取）。
 - 信号的 `result` payload **无任何读取方**：agent 侧 `execution.rs:434-442` 只 `tracing::debug!`，workflow 侧 `error_branch_flow.rs:233-237` 显式忽略。即"发布 → 投递 → 打日志"三步构成空通道。
 - **判断**：debug 本身开销可忽略，但把它描述为"结果经事件总线消费的观察位"与实际不符——它其实是"结果信号没有被消费"的占位符。第 3 节该行已据此修订。
-- **处置（待决策）**：① 收敛——删除三个 `publish_*_result` 与 agent 侧 debug 分支，明确"结果只走变量槽"；② 坐实——让 agent loop 真正消费信号（结果注入会话 / 唤醒等待），但需先定义与变量槽的边界，避免双写冲突。推荐 ①，改动小、语义干净。
+- **处置（已实现：T10）**：采用收敛方案——删除三个发布器、三个信号变体及两端空消费分支，明确"结果只走变量槽"；未采用坐实方案，避免与变量槽形成双写边界。
 
 ### 6.2 CompositeExecutionCallback 路由：转发不冗余，死注册路径才冗余
 
 - **层次事实**：`ExecutionCallback` trait（`wf-tools/src/callback.rs:160-260`）含 agent + workflow 两族方法；全局槽 `CALLBACK` 只放一个 `Arc<dyn ExecutionCallback>` 且 last-wins（`:267-276`）。`AgentLoopExecutor` 实现该 trait（`executor/callback_adapter.rs:29-103`，workflow 方法返回 unsupported），`WorkflowExecutionCallback` 反之（`execution_callback.rs:493-503`）。`CompositeExecutionCallback`（`wf-runtime/src/execution_callback.rs:79-198`）把每族方法转发给对应引擎，并在 query/cancel 上做 agent 优先、workflow 兜底。
 - **判断**：组合回调这层转发**必要**——全局只能注册一个回调，两引擎各实现一半。第 3 节该行保留"职责边界"结论。
 - **真实冗余**：`wf-agent/src/callback.rs:7-18` 的 `register_builtin_tools` 新建裸 `AgentLoopExecutor`（无共享 registry / signal bus / limits）并注册全局，但全仓**零调用点**（仅 `lib.rs:35` re-export 与文档 `docs/engine/agent/06-entrances.md:50` 提及）；真实生产路径是 `bootstrap/inner.rs:562-655` 手工构造完整 executor 并包进组合回调。两路径并存且 last-wins，若按文档误调 `register_builtin_tools` 会把组合回调降级为 agent-only，导致所有 workflow 工具退回 unsupported。
-- **处置（建议）**：删除 `register_builtin_tools` 与 `wf-agent/src/callback.rs` 模块，修正 `06-entrances.md` 描述；保留 executor 的 trait impl 与组合回调。属低风险清理。
+- **处置（已实现：T11）**：已删除 `register_builtin_tools` 与 `wf-agent/src/callback.rs` 模块，修正 `06-entrances.md` 为组合回调注册路径；executor 的 trait impl 与组合回调保留。
 
 ### 6.3 allow_multi_effect 职责与多效果语义统一
 
 - **当前职责**：不是功能开关，而是"预留拒绝"守卫。定义于 `wf-types/src/trigger/template.rs:173-182`；load-time `validate_multi_effect`（`wf-config/processor/trigger/template.rs:10-22`）拒绝 `Some(true)` 和非空 `effect_order`；运行期 `listener.rs:230-236` 若校验被绕过则 warn 后仍执行单一赢家。API 由 `trigger/builder.rs:102-110` 暴露，经 `custom/register/triggers.rs:196-197` 复制。
 - **相关配置分层**：模板级 `allow_multi_effect` / `effect_order`（均被拒）、`dispatch_mode`(Unique/BestWin) + `priority`（域内选唯一赢家）、`max_triggers`（触发预算）；运行时 `TriggerRuntimeLimits` 的 `dispatch_burst_limit`、`multi_scope_policy`(DropAll/KeepFirst)、`max_concurrent_actions`（`template.rs:38-64`）。
 - **重复建模**：`MultiScopePolicy::KeepFirst` + `dispatch_burst_limit > 1`（`arbiter.rs:68-109` 与 `template.rs:79-99`）**已实现**跨 scope 多赢家执行（确定性排序 + warn-drop + 并发上限）。即"一个事件多效果"在运行时层已有真实机制，模板级 opt-in 是对同一概念的第二套建模，且 `effect_order: Vec<String>` 的元素语义（模板名 / `action_name()`）从未定义、无消费方。
-- **处置（待决策）**：把"多效果"统一到运行时限额层——废弃模板级 `allow_multi_effect` / `effect_order`，只保留 `multi_scope_policy` + `dispatch_burst_limit` 为唯一入口；若确需域内多播，把 `dispatch_mode` 扩为第三态（如 `FanOut`）并复用同一套排序与 burst cap，不另起布尔开关；`effect_order` 若要保留须明确元素指向并与 `sort_winners_deterministically` 排序键统一。全程保持 fail-closed（load-time 拒绝 + 运行时 warn-and-single）。
+- **处置（已实现：T12）**：已把"多效果"统一到运行时限额层——模板级 `allow_multi_effect` / `effect_order` 连同校验器与 builder 一并删除，`multi_scope_policy` + `dispatch_burst_limit` 是唯一入口；未引入 `FanOut` 第三态，域内多播需要独立顺序契约后再设计。
 
 ### 6.4 前端如何消费 `turn.tool`：当前实际无人消费
 
 - **后端发布**：`conversation/events.rs:123-144` 的 `turn_tool` 发布 `EventType::ConversationTurnTool`，metadata 含 `turn_id` / `node_id` / `tool_name` / `call_id` / `success`；由只读工具轮 `turn.rs:539-550`（`generate_readonly_answer`）逐工具调用；`wf-server/api/conversation.rs:932` 映射为 SSE 帧 `turn.tool`。即它只在**对话树节点 step 的只读工具轮**产生，不是 agent loop / chat 执行链的帧。
 - **主执行流的工具帧是另一套**：前端 `streamLoopRun`（`streaming.ts:68-94`）与 `streamChat`（`:115-133`）走 `handleExecutionFrame`（`stream-parser.ts:341-437`），识别 protocol 事件 `tool_start` / `tool_end`（`:379-398`），由 `chat-session.svelte.ts:978-980` 驱动 `chatStream.toolStart/toolEnd`。这套与 `turn.tool` 无关。
 - **树会话流的订阅者不处理该帧**：`ChatTreeRail.svelte:38-50` 订阅 `/chat/sessions/{id}/stream`，`onFrame` 只对 `tree.changed` / `dirty.changed` / `turn.completed|failed|cancelled` / `step.completed|stopped` 调用 `fetchChatTree` 全量刷新；**无 `turn.tool` 分支**。全前端 `handleExecutionFrame` 的 `KNOWN_PROTOCOL_TYPES`（`stream-parser.ts:140-154`）也不含它。
-- **判断与处置（待决策）**：`turn.tool` 当前是"已发布、无消费者"的帧，第 4 节已修订。① 补消费——在 `ChatTreeRail.svelte` 的 `onFrame` 加 `turn.tool` 分支，用 metadata 的 `tool_name` / `call_id` / `success` 渲染只读工具执行条目（避免为此全量 `fetchChatTree`）；或纳入 `handleExecutionFrame` 作为独立 protocol 类型。② 删除——若 UI 不展示只读工具细节，删该事件与帧映射，减少无效帧。二者皆不改引擎语义，属前端/产品取舍。
+- **判断与处置（已实现：T13）**：采用补消费方案——`ChatTreeRail.svelte` 直接处理 `turn.tool`，按 `call_id` / `turn_id` 局部渲染只读工具条目，不触发全量 `fetchChatTree`，也不并入执行流 protocol。删除帧的方案未采用，因为只读工具轮审计信息对树会话有用。
 
 ### 6.5 对话树如何处理：纯逻辑归属与前端消费
 
 - **结构**：文档类型 `wf_types::ConversationTree` 在 `wf-types/src/conversation/tree.rs`；纯逻辑（`digest`/`dirty`/`projection`/`surgery`/`step`/`adopt`/`invariants`，约 2370 行）在 `wf-execution-shared/src/conversation_tree/`，文件头明确"pure logic, no IO"；IO / 编排在 `wf-api/src/conversation/`（9 文件，约 3100 行）。
 - **消费者核实**：`wf-execution-shared/conversation_tree` 的纯逻辑仅被 `wf-api/src/conversation/*` 使用；`wf-tui/src/session_tree.rs:483` 的 `assemble_conversation_tree` 只用 `wf_types::ConversationTree` 直接遍历，不调用 shared 纯逻辑（`design-review.md:81` 的"唯一服务 wf-api"成立）。`wf-storage` 引用的是文档类型，非纯逻辑。
 - **前端消费路径**：`ChatTreeRail.svelte` 通过 `fetchChatTree`（`streaming.ts:182-188`，GET `/chat/sessions/{id}`）拉全量快照 + `subscribeChatSession` 监听增量帧触发刷新；有 `attach/detach/graft/undo/edit/content/reparent/splice` 等 24 个端点的 schema，但前端 rail 目前只用了 fetch / step / cancel 三个。
-- **判断与处置（待决策）**：① 源码归属——可把 `conversation_tree` 纯逻辑下沉到 `wf-api/src/conversation/`（无环，因 wf-api 是顶端），使 `wf-execution-shared` 回归"真正共享设施"；收益是职责归位，代价是约 2370 行搬迁 + 保持 `test_support` 可用。**不抽 `wf-chat` crate**（会成环，见第 4 节）。② 前端——若保留树 UI，应让 `turn.tool` 等增量帧驱动局部更新而非当前的全量 `fetchChatTree`；若树 UI 不作为主路径，则纯逻辑下沉 + 前端精简同步进行。二者均属架构取舍，非缺陷。
+- **判断与处置（已实现：T14 / T13）**：源码归属改为 `wf-chat/src/tree`，`test_support` 随模块迁移；chat 专属原语同步迁入 `wf-chat`，与 agent/workflow 形成平级引擎。前端保留 `turn.tool` 增量消费，其余树操作仍走全量快照。
 
 ### 6.6 chat → workflow 依赖：源码零依赖，仅 crate 级聚合
 
-- **源码事实**：`wf-api/src/chat.rs`、`wf-execution-shared/src/chat.rs`、`wf-api/src/conversation/*` 对 `wf_workflow` / `Workflow` 的引用为 **0**；两个 `chat.rs` 均无 workflow import。`conversation_tree` 纯逻辑同样零 workflow 引用。chat 执行链只用 `wf_execution_shared::{ChatSession, TurnAccumulator}`、`wf_llm`、`wf_storage`、`wf_types`（`wf-api/src/chat.rs:16-25`）。
+- **源码事实**：`wf-api/src/chat.rs`、`wf-chat/src/chat.rs`、`wf-api/src/conversation/*` 对 `wf_workflow` / `Workflow` 的引用为 **0**；两个 `chat.rs` 均无 workflow import。`conversation_tree` 纯逻辑同样零 workflow 引用。chat 执行链只用 `wf_execution_shared::{ChatSession, TurnAccumulator}`、`wf_llm`、`wf_storage`、`wf_types`（`wf-api/src/chat.rs:16-25`）。
 - **依赖的真实位置**：在 **crate 级**——`wf-api/Cargo.toml:39` 依赖 `wf-workflow`（因为 wf-api 是汇聚五大引擎的 app 门面，workflow API 也在其中）；`ApiContext`（`infra/context.rs`）持 `trigger_state_registry` / `HandlerRegistry` 等 workflow 句柄（`:20-22/93/145`），但这些字段只被 workflow 路径使用，chat 路径未触碰。`ExecutionEventStream`（`infra/stream.rs`）也不含 workflow 类型。
 - **前端分派不等于后端依赖**：`docs/engine/chat/03` 与 `chat-session.svelte.ts:596-602` 的 `runChat / runAgent / runWorkflow` 是**前端控制器按 `executionType` 选择不同 HTTP 端点**，不是后端 chat 模块内部转调 workflow。`design-review.md:80` 以"执行链分派 runWorkflow"为由论证 `wf-chat` 需反向依赖 workflow，该论据在源码层不成立（分派发生在前端，且 workflow 走独立 `/workflows/{id}/execute/stream`）。
-- **判断与处置（待决策）**：chat 执行链本身**没有可去除的 workflow 依赖**。① 推荐——保持 `wf-api` 门面聚合（不抽 `wf-chat`，避免薄壳与环），不做无收益的拆分；② 若目标是"chat 内核独立于 workflow"，可沿第 6.5 节的"按共享性切分"把 chat 原语（已在 `wf-execution-shared/src/chat.rs`）与 conversation 纯逻辑归位，但这是职责整理而非消除依赖；③ 共用代码抽取（usage 合并 / `LlmRequest` builder / turn 校验三件套）已在 `design-review.md:6.2` 落地为 `TurnAccumulator` / `new_llm_request` / `validate_chat_input`，无需重复。
+- **判断与处置（已决策：T15）**：保持 `wf-api` 门面聚合，同时新建 `wf-chat` 承载 chat 领域能力；`conversation_session` / `middleware` 仍按共享性留在 shared，共用代码抽取已在既有改造中落地，无需重复。

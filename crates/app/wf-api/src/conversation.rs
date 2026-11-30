@@ -48,7 +48,7 @@ pub use surgery::{
 };
 pub use turn::{cancel_turn, submit_turn, TurnHandle, TurnRequest};
 
-use wf_execution_shared::conversation_tree::TreeError;
+use wf_chat::tree::TreeError;
 
 use crate::infra::error::ApiError;
 

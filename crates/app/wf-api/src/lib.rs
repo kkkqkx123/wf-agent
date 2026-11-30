@@ -160,9 +160,8 @@ pub use template::template_library::{TemplateFilter, TemplateKind, TemplateSumma
 pub use trigger::builder::TriggerTemplateBuilder;
 pub use trigger::template::{AgentTriggerTemplateFilter, AgentTriggerTemplateSummary};
 pub use trigger::validation::TriggerValidator;
-pub use wf_execution_shared::{
-    ChatSession, ChatTemplate, SingleShotOutcome, SingleShotToolExecution,
-};
+pub use wf_chat::{ChatSession, ChatTemplate};
+pub use wf_execution_shared::{SingleShotOutcome, SingleShotToolExecution};
 pub use workflow::approval::{ApprovalResult, ApprovalStatus};
 pub use workflow::builder::WorkflowBuilder;
 pub use workflow::draft::{

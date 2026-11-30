@@ -21,7 +21,7 @@
 
 **核心结论**
 
-1. **一问一答式执行实例已经存在，但它不是"活着的实例"。** `ExecutionType::Chat`（`crates/foundation/wf-types/src/execution/hierarchy.rs:5-12`）+ `wf_api::chat::stream`（`crates/app/wf-api/src/chat.rs:55`）+ `ChatSession`（`crates/engine/wf-execution-shared/src/chat.rs:28`）语义成立：一轮 = 一次生成、无工具、无检查点、不发布事件。但会话只是 `agent_execution` 的一行记录（`crates/app/wf-api/src/execution_hierarchy/scan.rs:24-31`），SSE 一断就 `abort()` 驱动任务（`crates/app/wf-api/src/infra/stream.rs:238-244`），而回复正文正写在这个任务里（`crates/app/wf-api/src/chat.rs:317-343`）——断连等于本轮作废，且没有任何可寻址的在飞句柄。
+1. **一问一答式执行实例已经存在，但它不是"活着的实例"。** `ExecutionType::Chat`（`crates/foundation/wf-types/src/execution/hierarchy.rs:5-12`）+ `wf_api::chat::stream`（`crates/app/wf-api/src/chat.rs:55`）+ `ChatSession`（`crates/engine/wf-chat/src/chat.rs:28`）语义成立：一轮 = 一次生成、无工具、无检查点、不发布事件。但会话只是 `agent_execution` 的一行记录（`crates/app/wf-api/src/execution_hierarchy/scan.rs:24-31`），SSE 一断就 `abort()` 驱动任务（`crates/app/wf-api/src/infra/stream.rs:238-244`），而回复正文正写在这个任务里（`crates/app/wf-api/src/chat.rs:317-343`）——断连等于本轮作废，且没有任何可寻址的在飞句柄。
 2. **历史没有边。** 存储信封只有 `id / execution_id / agent_loop_id / message`（`crates/foundation/wf-types/src/storage/message.rs:6-14`），读取按 `timestamp` 排序；`Message` 定义在外部子模块 crate（`crates/infra/llm-suite/crates/llm-suite-types/src/message.rs:271-292`），不能加 `parent_id`。所以树结构必须**独立于消息**存放。
 3. **"脏"不能用手工布尔标记，必须用内容指纹。** 树上任何一个祖先的输入或输出被改动，其下游的"历史"就变了，理论上答案也应不同。用 `reply.based_on != base(node)`（两者都是前缀摘要）来判定：改动即脏、改回即干净、换分支各算各的，且不需要写时层层传播。
 4. **嫁接是否"脏"，由前缀是否物化决定，而不是特判。** 因为摘要是对"段序列"的折叠，把被嫁接节点的祖先链按同样的段序列物化到新树根，折叠结果不变 ⇒ 子树保持新鲜；不物化则整棵子树变脏。跨会话嫁接因此天然全脏，这正是"历史变了"的诚实表达。
@@ -40,7 +40,7 @@
 | 每轮新建内存会话并重新灌入历史 | `ChatSession::new`（`:88`）+ `session.restore(history)`（`:89`） |
 | 本轮注入的上下文消息也先灌进历史 | 提及消息与回执逐条 `session.restore(vec![...])`（`:91-109`），回执由 `dynamic_context_message` 生成（`crates/engine/wf-execution-shared/src/agent_prompt/tail_ops.rs:143-150`，实际是一条带 `type` 元数据的 `user` 消息） |
 | 一轮只发一次生成请求 | `begin_turn`（`:112`）→ `generate_stream`（`:117`），驱动循环只转发增量 |
-| 结构上不可能带工具 | `begin_turn` 内 `tools: None`（`crates/engine/wf-execution-shared/src/chat.rs:122`），模块注释写明 "request template carries no tools field"（`:1-8`） |
+| 结构上不可能带工具 | `begin_turn` 内 `tools: None`（`crates/engine/wf-chat/src/chat.rs:122`），模块注释写明 "request template carries no tools field"（`:1-8`） |
 | 无检查点、无审批、不发布事件 | 模块注释 "no tools, no iterations, no checkpoints and no agent loop events are published"（`crates/app/wf-api/src/chat.rs:3-7`），文件内无事件总线引用 |
 | 落库的两笔 | `persist_messages`（`:317-343`）按 `history.len() - (2 + injected)` 切片写消息；`finish_turn`（`:347-408`）写会话记录 |
 | 对外只有一个端点 | `POST /api/v1/chat/stream`（`crates/app/wf-server/src/api/chat.rs:21-25`） |
@@ -79,7 +79,7 @@
 | 事件总线 + 持久化回放 + `SubscriberGuard`（`crates/app/wf-server/src/api/agent/loops/detached_handlers.rs:177-250`） | **复用**（作为 subscribe 的底座） |
 | 空闲回收 / 配额记账（`crates/app/wf-server/src/detached.rs:36-60`、`:142`） | **复用**（会话实例注册表） |
 | 在飞任务中止登记（`crates/app/wf-api/src/infra/tasks.rs:18`） | **复用**（键用 `turn_id`） |
-| `ChatSession` + `ConversationSession` 的投影（`crates/engine/wf-execution-shared/src/chat.rs:199` `view_messages`） | **复用**（装配路径消息后灌进去） |
+| `ChatSession` + `ConversationSession` 的投影（`crates/engine/wf-chat/src/chat.rs:199` `view_messages`） | **复用**（装配路径消息后灌进去） |
 | 执行层级树（`crates/foundation/wf-core/src/hierarchy.rs:14-64`） | 不用：节点是"执行"，chat 没有子执行 |
 | checkpoint fork（`crates/app/wf-api/src/agent/agent_execution/checkpoint.rs:11-64`） | 不用：复制式分支让公共前缀重复存储，分支一多就是 O(n²) |
 | 内存里的分支原语（`crates/engine/wf-execution-shared/src/conversation_session/history.rs:112-139`） | 不用：切的是内存前缀，不解决持久化与实例化 |
@@ -628,7 +628,7 @@ root ── N1(Premise「项目用 Vim 编辑」)   in=#a1
 | 检查点 / 审批 / 工作区写入 | **无**（不建 checkpoint 会话，不产生文件观察项） |
 | 轨迹归属 | 作为节点 `reply.trace`，不成为树节点 |
 
-不能直接复用现有两件：`ChatSession` 结构上无 `tools` 字段（`crates/engine/wf-execution-shared/src/chat.rs:122`）；`generate_with_tools_once` 要求模型必须返回工具调用否则报错（`single_shot.rs:81-86`），且缺"工具后二次生成"。所以新增一个窄驱动，`ChatSession` 保持原样。
+不能直接复用现有两件：`ChatSession` 结构上无 `tools` 字段（`crates/engine/wf-chat/src/chat.rs:122`）；`generate_with_tools_once` 要求模型必须返回工具调用否则报错（`single_shot.rs:81-86`），且缺"工具后二次生成"。所以新增一个窄驱动，`ChatSession` 保持原样。
 
 白名单来源：会话级 `allowed_tools: Vec<String>`（可被单轮覆盖，默认空 = 纯文本）。现状没有只读能力位（`ToolType` 只有 `Stateless / Stateful / Rest / BuiltIn / Mcp`，`crates/foundation/wf-types/src/tool/state.rs:5-12`），MCP 的 `readOnlyHint` 未被采集，所以第一版按名称白名单，能力位自动判定列 P2。
 

@@ -342,14 +342,6 @@ async fn run_triggered_subworkflow(
             );
             ctx.variables
                 .insert(internal::SUBWORKFLOW_RESULT.to_string(), output.clone());
-            if let Some(bus) = &ctx.signal_bus {
-                internal::publish_subworkflow_result(
-                    bus,
-                    ctx.execution_id.clone(),
-                    ctx.execution_id.clone(),
-                    output.clone(),
-                );
-            }
             emit(
                 ctx,
                 EventType::TriggeredSubgraphCompleted,

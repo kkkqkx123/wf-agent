@@ -38,6 +38,7 @@ members = [
     "crates/engine/wf-tools",
     "crates/engine/wf-resource",
     "crates/engine/wf-execution-shared",
+    "crates/engine/wf-chat",
     "crates/engine/wf-agent",
     "crates/engine/wf-workflow",
     # app

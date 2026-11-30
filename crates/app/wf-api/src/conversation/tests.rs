@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use wf_execution_shared::conversation_tree;
+use wf_chat::tree as conversation_tree;
 use wf_llm::{LlmGateway, LlmResponseSpec, MockLlmClient};
 use wf_resource::registry::ResourceRegistries;
 use wf_storage::context::StorageContext;

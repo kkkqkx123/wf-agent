@@ -170,16 +170,6 @@ pub struct TriggerTemplate {
     /// while mixing explicit Unique with BestWin is a load-time error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_mode: Option<TriggerDispatchMode>,
-    /// Multi-effect opt-in for one event. Not implemented: the runtime
-    /// executes the single winner, so load-time validation rejects `true`
-    /// (fail fast instead of validating a semantic the runtime ignores).
-    /// Default (absent/false) keeps single-winner single-execution.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_multi_effect: Option<bool>,
-    /// Explicit execution order for multi-effect mode. Rejected together
-    /// with the opt-in until ordered multi-execution lands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect_order: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::Metadata>,
     pub created_at: super::super::Timestamp,

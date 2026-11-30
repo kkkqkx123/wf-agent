@@ -3868,6 +3868,9 @@ name = "lz4_flex"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ecbdfe44b1bd960b68170b417450a628c43f7cf56bb3c5317e61cb230ee7f226"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "mac"
@@ -5950,10 +5953,10 @@ dependencies = [
  "async-trait",
  "bitvec",
  "chrono",
- "crc32fast",
  "criterion",
  "futures",
  "libc",
+ "lz4_flex",
  "memmap2",
  "parking_lot",
  "postcard",
@@ -7407,6 +7410,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8338,6 +8347,7 @@ dependencies = [
  "tracing",
  "vector-contracts",
  "wf-agent",
+ "wf-chat",
  "wf-checkpoint",
  "wf-common",
  "wf-config",
@@ -8354,6 +8364,23 @@ dependencies = [
  "wf-tools",
  "wf-types",
  "wf-workflow",
+]
+
+[[package]]
+name = "wf-chat"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "wf-common",
+ "wf-execution-shared",
+ "wf-llm",
+ "wf-tools",
+ "wf-types",
 ]
 
 [[package]]

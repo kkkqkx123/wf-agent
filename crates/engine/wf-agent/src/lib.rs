@@ -1,6 +1,5 @@
 pub mod agent_request;
 pub mod approval;
-pub mod callback;
 pub mod capacity;
 pub mod checkpoint;
 pub mod constants;
@@ -32,7 +31,6 @@ pub mod visibility;
 pub use approval::{
     RejectionMessageBuilder, ToolApprovalHandler, ToolApprovalRequest, ToolApprovalResult,
 };
-pub use callback::register_builtin_tools;
 pub use checkpoint::{AgentCheckpointStrategy, AgentCheckpointTiming};
 pub use constants::{AGENT_MAX_ITERATIONS_CAP, DEFAULT_MAX_ITERATIONS};
 pub use conversation_compression::{

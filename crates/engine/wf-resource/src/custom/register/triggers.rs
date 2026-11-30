@@ -193,8 +193,6 @@ pub fn register_custom_triggers(
             max_triggers: None,
             priority: t.priority,
             dispatch_mode: t.dispatch_mode,
-            allow_multi_effect: t.allow_multi_effect,
-            effect_order: t.effect_order.clone(),
             metadata,
             created_at: ts,
             updated_at: ts,
@@ -299,8 +297,6 @@ mod tests {
             }),
             priority: None,
             dispatch_mode: None,
-            allow_multi_effect: None,
-            effect_order: None,
             config: None,
             metadata: None,
         }

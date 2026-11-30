@@ -2,8 +2,8 @@
 //!
 //! The tree lives in `wf-types` as a plain document; everything that reasons
 //! about it — content digests, staleness, path projection, surgery, invariants
-//! — lives here so the server, the CLI and future front ends share one set of
-//! rules instead of re-deriving them.
+//! — lives in the chat engine, so every transport that drives a chat session
+//! applies the same rules.
 //!
 //! Layout:
 //!

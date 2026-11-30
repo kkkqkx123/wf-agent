@@ -4,7 +4,7 @@
 //! documents waiting in its pool. Both live in the same table, keyed by
 //! document id, and are filtered by `sessionId`.
 
-use wf_execution_shared::conversation_tree::{self, adopt, DigestIndex, TreeEditor};
+use wf_chat::tree::{self as conversation_tree, adopt, DigestIndex, TreeEditor};
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::conversation_tree::ConversationTreeStorageAdapter;
 use wf_types::conversation::SessionShape;

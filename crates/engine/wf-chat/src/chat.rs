@@ -11,8 +11,8 @@ use wf_llm::{message_builder::user_text, LlmGateway};
 use wf_types::llm::{LlmGenerationParams, LlmRequest, LlmResult, TokenUsageStats};
 use wf_types::message::Message;
 
-use crate::conversation_session::ConversationSession;
-use crate::error::{ExecutionSharedError, ExecutionSharedResult};
+use wf_execution_shared::conversation_session::ConversationSession;
+use wf_execution_shared::error::{ExecutionSharedError, ExecutionSharedResult};
 
 /// Per-round request template for a chat session. Intentionally mirrors
 /// only the tool-free subset of a generation request.

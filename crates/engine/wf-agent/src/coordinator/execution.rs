@@ -431,15 +431,6 @@ impl AgentExecutionCoordinator {
                 InternalSignal::SkipNode { .. } => {
                     // Node-level skipping applies to workflows only.
                 }
-                InternalSignal::SubworkflowResult { .. }
-                | InternalSignal::ScriptResult { .. }
-                | InternalSignal::AgentResult { .. } => {
-                    tracing::debug!(
-                        execution_id = %entity.id(),
-                        signal_type = signal.variant_name(),
-                        "agent loop received async result signal"
-                    );
-                }
             }
         }
     }

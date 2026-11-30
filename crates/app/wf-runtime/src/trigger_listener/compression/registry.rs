@@ -41,8 +41,6 @@ pub(crate) fn builtin_compression_template() -> TriggerTemplate {
         max_triggers: None,
         priority: None,
         dispatch_mode: None,
-        allow_multi_effect: None,
-        effect_order: None,
         metadata: None,
         created_at: wf_common::now(),
         updated_at: wf_common::now(),

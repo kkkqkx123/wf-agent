@@ -11,8 +11,6 @@ fn make_template() -> TriggerTemplate {
         max_triggers: None,
         priority: None,
         dispatch_mode: None,
-        allow_multi_effect: None,
-        effect_order: None,
         metadata: None,
         created_at: 0,
         updated_at: 0,
@@ -106,39 +104,6 @@ fn test_export_trigger_template() {
     let template = make_template();
     let exported = export_trigger_template(template.clone());
     assert_eq!(exported.name, template.name);
-}
-
-#[test]
-fn test_multi_effect_defaults_to_single_execution() {
-    let template = make_template();
-    assert!(validate_multi_effect(&template).is_ok());
-    assert!(validate_trigger_template(&template).is_ok());
-}
-
-#[test]
-fn test_multi_effect_opt_in_rejected_until_implemented() {
-    let mut template = make_template();
-    template.allow_multi_effect = Some(true);
-    template.effect_order = None;
-    assert!(validate_multi_effect(&template).is_err());
-    assert!(validate_trigger_template(&template).is_err());
-
-    template.effect_order = Some(vec![]);
-    assert!(validate_multi_effect(&template).is_err());
-
-    template.effect_order = Some(vec!["audit".to_string(), "notify".to_string()]);
-    assert!(
-        validate_multi_effect(&template).is_err(),
-        "opt-in stays rejected even with an order until the runtime implements it"
-    );
-    assert!(validate_trigger_template(&template).is_err());
-}
-
-#[test]
-fn test_effect_order_without_opt_in_rejected() {
-    let mut template = make_template();
-    template.effect_order = Some(vec!["audit".to_string()]);
-    assert!(validate_multi_effect(&template).is_err());
 }
 
 #[test]

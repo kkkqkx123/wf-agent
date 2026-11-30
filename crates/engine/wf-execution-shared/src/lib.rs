@@ -1,12 +1,10 @@
 pub mod agent_prompt;
 pub mod approval;
-pub mod chat;
 pub mod checkpoint_scope;
 pub mod compaction;
 pub mod context;
 pub mod context_store;
 pub mod conversation_session;
-pub mod conversation_tree;
 pub mod error;
 pub mod event_metrics_bridge;
 pub mod execution_loop;
@@ -23,17 +21,14 @@ pub mod message_ops;
 pub mod messaging_impl;
 pub mod middleware;
 pub mod recap;
-pub mod readonly_tool_round;
 pub mod script_router;
 pub mod single_shot;
 pub mod title;
 pub mod token_events;
 pub mod token_tracker;
-pub mod turn_accumulator;
 pub mod types;
 
 pub use approval::{ToolApprovalHandler, ToolApprovalRequest, ToolApprovalResult};
-pub use chat::{ChatSession, ChatTemplate};
 pub use checkpoint_scope::CheckpointScope;
 pub use context::{
     cap_metadata_value, metadata_map_to_value, metadata_value_to_map, node_metadata,
@@ -112,9 +107,6 @@ pub use ingest_preprocess::{
 pub use message_ops::{
     apply as apply_message_operation, extract_by_role, is_agent_safe, merge_compressed_with_tail,
     select_tail_start,
-};
-pub use readonly_tool_round::{
-    generate_readonly_turn, ReadonlyToolExecution, ReadonlyTurnOutcome,
 };
 pub use script_router::{RoutedScriptResult, ScriptRouter};
 pub use single_shot::{

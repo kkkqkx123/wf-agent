@@ -45,9 +45,9 @@
 - `fire_point`（`hook.rs:50-65`）：对调用方自建 context 发射（如并行工具调用路径）。
 - `fire_agent_point_with_checkpoint`（`hook.rs:73-92`）：fire 后若存在 opt-in 定义命中，则创建 hook 请求的 checkpoint，绕过 per-trigger 节奏、受总开关约束，失败仅告警。
 
-## 6. 内建回调：`callback.rs`
+## 6. 执行回调注册
 
-`register_builtin_tools(gateway, registry)` 创建共享 `AgentLoopExecutor` 并调用 `register_execution_callback` 把它注册为全局执行回调，使工具侧（agent-as-tool）能驱动 agent loop（`callback.rs:7-18`）。
+全局回调槽只容纳一个 `ExecutionCallback`，agent 与 workflow 各实现其中一半。`wf-runtime` 在 `bootstrap/inner.rs` 先构造带共享 registry、hook、signal bus 与限额的 `AgentLoopExecutor` 和 `WorkflowExecutionCallback`，再组装 `CompositeExecutionCallback`，同时注册到全局回调槽与工具注册表的内建回调位。`wf-agent` 不再提供独立的 `register_builtin_tools` 入口，避免裸 executor 覆盖组合回调后使 workflow 工具退回 unsupported。
 
 ## 7. 触发式执行：`trigger.rs`
 

@@ -230,11 +230,6 @@ impl WorkflowCoordinator {
                         // Record the node for skipping at dispatch time.
                         self.skipped_nodes.insert(node_id);
                     }
-                    _ => {
-                        // Result signals (SubworkflowResult, ScriptResult,
-                        // AgentResult) are consumed by the agent loop,
-                        // not the workflow coordinator.
-                    }
                 }
             }
         }

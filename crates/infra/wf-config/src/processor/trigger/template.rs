@@ -1,26 +1,5 @@
 use super::*;
 
-/// Validate the multi-effect declaration of one template.
-///
-/// Ordered multi-effect execution is not implemented: the runtime executes
-/// the single winner. To avoid false confidence (validated now, ignored at
-/// runtime), the opt-in is rejected until the ordered design lands; the
-/// default (absent/false) keeps single-winner single-execution. An order
-/// without the opt-in is likewise rejected as a likely mistake.
-pub fn validate_multi_effect(template: &TriggerTemplate) -> ConfigResult<()> {
-    match (template.allow_multi_effect, &template.effect_order) {
-        (Some(true), _) => Err(ConfigError::Validation(format!(
-            "trigger '{}' opts into multi-effect execution, which is not implemented: the runtime executes the single winner. Remove allow_multi_effect until ordered multi-execution lands",
-            template.name
-        ))),
-        (_, Some(order)) if !order.is_empty() => Err(ConfigError::Validation(format!(
-            "trigger '{}' declares effect_order without an implemented multi-effect mode; remove effect_order",
-            template.name
-        ))),
-        _ => Ok(()),
-    }
-}
-
 pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()> {
     validate_not_empty(&template.name, "name")?;
     if let Some(max_triggers) = template.max_triggers {
@@ -178,7 +157,6 @@ pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()>
             "action",
         )?;
     }
-    validate_multi_effect(template)?;
     if template.priority.is_some()
         && template
             .dispatch_mode

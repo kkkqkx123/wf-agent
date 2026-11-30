@@ -6,6 +6,12 @@
 //! execution, no checkpointing, no approval, no event publishing and no
 //! execution-record persistence. The request template carries no tools
 //! field, so a tool-carrying chat request cannot be constructed.
+//!
+//! Compression policy: unbounded with manual reset. This session never sets
+//! a model window, never emits a compression signal and never narrows its
+//! view: history grows until the caller resets it or moves it to another
+//! profile. Callers that need a bounded context must use the agent loop or
+//! a workflow LLM node instead of this primitive.
 
 use wf_llm::{message_builder::user_text, LlmGateway};
 use wf_types::llm::{LlmGenerationParams, LlmRequest, LlmResult, TokenUsageStats};
@@ -23,11 +29,20 @@ pub struct ChatTemplate {
     pub generation: Option<LlmGenerationParams>,
 }
 
+/// Compression policy of [`ChatSession`]: unbounded history with manual
+/// reset. The session performs no budget gating and no summarization; the
+/// value names the contract so callers never assume an implicit guard.
+pub const CHAT_COMPRESSION_POLICY: &str = "unbounded-manual-reset";
+
 /// Tool-free request over an explicit message list.
 ///
 /// The tree driver collects the projected path into a plain list and calls
 /// here directly, without instantiating a temporary session for the unused
 /// usage and projection bookkeeping. `tools` stays `None`.
+///
+/// Budget boundary: this entry performs no budget gating and emits no
+/// compression signal. The projected path is the bound; over-long paths are
+/// the caller's responsibility.
 pub fn tool_free_request(
     template: &ChatTemplate,
     messages: Vec<Message>,
@@ -43,6 +58,10 @@ pub fn tool_free_request(
 
 /// Caller-owned multi-turn chat session. All state lives here; nothing is
 /// shared with the agent loop or the checkpoint machinery.
+///
+/// The session follows [`CHAT_COMPRESSION_POLICY`]: every turn appends to
+/// the history and the projected view stays full. Growth is unbounded by
+/// design; call [`ChatSession::reset`] to drop the history.
 pub struct ChatSession {
     template: ChatTemplate,
     conversation: ConversationSession,
@@ -66,6 +85,13 @@ impl ChatSession {
 
     pub fn template(&self) -> &ChatTemplate {
         &self.template
+    }
+
+    /// Compression policy this session follows (always
+    /// [`CHAT_COMPRESSION_POLICY`]). Queryable so callers can assert the
+    /// unbounded contract instead of probing for a guard that never fires.
+    pub fn compression_policy(&self) -> &'static str {
+        CHAT_COMPRESSION_POLICY
     }
 
     /// Seed the session with an existing conversation, e.g. the messages a
@@ -341,6 +367,13 @@ mod tests {
         session.reset();
         assert!(session.history().is_empty());
         assert_eq!(session.token_usage(), 0);
+    }
+
+    #[test]
+    fn unbounded_policy_is_explicit() {
+        let session = ChatSession::new("mock-chat".to_string());
+        assert_eq!(session.compression_policy(), CHAT_COMPRESSION_POLICY);
+        assert_eq!(CHAT_COMPRESSION_POLICY, "unbounded-manual-reset");
     }
 
     #[test]

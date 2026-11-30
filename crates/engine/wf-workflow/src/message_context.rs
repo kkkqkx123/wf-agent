@@ -53,7 +53,8 @@ pub fn set_compression_depth(variables: &DashMap<String, Value>, depth: u64) {
 /// for the same target is never cleared by an older anchor). Completion and
 /// failure paths in the runtime only hold the variable map (never the live
 /// tracker lock), so they release the backpressure anchor through this
-/// persisted copy.
+/// persisted copy. Uses the shared `check_anchor` predicate with the live
+/// `TokenUsageTracker::end_compression_flight` path.
 pub fn clear_tracker_flight(
     variables: &DashMap<String, Value>,
     context_id: &str,

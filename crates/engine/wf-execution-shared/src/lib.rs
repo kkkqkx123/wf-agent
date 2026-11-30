@@ -79,8 +79,8 @@ pub use compaction::{
     decide_compaction, is_builtin_strategy, is_single_summary_strategy, outcomes_match_plan,
     plan_covers_snapshot, process_compaction_limits, rebuild_after_truncate,
     resolve_compaction_thresholds, resolve_effective_compaction_limits,
-    set_process_compaction_limits, stateless_plan_for_estimate, strategy_workflow_ids, sync_blocks,
-    BlockOutcome, CompactionDecision, CompactionMode, CompactionPlan, CompactionPlanItem,
+    set_process_compaction_limits, should_emit_workflow_hot, stateless_plan_for_estimate,
+    strategy_workflow_ids, sync_blocks, workflow_emit_line, BlockOutcome, CompactionDecision, CompactionMode, CompactionPlan, CompactionPlanItem,
     CompactionThresholds, BUILTIN_COMPRESSION_STRATEGY_NAME, CONTEXT_BUDGET_METADATA_KEY,
     CONTEXT_BUDGET_PERCENT, H_TARGET_RATIO_DEFAULT, K_REPRESS_DEFAULT, REASON_ALL_BLOCKS_SMALL,
     REASON_HARD_LIMIT, REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH,
@@ -95,7 +95,7 @@ pub use context_store::{
     forced_stateless_plan, hot_estimate_with_shared_dynamic, install_compression_budgets,
     over_budget, refine_request_estimate, report_forced_no_taker, report_no_taker,
     request_hot_estimate, settle_compression_anchor, settle_parking_message, should_emit_hot,
-    stable_projection, still_over_budget_park_message, workflow_compression_is_single_summary,
+    stable_projection, still_over_budget_park_message,
     CompressionSettleOutcome, CompressionSignalOutcome, UnifiedEmission, WritebackOp,
 };
 pub use conversation_session::compression::HandoffLifecycle;

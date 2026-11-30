@@ -129,6 +129,9 @@ impl WorkflowCoordinator {
         );
         ctx = ctx.with_parent_checkpoints(self.ctx.options.enable_checkpoints);
         ctx = ctx.with_parent_retry_policy(self.ctx.retry_policy.clone());
+        if let Some(ref limits) = self.ctx.compaction_limits {
+            ctx = ctx.with_compaction_limits(limits.clone());
+        }
 
         // Message nodes execute trigger actions within one visit; give them a
         // shared session cache so consecutive actions can exchange state.

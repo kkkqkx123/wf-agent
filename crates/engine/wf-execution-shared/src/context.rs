@@ -70,6 +70,11 @@ pub struct ExecutorContext {
     /// engine's historical behavior of running each node once; `Some`
     /// enables bounded, backoff-delayed retries on retryable node failures.
     pub retry_policy: Option<wf_types::execution::RetryPolicy>,
+    /// Explicit compaction tuning snapshot for this execution. `None` falls
+    /// back to the process-wide install at emit time; production bootstrap
+    /// snapshots the resolved config here so node contexts inherit an
+    /// explicit value instead of reading the global per emission.
+    pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
 }
 
 impl ExecutorContext {
@@ -101,6 +106,7 @@ impl ExecutorContext {
             fork_registries: Arc::new(std::collections::HashMap::new()),
             signal_bus: None,
             retry_policy: None,
+            compaction_limits: None,
         }
     }
 
@@ -164,6 +170,17 @@ impl ExecutorContext {
     /// change.
     pub fn with_retry_policy(mut self, policy: Option<wf_types::execution::RetryPolicy>) -> Self {
         self.retry_policy = policy;
+        self
+    }
+
+    /// Snapshot the resolved compaction tuning for this execution so node
+    /// contexts inherit an explicit value instead of reading the global
+    /// per emission.
+    pub fn with_compaction_limits(
+        mut self,
+        limits: wf_types::config::limits::CompactionLimits,
+    ) -> Self {
+        self.compaction_limits = Some(limits);
         self
     }
 
@@ -370,6 +387,11 @@ pub struct NodeExecutionContext {
     /// node-declared definitions can veto at the signal point; empty by
     /// default and untouched by existing constructors.
     pub hook_definitions: Vec<crate::hooks::HookDefinition>,
+    /// Explicit compaction tuning for this node execution. `None` falls back
+    /// to the process-wide install so contexts built without bootstrap
+    /// plumbing keep working; production paths inject the resolved config
+    /// explicitly instead of relying on the global.
+    pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
 }
 
 impl NodeExecutionContext {
@@ -414,6 +436,7 @@ impl NodeExecutionContext {
             parent_retry_policy: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             hook_definitions: Vec::new(),
+            compaction_limits: None,
         }
     }
 
@@ -509,6 +532,18 @@ impl NodeExecutionContext {
         scope: Option<wf_types::config::file_scope::ResolvedFileScope>,
     ) -> Self {
         self.file_scope = wf_types::config::file_scope::ResolvedExecutionScope { inner: scope };
+        self
+    }
+
+    /// Inject the explicit compaction tuning for this node execution.
+    /// Prefer this over the process-wide install on production paths; the
+    /// workflow compression emitters read this field before falling back
+    /// to the global.
+    pub fn with_compaction_limits(
+        mut self,
+        limits: wf_types::config::limits::CompactionLimits,
+    ) -> Self {
+        self.compaction_limits = Some(limits);
         self
     }
 

@@ -1,6 +1,11 @@
 //! Loop-boundary conversation I/O: collect the inbound history from the node
 //! config and message contexts, normalize it to this loop's target exposure,
 //! and export the final conversation back to the declared output contexts.
+//!
+//! Compression ownership: the inner agent session owns compression for the
+//! copied content while the loop runs. The outer variable-map arrays are
+//! frozen sources during the run — the loop never emits for them — and only
+//! re-emit after export bumps their versions with the final conversation.
 
 use serde_json::Value;
 
@@ -130,7 +135,9 @@ pub(crate) fn normalize_conversation_for_target(
 }
 
 /// Export the final conversation to the target contexts declared in
-/// `message_outputs`.
+/// `message_outputs`. The export bumps the target array versions, so the
+/// outer arrays resume compression ownership here; the inner session must
+/// no longer emit for the exported content after this point.
 pub(crate) fn export_conversation(ctx: &NodeExecutionContext, conversation: &[Message]) {
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     if let Some(outputs) = config.get("message_outputs").and_then(|v| v.as_array()) {

@@ -636,14 +636,6 @@ pub fn forced_stateless_plan(
     crate::compaction::stateless_plan_for_estimate(messages, estimated, context_limit, limits)
 }
 
-/// Workflow compression is single-summary by construction: workflow targets
-/// keep no block table and never run the layered planner. Single home so
-/// the workflow emitter cannot drift into layered planning later; agent
-/// targets keep the layered path via `build_plan`.
-pub fn workflow_compression_is_single_summary() -> bool {
-    true
-}
-
 /// Shared still-over-budget escalation message so agent pauses and workflow
 /// pauses describe the same streak in the same terms.
 pub fn still_over_budget_park_message(target: &str, streak: u32) -> String {

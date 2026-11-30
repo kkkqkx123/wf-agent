@@ -8,6 +8,44 @@ pub const T_HANDOFF_RATIO_DEFAULT: f64 = 0.55;
 pub const T_COMPACT_RATIO_DEFAULT: f64 = 0.70;
 pub const T_HARD_RATIO_DEFAULT: f64 = 0.85;
 
+/// Early emission line for workflow LLM nodes sharing the agent ladder.
+/// Workflow targets keep no block table, so they cannot evaluate the
+/// layered `decide_compaction` ladder directly; instead they emit when the
+/// hot estimate reaches the compact line derived from the same ratios.
+/// The line is expressed against the resolved context budget: with default
+/// ratios the compact line sits below the budget by the compact-over-hard
+/// factor, so moderately over-budget arrays emit a single summary while far
+/// over-budget ones escalate to a chunked stateless plan. A zero hard ratio
+/// falls back to the plain budget line instead of dividing by zero.
+pub fn workflow_emit_line(context_limit: u64, limits: &CompactionLimits) -> u64 {
+    if context_limit == 0 {
+        return 0;
+    }
+    let compact = limits
+        .t_compact_ratio
+        .unwrap_or(T_COMPACT_RATIO_DEFAULT);
+    let hard = limits.t_hard_ratio.unwrap_or(T_HARD_RATIO_DEFAULT);
+    if hard <= 0.0 || compact <= 0.0 {
+        return context_limit;
+    }
+    ((context_limit as f64 * compact / hard) as u64).max(1)
+}
+
+/// Workflow emission gate over one hot sample: a forced safety-net emission
+/// always passes, otherwise the hot value must reach the shared compact
+/// line. Unknown budgets never emit here; the forced path owns recovery.
+pub fn should_emit_workflow_hot(
+    hot: u64,
+    context_limit: u64,
+    limits: &CompactionLimits,
+    forced: bool,
+) -> bool {
+    if context_limit == 0 {
+        return forced;
+    }
+    forced || hot >= workflow_emit_line(context_limit, limits)
+}
+
 /// Smallest first-time compressible interval in tokens.
 pub const R_MIN_RANGE_DEFAULT: u64 = 2000;
 /// Smallest re-compressible summary size in tokens.
@@ -153,5 +191,35 @@ pub fn stateless_plan_factor(limits: &CompactionLimits) -> f64 {
         hard / compact
     } else {
         T_HARD_RATIO_DEFAULT / T_COMPACT_RATIO_DEFAULT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workflow_emit_line_shares_compact_over_hard_factor() {
+        let limits = builtin_compaction_limits();
+        let line = workflow_emit_line(8500, &limits);
+        assert_eq!(line, (8500.0 * T_COMPACT_RATIO_DEFAULT / T_HARD_RATIO_DEFAULT) as u64);
+        assert!(line < 8500, "compact line must sit below the budget");
+        assert!(line > 0);
+    }
+
+    #[test]
+    fn workflow_emit_line_unknown_budget_disables() {
+        let limits = builtin_compaction_limits();
+        assert_eq!(workflow_emit_line(0, &limits), 0);
+    }
+
+    #[test]
+    fn workflow_gate_fires_at_compact_line_not_budget() {
+        let limits = builtin_compaction_limits();
+        let line = workflow_emit_line(8500, &limits);
+        assert!(!should_emit_workflow_hot(line - 1, 8500, &limits, false));
+        assert!(should_emit_workflow_hot(line, 8500, &limits, false));
+        assert!(should_emit_workflow_hot(line - 1, 8500, &limits, true));
+        assert!(!should_emit_workflow_hot(u64::MAX, 0, &limits, false));
     }
 }

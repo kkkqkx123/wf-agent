@@ -5,6 +5,13 @@
 //! — lives in the chat engine, so every transport that drives a chat session
 //! applies the same rules.
 //!
+//! Budget boundary: tree-driven requests bypass the token-budget chain by
+//! design. The projected path is the bound — only the active path reaches
+//! the model, so context size is governed by path length rather than the
+//! model window. Tree surgery and stale regeneration therefore carry no
+//! compression action; callers needing a windowed bound must route the
+//! projected messages through the agent or workflow compression paths.
+//!
 //! Layout:
 //!
 //! * [`digest`] — content hashes and the prefix fold behind "dirty".

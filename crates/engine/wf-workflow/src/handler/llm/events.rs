@@ -135,7 +135,8 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         );
         0
     };
-    let limits = wf_execution_shared::resolve_effective_compaction_limits(None);
+    let limits =
+        wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
     // Shared forced-plan helper: stateless only, never consults planning
     // advice, so no request-level directive can reach it.
     let stateless_plan = wf_execution_shared::forced_stateless_plan(
@@ -156,6 +157,8 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         forced: true,
         messages: &request.messages,
         plan: &stateless_plan,
+        // Known boundary: the forced stateless plan never consults planning
+        // advice, so no request-level directive can reach it.
         directive: "",
         execution_id: &ctx.execution_id,
         agent_loop_id: None,

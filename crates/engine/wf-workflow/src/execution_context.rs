@@ -53,6 +53,12 @@ impl std::fmt::Display for WriteBackError {
 
 /// Versioned write-back target over the named message arrays of one
 /// workflow execution.
+///
+/// Append-only contract: the compressed messages become the new active view
+/// while the previous active messages move to the archive. Destructive
+/// range replacement is agent-only: any `Replace` outcome must pass the
+/// shared `validate_replacement` gate before reaching a writer, and this
+/// writer exposes no range-replacement entry.
 #[async_trait]
 pub trait ContextWriter: Send + Sync {
     /// Archive the previous active messages of `context_id` and switch the
@@ -96,7 +102,7 @@ impl ContextWriter for VariableMapWriteBack {
             return Err(WriteBackError::ContextNotFound);
         }
         let current = message_context::array_version(&self.variables, context_id);
-        if current != expected_version {
+        if !wf_execution_shared::check_anchor(current, expected_version) {
             return Err(WriteBackError::VersionMismatch {
                 expected: expected_version,
                 current,
@@ -117,7 +123,7 @@ impl ContextWriter for VariableMapWriteBack {
             return Err(WriteBackError::ContextNotFound);
         }
         let current = message_context::array_version(&self.variables, context_id);
-        if current != expected_version {
+        if !wf_execution_shared::check_anchor(current, expected_version) {
             return Err(WriteBackError::VersionMismatch {
                 expected: expected_version,
                 current,

@@ -145,14 +145,20 @@ pub async fn emit_token_usage_events(
         let estimated =
             wf_execution_shared::hot_estimate_with_shared_dynamic(stable, shared_dynamic, bias);
         let version = message_context::array_version(&ctx.variables, &context_id);
-        if wf_execution_shared::should_emit_hot(estimated, context_limit, false)
+        // Workflow targets keep no block table, so the layered decision
+        // ladder cannot run here. The emission line still derives from the
+        // same compact-over-hard factor as the agent ladder, so moderately
+        // over-budget arrays emit a single summary while far over-budget
+        // ones escalate to the chunked stateless plan below.
+        let limits =
+            wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
+        if wf_execution_shared::should_emit_workflow_hot(estimated, context_limit, &limits, false)
             && message_context::should_emit_compression(&ctx.variables, &context_id, version)
         {
-            let limits = wf_execution_shared::resolve_effective_compaction_limits(None);
-            // Workflow compression is single-summary by construction (no
-            // block table, never the layered planner); the stateless plan
-            // never consults planning advice, so no directive applies.
-            debug_assert!(wf_execution_shared::workflow_compression_is_single_summary());
+            // The stateless plan honors the configured strategy: the
+            // single-summary strategy keeps one summary, the built-in
+            // strategy may chunk far over-budget snapshots. It never
+            // consults planning advice, so no directive applies.
             let stateless_plan = wf_execution_shared::forced_stateless_plan(
                 &context_messages,
                 estimated,
@@ -169,6 +175,11 @@ pub async fn emit_token_usage_events(
                 forced: false,
                 messages: &context_messages,
                 plan: &stateless_plan,
+                // Known boundary: the stateless plan never consults planning
+                // advice, so no request-level directive can reach this path.
+                // Any future directive must pass the shared
+                // `sanitize_directive` length and token dual constraint
+                // before entering the signal.
                 directive: "",
                 execution_id: &ctx.execution_id,
                 agent_loop_id: None,
@@ -222,6 +233,19 @@ pub async fn emit_token_usage_events(
             if wf_execution_shared::emission_should_anchor(&outcome) {
                 tracker.begin_compression_flight(&context_id, version, false);
             }
+            // Shared emission vocabulary with the agent waiter: `legacy`
+            // marks the single-summary shape, `plan` the chunked stateless
+            // shape. Workflow emissions are never aggressive.
+            if let Some(ref metrics) = ctx.metrics {
+                metrics.compaction().record_plan_emitted(
+                    if stateless_plan.is_empty() {
+                        "legacy"
+                    } else {
+                        "plan"
+                    },
+                    false,
+                );
+            }
             persist_tracker_state(ctx, &tracker);
         }
     }
@@ -250,9 +274,12 @@ pub async fn await_compression_settle(
             .into_iter()
             .filter_map(|id| {
                 let version = message_context::array_version(&ctx.variables, &id);
-                let in_flight = tracker
-                    .compression_flight(&id)
-                    .is_some_and(|flight| flight.version == version);
+                // Shared anchor predicate with the agent waiter: the result
+                // only applies while the array is still at its emission
+                // version.
+                let in_flight = tracker.compression_flight(&id).is_some_and(|flight| {
+                    wf_execution_shared::check_anchor(flight.version, version)
+                });
                 in_flight.then_some((id, version))
             })
             .collect()
@@ -283,11 +310,9 @@ pub async fn await_compression_settle(
                     let tracker = tracker.clone();
                     let target = target.clone();
                     async move {
-                        tracker
-                            .lock()
-                            .await
-                            .compression_flight(&target)
-                            .is_none_or(|flight| flight.version != version)
+                        tracker.lock().await.compression_flight(&target).is_none_or(|flight| {
+                            !wf_execution_shared::check_anchor(flight.version, version)
+                        })
                     }
                 }
             },
@@ -374,6 +399,11 @@ fn compression_failure(ctx: &NodeExecutionContext, detail: String) -> crate::err
 /// The streak resets here so a resume gets a fresh strike budget rather
 /// than re-parking immediately. Call after [`await_compression_settle`] on
 /// every tool-loop round; returns the routing failure when parked.
+///
+/// Formal outlet for variable-map arrays: parking, not a handoff document.
+/// Handoff documents with an archive index stay agent-session-only; workflow
+/// arrays share the agent escalation wording and streak threshold through
+/// the shared parking message.
 pub async fn check_still_over_budget_escalation(
     ctx: &NodeExecutionContext,
 ) -> crate::error::WorkflowResult<()> {

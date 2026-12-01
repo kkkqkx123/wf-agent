@@ -840,6 +840,42 @@ pub fn apply_block_outcomes(
     true
 }
 
+/// Apply one engine destructive replacement to a named array. Keeps
+/// messages outside the covered sequence range, prepends the summary,
+/// re-registers the active view, records the archive reference and
+/// refreshes the cached hot estimate. Shared by the planned and forced
+/// paths so both write back through one range rule.
+pub fn apply_engine_replacement(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    replacement: &wf_execution_shared::Replacement,
+) {
+    let active = get_context(variables, context_id);
+    let active_seqs = active_seqs(variables, context_id);
+    let mut kept = Vec::new();
+    for (message, seq) in active.iter().zip(active_seqs.iter()) {
+        if *seq < replacement.start_seq || *seq > replacement.end_seq {
+            kept.push(message.clone());
+        }
+    }
+    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
+    next.push(replacement.summary.clone());
+    next.extend(kept);
+    register_context(variables, context_id, next);
+    let mut state = compaction_state(variables, context_id);
+    state.replacement_archives.push((
+        replacement.start_seq,
+        replacement.end_seq,
+        replacement.archive_ref.clone(),
+    ));
+    state.pending_plan.clear();
+    state.pending_drops.clear();
+    let refreshed = get_context(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    state.dirty = false;
+    store_compaction_state(variables, context_id, &state);
+}
+
 /// Deactivate the oldest active block and prune its summary from the
 /// active view so the hot projection shrinks. Returns whether a block
 /// was dropped.

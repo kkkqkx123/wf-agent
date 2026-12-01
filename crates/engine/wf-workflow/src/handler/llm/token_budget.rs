@@ -51,7 +51,7 @@ pub fn persist_tracker_state(
     }
 }
 
-fn coalesced_by_flight(
+pub(crate) fn coalesced_by_flight(
     tracker: &mut wf_execution_shared::TokenUsageTracker,
     variables: &dashmap::DashMap<String, serde_json::Value>,
     context_id: &str,
@@ -82,6 +82,49 @@ fn persist_tracker_state_for(
     if let Ok(value) = serde_json::to_value(tracker.state()) {
         variables.insert(TRACKER_STATE_KEY.to_string(), value);
     }
+}
+
+/// Apply one emission outcome to variable-map pending state and tracker
+/// backpressure. Marks the version emitted, then follows the shared
+/// disposition: anchored flights reset the no-taker streak, denied signals
+/// clear pending without a streak, missing takers clear pending and count
+/// the streak. Forced safety-net emissions report through the forced
+/// no-taker channel so missing-service wording stays distinct.
+/// Persists the tracker for checkpoint symmetry.
+/// Returns whether the flight was anchored.
+pub(crate) fn apply_workflow_disposition(
+    variables: &dashmap::DashMap<String, serde_json::Value>,
+    tracker: &mut wf_execution_shared::TokenUsageTracker,
+    context_id: &str,
+    outcome: &wf_execution_shared::CompressionSignalOutcome,
+    version: u64,
+    forced: bool,
+) -> bool {
+    use wf_execution_shared::CompactionOutcomeDisposition;
+    message_context::mark_compression_emitted(variables, context_id, version);
+    let anchored = match wf_execution_shared::disposition_for_outcome(outcome) {
+        CompactionOutcomeDisposition::AnchorFlight => {
+            tracker.reset_no_taker(context_id);
+            tracker.begin_compression_flight(context_id, version, forced);
+            true
+        }
+        CompactionOutcomeDisposition::ClearWithoutStreak => {
+            message_context::clear_pending_compaction(variables, context_id);
+            false
+        }
+        CompactionOutcomeDisposition::ClearWithStreak => {
+            message_context::clear_pending_compaction(variables, context_id);
+            let streak = tracker.record_no_taker(context_id);
+            if forced {
+                wf_execution_shared::report_forced_no_taker(context_id, streak);
+            } else {
+                wf_execution_shared::report_no_taker(context_id, version, streak);
+            }
+            false
+        }
+    };
+    persist_tracker_state_for(variables, tracker);
+    anchored
 }
 
 struct ArrayPlan {
@@ -204,36 +247,7 @@ fn apply_engine_replacement(
     context_id: &str,
     replacement: &wf_execution_shared::Replacement,
 ) {
-    let active = message_context::get_context(variables, context_id);
-    let active_seqs = message_context::active_seqs(variables, context_id);
-    let mut kept = Vec::new();
-    for (message, seq) in active.iter().zip(active_seqs.iter()) {
-        if *seq < replacement.start_seq || *seq > replacement.end_seq {
-            kept.push(message.clone());
-        }
-    }
-    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
-    next.push(replacement.summary.clone());
-    next.extend(kept);
-    message_context::register_context(variables, context_id, next);
-    let mut state = message_context::compaction_state(variables, context_id);
-    state.replacement_archives.push((
-        replacement.start_seq,
-        replacement.end_seq,
-        replacement.archive_ref.clone(),
-    ));
-    state.pending_plan.clear();
-    state.pending_drops.clear();
-    let refreshed = message_context::get_context(variables, context_id);
-    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
-    state.dirty = false;
-    let _ = &state;
-    if let Ok(value) = serde_json::to_value(&state) {
-        variables.insert(
-            format!("{}{}", message_context::COMPACTION_PREFIX, context_id),
-            value,
-        );
-    }
+    message_context::apply_engine_replacement(variables, context_id, replacement);
 }
 
 fn build_compact_plan(
@@ -573,37 +587,24 @@ pub async fn emit_token_usage_events(
                 ),
             )
             .ok();
-            match wf_execution_shared::disposition_for_outcome(&outcome) {
-                wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
-                    tracker.reset_no_taker(&context_id);
-                }
-                wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
-                    if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } =
-                        &outcome
-                    {
-                        tracing::warn!(
-                            execution_id = %ctx.execution_id,
-                            node_id = %ctx.node_id,
-                            target = %context_id,
-                            reason = %reason,
-                            "compression signal vetoed; flight not anchored"
-                        );
-                    }
-                    message_context::clear_pending_compaction(&ctx.variables, &context_id);
-                }
-                wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-                    message_context::clear_pending_compaction(&ctx.variables, &context_id);
-                    let streak = tracker.record_no_taker(&context_id);
-                    wf_execution_shared::report_no_taker(&context_id, version, streak);
-                }
+            if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome
+            {
+                tracing::warn!(
+                    execution_id = %ctx.execution_id,
+                    node_id = %ctx.node_id,
+                    target = %context_id,
+                    reason = %reason,
+                    "compression signal vetoed; flight not anchored"
+                );
             }
-            message_context::mark_compression_emitted(&ctx.variables, &context_id, version);
-            if matches!(
-                wf_execution_shared::disposition_for_outcome(&outcome),
-                wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
-            ) {
-                tracker.begin_compression_flight(&context_id, version, false);
-            }
+            apply_workflow_disposition(
+                &ctx.variables,
+                &mut tracker,
+                &context_id,
+                &outcome,
+                version,
+                false,
+            );
             if let Some(ref metrics) = ctx.metrics {
                 metrics.compaction().record_plan_emitted(
                     if stateless_plan.is_empty() {
@@ -614,7 +615,6 @@ pub async fn emit_token_usage_events(
                     plan_aggressive,
                 );
             }
-            persist_tracker_state(ctx, &tracker);
         }
     }
 }
@@ -712,35 +712,23 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             ),
         )
         .ok();
-        match wf_execution_shared::disposition_for_outcome(&outcome) {
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
-                tracker.reset_no_taker(context_id);
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
-                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
-                    tracing::warn!(
-                        execution_id = %ctx.execution_id,
-                        node_id = %ctx.node_id,
-                        target = %context_id,
-                        reason = %reason,
-                        "writer compression signal vetoed; flight not anchored"
-                    );
-                }
-                message_context::clear_pending_compaction(&ctx.variables, context_id);
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-                message_context::clear_pending_compaction(&ctx.variables, context_id);
-                let streak = tracker.record_no_taker(context_id);
-                wf_execution_shared::report_no_taker(context_id, version, streak);
-            }
+        if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+            tracing::warn!(
+                execution_id = %ctx.execution_id,
+                node_id = %ctx.node_id,
+                target = %context_id,
+                reason = %reason,
+                "writer compression signal vetoed; flight not anchored"
+            );
         }
-        message_context::mark_compression_emitted(&ctx.variables, context_id, version);
-        if matches!(
-            wf_execution_shared::disposition_for_outcome(&outcome),
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
-        ) {
-            tracker.begin_compression_flight(context_id, version, false);
-        }
+        apply_workflow_disposition(
+            &ctx.variables,
+            &mut tracker,
+            context_id,
+            &outcome,
+            version,
+            false,
+        );
         if let Some(ref metrics) = ctx.metrics {
             metrics.compaction().record_plan_emitted(
                 if stateless_plan.is_empty() {
@@ -751,7 +739,6 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
                 plan_aggressive,
             );
         }
-        persist_tracker_state(ctx, &tracker);
     }
 }
 

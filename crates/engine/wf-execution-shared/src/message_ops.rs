@@ -191,6 +191,46 @@ pub fn merge_compressed_with_tail(
     summary
 }
 
+/// Number of trailing messages fitting into a token budget.
+/// Shared by chat bounded reads and tree path reads so both sides keep
+/// the same suffix rule: zero budget or fitting input keeps everything,
+/// otherwise the largest fitting suffix, always keeping at least one
+/// message so the current turn can still run.
+pub fn fitting_tail_len(messages: &[Message], limit: u64) -> usize {
+    if messages.is_empty() || limit == 0 {
+        return messages.len();
+    }
+    if wf_llm::count::estimate_messages(messages) as u64 <= limit {
+        return messages.len();
+    }
+    let mut used = 0u64;
+    let mut kept = 0usize;
+    for message in messages.iter().rev() {
+        used = used.saturating_add(wf_llm::count::estimate_message_tokens(message) as u64);
+        if used > limit {
+            break;
+        }
+        kept += 1;
+    }
+    kept.max(1).min(messages.len())
+}
+
+/// Narrow a materialized array to its largest fitting suffix for a
+/// per-request budget. History stays intact at the caller; only the
+/// returned request narrows. Thin wrapper over `fitting_tail_len` so
+/// chat and tree share one suffix rule instead of two reverse loops.
+pub fn truncate_to_budget(messages: Vec<Message>, limit: u64) -> (Vec<Message>, usize) {
+    if limit == 0 || messages.is_empty() {
+        return (messages, 0);
+    }
+    let kept = fitting_tail_len(&messages, limit);
+    let dropped = messages.len().saturating_sub(kept);
+    if dropped == 0 {
+        return (messages, 0);
+    }
+    (messages[messages.len() - kept..].to_vec(), dropped)
+}
+
 /// Whether an operation is safe for agent histories. Only `Append` (and
 /// read-only `Filter` projections built at request time) qualify; `Insert`
 /// and `Replace` would rewrite coordinates and are rejected on the agent
@@ -364,5 +404,22 @@ mod tests {
         let summary = vec![msg(MessageRole::Assistant, "summary")];
         let merged = merge_compressed_with_tail(summary, &active, 0);
         assert_eq!(merged.len(), 1);
+    }
+
+    #[test]
+    fn fitting_tail_shares_suffix_rule() {
+        let base = vec![
+            msg(MessageRole::User, "first message here"),
+            msg(MessageRole::User, "second message here"),
+            msg(MessageRole::User, "third message here"),
+        ];
+        assert_eq!(fitting_tail_len(&[], 10), 0);
+        assert_eq!(fitting_tail_len(&base, 0), base.len());
+        let (kept, dropped) = truncate_to_budget(base.clone(), 1);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(dropped, 2);
+        let (kept, dropped) = truncate_to_budget(base.clone(), 0);
+        assert_eq!(kept.len(), base.len());
+        assert_eq!(dropped, 0);
     }
 }

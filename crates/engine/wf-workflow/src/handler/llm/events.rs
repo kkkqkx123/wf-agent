@@ -221,19 +221,11 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                 )
                 .is_ok()
                 {
-                    let active = crate::message_context::get_context(&ctx.variables, &target);
-                    let active_seqs =
-                        crate::message_context::active_seqs(&ctx.variables, &target);
-                    let mut kept = Vec::new();
-                    for (message, seq) in active.iter().zip(active_seqs.iter()) {
-                        if *seq < replacement.start_seq || *seq > replacement.end_seq {
-                            kept.push(message.clone());
-                        }
-                    }
-                    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
-                    next.push(replacement.summary.clone());
-                    next.extend(kept);
-                    crate::message_context::register_context(&ctx.variables, &target, next);
+                    crate::message_context::apply_engine_replacement(
+                        &ctx.variables,
+                        &target,
+                        replacement.as_ref(),
+                    );
                 }
                 (Vec::new(), String::new())
             }
@@ -285,49 +277,34 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         ),
     )
     .ok();
-    let disposition = wf_execution_shared::disposition_for_outcome(&outcome);
-    match &disposition {
-        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {}
-        wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
-            if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
-                tracing::warn!(
-                    execution_id = %ctx.execution_id,
-                    node_id = %ctx.node_id,
-                    target = %target,
-                    reason = %reason,
-                    "forced compression signal vetoed; audit event kept with cancelled marker, flight not anchored"
-                );
-            }
-            crate::message_context::clear_pending_compaction(&ctx.variables, &target);
-        }
-        wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-            crate::message_context::clear_pending_compaction(&ctx.variables, &target);
-            tracing::warn!(
-                execution_id = %ctx.execution_id,
-                node_id = %ctx.node_id,
-                target = %target,
-                "forced compression signal has no taker; audit event kept with no_taker marker, flight not anchored"
-            );
-        }
+    if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+        tracing::warn!(
+            execution_id = %ctx.execution_id,
+            node_id = %ctx.node_id,
+            target = %target,
+            reason = %reason,
+            "forced compression signal vetoed; audit event kept with cancelled marker, flight not anchored"
+        );
     }
-    message_context::mark_compression_emitted(&ctx.variables, &target, array_version);
     if let Some(ref tracker) = ctx.token_tracker {
-        let mut tracker = tracker.lock().await;
-        // Shared disposition: only the anchored case starts a flight.
-        if matches!(
-            disposition,
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
-        ) {
-            tracker.reset_no_taker(&target);
-            tracker.begin_compression_flight(&target, array_version, true);
-        } else if matches!(
-            disposition,
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak
-        ) {
-            let streak = tracker.record_no_taker(&target);
-            wf_execution_shared::report_forced_no_taker(&target, streak);
+        let mut guard = tracker.lock().await;
+        super::token_budget::apply_workflow_disposition(
+            &ctx.variables,
+            &mut guard,
+            &target,
+            &outcome,
+            array_version,
+            true,
+        );
+    } else {
+        message_context::mark_compression_emitted(&ctx.variables, &target, array_version);
+        match wf_execution_shared::disposition_for_outcome(&outcome) {
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak
+            | wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
+                crate::message_context::clear_pending_compaction(&ctx.variables, &target);
+            }
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {}
         }
-        super::token_budget::persist_tracker_state(ctx, &tracker);
     }
 }
 

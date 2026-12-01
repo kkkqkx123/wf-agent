@@ -407,6 +407,14 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     if !crate::message_context::should_emit_compression(&ctx.variables, context_id, version) {
         return;
     }
+    if crate::handler::llm::token_budget::coalesced_by_flight(
+        &mut tracker,
+        &ctx.variables,
+        context_id,
+        version,
+    ) {
+        return;
+    }
     let window = crate::message_context::window_for_limit(context_limit);
     let engine =
         crate::handler::llm::token_budget::engine_or_builtin(ctx.compaction_engine.as_ref());
@@ -456,25 +464,22 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         event,
         &format!("workflow={} trigger={} compression-requested", ctx.execution_id, context_id),
     );
-    match wf_execution_shared::disposition_for_outcome(&outcome) {
-        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
-            tracker.reset_no_taker(context_id);
-        }
-        wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak
-        | wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-            crate::message_context::clear_pending_compaction(&ctx.variables, context_id);
-        }
+    if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+        tracing::warn!(
+            execution_id = %ctx.execution_id,
+            target = %context_id,
+            reason = %reason,
+            "trigger compression signal vetoed; flight not anchored"
+        );
     }
-    crate::message_context::mark_compression_emitted(&ctx.variables, context_id, version);
-    if matches!(
-        wf_execution_shared::disposition_for_outcome(&outcome),
-        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
-    ) {
-        tracker.begin_compression_flight(context_id, version, false);
-    }
-    if let Ok(value) = serde_json::to_value(tracker.state()) {
-        ctx.variables.insert(crate::handler::llm::token_budget::TRACKER_STATE_KEY.to_string(), value);
-    }
+    crate::handler::llm::token_budget::apply_workflow_disposition(
+        &ctx.variables,
+        &mut tracker,
+        context_id,
+        &outcome,
+        version,
+        false,
+    );
     if let Some(ref metrics) = ctx.metrics {
         metrics.compaction().record_plan_emitted(
             if plan_items.is_empty() { "legacy" } else { "plan" },

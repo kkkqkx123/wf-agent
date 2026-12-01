@@ -257,29 +257,14 @@ impl AgentIterationCoordinator {
         )
         .await;
         let _ = bus.publish(audit);
-        let mut session = entity.conversation().write().await;
-        session.mark_compression_emitted(version);
-        match wf_execution_shared::disposition_for_outcome(&outcome) {
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
-                session.reset_compression_no_taker();
-                session.begin_compression_flight(version, true);
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
-                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
-                    tracing::warn!("forced compression vetoed at version {version}: {reason}");
-                }
-                session.clear_pending_compaction();
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-                session.clear_pending_compaction();
-                let streak = session.record_compression_no_taker();
-                wf_execution_shared::report_no_taker(
-                    wf_execution_shared::CONVERSATION_CONTEXT_ID,
-                    version,
-                    streak,
-                );
-            }
+        if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+            tracing::warn!("forced compression vetoed at version {version}: {reason}");
         }
+        entity
+            .conversation()
+            .write()
+            .await
+            .apply_emission_disposition(&outcome, version, true);
     }
 
     /// Record token usage into the conversation session after an LLM call
@@ -615,40 +600,21 @@ impl AgentIterationCoordinator {
         if let Some(ref bus) = self.event_bus {
             let _ = bus.publish(audit);
         }
-        let mut session = entity.conversation().write().await;
-        session.mark_compression_emitted(version);
+        if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+            tracing::warn!(
+                "compaction signal vetoed at version {version}: {reason}; \
+                 pending plan cleared without anchoring a flight"
+            );
+        }
         // Backpressure anchors only on the shared disposition; a denied
         // signal clears the pending plan without a no-taker streak, and
         // without a taker nothing settles the flight.
-        let disposition = wf_execution_shared::disposition_for_outcome(&outcome);
-        match &disposition {
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
-                session.reset_compression_no_taker();
-                session.begin_compression_flight(version, false);
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
-                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
-                    tracing::warn!(
-                        "compaction signal vetoed at version {version}: {reason}; \
-                         pending plan cleared without anchoring a flight"
-                    );
-                }
-                session.clear_pending_compaction();
-            }
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
-                session.clear_pending_compaction();
-                let streak = session.record_compression_no_taker();
-                wf_execution_shared::report_no_taker(
-                    wf_execution_shared::CONVERSATION_CONTEXT_ID,
-                    version,
-                    streak,
-                );
-            }
-        }
-        matches!(
-            disposition,
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
-        )
+        let anchored = entity
+            .conversation()
+            .write()
+            .await
+            .apply_emission_disposition(&outcome, version, false);
+        anchored
     }
 
     /// Count one emitted compaction signal on the shared metrics registry

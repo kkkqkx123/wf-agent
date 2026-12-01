@@ -154,16 +154,10 @@ impl ChatSession {
         if self.conversation.view_token_estimate() <= limit {
             return false;
         }
-        let mut kept = 0usize;
-        let mut used = 0u64;
-        for message in self.conversation.history().iter().rev() {
-            used = used.saturating_add(wf_llm::count::estimate_message_tokens(message) as u64);
-            if used > limit {
-                break;
-            }
-            kept += 1;
-        }
-        let bounded = kept.max(1).min(self.conversation.history().len());
+        let bounded = wf_execution_shared::message_ops::fitting_tail_len(
+            self.conversation.history(),
+            limit,
+        );
         if bounded >= self.conversation.view_messages().len() {
             return false;
         }

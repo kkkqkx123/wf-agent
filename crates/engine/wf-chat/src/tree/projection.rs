@@ -38,34 +38,13 @@ pub fn estimate_projected_messages(messages: &[wf_types::message::Message]) -> u
 
 /// Narrow materialized path messages to the largest fitting suffix for a
 /// per-request budget. History (tree nodes and the message store) stays
-/// intact; only the request narrows. A zero limit disables the bound and
-/// an already fitting path passes through unchanged. The newest message
-/// is always kept so the current turn can still run.
+/// intact; only the request narrows. Delegates to the shared suffix rule
+/// so tree and chat agree on the fitting tail.
 pub fn truncate_to_budget(
     messages: Vec<wf_types::message::Message>,
     limit: u64,
 ) -> (Vec<wf_types::message::Message>, usize) {
-    if limit == 0 || messages.is_empty() {
-        return (messages, 0);
-    }
-    if estimate_projected_messages(&messages) <= limit {
-        return (messages, 0);
-    }
-    let mut used = 0u64;
-    let mut kept = 0usize;
-    for message in messages.iter().rev() {
-        used = used.saturating_add(wf_llm::count::estimate_message_tokens(message) as u64);
-        if used > limit {
-            break;
-        }
-        kept += 1;
-    }
-    let kept = kept.max(1).min(messages.len());
-    let dropped = messages.len().saturating_sub(kept);
-    if dropped == 0 {
-        return (messages, 0);
-    }
-    (messages[messages.len() - kept..].to_vec(), dropped)
+    wf_execution_shared::message_ops::truncate_to_budget(messages, limit)
 }
 
 #[cfg(test)]

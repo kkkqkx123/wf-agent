@@ -454,4 +454,36 @@ impl ConversationSession {
         self.refresh_hot_estimate();
         true
     }
+
+    /// Apply one emission outcome to session pending state and backpressure.
+    /// Marks the version emitted, then follows the shared disposition:
+    /// anchored flights reset the no-taker streak, denied signals clear
+    /// pending without a streak, missing takers clear pending and count
+    /// the streak. Returns whether the flight was anchored.
+    pub fn apply_emission_disposition(
+        &mut self,
+        outcome: &crate::context_store::CompressionSignalOutcome,
+        version: u64,
+        forced: bool,
+    ) -> bool {
+        use crate::context_store::CompactionOutcomeDisposition;
+        self.mark_compression_emitted(version);
+        match crate::context_store::disposition_for_outcome(outcome) {
+            CompactionOutcomeDisposition::AnchorFlight => {
+                self.reset_compression_no_taker();
+                self.begin_compression_flight(version, forced);
+                true
+            }
+            CompactionOutcomeDisposition::ClearWithoutStreak => {
+                self.clear_pending_compaction();
+                false
+            }
+            CompactionOutcomeDisposition::ClearWithStreak => {
+                self.clear_pending_compaction();
+                let streak = self.record_compression_no_taker();
+                crate::context_store::report_no_taker(super::CONVERSATION_CONTEXT_ID, version, streak);
+                false
+            }
+        }
+    }
 }

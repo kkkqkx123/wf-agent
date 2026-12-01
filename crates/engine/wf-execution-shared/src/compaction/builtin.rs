@@ -76,6 +76,7 @@ impl CompactionEngine for BuiltinEngine {
             call.hot_tokens,
             call.context_limit,
             call.limits,
+            call.version,
         );
         if items.is_empty() {
             return Ok(CompactionOutcome::Noop);

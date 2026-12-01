@@ -212,6 +212,7 @@ impl AgentIterationCoordinator {
                 tokens_used,
                 effective_limit,
                 &limits,
+                version,
             ),
         };
         // Forced path carries the same pending contract as the regular

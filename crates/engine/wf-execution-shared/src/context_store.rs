@@ -632,8 +632,15 @@ pub fn forced_stateless_plan(
     estimated: u64,
     context_limit: u64,
     limits: &wf_types::config::limits::CompactionLimits,
+    array_version: u64,
 ) -> Vec<crate::CompactionPlanItem> {
-    crate::compaction::stateless_plan_for_estimate(messages, estimated, context_limit, limits)
+    crate::compaction::stateless_plan_for_estimate(
+        messages,
+        estimated,
+        context_limit,
+        limits,
+        array_version,
+    )
 }
 
 /// Shared still-over-budget escalation message so agent pauses and workflow

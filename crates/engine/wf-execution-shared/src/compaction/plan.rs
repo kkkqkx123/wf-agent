@@ -57,16 +57,18 @@ fn snapshot_seq_map(
 }
 
 /// Build a one-shot stateless plan over snapshot costs: chunk into
-/// call-budget slices with temporary `w`-prefixed block ids, then widen
+/// call-budget slices with version-anchored block ids, then widen
 /// adjacent slices while the item count exceeds `max_items`. Coverage is
 /// never truncated (every index belongs to exactly one item); the widening
 /// loop only fires on extreme over-budget arrays. No block table is
 /// involved: the pipeline aggregates the item summaries and reports the
-/// temporary ids back as outcomes.
+/// anchored ids back as outcomes. The version anchor keeps same-version
+/// outcomes comparable and stale versions discardable by the anchor check.
 pub fn build_stateless_plan(
     costs: &[u64],
     budget: u64,
     max_items: usize,
+    array_version: u64,
 ) -> Vec<CompactionPlanItem> {
     let budget = budget.max(1);
     let cap = max_items.max(1);
@@ -86,7 +88,7 @@ pub fn build_stateless_plan(
             end = end.saturating_add(1);
         }
         items.push(CompactionPlanItem {
-            block_id: format!("w{0:04}", items.len()),
+            block_id: format!("v{array_version}w{0:04}", items.len()),
             start: cursor,
             end,
             depth: 0,
@@ -98,7 +100,7 @@ pub fn build_stateless_plan(
     // stays complete, then widen until the cap holds again.
     if cursor < costs.len() {
         items.push(CompactionPlanItem {
-            block_id: format!("w{0:04}", items.len()),
+            block_id: format!("v{array_version}w{0:04}", items.len()),
             start: cursor,
             end: costs.len(),
             depth: 0,
@@ -134,6 +136,7 @@ pub fn stateless_plan_for_estimate(
     estimated: u64,
     context_limit: u64,
     limits: &CompactionLimits,
+    array_version: u64,
 ) -> Vec<CompactionPlanItem> {
     if context_limit == 0 {
         return Vec::new();
@@ -151,7 +154,7 @@ pub fn stateless_plan_for_estimate(
         .iter()
         .map(|message| wf_llm::count::estimate_message_tokens(message) as u64)
         .collect();
-    build_stateless_plan(&costs, budget, cap)
+    build_stateless_plan(&costs, budget, cap, array_version)
 }
 
 /// Maximum summary-chain calls in one compaction round.

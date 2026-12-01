@@ -118,6 +118,28 @@ impl ConversationSession {
         self.state.active_view = MessageView::Full;
     }
 
+    /// Bound an unbounded view to its recent tail without deleting history.
+    /// Reuses the existing tail projection so chat read paths share one
+    /// truncation semantic instead of growing a separate mechanism.
+    pub fn truncate_view_to_tail(&mut self, last_n: usize) {
+        if self.state.messages.is_empty() || last_n == 0 {
+            self.state.active_view = MessageView::Full;
+            return;
+        }
+        let bounded = last_n.min(self.state.messages.len()).max(1);
+        self.state.active_view = MessageView::Tail { last_n: bounded };
+    }
+
+    /// Token estimate of the current read projection. Budget checks read
+    /// this projection, never a cached ledger estimate.
+    pub fn view_token_estimate(&self) -> u64 {
+        projected_view_estimate(
+            &self.state.messages,
+            &self.state.seqs,
+            &self.state.active_view,
+        )
+    }
+
     /// Restore an authoritative history with its view (checkpoint resume
     /// path). The ledger entry is marked dirty so the next read recomputes
     /// the estimate exactly once without deleting checkpointed history.

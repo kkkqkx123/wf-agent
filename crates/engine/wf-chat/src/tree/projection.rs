@@ -28,6 +28,14 @@ pub struct ProjectedRef {
     pub retained: bool,
 }
 
+/// Estimate the token cost of already materialized path messages. The tree
+/// stays structure-only; callers load bodies and reuse this shared counter
+/// so path budgets agree with every other emitter instead of growing a
+/// tree-local estimator. Structure-only chunk compression stays out of scope.
+pub fn estimate_projected_messages(messages: &[wf_types::message::Message]) -> u64 {
+    wf_execution_shared::context_store::stable_projection(messages)
+}
+
 /// Project the path ending at `leaf`.
 ///
 /// A soft-deleted node contributes nothing itself, but its descendants are

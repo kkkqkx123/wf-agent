@@ -144,6 +144,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         tokens_used,
         effective_limit,
         &limits,
+        array_version,
     );
     // Known boundary: the forced safety-net path runs the stateless plan,
     // which never consults planning advice, so no request-level directive

@@ -688,7 +688,7 @@ impl TokenUsageTracker {
             last_limit_tier: self.last_limit_tier,
             context_limit: self.context_limit,
             compressed_contexts: HashMap::new(),
-            compression_flights: self.compression_flights.clone(),
+            compression_flights: HashMap::new(),
             no_taker_counts: self.no_taker_counts.clone(),
             still_over_budget_counts: self.still_over_budget_counts.clone(),
         }

@@ -2,6 +2,8 @@ use std::sync::RwLock;
 
 use wf_types::config::limits::CompactionLimits;
 
+use super::budget::builtin_compaction_limits;
+
 /// Built-in compression strategy name. Empty config normalizes here.
 pub const BUILTIN_COMPRESSION_STRATEGY_NAME: &str = "builtin";
 /// Built-in single-summary mode name. Selects the legacy single summary
@@ -63,15 +65,16 @@ pub fn set_process_compaction_limits(limits: CompactionLimits) {
         .expect("compaction limits lock poisoned") = Some(limits);
 }
 
-/// Effective process-wide compaction parameters. Bootstrap must install
-/// them before any execution emits; missing installation fails loudly
-/// instead of silently falling back to built-in defaults.
+/// Effective process-wide compaction parameters. Explicit injection wins
+/// at call sites; the process install is only the default source so a
+/// missing bootstrap degrades to built-in defaults instead of failing
+/// the execution on startup order.
 pub fn process_compaction_limits() -> CompactionLimits {
     PROCESS_LIMITS
         .read()
         .expect("compaction limits lock poisoned")
         .clone()
-        .expect("compaction limits not installed")
+        .unwrap_or_else(builtin_compaction_limits)
 }
 
 /// Resolve the effective compaction tuning: an explicit injection wins,

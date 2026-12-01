@@ -164,6 +164,7 @@ pub async fn emit_token_usage_events(
                 estimated,
                 context_limit,
                 &limits,
+                version,
             );
             // Single shared emission entry: request build, sync dispatch and
             // audit annotation live in the shared layer.

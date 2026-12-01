@@ -308,16 +308,16 @@ fn assert_full_coverage(items: &[CompactionPlanItem], len: usize) {
 #[test]
 fn stateless_plan_covers_every_index() {
     let costs = vec![50, 60, 70, 80, 90];
-    let items = build_stateless_plan(&costs, 100, 8);
+    let items = build_stateless_plan(&costs, 100, 8, 7);
     assert_eq!(items.len(), 5);
     assert_full_coverage(&items, costs.len());
-    assert!(items.iter().all(|item| item.block_id.starts_with('w')));
+    assert!(items.iter().all(|item| item.block_id.starts_with("v7w")));
 }
 
 #[test]
 fn stateless_plan_widens_past_the_cap() {
     let costs = vec![10; 20];
-    let items = build_stateless_plan(&costs, 15, 4);
+    let items = build_stateless_plan(&costs, 15, 4, 7);
     assert!(items.len() <= 4);
     assert_full_coverage(&items, costs.len());
 }

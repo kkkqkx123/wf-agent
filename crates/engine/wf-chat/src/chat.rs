@@ -33,6 +33,11 @@ pub struct ChatTemplate {
 /// reset. The session performs no budget gating and no summarization; the
 /// value names the contract so callers never assume an implicit guard.
 pub const CHAT_COMPRESSION_POLICY: &str = "unbounded-manual-reset";
+/// Opt-in bounded policy: same append-only history, but the read
+/// projection is truncated to its recent tail once a caller configures a
+/// window. No summary workflow runs here; callers needing summaries use
+/// the agent loop or a workflow node instead of this primitive.
+pub const CHAT_BOUNDED_TAIL_POLICY: &str = "bounded-tail-truncate";
 
 /// Tool-free request over an explicit message list.
 ///
@@ -87,11 +92,63 @@ impl ChatSession {
         &self.template
     }
 
-    /// Compression policy this session follows (always
-    /// [`CHAT_COMPRESSION_POLICY`]). Queryable so callers can assert the
-    /// unbounded contract instead of probing for a guard that never fires.
+    /// Compression policy this session follows. Unconfigured sessions keep
+    /// [`CHAT_COMPRESSION_POLICY`]; configuring a compaction window opts
+    /// into [`CHAT_BOUNDED_TAIL_POLICY`]. Queryable so callers can assert
+    /// the contract instead of probing for a guard that never fires.
     pub fn compression_policy(&self) -> &'static str {
-        CHAT_COMPRESSION_POLICY
+        if self.conversation.compaction_window() > 0 {
+            CHAT_BOUNDED_TAIL_POLICY
+        } else {
+            CHAT_COMPRESSION_POLICY
+        }
+    }
+
+    /// Opt into bounded reads: derive thresholds from the model window and
+    /// store the per-request budget. Reuses the shared compaction tuning
+    /// instead of growing a chat-local threshold table. Zero disables.
+    pub fn configure_budgets(
+        &mut self,
+        window_tokens: u64,
+        context_limit: u64,
+        limits: &wf_types::config::limits::CompactionLimits,
+    ) {
+        self.conversation
+            .set_compaction_window(window_tokens, limits);
+        self.conversation.set_context_limit(context_limit);
+    }
+
+    /// Token estimate of the current read projection.
+    pub fn hot_estimate(&self) -> u64 {
+        self.conversation.view_token_estimate()
+    }
+
+    /// Whether the current projection exceeds the configured budget.
+    /// Unconfigured sessions never exceed by definition.
+    pub fn is_over_budget(&self) -> bool {
+        let limit = self.conversation.context_limit();
+        limit > 0 && self.hot_estimate() > limit
+    }
+
+    /// Narrow the read projection to its recent tail, preserving history.
+    /// The caller decides the tail depth; history stays replayable.
+    pub fn truncate_view_to_tail(&mut self, last_n: usize) {
+        self.conversation.truncate_view_to_tail(last_n);
+    }
+
+    /// Current read projection for persistence alongside history.
+    pub fn snapshot_view(&self) -> wf_types::message::MessageView {
+        self.conversation.active_view().clone()
+    }
+
+    /// Restore history with an explicit view. View-unaware callers keep
+    /// using [`ChatSession::restore`], which preserves the full view.
+    pub fn restore_with_view(
+        &mut self,
+        messages: Vec<Message>,
+        view: wf_types::message::MessageView,
+    ) {
+        self.conversation.restore_history(messages, view);
     }
 
     /// Seed the session with an existing conversation, e.g. the messages a

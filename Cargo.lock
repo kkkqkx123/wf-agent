@@ -8376,6 +8376,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
  "wf-common",
  "wf-core",
  "wf-execution-shared",

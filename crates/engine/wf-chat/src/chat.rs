@@ -11,12 +11,13 @@
 //! never emits a compression signal and never runs a summary workflow:
 //! history grows until the caller resets it or moves it to another profile.
 //! Callers that opt into a bounded context via `configure_budgets` get a
-//! synchronous tail truncation on request assembly; callers needing summaries
-//! still use the agent loop or a workflow LLM node instead of this primitive.
+//! synchronous overflow handling on request assembly: tail truncation by
+//! default, or one shared single-shot summary when the caller opts into
+//! the summarize strategy.
 
 use wf_llm::{message_builder::user_text, LlmGateway};
 use wf_types::llm::{LlmGenerationParams, LlmRequest, LlmResult, TokenUsageStats};
-use wf_types::message::Message;
+use wf_types::message::{Message, UserImageInput};
 
 use wf_execution_shared::conversation_session::ConversationSession;
 use wf_execution_shared::error::{ExecutionSharedError, ExecutionSharedResult};
@@ -36,9 +37,20 @@ pub struct ChatTemplate {
 pub const CHAT_COMPRESSION_POLICY: &str = "unbounded-manual-reset";
 /// Opt-in bounded policy: same append-only history, but the read
 /// projection is truncated to its recent tail once a caller configures a
-/// window. No summary workflow runs here; callers needing summaries use
-/// the agent loop or a workflow node instead of this primitive.
+/// window. No summary workflow runs here; the summarize overflow strategy
+/// reuses the shared single-shot summarizer instead.
 pub const CHAT_BOUNDED_TAIL_POLICY: &str = "bounded-tail-truncate";
+
+/// Overflow handling of a bounded [`ChatSession`]. Truncate keeps the
+/// fitting tail and drops nothing from history; Summarize compresses the
+/// overflow with one shared single-shot summary call. Unbounded sessions
+/// ignore it; the default keeps the historical truncate-only behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverflowStrategy {
+    #[default]
+    Truncate,
+    Summarize,
+}
 
 /// Tool-free request over an explicit message list.
 ///
@@ -70,10 +82,16 @@ pub fn tool_free_request(
 /// unbounded by design; call [`ChatSession::reset`] to drop the history.
 /// After [`ChatSession::configure_budgets`] the session follows
 /// [`CHAT_BOUNDED_TAIL_POLICY`]: request assembly narrows the read
-/// projection to the largest fitting tail, history stays complete.
+/// projection to the largest fitting tail, history stays complete. The
+/// summarize overflow strategy compresses instead of truncating; see
+/// [`ChatSession::set_overflow_strategy`] and [`ChatSession::summarize_to_fit`]
 pub struct ChatSession {
     template: ChatTemplate,
     conversation: ConversationSession,
+    overflow: OverflowStrategy,
+    /// Recent messages kept verbatim beside a fresh summary. Derived from
+    /// the shared compaction tuning at budget configuration time.
+    summary_tail: usize,
 }
 
 impl ChatSession {
@@ -89,7 +107,21 @@ impl ChatSession {
         Self {
             template,
             conversation: ConversationSession::new(),
+            overflow: OverflowStrategy::Truncate,
+            summary_tail: wf_execution_shared::RECENT_RAW_TURNS_DEFAULT.saturating_mul(2),
         }
+    }
+
+    /// Overflow handling used once the session is bounded. Defaults to
+    /// truncate-only; opt into the summarize strategy for a synchronous
+    /// shared single-shot summary instead of silent tail drops.
+    pub fn set_overflow_strategy(&mut self, strategy: OverflowStrategy) {
+        self.overflow = strategy;
+    }
+
+    /// Current overflow handling of this session.
+    pub fn overflow_strategy(&self) -> OverflowStrategy {
+        self.overflow
     }
 
     pub fn template(&self) -> &ChatTemplate {
@@ -120,6 +152,11 @@ impl ChatSession {
         self.conversation
             .set_compaction_window(window_tokens, limits);
         self.conversation.set_context_limit(context_limit);
+        self.summary_tail = limits
+            .recent_raw_turns
+            .unwrap_or(wf_execution_shared::RECENT_RAW_TURNS_DEFAULT)
+            .saturating_mul(2)
+            .max(1);
     }
 
     /// Token estimate of the current read projection.
@@ -198,9 +235,21 @@ impl ChatSession {
     pub fn begin_turn(
         &mut self,
         text: &str,
-        images: &[wf_types::message::UserImageInput],
+        images: &[UserImageInput],
         execution_id: Option<&str>,
     ) -> ExecutionSharedResult<LlmRequest> {
+        self.push_user_turn(text, images)?;
+        Ok(self.build_request(execution_id))
+    }
+
+    /// Validate and append the user turn without building a request.
+    /// Shared by the request-building turn and the summarizing send path
+    /// so validation never drifts between the two.
+    fn push_user_turn(
+        &mut self,
+        text: &str,
+        images: &[UserImageInput],
+    ) -> ExecutionSharedResult<()> {
         if text.trim().is_empty() && images.is_empty() {
             return Err(ExecutionSharedError::Internal(
                 "chat turn requires non-empty text".to_string(),
@@ -221,7 +270,50 @@ impl ChatSession {
         let mut turn = user_text("");
         turn.content = content;
         self.conversation.add_message(turn);
-        Ok(self.build_request(execution_id))
+        Ok(())
+    }
+
+    /// Compress the overflow with one shared single-shot summary when the
+    /// read projection exceeds the configured budget. History stays
+    /// complete; the view narrows to the summary plus the recent tail.
+    /// Returns the number of messages hidden from the read projection.
+    /// No-op for unbounded sessions and fitting projections. Summarizes at
+    /// most one budget window past the tail; older content is dropped like
+    /// truncation would drop it. Failures propagate so the caller decides
+    /// the fallback.
+    pub async fn summarize_to_fit(
+        &mut self,
+        gateway: &LlmGateway,
+        cancel: Option<tokio_util::sync::CancellationToken>,
+    ) -> ExecutionSharedResult<usize> {
+        let limit = self.conversation.context_limit();
+        if limit == 0 || self.conversation.history().is_empty() {
+            return Ok(0);
+        }
+        if self.conversation.view_token_estimate() <= limit {
+            return Ok(0);
+        }
+        if self.template.profile_id.trim().is_empty() {
+            return Err(ExecutionSharedError::Internal(
+                "chat summarize requires a profile id".to_string(),
+            ));
+        }
+        let history = self.conversation.history().to_vec();
+        let tail_keep = self.summary_tail.min(history.len());
+        let older_len = history.len().saturating_sub(tail_keep);
+        if older_len == 0 {
+            return Ok(self.ensure_within_budget());
+        }
+        let older = &history[..older_len];
+        let input_keep = wf_execution_shared::message_ops::fitting_tail_len(older, limit);
+        let input = &older[older_len.saturating_sub(input_keep)..];
+        let summary =
+            wf_execution_shared::summarize_once(gateway, &self.template.profile_id, input, cancel)
+                .await?;
+        let before = self.conversation.view_messages().len();
+        self.conversation
+            .compress_with_tail(vec![summary], tail_keep);
+        Ok(before.saturating_sub(self.conversation.view_messages().len()))
     }
 
     /// Build the request for the conversation as it stands, without appending
@@ -269,7 +361,10 @@ impl ChatSession {
     /// Send one user turn and record the assistant reply.
     ///
     /// Fails on blank text or on a missing profile id. Provider-reported
-    /// token usage is folded into the session when present.
+    /// token usage is folded into the session when present. With the
+    /// summarize overflow strategy an over-budget projection is compressed
+    /// first; a failed summary falls back to tail truncation so the turn
+    /// still goes out.
     pub async fn send(
         &mut self,
         gateway: &LlmGateway,
@@ -277,7 +372,14 @@ impl ChatSession {
         execution_id: Option<&str>,
         cancel: Option<tokio_util::sync::CancellationToken>,
     ) -> ExecutionSharedResult<LlmResult> {
-        let request = self.begin_turn(text, &[], execution_id)?;
+        self.push_user_turn(text, &[])?;
+        if self.overflow == OverflowStrategy::Summarize {
+            if let Err(e) = self.summarize_to_fit(gateway, cancel.clone()).await {
+                tracing::warn!("chat summarize failed, falling back to tail truncation: {e}");
+                self.ensure_within_budget();
+            }
+        }
+        let request = self.continue_turn(execution_id)?;
         let result = gateway
             .generate(&request, cancel)
             .await
@@ -584,5 +686,90 @@ mod tests {
         assert_eq!(session.history().len(), 3);
         assert!(session.hot_estimate() <= 1 || session.view_messages().len() == 1);
         assert_eq!(session.compression_policy(), CHAT_BOUNDED_TAIL_POLICY);
+    }
+
+    #[test]
+    fn overflow_strategy_defaults_to_truncate() {
+        let session = ChatSession::new("mock-chat".to_string());
+        assert_eq!(session.overflow_strategy(), OverflowStrategy::Truncate);
+    }
+
+    #[tokio::test]
+    async fn summarize_strategy_compresses_overflow_with_shared_summary() {
+        use wf_types::message::MessageContentValue;
+        let gateway = gateway_with_texts("mock-chat-sum", &["packed summary", "reply"]);
+        let mut session = ChatSession::new("mock-chat-sum".to_string());
+        session.configure_budgets(
+            100_000,
+            1,
+            &wf_types::config::limits::CompactionLimits::default(),
+        );
+        session.set_overflow_strategy(OverflowStrategy::Summarize);
+        session.restore(vec![
+            user_text("alpha"),
+            user_text("beta"),
+            user_text("gamma"),
+            user_text("delta"),
+            user_text("epsilon"),
+        ]);
+        let result = session
+            .send(&gateway, "next question", None, None)
+            .await
+            .expect("send");
+        assert_eq!(result.content.as_deref(), Some("reply"));
+        // History is append-only: five restored plus the user turn, the
+        // summary and the reply.
+        assert_eq!(session.history().len(), 8);
+        assert!(session
+            .history()
+            .iter()
+            .any(|m| m.content == MessageContentValue::Text("packed summary".to_string())));
+        // The read projection leads with the summary.
+        let view = session.view_messages();
+        assert_eq!(
+            view.first().map(|m| &m.content),
+            Some(&MessageContentValue::Text("packed summary".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn summarize_to_fit_reports_missing_service() {
+        let gateway = LlmGateway::new();
+        let mut session = ChatSession::new("mock-chat-missing".to_string());
+        session.configure_budgets(
+            100_000,
+            1,
+            &wf_types::config::limits::CompactionLimits::default(),
+        );
+        session.restore(vec![
+            user_text("alpha"),
+            user_text("beta"),
+            user_text("gamma"),
+            user_text("delta"),
+            user_text("epsilon"),
+        ]);
+        assert!(session.is_over_budget());
+        assert!(session.summarize_to_fit(&gateway, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn summarize_strategy_falls_back_to_truncation_on_tiny_history() {
+        let gateway = gateway_with_texts("mock-chat-degenerate", &["reply"]);
+        let mut session = ChatSession::new("mock-chat-degenerate".to_string());
+        session.configure_budgets(
+            100_000,
+            1,
+            &wf_types::config::limits::CompactionLimits::default(),
+        );
+        session.set_overflow_strategy(OverflowStrategy::Summarize);
+        session.restore(vec![user_text("alpha")]);
+        // Two messages against a four-message verbatim tail: nothing to
+        // summarize, so the turn falls back to tail truncation.
+        let result = session
+            .send(&gateway, "next", None, None)
+            .await
+            .expect("send");
+        assert_eq!(result.content.as_deref(), Some("reply"));
+        assert_eq!(session.view_messages().len(), 1);
     }
 }

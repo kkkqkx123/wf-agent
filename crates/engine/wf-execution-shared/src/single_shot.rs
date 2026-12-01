@@ -10,10 +10,10 @@
 //! caller-provided allow-list ever execute; anything else the model emits
 //! becomes an error.
 
-use wf_llm::LlmGateway;
+use wf_llm::{message_builder::system_text, LlmGateway};
 use wf_tools::registry::ToolRegistry;
 use wf_types::llm::{LlmRequest, LlmResult};
-use wf_types::message::LlmToolCall;
+use wf_types::message::{LlmToolCall, Message};
 use wf_types::tool::{ToolExecutionOptions, ToolExecutionResult};
 
 use crate::error::{ExecutionSharedError, ExecutionSharedResult};
@@ -186,6 +186,41 @@ pub async fn generate_with_tools_once(
         generation,
         executions,
     })
+}
+
+/// Instruction heading a synchronous summary call: the model compresses
+/// the appended conversation into one compact replacement. Shared by every
+/// synchronous summarizer so wording never drifts per caller.
+pub const SUMMARY_INSTRUCTION: &str = "Summarize the conversation above concisely for context compression. Preserve key facts, decisions, user preferences, and open items. Write in the same language as the conversation. Keep the summary compact.";
+
+/// Summarize messages into one assistant message with a single tool-free
+/// model call. Synchronous counterpart of the pipeline summary chain for
+/// hosts without a compression signal path: no planning, no versioning,
+/// no write-back orchestration — the caller applies the returned message
+/// to its own store. Fails on empty input and on generation failure; the
+/// caller decides the fallback.
+pub async fn summarize_once(
+    gateway: &LlmGateway,
+    profile_id: &str,
+    messages: &[Message],
+    cancel: Option<tokio_util::sync::CancellationToken>,
+) -> ExecutionSharedResult<Message> {
+    if messages.is_empty() {
+        return Err(ExecutionSharedError::Internal(
+            "summary call requires at least one message".to_string(),
+        ));
+    }
+    if profile_id.trim().is_empty() {
+        return Err(ExecutionSharedError::Internal(
+            "summary call requires a profile id".to_string(),
+        ));
+    }
+    let mut request_messages = Vec::with_capacity(messages.len() + 1);
+    request_messages.push(system_text(SUMMARY_INSTRUCTION));
+    request_messages.extend(messages.iter().cloned());
+    let request = wf_types::llm::new_llm_request(profile_id.to_string(), request_messages);
+    let result = generate_text_once(gateway, &request, cancel).await?;
+    Ok(result.message)
 }
 
 /// Run one model generation without tools.

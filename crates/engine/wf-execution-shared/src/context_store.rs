@@ -615,12 +615,41 @@ pub async fn dispatch_unified_emission(
     (outcome, audit)
 }
 
+/// How one dispatch outcome treats pending state and backpressure.
+/// Single classification so every emitter branches and anchors on the
+/// same predicate instead of encoding the `Taken` rule twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionOutcomeDisposition {
+    /// The takeover ran: keep the pending plan and anchor the flight.
+    AnchorFlight,
+    /// An observer denied the signal: clear pending, record no streak.
+    ClearWithoutStreak,
+    /// No takeover exists: clear pending and count the no-taker streak.
+    ClearWithStreak,
+}
+
+/// Classify one dispatch outcome for pending handling and anchoring.
+/// The only branching rule emitters need: anchoring follows the
+/// classification instead of matching the outcome variants again.
+pub fn disposition_for_outcome(outcome: &CompressionSignalOutcome) -> CompactionOutcomeDisposition {
+    match outcome {
+        CompressionSignalOutcome::Taken => CompactionOutcomeDisposition::AnchorFlight,
+        CompressionSignalOutcome::Vetoed { .. } => {
+            CompactionOutcomeDisposition::ClearWithoutStreak
+        }
+        CompressionSignalOutcome::Untaken => CompactionOutcomeDisposition::ClearWithStreak,
+    }
+}
+
 /// Whether a dispatch outcome anchors backpressure. Single predicate so
 /// agent and workflow emitters agree: only `Taken` anchors a flight.
 /// Vetoed clears the pending plan without a no-taker streak; untaken keeps
 /// the audit with the no-taker marker without anchoring.
 pub fn emission_should_anchor(outcome: &CompressionSignalOutcome) -> bool {
-    matches!(outcome, CompressionSignalOutcome::Taken)
+    matches!(
+        disposition_for_outcome(outcome),
+        CompactionOutcomeDisposition::AnchorFlight
+    )
 }
 
 /// Stateless forced-safety-net plan shared by every forced emitter. The
@@ -1208,6 +1237,35 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, super::CompressionSettleOutcome::Timeout);
+    }
+
+    #[test]
+    fn outcome_disposition_anchors_only_on_taken() {
+        assert_eq!(
+            super::disposition_for_outcome(&super::CompressionSignalOutcome::Taken),
+            super::CompactionOutcomeDisposition::AnchorFlight
+        );
+        assert_eq!(
+            super::disposition_for_outcome(&super::CompressionSignalOutcome::Vetoed {
+                reason: "denied".to_string()
+            }),
+            super::CompactionOutcomeDisposition::ClearWithoutStreak
+        );
+        assert_eq!(
+            super::disposition_for_outcome(&super::CompressionSignalOutcome::Untaken),
+            super::CompactionOutcomeDisposition::ClearWithStreak
+        );
+        assert!(super::emission_should_anchor(
+            &super::CompressionSignalOutcome::Taken
+        ));
+        assert!(!super::emission_should_anchor(
+            &super::CompressionSignalOutcome::Vetoed {
+                reason: "denied".to_string()
+            }
+        ));
+        assert!(!super::emission_should_anchor(
+            &super::CompressionSignalOutcome::Untaken
+        ));
     }
 
     #[tokio::test]

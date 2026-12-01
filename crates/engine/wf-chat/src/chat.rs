@@ -7,11 +7,12 @@
 //! execution-record persistence. The request template carries no tools
 //! field, so a tool-carrying chat request cannot be constructed.
 //!
-//! Compression policy: unbounded with manual reset. This session never sets
-//! a model window, never emits a compression signal and never narrows its
-//! view: history grows until the caller resets it or moves it to another
-//! profile. Callers that need a bounded context must use the agent loop or
-//! a workflow LLM node instead of this primitive.
+//! Compression policy: unbounded with manual reset by default. This session
+//! never emits a compression signal and never runs a summary workflow:
+//! history grows until the caller resets it or moves it to another profile.
+//! Callers that opt into a bounded context via `configure_budgets` get a
+//! synchronous tail truncation on request assembly; callers needing summaries
+//! still use the agent loop or a workflow LLM node instead of this primitive.
 
 use wf_llm::{message_builder::user_text, LlmGateway};
 use wf_types::llm::{LlmGenerationParams, LlmRequest, LlmResult, TokenUsageStats};
@@ -64,9 +65,12 @@ pub fn tool_free_request(
 /// Caller-owned multi-turn chat session. All state lives here; nothing is
 /// shared with the agent loop or the checkpoint machinery.
 ///
-/// The session follows [`CHAT_COMPRESSION_POLICY`]: every turn appends to
-/// the history and the projected view stays full. Growth is unbounded by
-/// design; call [`ChatSession::reset`] to drop the history.
+/// The session follows [`CHAT_COMPRESSION_POLICY`] while unbounded: every
+/// turn appends to the history and the projected view stays full. Growth is
+/// unbounded by design; call [`ChatSession::reset`] to drop the history.
+/// After [`ChatSession::configure_budgets`] the session follows
+/// [`CHAT_BOUNDED_TAIL_POLICY`]: request assembly narrows the read
+/// projection to the largest fitting tail, history stays complete.
 pub struct ChatSession {
     template: ChatTemplate,
     conversation: ConversationSession,
@@ -134,6 +138,37 @@ impl ChatSession {
     /// The caller decides the tail depth; history stays replayable.
     pub fn truncate_view_to_tail(&mut self, last_n: usize) {
         self.conversation.truncate_view_to_tail(last_n);
+    }
+
+    /// Narrow the read projection until it fits the configured budget.
+    /// No-op for unbounded sessions. History stays complete; only the
+    /// read projection narrows. Returns whether the view changed.
+    pub fn ensure_within_budget(&mut self) -> bool {
+        let limit = self.conversation.context_limit();
+        if limit == 0 {
+            return false;
+        }
+        if self.conversation.history().is_empty() {
+            return false;
+        }
+        if self.conversation.view_token_estimate() <= limit {
+            return false;
+        }
+        let mut kept = 0usize;
+        let mut used = 0u64;
+        for message in self.conversation.history().iter().rev() {
+            used = used.saturating_add(wf_llm::count::estimate_message_tokens(message) as u64);
+            if used > limit {
+                break;
+            }
+            kept += 1;
+        }
+        let bounded = kept.max(1).min(self.conversation.history().len());
+        if bounded >= self.conversation.view_messages().len() {
+            return false;
+        }
+        self.conversation.truncate_view_to_tail(bounded);
+        true
     }
 
     /// Current read projection for persistence alongside history.
@@ -214,7 +249,10 @@ impl ChatSession {
 
     /// Tool-free request over the current projection. `tools` stays `None`, so
     /// a caller cannot smuggle tool definitions into a chat generation.
+    /// Bounded sessions truncate to the fitting tail first; unbounded
+    /// sessions keep the full projection.
     fn build_request(&mut self, execution_id: Option<&str>) -> LlmRequest {
+        self.ensure_within_budget();
         tool_free_request(
             &self.template,
             self.conversation.view_messages(),
@@ -527,5 +565,29 @@ mod tests {
         assert!(err.to_string().contains("non-empty"));
         assert_eq!(session.history(), before.as_slice());
         assert_eq!(session.template().profile_id, "chat-a");
+    }
+
+    #[test]
+    fn unbounded_session_never_truncates_on_request() {
+        let mut session = ChatSession::new("mock-chat".to_string());
+        session.restore(vec![user_text("first"), user_text("second")]);
+        assert!(!session.ensure_within_budget());
+        let request = session.begin_turn("third", &[], None).expect("request");
+        assert_eq!(request.messages.len(), 3);
+        assert_eq!(session.history().len(), 3);
+    }
+
+    #[test]
+    fn bounded_session_truncates_to_fitting_tail_and_keeps_history() {
+        let mut session = ChatSession::new("mock-chat".to_string());
+        session.restore(vec![user_text("alpha"), user_text("beta"), user_text("gamma")]);
+        let full = session.hot_estimate();
+        assert!(full > 0);
+        session.configure_budgets(100_000, 1, &wf_types::config::limits::CompactionLimits::default());
+        assert!(session.is_over_budget());
+        assert!(session.ensure_within_budget());
+        assert_eq!(session.history().len(), 3);
+        assert!(session.hot_estimate() <= 1 || session.view_messages().len() == 1);
+        assert_eq!(session.compression_policy(), CHAT_BOUNDED_TAIL_POLICY);
     }
 }

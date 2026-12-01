@@ -259,16 +259,18 @@ impl AgentIterationCoordinator {
         let _ = bus.publish(audit);
         let mut session = entity.conversation().write().await;
         session.mark_compression_emitted(version);
-        match outcome {
-            wf_execution_shared::CompressionSignalOutcome::Taken => {
+        match wf_execution_shared::disposition_for_outcome(&outcome) {
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
                 session.reset_compression_no_taker();
                 session.begin_compression_flight(version, true);
             }
-            wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
-                tracing::warn!("forced compression vetoed at version {version}: {reason}");
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
+                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+                    tracing::warn!("forced compression vetoed at version {version}: {reason}");
+                }
                 session.clear_pending_compaction();
             }
-            wf_execution_shared::CompressionSignalOutcome::Untaken => {
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
                 session.clear_pending_compaction();
                 let streak = session.record_compression_no_taker();
                 wf_execution_shared::report_no_taker(
@@ -615,22 +617,25 @@ impl AgentIterationCoordinator {
         }
         let mut session = entity.conversation().write().await;
         session.mark_compression_emitted(version);
-        // Backpressure anchors only on `Taken` (shared predicate); a vetoed
+        // Backpressure anchors only on the shared disposition; a denied
         // signal clears the pending plan without a no-taker streak, and
         // without a taker nothing settles the flight.
-        match &outcome {
-            wf_execution_shared::CompressionSignalOutcome::Taken => {
+        let disposition = wf_execution_shared::disposition_for_outcome(&outcome);
+        match &disposition {
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
                 session.reset_compression_no_taker();
                 session.begin_compression_flight(version, false);
             }
-            wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
-                tracing::warn!(
-                    "compaction signal vetoed at version {version}: {reason}; \
-                     pending plan cleared without anchoring a flight"
-                );
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
+                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+                    tracing::warn!(
+                        "compaction signal vetoed at version {version}: {reason}; \
+                         pending plan cleared without anchoring a flight"
+                    );
+                }
                 session.clear_pending_compaction();
             }
-            wf_execution_shared::CompressionSignalOutcome::Untaken => {
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
                 session.clear_pending_compaction();
                 let streak = session.record_compression_no_taker();
                 wf_execution_shared::report_no_taker(
@@ -640,7 +645,10 @@ impl AgentIterationCoordinator {
                 );
             }
         }
-        wf_execution_shared::emission_should_anchor(&outcome)
+        matches!(
+            disposition,
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
+        )
     }
 
     /// Count one emitted compaction signal on the shared metrics registry

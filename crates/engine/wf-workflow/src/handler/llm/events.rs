@@ -285,19 +285,22 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         ),
     )
     .ok();
-    match &outcome {
-        wf_execution_shared::CompressionSignalOutcome::Taken => {}
-        wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
-            tracing::warn!(
-                execution_id = %ctx.execution_id,
-                node_id = %ctx.node_id,
-                target = %target,
-                reason = %reason,
-                "forced compression signal vetoed; audit event kept with cancelled marker, flight not anchored"
-            );
+    let disposition = wf_execution_shared::disposition_for_outcome(&outcome);
+    match &disposition {
+        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {}
+        wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
+            if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+                tracing::warn!(
+                    execution_id = %ctx.execution_id,
+                    node_id = %ctx.node_id,
+                    target = %target,
+                    reason = %reason,
+                    "forced compression signal vetoed; audit event kept with cancelled marker, flight not anchored"
+                );
+            }
             crate::message_context::clear_pending_compaction(&ctx.variables, &target);
         }
-        wf_execution_shared::CompressionSignalOutcome::Untaken => {
+        wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
             crate::message_context::clear_pending_compaction(&ctx.variables, &target);
             tracing::warn!(
                 execution_id = %ctx.execution_id,
@@ -310,13 +313,16 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
     message_context::mark_compression_emitted(&ctx.variables, &target, array_version);
     if let Some(ref tracker) = ctx.token_tracker {
         let mut tracker = tracker.lock().await;
-        // Shared anchor predicate: only `Taken` anchors a flight.
-        if wf_execution_shared::emission_should_anchor(&outcome) {
+        // Shared disposition: only the anchored case starts a flight.
+        if matches!(
+            disposition,
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
+        ) {
             tracker.reset_no_taker(&target);
             tracker.begin_compression_flight(&target, array_version, true);
         } else if matches!(
-            outcome,
-            wf_execution_shared::CompressionSignalOutcome::Untaken
+            disposition,
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak
         ) {
             let streak = tracker.record_no_taker(&target);
             wf_execution_shared::report_forced_no_taker(&target, streak);

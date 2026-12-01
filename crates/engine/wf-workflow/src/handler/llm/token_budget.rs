@@ -485,28 +485,35 @@ pub async fn emit_token_usage_events(
                 ),
             )
             .ok();
-            match &outcome {
-                wf_execution_shared::CompressionSignalOutcome::Taken => {
+            match wf_execution_shared::disposition_for_outcome(&outcome) {
+                wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
                     tracker.reset_no_taker(&context_id);
                 }
-                wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
-                    tracing::warn!(
-                        execution_id = %ctx.execution_id,
-                        node_id = %ctx.node_id,
-                        target = %context_id,
-                        reason = %reason,
-                        "compression signal vetoed; flight not anchored"
-                    );
+                wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
+                    if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } =
+                        &outcome
+                    {
+                        tracing::warn!(
+                            execution_id = %ctx.execution_id,
+                            node_id = %ctx.node_id,
+                            target = %context_id,
+                            reason = %reason,
+                            "compression signal vetoed; flight not anchored"
+                        );
+                    }
                     message_context::clear_pending_compaction(&ctx.variables, &context_id);
                 }
-                wf_execution_shared::CompressionSignalOutcome::Untaken => {
+                wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
                     message_context::clear_pending_compaction(&ctx.variables, &context_id);
                     let streak = tracker.record_no_taker(&context_id);
                     wf_execution_shared::report_no_taker(&context_id, version, streak);
                 }
             }
             message_context::mark_compression_emitted(&ctx.variables, &context_id, version);
-            if wf_execution_shared::emission_should_anchor(&outcome) {
+            if matches!(
+                wf_execution_shared::disposition_for_outcome(&outcome),
+                wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
+            ) {
                 tracker.begin_compression_flight(&context_id, version, false);
             }
             if let Some(ref metrics) = ctx.metrics {
@@ -661,28 +668,33 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             ),
         )
         .ok();
-        match &outcome {
-            wf_execution_shared::CompressionSignalOutcome::Taken => {
+        match wf_execution_shared::disposition_for_outcome(&outcome) {
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
                 tracker.reset_no_taker(context_id);
             }
-            wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
-                tracing::warn!(
-                    execution_id = %ctx.execution_id,
-                    node_id = %ctx.node_id,
-                    target = %context_id,
-                    reason = %reason,
-                    "writer compression signal vetoed; flight not anchored"
-                );
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak => {
+                if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
+                    tracing::warn!(
+                        execution_id = %ctx.execution_id,
+                        node_id = %ctx.node_id,
+                        target = %context_id,
+                        reason = %reason,
+                        "writer compression signal vetoed; flight not anchored"
+                    );
+                }
                 message_context::clear_pending_compaction(&ctx.variables, context_id);
             }
-            wf_execution_shared::CompressionSignalOutcome::Untaken => {
+            wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
                 message_context::clear_pending_compaction(&ctx.variables, context_id);
                 let streak = tracker.record_no_taker(context_id);
                 wf_execution_shared::report_no_taker(context_id, version, streak);
             }
         }
         message_context::mark_compression_emitted(&ctx.variables, context_id, version);
-        if wf_execution_shared::emission_should_anchor(&outcome) {
+        if matches!(
+            wf_execution_shared::disposition_for_outcome(&outcome),
+            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
+        ) {
             tracker.begin_compression_flight(context_id, version, false);
         }
         if let Some(ref metrics) = ctx.metrics {

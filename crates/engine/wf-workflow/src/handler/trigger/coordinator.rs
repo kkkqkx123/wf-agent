@@ -468,19 +468,20 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         event,
         &format!("workflow={} trigger={} compression-requested", ctx.execution_id, context_id),
     );
-    match &outcome {
-        wf_execution_shared::CompressionSignalOutcome::Taken => {
+    match wf_execution_shared::disposition_for_outcome(&outcome) {
+        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {
             tracker.reset_no_taker(context_id);
         }
-        wf_execution_shared::CompressionSignalOutcome::Vetoed { .. } => {
-            crate::message_context::clear_pending_compaction(&ctx.variables, context_id);
-        }
-        wf_execution_shared::CompressionSignalOutcome::Untaken => {
+        wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak
+        | wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
             crate::message_context::clear_pending_compaction(&ctx.variables, context_id);
         }
     }
     crate::message_context::mark_compression_emitted(&ctx.variables, context_id, version);
-    if wf_execution_shared::emission_should_anchor(&outcome) {
+    if matches!(
+        wf_execution_shared::disposition_for_outcome(&outcome),
+        wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight
+    ) {
         tracker.begin_compression_flight(context_id, version, false);
     }
     if let Ok(value) = serde_json::to_value(tracker.state()) {

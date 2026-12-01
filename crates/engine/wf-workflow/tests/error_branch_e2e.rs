@@ -105,6 +105,7 @@ fn options() -> WorkflowExecutionOptions {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     }
 }
 
@@ -650,6 +651,7 @@ async fn suspend_parks_and_resumes_from_branch_target() {
             node_timeout: None,
             max_pause_duration: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
             max_navigation_multiplier: None,
         },
         handlers: world.handlers.clone(),

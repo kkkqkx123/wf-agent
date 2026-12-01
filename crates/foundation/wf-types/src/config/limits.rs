@@ -33,6 +33,8 @@ pub struct WorkflowLimits {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_max_iterations_cap: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_max_revisits_per_node: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_default_max_iterations: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_navigation_multiplier: Option<u32>,

@@ -34,6 +34,7 @@ pub fn persist_totals(
             "max_pause_duration": options.max_pause_duration,
             "max_navigation_multiplier": options.max_navigation_multiplier,
             "loop_max_iterations_cap": options.loop_max_iterations_cap,
+            "cycle_max_revisits_per_node": options.cycle_max_revisits_per_node,
         }),
     );
 }
@@ -228,6 +229,10 @@ pub fn continuation_options(
         .get("loop_max_iterations_cap")
         .and_then(|v| v.as_u64())
         .map(|v| v as u32);
+    options.cycle_max_revisits_per_node = budgets
+        .get("cycle_max_revisits_per_node")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32);
     options.max_execution_time = match budgets.get("max_execution_time").and_then(|v| v.as_u64()) {
         Some(total) if total > 0 => {
             let remaining = total.saturating_sub(elapsed_ms);
@@ -280,6 +285,7 @@ fn unbudgeted() -> wf_types::workflow_execution::WorkflowExecutionOptions {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     }
 }
 
@@ -303,6 +309,7 @@ mod tests {
             max_pause_duration: Some(500),
             max_navigation_multiplier: Some(7),
             loop_max_iterations_cap: Some(100),
+            cycle_max_revisits_per_node: Some(3),
         }
     }
 
@@ -319,6 +326,7 @@ mod tests {
         assert_eq!(next.max_pause_duration, Some(500));
         assert_eq!(next.max_navigation_multiplier, Some(7));
         assert_eq!(next.loop_max_iterations_cap, Some(100));
+        assert_eq!(next.cycle_max_revisits_per_node, Some(3));
         assert_eq!(next.max_steps, None);
     }
 

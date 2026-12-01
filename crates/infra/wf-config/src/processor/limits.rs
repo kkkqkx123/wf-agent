@@ -28,6 +28,7 @@ pub const AGENT_MAX_PAUSE_DURATION_MS_DEFAULT: u64 = 0;
 pub const WORKFLOW_LOOP_MAX_ITERATIONS_CAP_DEFAULT: u32 = 10_000;
 pub const WORKFLOW_LOOP_DEFAULT_MAX_ITERATIONS_DEFAULT: u32 = 100;
 pub const WORKFLOW_MAX_NAVIGATION_MULTIPLIER_DEFAULT: u32 = 5;
+pub const WORKFLOW_CYCLE_MAX_REVISITS_DEFAULT: u32 = 5;
 pub const WORKFLOW_MAX_CONCURRENT_DEFAULT: u32 = 0;
 
 pub const EXEC_NODE_TIMEOUT_MS_DEFAULT: u64 = 30_000;
@@ -84,6 +85,9 @@ pub fn merge_limits_with_defaults(user: &LimitsConfig) -> LimitsConfig {
         max_navigation_multiplier: user_workflow
             .and_then(|w| w.max_navigation_multiplier)
             .or(Some(WORKFLOW_MAX_NAVIGATION_MULTIPLIER_DEFAULT)),
+        cycle_max_revisits_per_node: user_workflow
+            .and_then(|w| w.cycle_max_revisits_per_node)
+            .or(Some(WORKFLOW_CYCLE_MAX_REVISITS_DEFAULT)),
         max_concurrent: user_workflow
             .and_then(|w| w.max_concurrent)
             .or(Some(WORKFLOW_MAX_CONCURRENT_DEFAULT)),
@@ -206,6 +210,9 @@ pub fn validate_limits_config(config: &LimitsConfig) -> ConfigResult<()> {
         }
         if let Some(multiplier) = workflow.max_navigation_multiplier {
             validate_min(multiplier, 1, "limits.workflow.max_navigation_multiplier")?;
+        }
+        if let Some(revisits) = workflow.cycle_max_revisits_per_node {
+            validate_min(revisits, 1, "limits.workflow.cycle_max_revisits_per_node")?;
         }
     }
     if let Some(ref exec) = config.execution_defaults {
@@ -334,6 +341,7 @@ mod tests {
         assert_eq!(workflow.loop_max_iterations_cap, Some(10000));
         assert_eq!(workflow.loop_default_max_iterations, Some(100));
         assert_eq!(workflow.max_navigation_multiplier, Some(5));
+        assert_eq!(workflow.cycle_max_revisits_per_node, Some(5));
         assert_eq!(workflow.max_concurrent, Some(0));
         let exec = merged.execution_defaults.unwrap();
         assert_eq!(exec.node_timeout_ms, Some(30000));

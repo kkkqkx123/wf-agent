@@ -112,6 +112,7 @@ async fn test_execute_then_resume() {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         },
         handlers: handlers.clone(),
         tool_registry: tool_registry.clone(),
@@ -198,6 +199,7 @@ async fn test_checkpoints_disabled_execution_skips_checkpointing() {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         },
         handlers,
         tool_registry: Arc::new(wf_tools::registry::ToolRegistry::new()),
@@ -231,6 +233,7 @@ fn options_with(input: Option<Value>) -> WorkflowExecutionOptions {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     }
 }
 

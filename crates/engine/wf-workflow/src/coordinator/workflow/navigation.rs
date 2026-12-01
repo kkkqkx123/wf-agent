@@ -11,8 +11,9 @@ impl WorkflowCoordinator {
     /// Loop-aware navigation backstop. Tracks two separate counters:
     ///
     /// 1. **`navigation_count`**: Counts node navigations *outside* any loop
-    ///    body. Cycles in DAG edges that never pass through a LOOP_START node
-    ///    keep accumulating and eventually trip the detector.
+    ///    body. Free cycles without a LOOP_START node also accumulate here
+    ///    and trip the detector once they exceed the budget, so the counter
+    ///    stays a global safety net for data-driven handoffs as well.
     ///
     /// 2. **`loop_navigation_count`**: Counts node navigations *inside* the
     ///    current loop body. Reset each time a LOOP_START is re-entered.
@@ -21,7 +22,7 @@ impl WorkflowCoordinator {
     ///    would trigger at 500 iterations within a single pass).
     ///
     /// Both counters use `total_node_count * max_navigation_multiplier` as
-    /// the budget.
+    /// the budget. Per-node revisit counts bound free cycles more directly.
     pub(super) fn check_navigation_backstop(&mut self, node_id: &str) -> WorkflowResult<()> {
         let node_type = self
             .traversal
@@ -79,7 +80,9 @@ impl WorkflowCoordinator {
     /// completed nodes: a completed node re-executes when a loop is active
     /// and the node belongs to an earlier iteration (missing from the current
     /// iteration's completion list) or is a loop control node
-    /// (LOOP_START/LOOP_END, always idempotent). Completed-node skipping
+    /// (LOOP_START/LOOP_END, always idempotent). Free cycles without a loop
+    /// frame re-execute while the per-node revisit budget lasts, so a
+    /// receiver can ask a sender to answer again. Completed-node skipping
     /// otherwise applies (checkpoint resume semantics). Returns `true` when
     /// the caller should `continue` the main loop.
     pub(super) async fn skip_completed_node(
@@ -98,6 +101,11 @@ impl WorkflowCoordinator {
             .as_ref()
             .is_some_and(|s| is_loop_control || !s.iteration_nodes.iter().any(|n| n == node_id));
         if self.completed_nodes.iter().any(|n| n == node_id) && !reexec_in_loop {
+            let visits = self.node_visit_counts.get(node_id).copied().unwrap_or(0);
+            let budget = self.cycle_max_revisits_per_node.max(1);
+            if visits < budget {
+                return Ok(false);
+            }
             self.emit_event(
                 event_bus,
                 wf_types::events::EventType::NodeSkipped,

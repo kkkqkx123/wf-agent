@@ -31,6 +31,12 @@ pub struct WorkflowExecutionOptions {
     /// LOOP_START, so this only bounds accidental cycles. `None` = default 5.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_navigation_multiplier: Option<u32>,
+    /// Per-node revisit budget for free cycles (for example a receiver
+    /// asking a sender to answer again). Each successful execution counts
+    /// once; revisits beyond the budget are skipped. `None` falls back to
+    /// the navigation multiplier default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_max_revisits_per_node: Option<u32>,
     /// Runtime-injected cap on `max_iterations` for LOOP_START nodes.
     /// Overrides the engine's built-in constant when set; `None` falls back
     /// to the engine default (10000).

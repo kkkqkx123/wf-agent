@@ -305,6 +305,54 @@ fn plugin_node_types_pass_without_config_inspection() {
 }
 
 #[test]
+fn llm_validates_message_handoff_modes() {
+    assert!(validate_node_config(
+        "LLM",
+        "n1",
+        Some(&serde_json::json!({
+            "profile_id": "mock",
+            "message_inputs": [{"source_context_id": "sender", "include_history": true}],
+            "message_outputs": [{"target_context_id": "shared", "output_mode": "append"}],
+            "include_history": true,
+            "output_mode": "replace",
+        })),
+    )
+    .is_empty());
+
+    let errors = validate_node_config(
+        "LLM",
+        "n1",
+        Some(&serde_json::json!({
+            "profile_id": "mock",
+            "message_inputs": [{"source_context_id": ""}],
+        })),
+    );
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("source_context_id")));
+
+    let errors = validate_node_config(
+        "LLM",
+        "n1",
+        Some(&serde_json::json!({
+            "profile_id": "mock",
+            "message_outputs": [{"target_context_id": "shared", "output_mode": "merge"}],
+        })),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("output_mode")));
+
+    let errors = validate_node_config(
+        "AGENT_LOOP",
+        "a",
+        Some(&serde_json::json!({
+            "inline_definition": {"config": {"profile_id": "mock"}},
+            "message_inputs": [{"source_context_id": "sender", "include_history": "yes"}],
+        })),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("include_history")));
+}
+
+#[test]
 fn llm_rejects_invalid_violation_policy() {
     let ok = validate_node_config(
         "LLM",

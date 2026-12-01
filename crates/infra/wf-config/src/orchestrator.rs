@@ -490,6 +490,12 @@ impl ConfigOrchestratorLoaded {
                             l.max_navigation_multiplier = Some(limit)
                         });
                     }
+                    "limits_workflow_cycle_max_revisits_per_node" => {
+                        let limit = env_u32(key, value)?;
+                        set_workflow_limit(&mut config.limits, |l| {
+                            l.cycle_max_revisits_per_node = Some(limit)
+                        });
+                    }
                     "limits_exec_node_timeout_ms" => {
                         let timeout = env_u64(key, value)?;
                         set_exec_default(&mut config.limits, |l| l.node_timeout_ms = Some(timeout));

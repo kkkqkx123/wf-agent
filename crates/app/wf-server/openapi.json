@@ -63620,6 +63620,14 @@
       "ExecuteBody": {
         "type": "object",
         "properties": {
+          "cycle_max_revisits_per_node": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 1
+          },
           "debug": {
             "type": [
               "boolean",

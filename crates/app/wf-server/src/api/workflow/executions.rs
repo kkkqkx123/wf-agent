@@ -105,6 +105,9 @@ pub struct ExecuteBody {
     #[serde(default)]
     #[schema(minimum = 1)]
     pub(crate) loop_max_iterations_cap: Option<u32>,
+    #[serde(default)]
+    #[schema(minimum = 1)]
+    pub(crate) cycle_max_revisits_per_node: Option<u32>,
     /// Debug marker for direct subworkflow runs. Metadata only; the engine
     /// never reads it for budgets or scheduling.
     #[serde(default)]
@@ -149,6 +152,7 @@ fn execution_options(
         || body.max_pause_duration.is_some()
         || body.max_navigation_multiplier.is_some()
         || body.loop_max_iterations_cap.is_some()
+        || body.cycle_max_revisits_per_node.is_some()
         || file_scope.is_some();
     if !has_runtime {
         return Ok((None, directory));
@@ -165,6 +169,7 @@ fn execution_options(
             max_pause_duration: body.max_pause_duration,
             max_navigation_multiplier: body.max_navigation_multiplier,
             loop_max_iterations_cap: body.loop_max_iterations_cap,
+            cycle_max_revisits_per_node: body.cycle_max_revisits_per_node,
         }),
         directory,
     ))

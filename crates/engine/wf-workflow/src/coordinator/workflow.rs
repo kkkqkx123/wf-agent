@@ -47,6 +47,12 @@ pub struct WorkflowCoordinator {
     pub(super) in_loop_body: bool,
     pub(super) total_node_count: u32,
     pub(super) max_navigation_multiplier: u32,
+    /// Per-node successful execution counts backing free-cycle revisits.
+    /// Linear flows never revisit, so the map stays at one per node there.
+    pub(super) node_visit_counts: HashMap<String, u32>,
+    /// Max successful executions of one node within a single run. Free
+    /// cycles (receiver asking sender to answer again) consume this budget.
+    pub(super) cycle_max_revisits_per_node: u32,
     pub(super) checkpoint: Option<WorkflowCheckpointIntegration>,
     /// Optional write point for the persisted `WorkflowExecution` record;
     /// wired by the application (via `wf-api`) so the coordinator persists
@@ -134,6 +140,10 @@ impl WorkflowCoordinator {
 
         let total_node_count = traversal.node_count() as u32;
         let max_navigation_multiplier = ctx.options.max_navigation_multiplier.unwrap_or(5);
+        let cycle_max_revisits_per_node = ctx
+            .options
+            .cycle_max_revisits_per_node
+            .unwrap_or(max_navigation_multiplier);
 
         // Publish the runtime-injected loop iteration cap through the shared
         // variable table so LOOP_START handlers resolve it per execution.
@@ -174,6 +184,8 @@ impl WorkflowCoordinator {
             in_loop_body: false,
             total_node_count,
             max_navigation_multiplier,
+            node_visit_counts: HashMap::new(),
+            cycle_max_revisits_per_node,
             checkpoint: None,
             state_manager: None,
             fork_branch_progress: None,
@@ -215,6 +227,7 @@ impl WorkflowCoordinator {
                 Vec::new()
             }
         };
+        self.node_visit_counts = Self::visit_counts_from_completed(&self.completed_nodes);
         self.entity = Some(entity);
         self
     }
@@ -230,6 +243,7 @@ impl WorkflowCoordinator {
                 Vec::new()
             }
         };
+        self.node_visit_counts = Self::visit_counts_from_completed(&self.completed_nodes);
         self.entity = Some(entity);
         self
     }
@@ -269,9 +283,20 @@ impl WorkflowCoordinator {
         &self.completed_nodes
     }
 
+    /// Rebuild per-node visit counts from the completed list. Duplicates
+    /// come from free-cycle revisits, so frequencies are the budget basis.
+    fn visit_counts_from_completed(completed: &[String]) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for node_id in completed {
+            *counts.entry(node_id.clone()).or_insert(0) += 1;
+        }
+        counts
+    }
+
     /// Resume from a restored checkpoint snapshot: seed completed node
     /// outputs and restart at the checkpointed node. Completed nodes are
-    /// skipped by the main loop; their outputs feed the edges downstream.
+    /// skipped by the main loop within the revisit budget; their outputs
+    /// feed the edges downstream.
     pub fn resume_from(
         &mut self,
         snapshot: &wf_types::checkpoint::workflow::WorkflowExecutionStateSnapshot,
@@ -289,6 +314,7 @@ impl WorkflowCoordinator {
                 self.current_node_id = Some(node_id.clone());
             }
         }
+        self.node_visit_counts = Self::visit_counts_from_completed(&self.completed_nodes);
     }
 
     /// Drive the workflow graph to completion.
@@ -597,6 +623,7 @@ mod tests {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         }
     }
 
@@ -1047,6 +1074,150 @@ mod tests {
         let result = run_with_retry(flaky_graph(), options(), handlers, None).await;
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1, "no policy = single shot");
+    }
+
+    struct CountingHandler {
+        visits: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl NodeHandler for CountingHandler {
+        fn node_type(&self) -> StaticNodeType {
+            StaticNodeType::Variable
+        }
+
+        async fn execute(
+            &self,
+            ctx: &mut wf_execution_shared::context::NodeExecutionContext,
+        ) -> wf_execution_shared::error::ExecutionSharedResult<
+            wf_execution_shared::context::NodeExecutionResult,
+        > {
+            self.visits.lock().unwrap().push(ctx.node_id.clone());
+            Ok(wf_execution_shared::context::NodeExecutionResult::simple(
+                ctx.input.clone(),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn free_cycle_revisits_up_to_budget_before_backstop() {
+        let visits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(CountingHandler {
+                visits: visits.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("a", "VARIABLE", Value::Null),
+                node("b", "VARIABLE", Value::Null),
+            ],
+            edges: vec![edge("start", "a"), edge("a", "b"), edge("b", "a")],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec![],
+            error_default: None,
+        };
+        let mut opts = options();
+        opts.cycle_max_revisits_per_node = Some(2);
+        opts.max_navigation_multiplier = Some(20);
+        let err = run(g, opts, handlers)
+            .await
+            .expect_err("unbounded cycle must eventually trip the backstop");
+        assert!(
+            err.to_string().contains("Infinite loop detected"),
+            "unexpected error: {err}"
+        );
+        let visits = visits.lock().unwrap().clone();
+        assert_eq!(
+            visits.iter().filter(|n| *n == "a").count(),
+            2,
+            "sender must re-execute within the revisit budget: {visits:?}"
+        );
+        assert_eq!(
+            visits.iter().filter(|n| *n == "b").count(),
+            2,
+            "receiver must re-execute within the revisit budget: {visits:?}"
+        );
+    }
+
+    struct HandoffHandler {
+        visits: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl NodeHandler for HandoffHandler {
+        fn node_type(&self) -> StaticNodeType {
+            StaticNodeType::Variable
+        }
+
+        async fn execute(
+            &self,
+            ctx: &mut wf_execution_shared::context::NodeExecutionContext,
+        ) -> wf_execution_shared::error::ExecutionSharedResult<
+            wf_execution_shared::context::NodeExecutionResult,
+        > {
+            self.visits.lock().unwrap().push(ctx.node_id.clone());
+            if ctx.node_id == "b" {
+                let round = self
+                    .visits
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|n| *n == "b")
+                    .count();
+                let target = if round <= 1 { "a" } else { "end" };
+                return Ok(
+                    wf_execution_shared::context::NodeExecutionResult::with_next_nodes(
+                        ctx.input.clone(),
+                        vec![target.to_string()],
+                    ),
+                );
+            }
+            Ok(wf_execution_shared::context::NodeExecutionResult::simple(
+                ctx.input.clone(),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn free_cycle_exits_through_handler_directed_next_node() {
+        let visits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(HandoffHandler {
+                visits: visits.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("a", "VARIABLE", Value::Null),
+                node("b", "VARIABLE", Value::Null),
+                node("end", "END", Value::Null),
+            ],
+            edges: vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                edge("b", "end"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end".to_string()],
+            error_default: None,
+        };
+        let result = run(g, options(), handlers).await;
+        assert!(
+            result.is_ok(),
+            "directed cycle must exit cleanly: {result:?}"
+        );
+        let visits = visits.lock().unwrap().clone();
+        assert_eq!(
+            visits,
+            vec!["a", "b", "a", "b"],
+            "sender and receiver interleave before the directed exit: {visits:?}"
+        );
     }
 
     #[tokio::test]

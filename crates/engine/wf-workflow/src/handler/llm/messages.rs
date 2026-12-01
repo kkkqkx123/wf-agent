@@ -167,8 +167,10 @@ pub fn read_context_id(config: &Value) -> &str {
 
 /// Collect the initial message list for the request:
 /// system prompt, optional transform-context injection, messages from the
-/// named context (default `current`), inline `messages` config, and finally
-/// the node input when nothing else produced messages.
+/// named context (default `current`) plus optional `message_inputs` sources,
+/// inline `messages` config, and finally the node input when nothing else
+/// produced messages. `include_history` on the config or on a single
+/// `message_inputs` entry reads the archived plus active merge.
 pub fn build_messages(ctx: &NodeExecutionContext) -> WorkflowResult<Vec<Message>> {
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     let mut messages: Vec<Message> = Vec::new();
@@ -190,9 +192,27 @@ pub fn build_messages(ctx: &NodeExecutionContext) -> WorkflowResult<Vec<Message>
     }
 
     let context_id = read_context_id(config);
-    let context_messages = message_context::get_context(&ctx.variables, context_id);
+    let include_history = message_context::config_includes_history(config);
+    let context_messages =
+        message_context::get_context_selected(&ctx.variables, context_id, include_history);
     if !context_messages.is_empty() {
         messages.extend(context_messages);
+    }
+
+    if let Some(inputs) = config.get("message_inputs").and_then(|v| v.as_array()) {
+        for entry in inputs {
+            let source = entry.get("source_context_id").and_then(|v| v.as_str());
+            if let Some(source) = source {
+                if source == context_id {
+                    continue;
+                }
+                messages.extend(message_context::get_context_selected(
+                    &ctx.variables,
+                    source,
+                    message_context::message_input_includes_history(entry),
+                ));
+            }
+        }
     }
 
     if let Some(msgs) = config.get("messages").and_then(|v| v.as_array()) {

@@ -132,6 +132,10 @@ pub fn validate_runtime_options(
             "loop_max_iterations_cap",
             options.loop_max_iterations_cap.map(|v| v as u64),
         ),
+        (
+            "cycle_max_revisits_per_node",
+            options.cycle_max_revisits_per_node.map(|v| v as u64),
+        ),
     ];
     let issues: Vec<String> = positive
         .into_iter()
@@ -676,6 +680,7 @@ pub(crate) fn default_options() -> WorkflowExecutionOptions {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     }
 }
 

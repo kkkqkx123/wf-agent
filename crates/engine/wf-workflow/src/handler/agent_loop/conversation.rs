@@ -16,11 +16,14 @@ use wf_types::message::Message;
 use crate::message_context;
 
 /// Collect the initial conversation: inline `conversation` messages plus all
-/// messages from the named contexts listed in `message_inputs`. Stale tool
-/// announcements are stripped downstream; formal activation and interception
-/// flow through workflow variables into the coordinator merged notice.
-/// Volatile tail lifecycle belongs downstream: exposure normalization and
-/// prompt assembly drop stale tails before the fresh tail is assembled.
+/// messages from the named contexts listed in `message_inputs`. Each entry
+/// may set `include_history` to read the archived plus active merge instead
+/// of the active view only, so repeated handoffs keep earlier rounds
+/// visible. Stale tool announcements are stripped downstream; formal
+/// activation and interception flow through workflow variables into the
+/// coordinator merged notice. Volatile tail lifecycle belongs downstream:
+/// exposure normalization and prompt assembly drop stale tails before the
+/// fresh tail is assembled.
 pub(crate) fn collect_initial_conversation(ctx: &NodeExecutionContext) -> Vec<Message> {
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     let mut conversation: Vec<Message> = Vec::new();
@@ -37,7 +40,11 @@ pub(crate) fn collect_initial_conversation(ctx: &NodeExecutionContext) -> Vec<Me
         for entry in inputs {
             let source = entry.get("source_context_id").and_then(|v| v.as_str());
             if let Some(source) = source {
-                conversation.extend(message_context::get_context(&ctx.variables, source));
+                conversation.extend(message_context::get_context_selected(
+                    &ctx.variables,
+                    source,
+                    message_context::message_input_includes_history(entry),
+                ));
             }
         }
     }
@@ -135,16 +142,23 @@ pub(crate) fn normalize_conversation_for_target(
 }
 
 /// Export the final conversation to the target contexts declared in
-/// `message_outputs`. The export bumps the target array versions, so the
-/// outer arrays resume compression ownership here; the inner session must
-/// no longer emit for the exported content after this point.
+/// `message_outputs`. Each entry may set `output_mode` to `append` to keep
+/// earlier rounds in the active view; the default `replace` archives the
+/// previous active view first. The export bumps the target array versions,
+/// so the outer arrays resume compression ownership here; the inner session
+/// must no longer emit for the exported content after this point.
 pub(crate) fn export_conversation(ctx: &NodeExecutionContext, conversation: &[Message]) {
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     if let Some(outputs) = config.get("message_outputs").and_then(|v| v.as_array()) {
         for entry in outputs {
             let target = entry.get("target_context_id").and_then(|v| v.as_str());
             if let Some(target) = target {
-                message_context::register_context(&ctx.variables, target, conversation.to_vec());
+                message_context::write_context_selected(
+                    &ctx.variables,
+                    target,
+                    conversation.to_vec(),
+                    message_context::message_output_is_append(entry),
+                );
             }
         }
     }
@@ -186,5 +200,67 @@ mod tests {
         }));
         let conversation = collect_initial_conversation(&ctx);
         assert_eq!(conversation.len(), 1);
+    }
+
+    fn test_message(text: &str) -> Message {
+        Message {
+            id: wf_types::Id::new(),
+            role: wf_types::message::MessageRole::User,
+            content: wf_types::message::MessageContentValue::Text(text.to_string()),
+            timestamp: wf_common::now(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn handoff_input_merges_history_only_when_requested() {
+        let vars = std::sync::Arc::new(dashmap::DashMap::new());
+        message_context::append_context(&vars, "sender", vec![test_message("first")]);
+        message_context::register_context(&vars, "sender", vec![test_message("second")]);
+        let active_ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "agent".to_string(),
+            StaticNodeType::AgentLoop,
+            Value::Null,
+            vars.clone(),
+        )
+        .with_node_config(serde_json::json!({
+            "message_inputs": [{"source_context_id": "sender"}]
+        }));
+        assert_eq!(collect_initial_conversation(&active_ctx).len(), 1);
+        let history_ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "agent".to_string(),
+            StaticNodeType::AgentLoop,
+            Value::Null,
+            vars,
+        )
+        .with_node_config(serde_json::json!({
+            "message_inputs": [{"source_context_id": "sender", "include_history": true}]
+        }));
+        assert_eq!(collect_initial_conversation(&history_ctx).len(), 2);
+    }
+
+    #[test]
+    fn handoff_export_appends_when_requested() {
+        let vars = std::sync::Arc::new(dashmap::DashMap::new());
+        let ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "agent".to_string(),
+            StaticNodeType::AgentLoop,
+            Value::Null,
+            vars.clone(),
+        )
+        .with_node_config(serde_json::json!({
+            "message_outputs": [{"target_context_id": "shared", "output_mode": "append"}]
+        }));
+        export_conversation(&ctx, &[test_message("first")]);
+        export_conversation(&ctx, &[test_message("second")]);
+        assert_eq!(message_context::get_context(&vars, "shared").len(), 2);
     }
 }

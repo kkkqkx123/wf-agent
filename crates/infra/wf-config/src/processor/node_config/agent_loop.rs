@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use wf_types::agent::AgentConfig;
 
-use super::common::{node_path, validate_execution_settings, NodeConfigIssue};
+use super::common::{node_path, validate_execution_settings, validate_message_io, NodeConfigIssue};
 
 pub(crate) fn validate_agent_loop_node(
     node_id: &str,
@@ -140,5 +140,6 @@ pub(crate) fn validate_agent_loop_node(
     if let Some(err) = validate_execution_settings(node_id, node_type, &config) {
         errors.push(err);
     }
+    errors.extend(validate_message_io(node_id, node_type, &config));
     errors
 }

@@ -164,6 +164,7 @@ async fn kill_restart_recover_drives_crashed_execution_to_completion() {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         };
         options.max_steps = Some(2);
         let output = wf_api::workflow::workflow_execution::execute(
@@ -325,6 +326,7 @@ async fn kill_restart_child_without_checkpoint_points_at_parent() {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         };
         options.max_steps = Some(2);
         let output = wf_api::workflow::workflow_execution::execute(

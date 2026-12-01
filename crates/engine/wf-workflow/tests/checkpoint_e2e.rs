@@ -167,6 +167,7 @@ async fn checkpoint_pause_and_resume_completes_linear_workflow() {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     };
     let err = lifecycle
         .execute_workflow(WorkflowExecutionParams {
@@ -228,6 +229,7 @@ async fn checkpoint_disabled_runs_without_store() {
                 max_pause_duration: None,
                 max_navigation_multiplier: None,
                 loop_max_iterations_cap: None,
+                cycle_max_revisits_per_node: None,
             },
             handlers: handlers(count.clone()),
             tool_registry: Arc::new(ToolRegistry::new()),

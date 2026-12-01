@@ -123,6 +123,7 @@ mod tests {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
             file_scope: None,
         }
     }

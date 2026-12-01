@@ -350,6 +350,7 @@ mod tests {
             max_pause_duration: None,
             max_navigation_multiplier: None,
             loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
         };
         partial_options.max_steps = Some(2);
         let partial = wf_api::workflow::workflow_execution::execute(

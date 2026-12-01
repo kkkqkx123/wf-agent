@@ -379,9 +379,10 @@ impl LlmHandler {
             }
         }
 
-        // Write the assistant response to the configured output context
-        // (the read context is left untouched so the compression chain can
-        // replace it as a unit).
+        // Write the assistant response to the configured output contexts
+        // (the read contexts are left untouched so the compression chain can
+        // replace them as a unit). `output_context` keeps the historical
+        // append behavior; `message_outputs` entries honor `output_mode`.
         if let (Some(response), Some(content)) = (&final_response, &aggregated_content) {
             if !content.is_empty() {
                 let mut out_msg = response.message.clone();
@@ -394,7 +395,31 @@ impl LlmHandler {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
                 if let Some(id) = output_context_id {
-                    message_context::append_context(&ctx.variables, &id, vec![out_msg]);
+                    if message_context::config_output_is_replace(&node_config) {
+                        message_context::register_context(
+                            &ctx.variables,
+                            &id,
+                            vec![out_msg.clone()],
+                        );
+                    } else {
+                        message_context::append_context(&ctx.variables, &id, vec![out_msg.clone()]);
+                    }
+                }
+                if let Some(outputs) = node_config
+                    .get("message_outputs")
+                    .and_then(|v| v.as_array())
+                {
+                    for entry in outputs {
+                        let target = entry.get("target_context_id").and_then(|v| v.as_str());
+                        if let Some(target) = target {
+                            message_context::write_context_selected(
+                                &ctx.variables,
+                                target,
+                                vec![out_msg.clone()],
+                                message_context::message_output_is_append(entry),
+                            );
+                        }
+                    }
                 }
             }
         }

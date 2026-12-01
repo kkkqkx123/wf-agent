@@ -171,6 +171,129 @@ pub(crate) fn validate_typed_field<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// Validate message handoff entries shared by LLM and AGENT_LOOP nodes.
+/// `message_inputs` entries need a source id and accept an optional
+/// `include_history` flag; `message_outputs` entries need a target id and
+/// accept an optional `output_mode` of append or replace. Missing arrays
+/// pass so single-context nodes keep working untouched.
+pub(crate) fn validate_message_io(
+    node_id: &str,
+    node_type: &str,
+    config: &Value,
+) -> Vec<NodeConfigIssue> {
+    let mut errors = Vec::new();
+    if let Some(inputs) = config.get("message_inputs") {
+        match inputs.as_array() {
+            None => errors.push(NodeConfigIssue::new(
+                field_path(node_id, "message_inputs"),
+                format!(
+                    "Node '{}' ({}) field 'message_inputs' must be an array",
+                    node_id, node_type
+                ),
+            )),
+            Some(entries) => {
+                for (idx, entry) in entries.iter().enumerate() {
+                    if entry
+                        .get("source_context_id")
+                        .and_then(|v| v.as_str())
+                        .is_none_or(|s| s.trim().is_empty())
+                    {
+                        errors.push(NodeConfigIssue::new(
+                            format!("nodes.{}.config.message_inputs[{}].source_context_id", node_id, idx),
+                            format!(
+                                "Node '{}' ({}) message_inputs[{}] requires a non-empty source_context_id",
+                                node_id, node_type, idx
+                            ),
+                        ));
+                    }
+                    if let Some(flag) = entry.get("include_history") {
+                        if !flag.is_boolean() {
+                            errors.push(NodeConfigIssue::new(
+                                format!(
+                                    "nodes.{}.config.message_inputs[{}].include_history",
+                                    node_id, idx
+                                ),
+                                format!(
+                                    "Node '{}' ({}) message_inputs[{}] include_history must be a boolean",
+                                    node_id, node_type, idx
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(outputs) = config.get("message_outputs") {
+        match outputs.as_array() {
+            None => errors.push(NodeConfigIssue::new(
+                field_path(node_id, "message_outputs"),
+                format!(
+                    "Node '{}' ({}) field 'message_outputs' must be an array",
+                    node_id, node_type
+                ),
+            )),
+            Some(entries) => {
+                for (idx, entry) in entries.iter().enumerate() {
+                    if entry
+                        .get("target_context_id")
+                        .and_then(|v| v.as_str())
+                        .is_none_or(|s| s.trim().is_empty())
+                    {
+                        errors.push(NodeConfigIssue::new(
+                            format!("nodes.{}.config.message_outputs[{}].target_context_id", node_id, idx),
+                            format!(
+                                "Node '{}' ({}) message_outputs[{}] requires a non-empty target_context_id",
+                                node_id, node_type, idx
+                            ),
+                        ));
+                    }
+                    if let Some(mode) = entry.get("output_mode") {
+                        let valid = mode.as_str().is_some_and(|s| {
+                            s.eq_ignore_ascii_case("append") || s.eq_ignore_ascii_case("replace")
+                        });
+                        if !valid {
+                            errors.push(NodeConfigIssue::new(
+                                format!("nodes.{}.config.message_outputs[{}].output_mode", node_id, idx),
+                                format!(
+                                    "Node '{}' ({}) message_outputs[{}] output_mode must be append or replace",
+                                    node_id, node_type, idx
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(flag) = config.get("include_history") {
+        if !flag.is_boolean() {
+            errors.push(NodeConfigIssue::new(
+                field_path(node_id, "include_history"),
+                format!(
+                    "Node '{}' ({}) field 'include_history' must be a boolean",
+                    node_id, node_type
+                ),
+            ));
+        }
+    }
+    if let Some(mode) = config.get("output_mode") {
+        let valid = mode
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("append") || s.eq_ignore_ascii_case("replace"));
+        if !valid {
+            errors.push(NodeConfigIssue::new(
+                field_path(node_id, "output_mode"),
+                format!(
+                    "Node '{}' ({}) field 'output_mode' must be append or replace",
+                    node_id, node_type
+                ),
+            ));
+        }
+    }
+    errors
+}
+
 /// Validate the flattened execution settings carried on the node config
 /// (token limits, timeouts, nested generation). The handlers parse this
 /// same blob as `LlmExecutionConfig` and degrade the whole blob to defaults

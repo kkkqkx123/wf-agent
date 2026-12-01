@@ -333,6 +333,10 @@ impl WorkflowCoordinator {
         self.node_outputs
             .insert(node_id.to_string(), output.output.clone());
         self.completed_nodes.push(node_id.to_string());
+        *self
+            .node_visit_counts
+            .entry(node_id.to_string())
+            .or_insert(0) += 1;
         self.record_loop_iteration_completion(node_id)?;
         entity.set_node_result(node_id.to_string(), output.output.clone());
 

@@ -111,6 +111,7 @@ async fn prefetch_template_executes_as_subgraph_child() {
         max_pause_duration: None,
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
     };
 
     let mut reg = HandlerRegistry::new();

@@ -93,6 +93,12 @@ pub(crate) fn build_infra_env_mapping() -> HashMap<String, crate::env::EnvMappin
             None,
         )
         .custom(
+            "limits_workflow_cycle_max_revisits_per_node",
+            "WF_WORKFLOW_CYCLE_MAX_REVISITS_PER_NODE",
+            Box::new(env_parse_int),
+            None,
+        )
+        .custom(
             "limits_exec_node_timeout_ms",
             "WF_EXEC_NODE_TIMEOUT_MS",
             Box::new(env_parse_int),

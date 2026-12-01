@@ -266,6 +266,10 @@ impl SubworkflowRunner for WorkflowRunner {
                 .workflow
                 .as_ref()
                 .and_then(|w| w.loop_max_iterations_cap),
+            cycle_max_revisits_per_node: limits
+                .workflow
+                .as_ref()
+                .and_then(|w| w.cycle_max_revisits_per_node),
         };
 
         let tool_registry = match &self.tool_registry {

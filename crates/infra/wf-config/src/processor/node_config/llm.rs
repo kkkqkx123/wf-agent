@@ -5,7 +5,8 @@ use wf_types::llm::{
 };
 
 use super::common::{
-    field_path, require_string, validate_execution_settings, validate_typed_field, NodeConfigIssue,
+    field_path, require_string, validate_execution_settings, validate_message_io,
+    validate_typed_field, NodeConfigIssue,
 };
 
 /// Reject an explicit zero interaction budget: zero rounds would run no
@@ -74,6 +75,7 @@ pub(crate) fn validate_llm_node(
         if let Some(err) = validate_execution_settings(node_id, node_type, &config) {
             errors.push(err);
         }
+        errors.extend(validate_message_io(node_id, node_type, &config));
     }
     errors
 }

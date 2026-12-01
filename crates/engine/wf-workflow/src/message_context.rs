@@ -299,6 +299,70 @@ pub fn restore_full_history(variables: &DashMap<String, Value>, context_id: &str
     mark_compaction_dirty(variables, context_id);
 }
 
+/// Whether one message output entry requests append instead of replace.
+/// Missing or any other value keeps the historical replace behavior.
+/// Callers pass the single `message_outputs` entry object.
+pub fn message_output_is_append(entry: &Value) -> bool {
+    entry
+        .get("output_mode")
+        .and_then(|v| v.as_str())
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("append"))
+}
+
+/// Whether one message input entry requests the full lossless history
+/// (archived plus active) instead of the active view only.
+pub fn message_input_includes_history(entry: &Value) -> bool {
+    entry
+        .get("include_history")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Whether a single-context node config requests the full history on read.
+/// `LLM` keeps active-only reads by default; `include_history: true` opts
+/// into the archived plus active merge.
+pub fn config_includes_history(config: &Value) -> bool {
+    config
+        .get("include_history")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Whether a single-context node config explicitly requests replace on write.
+pub fn config_output_is_replace(config: &Value) -> bool {
+    config
+        .get("output_mode")
+        .and_then(|v| v.as_str())
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("replace"))
+}
+
+/// Read one named context honoring an explicit history request.
+pub fn get_context_selected(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    include_history: bool,
+) -> Vec<Message> {
+    if include_history {
+        get_context_history(variables, context_id)
+    } else {
+        get_context(variables, context_id)
+    }
+}
+
+/// Write one named context honoring an explicit append request.
+pub fn write_context_selected(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    messages: Vec<Message>,
+    append: bool,
+) {
+    if append {
+        append_context(variables, context_id, messages);
+    } else {
+        register_context(variables, context_id, messages);
+    }
+}
+
 /// Resolve the source and target message contexts for the context
 /// processor shells, covering local operations and service-backed fold.
 /// Both fall back to the default context; a blank target follows the source.
@@ -661,7 +725,7 @@ pub fn synthetic_view_for_active(
     active_seq_list: &[u64],
     state: &wf_types::message::CompactionState,
 ) -> wf_types::message::MessageView {
-    use wf_types::message::{ViewSegment, MessageView};
+    use wf_types::message::{MessageView, ViewSegment};
     if active.is_empty() {
         return MessageView::Full;
     }
@@ -796,10 +860,8 @@ pub fn apply_block_outcomes(
         .unwrap_or(wf_execution_shared::K_REPRESS_DEFAULT);
     let now = wf_common::now();
     let active = get_context(variables, context_id);
-    let summaries: std::collections::HashMap<&str, &wf_types::message::Message> = active
-        .iter()
-        .map(|m| (m.id.as_str(), m))
-        .collect();
+    let summaries: std::collections::HashMap<&str, &wf_types::message::Message> =
+        active.iter().map(|m| (m.id.as_str(), m)).collect();
     for outcome in outcomes {
         if !pending.iter().any(|item| item.block_id == outcome.block_id) {
             continue;
@@ -823,8 +885,7 @@ pub fn apply_block_outcomes(
         };
         block.compressed_at = Some(now);
         if let Some(summary) = summaries.get(outcome.summary_message_id.as_str()) {
-            block.size_tokens =
-                wf_llm::count::estimate_message_tokens(summary) as u64;
+            block.size_tokens = wf_llm::count::estimate_message_tokens(summary) as u64;
         }
     }
     for block_id in &drops {
@@ -879,10 +940,7 @@ pub fn apply_engine_replacement(
 /// Deactivate the oldest active block and prune its summary from the
 /// active view so the hot projection shrinks. Returns whether a block
 /// was dropped.
-pub fn drop_oldest_active_block(
-    variables: &DashMap<String, Value>,
-    context_id: &str,
-) -> bool {
+pub fn drop_oldest_active_block(variables: &DashMap<String, Value>, context_id: &str) -> bool {
     let mut state = compaction_state(variables, context_id);
     let oldest = state
         .blocks
@@ -906,10 +964,8 @@ pub fn drop_oldest_active_block(
     if !summary_id.is_empty() {
         let active = get_context(variables, context_id);
         if active.iter().any(|m| m.id == summary_id) {
-            let pruned: Vec<wf_types::message::Message> = active
-                .into_iter()
-                .filter(|m| m.id != summary_id)
-                .collect();
+            let pruned: Vec<wf_types::message::Message> =
+                active.into_iter().filter(|m| m.id != summary_id).collect();
             register_context(variables, context_id, pruned);
         }
     }
@@ -1103,6 +1159,46 @@ mod tests {
         )
         .expect_err("missing required context must fail");
         assert!(err.contains("chat"), "{err}");
+    }
+
+    #[test]
+    fn output_mode_parses_append_case_insensitively() {
+        assert!(message_output_is_append(
+            &serde_json::json!({"output_mode": "append"})
+        ));
+        assert!(message_output_is_append(
+            &serde_json::json!({"output_mode": "Append"})
+        ));
+        assert!(!message_output_is_append(
+            &serde_json::json!({"output_mode": "replace"})
+        ));
+        assert!(!message_output_is_append(&serde_json::json!({})));
+        assert!(config_output_is_replace(
+            &serde_json::json!({"output_mode": "replace"})
+        ));
+        assert!(!config_output_is_replace(
+            &serde_json::json!({"output_mode": "append"})
+        ));
+        assert!(!message_input_includes_history(&serde_json::json!({})));
+        assert!(message_input_includes_history(
+            &serde_json::json!({"include_history": true})
+        ));
+        assert!(config_includes_history(
+            &serde_json::json!({"include_history": true})
+        ));
+    }
+
+    #[test]
+    fn selected_write_keeps_appended_rounds_in_active_view() {
+        let vars = Arc::new(DashMap::new());
+        write_context_selected(&vars, "chat", vec![msg(MessageRole::User, "first")], false);
+        write_context_selected(&vars, "chat", vec![msg(MessageRole::User, "second")], true);
+        assert_eq!(get_context(&vars, "chat").len(), 2);
+        write_context_selected(&vars, "chat", vec![msg(MessageRole::User, "third")], false);
+        assert_eq!(get_context(&vars, "chat").len(), 1);
+        assert_eq!(get_context_history(&vars, "chat").len(), 3);
+        assert_eq!(get_context_selected(&vars, "chat", true).len(), 3);
+        assert_eq!(get_context_selected(&vars, "chat", false).len(), 1);
     }
 
     #[test]

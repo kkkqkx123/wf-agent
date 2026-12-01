@@ -100,19 +100,19 @@ pub(crate) fn apply_workflow_disposition(
     version: u64,
     forced: bool,
 ) -> bool {
-    use wf_execution_shared::CompactionOutcomeDisposition;
+    use wf_execution_shared::SignalDisposition;
     message_context::mark_compression_emitted(variables, context_id, version);
-    let anchored = match wf_execution_shared::disposition_for_outcome(outcome) {
-        CompactionOutcomeDisposition::AnchorFlight => {
+    let anchored = match wf_execution_shared::classify_signal_outcome(outcome) {
+        SignalDisposition::AnchorFlight => {
             tracker.reset_no_taker(context_id);
             tracker.begin_compression_flight(context_id, version, forced);
             true
         }
-        CompactionOutcomeDisposition::ClearWithoutStreak => {
+        SignalDisposition::ClearWithoutStreak => {
             message_context::clear_pending_compaction(variables, context_id);
             false
         }
-        CompactionOutcomeDisposition::ClearWithStreak => {
+        SignalDisposition::ClearWithStreak => {
             message_context::clear_pending_compaction(variables, context_id);
             let streak = tracker.record_no_taker(context_id);
             if forced {
@@ -384,18 +384,8 @@ pub(crate) async fn prepare_array_plan(
     bool,
     String,
 )> {
-    if window == 0 {
-        if !wf_execution_shared::should_emit_workflow_hot(hot, context_limit, limits, false) {
-            return None;
-        }
-        let fallback = wf_execution_shared::forced_stateless_plan(
-            context_messages,
-            hot,
-            context_limit,
-            limits,
-            version,
-        );
-        return Some((fallback, false, String::new()));
+    if wf_execution_shared::unknown_window_holds(window, false) {
+        return None;
     }
     message_context::sync_array_blocks(variables, context_id, window, limits);
     let decided = plan_with_engine_on_variables(
@@ -508,8 +498,6 @@ pub async fn emit_token_usage_events(
         &ctx.variables,
         read_context_id(config),
     ));
-    let shared_dynamic =
-        wf_execution_shared::context_store::dynamic_request_overhead(request_estimate, read_stable);
     let bias = tracker.calibration_bias();
     for context_id in declared_contexts(config) {
         let context_messages = message_context::get_context(&ctx.variables, &context_id);
@@ -519,11 +507,17 @@ pub async fn emit_token_usage_events(
         }
         let stable = wf_execution_shared::stable_projection(&context_messages);
         let estimated =
-            wf_execution_shared::hot_estimate_with_shared_dynamic(stable, shared_dynamic, bias);
+            wf_execution_shared::reader_hot(stable, request_estimate, read_stable, bias);
         let version = message_context::array_version(&ctx.variables, &context_id);
         let limits =
             wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
-        if !message_context::should_emit_compression(&ctx.variables, &context_id, version) {
+        let version_guard =
+            message_context::should_emit_compression(&ctx.variables, &context_id, version);
+        if !wf_execution_shared::regular_emit_allowed(
+            version_guard,
+            crate::message_context::compression_depth(&ctx.variables),
+            context_limit,
+        ) {
             continue;
         }
         if coalesced_by_flight(&mut tracker, &ctx.variables, &context_id, version) {
@@ -551,7 +545,7 @@ pub async fn emit_token_usage_events(
             continue;
         };
         {
-            let emission = wf_execution_shared::UnifiedEmission {
+            let emission = wf_execution_shared::CompressionSignalRequest {
                 target: &context_id,
                 tokens_used: estimated,
                 token_limit: context_limit,
@@ -564,7 +558,7 @@ pub async fn emit_token_usage_events(
                 agent_loop_id: None,
                 static_defs: &ctx.hook_definitions,
             };
-            let (outcome, mut event) = wf_execution_shared::dispatch_unified_emission(
+            let (outcome, mut event) = wf_execution_shared::deliver_compression_signal(
                 ctx.hook_handler_registry.as_deref(),
                 ctx.event_bus.as_deref(),
                 &emission,
@@ -655,9 +649,15 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             continue;
         }
         let stable = wf_execution_shared::stable_projection(&context_messages);
-        let estimated = wf_execution_shared::hot_estimate_with_shared_dynamic(stable, 0, bias);
+        let estimated = wf_execution_shared::writer_hot(stable, bias);
         let version = message_context::array_version(&ctx.variables, context_id);
-        if !message_context::should_emit_compression(&ctx.variables, context_id, version) {
+        let version_guard =
+            message_context::should_emit_compression(&ctx.variables, context_id, version);
+        if !wf_execution_shared::regular_emit_allowed(
+            version_guard,
+            crate::message_context::compression_depth(&ctx.variables),
+            context_limit,
+        ) {
             continue;
         }
         if coalesced_by_flight(&mut tracker, &ctx.variables, context_id, version) {
@@ -684,7 +684,7 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
         else {
             continue;
         };
-        let emission = wf_execution_shared::UnifiedEmission {
+        let emission = wf_execution_shared::CompressionSignalRequest {
             target: context_id,
             tokens_used: estimated,
             token_limit: context_limit,
@@ -697,7 +697,7 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             agent_loop_id: None,
             static_defs: &ctx.hook_definitions,
         };
-        let (outcome, event) = wf_execution_shared::dispatch_unified_emission(
+        let (outcome, event) = wf_execution_shared::deliver_compression_signal(
             ctx.hook_handler_registry.as_deref(),
             ctx.event_bus.as_deref(),
             &emission,
@@ -851,18 +851,18 @@ pub async fn await_compression_settle(
             },
         )
         .await;
-        // Single parking rule shared with the agent waiter: version advance
-        // continues, cancellation aborts, every other terminal parks with
-        // the same message shape (workflow keeps its classified-failure
-        // product form, the agent keeps its pause form).
-        if let Some(message) =
-            wf_execution_shared::settle_parking_message(&target, version, &outcome)
-        {
-            pause_for_compression_failure(ctx, &message);
-            return Err(compression_failure(ctx, message));
-        }
+        // Graduated settle rule shared with the agent waiter: version
+        // advance continues and resets the streak, cancellation aborts,
+        // other terminals warn and continue until the streak escalates.
+        // Only the escalated terminal parks (workflow keeps its
+        // classified-failure product form, the agent keeps its pause form).
         match outcome {
-            wf_execution_shared::context_store::CompressionSettleOutcome::VersionAdvanced => {}
+            wf_execution_shared::context_store::CompressionSettleOutcome::VersionAdvanced => {
+                let guard = tracker.clone();
+                let mut locked = guard.lock().await;
+                locked.reset_settle_failure(&target);
+                persist_tracker_state(ctx, &locked);
+            }
             wf_execution_shared::context_store::CompressionSettleOutcome::Cancelled => {
                 return Err(crate::error::WorkflowError::NodeFailure {
                     node_id: ctx.node_id.clone(),
@@ -872,7 +872,36 @@ pub async fn await_compression_settle(
                     failure_source: wf_types::workflow::error_branch::NodeFailureSource::Handler,
                 });
             }
-            _ => {}
+            _ => {
+                let message =
+                    wf_execution_shared::settle_parking_message(&target, version, &outcome);
+                let guard = tracker.clone();
+                let mut locked = guard.lock().await;
+                let (streak, escalate) =
+                    locked.record_settle_failure_should_escalate(&target);
+                locked.end_compression_flight(&target, version);
+                if escalate {
+                    locked.reset_settle_failure(&target);
+                    persist_tracker_state(ctx, &locked);
+                    drop(locked);
+                    let message = message.unwrap_or_else(|| {
+                        wf_execution_shared::still_over_budget_park_message(&target, streak)
+                    });
+                    pause_for_compression_failure(ctx, &message);
+                    return Err(compression_failure(ctx, message));
+                }
+                persist_tracker_state(ctx, &locked);
+                drop(locked);
+                if let Some(message) = message {
+                    tracing::warn!(
+                        execution_id = %ctx.execution_id,
+                        node_id = %ctx.node_id,
+                        target = %target,
+                        streak = streak,
+                        "{message}; continuing without compression"
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -1010,8 +1039,14 @@ pub async fn check_preflight_budget(
         ctx.cancellation.clone(),
     )
     .await;
+    let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
+    let warned_version = declared_contexts(config)
+        .iter()
+        .map(|id| message_context::array_version(&ctx.variables, id))
+        .max()
+        .unwrap_or(0);
     let mut tracker = tracker.lock().await;
-    if estimated > context_limit && tracker.consume_preflight_warning() {
+    if estimated > context_limit && tracker.consume_preflight_warning(warned_version) {
         if let Some(ref bus) = ctx.event_bus {
             let mut event = wf_execution_shared::context_store::build_preflight_warning_event(
                 &ctx.execution_id,
@@ -1019,7 +1054,6 @@ pub async fn check_preflight_budget(
                 estimated,
                 context_limit,
             );
-            let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
             let array_details: Vec<Value> = declared_contexts(config)
                 .iter()
                 .map(|id| {

@@ -91,14 +91,15 @@ pub use compaction::{
 pub use context_store::{
     annotate_compression_audit, apply_calibration_bias, array_mark_emitted, array_should_emit,
     array_version_of, build_preflight_warning_event, build_stale_discarded_event, check_anchor,
-    compression_event, compression_request, dispatch_compression_signal, dispatch_unified_emission,
-    disposition_for_outcome, dynamic_request_overhead, emission_should_anchor,
-    find_compression_failure, flight_expired,
-    forced_stateless_plan, hot_estimate_with_shared_dynamic, install_compression_budgets,
-    over_budget, refine_request_estimate, report_forced_no_taker, report_no_taker,
-    request_hot_estimate, settle_compression_anchor, settle_parking_message, should_emit_hot,
-    stable_projection, still_over_budget_park_message, CompactionOutcomeDisposition,
-    CompressionSettleOutcome, CompressionSignalOutcome, UnifiedEmission, WritebackOp,
+    classify_signal_outcome, compression_event, compression_request, deliver_compression_signal,
+    dispatch_compression_signal, dynamic_request_overhead, find_compression_failure,
+    flight_expired, forced_stateless_plan, hot_estimate_with_shared_dynamic,
+    install_compression_budgets, over_budget, reader_hot, refine_request_estimate,
+    regular_emit_allowed, report_forced_no_taker, report_no_taker, request_hot_estimate,
+    settle_compression_anchor, settle_parking_message, should_emit_hot, signal_anchors_flight,
+    stable_projection, still_over_budget_park_message, unknown_window_holds, writer_hot,
+    CompressionSettleOutcome, CompressionSignalOutcome, CompressionSignalRequest,
+    SignalDisposition, WritebackOp,
 };
 pub use conversation_session::compression::HandoffLifecycle;
 pub use conversation_session::{ConversationSession, ConversationState, CONVERSATION_CONTEXT_ID};
@@ -142,6 +143,6 @@ pub use token_events::{
     WRITEBACK_OPERATION_APPEND, WRITEBACK_OPERATION_REPLACE,
 };
 pub use token_tracker::{
-    still_over_budget_escalated, CompressionFlight, RequestUsage, TokenTrackerState,
-    TokenUsageTracker,
+    settle_failure_escalated, still_over_budget_escalated, CompressionFlight, RequestUsage,
+    TokenTrackerState, TokenUsageTracker,
 };

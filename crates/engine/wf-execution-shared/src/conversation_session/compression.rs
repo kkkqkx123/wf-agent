@@ -466,19 +466,19 @@ impl ConversationSession {
         version: u64,
         forced: bool,
     ) -> bool {
-        use crate::context_store::CompactionOutcomeDisposition;
+        use crate::context_store::SignalDisposition;
         self.mark_compression_emitted(version);
-        match crate::context_store::disposition_for_outcome(outcome) {
-            CompactionOutcomeDisposition::AnchorFlight => {
+        match crate::context_store::classify_signal_outcome(outcome) {
+            SignalDisposition::AnchorFlight => {
                 self.reset_compression_no_taker();
                 self.begin_compression_flight(version, forced);
                 true
             }
-            CompactionOutcomeDisposition::ClearWithoutStreak => {
+            SignalDisposition::ClearWithoutStreak => {
                 self.clear_pending_compaction();
                 false
             }
-            CompactionOutcomeDisposition::ClearWithStreak => {
+            SignalDisposition::ClearWithStreak => {
                 self.clear_pending_compaction();
                 let streak = self.record_compression_no_taker();
                 crate::context_store::report_no_taker(super::CONVERSATION_CONTEXT_ID, version, streak);

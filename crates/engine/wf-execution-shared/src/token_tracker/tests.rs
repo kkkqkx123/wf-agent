@@ -246,14 +246,16 @@ fn test_preflight_warning_fires_once_no_threshold_gate() {
     let mut tracker = TokenUsageTracker::new(100);
     // Cumulative usage is 0: the percentage gate must not block the
     // pre-request warning (the estimated request alone may exceed the limit).
-    assert!(tracker.consume_preflight_warning());
-    assert!(!tracker.consume_preflight_warning());
+    assert!(tracker.consume_preflight_warning(7));
+    assert!(!tracker.consume_preflight_warning(7));
+    assert!(tracker.consume_preflight_warning(8));
 
     // State roundtrip preserves the guard.
     let state = tracker.state();
     let mut restored = TokenUsageTracker::new(100);
     restored.restore(state);
-    assert!(!restored.consume_preflight_warning());
+    assert!(!restored.consume_preflight_warning(8));
+    assert!(restored.consume_preflight_warning(9));
 }
 
 #[test]
@@ -345,8 +347,8 @@ fn test_budget_percent_override_from_metadata() {
 #[test]
 fn test_preflight_warning_rearms_after_reset() {
     let mut tracker = TokenUsageTracker::new(100);
-    assert!(tracker.consume_preflight_warning());
-    assert!(!tracker.consume_preflight_warning());
+    assert!(tracker.consume_preflight_warning(7));
+    assert!(!tracker.consume_preflight_warning(7));
     tracker.reset_preflight_warning();
-    assert!(tracker.consume_preflight_warning());
+    assert!(tracker.consume_preflight_warning(7));
 }

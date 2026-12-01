@@ -166,6 +166,18 @@ impl ConversationSession {
             .reset_still_over_budget(CONVERSATION_CONTEXT_ID);
     }
 
+    /// Record a settle wait without a write-back and report whether the
+    /// streak reached the escalation threshold.
+    pub fn record_settle_failure_should_escalate(&mut self) -> (u32, bool) {
+        self.tracker
+            .record_settle_failure_should_escalate(CONVERSATION_CONTEXT_ID)
+    }
+
+    /// Reset the settle-failure streak after a write-back lands.
+    pub fn reset_settle_failure(&mut self) {
+        self.tracker.reset_settle_failure(CONVERSATION_CONTEXT_ID);
+    }
+
     /// Current consecutive still-over-budget streak for the conversation.
     pub fn still_over_budget_streak(&self) -> u32 {
         self.tracker
@@ -179,10 +191,11 @@ impl ConversationSession {
         self.tracker.consume_warning(threshold_percentage)
     }
 
-    /// Consume the single-shot pre-request budget warning (estimated request
-    /// exceeds the limit); re-armed by every compression write-back.
-    pub fn consume_preflight_warning(&mut self) -> bool {
-        self.tracker.consume_preflight_warning()
+    /// Consume the per-version pre-request budget warning (estimated request
+    /// exceeds the limit); re-armed by every compression write-back, and a
+    /// new array version may warn again.
+    pub fn consume_preflight_warning(&mut self, version: u64) -> bool {
+        self.tracker.consume_preflight_warning(version)
     }
 
     /// Re-arm the pre-request budget warning (called by compression

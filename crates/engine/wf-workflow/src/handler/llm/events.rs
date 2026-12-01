@@ -249,7 +249,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
     };
     let (stateless_plan, forced_directive) = forced_plan;
     let _ = message_count;
-    let emission = wf_execution_shared::UnifiedEmission {
+    let emission = wf_execution_shared::CompressionSignalRequest {
         target: &target,
         tokens_used,
         token_limit: effective_limit,
@@ -262,7 +262,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         agent_loop_id: None,
         static_defs: &ctx.hook_definitions,
     };
-    let (outcome, audit) = wf_execution_shared::dispatch_unified_emission(
+    let (outcome, audit) = wf_execution_shared::deliver_compression_signal(
         ctx.hook_handler_registry.as_deref(),
         ctx.event_bus.as_deref(),
         &emission,
@@ -298,12 +298,12 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         );
     } else {
         message_context::mark_compression_emitted(&ctx.variables, &target, array_version);
-        match wf_execution_shared::disposition_for_outcome(&outcome) {
-            wf_execution_shared::CompactionOutcomeDisposition::ClearWithoutStreak
-            | wf_execution_shared::CompactionOutcomeDisposition::ClearWithStreak => {
+        match wf_execution_shared::classify_signal_outcome(&outcome) {
+            wf_execution_shared::SignalDisposition::ClearWithoutStreak
+            | wf_execution_shared::SignalDisposition::ClearWithStreak => {
                 crate::message_context::clear_pending_compaction(&ctx.variables, &target);
             }
-            wf_execution_shared::CompactionOutcomeDisposition::AnchorFlight => {}
+            wf_execution_shared::SignalDisposition::AnchorFlight => {}
         }
     }
 }

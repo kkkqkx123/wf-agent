@@ -418,7 +418,7 @@ pub enum CompressionSettleOutcome {
     Cancelled,
 }
 
-/// Unified settle wait for every compression emitter. Polls the version
+/// Shared settle wait for every compression emitter. Polls the version
 /// anchor, the terminal failure and the flight release on one cadence and
 /// races the whole wait against cancellation. Success wins over failure
 /// when both appear together, matching the historical emitter behavior.
@@ -529,6 +529,34 @@ pub fn should_emit_hot(hot: u64, context_limit: u64, forced: bool) -> bool {
     forced || over_budget(hot, context_limit)
 }
 
+/// Regular-path gate shared by every trigger site: version guard passed,
+/// outside nested compression runs, and a usable budget. Flight merging
+/// stays with each host store; this predicate covers the pure checks.
+pub fn regular_emit_allowed(version_guard: bool, depth: u64, context_limit: u64) -> bool {
+    version_guard && depth == 0 && context_limit > 0
+}
+
+/// Unknown-window rule shared by every regular path: without a model
+/// window the thresholds are unreliable, so the regular path holds and
+/// the forced safety net owns recovery. Forced signals never hold here.
+pub fn unknown_window_holds(window: u64, forced: bool) -> bool {
+    !forced && window == 0
+}
+
+/// Reader-side hot estimate: stable array projection plus the request
+/// overhead beyond the read array, calibrated by the bias. Single home
+/// so agent and workflow readers share one formula.
+pub fn reader_hot(stable: u64, request_estimate: u64, read_stable: u64, bias: i64) -> u64 {
+    let shared_dynamic = dynamic_request_overhead(request_estimate, read_stable);
+    hot_estimate_with_shared_dynamic(stable, shared_dynamic, bias)
+}
+
+/// Writer-side hot estimate: stable projection plus bias only, with no
+/// request overhead since writers grow arrays without assembling a request.
+pub fn writer_hot(stable: u64, bias: i64) -> u64 {
+    hot_estimate_with_shared_dynamic(stable, 0, bias)
+}
+
 /// Shared parking rule from a settle terminal to the externally perceivable
 /// message. `None` means continue (`VersionAdvanced`) or propagate
 /// cancellation (`Cancelled`); every other terminal maps to external
@@ -553,13 +581,13 @@ pub fn settle_parking_message(
     }
 }
 
-/// One assembled emission: the shared entry every regular and forced path
-/// funnels through. The caller supplies the already-chosen hot value, the
+/// One assembled signal request: every regular and forced path funnels
+/// through here. The caller supplies the already-chosen hot value, the
 /// snapshot and the plan; this entry builds the request, delivers the
 /// signal synchronously, stamps the audit copy and returns both so the
 /// caller only stores its own pending state and anchors its own flight.
 #[allow(clippy::too_many_arguments)]
-pub struct UnifiedEmission<'a> {
+pub struct CompressionSignalRequest<'a> {
     pub target: &'a str,
     pub tokens_used: u64,
     pub token_limit: u64,
@@ -573,42 +601,42 @@ pub struct UnifiedEmission<'a> {
     pub static_defs: &'a [crate::hooks::HookDefinition],
 }
 
-/// Deliver one assembled emission and return the outcome plus the annotated
+/// Deliver one assembled signal request and return the outcome plus the annotated
 /// audit event. Backpressure anchors only on `Taken`; vetoed clears the
 /// pending plan without a no-taker streak and untaken keeps the audit with
 /// the no-taker marker without anchoring. Forced and regular paths share
 /// this wording and the same safety-net note.
 #[allow(clippy::too_many_arguments)]
-pub async fn dispatch_unified_emission(
+pub async fn deliver_compression_signal(
     registry: Option<&HookHandlerRegistry>,
     bus: Option<&EventBus>,
-    emission: &UnifiedEmission<'_>,
+    signal: &CompressionSignalRequest<'_>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> (CompressionSignalOutcome, BaseEvent) {
     let request = compression_request(
-        emission.target,
-        emission.tokens_used,
-        emission.token_limit,
-        emission.messages.len(),
-        emission.array_version,
-        emission.forced,
-        emission.messages,
-        emission.plan,
-        emission.directive,
+        signal.target,
+        signal.tokens_used,
+        signal.token_limit,
+        signal.messages.len(),
+        signal.array_version,
+        signal.forced,
+        signal.messages,
+        signal.plan,
+        signal.directive,
     );
     let outcome = dispatch_compression_signal(
         registry,
         bus,
-        emission.execution_id,
-        emission.agent_loop_id,
+        signal.execution_id,
+        signal.agent_loop_id,
         cancellation,
         &request,
-        emission.static_defs,
+        signal.static_defs,
     )
     .await;
     let mut audit = compression_event(
-        &emission.execution_id.to_string(),
-        emission.agent_loop_id.map(|id| id.to_string()).as_deref(),
+        &signal.execution_id.to_string(),
+        signal.agent_loop_id.map(|id| id.to_string()).as_deref(),
         &request,
     );
     annotate_compression_audit(&mut audit, &outcome);
@@ -619,7 +647,7 @@ pub async fn dispatch_unified_emission(
 /// Single classification so every emitter branches and anchors on the
 /// same predicate instead of encoding the `Taken` rule twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompactionOutcomeDisposition {
+pub enum SignalDisposition {
     /// The takeover ran: keep the pending plan and anchor the flight.
     AnchorFlight,
     /// An observer denied the signal: clear pending, record no streak.
@@ -631,13 +659,11 @@ pub enum CompactionOutcomeDisposition {
 /// Classify one dispatch outcome for pending handling and anchoring.
 /// The only branching rule emitters need: anchoring follows the
 /// classification instead of matching the outcome variants again.
-pub fn disposition_for_outcome(outcome: &CompressionSignalOutcome) -> CompactionOutcomeDisposition {
+pub fn classify_signal_outcome(outcome: &CompressionSignalOutcome) -> SignalDisposition {
     match outcome {
-        CompressionSignalOutcome::Taken => CompactionOutcomeDisposition::AnchorFlight,
-        CompressionSignalOutcome::Vetoed { .. } => {
-            CompactionOutcomeDisposition::ClearWithoutStreak
-        }
-        CompressionSignalOutcome::Untaken => CompactionOutcomeDisposition::ClearWithStreak,
+        CompressionSignalOutcome::Taken => SignalDisposition::AnchorFlight,
+        CompressionSignalOutcome::Vetoed { .. } => SignalDisposition::ClearWithoutStreak,
+        CompressionSignalOutcome::Untaken => SignalDisposition::ClearWithStreak,
     }
 }
 
@@ -645,10 +671,10 @@ pub fn disposition_for_outcome(outcome: &CompressionSignalOutcome) -> Compaction
 /// agent and workflow emitters agree: only `Taken` anchors a flight.
 /// Vetoed clears the pending plan without a no-taker streak; untaken keeps
 /// the audit with the no-taker marker without anchoring.
-pub fn emission_should_anchor(outcome: &CompressionSignalOutcome) -> bool {
+pub fn signal_anchors_flight(outcome: &CompressionSignalOutcome) -> bool {
     matches!(
-        disposition_for_outcome(outcome),
-        CompactionOutcomeDisposition::AnchorFlight
+        classify_signal_outcome(outcome),
+        SignalDisposition::AnchorFlight
     )
 }
 
@@ -1242,28 +1268,28 @@ mod tests {
     #[test]
     fn outcome_disposition_anchors_only_on_taken() {
         assert_eq!(
-            super::disposition_for_outcome(&super::CompressionSignalOutcome::Taken),
-            super::CompactionOutcomeDisposition::AnchorFlight
+            super::classify_signal_outcome(&super::CompressionSignalOutcome::Taken),
+            super::SignalDisposition::AnchorFlight
         );
         assert_eq!(
-            super::disposition_for_outcome(&super::CompressionSignalOutcome::Vetoed {
+            super::classify_signal_outcome(&super::CompressionSignalOutcome::Vetoed {
                 reason: "denied".to_string()
             }),
-            super::CompactionOutcomeDisposition::ClearWithoutStreak
+            super::SignalDisposition::ClearWithoutStreak
         );
         assert_eq!(
-            super::disposition_for_outcome(&super::CompressionSignalOutcome::Untaken),
-            super::CompactionOutcomeDisposition::ClearWithStreak
+            super::classify_signal_outcome(&super::CompressionSignalOutcome::Untaken),
+            super::SignalDisposition::ClearWithStreak
         );
-        assert!(super::emission_should_anchor(
+        assert!(super::signal_anchors_flight(
             &super::CompressionSignalOutcome::Taken
         ));
-        assert!(!super::emission_should_anchor(
+        assert!(!super::signal_anchors_flight(
             &super::CompressionSignalOutcome::Vetoed {
                 reason: "denied".to_string()
             }
         ));
-        assert!(!super::emission_should_anchor(
+        assert!(!super::signal_anchors_flight(
             &super::CompressionSignalOutcome::Untaken
         ));
     }

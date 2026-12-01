@@ -78,27 +78,50 @@ impl AgentIterationCoordinator {
             },
         )
         .await;
-        // Single parking rule shared with the workflow waiter: version
-        // advance continues, cancellation propagates, every other terminal
-        // parks with the same message shape (agent keeps its pause product
-        // form, workflow keeps its classified-failure form).
-        if let Some(message) = wf_execution_shared::settle_parking_message(
-            wf_execution_shared::CONVERSATION_CONTEXT_ID,
-            version,
-            &outcome,
-        ) {
-            return Ok(self
-                .compression_failure_park(entity, version, &message)
-                .await);
-        }
+        // Graduated settle rule shared with the workflow waiter: version
+        // advance continues and resets the streak, cancellation propagates,
+        // other terminals warn and continue until the streak escalates.
+        // Only the escalated terminal parks with the shared message shape
+        // (agent keeps its pause product form, workflow keeps its
+        // classified-failure form).
         match outcome {
             wf_execution_shared::context_store::CompressionSettleOutcome::VersionAdvanced => {
+                entity.conversation().write().await.reset_settle_failure();
                 Ok(None)
             }
             wf_execution_shared::context_store::CompressionSettleOutcome::Cancelled => {
                 Err(AgentError::LlmError(wf_llm::LlmError::Cancelled))
             }
-            _ => Ok(None),
+            _ => {
+                let message = wf_execution_shared::settle_parking_message(
+                    wf_execution_shared::CONVERSATION_CONTEXT_ID,
+                    version,
+                    &outcome,
+                );
+                let mut conversation = entity.conversation().write().await;
+                let (streak, escalate) =
+                    conversation.record_settle_failure_should_escalate();
+                conversation.end_compression_flight(version);
+                drop(conversation);
+                if escalate {
+                    entity.conversation().write().await.reset_settle_failure();
+                    let message = message.unwrap_or_else(|| {
+                        wf_execution_shared::still_over_budget_park_message(
+                            wf_execution_shared::CONVERSATION_CONTEXT_ID,
+                            streak,
+                        )
+                    });
+                    return Ok(self
+                        .compression_failure_park(entity, version, &message)
+                        .await);
+                }
+                if let Some(message) = message {
+                    tracing::warn!(
+                        "compression settle without write-back at version {version} (streak {streak}); continuing without compression: {message}"
+                    );
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -231,12 +254,12 @@ impl AgentIterationCoordinator {
             wf_types::checkpoint::CheckpointTiming::BeforeCompression,
         )
         .await;
-        // Single shared emission entry with the regular path; the agent hook
+        // Signal entry shared with the regular path; the agent hook
         // vocabulary has no compression point, so the static slice stays
         // empty by design (vocabulary extension is out of scope). The
         // stateless plan never consults planning advice, so no directive
         // can reach the forced path (known boundary, shared wording).
-        let emission = wf_execution_shared::UnifiedEmission {
+        let emission = wf_execution_shared::CompressionSignalRequest {
             target: wf_execution_shared::CONVERSATION_CONTEXT_ID,
             tokens_used,
             token_limit: effective_limit,
@@ -249,7 +272,7 @@ impl AgentIterationCoordinator {
             agent_loop_id: Some(entity.id()),
             static_defs: &[],
         };
-        let (outcome, audit) = wf_execution_shared::dispatch_unified_emission(
+        let (outcome, audit) = wf_execution_shared::deliver_compression_signal(
             self.hook_handler_registry.as_deref(),
             self.event_bus.as_deref(),
             &emission,
@@ -567,7 +590,7 @@ impl AgentIterationCoordinator {
     ) -> bool {
         // Snapshot the pre-compression state; the compacted view lands in
         // a post-compression checkpoint when the summary workflow writes
-        // back. Single shared emission entry with the forced path and the
+        // back. Signal entry shared with the forced path and the
         // workflow emitter: request build, sync dispatch and audit
         // annotation live in the shared layer.
         self.boundary_checkpoint(
@@ -577,7 +600,7 @@ impl AgentIterationCoordinator {
         .await;
         // The agent hook vocabulary has no compression point, so the static
         // slice stays empty by design (vocabulary extension is out of scope).
-        let emission = wf_execution_shared::UnifiedEmission {
+        let emission = wf_execution_shared::CompressionSignalRequest {
             target: wf_execution_shared::CONVERSATION_CONTEXT_ID,
             tokens_used,
             token_limit: context_limit,
@@ -590,7 +613,7 @@ impl AgentIterationCoordinator {
             agent_loop_id: Some(entity.id()),
             static_defs: &[],
         };
-        let (outcome, audit) = wf_execution_shared::dispatch_unified_emission(
+        let (outcome, audit) = wf_execution_shared::deliver_compression_signal(
             self.hook_handler_registry.as_deref(),
             self.event_bus.as_deref(),
             &emission,

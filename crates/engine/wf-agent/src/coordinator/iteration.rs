@@ -575,8 +575,8 @@ impl AgentIterationCoordinator {
         // Near the threshold the provider count-tokens API refines the
         // estimate, mirroring the workflow preflight. The conversation
         // lock is never held across the network call.
-        // Fires at most once per session until a compression write-back
-        // re-arms it.
+        // Fires at most once per array version until a compression write-back
+        // re-arms it; a new version may warn again.
         if self.token_tracking_enabled {
             if let Some(ref bus) = self.event_bus {
                 let context_limit = entity.conversation().read().await.context_limit();
@@ -590,7 +590,8 @@ impl AgentIterationCoordinator {
                     .await;
                     if estimated > context_limit {
                         let mut conversation = entity.conversation().write().await;
-                        if conversation.consume_preflight_warning() {
+                        let version = conversation.conversation_version();
+                        if conversation.consume_preflight_warning(version) {
                             let _ = bus.publish(
                                 wf_execution_shared::context_store::build_preflight_warning_event(
                                     &execution_id,

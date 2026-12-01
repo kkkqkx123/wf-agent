@@ -136,33 +136,34 @@ impl ChatSession {
 
     /// Narrow the read projection to its recent tail, preserving history.
     /// The caller decides the tail depth; history stays replayable.
-    pub fn truncate_view_to_tail(&mut self, last_n: usize) {
-        self.conversation.truncate_view_to_tail(last_n);
+    /// Returns the number of messages hidden from the read projection.
+    pub fn truncate_view_to_tail(&mut self, last_n: usize) -> usize {
+        self.conversation.truncate_view_to_tail(last_n)
     }
 
     /// Narrow the read projection until it fits the configured budget.
     /// No-op for unbounded sessions. History stays complete; only the
-    /// read projection narrows. Returns whether the view changed.
-    pub fn ensure_within_budget(&mut self) -> bool {
+    /// read projection narrows. Returns the number of messages hidden
+    /// from the read projection (zero means the view did not change).
+    pub fn ensure_within_budget(&mut self) -> usize {
         let limit = self.conversation.context_limit();
         if limit == 0 {
-            return false;
+            return 0;
         }
         if self.conversation.history().is_empty() {
-            return false;
+            return 0;
         }
         if self.conversation.view_token_estimate() <= limit {
-            return false;
+            return 0;
         }
         let bounded = wf_execution_shared::message_ops::fitting_tail_len(
             self.conversation.history(),
             limit,
         );
         if bounded >= self.conversation.view_messages().len() {
-            return false;
+            return 0;
         }
-        self.conversation.truncate_view_to_tail(bounded);
-        true
+        self.conversation.truncate_view_to_tail(bounded)
     }
 
     /// Current read projection for persistence alongside history.
@@ -565,7 +566,7 @@ mod tests {
     fn unbounded_session_never_truncates_on_request() {
         let mut session = ChatSession::new("mock-chat".to_string());
         session.restore(vec![user_text("first"), user_text("second")]);
-        assert!(!session.ensure_within_budget());
+        assert_eq!(session.ensure_within_budget(), 0);
         let request = session.begin_turn("third", &[], None).expect("request");
         assert_eq!(request.messages.len(), 3);
         assert_eq!(session.history().len(), 3);
@@ -579,7 +580,7 @@ mod tests {
         assert!(full > 0);
         session.configure_budgets(100_000, 1, &wf_types::config::limits::CompactionLimits::default());
         assert!(session.is_over_budget());
-        assert!(session.ensure_within_budget());
+        assert!(session.ensure_within_budget() > 0);
         assert_eq!(session.history().len(), 3);
         assert!(session.hot_estimate() <= 1 || session.view_messages().len() == 1);
         assert_eq!(session.compression_policy(), CHAT_BOUNDED_TAIL_POLICY);

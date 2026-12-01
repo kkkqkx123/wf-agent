@@ -122,8 +122,10 @@ pub struct TokenTrackerState {
     pub current_request: RequestUsage,
     pub history: Vec<TokenUsageHistory>,
     pub warning_emitted: bool,
-    /// Single-shot guard for pre-request budget warnings.
-    pub preflight_warning_emitted: bool,
+    /// Version the pre-request budget warning last fired for (None = never).
+    /// Per-version single-shot: a new array version may warn again so a
+    /// pressure wave after unrelated growth is never silent.
+    pub preflight_warned_version: Option<u64>,
     /// Decision track: cumulative estimated tokens across finalized requests.
     pub estimated_cumulative: u64,
     /// Task-budget track: per-request actual totals when the provider
@@ -145,6 +147,8 @@ pub struct TokenTrackerState {
     pub no_taker_counts: HashMap<String, u32>,
     /// Consecutive still-over-budget completions per target.
     pub still_over_budget_counts: HashMap<String, u32>,
+    /// Consecutive settle waits without a write-back per target.
+    pub settle_failure_counts: HashMap<String, u32>,
 }
 
 /// Tracks token usage across LLM calls in a conversation.
@@ -186,8 +190,8 @@ pub struct TokenUsageTracker {
     history_limit: usize,
     /// Single-shot guard: the warning event fires at most once per session.
     warning_emitted: bool,
-    /// Single-shot guard for pre-request (estimated) budget warnings.
-    preflight_warning_emitted: bool,
+    /// Version the pre-request budget warning last fired for.
+    preflight_warned_version: Option<u64>,
     /// Highest limit-exceeded tier reported (100% -> tier 2, 150% -> tier 3, ...).
     last_limit_tier: u32,
     /// In-flight compression runs by target array name (runtime-only, never
@@ -195,6 +199,7 @@ pub struct TokenUsageTracker {
     compression_flights: HashMap<String, CompressionFlight>,
     no_taker_counts: HashMap<String, u32>,
     still_over_budget_counts: HashMap<String, u32>,
+    settle_failure_counts: HashMap<String, u32>,
 }
 
 impl Default for TokenUsageTracker {
@@ -208,6 +213,13 @@ impl Default for TokenUsageTracker {
 /// so every holder escalates on the same value.
 pub fn still_over_budget_escalated(streak: u32) -> bool {
     streak >= TokenUsageTracker::STILL_OVER_BUDGET_ESCALATION_THRESHOLD
+}
+
+/// Whether a settle-failure streak reached the escalation threshold.
+/// First failures only warn and continue; the pause path owns the streak
+/// threshold so agent and workflow waiters escalate on the same count.
+pub fn settle_failure_escalated(streak: u32) -> bool {
+    streak >= TokenUsageTracker::SETTLE_FAILURE_ESCALATION_THRESHOLD
 }
 
 impl TokenTrackerState {
@@ -231,9 +243,28 @@ impl TokenTrackerState {
         self.still_over_budget_counts.remove(target);
     }
 
+    /// Record a settle wait without a write-back for `target` on a
+    /// persisted snapshot; returns the consecutive count.
+    pub fn record_settle_failure(&mut self, target: &str) -> u32 {
+        let count = self
+            .settle_failure_counts
+            .get(target)
+            .copied()
+            .unwrap_or(0)
+            + 1;
+        self.settle_failure_counts
+            .insert(target.to_string(), count);
+        count
+    }
+
+    /// Clear the settle-failure streak for `target` on a persisted snapshot.
+    pub fn reset_settle_failure(&mut self, target: &str) {
+        self.settle_failure_counts.remove(target);
+    }
+
     /// Re-arm the pre-request budget warning on a persisted snapshot.
     pub fn reset_preflight_warning(&mut self) {
-        self.preflight_warning_emitted = false;
+        self.preflight_warned_version = None;
     }
 }
 
@@ -253,11 +284,12 @@ impl TokenUsageTracker {
             history: Vec::new(),
             history_limit: DEFAULT_HISTORY_LIMIT,
             warning_emitted: false,
-            preflight_warning_emitted: false,
+            preflight_warned_version: None,
             last_limit_tier: 0,
             compression_flights: HashMap::new(),
             no_taker_counts: HashMap::new(),
             still_over_budget_counts: HashMap::new(),
+            settle_failure_counts: HashMap::new(),
         }
     }
 
@@ -460,15 +492,15 @@ impl TokenUsageTracker {
         false
     }
 
-    /// Consume the single-shot pre-request budget warning: returns true
-    /// at most once until [`Self::reset_preflight_warning`] re-arms it
-    /// (compression write-back calls the reset, so each new pressure wave
-    /// warns again instead of staying silent for the rest of the session).
-    pub fn consume_preflight_warning(&mut self) -> bool {
-        if self.preflight_warning_emitted {
+    /// Consume the per-version pre-request budget warning: returns true at
+    /// most once per array version until [`Self::reset_preflight_warning`]
+    /// re-arms it (compression write-back calls the reset, so each new
+    /// pressure wave warns again instead of staying silent).
+    pub fn consume_preflight_warning(&mut self, version: u64) -> bool {
+        if self.preflight_warned_version == Some(version) {
             return false;
         }
-        self.preflight_warning_emitted = true;
+        self.preflight_warned_version = Some(version);
         true
     }
 
@@ -516,6 +548,9 @@ impl TokenUsageTracker {
     /// Consecutive still-over-budget completions before the loop escalates
     /// to external handling instead of compressing forever.
     pub const STILL_OVER_BUDGET_ESCALATION_THRESHOLD: u32 = 3;
+    /// Consecutive settle waits without a write-back before the waiter
+    /// escalates to external handling instead of warning and continuing.
+    pub const SETTLE_FAILURE_ESCALATION_THRESHOLD: u32 = 3;
 
     /// Whether a still-over-budget streak reached the escalation threshold.
     /// Delegates to the count-based home so live and snapshot paths share
@@ -583,6 +618,54 @@ impl TokenUsageTracker {
     pub fn record_still_over_budget_should_escalate(&mut self, target: &str) -> (u32, bool) {
         let streak = self.record_still_over_budget(target);
         let escalate = Self::still_over_budget_escalated(streak);
+        (streak, escalate)
+    }
+
+    /// Record a settle wait without a write-back for `target`; returns the
+    /// consecutive count. A version advance resets it via
+    /// [`Self::reset_settle_failure`].
+    pub fn record_settle_failure(&mut self, target: &str) -> u32 {
+        let count = self
+            .settle_failure_counts
+            .get(target)
+            .copied()
+            .unwrap_or(0)
+            + 1;
+        self.settle_failure_counts
+            .insert(target.to_string(), count);
+        count
+    }
+
+    /// Reset the settle-failure streak after a write-back lands.
+    pub fn reset_settle_failure(&mut self, target: &str) {
+        self.settle_failure_counts.remove(target);
+    }
+
+    /// Current consecutive settle-failure streak for `target`.
+    pub fn settle_failure_count(&self, target: &str) -> u32 {
+        self.settle_failure_counts.get(target).copied().unwrap_or(0)
+    }
+
+    /// Whether the settle-failure streak for `target` reached the
+    /// escalation threshold. Single predicate for every waiter so agent
+    /// and workflow escalate on the same count.
+    pub fn should_escalate_settle_failure(&self, target: &str) -> bool {
+        Self::settle_failures_escalated(self.settle_failure_count(target))
+    }
+
+    /// Whether a settle-failure streak reached the escalation threshold.
+    /// Delegates to the count-based home so live and snapshot paths share
+    /// one comparison.
+    pub fn settle_failures_escalated(streak: u32) -> bool {
+        super::token_tracker::settle_failure_escalated(streak)
+    }
+
+    /// Record a settle failure and report whether the streak reached the
+    /// escalation threshold. Callers use the flag instead of comparing
+    /// the streak themselves.
+    pub fn record_settle_failure_should_escalate(&mut self, target: &str) -> (u32, bool) {
+        let streak = self.record_settle_failure(target);
+        let escalate = Self::settle_failures_escalated(streak);
         (streak, escalate)
     }
 
@@ -666,7 +749,7 @@ impl TokenUsageTracker {
     /// request warns again. Called when a compression write-back lands
     /// (the remediation for the pressure the warning reported).
     pub fn reset_preflight_warning(&mut self) {
-        self.preflight_warning_emitted = false;
+        self.preflight_warned_version = None;
     }
 
     pub fn history(&self) -> &[TokenUsageHistory] {
@@ -681,7 +764,7 @@ impl TokenUsageTracker {
             current_request: self.current_request.clone(),
             history: self.history.clone(),
             warning_emitted: self.warning_emitted,
-            preflight_warning_emitted: self.preflight_warning_emitted,
+            preflight_warned_version: self.preflight_warned_version,
             estimated_cumulative: self.estimated_cumulative,
             billed_cumulative: self.billed_cumulative,
             calibration_bias: self.calibration_bias,
@@ -691,6 +774,7 @@ impl TokenUsageTracker {
             compression_flights: HashMap::new(),
             no_taker_counts: self.no_taker_counts.clone(),
             still_over_budget_counts: self.still_over_budget_counts.clone(),
+            settle_failure_counts: self.settle_failure_counts.clone(),
         }
     }
 
@@ -702,7 +786,7 @@ impl TokenUsageTracker {
         self.current_request = state.current_request;
         self.history = state.history;
         self.warning_emitted = state.warning_emitted;
-        self.preflight_warning_emitted = state.preflight_warning_emitted;
+        self.preflight_warned_version = state.preflight_warned_version;
         self.estimated_cumulative = state.estimated_cumulative;
         self.billed_cumulative = state.billed_cumulative;
         self.calibration_bias = state.calibration_bias;
@@ -711,6 +795,7 @@ impl TokenUsageTracker {
         self.compression_flights.clear();
         self.no_taker_counts = state.no_taker_counts;
         self.still_over_budget_counts = state.still_over_budget_counts;
+        self.settle_failure_counts = state.settle_failure_counts;
     }
 }
 

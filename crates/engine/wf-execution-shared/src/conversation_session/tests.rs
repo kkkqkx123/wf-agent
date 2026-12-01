@@ -156,11 +156,13 @@ fn token_limit_flow_drives_decisions() {
         Some(4),
         "210% crosses the 200-250% band (tier 4)"
     );
+    let version = session.conversation_version();
     assert!(
-        session.consume_preflight_warning(),
-        "preflight warning fires once"
+        session.consume_preflight_warning(version),
+        "preflight warning fires once per version"
     );
-    assert!(!session.consume_preflight_warning());
+    assert!(!session.consume_preflight_warning(version));
+    assert!(session.consume_preflight_warning(version + 1));
 }
 
 #[test]

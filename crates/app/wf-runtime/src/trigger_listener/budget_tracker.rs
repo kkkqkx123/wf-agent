@@ -22,7 +22,7 @@ pub(crate) fn reset_persisted_preflight_warning(
         Ok(state) => state,
         Err(_) => return,
     };
-    if !state.preflight_warning_emitted {
+    if state.preflight_warned_version.is_none() {
         return;
     }
     state.reset_preflight_warning();

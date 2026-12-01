@@ -402,9 +402,15 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     let bias = tracker.calibration_bias();
     let limits = wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
     let stable = wf_execution_shared::stable_projection(&active);
-    let estimated = wf_execution_shared::hot_estimate_with_shared_dynamic(stable, 0, bias);
+    let estimated = wf_execution_shared::writer_hot(stable, bias);
     let version = crate::message_context::array_version(&ctx.variables, context_id);
-    if !crate::message_context::should_emit_compression(&ctx.variables, context_id, version) {
+    let version_guard =
+        crate::message_context::should_emit_compression(&ctx.variables, context_id, version);
+    if !wf_execution_shared::regular_emit_allowed(
+        version_guard,
+        crate::message_context::compression_depth(&ctx.variables),
+        context_limit,
+    ) {
         return;
     }
     if crate::handler::llm::token_budget::coalesced_by_flight(
@@ -439,7 +445,7 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         return;
     };
 
-    let emission = wf_execution_shared::UnifiedEmission {
+    let emission = wf_execution_shared::CompressionSignalRequest {
         target: context_id,
         tokens_used: estimated,
         token_limit: context_limit,
@@ -453,7 +459,7 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         static_defs: &ctx.hook_definitions,
     };
     let cancel = ctx.cancellation.clone().unwrap_or_default();
-    let (outcome, event) = wf_execution_shared::dispatch_unified_emission(
+    let (outcome, event) = wf_execution_shared::deliver_compression_signal(
         ctx.hook_handler_registry.as_deref(),
         Some(bus),
         &emission,

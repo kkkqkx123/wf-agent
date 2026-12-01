@@ -121,13 +121,16 @@ impl ConversationSession {
     /// Bound an unbounded view to its recent tail without deleting history.
     /// Reuses the existing tail projection so chat read paths share one
     /// truncation semantic instead of growing a separate mechanism.
-    pub fn truncate_view_to_tail(&mut self, last_n: usize) {
+    /// Returns the number of messages hidden from the read projection.
+    pub fn truncate_view_to_tail(&mut self, last_n: usize) -> usize {
+        let before = self.view_messages().len();
         if self.state.messages.is_empty() || last_n == 0 {
             self.state.active_view = MessageView::Full;
-            return;
+            return before.saturating_sub(self.view_messages().len());
         }
         let bounded = last_n.min(self.state.messages.len()).max(1);
         self.state.active_view = MessageView::Tail { last_n: bounded };
+        before.saturating_sub(self.view_messages().len())
     }
 
     /// Token estimate of the current read projection. Budget checks read

@@ -196,7 +196,7 @@
 | Agent 收到子工作流/脚本/agent 结果信号仅记录 | `execution.rs:434-442` 仅 `tracing::debug!`；**修订**：结果真正走变量槽（`__trigger_*_result`），信号的 `result` payload 无读取方，三个 `publish_*_result` 与该 debug 分支构成空通道 | 功能上冗余但无害；是否删除或坐实为真实消费需产品决策，见第 6.1 节 |
 | `WorkflowExecutionCallback::execute_agent_loop` 返回 unsupported | 该回调只承载 workflow；agent loop 由 `wf-runtime` 的 `CompositeExecutionCallback` 执行（`execution_callback.rs:80-110`）。**修订**：组合回调这层转发不冗余，但 `wf-agent/src/callback.rs` 的 `register_builtin_tools` 全仓无调用点、与 bootstrap 注册路径重复且会 last-wins 覆盖 | 路由是刻意职责边界；真正的冗余是死注册路径，建议删除，见第 6.2 节 |
 | Trigger 多效果执行未实现 | load-time 校验主动拒绝 `allow_multi_effect`（`processor/trigger/template.rs:10-22`）。**修订**：`multi_scope_policy` / `dispatch_burst_limit`（`arbiter.rs:68-109`）已实现跨 scope 多赢家执行，与模板级 opt-in 语义重叠 | opt-in 未启用、绕过时 fail-safe 单赢家；两套"多效果"建模需统一，见第 6.3 节 |
-| LLM 节点动态上下文注入 / 压缩策略未实现 | `handler/llm/messages.rs:181` 注释；已有基本 `transform_context.messages` 注入 | 压缩走独立管线（`docs/engine/context-compression.md`），不是节点内策略 |
+| LLM 节点动态上下文注入 / 压缩策略未实现 | `handler/llm/messages.rs:181` 注释；已有基本 `transform_context.messages` 注入 | 压缩走独立管线（`docs/engine/compression/`），不是节点内策略 |
 | 压缩建议通道仅原生后端 | `docs/spec/plugin-forms.md:50` 贡献矩阵 | 沙箱承载 JSON 无网络，规范显式禁止；属能力不对称而非缺陷 |
 | RAG 从点重建 source 列表未实现 | `wf-api/src/rag.rs:7` 文档说明；source 列表从持久化状态读 | 设计选择，迁移前的旧点保持不可见 |
 | 对话树复杂度（8+9 模块） | `design-review.md` M4 | 产品取舍，非 bug；拆解会制造依赖环 |

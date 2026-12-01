@@ -1,6 +1,7 @@
 //! Panel command dispatch: palette runs and slash lines.
 
 use super::*;
+use crate::interactive::anchors::first_line_label;
 use crate::interactive::{InteractiveAction, InteractiveController, InteractiveEvent};
 use tui_core::command::{self, CommandSpec};
 
@@ -556,6 +557,43 @@ impl InteractiveController {
                             self.footer.show_notice(format!("invalid context: {err}"));
                         }
                     },
+                }
+                return Some(InteractiveAction::Continue);
+            }
+            "/history" => {
+                // The management line itself was recorded by `submit`
+                // before dispatch; drop it so it never pollutes recall.
+                self.footer.composer.discard_newest_if(trimmed);
+                let tokens: Vec<&str> = argument.split_whitespace().collect();
+                match tokens.as_slice() {
+                    ["rm", raw] | ["remove", raw] => {
+                        match raw.parse::<usize>().ok().filter(|number| *number >= 1) {
+                            Some(number) => match self.footer.composer.remove_number(number) {
+                                Some(entry) => self.footer.show_notice(format!(
+                                    "forgot history entry {number}: {}",
+                                    first_line_label(&entry, 60)
+                                )),
+                                None => self.footer.show_notice(format!(
+                                    "no history entry {number} (history holds {} entries)",
+                                    self.footer.composer.history_len()
+                                )),
+                            },
+                            None => self
+                                .footer
+                                .show_notice("usage: /history rm <n> | /history clear"),
+                        }
+                    }
+                    ["clear"] => {
+                        let count = self.footer.composer.history_len();
+                        self.footer.composer.clear_history();
+                        self.footer.show_notice(format!(
+                            "cleared {count} history {}",
+                            if count == 1 { "entry" } else { "entries" }
+                        ));
+                    }
+                    _ => self
+                        .footer
+                        .show_notice("usage: /history rm <n> | /history clear"),
                 }
                 return Some(InteractiveAction::Continue);
             }

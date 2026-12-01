@@ -124,6 +124,42 @@ impl History {
             .collect()
     }
 
+    /// Remove entry by 1-based number (oldest first), as listed by
+    /// `/history`. Returns the removed text. The backing file is rewritten
+    /// so the entry stays gone across processes.
+    pub fn remove(&mut self, number: usize) -> Option<String> {
+        let index = number.checked_sub(1)?;
+        let removed = self.entries.remove(index)?;
+        self.rewrite_file();
+        Some(removed)
+    }
+
+    /// Drop all entries and truncate the backing file, if any.
+    pub fn clear_all(&mut self) {
+        self.entries.clear();
+        self.rewrite_file();
+    }
+
+    /// Best-effort full rewrite of the backing file from memory. Used by
+    /// removal paths; the append-only fast path in `push` stays untouched.
+    fn rewrite_file(&self) {
+        let Some(path) = self.file.clone() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        let text: Vec<&str> = self.entries.iter().map(String::as_str).collect();
+        let body = if text.is_empty() {
+            String::new()
+        } else {
+            text.join("\n") + "\n"
+        };
+        let _ = std::fs::write(&path, body);
+    }
+
     pub fn push(&mut self, line: &str) {
         let flattened = line.replace('\n', " ");
         let trimmed = flattened.trim();
@@ -348,6 +384,51 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let history = History::load(path);
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn history_remove_drops_by_one_based_number() {
+        let mut history = History::new();
+        assert_eq!(history.remove(1), None);
+        history.push("first");
+        history.push("second");
+        history.push("third");
+        assert_eq!(history.remove(0), None);
+        assert_eq!(history.remove(5), None);
+        assert_eq!(history.remove(2), Some("second".to_string()));
+        assert_eq!(history.snapshot(), vec!["first", "third"]);
+        assert_eq!(history.get(2), Some("third"));
+    }
+
+    #[test]
+    fn history_clear_empties_memory_and_file() {
+        let dir = std::env::temp_dir().join(format!("wf-mini-clear-{}", std::process::id()));
+        let path = dir.join("history");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut history = History::load(path.clone());
+        history.push("first");
+        history.push("second");
+        assert!(path.exists());
+        history.clear_all();
+        assert!(history.is_empty());
+        let reloaded = History::load(path.clone());
+        assert!(reloaded.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_remove_rewrites_the_file() {
+        let dir = std::env::temp_dir().join(format!("wf-mini-forget-{}", std::process::id()));
+        let path = dir.join("history");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut history = History::load(path.clone());
+        history.push("alpha");
+        history.push("typo");
+        history.push("beta");
+        assert_eq!(history.remove(2), Some("typo".to_string()));
+        let reloaded = History::load(path.clone());
+        assert_eq!(reloaded.snapshot(), vec!["alpha", "beta"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -9,6 +9,10 @@ pub enum SlashCommand {
     New,
     Checkpoints,
     History(Option<String>),
+    /// Forget one history entry (`/history rm <n>`), 1-based as listed.
+    HistoryRemove(usize),
+    /// Forget all history entries (`/history clear`).
+    HistoryClear,
     Rerun(Option<usize>),
     Markdown(Option<String>),
     Reasoning(Option<String>),
@@ -208,13 +212,20 @@ pub fn parse_command(line: &str) -> Option<SlashCommand> {
         "/clear" if tokens.next().is_none() => Some(SlashCommand::Clear),
         "/new" if tokens.next().is_none() => Some(SlashCommand::New),
         "/checkpoints" if tokens.next().is_none() => Some(SlashCommand::Checkpoints),
-        "/history" => match tokens.next() {
-            None => Some(SlashCommand::History(None)),
-            Some(prefix) if tokens.next().is_none() => {
-                Some(SlashCommand::History(Some(prefix.to_string())))
+        "/history" => {
+            let rest: Vec<&str> = tokens.collect();
+            match rest.as_slice() {
+                [] => Some(SlashCommand::History(None)),
+                ["clear"] => Some(SlashCommand::HistoryClear),
+                ["rm", raw] | ["remove", raw] => raw
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|number| *number >= 1)
+                    .map(SlashCommand::HistoryRemove),
+                [prefix] => Some(SlashCommand::History(Some(prefix.to_string()))),
+                _ => None,
             }
-            _ => None,
-        },
+        }
         "/rerun" => match tokens.next() {
             None => Some(SlashCommand::Rerun(None)),
             Some(number) => match number.parse::<usize>() {
@@ -472,6 +483,20 @@ mod tests {
             Some(SlashCommand::History(Some("cargo".to_string())))
         );
         assert_eq!(parse_command("/history a b"), None);
+        assert_eq!(
+            parse_command("/history rm 2"),
+            Some(SlashCommand::HistoryRemove(2))
+        );
+        assert_eq!(
+            parse_command("/history remove 1"),
+            Some(SlashCommand::HistoryRemove(1))
+        );
+        assert_eq!(
+            parse_command("/history clear"),
+            Some(SlashCommand::HistoryClear)
+        );
+        assert_eq!(parse_command("/history rm 0"), None);
+        assert_eq!(parse_command("/history rm x"), None);
         assert_eq!(parse_command("/rerun"), Some(SlashCommand::Rerun(None)));
         assert_eq!(
             parse_command("/rerun 3"),

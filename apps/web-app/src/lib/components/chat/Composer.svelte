@@ -32,7 +32,19 @@
 	import { entityMention, textRuns } from '#lib/utils/mentions';
 	import { mentionClass, mentionIcon } from '#lib/utils/mention-style';
 	import { t } from '#lib/i18n';
+	import { tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
+	import {
+		clearComposerHistory,
+		forgetHistoryEntry,
+		historyNextIndex,
+		historyPrevIndex,
+		historyTextAt,
+		isOnFirstLine,
+		isOnLastLine,
+		loadComposerHistory,
+		recordComposerHistory,
+	} from '#lib/chat/composer-history';
 	import { currentMediaLimits, loadMediaLimits } from '#lib/config/media';
 	import {
 		imageExtMime,
@@ -115,7 +127,7 @@
 	// `@kind:value` reference, so set size matches the server dedup key.
 	const MENTION_TURN_LIMIT = 8;
 	const mentionOverLimit = $derived(
-		new Set(mentionChips.map((chip) => chip.text)).size - MENTION_TURN_LIMIT
+		new Set(mentionChips.map((chip) => chip.text)).size - MENTION_TURN_LIMIT,
 	);
 	let attachments = $state<MessageAttachment[]>([]);
 	let images = $state<ImageAttachment[]>([]);
@@ -188,6 +200,84 @@
 
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let latestRequest = 0;
+	let history = $state<string[]>([]);
+	let historyIndex = $state(-1);
+	let historyDraft = $state('');
+	let historyLoaded = false;
+	let clearArmed = $state(false);
+
+	$effect(() => {
+		if (!historyLoaded) {
+			historyLoaded = true;
+			history = loadComposerHistory();
+		}
+	});
+
+	function exitHistoryBrowsing(): void {
+		historyIndex = -1;
+		historyDraft = '';
+		clearArmed = false;
+	}
+
+	/** Forget the recalled entry; browsing continues on the entry that slid
+	 * into place, or falls back to the stashed draft when none remains. */
+	function forgetRecalled(): void {
+		if (historyIndex === -1) return;
+		clearArmed = false;
+		const next = forgetHistoryEntry(history, historyIndex);
+		history = next;
+		if (next.length === 0 || historyIndex >= next.length) {
+			historyIndex = -1;
+			draft = historyDraft;
+			historyDraft = '';
+		} else {
+			draft = historyTextAt(next, historyIndex) ?? '';
+		}
+		persistDraft();
+		box?.focus();
+	}
+
+	function clearAllHistory(): void {
+		clearArmed = false;
+		history = clearComposerHistory();
+		historyIndex = -1;
+		draft = historyDraft;
+		historyDraft = '';
+		persistDraft();
+		box?.focus();
+	}
+
+	function recordHistory(text: string): void {
+		history = recordComposerHistory(history, text);
+		exitHistoryBrowsing();
+	}
+
+	function recallHistory(direction: -1 | 1): void {
+		if (history.length === 0) return;
+		if (direction === -1) {
+			if (historyIndex === -1) historyDraft = draft;
+			const next = historyPrevIndex(history, historyIndex);
+			if (next === historyIndex) return;
+			historyIndex = next;
+			draft = historyTextAt(history, next) ?? '';
+		} else {
+			if (historyIndex === -1) return;
+			const next = historyNextIndex(historyIndex);
+			historyIndex = next;
+			if (next === -1) {
+				draft = historyDraft;
+				historyDraft = '';
+			} else {
+				draft = historyTextAt(history, next) ?? '';
+			}
+		}
+		persistDraft();
+		const caret = draft.length;
+		void tick().then(() => {
+			box?.focus();
+			box?.setSelectionRange(caret, caret);
+		});
+	}
 
 	function persistDraft(): void {
 		if (!activeKey) return;
@@ -199,6 +289,7 @@
 	function switchDraft(nextKey: string): void {
 		if (activeKey) persistDraft();
 		activeKey = nextKey;
+		exitHistoryBrowsing();
 		draft = sessions.draft(nextKey);
 		attachments = sessions.draftAttachments(nextKey);
 		images = sessions.draftImages(nextKey);
@@ -213,6 +304,7 @@
 	});
 
 	function clearEditor(): void {
+		exitHistoryBrowsing();
 		draft = '';
 		attachments = [];
 		images = [];
@@ -243,6 +335,7 @@
 
 	function submit(message: OutgoingMessage, current: boolean): void {
 		if (!onsend?.(message)) return;
+		recordHistory(message.text);
 		// A queued message leaving the editor must not clear what the user typed
 		// while it waited.
 		if (!current) return;
@@ -265,12 +358,14 @@
 		}
 		const parsed = parseCommand(text);
 		if (parsed) {
+			recordHistory(draft);
 			clearEditor();
 			oncommand?.(parsed.command.action, parsed.arg);
 			return;
 		}
 		const message: OutgoingMessage = { text: draft, attachments, images };
 		if (busy) {
+			recordHistory(draft);
 			queue = [...queue, message];
 			clearEditor();
 			return;
@@ -368,6 +463,51 @@
 			candidates = [];
 			return;
 		}
+		if (!mentionVisible && event.key === 'Escape' && historyIndex !== -1) {
+			event.preventDefault();
+			historyIndex = -1;
+			draft = historyDraft;
+			historyDraft = '';
+			clearArmed = false;
+			persistDraft();
+			return;
+		}
+		if (
+			!mentionVisible &&
+			event.key === 'Delete' &&
+			event.shiftKey &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			historyIndex !== -1
+		) {
+			event.preventDefault();
+			forgetRecalled();
+			return;
+		}
+		if (
+			!mentionVisible &&
+			(event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			!event.shiftKey
+		) {
+			const cursor = box?.selectionStart ?? draft.length;
+			const selectionEnd = box?.selectionEnd ?? draft.length;
+			if (cursor === selectionEnd) {
+				if (event.key === 'ArrowUp' && isOnFirstLine(draft, cursor)) {
+					event.preventDefault();
+					recallHistory(-1);
+					return;
+				}
+				if (event.key === 'ArrowDown' && isOnLastLine(draft, cursor)) {
+					event.preventDefault();
+					recallHistory(1);
+					return;
+				}
+			}
+		}
 		// Delete an entire mention token when Backspace lands at its end,
 		// so a half-deleted reference cannot linger in the draft.
 		if (event.key === 'Backspace' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
@@ -390,6 +530,7 @@
 
 	function onInput(): void {
 		mentionDismissed = false;
+		exitHistoryBrowsing();
 		persistDraft();
 	}
 
@@ -1079,6 +1220,38 @@
 			/>
 		{/if}
 	</div>
+	{#if historyIndex !== -1}
+		<div
+			class="mb-1 flex flex-wrap items-center gap-2"
+			aria-label={t('chat.composer.historyBrowsing')}
+		>
+			<span class="text-micro text-muted-foreground">{t('chat.composer.historyBrowsing')}</span>
+			<button
+				type="button"
+				onclick={forgetRecalled}
+				class="px-2 text-micro text-info hover:underline"
+			>
+				{t('chat.composer.historyForget')}
+			</button>
+			{#if !clearArmed}
+				<button
+					type="button"
+					onclick={() => (clearArmed = true)}
+					class="px-2 text-micro text-info hover:underline"
+				>
+					{t('chat.composer.historyClear')}
+				</button>
+			{:else}
+				<button
+					type="button"
+					onclick={clearAllHistory}
+					class="px-2 text-micro text-warning hover:underline"
+				>
+					{t('chat.composer.historyClearConfirm')}
+				</button>
+			{/if}
+		</div>
+	{/if}
 	<textarea
 		bind:this={box}
 		bind:value={draft}

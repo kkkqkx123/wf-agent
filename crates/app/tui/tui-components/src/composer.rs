@@ -608,6 +608,106 @@ impl Composer {
         self.history_file = Some(path);
     }
 
+    /// Remove entry by 1-based number (oldest first). Returns the removed
+    /// text. Recall positions are reset and the file is rewritten.
+    pub fn remove_number(&mut self, number: usize) -> Option<String> {
+        let index = number.checked_sub(1)?;
+        let removed = self.history.remove(index)?;
+        self.after_history_edit();
+        Some(removed)
+    }
+
+    /// Drop all entries and truncate the backing file, if any.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.after_history_edit();
+    }
+
+    /// Drop the newest entry when it equals `text`. History management
+    /// commands are recorded by `submit` before dispatch sees them; the
+    /// dispatcher calls this to keep its own command out of history.
+    pub fn discard_newest_if(&mut self, text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.history.back().map(String::as_str) != Some(trimmed) {
+            return false;
+        }
+        self.history.pop_back();
+        self.after_history_edit();
+        true
+    }
+
+    /// Remove the entry the composer currently points at: the lit
+    /// reverse-search match when searching, else the browsed entry.
+    /// Returns the 1-based number and text of the removed entry.
+    /// Browsing continues on the newest remaining entry, or falls back to
+    /// the stashed draft when nothing remains.
+    pub fn forget_pointed(&mut self) -> Option<(usize, String)> {
+        let at = if self.search.is_some() {
+            let search = self.search.as_ref()?;
+            *search.matches.get(search.sel)?
+        } else {
+            self.browse?
+        };
+        let removed = self.history.remove(at)?;
+        self.rewrite_history_file();
+        if let Some(mut search) = self.search.take() {
+            if let Some(draft_at) = search.draft_browse.as_mut() {
+                if *draft_at == at {
+                    search.draft_browse = None;
+                } else if *draft_at > at {
+                    *draft_at -= 1;
+                }
+            }
+            self.rematch_search(&mut search);
+            self.search = Some(search);
+        } else if self.history.is_empty() {
+            self.browse = None;
+            let draft = self.stash.take().unwrap_or_default();
+            self.buf = draft;
+            self.cursor = self.buf.len();
+            self.scroll_x.set(0);
+            self.prefer_col = None;
+        } else {
+            let at = at.min(self.history.len() - 1);
+            self.browse = Some(at);
+            self.show_entry_at_start(at);
+        }
+        Some((at + 1, removed))
+    }
+
+    /// Persist the list and drop recall positions invalidated by an edit.
+    fn after_history_edit(&mut self) {
+        self.rewrite_history_file();
+        self.browse = None;
+        self.stash = None;
+        if let Some(mut search) = self.search.take() {
+            self.rematch_search(&mut search);
+            self.search = Some(search);
+        }
+    }
+
+    /// Best-effort full rewrite of the backing file from memory. Removal
+    /// paths use this; the append-only fast path in `submit` stays untouched.
+    fn rewrite_history_file(&self) {
+        let Some(path) = self.history_file.clone() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        let mut body = String::new();
+        for entry in &self.history {
+            body.push_str(entry);
+            body.push('\n');
+        }
+        let _ = std::fs::write(&path, body);
+    }
+
     /// Back one entry in the history, stashing the draft on the way in.
     /// Stops at the oldest entry (linear, never wraps). Restores with the
     /// cursor at the buffer start so a further Up keeps walking older.
@@ -1628,6 +1728,84 @@ mod tests {
         // Past the draft Down is a no-op.
         c.history_next();
         assert_eq!(c.content(), "draft");
+    }
+
+    #[test]
+    fn history_remove_drops_by_one_based_number() {
+        let mut c = Composer::new();
+        assert_eq!(c.remove_number(1), None);
+        assert_eq!(c.remove_number(0), None);
+        for entry in ["first", "second", "third"] {
+            c.set_text(entry);
+            assert!(c.submit().is_some());
+        }
+        assert_eq!(c.remove_number(5), None);
+        assert_eq!(c.remove_number(2), Some("second".to_string()));
+        assert_eq!(c.history_entries(), vec!["first", "third"]);
+    }
+
+    #[test]
+    fn history_clear_empties_the_list() {
+        let mut c = Composer::new();
+        c.set_text("first");
+        assert!(c.submit().is_some());
+        c.clear_history();
+        assert_eq!(c.history_len(), 0);
+        c.history_prev();
+        assert!(!c.browsing());
+    }
+
+    #[test]
+    fn history_discard_drops_only_its_own_newest_command() {
+        let mut c = Composer::new();
+        c.set_text("keep");
+        assert!(c.submit().is_some());
+        assert!(!c.discard_newest_if("/history rm 1"));
+        assert_eq!(c.history_len(), 1);
+        c.set_text("/history rm 1");
+        assert!(c.submit().is_some());
+        assert!(c.discard_newest_if("/history rm 1"));
+        assert_eq!(c.history_entries(), vec!["keep"]);
+    }
+
+    #[test]
+    fn history_forget_pointed_continues_browsing() {
+        let mut c = Composer::new();
+        for entry in ["first", "second", "third"] {
+            c.set_text(entry);
+            assert!(c.submit().is_some());
+        }
+        c.set_text("draft");
+        c.history_prev();
+        assert_eq!(c.content(), "third");
+        assert_eq!(c.forget_pointed(), Some((3, "third".to_string())));
+        // The next older entry slid into place and stays browsable.
+        assert!(c.browsing());
+        assert_eq!(c.content(), "second");
+        assert_eq!(c.forget_pointed(), Some((2, "second".to_string())));
+        assert_eq!(c.content(), "first");
+        assert_eq!(c.forget_pointed(), Some((1, "first".to_string())));
+        // Nothing left: falls back to the stashed draft.
+        assert!(!c.browsing());
+        assert_eq!(c.content(), "draft");
+        assert_eq!(c.forget_pointed(), None);
+    }
+
+    #[test]
+    fn history_forget_pointed_removes_the_lit_search_match() {
+        let mut c = Composer::new();
+        for entry in ["cargo test", "cargo typo", "make check"] {
+            c.set_text(entry);
+            assert!(c.submit().is_some());
+        }
+        c.set_text("");
+        c.begin_search();
+        c.search_push_text("cargo");
+        assert_eq!(c.search_match_count(), 2);
+        assert_eq!(c.forget_pointed(), Some((2, "cargo typo".to_string())));
+        assert_eq!(c.search_match_count(), 1);
+        assert_eq!(c.search_selected_text(), Some("cargo test".to_string()));
+        assert_eq!(c.history_entries(), vec!["cargo test", "make check"]);
     }
 
     #[test]

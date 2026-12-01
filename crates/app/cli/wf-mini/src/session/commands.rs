@@ -13,7 +13,7 @@ impl NativeSession {
             SlashCommand::Help => {
                 output::diag_line("commands: /help show this help, /clear print a separator, /new start a fresh conversation, /checkpoints list checkpoints, /recap show a one-line recap of the turn, /compact [reason] compact the current loop, /quit exit (Ctrl-D also exits)");
                 output::diag_line("sessions: /sessions [--named] [filter] list recent server sessions newest-first as [n] id · title · status · age (quoted \"phrase\" matches exactly, --named hides untitled), /resume [n|id-or-filter] continue a session (bare resumes latest, number reuses the last listing), /rename <title> rename current session, /delete [n|id-or-filter] delete a session in two steps (repeat the same command to confirm, bare deletes current), /servers list known backends with reachability (read-only)");
-                output::diag_line("history: /history [prefix] list recent prompts (optional prefix filter), /rerun [n] re-ask prompt n (default: last)");
+                output::diag_line("history: /history [prefix] list recent prompts (optional prefix filter), /rerun [n] re-ask prompt n (default: last), /history rm <n> forget entry n, /history clear forget all");
                 output::diag_line("display: /markdown [raw|plain|styled] set or show stdout rendering, /reasoning [on|off], /usage [on|off], /tools [on|off], /tooldetail [low|medium|high], /display show all");
                 output::diag_line("full output: inline tool previews are capped excerpts; expand in the full TUI viewer or query execution detail/audit for the retained prefix (headless `wf run` keeps lifecycle lines only)");
                 output::diag_line("nested loops: /loops [execution] list workflow nested targets, /steer [--node <id>] <text> steering input, /followup [--node <id>] <text> follow-up input, /append-mode [--node <id>] steering|followup, /convert-pending [--node <id>]");
@@ -127,6 +127,27 @@ impl NativeSession {
                         }
                     }
                 }
+                CommandAction::Continue
+            }
+            SlashCommand::HistoryRemove(number) => {
+                match self.history.remove(number) {
+                    Some(entry) => {
+                        output::diag_line(&format!("forgot history entry {number}: {entry}"))
+                    }
+                    None => output::diag_line(&format!(
+                        "no history entry {number} (history holds {} entries)",
+                        self.history.len()
+                    )),
+                }
+                CommandAction::Continue
+            }
+            SlashCommand::HistoryClear => {
+                let count = self.history.len();
+                self.history.clear_all();
+                output::diag_line(&format!(
+                    "cleared {count} history {}",
+                    if count == 1 { "entry" } else { "entries" }
+                ));
                 CommandAction::Continue
             }
             SlashCommand::Rerun(number) => {

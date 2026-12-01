@@ -464,7 +464,10 @@ impl InteractiveController {
                     self.footer.composer.search_backspace();
                     return InteractiveAction::Continue;
                 }
-                CKey::Delete if !key.ctrl && !key.alt => {
+                CKey::Delete if !key.alt => {
+                    // Plain Delete is a no-op while searching; forget the
+                    // lit match instead so junk stays out of later queries.
+                    self.forget_pointed_history();
                     return InteractiveAction::Continue;
                 }
                 CKey::Char(c) if !key.ctrl && !key.alt => {
@@ -542,6 +545,14 @@ impl InteractiveController {
                 self.prune_staged_to_composer();
                 self.sync_mention_route();
             }
+            CKey::Delete if key.ctrl && !key.alt => {
+                if self.forget_pointed_history() {
+                    return InteractiveAction::Continue;
+                }
+                self.footer.composer.delete_forward();
+                self.prune_staged_to_composer();
+                self.sync_mention_route();
+            }
             CKey::Delete => {
                 self.footer.composer.delete_forward();
                 self.prune_staged_to_composer();
@@ -592,6 +603,22 @@ impl InteractiveController {
             return;
         }
         self.footer.composer.history_prev();
+    }
+
+    /// Forget the history entry the composer currently points at: the lit
+    /// reverse-search match when searching, else the browsed entry.
+    /// Shows a notice and returns whether anything was removed.
+    pub(crate) fn forget_pointed_history(&mut self) -> bool {
+        match self.footer.composer.forget_pointed() {
+            Some((number, entry)) => {
+                self.footer.show_notice(format!(
+                    "forgot history entry {number}: {}",
+                    first_line_label(&entry, 60)
+                ));
+                true
+            }
+            None => false,
+        }
     }
 
     /// Shared Down semantics, symmetric to [`Self::move_composer_up`].

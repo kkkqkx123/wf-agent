@@ -49,13 +49,13 @@ pub use hooks::{
     evaluate_hook_condition, filter_and_sort_hooks, fire, publish_hook_audit_event, HandlerResult,
     HookContext, HookHandler, HookHandlerRegistry, HookOutcome,
 };
-pub use middleware::{
-    MiddlewareChain, MiddlewareEnvelope, MiddlewareError, MiddlewarePort, MiddlewarePurpose,
-    MiddlewareRun,
-};
 pub use interruption::{
     check_execution_interruption, combine_cancellation_tokens, execute_with_interruption_handling,
     iterate_with_interruption_handling,
+};
+pub use middleware::{
+    MiddlewareChain, MiddlewareEnvelope, MiddlewareError, MiddlewarePort, MiddlewarePurpose,
+    MiddlewareRun,
 };
 pub use types::{ExecutionInstance, ExecutionKind};
 pub use wf_shell::background_task::{
@@ -80,12 +80,13 @@ pub use compaction::{
     plan_covers_snapshot, process_compaction_limits, rebuild_after_truncate,
     resolve_compaction_thresholds, resolve_effective_compaction_limits,
     set_process_compaction_limits, should_emit_workflow_hot, stateless_plan_for_estimate,
-    strategy_workflow_ids, sync_blocks, workflow_emit_line, BlockOutcome, CompactionDecision, CompactionMode, CompactionPlan, CompactionPlanItem,
-    CompactionThresholds, BUILTIN_COMPRESSION_STRATEGY_NAME, CONTEXT_BUDGET_METADATA_KEY,
-    CONTEXT_BUDGET_PERCENT, H_TARGET_RATIO_DEFAULT, K_REPRESS_DEFAULT, REASON_ALL_BLOCKS_SMALL,
-    REASON_HARD_LIMIT, REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH,
-    RECENT_RAW_TURNS_DEFAULT, R_MIN_RANGE_DEFAULT, R_REPRESS_DEFAULT, SINGLE_SUMMARY_STRATEGY_NAME,
-    T_COMPACT_RATIO_DEFAULT, T_HANDOFF_RATIO_DEFAULT, T_HARD_RATIO_DEFAULT,
+    strategy_workflow_ids, sync_blocks, workflow_emit_line, BlockOutcome, CompactionDecision,
+    CompactionMode, CompactionPlan, CompactionPlanItem, CompactionThresholds,
+    BUILTIN_COMPRESSION_STRATEGY_NAME, CONTEXT_BUDGET_METADATA_KEY, CONTEXT_BUDGET_PERCENT,
+    H_TARGET_RATIO_DEFAULT, K_REPRESS_DEFAULT, REASON_ALL_BLOCKS_SMALL, REASON_HARD_LIMIT,
+    REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH, RECENT_RAW_TURNS_DEFAULT,
+    R_MIN_RANGE_DEFAULT, R_REPRESS_DEFAULT, SINGLE_SUMMARY_STRATEGY_NAME, T_COMPACT_RATIO_DEFAULT,
+    T_HANDOFF_RATIO_DEFAULT, T_HARD_RATIO_DEFAULT,
 };
 pub use context_store::{
     annotate_compression_audit, apply_calibration_bias, array_mark_emitted, array_should_emit,
@@ -95,8 +96,8 @@ pub use context_store::{
     forced_stateless_plan, hot_estimate_with_shared_dynamic, install_compression_budgets,
     over_budget, refine_request_estimate, report_forced_no_taker, report_no_taker,
     request_hot_estimate, settle_compression_anchor, settle_parking_message, should_emit_hot,
-    stable_projection, still_over_budget_park_message,
-    CompressionSettleOutcome, CompressionSignalOutcome, UnifiedEmission, WritebackOp,
+    stable_projection, still_over_budget_park_message, CompressionSettleOutcome,
+    CompressionSignalOutcome, UnifiedEmission, WritebackOp,
 };
 pub use conversation_session::compression::HandoffLifecycle;
 pub use conversation_session::{ConversationSession, ConversationState, CONVERSATION_CONTEXT_ID};
@@ -110,9 +111,8 @@ pub use message_ops::{
 };
 pub use script_router::{RoutedScriptResult, ScriptRouter};
 pub use single_shot::{
-    collect_tool_calls, execute_allowlisted_tools, generate_text_once,
-    generate_with_tools_once, SingleShotOutcome, SingleShotToolExecution,
-    MAX_SINGLE_SHOT_TOOL_CALLS,
+    collect_tool_calls, execute_allowlisted_tools, generate_text_once, generate_with_tools_once,
+    SingleShotOutcome, SingleShotToolExecution, MAX_SINGLE_SHOT_TOOL_CALLS,
 };
 pub use token_events::{
     build_context_compression_completed_event, build_context_compression_discarded_event,

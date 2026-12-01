@@ -112,7 +112,11 @@ fn validate_manifest_tool(
                 format!("rest tool '{}' has an invalid config: {error}", tool.id),
             )
         })?;
-    let Some(base_url) = parsed.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
+    let Some(base_url) = parsed
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
     else {
         return Err(invalid(
             manifest,
@@ -122,10 +126,16 @@ fn validate_manifest_tool(
     if let Some(reason) = wf_types::tool::rest_base_url_problem(base_url) {
         return Err(invalid(
             manifest,
-            format!("rest tool '{}' base_url '{base_url}' is rejected: {reason}", tool.id),
+            format!(
+                "rest tool '{}' base_url '{base_url}' is rejected: {reason}",
+                tool.id
+            ),
         ));
     }
-    if parsed.timeout.is_some_and(|timeout| timeout > REST_MAX_TIMEOUT_MS) {
+    if parsed
+        .timeout
+        .is_some_and(|timeout| timeout > REST_MAX_TIMEOUT_MS)
+    {
         return Err(invalid(
             manifest,
             format!(
@@ -134,7 +144,10 @@ fn validate_manifest_tool(
             ),
         ));
     }
-    if parsed.max_retries.is_some_and(|retries| retries > REST_MAX_RETRIES) {
+    if parsed
+        .max_retries
+        .is_some_and(|retries| retries > REST_MAX_RETRIES)
+    {
         return Err(invalid(
             manifest,
             format!(
@@ -152,8 +165,6 @@ fn invalid(manifest: &PluginManifest, message: String) -> crate::error::PluginEr
         message,
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -184,8 +195,7 @@ mod tests {
 
     fn problem(permissions: &[&str], tool: serde_json::Value) -> String {
         let manifest = manifest_with(permissions, tool.clone());
-        let parsed: wf_types::tool::Tool =
-            serde_json::from_value(tool).expect("tool deserializes");
+        let parsed: wf_types::tool::Tool = serde_json::from_value(tool).expect("tool deserializes");
         match validate_manifest_tool(&manifest, &parsed) {
             Ok(()) => String::new(),
             Err(crate::error::PluginError::InvalidContribution { message, .. }) => message,
@@ -195,7 +205,10 @@ mod tests {
 
     #[test]
     fn rest_tool_without_network_permission_is_rejected() {
-        let message = problem(&[], rest_tool(serde_json::json!({ "base_url": "https://api.example.com" })));
+        let message = problem(
+            &[],
+            rest_tool(serde_json::json!({ "base_url": "https://api.example.com" })),
+        );
         assert!(message.contains("network"), "unexpected message: {message}");
     }
 
@@ -231,7 +244,10 @@ mod tests {
             &["network"],
             rest_tool(serde_json::json!({ "base_url": "https://169.254.169.254/latest" })),
         );
-        assert!(message.contains("loopback"), "unexpected message: {message}");
+        assert!(
+            message.contains("loopback"),
+            "unexpected message: {message}"
+        );
     }
 
     #[test]
@@ -251,7 +267,10 @@ mod tests {
                 "max_retries": REST_MAX_RETRIES + 1,
             })),
         );
-        assert!(retries.contains("max_retries"), "unexpected message: {retries}");
+        assert!(
+            retries.contains("max_retries"),
+            "unexpected message: {retries}"
+        );
     }
 
     #[test]

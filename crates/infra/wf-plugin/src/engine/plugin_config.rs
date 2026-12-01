@@ -91,10 +91,8 @@ impl PluginEngine {
             }
         }
         self.contribution_manager.unregister_all(plugin_id);
-        self.contribution_manager.start_registration_with_permissions(
-            plugin_id,
-            self.manifest_permissions(plugin_id),
-        );
+        self.contribution_manager
+            .start_registration_with_permissions(plugin_id, self.manifest_permissions(plugin_id));
         self.sync_manifest_llm_providers(plugin_id);
         let mut registrar = self.contribution_manager.as_registrar();
         self.guard

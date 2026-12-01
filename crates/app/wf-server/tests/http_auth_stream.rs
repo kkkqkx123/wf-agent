@@ -135,17 +135,14 @@ async fn auth_gates_newly_covered_write_routes() {
     ];
     for (method, uri, body) in cases {
         let (status, response) = json_call(&app, method, uri, &[], body.clone()).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {response}");
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}: {response}"
+        );
         assert_eq!(response["success"], false, "{method} {uri}: {response}");
 
-        let (status, _) = json_call(
-            &app,
-            method,
-            uri,
-            &[("x-api-key", "test-key")],
-            body,
-        )
-        .await;
+        let (status, _) = json_call(&app, method, uri, &[("x-api-key", "test-key")], body).await;
         assert_ne!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
         assert_ne!(status, StatusCode::FORBIDDEN, "{method} {uri}");
     }
@@ -155,14 +152,7 @@ async fn auth_gates_newly_covered_write_routes() {
 async fn auth_accepts_query_credential_and_keeps_health_exempt() {
     let app = app();
 
-    let (status, _) = json_call(
-        &app,
-        "GET",
-        "/api/v1/workflows?api_key=test-key",
-        &[],
-        None,
-    )
-    .await;
+    let (status, _) = json_call(&app, "GET", "/api/v1/workflows?api_key=test-key", &[], None).await;
     assert_ne!(status, StatusCode::UNAUTHORIZED);
     assert_ne!(status, StatusCode::FORBIDDEN);
 

@@ -32,18 +32,20 @@ pub async fn title_with_cancel(
     }
     let history = match crate::conversation::query::tree_projected_history(ctx, &session_id).await {
         Ok(Some(tree_history)) => tree_history,
-        Ok(None) => match crate::agent::agent_message::conversation_history(ctx, &session_id, None).await {
-            Ok(history) => history,
-            Err(error) => {
-                tracing::debug!(
-                    target: "wf_api",
-                    session_id = %session_id,
-                    error = %error,
-                    "title history read failed; returning no title"
-                );
-                return Ok(None);
+        Ok(None) => {
+            match crate::agent::agent_message::conversation_history(ctx, &session_id, None).await {
+                Ok(history) => history,
+                Err(error) => {
+                    tracing::debug!(
+                        target: "wf_api",
+                        session_id = %session_id,
+                        error = %error,
+                        "title history read failed; returning no title"
+                    );
+                    return Ok(None);
+                }
             }
-        },
+        }
         Err(error) => {
             tracing::debug!(
                 target: "wf_api",

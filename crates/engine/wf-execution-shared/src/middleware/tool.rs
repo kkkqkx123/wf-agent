@@ -39,12 +39,8 @@ pub async fn apply_arguments(
         "tool_call_id": tool_call_id,
         "arguments": arguments,
     });
-    let envelope = MiddlewareEnvelope::new(
-        MiddlewarePhase::BeforeToolExecution,
-        purpose,
-        body,
-    )
-    .with_attempt(attempt);
+    let envelope = MiddlewareEnvelope::new(MiddlewarePhase::BeforeToolExecution, purpose, body)
+        .with_attempt(attempt);
     let run = chain.run(envelope).await;
     if !run.applied {
         return (arguments.to_string(), false);
@@ -99,12 +95,8 @@ pub async fn apply_result(
         "ok": ok,
         "result": result,
     });
-    let envelope = MiddlewareEnvelope::new(
-        MiddlewarePhase::AfterToolExecution,
-        purpose,
-        body,
-    )
-    .with_attempt(attempt);
+    let envelope = MiddlewareEnvelope::new(MiddlewarePhase::AfterToolExecution, purpose, body)
+        .with_attempt(attempt);
     let run = chain.run(envelope).await;
     if !run.applied {
         return (result.to_string(), false);

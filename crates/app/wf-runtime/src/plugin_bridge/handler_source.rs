@@ -173,10 +173,7 @@ mod tests {
 
     fn manager_with(handler: Arc<dyn PluginMiddlewareHandler>) -> Arc<ContributionManager> {
         let manager = Arc::new(ContributionManager::new());
-        manager.start_registration_with_permissions(
-            "p1",
-            vec![wf_plugin::PluginPermission::Tool],
-        );
+        manager.start_registration_with_permissions("p1", vec![wf_plugin::PluginPermission::Tool]);
         manager
             .as_registrar()
             .register_middleware(MiddlewarePhase::BeforeToolExecution, 0, handler)
@@ -198,7 +195,10 @@ mod tests {
     #[tokio::test]
     async fn envelope_body_travels_through_the_chain() {
         let manager = manager_with(Arc::new(BodyRewrite(serde_json::json!({"x": 2}))));
-        assert_eq!(apply(manager, serde_json::json!({"x": 1})).await, serde_json::json!({"x": 2}));
+        assert_eq!(
+            apply(manager, serde_json::json!({"x": 1})).await,
+            serde_json::json!({"x": 2})
+        );
     }
 
     #[tokio::test]
@@ -220,7 +220,10 @@ mod tests {
     #[tokio::test]
     async fn legacy_boolean_answer_means_proceed_unchanged() {
         let manager = manager_with(Arc::new(LegacyBoolean));
-        assert_eq!(apply(manager, serde_json::json!({"x": 1})).await, serde_json::json!({"x": 1}));
+        assert_eq!(
+            apply(manager, serde_json::json!({"x": 1})).await,
+            serde_json::json!({"x": 1})
+        );
     }
 
     #[tokio::test]

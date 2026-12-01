@@ -25,7 +25,13 @@ use wf_types::message::{Message, MessageContentValue, MessageRole};
 use super::{MiddlewareChain, MiddlewareEnvelope, MiddlewarePurpose};
 
 /// Fields of the request body a plugin may rewrite.
-pub const REQUEST_FIELDS: &[&str] = &["messages", "tools", "generation", "parameters", "timeout_ms"];
+pub const REQUEST_FIELDS: &[&str] = &[
+    "messages",
+    "tools",
+    "generation",
+    "parameters",
+    "timeout_ms",
+];
 
 /// Read-only response metadata handed to plugins for context.
 #[derive(Debug, Clone, Default)]
@@ -54,12 +60,8 @@ pub async fn apply_request<'a>(
         tracing::warn!("llm request could not be serialized for middleware; skipping the point");
         return (Cow::Borrowed(request), false);
     };
-    let envelope = MiddlewareEnvelope::new(
-        MiddlewarePhase::BeforeLlmInvocation,
-        purpose,
-        body,
-    )
-    .with_attempt(attempt);
+    let envelope = MiddlewareEnvelope::new(MiddlewarePhase::BeforeLlmInvocation, purpose, body)
+        .with_attempt(attempt);
     let run = chain.run(envelope).await;
     if !run.applied {
         return (Cow::Borrowed(request), false);
@@ -109,18 +111,16 @@ pub async fn apply_response(
             "raw_text_hash": meta.raw_text_hash,
         },
     });
-    let envelope = MiddlewareEnvelope::new(
-        MiddlewarePhase::AfterLlmInvocation,
-        purpose,
-        body,
-    )
-    .with_attempt(attempt);
+    let envelope = MiddlewareEnvelope::new(MiddlewarePhase::AfterLlmInvocation, purpose, body)
+        .with_attempt(attempt);
     let run = chain.run(envelope).await;
     if !run.applied {
         return (message, false);
     }
     let Some(rewritten) = run.body.get("text").and_then(Value::as_str) else {
-        tracing::warn!("middleware response rewrite dropped the `text` field; keeping the original message");
+        tracing::warn!(
+            "middleware response rewrite dropped the `text` field; keeping the original message"
+        );
         return (message, false);
     };
     if rewritten == text {
@@ -171,9 +171,7 @@ fn validate_message_roles(messages: &[Value]) -> Result<(), String> {
     for message in messages {
         match message.get("role").and_then(Value::as_str) {
             Some("system") if seen_other => {
-                return Err(
-                    "system messages must stay at the head of `messages`".to_string(),
-                );
+                return Err("system messages must stay at the head of `messages`".to_string());
             }
             Some("system") => {}
             Some(_) => seen_other = true,
@@ -203,9 +201,7 @@ fn validate_tool_pairing(messages: &[Value]) -> Result<(), String> {
             }
             Some("tool") => {
                 let Some(id) = message.get("tool_call_id").and_then(Value::as_str) else {
-                    return Err(format!(
-                        "tool message {index} has no `tool_call_id`"
-                    ));
+                    return Err(format!("tool message {index} has no `tool_call_id`"));
                 };
                 match pending.iter().position(|open| open == id) {
                     Some(position) => {
@@ -237,13 +233,11 @@ fn validate_tool_names(messages: &[Value], tools: Option<&Value>) -> Result<(), 
             tools
                 .iter()
                 .filter_map(|tool| {
-                    tool.get("name")
-                        .and_then(Value::as_str)
-                        .or_else(|| {
-                            tool.get("function")
-                                .and_then(|function| function.get("name"))
-                                .and_then(Value::as_str)
-                        })
+                    tool.get("name").and_then(Value::as_str).or_else(|| {
+                        tool.get("function")
+                            .and_then(|function| function.get("name"))
+                            .and_then(Value::as_str)
+                    })
                 })
                 .collect()
         })
@@ -251,10 +245,12 @@ fn validate_tool_names(messages: &[Value], tools: Option<&Value>) -> Result<(), 
     if declared.is_empty() {
         // No tool declarations: a request without `tools` must not carry calls.
         for message in messages {
-            if message.get("tool_calls").and_then(Value::as_array).is_some() {
-                return Err(
-                    "a request without `tools` must not carry tool calls".to_string(),
-                );
+            if message
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .is_some()
+            {
+                return Err("a request without `tools` must not carry tool calls".to_string());
             }
         }
         return Ok(());
@@ -310,7 +306,9 @@ mod tests {
     #[test]
     fn empty_messages_are_rejected() {
         let body = json!({"profile_id": "p1", "messages": []});
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("empty"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("empty"));
     }
 
     #[test]
@@ -322,13 +320,17 @@ mod tests {
                 {"role": "system", "content": {"Text": "sys"}}
             ]
         });
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("head"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("head"));
     }
 
     #[test]
     fn profile_rewrite_is_rejected() {
         let body = json!({"profile_id": "p2", "messages": [{"role": "user"}]});
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("profile_id"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("profile_id"));
     }
 
     #[test]
@@ -343,7 +345,9 @@ mod tests {
                 ]}
             ]
         });
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("no matching result"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("no matching result"));
     }
 
     #[test]
@@ -355,7 +359,9 @@ mod tests {
                 {"role": "tool", "tool_call_id": "gone", "content": {"Text": "x"}}
             ]
         });
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("no preceding tool call"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("no preceding tool call"));
     }
 
     #[test]
@@ -371,7 +377,9 @@ mod tests {
                 {"role": "tool", "tool_call_id": "c1", "content": {"Text": "x"}}
             ]
         });
-        assert!(validate_request_body(&body, "p1").unwrap_err().contains("does not declare"));
+        assert!(validate_request_body(&body, "p1")
+            .unwrap_err()
+            .contains("does not declare"));
     }
 
     #[tokio::test]

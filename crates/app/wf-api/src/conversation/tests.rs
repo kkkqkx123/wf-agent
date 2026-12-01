@@ -341,9 +341,7 @@ async fn a_readonly_tool_round_archives_trace_in_the_reply() {
         path.iter().any(|m| m.role == "reply"),
         "final answer present: {path:?}"
     );
-    let snapshot = snapshot(&ctx, &session_id, None)
-        .await
-        .expect("snapshot");
+    let snapshot = snapshot(&ctx, &session_id, None).await.expect("snapshot");
     let node = snapshot
         .nodes
         .iter()

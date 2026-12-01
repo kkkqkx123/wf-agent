@@ -311,9 +311,13 @@ pub async fn await_compression_settle(
                     let tracker = tracker.clone();
                     let target = target.clone();
                     async move {
-                        tracker.lock().await.compression_flight(&target).is_none_or(|flight| {
-                            !wf_execution_shared::check_anchor(flight.version, version)
-                        })
+                        tracker
+                            .lock()
+                            .await
+                            .compression_flight(&target)
+                            .is_none_or(|flight| {
+                                !wf_execution_shared::check_anchor(flight.version, version)
+                            })
                     }
                 }
             },

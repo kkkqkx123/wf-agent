@@ -249,14 +249,18 @@ fn default_from_environment() -> Arc<dyn MemoryBackend> {
 pub fn install_memory_backend(backend: Arc<dyn MemoryBackend>) {
     match slot().write() {
         Ok(mut installed) => *installed = Some(backend),
-        Err(error) => tracing::warn!(error = %error, "memory backend slot is poisoned; install ignored"),
+        Err(error) => {
+            tracing::warn!(error = %error, "memory backend slot is poisoned; install ignored")
+        }
     }
 }
 
 /// The installed backend, or the environment default when none was installed.
 pub fn memory_backend() -> Arc<dyn MemoryBackend> {
     match slot().read() {
-        Ok(installed) => installed.clone().unwrap_or_else(|| default_backend().clone()),
+        Ok(installed) => installed
+            .clone()
+            .unwrap_or_else(|| default_backend().clone()),
         Err(error) => {
             tracing::warn!(error = %error, "memory backend slot is poisoned; using the default");
             default_backend().clone()

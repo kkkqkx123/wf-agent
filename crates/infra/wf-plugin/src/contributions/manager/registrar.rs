@@ -484,7 +484,8 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             tracing::warn!(plugin_id, phase = phase.as_str(), "{message}");
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
-        if let Some(required) = crate::contributions::validation::required_permission_for_phase(&phase)
+        if let Some(required) =
+            crate::contributions::validation::required_permission_for_phase(&phase)
         {
             let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
                 .contains(&required);

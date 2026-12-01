@@ -5,8 +5,8 @@
 //! order, and the dirty list says which answers on that branch no longer match
 //! their history.
 
-use wf_chat::tree::{self as conversation_tree, DigestIndex};
 use serde::Serialize;
+use wf_chat::tree::{self as conversation_tree, DigestIndex};
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::{ConversationTree, NodeKind, ParamsFingerprint, ReplyState};
 

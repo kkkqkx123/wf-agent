@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use wf_agent::entity::AgentLoopEntity;
 use wf_agent::registry::AgentLoopRegistry;
-use wf_core::EventBus;
 use wf_core::internal_signal::InternalSignalBus;
 use wf_core::registry::{ConcurrentRegistry, MutableRegistry, Registry};
+use wf_core::EventBus;
 use wf_execution_shared::execution_state::ExecutionStateManager;
 use wf_execution_shared::hooks::HookHandlerRegistry;
 use wf_execution_shared::middleware::MiddlewareChain;

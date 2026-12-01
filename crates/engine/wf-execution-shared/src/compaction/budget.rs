@@ -21,9 +21,7 @@ pub fn workflow_emit_line(context_limit: u64, limits: &CompactionLimits) -> u64 
     if context_limit == 0 {
         return 0;
     }
-    let compact = limits
-        .t_compact_ratio
-        .unwrap_or(T_COMPACT_RATIO_DEFAULT);
+    let compact = limits.t_compact_ratio.unwrap_or(T_COMPACT_RATIO_DEFAULT);
     let hard = limits.t_hard_ratio.unwrap_or(T_HARD_RATIO_DEFAULT);
     if hard <= 0.0 || compact <= 0.0 {
         return context_limit;
@@ -202,7 +200,10 @@ mod tests {
     fn workflow_emit_line_shares_compact_over_hard_factor() {
         let limits = builtin_compaction_limits();
         let line = workflow_emit_line(8500, &limits);
-        assert_eq!(line, (8500.0 * T_COMPACT_RATIO_DEFAULT / T_HARD_RATIO_DEFAULT) as u64);
+        assert_eq!(
+            line,
+            (8500.0 * T_COMPACT_RATIO_DEFAULT / T_HARD_RATIO_DEFAULT) as u64
+        );
         assert!(line < 8500, "compact line must sit below the budget");
         assert!(line > 0);
     }

@@ -7,9 +7,7 @@ use wf_execution_shared::hooks::fire::FireSummary;
 use wf_execution_shared::hooks::types::HookDefinition;
 use wf_execution_shared::hooks::{HookContext, HookHandlerRegistry};
 use wf_execution_shared::interruption::execute_with_interruption_handling;
-use wf_execution_shared::middleware::{
-    MiddlewareEnvelope, MiddlewarePurpose, MiddlewareRun,
-};
+use wf_execution_shared::middleware::{MiddlewareEnvelope, MiddlewarePurpose, MiddlewareRun};
 use wf_execution_shared::types::execution_entity::ExecutionEntity;
 use wf_types::events::{BaseEvent, EventType};
 
@@ -628,7 +626,10 @@ mod tests {
 
     #[async_trait]
     impl MiddlewarePort for ShapingPort {
-        async fn apply(&self, envelope: MiddlewareEnvelope) -> Result<serde_json::Value, MiddlewareError> {
+        async fn apply(
+            &self,
+            envelope: MiddlewareEnvelope,
+        ) -> Result<serde_json::Value, MiddlewareError> {
             if self.fail {
                 return Err(MiddlewareError::failed(&envelope.point, "boom"));
             }

@@ -75,7 +75,6 @@ impl PluginHandlerSource for NoopPluginHandlerSource {
     fn node_executor(&self, _type_name: &str) -> Option<Arc<dyn PluginNodeExecutor>> {
         None
     }
-
 }
 
 /// Canonical SCREAMING_SNAKE_CASE name of a static node type (mirrors the

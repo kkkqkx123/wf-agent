@@ -216,7 +216,9 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("before-llm-invocation"), "{message}");
         assert!(message.contains("`llm`"), "{message}");
-        assert!(manager.get_middleware(&MiddlewarePhase::BeforeLlmInvocation).is_empty());
+        assert!(manager
+            .get_middleware(&MiddlewarePhase::BeforeLlmInvocation)
+            .is_empty());
 
         manager.start_registration_with_permissions("with-llm", vec![PluginPermission::Llm]);
         manager

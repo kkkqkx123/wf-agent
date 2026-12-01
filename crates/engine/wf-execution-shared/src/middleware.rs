@@ -180,7 +180,9 @@ static PROCESS_PORT: RwLock<Option<Arc<dyn MiddlewarePort>>> = RwLock::new(None)
 pub fn install_process_port(port: Arc<dyn MiddlewarePort>) {
     match PROCESS_PORT.write() {
         Ok(mut slot) => *slot = Some(port),
-        Err(error) => tracing::warn!(error = %error, "middleware port install failed; keeping the previous port"),
+        Err(error) => {
+            tracing::warn!(error = %error, "middleware port install failed; keeping the previous port")
+        }
     }
 }
 
@@ -342,8 +344,14 @@ mod tests {
 
     #[test]
     fn purpose_strings_are_stable() {
-        assert_eq!(MiddlewarePurpose::AgentIteration.as_str(), "agent_iteration");
-        assert_eq!(MiddlewarePurpose::ReadonlyToolRound.as_str(), "readonly_tool_round");
+        assert_eq!(
+            MiddlewarePurpose::AgentIteration.as_str(),
+            "agent_iteration"
+        );
+        assert_eq!(
+            MiddlewarePurpose::ReadonlyToolRound.as_str(),
+            "readonly_tool_round"
+        );
         assert_eq!(MiddlewarePurpose::WorkflowNode.as_str(), "workflow_node");
     }
 }

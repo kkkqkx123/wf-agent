@@ -743,12 +743,7 @@ async fn handle_undo(
     Path(path): Path<SessionPath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
-    match wf_api::conversation::undo_last(
-        &state.ctx,
-        surgery(&path.id, body.if_version),
-    )
-    .await
-    {
+    match wf_api::conversation::undo_last(&state.ctx, surgery(&path.id, body.if_version)).await {
         Ok(change) => ok(change).into_response(),
         Err(error) => error_response(error),
     }

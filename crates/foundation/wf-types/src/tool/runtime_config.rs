@@ -124,8 +124,6 @@ pub fn is_local_or_private_host(host: &str) -> bool {
     false
 }
 
-
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct McpToolConfig {
     pub server_name: String,

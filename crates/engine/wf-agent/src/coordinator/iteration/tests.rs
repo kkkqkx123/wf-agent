@@ -709,14 +709,11 @@ async fn middleware_shapes_both_llm_points_of_an_iteration() {
         .await
         .add_message(user_message("hi"));
 
-    let coordinator = AgentIterationCoordinator::new(
-        blocking_gateway(mock.clone()),
-        echo_registry(),
-        None,
-    )
-    .with_middleware_chain(wf_execution_shared::middleware::MiddlewareChain::new(
-        Arc::new(ShapingPlugin),
-    ));
+    let coordinator =
+        AgentIterationCoordinator::new(blocking_gateway(mock.clone()), echo_registry(), None)
+            .with_middleware_chain(wf_execution_shared::middleware::MiddlewareChain::new(
+                Arc::new(ShapingPlugin),
+            ));
     let result = coordinator
         .execute_iteration(&entity)
         .await

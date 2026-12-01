@@ -752,6 +752,34 @@ async fn prepare_request(
     {
         messages.push(record.message);
     }
+    let context_budget = ctx
+        .llm_gateway
+        .profile_registry()
+        .get(profile_id)
+        .map(|profile| {
+            wf_execution_shared::context_budget_from_profile(
+                profile.context_window_size,
+                profile.metadata.as_ref(),
+            )
+        })
+        .unwrap_or(0);
+    let messages = if context_budget > 0 {
+        let (kept, dropped) =
+            conversation_tree::truncate_to_budget(messages, context_budget);
+        if dropped > 0 {
+            tracing::warn!(
+                session_id = %session_id,
+                node_id = %node_id,
+                dropped = dropped,
+                kept = kept.len(),
+                limit = context_budget,
+                "tree path over budget; request narrowed to fitting tail, history intact"
+            );
+        }
+        kept
+    } else {
+        messages
+    };
     let base = store::digests(&tree)
         .base(node_id)
         .map(str::to_string)

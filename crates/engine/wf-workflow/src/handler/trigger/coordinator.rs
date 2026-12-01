@@ -408,41 +408,29 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         return;
     }
     let window = crate::message_context::window_for_limit(context_limit);
-    let (plan_items, plan_directive) = if window == 0 {
-        if !wf_execution_shared::should_emit_workflow_hot(estimated, context_limit, &limits, false) {
-            return;
-        }
-        let fallback = wf_execution_shared::forced_stateless_plan(&active, estimated, context_limit, &limits, version);
-        (fallback, String::new())
-    } else {
-        crate::message_context::sync_array_blocks(&ctx.variables, context_id, window, &limits);
-        let state = crate::message_context::compaction_state(&ctx.variables, context_id);
-        let decision = wf_execution_shared::decide_compaction(estimated, &state, &limits);
-        let aggressive = matches!(decision, wf_execution_shared::CompactionDecision::Compact { aggressive } if aggressive)
-            || matches!(decision, wf_execution_shared::CompactionDecision::Handoff { .. });
-        match decision {
-            wf_execution_shared::CompactionDecision::Hold => return,
-            wf_execution_shared::CompactionDecision::DropOldestActive => {
-                crate::message_context::drop_oldest_active_block(&ctx.variables, context_id);
-                return;
-            }
-            wf_execution_shared::CompactionDecision::Handoff { .. }
-            | wf_execution_shared::CompactionDecision::Compact { .. } => {
-                let (history, seqs) = crate::message_context::history_with_seqs(&ctx.variables, context_id);
-                let active_seqs = crate::message_context::active_seqs(&ctx.variables, context_id);
-                let view = crate::message_context::synthetic_view_for_active(&active, &active_seqs, &state);
-                let plan = wf_execution_shared::build_plan(&state, &view, &active, &history, &seqs, estimated, &limits, aggressive);
-                if plan.is_empty() {
-                    let fallback = wf_execution_shared::forced_stateless_plan(&active, estimated, context_limit, &limits, version);
-                    crate::message_context::set_pending_compaction(&ctx.variables, context_id, Vec::new(), plan.drops.clone());
-                    (fallback, String::new())
-                } else {
-                    crate::message_context::set_pending_compaction(&ctx.variables, context_id, plan.items.clone(), plan.drops.clone());
-                    (plan.items, plan.directive.unwrap_or_default())
-                }
-            }
-        }
+    let engine =
+        crate::handler::llm::token_budget::engine_or_builtin(ctx.compaction_engine.as_ref());
+    let cancel = ctx.cancellation.clone().unwrap_or_default();
+    let Some((plan_items, plan_aggressive, plan_directive)) =
+        crate::handler::llm::token_budget::prepare_array_plan(
+            &ctx.variables,
+            &engine,
+            &ctx.execution_id,
+            context_id,
+            &active,
+            estimated,
+            window,
+            context_limit,
+            version,
+            &limits,
+            &cancel,
+            ctx.metrics.as_ref(),
+        )
+        .await
+    else {
+        return;
     };
+
     let emission = wf_execution_shared::UnifiedEmission {
         target: context_id,
         tokens_used: estimated,
@@ -488,6 +476,9 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         ctx.variables.insert(crate::handler::llm::token_budget::TRACKER_STATE_KEY.to_string(), value);
     }
     if let Some(ref metrics) = ctx.metrics {
-        metrics.compaction().record_plan_emitted(if plan_items.is_empty() { "legacy" } else { "plan" }, false);
+        metrics.compaction().record_plan_emitted(
+            if plan_items.is_empty() { "legacy" } else { "plan" },
+            plan_aggressive,
+        );
     }
 }

@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 use wf_execution_shared::context::NodeExecutionContext;
 use wf_llm::LlmGateway;
 
@@ -93,47 +96,57 @@ struct ArrayPlan {
 fn engine_for_ctx(
     ctx: &NodeExecutionContext,
 ) -> std::sync::Arc<dyn wf_execution_shared::CompactionEngine> {
-    if let Some(ref engine) = ctx.compaction_engine {
+    engine_or_builtin(ctx.compaction_engine.as_ref())
+}
+
+pub(crate) fn engine_or_builtin(
+    engine: Option<&Arc<dyn wf_execution_shared::CompactionEngine>>,
+) -> Arc<dyn wf_execution_shared::CompactionEngine> {
+    if let Some(engine) = engine {
         engine.clone()
     } else {
-        std::sync::Arc::new(wf_execution_shared::compaction::builtin::BuiltinEngine)
+        Arc::new(wf_execution_shared::compaction::builtin::BuiltinEngine)
     }
 }
 
+/// Engine decision for one named array over variable-map state.
+/// Node and trigger emitters share this path so custom engines apply on
+/// every emission site instead of the trigger path bypassing them.
 #[allow(clippy::too_many_arguments)]
-async fn plan_with_engine(
-    ctx: &NodeExecutionContext,
+async fn plan_with_engine_on_variables(
+    variables: &Arc<dashmap::DashMap<String, Value>>,
+    engine: &Arc<dyn wf_execution_shared::CompactionEngine>,
+    execution_id: &wf_types::Id,
     context_id: &str,
     hot: u64,
     window: u64,
     context_limit: u64,
     version: u64,
     limits: &wf_types::config::limits::CompactionLimits,
+    cancel: &CancellationToken,
 ) -> Option<ArrayPlan> {
-    let active = message_context::get_context(&ctx.variables, context_id);
+    let active = message_context::get_context(variables, context_id);
     if active.is_empty() {
         return None;
     }
-    let pre_state = message_context::compaction_state(&ctx.variables, context_id);
+    let pre_state = message_context::compaction_state(variables, context_id);
     match wf_execution_shared::decide_compaction(hot, &pre_state, limits) {
         wf_execution_shared::CompactionDecision::Hold => return None,
         wf_execution_shared::CompactionDecision::DropOldestActive => {
-            message_context::drop_oldest_active_block(&ctx.variables, context_id);
+            message_context::drop_oldest_active_block(variables, context_id);
             return None;
         }
         wf_execution_shared::CompactionDecision::Handoff { .. } => {
-            return build_compact_plan(&ctx.variables, context_id, hot, limits, true);
+            return build_compact_plan(variables, context_id, hot, limits, true);
         }
         wf_execution_shared::CompactionDecision::Compact { .. } => {}
     }
-    let (history, seqs) = message_context::history_with_seqs(&ctx.variables, context_id);
-    let active_seq_list = message_context::active_seqs(&ctx.variables, context_id);
-    let state = message_context::compaction_state(&ctx.variables, context_id);
+    let (history, seqs) = message_context::history_with_seqs(variables, context_id);
+    let active_seq_list = message_context::active_seqs(variables, context_id);
+    let state = message_context::compaction_state(variables, context_id);
     let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
-    let engine = engine_for_ctx(ctx);
-    let cancel = ctx.cancellation.clone().unwrap_or_default();
     let call = wf_execution_shared::CompactionCall {
-        execution_id: &ctx.execution_id,
+        execution_id,
         messages: &active,
         history: &history,
         seqs: &seqs,
@@ -144,9 +157,9 @@ async fn plan_with_engine(
         window_tokens: window,
         context_limit,
         version,
-        cancel: &cancel,
+        cancel,
     };
-    let sink = wf_execution_shared::TracingProgressSink::new(engine.name(), &ctx.execution_id);
+    let sink = wf_execution_shared::TracingProgressSink::new(engine.name(), execution_id);
     let outcome = engine.compact_if_needed(&call, &sink).await.ok()??;
     match outcome {
         wf_execution_shared::CompactionOutcome::Noop => None,
@@ -175,7 +188,7 @@ async fn plan_with_engine(
             );
             match proof {
                 Ok(_) => {
-                    apply_engine_replacement(&ctx.variables, context_id, replacement.as_ref());
+                    apply_engine_replacement(variables, context_id, replacement.as_ref());
                 }
                 Err(e) => {
                     tracing::warn!("compaction replacement rejected: {e}");
@@ -276,6 +289,125 @@ fn build_compact_plan(
         directive: plan.directive.unwrap_or_default(),
         capped: plan.capped,
     })
+}
+
+/// Record a capped round on the shared metrics registry. Single home so
+/// reader, writer and trigger emitters count truncations identically.
+fn record_plan_capped_shared(metrics: Option<&Arc<wf_metrics::MetricsRegistry>>) {
+    if let Some(metrics) = metrics {
+        metrics.compaction().record_plan_capped();
+    }
+}
+
+/// Fold one decided plan into its emission shape: count a capped round,
+/// fall back to the stateless plan for legacy decisions and store the
+/// pending copy for the write-back. Single home for the reader, writer
+/// and trigger window branches so the fallback and pending contract
+/// cannot drift between emission sites.
+fn finalize_decided_plan(
+    variables: &Arc<dashmap::DashMap<String, Value>>,
+    context_id: &str,
+    context_messages: &[wf_types::message::Message],
+    estimated: u64,
+    context_limit: u64,
+    version: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+    decided: ArrayPlan,
+    metrics: Option<&Arc<wf_metrics::MetricsRegistry>>,
+) -> (
+    Vec<wf_execution_shared::CompactionPlanItem>,
+    bool,
+    String,
+) {
+    let ArrayPlan {
+        items,
+        drops,
+        aggressive,
+        legacy,
+        directive,
+        capped,
+    } = decided;
+    if capped {
+        record_plan_capped_shared(metrics);
+    }
+    if legacy {
+        let fallback = wf_execution_shared::forced_stateless_plan(
+            context_messages,
+            estimated,
+            context_limit,
+            limits,
+            version,
+        );
+        message_context::set_pending_compaction(variables, context_id, Vec::new(), drops);
+        (fallback, aggressive, directive)
+    } else {
+        message_context::set_pending_compaction(variables, context_id, items.clone(), drops);
+        let directive_out = directive.clone();
+        (items, aggressive, directive_out)
+    }
+}
+
+/// Shared window branch for every workflow emission site: the unknown
+/// window stateless fallback plus the synced engine plan with its pending
+/// write-back. Returns the emission items with their aggressiveness and
+/// directive, or `None` when the array holds this round.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_array_plan(
+    variables: &Arc<dashmap::DashMap<String, Value>>,
+    engine: &Arc<dyn wf_execution_shared::CompactionEngine>,
+    execution_id: &wf_types::Id,
+    context_id: &str,
+    context_messages: &[wf_types::message::Message],
+    hot: u64,
+    window: u64,
+    context_limit: u64,
+    version: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+    cancel: &CancellationToken,
+    metrics: Option<&Arc<wf_metrics::MetricsRegistry>>,
+) -> Option<(
+    Vec<wf_execution_shared::CompactionPlanItem>,
+    bool,
+    String,
+)> {
+    if window == 0 {
+        if !wf_execution_shared::should_emit_workflow_hot(hot, context_limit, limits, false) {
+            return None;
+        }
+        let fallback = wf_execution_shared::forced_stateless_plan(
+            context_messages,
+            hot,
+            context_limit,
+            limits,
+            version,
+        );
+        return Some((fallback, false, String::new()));
+    }
+    message_context::sync_array_blocks(variables, context_id, window, limits);
+    let decided = plan_with_engine_on_variables(
+        variables,
+        engine,
+        execution_id,
+        context_id,
+        hot,
+        window,
+        context_limit,
+        version,
+        limits,
+        cancel,
+    )
+    .await?;
+    Some(finalize_decided_plan(
+        variables,
+        context_id,
+        context_messages,
+        hot,
+        context_limit,
+        version,
+        limits,
+        decided,
+        metrics,
+    ))
 }
 
 /// Emit token usage events (actual-first task budget, calibrated compression):
@@ -384,69 +516,25 @@ pub async fn emit_token_usage_events(
             continue;
         }
         let window = message_context::window_for_limit(context_limit);
-        let (stateless_plan, plan_aggressive, plan_directive) = if window == 0 {
-            if !wf_execution_shared::should_emit_workflow_hot(
-                estimated,
-                context_limit,
-                &limits,
-                false,
-            ) {
-                continue;
-            }
-            let fallback = wf_execution_shared::forced_stateless_plan(
-                &context_messages,
-                estimated,
-                context_limit,
-                &limits,
-                version,
-            );
-            (fallback, false, String::new())
-        } else {
-            message_context::sync_array_blocks(&ctx.variables, &context_id, window, &limits);
-            let Some(decided) = plan_with_engine(
-                ctx,
-                &context_id,
-                estimated,
-                window,
-                context_limit,
-                version,
-                &limits,
-            )
-            .await
-            else {
-                continue;
-            };
-            if decided.capped {
-                if let Some(ref metrics) = ctx.metrics {
-                    metrics.compaction().record_plan_capped();
-                }
-            }
-            if decided.legacy {
-                let fallback = wf_execution_shared::forced_stateless_plan(
-                    &context_messages,
-                    estimated,
-                    context_limit,
-                    &limits,
-                    version,
-                );
-                message_context::set_pending_compaction(
-                    &ctx.variables,
-                    &context_id,
-                    Vec::new(),
-                    decided.drops.clone(),
-                );
-                (fallback, decided.aggressive, decided.directive)
-            } else {
-                let aggressive = decided.aggressive;
-                let directive = decided.directive.clone();
-                message_context::set_pending_compaction(
-                    &ctx.variables,
-                    &context_id,
-                    decided.items.clone(),
-                    decided.drops.clone(),
-                );
-                (decided.items, aggressive, directive)
-            }
+        let engine = engine_for_ctx(ctx);
+        let cancel = ctx.cancellation.clone().unwrap_or_default();
+        let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
+            &ctx.variables,
+            &engine,
+            &ctx.execution_id,
+            &context_id,
+            &context_messages,
+            estimated,
+            window,
+            context_limit,
+            version,
+            &limits,
+            &cancel,
+            ctx.metrics.as_ref(),
+        )
+        .await
+        else {
+            continue;
         };
         {
             let emission = wf_execution_shared::UnifiedEmission {
@@ -576,69 +664,25 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             continue;
         }
         let window = message_context::window_for_limit(context_limit);
-        let (stateless_plan, plan_aggressive, plan_directive) = if window == 0 {
-            if !wf_execution_shared::should_emit_workflow_hot(
-                estimated,
-                context_limit,
-                &limits,
-                false,
-            ) {
-                continue;
-            }
-            let fallback = wf_execution_shared::forced_stateless_plan(
-                &context_messages,
-                estimated,
-                context_limit,
-                &limits,
-                version,
-            );
-            (fallback, false, String::new())
-        } else {
-            message_context::sync_array_blocks(&ctx.variables, context_id, window, &limits);
-            let Some(decided) = plan_with_engine(
-                ctx,
-                context_id,
-                estimated,
-                window,
-                context_limit,
-                version,
-                &limits,
-            )
-            .await
-            else {
-                continue;
-            };
-            if decided.capped {
-                if let Some(ref metrics) = ctx.metrics {
-                    metrics.compaction().record_plan_capped();
-                }
-            }
-            if decided.legacy {
-                let fallback = wf_execution_shared::forced_stateless_plan(
-                    &context_messages,
-                    estimated,
-                    context_limit,
-                    &limits,
-                    version,
-                );
-                message_context::set_pending_compaction(
-                    &ctx.variables,
-                    context_id,
-                    Vec::new(),
-                    decided.drops.clone(),
-                );
-                (fallback, decided.aggressive, decided.directive)
-            } else {
-                let aggressive = decided.aggressive;
-                let directive = decided.directive.clone();
-                message_context::set_pending_compaction(
-                    &ctx.variables,
-                    context_id,
-                    decided.items.clone(),
-                    decided.drops.clone(),
-                );
-                (decided.items, aggressive, directive)
-            }
+        let engine = engine_for_ctx(ctx);
+        let cancel = ctx.cancellation.clone().unwrap_or_default();
+        let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
+            &ctx.variables,
+            &engine,
+            &ctx.execution_id,
+            context_id,
+            &context_messages,
+            estimated,
+            window,
+            context_limit,
+            version,
+            &limits,
+            &cancel,
+            ctx.metrics.as_ref(),
+        )
+        .await
+        else {
+            continue;
         };
         let emission = wf_execution_shared::UnifiedEmission {
             target: context_id,

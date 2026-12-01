@@ -241,6 +241,28 @@ impl WorkflowLifecycleCoordinator {
         if let Some(ref registry) = self.hook_handler_registry {
             ctx = ctx.with_hook_handler_registry(registry.clone());
         }
+        {
+            let limits = wf_execution_shared::resolve_effective_compaction_limits(None);
+            let engine_name = limits
+                .engine
+                .clone()
+                .unwrap_or_else(|| wf_execution_shared::BUILTIN_ENGINE_NAME.to_string());
+            let engine_config = limits.engine_config.clone().unwrap_or(serde_json::Value::Null);
+            let engine =
+                wf_execution_shared::build_compaction_engine_with_config(&engine_name, engine_config)
+                    .or_else(|| wf_execution_shared::build_compaction_engine(
+                        wf_execution_shared::BUILTIN_ENGINE_NAME,
+                    ))
+                    .unwrap_or_else(|| {
+                        std::sync::Arc::new(
+                            wf_execution_shared::compaction::builtin::BuiltinEngine,
+                        )
+                    });
+            entity.bind_compaction(engine.clone(), limits.clone());
+            ctx = ctx
+                .with_compaction_limits(limits)
+                .with_compaction_engine(engine);
+        }
 
         let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
             .with_entity(entity)

@@ -75,6 +75,9 @@ pub struct ExecutorContext {
     /// snapshots the resolved config here so node contexts inherit an
     /// explicit value instead of reading the global per emission.
     pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
+    /// Single compaction engine bound to this execution, frozen for the run
+    /// so every trigger entrance converges on one mechanism.
+    pub compaction_engine: Option<std::sync::Arc<dyn crate::compaction::CompactionEngine>>,
 }
 
 impl ExecutorContext {
@@ -107,6 +110,7 @@ impl ExecutorContext {
             signal_bus: None,
             retry_policy: None,
             compaction_limits: None,
+            compaction_engine: None,
         }
     }
 
@@ -170,6 +174,15 @@ impl ExecutorContext {
     /// change.
     pub fn with_retry_policy(mut self, policy: Option<wf_types::execution::RetryPolicy>) -> Self {
         self.retry_policy = policy;
+        self
+    }
+
+    /// Bind the single compaction engine for this execution, frozen for the run.
+    pub fn with_compaction_engine(
+        mut self,
+        engine: std::sync::Arc<dyn crate::compaction::CompactionEngine>,
+    ) -> Self {
+        self.compaction_engine = Some(engine);
         self
     }
 
@@ -392,6 +405,10 @@ pub struct NodeExecutionContext {
     /// plumbing keep working; production paths inject the resolved config
     /// explicitly instead of relying on the global.
     pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
+    /// Single compaction engine bound to the owning execution, inherited by
+    /// node contexts so emission and safety-net paths converge on one
+    /// mechanism without a second lookup.
+    pub compaction_engine: Option<std::sync::Arc<dyn crate::compaction::CompactionEngine>>,
 }
 
 impl NodeExecutionContext {
@@ -437,6 +454,7 @@ impl NodeExecutionContext {
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             hook_definitions: Vec::new(),
             compaction_limits: None,
+            compaction_engine: None,
         }
     }
 
@@ -544,6 +562,15 @@ impl NodeExecutionContext {
         limits: wf_types::config::limits::CompactionLimits,
     ) -> Self {
         self.compaction_limits = Some(limits);
+        self
+    }
+
+    /// Inherit the execution-bound compaction engine for this node.
+    pub fn with_compaction_engine(
+        mut self,
+        engine: std::sync::Arc<dyn crate::compaction::CompactionEngine>,
+    ) -> Self {
+        self.compaction_engine = Some(engine);
         self
     }
 

@@ -23,6 +23,14 @@ pub const CONTEXT_PREFIX: &str = "__msg_ctx__";
 pub const CONTEXT_HISTORY_PREFIX: &str = "__msg_ctx_hist__";
 /// Variable-map prefix for the per-array estimation ledger (decision track).
 pub const LEDGER_PREFIX: &str = "__msg_ledger__";
+/// Variable-map prefix for the per-array compaction bookkeeping. One
+/// `CompactionState` per named array, persisted with the variable map so
+/// checkpoints restore the block table with the execution state.
+pub const COMPACTION_PREFIX: &str = "__msg_compact__";
+/// Variable-map prefix for the per-array message sequence map. One entry
+/// per named array carrying the next sequence number plus the stable
+/// message-id to sequence coordinate used for plan slicing and range checks.
+pub const SEQ_PREFIX: &str = "__msg_seq__";
 /// Default context used when a node does not name one.
 pub const DEFAULT_CONTEXT_ID: &str = "current";
 /// Variable-map key carrying the compression nesting depth of an execution.
@@ -189,6 +197,7 @@ pub fn append_context(
     if messages.is_empty() {
         return;
     }
+    ensure_seq_for_messages(variables, context_id, &messages);
     let added_tokens = wf_llm::estimate_messages(&messages) as u64;
     let added_count = messages.len();
     let mut existing = get_context(variables, context_id);
@@ -227,6 +236,7 @@ pub fn register_context(
             variables.insert(history_key(context_id), value);
         }
     }
+    ensure_seq_for_messages(variables, context_id, &messages);
     if let Ok(value) = serde_json::to_value(&messages) {
         variables.insert(context_key(context_id), value);
     }
@@ -238,6 +248,7 @@ pub fn register_context(
         messages.len(),
     );
     store_ledger(variables, &ledger);
+    mark_compaction_dirty(variables, context_id);
 }
 
 /// Read the full lossless history of a named context: the archived
@@ -272,6 +283,7 @@ pub fn archived_history(variables: &DashMap<String, Value>, context_id: &str) ->
 /// History was never deleted, so undoing costs nothing.
 pub fn restore_full_history(variables: &DashMap<String, Value>, context_id: &str) {
     let full = get_context_history(variables, context_id);
+    ensure_seq_for_messages(variables, context_id, &full);
     if let Ok(value) = serde_json::to_value(&full) {
         variables.insert(context_key(context_id), value);
     }
@@ -284,6 +296,7 @@ pub fn restore_full_history(variables: &DashMap<String, Value>, context_id: &str
         full.len(),
     );
     store_ledger(variables, &ledger);
+    mark_compaction_dirty(variables, context_id);
 }
 
 /// Resolve the source and target message contexts for the context
@@ -338,6 +351,7 @@ pub fn merge_archived_history(
     if incoming.is_empty() {
         return;
     }
+    ensure_seq_for_messages(variables, context_id, &incoming);
     let mut history = archived_history(variables, context_id);
     let mut known: std::collections::HashSet<String> =
         history.iter().map(|m| m.id.clone()).collect();
@@ -352,6 +366,7 @@ pub fn merge_archived_history(
         if let Ok(value) = serde_json::to_value(&history) {
             variables.insert(history_key(context_id), value);
         }
+        mark_compaction_dirty(variables, context_id);
     }
 }
 
@@ -462,6 +477,425 @@ pub fn mark_compression_emitted(
         version,
     );
     store_ledger(variables, &stored);
+}
+
+fn compaction_key(context_id: &str) -> String {
+    format!("{}{}", COMPACTION_PREFIX, normalize_id(context_id))
+}
+
+fn seq_key(context_id: &str) -> String {
+    format!("{}{}", SEQ_PREFIX, normalize_id(context_id))
+}
+
+/// Load the compaction bookkeeping of one named array, default when absent.
+pub fn compaction_state(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+) -> wf_types::message::CompactionState {
+    variables
+        .get(&compaction_key(context_id))
+        .and_then(|entry| {
+            serde_json::from_value::<wf_types::message::CompactionState>(entry.clone()).ok()
+        })
+        .unwrap_or_default()
+}
+
+fn store_compaction_state(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    state: &wf_types::message::CompactionState,
+) {
+    if let Ok(value) = serde_json::to_value(state) {
+        variables.insert(compaction_key(context_id), value);
+    }
+}
+
+fn mark_compaction_dirty(variables: &DashMap<String, Value>, context_id: &str) {
+    let mut state = compaction_state(variables, context_id);
+    state.dirty = true;
+    store_compaction_state(variables, context_id, &state);
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct SeqMap {
+    #[serde(default)]
+    next_seq: u64,
+    #[serde(default)]
+    map: std::collections::HashMap<String, u64>,
+}
+
+fn load_seq_map(variables: &DashMap<String, Value>, context_id: &str) -> SeqMap {
+    variables
+        .get(&seq_key(context_id))
+        .and_then(|entry| serde_json::from_value::<SeqMap>(entry.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn store_seq_map(variables: &DashMap<String, Value>, context_id: &str, seq: &SeqMap) {
+    if let Ok(value) = serde_json::to_value(seq) {
+        variables.insert(seq_key(context_id), value);
+    }
+}
+
+/// Assign stable sequence coordinates to every message id without one.
+/// Coordinates are execution local and monotonic; branch seeding allocates
+/// fresh coordinates in the child so plan slicing stays valid per array.
+pub fn ensure_seq_for_messages(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    messages: &[wf_types::message::Message],
+) {
+    if messages.is_empty() {
+        return;
+    }
+    let mut seq = load_seq_map(variables, context_id);
+    let mut changed = false;
+    for message in messages {
+        if !seq.map.contains_key(&message.id) {
+            seq.map.insert(message.id.clone(), seq.next_seq);
+            seq.next_seq = seq.next_seq.saturating_add(1);
+            changed = true;
+        }
+    }
+    if changed {
+        store_seq_map(variables, context_id, &seq);
+    }
+}
+
+/// Full lossless history plus the aligned sequence coordinates in history
+/// order. Missing coordinates are allocated on demand so arrays created
+/// before sequencing still converge to a valid table.
+pub fn history_with_seqs(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+) -> (Vec<wf_types::message::Message>, Vec<u64>) {
+    let history = get_context_history(variables, context_id);
+    ensure_seq_for_messages(variables, context_id, &history);
+    let seq = load_seq_map(variables, context_id);
+    let mut seqs = Vec::with_capacity(history.len());
+    for message in &history {
+        seqs.push(seq.map.get(&message.id).copied().unwrap_or(0));
+    }
+    (history, seqs)
+}
+
+/// Sequence coordinates of the active view in active order.
+pub fn active_seqs(variables: &DashMap<String, Value>, context_id: &str) -> Vec<u64> {
+    let active = get_context(variables, context_id);
+    ensure_seq_for_messages(variables, context_id, &active);
+    let seq = load_seq_map(variables, context_id);
+    active
+        .iter()
+        .map(|m| seq.map.get(&m.id).copied().unwrap_or(0))
+        .collect()
+}
+
+/// Derive the model window backing the thresholds from the execution
+/// context budget. The budget is the window share reserved for one request
+/// input, so the inverse recovers the window. Zero stays zero meaning the
+/// window is unknown and the block table must not sync.
+pub fn window_for_limit(context_limit: u64) -> u64 {
+    if context_limit == 0 {
+        return 0;
+    }
+    (context_limit as u128 * 100 / wf_execution_shared::CONTEXT_BUDGET_PERCENT as u128) as u64
+}
+
+/// Install the window and its derived thresholds when they changed.
+pub fn ensure_compaction_window(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    window_tokens: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+) {
+    if window_tokens == 0 {
+        return;
+    }
+    let mut state = compaction_state(variables, context_id);
+    if state.window_tokens != window_tokens {
+        state.window_tokens = window_tokens;
+        state.thresholds =
+            wf_execution_shared::resolve_compaction_thresholds(window_tokens, limits);
+        state.dirty = true;
+        store_compaction_state(variables, context_id, &state);
+    }
+}
+
+/// Sync the trailing history into the layered block table and refresh the
+/// cached hot estimate from the active projection. Unknown windows skip
+/// the sync and keep threshold gating with the stateless plan only.
+pub fn sync_array_blocks(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    window_tokens: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+) {
+    if window_tokens == 0 {
+        return;
+    }
+    ensure_compaction_window(variables, context_id, window_tokens, limits);
+    let single = wf_execution_shared::is_single_summary_strategy(
+        &wf_execution_shared::compaction_strategy_name(limits),
+    );
+    if single {
+        return;
+    }
+    let (history, seqs) = history_with_seqs(variables, context_id);
+    if history.is_empty() {
+        return;
+    }
+    let mut state = compaction_state(variables, context_id);
+    wf_execution_shared::sync_blocks(&mut state, &history, &seqs);
+    let active = get_context(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&active);
+    state.dirty = false;
+    store_compaction_state(variables, context_id, &state);
+}
+
+/// Build a synthetic compacted view covering the active messages in active
+/// order so the shared block planner can map snapshot indices to history
+/// coordinates. Summaries resolve by id, contiguous raw tails collapse to
+/// one range per run.
+pub fn synthetic_view_for_active(
+    active: &[wf_types::message::Message],
+    active_seq_list: &[u64],
+    state: &wf_types::message::CompactionState,
+) -> wf_types::message::MessageView {
+    use wf_types::message::{ViewSegment, MessageView};
+    if active.is_empty() {
+        return MessageView::Full;
+    }
+    let summaries: std::collections::HashSet<&str> = state
+        .blocks
+        .iter()
+        .filter(|b| b.active && !b.summary_message_id.is_empty())
+        .map(|b| b.summary_message_id.as_str())
+        .collect();
+    let mut segments = Vec::new();
+    let mut range_start: Option<u64> = None;
+    let mut range_end: u64 = 0;
+    let flush_range = |start: &mut Option<u64>, end: u64, out: &mut Vec<ViewSegment>| {
+        if let Some(s) = start.take() {
+            out.push(ViewSegment::Range {
+                start_seq: s,
+                end_seq: end,
+            });
+        }
+    };
+    for (message, seq) in active.iter().zip(active_seq_list.iter()) {
+        if summaries.contains(message.id.as_str()) {
+            flush_range(&mut range_start, range_end, &mut segments);
+            segments.push(ViewSegment::Summary {
+                message_id: message.id.clone(),
+            });
+        } else {
+            match range_start {
+                Some(s) if range_end.saturating_add(1) == *seq => {
+                    range_end = *seq;
+                    let _ = s;
+                }
+                Some(_) => {
+                    flush_range(&mut range_start, range_end, &mut segments);
+                    range_start = Some(*seq);
+                    range_end = *seq;
+                }
+                None => {
+                    range_start = Some(*seq);
+                    range_end = *seq;
+                }
+            }
+        }
+    }
+    flush_range(&mut range_start, range_end, &mut segments);
+    if segments.is_empty() {
+        return MessageView::Full;
+    }
+    MessageView::Compacted { segments }
+}
+
+/// All named array ids currently stored in the variable map.
+pub fn list_context_ids(variables: &DashMap<String, Value>) -> Vec<String> {
+    let mut ids = Vec::new();
+    for entry in variables.iter() {
+        if let Some(id) = entry.key().strip_prefix(CONTEXT_PREFIX) {
+            if !id.is_empty() {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+/// Record the pending plan emitted for one array version.
+pub fn set_pending_compaction(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    plan: Vec<wf_types::message::CompactionPlanItem>,
+    drops: Vec<String>,
+) {
+    let mut state = compaction_state(variables, context_id);
+    state.pending_plan = plan;
+    state.pending_drops = drops;
+    store_compaction_state(variables, context_id, &state);
+}
+
+/// Drop a pending plan without applying it.
+pub fn clear_pending_compaction(variables: &DashMap<String, Value>, context_id: &str) {
+    let mut state = compaction_state(variables, context_id);
+    if state.pending_plan.is_empty() && state.pending_drops.is_empty() {
+        return;
+    }
+    state.pending_plan.clear();
+    state.pending_drops.clear();
+    store_compaction_state(variables, context_id, &state);
+}
+
+/// Apply one aggregated block result to the stored table. Plan-mode
+/// completions transition the planned blocks, deactivate the planned drops
+/// and prune dead weight so the next round can compress and discard again.
+/// Legacy completions with no block outcomes only clear the pending copy.
+/// Returns whether the stored table changed.
+pub fn apply_block_outcomes(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    outcomes: &[wf_types::message::BlockOutcome],
+    limits: &wf_types::config::limits::CompactionLimits,
+) -> bool {
+    let mut state = compaction_state(variables, context_id);
+    if state.pending_plan.is_empty() && state.pending_drops.is_empty() {
+        return false;
+    }
+    if !outcomes.is_empty()
+        && !wf_execution_shared::outcomes_match_plan(outcomes, &state.pending_plan)
+    {
+        state.pending_plan.clear();
+        state.pending_drops.clear();
+        store_compaction_state(variables, context_id, &state);
+        return true;
+    }
+    if outcomes.is_empty() {
+        let drops = std::mem::take(&mut state.pending_drops);
+        state.pending_plan.clear();
+        for block_id in &drops {
+            if let Some(block) = state.active_block_mut(block_id) {
+                block.active = false;
+            }
+        }
+        state.blocks.retain(|b| b.active);
+        let active = get_context(variables, context_id);
+        state.hot_tokens = wf_execution_shared::stable_projection(&active);
+        state.dirty = false;
+        store_compaction_state(variables, context_id, &state);
+        return true;
+    }
+    let pending = std::mem::take(&mut state.pending_plan);
+    let drops = std::mem::take(&mut state.pending_drops);
+    let k_repress = limits
+        .k_repress
+        .unwrap_or(wf_execution_shared::K_REPRESS_DEFAULT);
+    let now = wf_common::now();
+    let active = get_context(variables, context_id);
+    let summaries: std::collections::HashMap<&str, &wf_types::message::Message> = active
+        .iter()
+        .map(|m| (m.id.as_str(), m))
+        .collect();
+    for outcome in outcomes {
+        if !pending.iter().any(|item| item.block_id == outcome.block_id) {
+            continue;
+        }
+        let depth = pending
+            .iter()
+            .find(|item| item.block_id == outcome.block_id)
+            .map(|item| item.depth)
+            .unwrap_or(0);
+        let Some(block) = state.active_block_mut(&outcome.block_id) else {
+            continue;
+        };
+        if depth > 0 {
+            block.repress_count = block.repress_count.saturating_add(1);
+        }
+        block.summary_message_id = outcome.summary_message_id.clone();
+        block.state = if block.repress_count >= k_repress {
+            wf_types::message::BlockState::Sealed
+        } else {
+            wf_types::message::BlockState::Compressed
+        };
+        block.compressed_at = Some(now);
+        if let Some(summary) = summaries.get(outcome.summary_message_id.as_str()) {
+            block.size_tokens =
+                wf_llm::count::estimate_message_tokens(summary) as u64;
+        }
+    }
+    for block_id in &drops {
+        if let Some(block) = state.active_block_mut(block_id) {
+            block.active = false;
+        }
+    }
+    state.blocks.retain(|b| b.active);
+    let refreshed = get_context(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    state.dirty = false;
+    store_compaction_state(variables, context_id, &state);
+    true
+}
+
+/// Deactivate the oldest active block and prune its summary from the
+/// active view so the hot projection shrinks. Returns whether a block
+/// was dropped.
+pub fn drop_oldest_active_block(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+) -> bool {
+    let mut state = compaction_state(variables, context_id);
+    let oldest = state
+        .blocks
+        .iter()
+        .find(|b| b.active)
+        .map(|b| b.block_id.clone());
+    let Some(block_id) = oldest else {
+        return false;
+    };
+    let summary_id = state
+        .active_block(&block_id)
+        .map(|b| b.summary_message_id.clone())
+        .unwrap_or_default();
+    if let Some(block) = state.active_block_mut(&block_id) {
+        block.active = false;
+    }
+    state.blocks.retain(|b| b.active);
+    state.pending_plan.clear();
+    state.pending_drops.clear();
+    store_compaction_state(variables, context_id, &state);
+    if !summary_id.is_empty() {
+        let active = get_context(variables, context_id);
+        if active.iter().any(|m| m.id == summary_id) {
+            let pruned: Vec<wf_types::message::Message> = active
+                .into_iter()
+                .filter(|m| m.id != summary_id)
+                .collect();
+            register_context(variables, context_id, pruned);
+        }
+    }
+    let refreshed = get_context(variables, context_id);
+    let mut state = compaction_state(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    state.dirty = false;
+    store_compaction_state(variables, context_id, &state);
+    true
+}
+
+/// Rebuild the block bookkeeping after a branch truncation. Thin wrapper
+/// over the shared rebuild so workflow branches share the agent wording.
+pub fn rebuild_after_truncate(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    history: &[wf_types::message::Message],
+    seqs: &[u64],
+) {
+    let mut state = compaction_state(variables, context_id);
+    wf_execution_shared::rebuild_after_truncate(&mut state, history, seqs);
+    store_compaction_state(variables, context_id, &state);
 }
 
 #[cfg(test)]

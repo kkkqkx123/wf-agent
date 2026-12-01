@@ -150,6 +150,11 @@ pub struct WorkflowExecutionEntity {
     /// and copied into the persisted record. `None` marks engine-origin
     /// runs without a requesting directory.
     directory: std::sync::RwLock<Option<String>>,
+    /// Single compaction engine bound to this execution, frozen for the run
+    /// so manual triggers converge on the same mechanism as automatic ones.
+    compaction_engine: std::sync::RwLock<Option<std::sync::Arc<dyn wf_execution_shared::CompactionEngine>>>,
+    /// Effective compaction tuning used for manual calls.
+    compaction_limits: std::sync::RwLock<Option<wf_types::config::limits::CompactionLimits>>,
 }
 
 impl WorkflowExecutionEntity {
@@ -173,6 +178,8 @@ impl WorkflowExecutionEntity {
             execution_type: None,
             output: Arc::new(tokio::sync::RwLock::new(None)),
             directory: std::sync::RwLock::new(None),
+            compaction_engine: std::sync::RwLock::new(None),
+            compaction_limits: std::sync::RwLock::new(None),
         }
     }
 
@@ -227,6 +234,139 @@ impl WorkflowExecutionEntity {
             .read()
             .expect("entity directory lock")
             .clone()
+    }
+
+    /// Bind the compaction engine and its tuning to this execution. Called
+    /// once at assembly; later calls are ignored so the run stays frozen.
+    pub fn bind_compaction(
+        &self,
+        engine: std::sync::Arc<dyn wf_execution_shared::CompactionEngine>,
+        limits: wf_types::config::limits::CompactionLimits,
+    ) {
+        let mut guard = self.compaction_engine.write().expect("entity engine lock");
+        if guard.is_none() {
+            *guard = Some(engine);
+            *self.compaction_limits.write().expect("entity limits lock") = Some(limits);
+        }
+    }
+
+    /// Whether a compaction engine is bound to this execution.
+    pub fn has_compaction_engine(&self) -> bool {
+        self.compaction_engine.read().expect("entity engine lock").is_some()
+    }
+
+    /// Trigger one manual compaction for a named array through the bound
+    /// engine. The caller supplies the array name and a free-form reason;
+    /// the host validates destructive outcomes through the shared gate and
+    /// applies them with the same ordered write-back as automatic paths.
+    /// Returns whether a write-back landed.
+    pub async fn compact_array_now(&self, context_id: &str, reason: &str) -> bool {
+        let (engine, limits) = {
+            let guard = self.compaction_engine.read().expect("entity engine lock");
+            let engine: std::sync::Arc<dyn wf_execution_shared::CompactionEngine> =
+                if let Some(ref bound) = *guard {
+                    bound.clone()
+                } else {
+                    std::sync::Arc::new(
+                        wf_execution_shared::compaction::builtin::BuiltinEngine,
+                    )
+                };
+            let limits = self
+                .compaction_limits
+                .read()
+                .expect("entity limits lock")
+                .clone()
+                .unwrap_or_else(wf_execution_shared::builtin_compaction_limits);
+            (engine, limits)
+        };
+        let _ = reason;
+        let variables = self.variables.clone();
+        let active = crate::message_context::get_context(&variables, context_id);
+        if active.is_empty() {
+            return false;
+        }
+        let version = crate::message_context::array_version(&variables, context_id);
+        let context_limit: u64 = variables
+            .get(crate::handler::llm::token_budget::TRACKER_STATE_KEY)
+            .and_then(|entry| {
+                serde_json::from_value::<wf_execution_shared::TokenTrackerState>(entry.clone()).ok()
+            })
+            .map(|s| s.context_limit)
+            .unwrap_or(0);
+        if context_limit == 0 {
+            return false;
+        }
+        let win = crate::message_context::window_for_limit(context_limit);
+        crate::message_context::sync_array_blocks(&variables, context_id, win, &limits);
+        let hot = wf_execution_shared::stable_projection(&active);
+        let (history, seqs) = crate::message_context::history_with_seqs(&variables, context_id);
+        let active_seqs = crate::message_context::active_seqs(&variables, context_id);
+        let state = crate::message_context::compaction_state(&variables, context_id);
+        let view =
+            crate::message_context::synthetic_view_for_active(&active, &active_seqs, &state);
+        let cancel = self.cancellation.clone();
+        let call = wf_execution_shared::CompactionCall {
+            execution_id: &self.id,
+            messages: &active,
+            history: &history,
+            seqs: &seqs,
+            view: &view,
+            state: &state,
+            limits: &limits,
+            hot_tokens: hot,
+            window_tokens: win,
+            context_limit,
+            version,
+            cancel: &cancel,
+        };
+        let sink = wf_execution_shared::TracingProgressSink::new(engine.name(), &self.id);
+        let request = wf_execution_shared::ManualRequest {
+            reason: reason.to_string(),
+            force: true,
+        };
+        let outcome = engine.compact_now(&call, &sink, &request).await;
+        match outcome {
+            Ok(wf_execution_shared::CompactionOutcome::View(plan)) => {
+                if plan.items.is_empty() && plan.drops.is_empty() {
+                    return false;
+                }
+                crate::message_context::set_pending_compaction(
+                    &variables,
+                    context_id,
+                    plan.items.clone(),
+                    plan.drops.clone(),
+                );
+                let _ = plan;
+                true
+            }
+            Ok(wf_execution_shared::CompactionOutcome::Replace(replacement)) => {
+                let valid = wf_execution_shared::validate_replacement(
+                    engine.name(),
+                    engine.capabilities(),
+                    &call,
+                    replacement.as_ref(),
+                    wf_execution_shared::R_MIN_RANGE_DEFAULT,
+                )
+                .is_ok();
+                if !valid {
+                    return false;
+                }
+                let active = crate::message_context::get_context(&variables, context_id);
+                let active_seqs = crate::message_context::active_seqs(&variables, context_id);
+                let mut kept = Vec::new();
+                for (message, seq) in active.iter().zip(active_seqs.iter()) {
+                    if *seq < replacement.start_seq || *seq > replacement.end_seq {
+                        kept.push(message.clone());
+                    }
+                }
+                let mut next = Vec::with_capacity(kept.len().saturating_add(1));
+                next.push(replacement.summary.clone());
+                next.extend(kept);
+                crate::message_context::register_context(&variables, context_id, next);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn variables(&self) -> &Arc<DashMap<String, Value>> {

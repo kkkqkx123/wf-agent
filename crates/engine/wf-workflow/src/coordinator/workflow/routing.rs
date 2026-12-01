@@ -132,6 +132,9 @@ impl WorkflowCoordinator {
         if let Some(ref limits) = self.ctx.compaction_limits {
             ctx = ctx.with_compaction_limits(limits.clone());
         }
+        if let Some(ref engine) = self.ctx.compaction_engine {
+            ctx = ctx.with_compaction_engine(engine.clone());
+        }
 
         // Message nodes execute trigger actions within one visit; give them a
         // shared session cache so consecutive actions can exchange state.

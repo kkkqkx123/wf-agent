@@ -180,6 +180,7 @@ impl ContextProcessorHandler {
             let messages = crate::message_context::get_context(&ctx.variables, &source);
             let (result, stats) = wf_execution_shared::message_ops::apply(&messages, &operation);
             crate::message_context::register_context(&ctx.variables, &target, result);
+            super::llm::token_budget::maybe_emit_writer_compaction(ctx, &[target]).await;
             let mut output = ctx.input.clone();
             if let Value::Object(map) = &mut output {
                 map.insert(
@@ -289,6 +290,7 @@ impl ContextProcessorHandler {
         }
         let outcome = execute_fold(&messages, &params).await;
         crate::message_context::register_context(&ctx.variables, &target, outcome.messages);
+        super::llm::token_budget::maybe_emit_writer_compaction(ctx, &[target.clone()]).await;
         let written = crate::message_context::get_context(&ctx.variables, &target);
         let folded_tokens = wf_llm::estimate_messages(&written) as usize;
         let mut report = json!({

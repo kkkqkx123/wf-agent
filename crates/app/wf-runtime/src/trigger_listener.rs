@@ -382,6 +382,7 @@ fn spawn_listener(deps: ListenerDeps) -> TriggerListenerHandle {
             &tool_registry,
             &agent_loop_registry,
             signal_bus,
+            &hook_handler_registry,
         ),
     );
     if let Some(pipeline) = &routed_pipeline {
@@ -448,6 +449,7 @@ fn context_runner(
     tool_registry: &Option<Arc<wf_tools::registry::ToolRegistry>>,
     agent_loop_registry: &Option<Arc<wf_agent::registry::AgentLoopRegistry>>,
     signal_bus: Option<Arc<InternalSignalBus>>,
+    hook_handler_registry: &Option<Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
 ) -> Arc<ContextTriggerRunner> {
     Arc::new(
         ContextTriggerRunner::new(
@@ -462,7 +464,8 @@ fn context_runner(
             tool_registry.clone(),
             shutdown.clone(),
         )
-        .with_signal_bus(signal_bus),
+        .with_signal_bus(signal_bus)
+        .with_hook_handler_registry(hook_handler_registry.clone()),
     )
 }
 

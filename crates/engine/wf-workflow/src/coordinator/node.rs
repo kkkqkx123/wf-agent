@@ -306,6 +306,9 @@ impl NodeCoordinator {
             }
             Err(error) => Err(error),
         };
+        if result.is_ok() {
+            crate::handler::llm::token_budget::maybe_emit_post_node_compaction(ctx).await;
+        }
 
         match &result {
             Ok(output) => {

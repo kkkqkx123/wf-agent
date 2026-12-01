@@ -273,6 +273,26 @@ impl AgentLoopHandler {
         match coordinator.execute(loop_config, loop_input).await {
             Ok(output) => {
                 conversation::export_conversation(ctx, &output.conversation);
+                // The export bumps the outer array versions, so the outer
+                // arrays resume compression ownership here with a writer
+                // emission (no settle; the next LLM reader settles).
+                let exported: Vec<String> = ctx
+                    .node_config
+                    .as_ref()
+                    .and_then(|c| c.get("message_outputs"))
+                    .and_then(|v| v.as_array())
+                    .map(|entries| {
+                        entries
+                            .iter()
+                            .filter_map(|e| e.get("target_context_id"))
+                            .filter_map(|v| v.as_str())
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !exported.is_empty() {
+                    super::llm::token_budget::maybe_emit_writer_compaction(ctx, &exported).await;
+                }
 
                 let mut metadata = std::collections::HashMap::new();
                 {

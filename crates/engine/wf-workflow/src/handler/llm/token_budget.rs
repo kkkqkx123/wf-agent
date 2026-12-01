@@ -48,6 +48,236 @@ pub fn persist_tracker_state(
     }
 }
 
+fn coalesced_by_flight(
+    tracker: &mut wf_execution_shared::TokenUsageTracker,
+    variables: &dashmap::DashMap<String, serde_json::Value>,
+    context_id: &str,
+    version: u64,
+) -> bool {
+    let anchored = tracker.compression_flight(context_id).is_some_and(|flight| {
+        wf_execution_shared::check_anchor(flight.version, version)
+    });
+    if !anchored {
+        return false;
+    }
+    let timeout_ms = wf_execution_shared::effective_settle_timeout_ms(None);
+    if tracker
+        .take_expired_flight(context_id, wf_common::now(), timeout_ms)
+        .is_some()
+    {
+        message_context::clear_pending_compaction(variables, context_id);
+        persist_tracker_state_for(variables, tracker);
+        return false;
+    }
+    true
+}
+
+fn persist_tracker_state_for(
+    variables: &dashmap::DashMap<String, serde_json::Value>,
+    tracker: &wf_execution_shared::TokenUsageTracker,
+) {
+    if let Ok(value) = serde_json::to_value(tracker.state()) {
+        variables.insert(TRACKER_STATE_KEY.to_string(), value);
+    }
+}
+
+struct ArrayPlan {
+    items: Vec<wf_execution_shared::CompactionPlanItem>,
+    drops: Vec<String>,
+    aggressive: bool,
+    legacy: bool,
+    directive: String,
+    capped: bool,
+}
+
+fn engine_for_ctx(
+    ctx: &NodeExecutionContext,
+) -> std::sync::Arc<dyn wf_execution_shared::CompactionEngine> {
+    if let Some(ref engine) = ctx.compaction_engine {
+        engine.clone()
+    } else {
+        std::sync::Arc::new(wf_execution_shared::compaction::builtin::BuiltinEngine)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn plan_with_engine(
+    ctx: &NodeExecutionContext,
+    context_id: &str,
+    hot: u64,
+    window: u64,
+    context_limit: u64,
+    version: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+) -> Option<ArrayPlan> {
+    let active = message_context::get_context(&ctx.variables, context_id);
+    if active.is_empty() {
+        return None;
+    }
+    let pre_state = message_context::compaction_state(&ctx.variables, context_id);
+    match wf_execution_shared::decide_compaction(hot, &pre_state, limits) {
+        wf_execution_shared::CompactionDecision::Hold => return None,
+        wf_execution_shared::CompactionDecision::DropOldestActive => {
+            message_context::drop_oldest_active_block(&ctx.variables, context_id);
+            return None;
+        }
+        wf_execution_shared::CompactionDecision::Handoff { .. } => {
+            return build_compact_plan(&ctx.variables, context_id, hot, limits, true);
+        }
+        wf_execution_shared::CompactionDecision::Compact { .. } => {}
+    }
+    let (history, seqs) = message_context::history_with_seqs(&ctx.variables, context_id);
+    let active_seq_list = message_context::active_seqs(&ctx.variables, context_id);
+    let state = message_context::compaction_state(&ctx.variables, context_id);
+    let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
+    let engine = engine_for_ctx(ctx);
+    let cancel = ctx.cancellation.clone().unwrap_or_default();
+    let call = wf_execution_shared::CompactionCall {
+        execution_id: &ctx.execution_id,
+        messages: &active,
+        history: &history,
+        seqs: &seqs,
+        view: &view,
+        state: &state,
+        limits,
+        hot_tokens: hot,
+        window_tokens: window,
+        context_limit,
+        version,
+        cancel: &cancel,
+    };
+    let sink = wf_execution_shared::TracingProgressSink::new(engine.name(), &ctx.execution_id);
+    let outcome = engine.compact_if_needed(&call, &sink).await.ok()??;
+    match outcome {
+        wf_execution_shared::CompactionOutcome::Noop => None,
+        wf_execution_shared::CompactionOutcome::View(plan) => {
+            let directive = match wf_execution_shared::compaction::sanitize_directive(plan.directive.as_deref()) {
+                Ok(value) => value.unwrap_or_default(),
+                Err(_) => return None,
+            };
+            let legacy = plan.items.is_empty();
+            Some(ArrayPlan {
+                items: plan.items,
+                drops: plan.drops,
+                aggressive: plan.aggressive,
+                legacy,
+                directive,
+                capped: plan.capped,
+            })
+        }
+        wf_execution_shared::CompactionOutcome::Replace(replacement) => {
+            let proof = wf_execution_shared::validate_replacement(
+                engine.name(),
+                engine.capabilities(),
+                &call,
+                replacement.as_ref(),
+                wf_execution_shared::R_MIN_RANGE_DEFAULT,
+            );
+            match proof {
+                Ok(_) => {
+                    apply_engine_replacement(&ctx.variables, context_id, replacement.as_ref());
+                }
+                Err(e) => {
+                    tracing::warn!("compaction replacement rejected: {e}");
+                }
+            }
+            None
+        }
+    }
+}
+
+fn apply_engine_replacement(
+    variables: &dashmap::DashMap<String, serde_json::Value>,
+    context_id: &str,
+    replacement: &wf_execution_shared::Replacement,
+) {
+    let active = message_context::get_context(variables, context_id);
+    let active_seqs = message_context::active_seqs(variables, context_id);
+    let mut kept = Vec::new();
+    for (message, seq) in active.iter().zip(active_seqs.iter()) {
+        if *seq < replacement.start_seq || *seq > replacement.end_seq {
+            kept.push(message.clone());
+        }
+    }
+    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
+    next.push(replacement.summary.clone());
+    next.extend(kept);
+    message_context::register_context(variables, context_id, next);
+    let mut state = message_context::compaction_state(variables, context_id);
+    state.replacement_archives.push((
+        replacement.start_seq,
+        replacement.end_seq,
+        replacement.archive_ref.clone(),
+    ));
+    state.pending_plan.clear();
+    state.pending_drops.clear();
+    let refreshed = message_context::get_context(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    state.dirty = false;
+    let _ = &state;
+    if let Ok(value) = serde_json::to_value(&state) {
+        variables.insert(
+            format!("{}{}", message_context::COMPACTION_PREFIX, context_id),
+            value,
+        );
+    }
+}
+
+fn build_compact_plan(
+    variables: &dashmap::DashMap<String, serde_json::Value>,
+    context_id: &str,
+    hot: u64,
+    limits: &wf_types::config::limits::CompactionLimits,
+    aggressive: bool,
+) -> Option<ArrayPlan> {
+    let single =
+        wf_execution_shared::is_single_summary_strategy(&wf_execution_shared::compaction_strategy_name(limits));
+    if single {
+        return Some(ArrayPlan {
+            items: Vec::new(),
+            drops: Vec::new(),
+            aggressive: false,
+            legacy: true,
+            directive: String::new(),
+            capped: false,
+        });
+    }
+    let (history, seqs) = message_context::history_with_seqs(variables, context_id);
+    let active = message_context::get_context(variables, context_id);
+    let active_seq_list = message_context::active_seqs(variables, context_id);
+    let state = message_context::compaction_state(variables, context_id);
+    let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
+    let plan = wf_execution_shared::build_plan(
+        &state,
+        &view,
+        &active,
+        &history,
+        &seqs,
+        hot,
+        limits,
+        aggressive,
+    );
+    if plan.is_empty() {
+        return None;
+    }
+    if aggressive
+        && hot.saturating_sub(plan.freed_tokens)
+            >= state.thresholds.t_hard
+        && state.thresholds.t_hard > 0
+    {
+        return None;
+    }
+    let legacy = plan.items.is_empty();
+    Some(ArrayPlan {
+        items: plan.items,
+        drops: plan.drops,
+        aggressive,
+        legacy,
+        directive: plan.directive.unwrap_or_default(),
+        capped: plan.capped,
+    })
+}
+
 /// Emit token usage events (actual-first task budget, calibrated compression):
 ///
 /// - warning: task budget (billed cumulative vs task limit),
@@ -145,29 +375,80 @@ pub async fn emit_token_usage_events(
         let estimated =
             wf_execution_shared::hot_estimate_with_shared_dynamic(stable, shared_dynamic, bias);
         let version = message_context::array_version(&ctx.variables, &context_id);
-        // Workflow targets keep no block table, so the layered decision
-        // ladder cannot run here. The emission line still derives from the
-        // same compact-over-hard factor as the agent ladder, so moderately
-        // over-budget arrays emit a single summary while far over-budget
-        // ones escalate to the chunked stateless plan below.
         let limits =
             wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
-        if wf_execution_shared::should_emit_workflow_hot(estimated, context_limit, &limits, false)
-            && message_context::should_emit_compression(&ctx.variables, &context_id, version)
-        {
-            // The stateless plan honors the configured strategy: the
-            // single-summary strategy keeps one summary, the built-in
-            // strategy may chunk far over-budget snapshots. It never
-            // consults planning advice, so no directive applies.
-            let stateless_plan = wf_execution_shared::forced_stateless_plan(
+        if !message_context::should_emit_compression(&ctx.variables, &context_id, version) {
+            continue;
+        }
+        if coalesced_by_flight(&mut tracker, &ctx.variables, &context_id, version) {
+            continue;
+        }
+        let window = message_context::window_for_limit(context_limit);
+        let (stateless_plan, plan_aggressive, plan_directive) = if window == 0 {
+            if !wf_execution_shared::should_emit_workflow_hot(
+                estimated,
+                context_limit,
+                &limits,
+                false,
+            ) {
+                continue;
+            }
+            let fallback = wf_execution_shared::forced_stateless_plan(
                 &context_messages,
                 estimated,
                 context_limit,
                 &limits,
                 version,
             );
-            // Single shared emission entry: request build, sync dispatch and
-            // audit annotation live in the shared layer.
+            (fallback, false, String::new())
+        } else {
+            message_context::sync_array_blocks(&ctx.variables, &context_id, window, &limits);
+            let Some(decided) = plan_with_engine(
+                ctx,
+                &context_id,
+                estimated,
+                window,
+                context_limit,
+                version,
+                &limits,
+            )
+            .await
+            else {
+                continue;
+            };
+            if decided.capped {
+                if let Some(ref metrics) = ctx.metrics {
+                    metrics.compaction().record_plan_capped();
+                }
+            }
+            if decided.legacy {
+                let fallback = wf_execution_shared::forced_stateless_plan(
+                    &context_messages,
+                    estimated,
+                    context_limit,
+                    &limits,
+                    version,
+                );
+                message_context::set_pending_compaction(
+                    &ctx.variables,
+                    &context_id,
+                    Vec::new(),
+                    decided.drops.clone(),
+                );
+                (fallback, decided.aggressive, decided.directive)
+            } else {
+                let aggressive = decided.aggressive;
+                let directive = decided.directive.clone();
+                message_context::set_pending_compaction(
+                    &ctx.variables,
+                    &context_id,
+                    decided.items.clone(),
+                    decided.drops.clone(),
+                );
+                (decided.items, aggressive, directive)
+            }
+        };
+        {
             let emission = wf_execution_shared::UnifiedEmission {
                 target: &context_id,
                 tokens_used: estimated,
@@ -176,12 +457,7 @@ pub async fn emit_token_usage_events(
                 forced: false,
                 messages: &context_messages,
                 plan: &stateless_plan,
-                // Known boundary: the stateless plan never consults planning
-                // advice, so no request-level directive can reach this path.
-                // Any future directive must pass the shared
-                // `sanitize_directive` length and token dual constraint
-                // before entering the signal.
-                directive: "",
+                directive: &plan_directive,
                 execution_id: &ctx.execution_id,
                 agent_loop_id: None,
                 static_defs: &ctx.hook_definitions,
@@ -221,22 +497,18 @@ pub async fn emit_token_usage_events(
                         reason = %reason,
                         "compression signal vetoed; flight not anchored"
                     );
+                    message_context::clear_pending_compaction(&ctx.variables, &context_id);
                 }
                 wf_execution_shared::CompressionSignalOutcome::Untaken => {
+                    message_context::clear_pending_compaction(&ctx.variables, &context_id);
                     let streak = tracker.record_no_taker(&context_id);
                     wf_execution_shared::report_no_taker(&context_id, version, streak);
                 }
             }
             message_context::mark_compression_emitted(&ctx.variables, &context_id, version);
-            // Backpressure anchor: the next node waits for this version to
-            // settle before re-sending the over-budget array. Anchored only
-            // on `Taken` (shared predicate).
             if wf_execution_shared::emission_should_anchor(&outcome) {
                 tracker.begin_compression_flight(&context_id, version, false);
             }
-            // Shared emission vocabulary with the agent waiter: `legacy`
-            // marks the single-summary shape, `plan` the chunked stateless
-            // shape. Workflow emissions are never aggressive.
             if let Some(ref metrics) = ctx.metrics {
                 metrics.compaction().record_plan_emitted(
                     if stateless_plan.is_empty() {
@@ -244,12 +516,205 @@ pub async fn emit_token_usage_events(
                     } else {
                         "plan"
                     },
-                    false,
+                    plan_aggressive,
                 );
             }
             persist_tracker_state(ctx, &tracker);
         }
     }
+}
+
+/// Writer-side compaction emission for non-LLM nodes that grow named arrays.
+///
+/// Reader-side emission lives in [`emit_token_usage_events`] (request
+/// overhead included, settle follows at the next LLM node). Writers
+/// (agent-loop export, context-processor rewrite, join aggregation) carry
+/// no request overhead, so the hot estimate is the stable projection plus
+/// the calibration bias only. Writers never settle: they only emit and
+/// anchor the flight, the next LLM reader settles before assembling its
+/// request. Nested compression runs and unknown budgets emit nothing.
+pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_ids: &[String]) {
+    if crate::message_context::compression_depth(&ctx.variables) > 0 {
+        return;
+    }
+    let (Some(ref tracker), Some(ref bus)) = (&ctx.token_tracker, &ctx.event_bus) else {
+        return;
+    };
+    let mut tracker = tracker.lock().await;
+    if tracker.context_limit() == 0 {
+        restore_tracker_from_variables(ctx, &mut tracker);
+    }
+    let context_limit = tracker.context_limit();
+    if context_limit == 0 {
+        return;
+    }
+    let bias = tracker.calibration_bias();
+    let limits =
+        wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
+    for context_id in context_ids {
+        if context_id.is_empty() {
+            continue;
+        }
+        let context_messages = message_context::get_context(&ctx.variables, context_id);
+        if context_messages.is_empty() {
+            continue;
+        }
+        let stable = wf_execution_shared::stable_projection(&context_messages);
+        let estimated = wf_execution_shared::hot_estimate_with_shared_dynamic(stable, 0, bias);
+        let version = message_context::array_version(&ctx.variables, context_id);
+        if !message_context::should_emit_compression(&ctx.variables, context_id, version) {
+            continue;
+        }
+        if coalesced_by_flight(&mut tracker, &ctx.variables, context_id, version) {
+            continue;
+        }
+        let window = message_context::window_for_limit(context_limit);
+        let (stateless_plan, plan_aggressive, plan_directive) = if window == 0 {
+            if !wf_execution_shared::should_emit_workflow_hot(
+                estimated,
+                context_limit,
+                &limits,
+                false,
+            ) {
+                continue;
+            }
+            let fallback = wf_execution_shared::forced_stateless_plan(
+                &context_messages,
+                estimated,
+                context_limit,
+                &limits,
+                version,
+            );
+            (fallback, false, String::new())
+        } else {
+            message_context::sync_array_blocks(&ctx.variables, context_id, window, &limits);
+            let Some(decided) = plan_with_engine(
+                ctx,
+                context_id,
+                estimated,
+                window,
+                context_limit,
+                version,
+                &limits,
+            )
+            .await
+            else {
+                continue;
+            };
+            if decided.capped {
+                if let Some(ref metrics) = ctx.metrics {
+                    metrics.compaction().record_plan_capped();
+                }
+            }
+            if decided.legacy {
+                let fallback = wf_execution_shared::forced_stateless_plan(
+                    &context_messages,
+                    estimated,
+                    context_limit,
+                    &limits,
+                    version,
+                );
+                message_context::set_pending_compaction(
+                    &ctx.variables,
+                    context_id,
+                    Vec::new(),
+                    decided.drops.clone(),
+                );
+                (fallback, decided.aggressive, decided.directive)
+            } else {
+                let aggressive = decided.aggressive;
+                let directive = decided.directive.clone();
+                message_context::set_pending_compaction(
+                    &ctx.variables,
+                    context_id,
+                    decided.items.clone(),
+                    decided.drops.clone(),
+                );
+                (decided.items, aggressive, directive)
+            }
+        };
+        let emission = wf_execution_shared::UnifiedEmission {
+            target: context_id,
+            tokens_used: estimated,
+            token_limit: context_limit,
+            array_version: version,
+            forced: false,
+            messages: &context_messages,
+            plan: &stateless_plan,
+            directive: &plan_directive,
+            execution_id: &ctx.execution_id,
+            agent_loop_id: None,
+            static_defs: &ctx.hook_definitions,
+        };
+        let (outcome, event) = wf_execution_shared::dispatch_unified_emission(
+            ctx.hook_handler_registry.as_deref(),
+            ctx.event_bus.as_deref(),
+            &emission,
+            ctx.cancellation.clone().unwrap_or_default(),
+        )
+        .await;
+        bus.publish_logged(
+            event,
+            &format!(
+                "workflow={} node={} compression-requested",
+                ctx.execution_id, ctx.node_id
+            ),
+        )
+        .ok();
+        match &outcome {
+            wf_execution_shared::CompressionSignalOutcome::Taken => {
+                tracker.reset_no_taker(context_id);
+            }
+            wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } => {
+                tracing::warn!(
+                    execution_id = %ctx.execution_id,
+                    node_id = %ctx.node_id,
+                    target = %context_id,
+                    reason = %reason,
+                    "writer compression signal vetoed; flight not anchored"
+                );
+                message_context::clear_pending_compaction(&ctx.variables, context_id);
+            }
+            wf_execution_shared::CompressionSignalOutcome::Untaken => {
+                message_context::clear_pending_compaction(&ctx.variables, context_id);
+                let streak = tracker.record_no_taker(context_id);
+                wf_execution_shared::report_no_taker(context_id, version, streak);
+            }
+        }
+        message_context::mark_compression_emitted(&ctx.variables, context_id, version);
+        if wf_execution_shared::emission_should_anchor(&outcome) {
+            tracker.begin_compression_flight(context_id, version, false);
+        }
+        if let Some(ref metrics) = ctx.metrics {
+            metrics.compaction().record_plan_emitted(
+                if stateless_plan.is_empty() {
+                    "legacy"
+                } else {
+                    "plan"
+                },
+                plan_aggressive,
+            );
+        }
+        persist_tracker_state(ctx, &tracker);
+    }
+}
+
+/// Coordinator fallback for long writer chains without a reader: after one
+/// node completes, check every stored array once with the writer emission.
+/// The per-version guard keeps it to one emission per version, so chains
+/// that never declare a reader still cannot grow silently.
+pub async fn maybe_emit_post_node_compaction(ctx: &NodeExecutionContext) {
+    if message_context::compression_depth(&ctx.variables) > 0 {
+        return;
+    }
+    if ctx.token_tracker.is_none() || ctx.event_bus.is_none() {
+        return;
+    }
+    let ids = message_context::list_context_ids(&ctx.variables);
+    if ids.is_empty() {
+        return;
+    }
+    maybe_emit_writer_compaction(ctx, &ids).await;
 }
 
 /// Blocking backpressure gate for workflow LLM nodes: when any declared
@@ -713,5 +1178,41 @@ mod tests {
         restore_tracker_from_variables(&ctx, &mut tracker);
         assert_eq!(tracker.cumulative_usage().total_tokens, 0);
         assert_eq!(tracker.estimated_total(), 0);
+    }
+
+    #[tokio::test]
+    async fn writer_emission_fires_once_per_version_without_request_overhead() {
+        wf_execution_shared::set_process_compaction_limits(
+            wf_execution_shared::builtin_compaction_limits(),
+        );
+        let bus = Arc::new(EventBus::new(16));
+        let mut sub = bus.subscribe();
+        let vars = Arc::new(dashmap::DashMap::new());
+        message_context::append_context(
+            &vars,
+            "chat",
+            vec![
+                text_message(MessageRole::User, "first".to_string()),
+                text_message(MessageRole::User, "second".to_string()),
+            ],
+        );
+        let mut ctx = NodeExecutionContext::new(
+            "exec-writer".to_string(),
+            "join1".to_string(),
+            StaticNodeType::Join,
+            Value::Null,
+            vars,
+        );
+        ctx.event_bus = Some(bus.clone());
+        let tracker = Arc::new(tokio::sync::Mutex::new(
+            wf_execution_shared::TokenUsageTracker::new(0),
+        ));
+        tracker.lock().await.set_context_limit(1);
+        ctx.token_tracker = Some(tracker);
+        maybe_emit_writer_compaction(&ctx, &["chat".to_string()]).await;
+        let event = sub.try_recv().expect("over-budget writer array must emit");
+        assert_eq!(event.r#type, EventType::ContextCompressionRequested);
+        maybe_emit_writer_compaction(&ctx, &["chat".to_string()]).await;
+        assert!(sub.try_recv().is_err(), "same version must not re-emit");
     }
 }

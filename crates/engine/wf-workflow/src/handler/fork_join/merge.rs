@@ -168,13 +168,17 @@ pub fn aggregate_branch_variables(
 /// carried messages in production). Archived histories merge into the
 /// parent's archived history (id-deduplicated); the parent ledger is
 /// rebuilt incrementally by `append_context`.
-pub fn aggregate_branch_messages(ctx: &mut NodeExecutionContext, success_records: &[BranchResult]) {
+pub fn aggregate_branch_messages(
+    ctx: &mut NodeExecutionContext,
+    success_records: &[BranchResult],
+) -> Vec<String> {
     let Some(config) = &ctx.node_config else {
-        return;
+        return Vec::new();
     };
     let Some(outputs) = config.get("message_outputs").and_then(|v| v.as_array()) else {
-        return;
+        return Vec::new();
     };
+    let mut touched: std::collections::HashSet<String> = std::collections::HashSet::new();
     for record in success_records {
         for mapping in outputs {
             let context_id = mapping
@@ -236,11 +240,14 @@ pub fn aggregate_branch_messages(ctx: &mut NodeExecutionContext, success_records
             }
             let Some(value) = value else { continue };
             match serde_json::from_value::<Vec<wf_types::message::Message>>(value.clone()) {
-                Ok(messages) => crate::message_context::append_context(
-                    &ctx.variables,
-                    target_context_id,
-                    messages,
-                ),
+                Ok(messages) => {
+                    crate::message_context::append_context(
+                        &ctx.variables,
+                        target_context_id,
+                        messages,
+                    );
+                    touched.insert(target_context_id.to_string());
+                }
                 Err(e) => {
                     tracing::warn!(
                         branch_id = %record.branch_id,
@@ -262,6 +269,9 @@ pub fn aggregate_branch_messages(ctx: &mut NodeExecutionContext, success_records
             }
         }
     }
+    let mut touched: Vec<String> = touched.into_iter().collect();
+    touched.sort();
+    touched
 }
 
 /// Merge `data_outputs` (`{ internal_name, output_key }`) from every

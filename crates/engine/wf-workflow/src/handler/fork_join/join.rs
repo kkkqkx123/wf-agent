@@ -172,7 +172,12 @@ impl JoinHandler {
         // JOIN aggregation: merge variables (by mapping), message contexts and
         // data outputs from the successful branches into the parent scope.
         aggregate_branch_variables(&config, &success_records, ctx)?;
-        aggregate_branch_messages(ctx, &success_records);
+        let touched = aggregate_branch_messages(ctx, &success_records);
+        // Writer emission for the merged arrays (no settle; the next LLM
+        // reader settles before assembling its request).
+        if !touched.is_empty() {
+            crate::handler::llm::token_budget::maybe_emit_writer_compaction(ctx, &touched).await;
+        }
         aggregate_branch_data_outputs(&config, &success_records, &mut aggregated);
 
         publish_join_completed(

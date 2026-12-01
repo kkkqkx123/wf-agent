@@ -160,12 +160,25 @@ pub(crate) async fn handle_subworkflow_output(
                     "expired: {detail}"
                 )));
             }
+            if let Some(variables) = contexts.variables_for(target.execution_id) {
+                wf_workflow::message_context::clear_pending_compaction(
+                    &variables,
+                    target.target_context_id,
+                );
+            }
             return Err(CompressionWriteBackError::Failed(
                 WorkflowError::TriggerError(detail),
             ));
         }
         reset_persisted_preflight_warning(contexts, target.execution_id);
         if let Some(variables) = contexts.variables_for(target.execution_id) {
+            let limits = wf_execution_shared::resolve_effective_compaction_limits(None);
+            wf_workflow::message_context::apply_block_outcomes(
+                &variables,
+                target.target_context_id,
+                target.block_outcomes,
+                &limits,
+            );
             wf_workflow::message_context::clear_tracker_flight(
                 &variables,
                 target.target_context_id,

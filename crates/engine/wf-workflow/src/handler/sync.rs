@@ -263,6 +263,7 @@ impl SyncHandler {
         // the source history merges into the target history). Falls back to
         // the legacy `variables["__msg_ctx__*"]` lookup for hand-built and
         // old snapshot records.
+        let mut touched_message_contexts: Vec<String> = Vec::new();
         if let (Some(message_inputs), Some(branch)) = (
             config.get("message_inputs").and_then(|v| v.as_array()),
             source.as_ref(),
@@ -343,6 +344,7 @@ impl SyncHandler {
                             internal_name,
                             messages,
                         );
+                        touched_message_contexts.push(internal_name.to_string());
                         if let Some(history) = history {
                             crate::message_context::merge_archived_history(
                                 &ctx.variables,
@@ -380,6 +382,15 @@ impl SyncHandler {
                     }
                 }
             }
+        }
+        // Writer emission for the synced arrays (no settle; the next LLM
+        // reader settles before assembling its request).
+        if !touched_message_contexts.is_empty() {
+            crate::handler::llm::token_budget::maybe_emit_writer_compaction(
+                ctx,
+                &touched_message_contexts,
+            )
+            .await;
         }
 
         // 4. Data input mapping: `data_inputs` (`parent_field ->

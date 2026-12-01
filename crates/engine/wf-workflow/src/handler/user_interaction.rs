@@ -257,7 +257,13 @@ impl UserInteractionHandler {
 
         // 3. Apply the operation (UPDATE_VARIABLES / ADD_MESSAGE).
         let input_data = response.clone().unwrap_or(Value::Null);
-        apply_operation(ctx, &config, &input_data, interaction_type)?;
+        let touched_context = apply_operation(ctx, &config, &input_data, interaction_type)?;
+        // Writer emission for the appended array (no settle; the next LLM
+        // reader settles before assembling its request).
+        if let Some(context_id) = touched_context {
+            crate::handler::llm::token_budget::maybe_emit_writer_compaction(ctx, &[context_id])
+                .await;
+        }
         // Consume the preset/response slot so a later node or a later loop
         // iteration does not reuse a stale value. The resolved value travels
         // in the node output and `node_results`, never in the shared slot.
@@ -303,12 +309,14 @@ fn operation_name(config: &Value) -> String {
 
 /// Apply UPDATE_VARIABLES (array of `{variableName, expression}` entries or
 /// an object map) and ADD_MESSAGE (append to the message context) operations.
+/// Returns the touched message context, if any, so the caller can run the
+/// writer-side compaction emission for it.
 fn apply_operation(
     ctx: &mut NodeExecutionContext,
     config: &Value,
     input_data: &Value,
     _interaction_type: &str,
-) -> WorkflowResult<()> {
+) -> WorkflowResult<Option<String>> {
     let operation = operation_name(config);
     match operation.as_str() {
         "UPDATE_VARIABLES" | "update_variables" => {
@@ -369,11 +377,13 @@ fn apply_operation(
                         metadata: None,
                     }],
                 );
+                return Ok(Some(message_context::DEFAULT_CONTEXT_ID.to_string()));
             }
+            return Ok(None);
         }
         _ => {}
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

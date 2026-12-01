@@ -137,18 +137,125 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
     };
     let limits =
         wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
-    // Shared forced-plan helper: stateless only, never consults planning
-    // advice, so no request-level directive can reach it.
-    let stateless_plan = wf_execution_shared::forced_stateless_plan(
-        &request.messages,
-        tokens_used,
-        effective_limit,
-        &limits,
-        array_version,
-    );
-    // Known boundary: the forced safety-net path runs the stateless plan,
-    // which never consults planning advice, so no request-level directive
-    // can reach it. Single shared emission entry with the regular path.
+    let engine: std::sync::Arc<dyn wf_execution_shared::CompactionEngine> =
+        if let Some(ref engine) = ctx.compaction_engine {
+            engine.clone()
+        } else {
+            std::sync::Arc::new(
+                wf_execution_shared::compaction::builtin::BuiltinEngine,
+            )
+        };
+    let forced_plan = {
+        let cancel = ctx.cancellation.clone().unwrap_or_default();
+        let window = crate::message_context::window_for_limit(effective_limit);
+        let state = crate::message_context::compaction_state(&ctx.variables, &target);
+        let (history, seqs) = if window == 0 {
+            (request.messages.clone(), (0..request.messages.len() as u64).collect())
+        } else {
+            let (full_history, full_seqs) =
+                crate::message_context::history_with_seqs(&ctx.variables, &target);
+            if full_history.is_empty() {
+                (request.messages.clone(), (0..request.messages.len() as u64).collect())
+            } else {
+                (full_history, full_seqs)
+            }
+        };
+        let view = wf_types::message::MessageView::Full;
+        let call = wf_execution_shared::CompactionCall {
+            execution_id: &ctx.execution_id,
+            messages: &request.messages,
+            history: &history,
+            seqs: &seqs,
+            view: &view,
+            state: &state,
+            limits: &limits,
+            hot_tokens: tokens_used,
+            window_tokens: window,
+            context_limit: effective_limit,
+            version: array_version,
+            cancel: &cancel,
+        };
+        let sink =
+            wf_execution_shared::TracingProgressSink::new(engine.name(), &ctx.execution_id);
+        let range = wf_types::message::SeqRange {
+            start: 0,
+            end: request.messages.len().saturating_sub(1) as u64,
+        };
+        match engine.compact_region(&call, &sink, range).await {
+            Ok(wf_execution_shared::CompactionOutcome::View(plan)) => {
+                let directive = match wf_execution_shared::compaction::sanitize_directive(
+                    plan.directive.as_deref(),
+                ) {
+                    Ok(value) => value.unwrap_or_default(),
+                    Err(_) => String::new(),
+                };
+                crate::message_context::set_pending_compaction(
+                    &ctx.variables,
+                    &target,
+                    plan.items.clone(),
+                    plan.drops.clone(),
+                );
+                (plan.items, directive)
+            }
+            Ok(wf_execution_shared::CompactionOutcome::Replace(replacement)) => {
+                let call_for_proof = wf_execution_shared::CompactionCall {
+                    execution_id: &ctx.execution_id,
+                    messages: &request.messages,
+                    history: &history,
+                    seqs: &seqs,
+                    view: &view,
+                    state: &state,
+                    limits: &limits,
+                    hot_tokens: tokens_used,
+                    window_tokens: window,
+                    context_limit: effective_limit,
+                    version: array_version,
+                    cancel: &cancel,
+                };
+                if wf_execution_shared::validate_replacement(
+                    engine.name(),
+                    engine.capabilities(),
+                    &call_for_proof,
+                    replacement.as_ref(),
+                    wf_execution_shared::R_MIN_RANGE_DEFAULT,
+                )
+                .is_ok()
+                {
+                    let active = crate::message_context::get_context(&ctx.variables, &target);
+                    let active_seqs =
+                        crate::message_context::active_seqs(&ctx.variables, &target);
+                    let mut kept = Vec::new();
+                    for (message, seq) in active.iter().zip(active_seqs.iter()) {
+                        if *seq < replacement.start_seq || *seq > replacement.end_seq {
+                            kept.push(message.clone());
+                        }
+                    }
+                    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
+                    next.push(replacement.summary.clone());
+                    next.extend(kept);
+                    crate::message_context::register_context(&ctx.variables, &target, next);
+                }
+                (Vec::new(), String::new())
+            }
+            _ => {
+                let fallback = wf_execution_shared::forced_stateless_plan(
+                    &request.messages,
+                    tokens_used,
+                    effective_limit,
+                    &limits,
+                    array_version,
+                );
+                crate::message_context::set_pending_compaction(
+                    &ctx.variables,
+                    &target,
+                    fallback.clone(),
+                    Vec::new(),
+                );
+                (fallback, String::new())
+            }
+        }
+    };
+    let (stateless_plan, forced_directive) = forced_plan;
     let _ = message_count;
     let emission = wf_execution_shared::UnifiedEmission {
         target: &target,
@@ -158,9 +265,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         forced: true,
         messages: &request.messages,
         plan: &stateless_plan,
-        // Known boundary: the forced stateless plan never consults planning
-        // advice, so no request-level directive can reach it.
-        directive: "",
+        directive: &forced_directive,
         execution_id: &ctx.execution_id,
         agent_loop_id: None,
         static_defs: &ctx.hook_definitions,
@@ -190,8 +295,10 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                 reason = %reason,
                 "forced compression signal vetoed; audit event kept with cancelled marker, flight not anchored"
             );
+            crate::message_context::clear_pending_compaction(&ctx.variables, &target);
         }
         wf_execution_shared::CompressionSignalOutcome::Untaken => {
+            crate::message_context::clear_pending_compaction(&ctx.variables, &target);
             tracing::warn!(
                 execution_id = %ctx.execution_id,
                 node_id = %ctx.node_id,

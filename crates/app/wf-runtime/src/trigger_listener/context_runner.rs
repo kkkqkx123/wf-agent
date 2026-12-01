@@ -64,6 +64,9 @@ pub struct ContextTriggerRunner {
     shutdown: CancellationToken,
     config: ContextTriggerRunnerConfig,
     signal_bus: Option<Arc<InternalSignalBus>>,
+    hook_handler_registry: Option<Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
+    compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
+    compaction_engine: Option<Arc<dyn wf_execution_shared::CompactionEngine>>,
 }
 
 impl ContextTriggerRunner {
@@ -82,6 +85,9 @@ impl ContextTriggerRunner {
             shutdown,
             config: ContextTriggerRunnerConfig::default(),
             signal_bus: None,
+            hook_handler_registry: None,
+            compaction_limits: None,
+            compaction_engine: None,
         }
     }
 
@@ -95,6 +101,30 @@ impl ContextTriggerRunner {
     /// publish typed signals in addition to the legacy variable protocol.
     pub fn with_signal_bus(mut self, bus: Option<Arc<InternalSignalBus>>) -> Self {
         self.signal_bus = bus;
+        self
+    }
+
+    pub fn with_hook_handler_registry(
+        mut self,
+        registry: Option<Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
+    ) -> Self {
+        self.hook_handler_registry = registry;
+        self
+    }
+
+    pub fn with_compaction_limits(
+        mut self,
+        limits: Option<wf_types::config::limits::CompactionLimits>,
+    ) -> Self {
+        self.compaction_limits = limits;
+        self
+    }
+
+    pub fn with_compaction_engine(
+        mut self,
+        engine: Option<Arc<dyn wf_execution_shared::CompactionEngine>>,
+    ) -> Self {
+        self.compaction_engine = engine;
         self
     }
 }
@@ -130,6 +160,15 @@ impl TriggerActionRunner for ContextTriggerRunner {
         }
         if let Some(bus) = &self.signal_bus {
             tctx = tctx.with_signal_bus(bus.clone());
+        }
+        if let Some(registry) = &self.hook_handler_registry {
+            tctx = tctx.with_hook_handler_registry(registry.clone());
+        }
+        if let Some(limits) = &self.compaction_limits {
+            tctx = tctx.with_compaction_limits(limits.clone());
+        }
+        if let Some(engine) = &self.compaction_engine {
+            tctx = tctx.with_compaction_engine(engine.clone());
         }
 
         let timeout = self.config.timeout.unwrap_or_else(|| {

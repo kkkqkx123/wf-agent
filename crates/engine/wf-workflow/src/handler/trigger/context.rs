@@ -69,6 +69,14 @@ pub struct TriggerContext {
     /// keeps the engine's single-shot default.
     pub parent_retry_policy: Option<wf_types::execution::RetryPolicy>,
     pub file_scope: wf_types::config::file_scope::ResolvedExecutionScope,
+    /// Shared hook handler registry for compression signal dispatch.
+    pub hook_handler_registry: Option<std::sync::Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
+    /// Explicit compaction tuning for trigger writer emission.
+    pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
+    /// Single compaction engine inherited from the owning execution.
+    pub compaction_engine: Option<std::sync::Arc<dyn wf_execution_shared::CompactionEngine>>,
+    /// Static hook definitions for compression dispatch.
+    pub hook_definitions: Vec<wf_execution_shared::hooks::HookDefinition>,
 }
 
 impl TriggerContext {
@@ -95,6 +103,10 @@ impl TriggerContext {
             parent_checkpoints_enabled: None,
             parent_retry_policy: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
+            hook_handler_registry: None,
+            compaction_limits: None,
+            compaction_engine: None,
+            hook_definitions: Vec::new(),
         }
     }
 
@@ -204,6 +216,38 @@ impl TriggerContext {
         scope: Option<wf_types::config::file_scope::ResolvedFileScope>,
     ) -> Self {
         self.file_scope = wf_types::config::file_scope::ResolvedExecutionScope { inner: scope };
+        self
+    }
+
+    pub fn with_hook_handler_registry(
+        mut self,
+        registry: std::sync::Arc<wf_execution_shared::hooks::HookHandlerRegistry>,
+    ) -> Self {
+        self.hook_handler_registry = Some(registry);
+        self
+    }
+
+    pub fn with_compaction_limits(
+        mut self,
+        limits: wf_types::config::limits::CompactionLimits,
+    ) -> Self {
+        self.compaction_limits = Some(limits);
+        self
+    }
+
+    pub fn with_compaction_engine(
+        mut self,
+        engine: std::sync::Arc<dyn wf_execution_shared::CompactionEngine>,
+    ) -> Self {
+        self.compaction_engine = Some(engine);
+        self
+    }
+
+    pub fn with_hook_definitions(
+        mut self,
+        defs: Vec<wf_execution_shared::hooks::HookDefinition>,
+    ) -> Self {
+        self.hook_definitions = defs;
         self
     }
 

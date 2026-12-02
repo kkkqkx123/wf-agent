@@ -31,6 +31,10 @@ pub struct WorkflowMessageInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_messages: Option<Vec<Message>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_history: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -38,6 +42,10 @@ pub struct WorkflowMessageInput {
 pub struct WorkflowMessageOutput {
     pub internal_name: String,
     pub target_context_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }

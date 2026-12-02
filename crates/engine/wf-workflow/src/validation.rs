@@ -101,6 +101,7 @@ impl GraphValidator {
         errors.extend(node_types::validate_sync_nodes(&graph));
         errors.extend(node_types::validate_embed_graph(&graph));
         errors.extend(node_types::validate_subgraph_nodes(&graph));
+        errors.extend(node_types::validate_message_mappings(&graph));
         errors.extend(connectivity::validate_triggered_subgraph(&graph));
         errors.extend(route::validate_route_targets(&graph));
         errors.extend(error_routes::validate_error_branches(&graph));
@@ -136,6 +137,7 @@ impl GraphValidator {
         errors.extend(node_types::validate_sync_nodes(&graph));
         errors.extend(node_types::validate_embed_graph(&graph));
         errors.extend(node_types::validate_subgraph_nodes(&graph));
+        errors.extend(node_types::validate_message_mappings(&graph));
         errors.extend(connectivity::validate_triggered_subgraph(&graph));
         errors.extend(route::validate_route_targets(&graph));
         errors.extend(error_routes::validate_error_branches(&graph));

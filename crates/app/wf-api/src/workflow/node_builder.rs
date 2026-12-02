@@ -216,7 +216,6 @@ impl NodeBuilder<NoType> {
             variable_mappings: None,
             wait_for_completion: None,
             timeout: None,
-            variable_exchanges: None,
             message_inputs: None,
             data_inputs: None,
         };

@@ -279,3 +279,94 @@ pub(super) fn validate_subgraph_nodes(graph: &WorkflowGraphStructure) -> Vec<Val
 
     errors
 }
+
+/// Message mapping shape rules shared by fork, sync, join, subgraph, model
+/// and agent loop nodes. Inputs require a source context and a target
+/// internal name; outputs require an internal name and a target context.
+/// The write mode only accepts append or replace when present.
+pub(super) fn validate_message_mappings(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+
+    for node in &graph.nodes {
+        if !matches!(
+            node.node_type.as_str(),
+            "FORK" | "SYNC" | "JOIN" | "SUBGRAPH" | "LLM" | "AGENT_LOOP"
+        ) {
+            continue;
+        }
+        if let Some(inputs) = node.inner.get("message_inputs").and_then(|v| v.as_array()) {
+            for (idx, entry) in inputs.iter().enumerate() {
+                let source = entry
+                    .get("source_context_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let internal = entry
+                    .get("internal_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if source.is_empty() || internal.is_empty() {
+                    errors.push(ValidationError::new(
+                        format!("nodes.{}.config.message_inputs[{}]", node.id, idx),
+                        format!(
+                            "{} node '{}' has message input with missing source_context_id or internal_name",
+                            node.node_type, node.id
+                        ),
+                    ));
+                }
+                if let Some(mode) = entry.get("output_mode").and_then(|v| v.as_str()) {
+                    if !mode.eq_ignore_ascii_case("append")
+                        && !mode.eq_ignore_ascii_case("replace")
+                    {
+                        errors.push(ValidationError::new(
+                            format!("nodes.{}.config.message_inputs[{}]", node.id, idx),
+                            format!(
+                                "{} node '{}' has message input with invalid output_mode '{}'",
+                                node.node_type, node.id, mode
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(outputs) = node
+            .inner
+            .get("message_outputs")
+            .and_then(|v| v.as_array())
+        {
+            for (idx, entry) in outputs.iter().enumerate() {
+                let internal = entry
+                    .get("internal_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let target = entry
+                    .get("target_context_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if internal.is_empty() || target.is_empty() {
+                    errors.push(ValidationError::new(
+                        format!("nodes.{}.config.message_outputs[{}]", node.id, idx),
+                        format!(
+                            "{} node '{}' has message output with missing internal_name or target_context_id",
+                            node.node_type, node.id
+                        ),
+                    ));
+                }
+                if let Some(mode) = entry.get("output_mode").and_then(|v| v.as_str()) {
+                    if !mode.eq_ignore_ascii_case("append")
+                        && !mode.eq_ignore_ascii_case("replace")
+                    {
+                        errors.push(ValidationError::new(
+                            format!("nodes.{}.config.message_outputs[{}]", node.id, idx),
+                            format!(
+                                "{} node '{}' has message output with invalid output_mode '{}'",
+                                node.node_type, node.id, mode
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    errors
+}

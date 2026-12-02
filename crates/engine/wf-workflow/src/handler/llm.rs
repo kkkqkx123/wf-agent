@@ -402,7 +402,11 @@ impl LlmHandler {
                             vec![out_msg.clone()],
                         );
                     } else {
-                        message_context::append_context(&ctx.variables, &id, vec![out_msg.clone()]);
+                        message_context::append_context_delta(
+                            &ctx.variables,
+                            &id,
+                            vec![out_msg.clone()],
+                        );
                     }
                 }
                 if let Some(outputs) = node_config

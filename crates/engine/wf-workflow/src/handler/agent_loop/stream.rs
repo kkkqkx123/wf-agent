@@ -18,6 +18,18 @@ pub(crate) async fn run_streaming(
     ctx: &NodeExecutionContext,
     agent_loop_id: wf_types::Id,
 ) -> WorkflowResult<NodeExecutionResult> {
+    if ctx
+        .node_config
+        .as_ref()
+        .and_then(|c| c.get("message_outputs"))
+        .and_then(|v| v.as_array())
+        .is_some_and(|outputs| !outputs.is_empty())
+    {
+        tracing::warn!(
+            node_id = %ctx.node_id,
+            "streaming agent loop drops message_outputs write-back; use the blocking path to close the handoff loop"
+        );
+    }
     let mut final_result = Value::Null;
     let mut iterations = 0u32;
     let mut last_failure: Option<(String, wf_types::errors::ErrorType)> = None;

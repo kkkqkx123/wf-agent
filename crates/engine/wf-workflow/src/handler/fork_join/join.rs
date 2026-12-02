@@ -172,7 +172,7 @@ impl JoinHandler {
         // JOIN aggregation: merge variables (by mapping), message contexts and
         // data outputs from the successful branches into the parent scope.
         aggregate_branch_variables(&config, &success_records, ctx)?;
-        let touched = aggregate_branch_messages(ctx, &success_records);
+        let touched = aggregate_branch_messages(ctx, &success_records)?;
         // Writer emission for the merged arrays (no settle; the next LLM
         // reader settles before assembling its request).
         if !touched.is_empty() {

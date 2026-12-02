@@ -37,9 +37,13 @@ pub(crate) fn collect_initial_conversation(ctx: &NodeExecutionContext) -> Vec<Me
     }
 
     if let Some(inputs) = config.get("message_inputs").and_then(|v| v.as_array()) {
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for entry in inputs {
             let source = entry.get("source_context_id").and_then(|v| v.as_str());
             if let Some(source) = source {
+                if !seen.insert(source.to_string()) {
+                    continue;
+                }
                 conversation.extend(message_context::get_context_selected(
                     &ctx.variables,
                     source,

@@ -159,52 +159,57 @@ pub fn aggregate_branch_variables(
 }
 
 /// Merge message contexts from the successful branches into the parent
-/// scope. A `message_outputs` mapping (`{ context_id, target_context_id }`)
-/// appends each branch's named message array into the parent context.
+/// scope. A `message_outputs` mapping
+/// (`{ internal_name, target_context_id, required, output_mode }`) gathers
+/// each branch's named message array into the parent context.
 ///
-/// Reads the explicit `BranchResult::message_contexts` export first; the
-/// legacy `variables["__msg_ctx__*"]` lookup stays as a fallback for
-/// hand-built records and old `__fork_outputs_*` snapshots (which never
-/// carried messages in production). Archived histories merge into the
-/// parent's archived history (id-deduplicated); the parent ledger is
-/// rebuilt incrementally by `append_context`.
+/// Reads only the explicit `BranchResult::message_contexts` export; branch
+/// variables never carry message arrays. Archived histories merge into the
+/// parent's archived history (id-deduplicated); the parent ledger meters only
+/// newly added messages. Gathering defaults to incremental append so the
+/// shared seeded prefix is not duplicated; an explicit `output_mode` of
+/// `replace` replaces the parent active view instead (last branch wins).
+/// Mappings with no contribution from any successful branch fail when
+/// required, otherwise they are skipped.
 pub fn aggregate_branch_messages(
     ctx: &mut NodeExecutionContext,
     success_records: &[BranchResult],
-) -> Vec<String> {
+) -> WorkflowResult<Vec<String>> {
     let Some(config) = &ctx.node_config else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(outputs) = config.get("message_outputs").and_then(|v| v.as_array()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut touched: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for record in success_records {
-        for mapping in outputs {
-            let context_id = mapping
-                .get("context_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            let target_context_id = mapping
-                .get("target_context_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or(context_id);
-            if context_id.is_empty() || target_context_id.is_empty() {
-                continue;
-            }
+    for mapping in outputs {
+        let internal_name = mapping
+            .get("internal_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let target_context_id = mapping
+            .get("target_context_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(internal_name);
+        if internal_name.is_empty() || target_context_id.is_empty() {
+            continue;
+        }
+        let required = mapping
+            .get("required")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let replace = mapping
+            .get("output_mode")
+            .and_then(|v| v.as_str())
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("replace"));
+        let mut contributed = false;
+        for record in success_records {
+            let context_id = internal_name;
             let value = record
                 .message_contexts
                 .as_ref()
-                .and_then(|contexts| contexts.get(context_id))
-                .or_else(|| {
-                    record.variables.as_ref().and_then(|variables| {
-                        variables.get(&format!(
-                            "{}{}",
-                            crate::message_context::CONTEXT_PREFIX,
-                            context_id
-                        ))
-                    })
-                });
+                .and_then(|contexts| contexts.get(context_id));
             if let Some(history_value) = record
                 .message_histories
                 .as_ref()
@@ -213,11 +218,16 @@ pub fn aggregate_branch_messages(
                 match serde_json::from_value::<Vec<wf_types::message::Message>>(
                     history_value.clone(),
                 ) {
-                    Ok(history) => crate::message_context::merge_archived_history(
-                        &ctx.variables,
-                        target_context_id,
-                        history,
-                    ),
+                    Ok(history) => {
+                        if !history.is_empty() {
+                            crate::message_context::merge_archived_history(
+                                &ctx.variables,
+                                target_context_id,
+                                history,
+                            );
+                            contributed = true;
+                        }
+                    }
                     Err(e) => {
                         tracing::warn!(
                             branch_id = %record.branch_id,
@@ -241,11 +251,23 @@ pub fn aggregate_branch_messages(
             let Some(value) = value else { continue };
             match serde_json::from_value::<Vec<wf_types::message::Message>>(value.clone()) {
                 Ok(messages) => {
-                    crate::message_context::append_context(
-                        &ctx.variables,
-                        target_context_id,
-                        messages,
-                    );
+                    if messages.is_empty() {
+                        continue;
+                    }
+                    if replace {
+                        crate::message_context::register_context(
+                            &ctx.variables,
+                            target_context_id,
+                            messages,
+                        );
+                    } else {
+                        crate::message_context::append_context_delta(
+                            &ctx.variables,
+                            target_context_id,
+                            messages,
+                        );
+                    }
+                    contributed = true;
                     touched.insert(target_context_id.to_string());
                 }
                 Err(e) => {
@@ -268,10 +290,16 @@ pub fn aggregate_branch_messages(
                 }
             }
         }
+        if required && !contributed {
+            return Err(crate::error::WorkflowError::ForkJoinError(format!(
+                "JOIN node '{}': required message context '{}' not found in any successful branch",
+                ctx.node_id, internal_name
+            )));
+        }
     }
     let mut touched: Vec<String> = touched.into_iter().collect();
     touched.sort();
-    touched
+    Ok(touched)
 }
 
 /// Merge `data_outputs` (`{ internal_name, output_key }`) from every
@@ -475,9 +503,9 @@ mod tests {
             vars.clone(),
         )
         .with_node_config(serde_json::json!({
-            "message_outputs": [{"context_id": "chat", "target_context_id": "merged"}]
+            "message_outputs": [{"internal_name": "chat", "target_context_id": "merged"}]
         }));
-        aggregate_branch_messages(&mut ctx, &[record]);
+        aggregate_branch_messages(&mut ctx, &[record]).expect("merge succeeds");
         let active = crate::message_context::get_context(&vars, "merged");
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, "m1");
@@ -510,9 +538,9 @@ mod tests {
             vars.clone(),
         )
         .with_node_config(serde_json::json!({
-            "message_outputs": [{"context_id": "chat", "target_context_id": "merged"}]
+            "message_outputs": [{"internal_name": "chat", "target_context_id": "merged"}]
         }));
-        aggregate_branch_messages(&mut ctx, &[record]);
+        aggregate_branch_messages(&mut ctx, &[record]).expect("corrupted export degrades");
         assert!(crate::message_context::get_context(&vars, "merged").is_empty());
     }
 

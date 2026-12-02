@@ -161,7 +161,7 @@ impl SyncHandler {
                 message_histories: record.message_histories,
             })
         } else {
-            // Compatibility fallback: the fork hands over
+            // Checkpoint resume: the fork hands over
             // `__fork_outputs_<fork_id>` (see
             // `crate::handler::fork_join::fork_output_key`) carrying
             // per-branch results including the explicit message export.
@@ -190,8 +190,7 @@ impl SyncHandler {
         if !live_registry && source.is_some() {
             // No live registry (checkpoint resume, detached restart): the
             // SYNC reads a frozen snapshot instead of the branch's current
-            // state, and skips the wait above. Old snapshots carry no
-            // message exports either — surface the downgrade.
+            // state, and skips the wait above. Surface the downgrade.
             crate::degradation::emit_data_degradation(
                 ctx.event_bus.as_deref(),
                 None,
@@ -233,36 +232,10 @@ impl SyncHandler {
             }
         }
 
-        // 2. Legacy `variable_exchanges` (single-level copy between the local
-        // scope variables), kept for backward compatibility.
-        if let Some(exchanges) = config.get("variable_exchanges").and_then(|v| v.as_array()) {
-            for exchange in exchanges {
-                let source_variable = exchange.get("source_variable").and_then(|v| v.as_str());
-                let target_variable = exchange.get("target_variable").and_then(|v| v.as_str());
-                let (Some(source_variable), Some(target_variable)) =
-                    (source_variable, target_variable)
-                else {
-                    continue;
-                };
-                if let Some(val) = ctx.get_variable(source_variable) {
-                    let system = ctx.system_context();
-                    let resolved = crate::variable::VariableResolver::resolve(
-                        &val,
-                        &ctx.variables,
-                        Some(&system),
-                    );
-                    ctx.set_variable(target_variable.to_string(), resolved)?;
-                    synced_variables.push(target_variable.to_string());
-                }
-            }
-        }
-
-        // 3. Message context sync: copy named message arrays from the source
-        // branch's explicit message export into the target scope (copy, not
-        // append: the source active view becomes the target active view and
-        // the source history merges into the target history). Falls back to
-        // the legacy `variables["__msg_ctx__*"]` lookup for hand-built and
-        // old snapshot records.
+        // 2. Message context sync: copy named message arrays from the source
+        // branch's explicit message export into the target scope. The default
+        // keeps replace semantics; an explicit append gathers multiple
+        // branches into one context without duplicating present messages.
         let mut touched_message_contexts: Vec<String> = Vec::new();
         if let (Some(message_inputs), Some(branch)) = (
             config.get("message_inputs").and_then(|v| v.as_array()),
@@ -284,13 +257,7 @@ impl SyncHandler {
                 if source_context_id.is_empty() || internal_name.is_empty() {
                     continue;
                 }
-                let value = branch.message_contexts.get(source_context_id).or_else(|| {
-                    branch.variables.get(&format!(
-                        "{}{}",
-                        crate::message_context::CONTEXT_PREFIX,
-                        source_context_id
-                    ))
-                });
+                let value = branch.message_contexts.get(source_context_id);
                 let history = branch.message_histories.get(source_context_id).and_then(
                     |history_value| match serde_json::from_value::<Vec<wf_types::message::Message>>(
                         history_value.clone(),
@@ -319,13 +286,34 @@ impl SyncHandler {
                 );
                 let Some(value) = value else {
                     // No active view: still merge a valid history so archived
-                    // content is not lost, then enforce the required gate.
+                    // content is not lost, then fall back to defaults or
+                    // enforce the required gate.
                     if let Some(history) = history {
                         crate::message_context::merge_archived_history(
                             &ctx.variables,
                             internal_name,
                             history,
                         );
+                        touched_message_contexts.push(internal_name.to_string());
+                        continue;
+                    }
+                    if let Some(defaults) = entry
+                        .get("default_messages")
+                        .and_then(|v| {
+                            serde_json::from_value::<Vec<wf_types::message::Message>>(
+                                v.clone(),
+                            )
+                            .ok()
+                        })
+                        .filter(|defaults| !defaults.is_empty())
+                    {
+                        crate::message_context::register_context(
+                            &ctx.variables,
+                            internal_name,
+                            defaults,
+                        );
+                        touched_message_contexts.push(internal_name.to_string());
+                        continue;
                     }
                     if required {
                         return Err(WorkflowError::ForkJoinError(format!(
@@ -404,7 +392,7 @@ impl SyncHandler {
             .await;
         }
 
-        // 4. Data input mapping: `data_inputs` (`parent_field ->
+        // 3. Data input mapping: `data_inputs` (`parent_field ->
         // internal_name`) copies values from the workflow input object into
         // variables.
         if let Some(data_inputs) = config.get("data_inputs").and_then(|v| v.as_array()) {
@@ -585,7 +573,8 @@ mod tests {
                     "branch_id": "p1",
                     "output": {},
                     "success": true,
-                    "variables": {"__msg_ctx__chat": "not-a-message-array"}
+                    "variables": {},
+                    "message_contexts": {"chat": "not-a-message-array"}
                 }],
                 "outputs": [],
                 "outcome": "Succeeded"

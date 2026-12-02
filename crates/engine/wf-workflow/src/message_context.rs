@@ -379,13 +379,24 @@ pub fn append_context_delta(
     if messages.is_empty() {
         return;
     }
+    let empty_ids = messages
+        .iter()
+        .filter(|m| m.id.is_empty())
+        .count();
+    if empty_ids > 0 {
+        tracing::warn!(
+            context_id = %normalize_id(context_id),
+            empty_ids,
+            "appending messages with empty ids; they are treated as new and never deduplicated"
+        );
+    }
     let known: std::collections::HashSet<String> = get_context_history(variables, context_id)
         .into_iter()
         .map(|m| m.id)
         .collect();
     let fresh: Vec<Message> = messages
         .into_iter()
-        .filter(|m| !known.contains(&m.id))
+        .filter(|m| m.id.is_empty() || !known.contains(&m.id))
         .collect();
     if fresh.is_empty() {
         return;
@@ -522,12 +533,13 @@ pub fn merge_archived_history(
 }
 
 /// Seed a child scope from the parent's message contexts (`message_inputs`
-/// mapping: `{ source_context_id, internal_name, required }`). Each entry
-/// copies the parent's active view into the child's named context and
-/// merges the parent's archived history alongside it (a history-only source
-/// still contributes its archive). Entries missing from the parent are
-/// skipped unless required, in which case the first missing required entry
-/// fails the seeding. Returns the number of seeded contexts.
+/// mapping: `{ source_context_id, internal_name, required, default_messages }`).
+/// Each entry copies the parent's active view into the child's named context
+/// and merges the parent's archived history alongside it (a history-only source
+/// still contributes its archive, so cross-scope handover stays lossless).
+/// Entries missing from the parent fall back to `default_messages` when present,
+/// otherwise they are skipped unless required, in which case the first missing
+/// required entry fails the seeding. Returns the number of seeded contexts.
 pub fn seed_message_inputs(
     parent: &DashMap<String, Value>,
     child: &DashMap<String, Value>,
@@ -557,6 +569,15 @@ pub fn seed_message_inputs(
         let active = get_context(parent, source_context_id);
         let history = archived_history(parent, source_context_id);
         if active.is_empty() && history.is_empty() {
+            if let Some(defaults) = entry
+                .get("default_messages")
+                .and_then(|v| serde_json::from_value::<Vec<Message>>(v.clone()).ok())
+                .filter(|defaults| !defaults.is_empty())
+            {
+                register_context(child, internal_name, defaults);
+                seeded += 1;
+                continue;
+            }
             if required {
                 return Err(format!(
                     "{owner}: required message context '{source_context_id}' not found"

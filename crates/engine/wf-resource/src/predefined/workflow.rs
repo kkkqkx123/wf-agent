@@ -44,4 +44,10 @@ pub use child::fold_summary::{
     FOLD_SUMMARY_WORKFLOW_ID,
 };
 
+pub use child::handoff::{
+    create_handoff_workflow, HANDOFF_END_NODE_ID, HANDOFF_FEEDBACK_VARIABLE,
+    HANDOFF_RECEIVER_NODE_ID, HANDOFF_REVISION_VARIABLE, HANDOFF_SENDER_NODE_ID,
+    HANDOFF_SHARED_CONTEXT, HANDOFF_START_NODE_ID, HANDOFF_WORKFLOW_ID,
+};
+
 pub use registration::register;

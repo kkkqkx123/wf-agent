@@ -22,7 +22,7 @@ pub(super) fn parse_node_type(node_type_str: &str) -> WorkflowResult<StaticNodeT
 impl WorkflowCoordinator {
     fn select_next_from_outgoing(
         &self,
-        current_id: &str,
+        _current_id: &str,
         outgoing: &[&wf_types::workflow_execution::WorkflowEdge],
     ) -> Option<String> {
         if outgoing.is_empty() {
@@ -31,33 +31,17 @@ impl WorkflowCoordinator {
         if outgoing.len() == 1 {
             return Some(outgoing[0].target_node_id.clone());
         }
-        for edge in outgoing {
-            if let Some(ref condition) = edge.condition {
-                let mut context_map = HashMap::new();
-                for entry in self.ctx.variables.iter() {
-                    context_map.insert(entry.key().clone(), entry.value().clone());
-                }
-                match ConditionEvaluator::evaluate(condition, &context_map) {
-                    Ok(true) => return Some(edge.target_node_id.clone()),
-                    // An unevaluable edge keeps the "do not take this edge"
-                    // semantics, but the defect is logged so broken edge
-                    // conditions stay discoverable.
-                    Ok(false) => continue,
-                    Err(e) => {
-                        tracing::warn!(
-                            edge_from = %current_id,
-                            edge_to = %edge.target_node_id,
-                            error = %e,
-                            "edge condition failed to evaluate; edge skipped"
-                        );
-                        continue;
-                    }
-                }
-            } else {
-                return Some(edge.target_node_id.clone());
-            }
+        let mut context_map = HashMap::new();
+        for entry in self.ctx.variables.iter() {
+            context_map.insert(entry.key().clone(), entry.value().clone());
         }
-        None
+        let entries: Vec<(Option<&str>, &str)> = outgoing
+            .iter()
+            .map(|edge| (edge.condition.as_deref(), edge.target_node_id.as_str()))
+            .collect();
+        // Shared fan-out with node-level routing: ordered conditions with
+        // an unconditional tail, warn-and-skip on evaluation failure.
+        ConditionEvaluator::first_matching_target(&entries, &context_map).map(str::to_string)
     }
 
     pub(super) async fn determine_next_node_without_output(

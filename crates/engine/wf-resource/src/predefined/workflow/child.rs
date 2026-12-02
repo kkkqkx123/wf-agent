@@ -11,6 +11,7 @@
 //! node-fragment helpers the fold chain is built from.
 
 pub mod fold_summary;
+pub mod handoff;
 pub mod prefetch;
 
 mod summary_stage;

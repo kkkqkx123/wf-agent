@@ -141,21 +141,25 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         if let Some(ref engine) = ctx.compaction_engine {
             engine.clone()
         } else {
-            std::sync::Arc::new(
-                wf_execution_shared::compaction::builtin::BuiltinEngine,
-            )
+            std::sync::Arc::new(wf_execution_shared::compaction::builtin::BuiltinEngine)
         };
     let forced_plan = {
         let cancel = ctx.cancellation.clone().unwrap_or_default();
         let window = crate::message_context::window_for_limit(effective_limit);
         let state = crate::message_context::compaction_state(&ctx.variables, &target);
         let (history, seqs) = if window == 0 {
-            (request.messages.clone(), (0..request.messages.len() as u64).collect())
+            (
+                request.messages.clone(),
+                (0..request.messages.len() as u64).collect(),
+            )
         } else {
             let (full_history, full_seqs) =
                 crate::message_context::history_with_seqs(&ctx.variables, &target);
             if full_history.is_empty() {
-                (request.messages.clone(), (0..request.messages.len() as u64).collect())
+                (
+                    request.messages.clone(),
+                    (0..request.messages.len() as u64).collect(),
+                )
             } else {
                 (full_history, full_seqs)
             }
@@ -175,8 +179,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
             version: array_version,
             cancel: &cancel,
         };
-        let sink =
-            wf_execution_shared::TracingProgressSink::new(engine.name(), &ctx.execution_id);
+        let sink = wf_execution_shared::TracingProgressSink::new(engine.name(), &ctx.execution_id);
         let range = wf_types::message::SeqRange {
             start: 0,
             end: request.messages.len().saturating_sub(1) as u64,

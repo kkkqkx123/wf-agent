@@ -275,6 +275,25 @@ function nodeRanks(
 	return ranks;
 }
 
+/** Edge ids flowing backward in rank order: free-cycle back edges.
+ * Self loops never affect layout and are excluded here; the canvas
+ * rejects them at connect time. Pure function for element styling. */
+export function cycleEdgeIds(
+	nodes: DisplayNode[],
+	edges: Array<{ id: string; source: string; target: string }>,
+): Set<string> {
+	const ranks = nodeRanks(nodes, edges);
+	const cycles = new Set<string>();
+	for (const edge of edges) {
+		if (edge.source === edge.target) continue;
+		const sourceRank = ranks.get(edge.source);
+		const targetRank = ranks.get(edge.target);
+		if (sourceRank === undefined || targetRank === undefined) continue;
+		if (targetRank <= sourceRank) cycles.add(edge.id);
+	}
+	return cycles;
+}
+
 function topologicalOrder(
 	nodes: DisplayNode[],
 	edges: Array<{ source: string; target: string }>,

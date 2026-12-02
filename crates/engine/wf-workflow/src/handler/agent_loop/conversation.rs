@@ -176,7 +176,7 @@ mod tests {
             &vars,
             "chat",
             vec![Message {
-                id: wf_types::Id::new(),
+                id: wf_common::generate_id(),
                 role: wf_types::message::MessageRole::User,
                 content: wf_types::message::MessageContentValue::Text("hi".to_string()),
                 timestamp: wf_common::now(),
@@ -204,7 +204,7 @@ mod tests {
 
     fn test_message(text: &str) -> Message {
         Message {
-            id: wf_types::Id::new(),
+            id: wf_common::generate_id(),
             role: wf_types::message::MessageRole::User,
             content: wf_types::message::MessageContentValue::Text(text.to_string()),
             timestamp: wf_common::now(),

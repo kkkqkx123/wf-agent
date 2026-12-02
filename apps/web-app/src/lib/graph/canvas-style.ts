@@ -142,6 +142,16 @@ export const CANVAS_STYLESHEET = [
 		style: { opacity: 0.55 },
 	},
 	{
+		selector: 'edge.cycle',
+		style: {
+			'line-style': 'dashed',
+			width: 2,
+			'curve-style': 'unbundled-bezier',
+			'control-point-distances': 28,
+			'control-point-weights': 0.5,
+		},
+	},
+	{
 		selector: 'node.group-title',
 		style: {
 			width: 160,
@@ -313,6 +323,7 @@ export function canvasPalette(): Record<string, string> {
 		heat2: token('--brand', 'hsl(24 95% 53%)'),
 		heat3: token('--destructive', 'hsl(0 72% 48%)'),
 		connectOk: token('--success', 'hsl(152 55% 38%)'),
+		cycle: token('--brand', 'hsl(24 95% 53%)'),
 	};
 }
 
@@ -377,6 +388,7 @@ export function resolveCanvasStylesheet(zoom = 1): cytoscape.StylesheetJson {
 			'font-size': fonts.edge,
 		},
 		'node.connect-ok': { 'border-color': palette.connectOk },
+		'edge.cycle': { 'line-color': palette.cycle, 'target-arrow-color': palette.cycle },
 	};
 	return base.map((entry) => ({
 		selector: entry.selector,

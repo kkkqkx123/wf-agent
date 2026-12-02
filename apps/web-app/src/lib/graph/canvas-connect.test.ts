@@ -143,3 +143,17 @@ describe('port direction', () => {
 		).toBe('START node cannot have incoming edges');
 	});
 });
+
+describe('cycle edges', () => {
+	it('allows a non-self back edge forming a free cycle', () => {
+		expect(isConnectValid(check({ source: 'b', target: 'a', edges: [edge('e1', 'a', 'b')] }))).toBe(true);
+		expect(describeConnectRejection(check({ source: 'b', target: 'a', edges: [edge('e1', 'a', 'b')] }))).toBeNull();
+	});
+	it('still rejects duplicate back edges', () => {
+		expect(
+			describeConnectRejection(
+				check({ source: 'b', target: 'a', edges: [edge('e1', 'b', 'a')] }),
+			),
+		).toBe('Edge already exists.');
+	});
+});

@@ -1,5 +1,5 @@
-//! ROUTE node rules: condition/default target resolution, expression
-//! syntax, and default-target duplication checks.
+//! ROUTE and DECISION routing rules: condition/default target resolution,
+//! expression syntax, and default-target duplication checks.
 
 use std::collections::HashSet;
 
@@ -11,13 +11,34 @@ use wf_types::ValidationError;
 /// Condition expressions are checked for static syntax (empty, unknown
 /// function, arity, unbalanced delimiters); value semantics stay runtime.
 /// A ROUTE must declare at least one condition or a default target, and
-/// no condition target may duplicate the default target.
+/// no condition target may duplicate the default target. DECISION nodes
+/// declaring the same optional routing fields follow the same target and
+/// syntax rules; DECISION nodes without routing stay on edge conditions.
 pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     let node_ids: HashSet<&str> = graph.nodes.iter().map(|n| n.id.as_str()).collect();
     for node in &graph.nodes {
-        if node.node_type != "ROUTE" {
+        let is_route = node.node_type == "ROUTE";
+        let is_decision = node.node_type == "DECISION";
+        if !is_route && !is_decision {
             continue;
+        }
+        // DECISION routing is optional: only validate when the node
+        // declares conditions or a default target.
+        if is_decision {
+            let has_conditions = node
+                .inner
+                .get("conditions")
+                .and_then(|v| v.as_array())
+                .is_some_and(|c| !c.is_empty());
+            let has_default = node
+                .inner
+                .get("default_target_node_id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_conditions && !has_default {
+                continue;
+            }
         }
         let conditions = node.inner.get("conditions").and_then(|v| v.as_array());
         let has_conditions = conditions.is_some_and(|c| !c.is_empty());
@@ -27,13 +48,18 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty());
         if !has_conditions && default_target.is_none() {
-            errors.push(ValidationError::new(
-                format!("nodes.{}.config", node.id),
-                format!(
-                    "ROUTE node '{}' must define at least one condition or a default_target_node_id",
-                    node.id
-                ),
-            ));
+            // ROUTE always requires routing; DECISION without routing
+            // returned early above, so reaching here means DECISION with
+            // a partial declaration that still needs a target.
+            if node.node_type == "ROUTE" {
+                errors.push(ValidationError::new(
+                    format!("nodes.{}.config", node.id),
+                    format!(
+                        "ROUTE node '{}' must define at least one condition or a default_target_node_id",
+                        node.id
+                    ),
+                ));
+            }
         }
         if let Some(conditions) = conditions {
             for (idx, condition) in conditions.iter().enumerate() {
@@ -41,7 +67,10 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                     if expression.trim().is_empty() {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.conditions[{}].expression", node.id, idx),
-                            format!("ROUTE node '{}' has an empty condition expression", node.id),
+                            format!(
+                                "{} node '{}' has an empty condition expression",
+                                node.node_type, node.id
+                            ),
                         ));
                     } else if let Err(reason) =
                         wf_core::condition::ConditionEvaluator::validate_syntax(expression)
@@ -49,8 +78,8 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.conditions[{}].expression", node.id, idx),
                             format!(
-                                "ROUTE node '{}' has an invalid condition expression: {}",
-                                node.id, reason
+                                "{} node '{}' has an invalid condition expression: {}",
+                                node.node_type, node.id, reason
                             ),
                         ));
                     }
@@ -63,15 +92,18 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                     if !node_ids.contains(target) {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.conditions[{}]", node.id, idx),
-                            format!("ROUTE node '{}' targets unknown node '{}'", node.id, target),
+                            format!(
+                                "{} node '{}' targets unknown node '{}'",
+                                node.node_type, node.id, target
+                            ),
                         ));
                     }
                     if Some(target) == default_target {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.conditions[{}]", node.id, idx),
                             format!(
-                                "ROUTE node '{}' condition target '{}' duplicates the default target; use distinct targets",
-                                node.id, target
+                                "{} node '{}' condition target '{}' duplicates the default target; use distinct targets",
+                                node.node_type, node.id, target
                             ),
                         ));
                     }
@@ -88,8 +120,8 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                 errors.push(ValidationError::new(
                     format!("nodes.{}.config.default_target_node_id", node.id),
                     format!(
-                        "ROUTE node '{}' default target '{}' does not exist in the graph",
-                        node.id, target
+                        "{} node '{}' default target '{}' does not exist in the graph",
+                        node.node_type, node.id, target
                     ),
                 ));
             }

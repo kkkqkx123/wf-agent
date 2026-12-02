@@ -84,11 +84,11 @@ export function renderKind(kind: string): NodeRenderKind {
 	return 'step';
 }
 
-export interface LegendEntry {
+export type LegendEntry = {
 	label: string;
-	shape: 'ellipse' | 'diamond' | 'rounded' | 'hexagon' | 'line-solid' | 'line-dashed';
+	shape: 'ellipse' | 'diamond' | 'rounded' | 'hexagon' | 'line-solid' | 'line-dashed' | 'line-cycle';
 	color: string;
-}
+};
 
 /** Cytoscape shape name for a node kind within a preset. */
 export function nodeShape(kind: string, preset: GraphPreset): string {
@@ -118,6 +118,7 @@ export function backendEdgeType(kind: string | undefined): string {
 export function isDashedEdge(kind: string | undefined, taken: boolean = true): boolean {
 	if (!taken) return true;
 	if (isFailureBranch({ kind })) return true;
+	if (isCycleKind(kind)) return true;
 	const normalized = (kind ?? '').trim().toLowerCase();
 	return (
 		normalized === 'conditional' ||
@@ -126,6 +127,25 @@ export function isDashedEdge(kind: string | undefined, taken: boolean = true): b
 		normalized === 'error_route' ||
 		normalized === 'branch'
 	);
+}
+
+/** Whether an edge kind marks a free-cycle back edge. Ranks decide the
+ * geometry; this kind flag only carries an explicit author intent. */
+export function isCycleKind(kind: string | undefined): boolean {
+	const normalized = (kind ?? '').trim().toLowerCase();
+	return (
+		normalized === 'cycle' ||
+		normalized === 'back' ||
+		normalized === 'back_edge' ||
+		normalized === 'loop' ||
+		normalized === 'revise' ||
+		normalized === 'revision'
+	);
+}
+
+/** Whether a display edge is a free-cycle back edge by explicit kind. */
+export function isCycleEdge(edge: { kind?: string }): boolean {
+	return isCycleKind(edge.kind);
 }
 
 /** Whether an edge is a failure branch: error routes and explicit fail labels. */
@@ -231,6 +251,11 @@ export function legendFor(preset: GraphPreset): LegendEntry[] {
 			shape: 'line-dashed',
 			color: tone('--warning', TONE_FALLBACK.warning),
 		},
+		{
+			label: 'Cycle / back edge',
+			shape: 'line-cycle',
+			color: tone('--brand', TONE_FALLBACK.warning),
+		},
 	];
 	if (preset === 'decision') {
 		base.push({
@@ -331,6 +356,9 @@ export function scoreEdgeLabel(edge: DisplayEdge): number {
 		score += 8;
 	} else if (kind === 'conditional' || kind === 'condition' || kind === 'branch') {
 		score += 5;
+	}
+	if (isCycleKind(edge.kind)) {
+		score += 4;
 	}
 	return score;
 }

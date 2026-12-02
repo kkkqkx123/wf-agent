@@ -18,7 +18,11 @@ export interface ConnectCheck {
 	targetPort?: string | null;
 }
 
-/** Human-readable reason a connect attempt is rejected, or null when valid. */
+/** Human-readable reason a connect attempt is rejected, or null when valid.
+ * Free-cycle back edges are legal control flow bounded by the revisit
+ * budget, so any non-self target pair passes topology; only self loops
+ * are rejected because a single node cannot model sender-receiver handoff.
+ */
 export function describeConnectRejection(check: ConnectCheck): string | null {
 	const { editMode, source, target, edges, hiddenIds } = check;
 	if (!editMode) return 'Read-only canvas. Enter edit mode to connect.';

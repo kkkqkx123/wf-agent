@@ -152,7 +152,8 @@ pub struct WorkflowExecutionEntity {
     directory: std::sync::RwLock<Option<String>>,
     /// Single compaction engine bound to this execution, frozen for the run
     /// so manual triggers converge on the same mechanism as automatic ones.
-    compaction_engine: std::sync::RwLock<Option<std::sync::Arc<dyn wf_execution_shared::CompactionEngine>>>,
+    compaction_engine:
+        std::sync::RwLock<Option<std::sync::Arc<dyn wf_execution_shared::CompactionEngine>>>,
     /// Effective compaction tuning used for manual calls.
     compaction_limits: std::sync::RwLock<Option<wf_types::config::limits::CompactionLimits>>,
 }
@@ -252,7 +253,10 @@ impl WorkflowExecutionEntity {
 
     /// Whether a compaction engine is bound to this execution.
     pub fn has_compaction_engine(&self) -> bool {
-        self.compaction_engine.read().expect("entity engine lock").is_some()
+        self.compaction_engine
+            .read()
+            .expect("entity engine lock")
+            .is_some()
     }
 
     /// Trigger one manual compaction for a named array through the bound
@@ -267,9 +271,7 @@ impl WorkflowExecutionEntity {
                 if let Some(ref bound) = *guard {
                     bound.clone()
                 } else {
-                    std::sync::Arc::new(
-                        wf_execution_shared::compaction::builtin::BuiltinEngine,
-                    )
+                    std::sync::Arc::new(wf_execution_shared::compaction::builtin::BuiltinEngine)
                 };
             let limits = self
                 .compaction_limits
@@ -302,8 +304,7 @@ impl WorkflowExecutionEntity {
         let (history, seqs) = crate::message_context::history_with_seqs(&variables, context_id);
         let active_seqs = crate::message_context::active_seqs(&variables, context_id);
         let state = crate::message_context::compaction_state(&variables, context_id);
-        let view =
-            crate::message_context::synthetic_view_for_active(&active, &active_seqs, &state);
+        let view = crate::message_context::synthetic_view_for_active(&active, &active_seqs, &state);
         let cancel = self.cancellation.clone();
         let call = wf_execution_shared::CompactionCall {
             execution_id: &self.id,

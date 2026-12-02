@@ -1,6 +1,7 @@
 import type { ElementDefinition } from 'cytoscape';
 import {
 	edgeGradient,
+	isCycleEdge,
 	isDashedEdge,
 	isFailureBranch,
 	isWaitingStatus,
@@ -198,6 +199,19 @@ export function buildElementDefs(input: ElementBuildInput): ElementDefinition[] 
 		});
 	}
 	const statusById = new Map(nodes.map((node) => [node.id, node.status]));
+	// Free-cycle back edges run right to left in the layered layout. The
+	// geometry check keeps author intent (explicit cycle kind) and layout
+	// position in agreement without extra caller state.
+	const positionById = new Map<string, { x: number; y: number }>();
+	for (const [id, position] of Object.entries(computed)) positionById.set(id, position);
+	if (positions) for (const [id, position] of Object.entries(positions)) positionById.set(id, position);
+	const isBackEdge = (edge: DisplayEdge): boolean => {
+		if (isCycleEdge(edge)) return true;
+		const source = positionById.get(edge.source);
+		const target = positionById.get(edge.target);
+		if (!source || !target) return false;
+		return target.x <= source.x;
+	};
 	for (const edge of edges) {
 		const touchesSelection =
 			selectedId !== null && (edge.source === selectedId || edge.target === selectedId);
@@ -231,6 +245,7 @@ export function buildElementDefs(input: ElementBuildInput): ElementDefinition[] 
 				failBranch ? 'fail-branch' : '',
 				gradient ? 'gradient' : '',
 				waiting || gradient?.waiting ? 'waiting' : '',
+				isBackEdge(edge) ? 'cycle' : '',
 			]
 				.filter(Boolean)
 				.join(' '),

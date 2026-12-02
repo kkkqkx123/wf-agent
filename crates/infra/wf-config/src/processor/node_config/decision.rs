@@ -185,7 +185,84 @@ pub(crate) fn validate_decision_node(
     }
     validate_state_sources(node_id, node_type, &config_value, &mut errors);
     validate_image_assets(node_id, node_type, &config_value, &mut errors);
+    validate_direct_routing(node_id, node_type, &config_value, &mut errors);
     errors
+}
+
+/// Optional ROUTE-style routing on DECISION nodes: conditions plus default
+/// target share the ROUTE expression and duplication rules. Absent routing
+/// passes so edge-condition graphs keep working untouched.
+fn validate_direct_routing(
+    node_id: &str,
+    node_type: &str,
+    config: &Value,
+    errors: &mut Vec<NodeConfigIssue>,
+) {
+    let conditions = config.get("conditions").and_then(|v| v.as_array());
+    let has_conditions = conditions.is_some_and(|c| !c.is_empty());
+    let default_target = config
+        .get("default_target_node_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty());
+    if !has_conditions && default_target.is_none() {
+        return;
+    }
+    if let Some(default) = config
+        .get("default_target_node_id")
+        .filter(|v| !v.is_null())
+    {
+        if default.as_str().is_none_or(|s| s.trim().is_empty()) {
+            errors.push(NodeConfigIssue::new(
+                field_path(node_id, "default_target_node_id"),
+                format!(
+                    "Node '{node_id}' ({node_type}) field 'default_target_node_id' must be a non-empty string"
+                ),
+            ));
+        }
+    }
+    if let Some(conditions) = conditions {
+        for (idx, condition) in conditions.iter().enumerate() {
+            let prefix = format!("nodes.{node_id}.config.conditions[{idx}]");
+            match condition.get("expression").and_then(|v| v.as_str()) {
+                None | Some("") => errors.push(NodeConfigIssue::new(
+                    format!("{prefix}.expression"),
+                    format!(
+                        "Node '{node_id}' ({node_type}) conditions[{idx}] requires a non-empty expression"
+                    ),
+                )),
+                Some(expression) => {
+                    if let Err(reason) =
+                        wf_core::condition::ConditionEvaluator::validate_syntax(expression)
+                    {
+                        errors.push(NodeConfigIssue::new(
+                            format!("{prefix}.expression"),
+                            format!(
+                                "Node '{node_id}' ({node_type}) has an invalid condition expression: {reason}"
+                            ),
+                        ));
+                    }
+                }
+            }
+            match condition.get("target_node_id").and_then(|v| v.as_str()) {
+                None | Some("") => errors.push(NodeConfigIssue::new(
+                    prefix.clone(),
+                    format!(
+                        "Node '{node_id}' ({node_type}) conditions[{idx}] requires a non-empty target_node_id"
+                    ),
+                )),
+                Some(target) => {
+                    if Some(target) == default_target {
+                        errors.push(NodeConfigIssue::new(
+                            prefix.clone(),
+                            format!(
+                                "Node '{node_id}' ({node_type}) condition target '{target}' duplicates the default target; use distinct targets"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn validate_state_sources(

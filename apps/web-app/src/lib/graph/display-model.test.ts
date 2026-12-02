@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	connectedComponents,
 	columnPositions,
+	cycleEdgeIds,
 	groupAwareLayeredPositions,
 	layeredPositions,
 	pushOverlapped,
@@ -14,9 +15,12 @@ import {
 	distinctKinds,
 	portType,
 	edgeGradient,
+	isCycleEdge,
+	isCycleKind,
 	isDashedEdge,
 	isFailureBranch,
 	isWaitingStatus,
+	scoreEdgeLabel,
 	legendFor,
 	nodeShape,
 	rankTone,
@@ -28,6 +32,7 @@ import {
 	type DisplayEdge,
 	type DisplayNode,
 } from './display-model';
+import { buildElementDefs } from './canvas-elements';
 import {
 	applyEdgeOverlay,
 	applyExecutionOverlay,
@@ -647,5 +652,69 @@ describe('connectByPort direction', () => {
 		expect(
 			connectByPort({ sourceKind: 'ROUTE', targetKind: 'SCRIPT', sourcePort: 'branch' }),
 		).toBeNull();
+	});
+});
+
+describe('cycle back edges', () => {
+	it('classifies explicit cycle kinds', () => {
+		expect(isCycleKind('cycle')).toBe(true);
+		expect(isCycleKind('back')).toBe(true);
+		expect(isCycleKind('revise')).toBe(true);
+		expect(isCycleKind('conditional')).toBe(false);
+		expect(isCycleKind(undefined)).toBe(false);
+		expect(isCycleEdge({ kind: 'cycle' })).toBe(true);
+		expect(isCycleEdge({ kind: 'default' })).toBe(false);
+	});
+	it('dashes cycle kinds like conditionals', () => {
+		expect(isDashedEdge('cycle')).toBe(true);
+		expect(isDashedEdge('back')).toBe(true);
+	});
+	it('ranks cycle edges above plain flow', () => {
+		const flow = { id: 'e1', source: 'a', target: 'b', label: 'ok', kind: 'default' };
+		const cycle = { id: 'e2', source: 'b', target: 'a', label: 'ok', kind: 'cycle' };
+		expect(scoreEdgeLabel(cycle)).toBeGreaterThan(scoreEdgeLabel(flow));
+	});
+	it('lists a cycle entry in the workflow legend', () => {
+		expect(legendFor('workflow').some((entry) => entry.label === 'Cycle / back edge')).toBe(true);
+	});
+	it('detects backward ranks as cycle edges', () => {
+		const nodes = [node('a'), node('b'), node('c')];
+		const forward = cycleEdgeIds(nodes, [edge('e1', 'a', 'b'), edge('e2', 'b', 'c')]);
+		expect(forward.size).toBe(0);
+		const back = cycleEdgeIds(nodes, [edge('e1', 'a', 'b'), edge('e2', 'b', 'a')]);
+		expect(back.size).toBe(1);
+		expect(back.has('e1') || back.has('e2')).toBe(true);
+	});
+});
+
+describe('cycle element styling', () => {
+	it('marks right-to-left edges with the cycle class', () => {
+		const nodes = [node('a'), node('b')];
+		const edges = [edge('e1', 'a', 'b'), edge('e2', 'b', 'a')];
+		const defs = buildElementDefs({
+			nodes,
+			edges,
+			preset: 'workflow',
+			positions: undefined,
+			computed: { a: { x: 40, y: 40 }, b: { x: 260, y: 40 } },
+			collapsed: new Set(),
+			highlight: new Set(),
+			problems: new Set(),
+			pulses: new Set(),
+			failed: new Set(),
+			criticals: new Set(),
+			decisions: new Set(),
+			heatTierById: {},
+			selectedId: null,
+			groupTitles: {},
+			edgeLabelLimit: 60,
+			zoomedOut: false,
+			rankedEdgeIds: new Set(),
+		});
+		const classes = defs
+			.filter((d) => d.group === 'edges')
+			.map((d) => String(d.classes ?? ''));
+		const cycleCount = classes.filter((c) => c.includes('cycle')).length;
+		expect(cycleCount).toBe(1);
 	});
 });

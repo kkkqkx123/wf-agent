@@ -505,6 +505,36 @@ impl ConditionEvaluator {
         hash.to_hex().to_string()
     }
 
+    /// Ordered fan-out over conditional candidates sharing one protocol.
+    /// Each entry carries an optional condition with its target: a present
+    /// condition wins on a true evaluation, an absent condition is the
+    /// default branch and wins immediately. Failed evaluations keep the
+    /// do-not-take semantics with a warning so misconfiguration stays
+    /// discoverable. Used by edge routing and node-level routing alike.
+    pub fn first_matching_target<'a>(
+        entries: &[(Option<&str>, &'a str)],
+        context: &HashMap<String, Value>,
+    ) -> Option<&'a str> {
+        for (condition, target) in entries {
+            match condition {
+                None => return Some(*target),
+                Some(expression) => match Self::evaluate(expression, context) {
+                    Ok(true) => return Some(*target),
+                    Ok(false) => continue,
+                    Err(e) => {
+                        tracing::warn!(
+                            expression = %expression,
+                            error = %e,
+                            "condition failed to evaluate; candidate skipped"
+                        );
+                        continue;
+                    }
+                },
+            }
+        }
+        None
+    }
+
     fn parse_args(input: &str) -> Vec<&str> {
         let inner = input.trim();
         let inner = if let Some(stripped) = inner.strip_suffix(')') {

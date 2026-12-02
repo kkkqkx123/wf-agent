@@ -396,11 +396,16 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     }
     let mut tracker = wf_execution_shared::TokenUsageTracker::new(0);
     tracker.set_context_limit(context_limit);
-    if let Some(state) = ctx.variables.get(crate::handler::llm::token_budget::TRACKER_STATE_KEY).and_then(|entry| serde_json::from_value(entry.clone()).ok()) {
+    if let Some(state) = ctx
+        .variables
+        .get(crate::handler::llm::token_budget::TRACKER_STATE_KEY)
+        .and_then(|entry| serde_json::from_value(entry.clone()).ok())
+    {
         tracker.restore(state);
     }
     let bias = tracker.calibration_bias();
-    let limits = wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
+    let limits =
+        wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
     let stable = wf_execution_shared::stable_projection(&active);
     let estimated = wf_execution_shared::writer_hot(stable, bias);
     let version = crate::message_context::array_version(&ctx.variables, context_id);
@@ -471,7 +476,10 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     .await;
     let _ = bus.publish_logged(
         event,
-        &format!("workflow={} trigger={} compression-requested", ctx.execution_id, context_id),
+        &format!(
+            "workflow={} trigger={} compression-requested",
+            ctx.execution_id, context_id
+        ),
     );
     if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
         tracing::warn!(
@@ -491,7 +499,11 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     );
     if let Some(ref metrics) = ctx.metrics {
         metrics.compaction().record_plan_emitted(
-            if plan_items.is_empty() { "legacy" } else { "plan" },
+            if plan_items.is_empty() {
+                "legacy"
+            } else {
+                "plan"
+            },
             plan_aggressive,
         );
     }

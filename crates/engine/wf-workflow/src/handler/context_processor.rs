@@ -290,11 +290,8 @@ impl ContextProcessorHandler {
         }
         let outcome = execute_fold(&messages, &params).await;
         crate::message_context::register_context(&ctx.variables, &target, outcome.messages);
-        super::llm::token_budget::maybe_emit_writer_compaction(
-            ctx,
-            std::slice::from_ref(&target),
-        )
-        .await;
+        super::llm::token_budget::maybe_emit_writer_compaction(ctx, std::slice::from_ref(&target))
+            .await;
         let written = crate::message_context::get_context(&ctx.variables, &target);
         let folded_tokens = wf_llm::estimate_messages(&written) as usize;
         let mut report = json!({

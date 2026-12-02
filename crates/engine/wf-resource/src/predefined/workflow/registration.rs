@@ -11,6 +11,7 @@ use crate::result::Summary;
 use super::child::fold_summary::{
     create_fold_summary_repress_workflow, create_fold_summary_workflow,
 };
+use super::child::handoff::create_handoff_workflow;
 use super::child::prefetch::create_prefetch_workflow_with_tools;
 
 pub fn register(regs: &ResourceRegistries, opts: &RegisterOptions) -> Summary {
@@ -39,6 +40,14 @@ pub fn register(regs: &ResourceRegistries, opts: &RegisterOptions) -> Summary {
         register_item_skip(&regs.workflows, repress_key, repress)
     } else {
         register_item_strict(&regs.workflows, repress_key, repress)
+    });
+    // Sender-receiver handoff: free-cycle delivery plus revision back edge.
+    // Always registered; the revisit budget bounds the back edge at runtime.
+    let handoff = create_handoff_workflow();
+    summary.merge(if opts.skip_if_exists {
+        register_item_skip(&regs.workflows, handoff.id.clone(), handoff)
+    } else {
+        register_item_strict(&regs.workflows, handoff.id.clone(), handoff)
     });
     // The prefetch agent can only work with the code tools the service can
     // actually serve. With none visible the workflow is not registered at all,
@@ -103,6 +112,11 @@ mod tests {
                 .workflows
                 .has(super::super::child::prefetch::PREFETCH_WORKFLOW_ID),
             "a prefetch agent with no visible tool must not be schedulable"
+        );
+        assert!(
+            regs.workflows
+                .has(super::super::child::handoff::HANDOFF_WORKFLOW_ID),
+            "handoff template stays registered without any service dependency"
         );
     }
 

@@ -70,7 +70,8 @@ pub struct TriggerContext {
     pub parent_retry_policy: Option<wf_types::execution::RetryPolicy>,
     pub file_scope: wf_types::config::file_scope::ResolvedExecutionScope,
     /// Shared hook handler registry for compression signal dispatch.
-    pub hook_handler_registry: Option<std::sync::Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
+    pub hook_handler_registry:
+        Option<std::sync::Arc<wf_execution_shared::hooks::HookHandlerRegistry>>,
     /// Explicit compaction tuning for trigger writer emission.
     pub compaction_limits: Option<wf_types::config::limits::CompactionLimits>,
     /// Single compaction engine inherited from the owning execution.

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::control::RouteCondition;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionQuestionKind {
@@ -103,6 +105,13 @@ pub struct DecisionNodeConfig {
     pub safety_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
+    /// Optional direct routing sharing the ROUTE fan-out protocol. When
+    /// present, the handler evaluates these conditions after the answers
+    /// land and returns the winning target as the next hop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<Vec<RouteCondition>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_target_node_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

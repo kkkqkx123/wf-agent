@@ -57,9 +57,9 @@ pub(crate) fn coalesced_by_flight(
     context_id: &str,
     version: u64,
 ) -> bool {
-    let anchored = tracker.compression_flight(context_id).is_some_and(|flight| {
-        wf_execution_shared::check_anchor(flight.version, version)
-    });
+    let anchored = tracker
+        .compression_flight(context_id)
+        .is_some_and(|flight| wf_execution_shared::check_anchor(flight.version, version));
     if !anchored {
         return false;
     }
@@ -229,7 +229,9 @@ async fn plan_with_engine_on_variables(
     match outcome {
         wf_execution_shared::CompactionOutcome::Noop => None,
         wf_execution_shared::CompactionOutcome::View(plan) => {
-            let directive = match wf_execution_shared::compaction::sanitize_directive(plan.directive.as_deref()) {
+            let directive = match wf_execution_shared::compaction::sanitize_directive(
+                plan.directive.as_deref(),
+            ) {
                 Ok(value) => value.unwrap_or_default(),
                 Err(_) => return None,
             };
@@ -279,8 +281,9 @@ fn build_compact_plan(
     limits: &wf_types::config::limits::CompactionLimits,
     aggressive: bool,
 ) -> Option<ArrayPlan> {
-    let single =
-        wf_execution_shared::is_single_summary_strategy(&wf_execution_shared::compaction_strategy_name(limits));
+    let single = wf_execution_shared::is_single_summary_strategy(
+        &wf_execution_shared::compaction_strategy_name(limits),
+    );
     if single {
         return Some(ArrayPlan {
             items: Vec::new(),
@@ -297,21 +300,13 @@ fn build_compact_plan(
     let state = message_context::compaction_state(variables, context_id);
     let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
     let plan = wf_execution_shared::build_plan(
-        &state,
-        &view,
-        &active,
-        &history,
-        &seqs,
-        hot,
-        limits,
-        aggressive,
+        &state, &view, &active, &history, &seqs, hot, limits, aggressive,
     );
     if plan.is_empty() {
         return None;
     }
     if aggressive
-        && hot.saturating_sub(plan.freed_tokens)
-            >= state.thresholds.t_hard
+        && hot.saturating_sub(plan.freed_tokens) >= state.thresholds.t_hard
         && state.thresholds.t_hard > 0
     {
         return None;
@@ -580,8 +575,7 @@ pub async fn emit_token_usage_events(
                 ),
             )
             .ok();
-            if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome
-            {
+            if let wf_execution_shared::CompressionSignalOutcome::Vetoed { reason } = &outcome {
                 tracing::warn!(
                     execution_id = %ctx.execution_id,
                     node_id = %ctx.node_id,
@@ -879,8 +873,7 @@ pub async fn await_compression_settle(
                     wf_execution_shared::settle_parking_message(&target, version, &outcome);
                 let guard = tracker.clone();
                 let mut locked = guard.lock().await;
-                let (streak, escalate) =
-                    locked.record_settle_failure_should_escalate(&target);
+                let (streak, escalate) = locked.record_settle_failure_should_escalate(&target);
                 locked.end_compression_flight(&target, version);
                 if escalate {
                     locked.reset_settle_failure(&target);

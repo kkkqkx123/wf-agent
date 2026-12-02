@@ -1,8 +1,8 @@
 //! Graph connectivity rules: triggered-subgraph internal reachability,
 //! cycle rejection, and START/END reachability for normal workflows.
 
-use wf_types::ValidationError;
 use wf_types::workflow_execution::WorkflowGraphStructure;
+use wf_types::ValidationError;
 
 use crate::analysis::{analyze_reachability, get_reachable_nodes};
 

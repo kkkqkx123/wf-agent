@@ -179,9 +179,14 @@ impl DecisionHandler {
             }
         }
 
+        // Optional direct routing shares the ROUTE fan-out protocol so a
+        // receiver-side verdict can point back to the sender without an
+        // extra judge node. Absent routing keeps the edge-condition path.
+        let next_node_ids = direct_routing_next_nodes(ctx, &config, &output);
+
         Ok(NodeExecutionResult {
             output,
-            next_node_ids: Vec::new(),
+            next_node_ids,
             metadata,
         })
     }
@@ -269,6 +274,47 @@ impl DecisionHandler {
             timeout_secs,
         })
     }
+}
+
+/// Direct routing for DECISION nodes declaring ROUTE-style conditions.
+/// The variable table already carries the output variable; answers are
+/// also exposed under `answers` so conditions work without an explicit
+/// output variable. Absent routing returns no hop and keeps edge routing.
+fn direct_routing_next_nodes(
+    ctx: &NodeExecutionContext,
+    config: &DecisionNodeConfig,
+    output: &Value,
+) -> Vec<String> {
+    let has_conditions = config.conditions.as_ref().is_some_and(|c| !c.is_empty());
+    let has_default = config
+        .default_target_node_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_conditions && !has_default {
+        return Vec::new();
+    }
+    let mut context = HashMap::new();
+    for entry in ctx.variables.iter() {
+        context.insert(entry.key().clone(), entry.value().clone());
+    }
+    context.insert("answers".to_string(), output.clone());
+    let mut entries: Vec<(Option<&str>, &str)> = Vec::new();
+    if let Some(conditions) = config.conditions.as_ref() {
+        for condition in conditions {
+            entries.push((
+                Some(condition.expression.as_str()),
+                condition.target_node_id.as_str(),
+            ));
+        }
+    }
+    if let Some(default) = config.default_target_node_id.as_deref() {
+        if !default.trim().is_empty() {
+            entries.push((None, default));
+        }
+    }
+    wf_core::condition::ConditionEvaluator::first_matching_target(&entries, &context)
+        .map(|target| vec![target.to_string()])
+        .unwrap_or_default()
 }
 
 fn resolve_field(

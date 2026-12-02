@@ -1362,4 +1362,119 @@ mod tests {
         let v2 = array_version(&vars, "chat");
         assert!(should_emit_compression(&vars, "chat", v2));
     }
+
+    #[test]
+    fn delta_append_treats_empty_ids_as_new() {
+        let vars = Arc::new(DashMap::new());
+        let mut first = msg(MessageRole::User, "same");
+        first.id.clear();
+        let mut second = msg(MessageRole::User, "same");
+        second.id.clear();
+        append_context_delta(&vars, "chat", vec![first]);
+        append_context_delta(&vars, "chat", vec![second]);
+        assert_eq!(get_context(&vars, "chat").len(), 2);
+    }
+
+    #[test]
+    fn delta_append_pure_duplicate_leaves_ledger_untouched() {
+        let vars = Arc::new(DashMap::new());
+        let first = msg(MessageRole::User, "first");
+        append_context_delta(&vars, "chat", vec![first.clone()]);
+        let version = array_version(&vars, "chat");
+        let count = ledger_message_count(&vars, "chat");
+        append_context_delta(&vars, "chat", vec![first]);
+        assert_eq!(array_version(&vars, "chat"), version);
+        assert_eq!(ledger_message_count(&vars, "chat"), count);
+    }
+
+    #[test]
+    fn seed_message_inputs_uses_default_messages_when_source_missing() {
+        let parent = Arc::new(DashMap::new());
+        let child = Arc::new(DashMap::new());
+        let seeded = seed_message_inputs(
+            &parent,
+            &child,
+            &serde_json::json!([{
+                "source_context_id": "absent",
+                "internal_name": "seeded",
+                "default_messages": [{
+                    "id": "d1", "role": "user",
+                    "content": "fallback", "timestamp": 0
+                }]
+            }]),
+            "FORK node 'f'",
+        )
+        .expect("defaults satisfy a missing source");
+        assert_eq!(seeded, 1);
+        let active = get_context(&child, "seeded");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "d1");
+    }
+
+    #[test]
+    fn seed_message_inputs_required_missing_without_defaults_fails() {
+        let parent = Arc::new(DashMap::new());
+        let child = Arc::new(DashMap::new());
+        let err = seed_message_inputs(
+            &parent,
+            &child,
+            &serde_json::json!([{
+                "source_context_id": "absent",
+                "internal_name": "seeded",
+                "required": true,
+                "default_messages": []
+            }]),
+            "SYNC node 's'",
+        )
+        .expect_err("empty defaults do not satisfy a required source");
+        assert!(err.contains("absent"), "{err}");
+    }
+
+    #[test]
+    fn apply_message_outputs_append_accumulates_incrementally() {
+        let parent = Arc::new(DashMap::new());
+        let child = Arc::new(DashMap::new());
+        let seed = msg(MessageRole::User, "task");
+        append_context(&parent, "outer", vec![seed.clone()]);
+        seed_message_inputs(
+            &parent,
+            &child,
+            &serde_json::json!([{
+                "source_context_id": "outer",
+                "internal_name": "inner"
+            }]),
+            "owner",
+        )
+        .expect("seed");
+        let reply = msg(MessageRole::Assistant, "done");
+        append_context(&child, "inner", vec![reply.clone()]);
+        let outputs = serde_json::json!([{
+            "internal_name": "inner",
+            "target_context_id": "outer",
+            "output_mode": "append"
+        }]);
+        apply_message_outputs(&child, &parent, &outputs, "owner").expect("append back");
+        let active = get_context(&parent, "outer");
+        assert_eq!(active.len(), 2);
+        assert_eq!(active[0].id, seed.id);
+        assert_eq!(active[1].id, reply.id);
+    }
+
+    #[test]
+    fn apply_message_outputs_required_missing_fails() {
+        let parent = Arc::new(DashMap::new());
+        let child = Arc::new(DashMap::new());
+        let err = apply_message_outputs(
+            &child,
+            &parent,
+            &serde_json::json!([{
+                "internal_name": "inner",
+                "target_context_id": "outer",
+                "required": true
+            }]),
+            "SUBGRAPH node 's'",
+        )
+        .expect_err("missing required child context must fail");
+        assert!(err.contains("inner"), "{err}");
+    }
 }

@@ -545,6 +545,144 @@ mod tests {
     }
 
     #[test]
+    fn aggregate_messages_dedups_shared_prefix_across_branches() {
+        use std::sync::Arc;
+        use wf_execution_shared::context::NodeExecutionContext;
+        use wf_types::node::StaticNodeType;
+
+        let msg = |id: &str, text: &str| {
+            serde_json::json!({
+                "id": id,
+                "role": "assistant",
+                "content": text,
+                "timestamp": 0,
+            })
+        };
+        // Both branches were seeded from the same parent prefix, then each
+        // appended its own turn. Gathering must keep the prefix once.
+        let b1 = vec![msg("m0", "seeded prefix"), msg("m1", "from b1")];
+        let b2 = vec![msg("m0", "seeded prefix"), msg("m2", "from b2")];
+        let records = vec![
+            BranchResult::success("b1", serde_json::json!({})).with_message_contexts(
+                std::collections::HashMap::from([(
+                    "chat".to_string(),
+                    serde_json::to_value(&b1).expect("test messages must serialize"),
+                )]),
+                std::collections::HashMap::new(),
+            ),
+            BranchResult::success("b2", serde_json::json!({})).with_message_contexts(
+                std::collections::HashMap::from([(
+                    "chat".to_string(),
+                    serde_json::to_value(&b2).expect("test messages must serialize"),
+                )]),
+                std::collections::HashMap::new(),
+            ),
+        ];
+        let vars = Arc::new(dashmap::DashMap::new());
+        let mut ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "join1".to_string(),
+            StaticNodeType::Join,
+            serde_json::Value::Null,
+            vars.clone(),
+        )
+        .with_node_config(serde_json::json!({
+            "message_outputs": [{"internal_name": "chat", "target_context_id": "merged"}]
+        }));
+        aggregate_branch_messages(&mut ctx, &records).expect("gather succeeds");
+        let active = crate::message_context::get_context(&vars, "merged");
+        let ids: Vec<&str> = active.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["m0", "m1", "m2"]);
+    }
+
+    #[test]
+    fn aggregate_messages_replace_mode_last_branch_wins() {
+        use std::sync::Arc;
+        use wf_execution_shared::context::NodeExecutionContext;
+        use wf_types::node::StaticNodeType;
+
+        let msg = |id: &str, text: &str| {
+            serde_json::json!({
+                "id": id,
+                "role": "assistant",
+                "content": text,
+                "timestamp": 0,
+            })
+        };
+        let history = vec![msg("m0", "archived")];
+        let records = vec![
+            BranchResult::success("b1", serde_json::json!({})).with_message_contexts(
+                std::collections::HashMap::from([(
+                    "chat".to_string(),
+                    serde_json::to_value(vec![msg("m1", "from b1")])
+                        .expect("test messages must serialize"),
+                )]),
+                std::collections::HashMap::new(),
+            ),
+            BranchResult::success("b2", serde_json::json!({})).with_message_contexts(
+                std::collections::HashMap::from([(
+                    "chat".to_string(),
+                    serde_json::to_value(vec![msg("m2", "from b2")])
+                        .expect("test messages must serialize"),
+                )]),
+                std::collections::HashMap::from([(
+                    "chat".to_string(),
+                    serde_json::to_value(&history).expect("test messages must serialize"),
+                )]),
+            ),
+        ];
+        let vars = Arc::new(dashmap::DashMap::new());
+        let mut ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "join1".to_string(),
+            StaticNodeType::Join,
+            serde_json::Value::Null,
+            vars.clone(),
+        )
+        .with_node_config(serde_json::json!({
+            "message_outputs": [{
+                "internal_name": "chat",
+                "target_context_id": "merged",
+                "output_mode": "replace"
+            }]
+        }));
+        aggregate_branch_messages(&mut ctx, &records).expect("replace succeeds");
+        let active = crate::message_context::get_context(&vars, "merged");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "m2");
+        let archived = crate::message_context::archived_history(&vars, "merged");
+        assert!(archived.iter().any(|m| m.id == "m1"));
+        assert!(archived.iter().any(|m| m.id == "m0"));
+    }
+
+    #[test]
+    fn aggregate_messages_required_missing_fails() {
+        use std::sync::Arc;
+        use wf_execution_shared::context::NodeExecutionContext;
+        use wf_types::node::StaticNodeType;
+
+        let record = BranchResult::success("b1", serde_json::json!({}));
+        let vars = Arc::new(dashmap::DashMap::new());
+        let mut ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "join1".to_string(),
+            StaticNodeType::Join,
+            serde_json::Value::Null,
+            vars,
+        )
+        .with_node_config(serde_json::json!({
+            "message_outputs": [{
+                "internal_name": "chat",
+                "target_context_id": "merged",
+                "required": true
+            }]
+        }));
+        let err = aggregate_branch_messages(&mut ctx, &[record])
+            .expect_err("missing required branch context must fail");
+        assert!(err.to_string().contains("chat"));
+    }
+
+    #[test]
     fn fork_output_key_roundtrip_for_checkpoint_resume() {
         let key = super::super::fork_output_key("f1");
         assert!(key.starts_with("__"));

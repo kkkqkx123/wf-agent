@@ -310,6 +310,26 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_source_inputs_are_collected_once() {
+        let vars = std::sync::Arc::new(dashmap::DashMap::new());
+        message_context::append_context(&vars, "chat", vec![test_message("hi")]);
+        let ctx = NodeExecutionContext::new(
+            wf_types::Id::new(),
+            "agent".to_string(),
+            StaticNodeType::AgentLoop,
+            Value::Null,
+            vars,
+        )
+        .with_node_config(serde_json::json!({
+            "message_inputs": [
+                {"source_context_id": "chat"},
+                {"source_context_id": "chat"}
+            ]
+        }));
+        assert_eq!(collect_initial_conversation(&ctx).len(), 1);
+    }
+
+    #[test]
     fn handoff_export_appends_when_requested() {
         let vars = std::sync::Arc::new(dashmap::DashMap::new());
         let ctx = NodeExecutionContext::new(

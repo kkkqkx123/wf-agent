@@ -695,4 +695,195 @@ mod tests {
             "{err:?}"
         );
     }
+
+    #[tokio::test]
+    async fn append_gathering_adds_only_new_messages() {
+        let vars = Arc::new(DashMap::new());
+        crate::message_context::append_context(
+            &vars,
+            "gathered",
+            vec![serde_json::from_value(serde_json::json!({
+                "id": "m0", "role": "user",
+                "content": "seeded prefix", "timestamp": 0
+            }))
+            .expect("test message must parse")],
+        );
+        vars.insert(
+            crate::handler::fork_join::fork_output_key("fork1"),
+            serde_json::json!({
+                "results": [{
+                    "branch_id": "p1",
+                    "output": {},
+                    "success": true,
+                    "variables": {},
+                    "message_contexts": {"chat": [
+                        {"id": "m0", "role": "user",
+                         "content": "seeded prefix", "timestamp": 0},
+                        {"id": "m1", "role": "assistant",
+                         "content": "branch turn", "timestamp": 0}
+                    ]},
+                    "message_histories": {}
+                }],
+                "outputs": [],
+                "outcome": "Succeeded"
+            }),
+        );
+        let mut ctx = ctx_with_fallback(
+            vars.clone(),
+            graph_with_fork("fork1", "p1"),
+            serde_json::json!({
+                "source_path_id": "p1",
+                "wait_for_completion": false,
+                "message_inputs": [{
+                    "source_context_id": "chat",
+                    "internal_name": "gathered",
+                    "output_mode": "append"
+                }]
+            }),
+        );
+        SyncHandler
+            .execute(&mut ctx)
+            .await
+            .expect("append gathering must succeed");
+        let active = crate::message_context::get_context(&vars, "gathered");
+        let ids: Vec<&str> = active.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["m0", "m1"]);
+    }
+
+    #[tokio::test]
+    async fn replace_mode_archives_previous_active_view() {
+        let vars = Arc::new(DashMap::new());
+        crate::message_context::append_context(
+            &vars,
+            "target",
+            vec![serde_json::from_value(serde_json::json!({
+                "id": "old", "role": "user",
+                "content": "previous", "timestamp": 0
+            }))
+            .expect("test message must parse")],
+        );
+        vars.insert(
+            crate::handler::fork_join::fork_output_key("fork1"),
+            serde_json::json!({
+                "results": [{
+                    "branch_id": "p1",
+                    "output": {},
+                    "success": true,
+                    "variables": {},
+                    "message_contexts": {"chat": [
+                        {"id": "new", "role": "assistant",
+                         "content": "branch", "timestamp": 0}
+                    ]},
+                    "message_histories": {}
+                }],
+                "outputs": [],
+                "outcome": "Succeeded"
+            }),
+        );
+        let mut ctx = ctx_with_fallback(
+            vars.clone(),
+            graph_with_fork("fork1", "p1"),
+            serde_json::json!({
+                "source_path_id": "p1",
+                "wait_for_completion": false,
+                "message_inputs": [{
+                    "source_context_id": "chat",
+                    "internal_name": "target"
+                }]
+            }),
+        );
+        SyncHandler
+            .execute(&mut ctx)
+            .await
+            .expect("replace sync must succeed");
+        let active = crate::message_context::get_context(&vars, "target");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "new");
+        let archived = crate::message_context::archived_history(&vars, "target");
+        assert!(archived.iter().any(|m| m.id == "old"));
+    }
+
+    #[tokio::test]
+    async fn history_only_source_merges_archive_without_failing() {
+        let vars = Arc::new(DashMap::new());
+        vars.insert(
+            crate::handler::fork_join::fork_output_key("fork1"),
+            serde_json::json!({
+                "results": [{
+                    "branch_id": "p1",
+                    "output": {},
+                    "success": true,
+                    "variables": {},
+                    "message_contexts": {},
+                    "message_histories": {"chat": [
+                        {"id": "m0", "role": "user",
+                         "content": "archived", "timestamp": 0}
+                    ]}
+                }],
+                "outputs": [],
+                "outcome": "Succeeded"
+            }),
+        );
+        let mut ctx = ctx_with_fallback(
+            vars.clone(),
+            graph_with_fork("fork1", "p1"),
+            serde_json::json!({
+                "source_path_id": "p1",
+                "wait_for_completion": false,
+                "message_inputs": [{
+                    "source_context_id": "chat",
+                    "internal_name": "synced"
+                }]
+            }),
+        );
+        SyncHandler
+            .execute(&mut ctx)
+            .await
+            .expect("history-only source must not fail");
+        assert!(crate::message_context::get_context(&vars, "synced").is_empty());
+        let archived = crate::message_context::archived_history(&vars, "synced");
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].id, "m0");
+    }
+
+    #[tokio::test]
+    async fn default_messages_seed_missing_source() {
+        let vars = Arc::new(DashMap::new());
+        vars.insert(
+            crate::handler::fork_join::fork_output_key("fork1"),
+            serde_json::json!({
+                "results": [{
+                    "branch_id": "p1",
+                    "output": {},
+                    "success": true,
+                    "variables": {}
+                }],
+                "outputs": [],
+                "outcome": "Succeeded"
+            }),
+        );
+        let mut ctx = ctx_with_fallback(
+            vars.clone(),
+            graph_with_fork("fork1", "p1"),
+            serde_json::json!({
+                "source_path_id": "p1",
+                "wait_for_completion": false,
+                "message_inputs": [{
+                    "source_context_id": "chat",
+                    "internal_name": "synced",
+                    "default_messages": [{
+                        "id": "d1", "role": "user",
+                        "content": "fallback", "timestamp": 0
+                    }]
+                }]
+            }),
+        );
+        SyncHandler
+            .execute(&mut ctx)
+            .await
+            .expect("defaults must satisfy a missing source");
+        let active = crate::message_context::get_context(&vars, "synced");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "d1");
+    }
 }

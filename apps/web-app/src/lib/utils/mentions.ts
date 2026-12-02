@@ -14,7 +14,60 @@ export interface TextRun {
  *  mention contract. Line ranges use the hash form; a colon suffix stays
  *  accepted as an alias so both surfaces classify the same input. */
 const MENTION_PATTERN =
-	/@([a-z][a-z0-9_]*):([\w./-]+(?:[#:]#?\d+(?:-\d+)?)?)|@([\w./-]*[./][\w./-]*(?:[#:]#?\d+(?:-\d+)?)?)/g;
+	/(?<![A-Za-z0-9_\\])@([a-z][a-z0-9_]*):([\w./-]+(?:[#:]#?\d+(?:-\d+)?)?)|(?<![A-Za-z0-9_\\])@([\w./-]*[./][\w./-]*(?:[#:]#?\d+(?:-\d+)?)?)/g;
+
+/** Byte-free code mask: true while inside fenced or inline code. */
+function codeSpans(text: string): Array<{ start: number; end: number }> {
+	const spans: Array<{ start: number; end: number }> = [];
+	let inFence = false;
+	let fenceStart = -1;
+	let inInline = false;
+	let inlineStart = -1;
+	let i = 0;
+	const isEscaped = (pos: number): boolean => {
+		let backslashes = 0;
+		let cursor = pos - 1;
+		while (cursor >= 0 && text[cursor] === '\\') {
+			backslashes += 1;
+			cursor -= 1;
+		}
+		return backslashes % 2 === 1;
+	};
+	while (i < text.length) {
+		if (!inInline && text.startsWith('```', i)) {
+			if (!inFence) {
+				inFence = true;
+				fenceStart = i;
+			} else {
+				spans.push({ start: fenceStart, end: i + 3 });
+				inFence = false;
+				fenceStart = -1;
+			}
+		i += 3;
+			continue;
+		}
+		if (!inFence && text[i] === '`' && !isEscaped(i)) {
+			if (!inInline) {
+				inInline = true;
+				inlineStart = i;
+			} else {
+				spans.push({ start: inlineStart, end: i + 1 });
+				inInline = false;
+				inlineStart = -1;
+			}
+		i += 1;
+			continue;
+		}
+		i += 1;
+	}
+	if (inFence && fenceStart >= 0) spans.push({ start: fenceStart, end: text.length });
+	if (inInline && inlineStart >= 0) spans.push({ start: inlineStart, end: text.length });
+	return spans;
+}
+
+function inCode(at: number, spans: Array<{ start: number; end: number }>): boolean {
+	return spans.some((span) => at >= span.start && at < span.end);
+}
 
 /** A mention value split into its target and optional 1-based line segment. */
 export interface MentionTarget {
@@ -89,12 +142,16 @@ export function parseMentionValue(raw: string): MentionTarget {
 	return { value: match[1], lineStart: start, lineEnd: end };
 }
 
-/** Split message text so mention markers can be rendered as badges. */
+/** Split message text so mention markers can be rendered as badges. Word
+ * internal `@` (mails) and code spans never badge so the highlight matches
+ * server injection. */
 export function textRuns(text: string): TextRun[] {
 	const runs: TextRun[] = [];
+	const spans = codeSpans(text);
 	let cursor = 0;
 	for (const match of text.matchAll(MENTION_PATTERN)) {
 		const start = match.index ?? 0;
+		if (inCode(start, spans)) continue;
 		if (start > cursor) {
 			runs.push({ text: text.slice(cursor, start), kind: null });
 		}

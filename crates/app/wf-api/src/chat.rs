@@ -108,7 +108,13 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
     if !mention_receipts.is_empty() {
         let lines: Vec<String> = mention_receipts
             .iter()
-            .map(|receipt| format!("@{} → {}", receipt.reference, receipt.outcome))
+            .map(|receipt| {
+                if receipt.truncated {
+                    format!("@{} → {} (truncated)", receipt.reference, receipt.outcome)
+                } else {
+                    format!("@{} → {}", receipt.reference, receipt.outcome)
+                }
+            })
             .collect();
         let mut receipt_message =
             crate::dynamic_context_message(format!("mention receipts: {}", lines.join("; ")));

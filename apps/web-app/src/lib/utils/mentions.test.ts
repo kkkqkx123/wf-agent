@@ -87,6 +87,14 @@ describe('textRuns', () => {
 			{ text: ' now', kind: null },
 		]);
 	});
+
+	it('ignores mails, escapes and code spans', () => {
+		expect(textRuns('mail user@example.com now')).toEqual([
+			{ text: 'mail user@example.com now', kind: null },
+		]);
+		expect(textRuns('skip \\@skill:pdf')).toEqual([{ text: 'skip \\@skill:pdf', kind: null }]);
+		expect(textRuns('`@skill:pdf`')).toEqual([{ text: '`@skill:pdf`', kind: null }]);
+	});
 });
 
 describe('resolveMentionFileTarget', () => {

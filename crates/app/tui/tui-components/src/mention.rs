@@ -344,8 +344,11 @@ pub fn mention_styled_spans(text: &str, base: Style) -> Vec<Span<'static>> {
 ///
 /// The scan is byte-offset based and treats every `@` followed by non-space
 /// and non-`@` characters as a candidate. Existing composer content is scanned
-/// left-to-right; the range covers the raw token including the `@`.
+/// left-to-right; the range covers the raw token including the `@`. Word
+/// internal `@` (mails), escaped `\@` and code spans never count so the
+/// highlight matches server injection.
 pub fn parse_mentions(text: &str) -> Vec<Mention> {
+    let mask = wf_common::mention::code_span_mask(text);
     let mut out = Vec::new();
     // Find `@<non-space>` spans. We capture until whitespace or another `@` or
     // line break. Punctuation at the end (.,;:) is trimmed as not part of the
@@ -353,7 +356,11 @@ pub fn parse_mentions(text: &str) -> Vec<Mention> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'@' {
+        if bytes[i] == b'@'
+            && !mask[i]
+            && !wf_common::mention::is_escaped_at(text, i)
+            && wf_common::mention::is_mention_boundary(text, i)
+        {
             let start = i;
             let mut end = i + 1;
             while end < bytes.len() {
@@ -370,6 +377,14 @@ pub fn parse_mentions(text: &str) -> Vec<Mention> {
                     || raw.ends_with(',')
                     || raw.ends_with(';')
                     || raw.ends_with(':')
+                    || raw.ends_with(')')
+                    || raw.ends_with(']')
+                    || raw.ends_with('}')
+                    || raw.ends_with('!')
+                    || raw.ends_with('?')
+                    || raw.ends_with('"')
+                    || raw.ends_with('\'')
+                    || raw.ends_with('>')
                 {
                     // Do not trim `:` when it precedes a line number — the raw
                     // still contains it.
@@ -503,6 +518,14 @@ pub fn mention_query_at_cursor(text: &str, cursor: usize) -> Option<String> {
     let prefix = &text[..cursor];
     // Find the last `@` before cursor.
     let at = prefix.rfind('@')?;
+    if wf_common::mention::is_escaped_at(text, at)
+        || !wf_common::mention::is_mention_boundary(text, at)
+    {
+        return None;
+    }
+    if wf_common::mention::code_span_mask(text).get(at).copied().unwrap_or(false) {
+        return None;
+    }
     let after = &prefix[at + 1..];
     // If whitespace or another `@` sits between `@` and cursor, it's not a
     // mention query.

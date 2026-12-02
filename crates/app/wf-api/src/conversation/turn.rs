@@ -223,7 +223,13 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
         if !mention_receipts.is_empty() {
             let lines: Vec<String> = mention_receipts
                 .iter()
-                .map(|receipt| format!("@{} → {}", receipt.reference, receipt.outcome))
+                .map(|receipt| {
+                    if receipt.truncated {
+                        format!("@{} → {} (truncated)", receipt.reference, receipt.outcome)
+                    } else {
+                        format!("@{} → {}", receipt.reference, receipt.outcome)
+                    }
+                })
                 .collect();
             let mut receipt =
                 crate::dynamic_context_message(format!("mention receipts: {}", lines.join("; ")));

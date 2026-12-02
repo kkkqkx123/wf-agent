@@ -6,6 +6,15 @@ pub const MENTION_SCAN_LIMIT: usize = 2000;
 /// Upper bound of directory depth descended by one workspace scan.
 pub const MENTION_SCAN_MAX_DEPTH: usize = 8;
 
+/// Default lines injected for a file mention without an explicit range.
+pub const MAX_MENTION_FILE_LINES: usize = 200;
+
+/// Character budget of one injected file mention body.
+pub const MAX_MENTION_FILE_CHARS: usize = 24_000;
+
+/// Character budget of one injected skill body.
+pub const MAX_MENTION_SKILL_CHARS: usize = 12_000;
+
 /// Path segments never emitted by mention file scans.
 pub fn is_ignored_path_part(part: &str) -> bool {
     matches!(part, ".git" | "node_modules" | "target" | ".next" | "dist")
@@ -220,18 +229,78 @@ pub fn staged_placeholder_len(rest: &str) -> Option<usize> {
 /// for pre-send hints so both sides agree without sharing resolution logic.
 pub const TURN_MENTION_LIMIT: usize = 8;
 
-/// Distinct `kind:value` references in `text`, in first-seen order. Only
-/// tokens that parse as references count, mirroring the server resolver:
-/// bare words without a separator are queries, not references, and never
-/// ride a turn. Clients use this for pre-send hints; the server stays the
-/// single authority on what actually resolves.
-pub fn distinct_mention_keys(text: &str) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
+/// Whether `@` at `pos` can start a reference. The previous character must
+/// be absent or outside a word so mails like `user@example.com` never count.
+pub fn is_mention_boundary(text: &str, pos: usize) -> bool {
+    if pos == 0 {
+        return true;
+    }
+    text[..pos].chars().next_back().is_none_or(|prev| {
+        !(prev.is_ascii_alphanumeric() || prev == '_')
+    })
+}
+
+/// Whether the `@` at byte `pos` is escaped by an odd run of backslashes.
+pub fn is_escaped_at(text: &str, pos: usize) -> bool {
     let bytes = text.as_bytes();
+    let mut backslashes = 0usize;
+    let mut cursor = pos;
+    while cursor > 0 && bytes[cursor - 1] == b'\\' {
+        backslashes += 1;
+        cursor -= 1;
+    }
+    backslashes % 2 == 1
+}
+
+/// Byte mask of fenced and inline code spans. Masked bytes never start a
+/// reference so examples inside code stay inert for both highlighting and
+/// server injection.
+pub fn code_span_mask(text: &str) -> Vec<bool> {
+    let bytes = text.as_bytes();
+    let mut mask = vec![false; bytes.len()];
+    let mut in_fence = false;
+    let mut in_inline = false;
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'@' {
+        if !in_inline && text[i..].starts_with("```") {
+            in_fence = !in_fence;
+            mask[i] = true;
+            if i + 1 < mask.len() {
+                mask[i + 1] = true;
+            }
+            if i + 2 < mask.len() {
+                mask[i + 2] = true;
+            }
+            i += 3;
+            continue;
+        }
+        if !in_fence && bytes[i] == b'`' && !is_escaped_at(text, i) {
+            in_inline = !in_inline;
+            mask[i] = true;
+            i += 1;
+            continue;
+        }
+        mask[i] = in_fence || in_inline;
+        i += 1;
+    }
+    mask
+}
+
+/// Ordered distinct references in `text`, first-seen order. Escaped marks,
+/// word-internal `@` (mails), and code spans never count. This is the single
+/// extraction authority shared by pre-send hints and server injection.
+pub fn extract_ordered_references(text: &str) -> Vec<(String, String)> {
+    let mask = code_span_mask(text);
+    let bytes = text.as_bytes();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'@'
+            && !mask[i]
+            && !is_escaped_at(text, i)
+            && is_mention_boundary(text, i)
+        {
             let mut end = i + 1;
             while end < bytes.len() {
                 let b = bytes[end];
@@ -242,13 +311,24 @@ pub fn distinct_mention_keys(text: &str) -> Vec<String> {
             }
             if end > i + 1 {
                 let mut raw = text[i + 1..end].to_string();
-                while raw.ends_with('.') || raw.ends_with(',') || raw.ends_with(';') {
+                while raw.ends_with('.')
+                    || raw.ends_with(',')
+                    || raw.ends_with(';')
+                    || raw.ends_with(')')
+                    || raw.ends_with(']')
+                    || raw.ends_with('}')
+                    || raw.ends_with('!')
+                    || raw.ends_with('?')
+                    || raw.ends_with('"')
+                    || raw.ends_with('\'')
+                    || raw.ends_with('>')
+                {
                     raw.pop();
                 }
                 if let Some((kind, value)) = parse_reference(&raw) {
                     let key = format!("{kind}:{value}");
-                    if seen.insert(key.clone()) {
-                        out.push(key);
+                    if seen.insert(key) {
+                        out.push((kind, value));
                     }
                 }
             }
@@ -258,6 +338,18 @@ pub fn distinct_mention_keys(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Distinct `kind:value` references in `text`, in first-seen order. Only
+/// tokens that parse as references count, mirroring the server resolver:
+/// bare words without a separator are queries, not references, and never
+/// ride a turn. Clients use this for pre-send hints; the server stays the
+/// single authority on what actually resolves.
+pub fn distinct_mention_keys(text: &str) -> Vec<String> {
+    extract_ordered_references(text)
+        .into_iter()
+        .map(|(kind, value)| format!("{kind}:{value}"))
+        .collect()
 }
 
 /// References in `text` beyond the turn cap. Zero means every reference
@@ -355,6 +447,26 @@ mod tests {
         assert_eq!(
             keys,
             vec!["skill:pdf".to_string(), "file:a/b.rs".to_string()]
+        );
+    }
+
+    #[test]
+    fn word_internal_at_never_counts_as_reference() {
+        assert!(distinct_mention_keys("mail user@example.com now").is_empty());
+        assert_eq!(
+            distinct_mention_keys("(see @file:a/b.rs)"),
+            vec!["file:a/b.rs".to_string()]
+        );
+    }
+
+    #[test]
+    fn escaped_marks_and_code_spans_stay_inert() {
+        assert!(distinct_mention_keys("skip \\@skill:pdf").is_empty());
+        assert!(distinct_mention_keys("`@skill:pdf`").is_empty());
+        assert!(distinct_mention_keys("```\n@skill:pdf\n```").is_empty());
+        assert_eq!(
+            distinct_mention_keys("real @skill:pdf and `code @skill:other`"),
+            vec!["skill:pdf".to_string()]
         );
     }
 

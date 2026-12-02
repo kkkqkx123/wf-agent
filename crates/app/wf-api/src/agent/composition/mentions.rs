@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use base64::Engine as _;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::message::{Message, UserImageInput};
@@ -8,7 +6,9 @@ use crate::infra::context::ApiContext;
 
 use super::*;
 
-use wf_common::mention::TURN_MENTION_LIMIT;
+use wf_common::mention::{
+    MAX_MENTION_FILE_CHARS, MAX_MENTION_FILE_LINES, MAX_MENTION_SKILL_CHARS, TURN_MENTION_LIMIT,
+};
 /// Listed paths per skill resource kind inside an explicit skill mention.
 const SKILL_RESOURCE_LIST_LIMIT: usize = 20;
 
@@ -27,6 +27,8 @@ pub struct MentionReceipt {
     /// oversized), `unmatched` (nothing found) or `omitted` (over the turn
     /// cap; refine the turn instead of silently dropping the reference).
     pub outcome: String,
+    /// Whether the injected body was cut by a line or character budget.
+    pub truncated: bool,
 }
 
 /// Inline mentions resolved from one turn: supplemental text messages plus
@@ -36,34 +38,10 @@ pub async fn resolve_mentions(
     ctx: &ApiContext,
     text: &str,
 ) -> (Vec<Message>, Vec<UserImageInput>, Vec<MentionReceipt>) {
-    let Ok(re) = regex::Regex::new(
-        r"@(?:(?P<kind>[a-z][a-z0-9_]*):(?P<value>[\w./-]+(?:[#:]#?\d+(?:-\d+)?)?)|(?P<path>[\w./-]*[./][\w./-]*(?:[#:]#?\d+(?:-\d+)?)?))",
-    ) else {
-        return (Vec::new(), Vec::new(), Vec::new());
-    };
+    let ordered = wf_common::mention::extract_ordered_references(text);
     let mut out = Vec::new();
     let mut images = Vec::new();
     let mut receipts = Vec::new();
-    let mut ordered: Vec<(String, String)> = Vec::new();
-    let mut seen_keys = HashSet::new();
-    for capture in re.captures_iter(text) {
-        let (kind, id) = if let Some(kind_match) = capture.name("kind") {
-            let Some(value_match) = capture.name("value") else {
-                continue;
-            };
-            (kind_match.as_str(), value_match.as_str())
-        } else {
-            let Some(path_match) = capture.name("path") else {
-                continue;
-            };
-            ("file", path_match.as_str())
-        };
-        let key = format!("{kind}:{id}");
-        if !seen_keys.insert(key) {
-            continue;
-        }
-        ordered.push((kind.to_string(), id.to_string()));
-    }
     let omitted = ordered.len().saturating_sub(TURN_MENTION_LIMIT);
     let active = ordered.len().min(TURN_MENTION_LIMIT);
     for (kind, id) in ordered.into_iter().take(active) {
@@ -71,63 +49,6 @@ pub async fn resolve_mentions(
         let id = id.as_str();
 
         let summary = match kind {
-            "workflow" | "wf" => resolve_workflow_context(&ctx.registries, id).ok(),
-            "agent" | "agent_loop" => resolve_agent_loop_mention(ctx, id).await,
-            "execution" => ctx
-                .storage
-                .workflow_execution
-                .load(id)
-                .await
-                .ok()
-                .flatten()
-                .map(|entity| {
-                    format!(
-                        "execution: {} (workflow {})\nstatus: {}",
-                        entity.id,
-                        entity.workflow_id,
-                        entity.status.as_str()
-                    )
-                }),
-            "task" => ctx.storage.task.load(id).await.ok().flatten().map(|meta| {
-                format!(
-                    "task: {} ({})\nstatus: {}",
-                    meta.id, meta.task_type, meta.status
-                )
-            }),
-            "checkpoint" => ctx
-                .storage
-                .checkpoint
-                .load(id)
-                .await
-                .ok()
-                .flatten()
-                .map(|meta| {
-                    format!(
-                        "checkpoint: {} (entity {} / {})",
-                        meta.id, meta.entity_type, meta.entity_id
-                    )
-                }),
-            "event" => ctx
-                .event_bus
-                .recent_events()
-                .into_iter()
-                .find(|event| event.id == id)
-                .map(|event| format!("event: {} ({})", event.id, event.r#type.as_str())),
-            "message" => crate::entity::message::get(ctx, id)
-                .await
-                .ok()
-                .map(|record| {
-                    let text = crate::entity::message::message_text(&record.message);
-                    let mut snippet: String = text.chars().take(121).collect();
-                    if snippet.chars().count() > 120 {
-                        snippet = snippet.chars().take(120).collect();
-                        snippet.push('…');
-                    }
-                    format!(
-                        "message: {} (execution {})\n{}",
-                        record.id, record.execution_id, snippet
-                    )
-                }),
             "file" => {
                 // Image references bypass the text snippet path: the bytes
                 // travel as a structured image input instead. Image paths never
@@ -140,6 +61,7 @@ pub async fn resolve_mentions(
                             reference: format!("file:{id}"),
                             kind: kind.to_string(),
                             outcome: "attached".to_string(),
+                            truncated: false,
                         });
                         out.push(crate::dynamic_context_message(format!(
                             "image: {id} (attached as structured image)"
@@ -150,26 +72,108 @@ pub async fn resolve_mentions(
                         reference: format!("file:{id}"),
                         kind: kind.to_string(),
                         outcome: "skipped".to_string(),
+                        truncated: false,
                     });
-                    Some(format!(
-                        "image: {id} (skipped: unreadable, outside the workspace, or exceeds the size limit)"
-                    ))
+                    (
+                        Some(format!(
+                            "image: {id} (skipped: unreadable, outside the workspace, or exceeds the size limit)"
+                        )),
+                        false,
+                    )
                 } else {
-                    resolve_file_mention(ctx, id)
+                    match resolve_file_mention(ctx, id) {
+                        Some((body, truncated)) => (Some(body), truncated),
+                        None => (None, false),
+                    }
                 }
             }
-            "skill" => resolve_skill_mention(ctx, id),
-            "tool" => resolve_tool_mention(ctx, id),
-            "script" => resolve_script_mention(ctx, id).await,
-            "resource" => Some(format!("resource: {id}")),
-            _ => None,
+            "skill" => match resolve_skill_mention(ctx, id) {
+                Some((body, truncated)) => (Some(body), truncated),
+                None => (None, false),
+            },
+            "tool" => (resolve_tool_mention(ctx, id), false),
+            "script" => (resolve_script_mention(ctx, id).await, false),
+            "resource" => (Some(format!("resource: {id}")), false),
+            "workflow" | "wf" => (resolve_workflow_context(&ctx.registries, id).ok(), false),
+            "agent" | "agent_loop" => (resolve_agent_loop_mention(ctx, id).await, false),
+            "execution" => (
+                ctx.storage
+                    .workflow_execution
+                    .load(id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|entity| {
+                        format!(
+                            "execution: {} (workflow {})\nstatus: {}",
+                            entity.id, entity.workflow_id, entity.status.as_str()
+                        )
+                    }),
+                false,
+            ),
+            "task" => (
+                ctx.storage
+                    .task
+                    .load(id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|meta| {
+                        format!(
+                            "task: {} ({})\nstatus: {}",
+                            meta.id, meta.task_type, meta.status
+                        )
+                    }),
+                false,
+            ),
+            "checkpoint" => (
+                ctx.storage
+                    .checkpoint
+                    .load(id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|meta| {
+                        format!(
+                            "checkpoint: {} (entity {} / {})",
+                            meta.id, meta.entity_type, meta.entity_id
+                        )
+                    }),
+                false,
+            ),
+            "event" => (
+                ctx.event_bus
+                    .recent_events()
+                    .into_iter()
+                    .find(|event| event.id == id)
+                    .map(|event| format!("event: {} ({})", event.id, event.r#type.as_str())),
+                false,
+            ),
+            "message" => (
+                crate::entity::message::get(ctx, id).await.ok().map(|record| {
+                    let text = crate::entity::message::message_text(&record.message);
+                    let mut snippet: String = text.chars().take(121).collect();
+                    if snippet.chars().count() > 120 {
+                        snippet = snippet.chars().take(120).collect();
+                        snippet.push('…');
+                    }
+                    format!(
+                        "message: {} (execution {})\n{}",
+                        record.id, record.execution_id, snippet
+                    )
+                }),
+                false,
+            ),
+            _ => (None, false),
         };
 
+        let (summary, truncated) = summary;
         if let Some(summary) = summary {
             receipts.push(MentionReceipt {
                 reference: format!("{kind}:{id}"),
                 kind: kind.to_string(),
                 outcome: "resolved".to_string(),
+                truncated,
             });
             out.push(crate::dynamic_context_message(format!(
                 "Referenced {kind} context:\n{summary}"
@@ -179,6 +183,7 @@ pub async fn resolve_mentions(
                 reference: format!("{kind}:{id}"),
                 kind: kind.to_string(),
                 outcome: "unmatched".to_string(),
+                truncated: false,
             });
         }
     }
@@ -187,6 +192,7 @@ pub async fn resolve_mentions(
             reference: "mention:turn-limit".to_string(),
             kind: "mention".to_string(),
             outcome: "omitted".to_string(),
+            truncated: false,
         });
         out.push(crate::dynamic_context_message(format!(
             "Omitted {omitted} mention(s): turn limit is {TURN_MENTION_LIMIT}; keep the turn focused or split references across turns."
@@ -239,7 +245,15 @@ fn resolve_image_mention(ctx: &ApiContext, raw: &str) -> Option<UserImageInput> 
     ))
 }
 
-fn resolve_file_mention(ctx: &ApiContext, raw: &str) -> Option<String> {
+fn truncate_mention_body(body: &str, total_chars: usize, what: &str) -> String {
+    if body.chars().count() <= MAX_MENTION_FILE_CHARS {
+        return body.to_string();
+    }
+    let kept: String = body.chars().take(MAX_MENTION_FILE_CHARS).collect();
+    format!("{kept}\n… truncated (showing {MAX_MENTION_FILE_CHARS} of {total_chars} chars; narrow the {what} range)")
+}
+
+fn resolve_file_mention(ctx: &ApiContext, raw: &str) -> Option<(String, bool)> {
     let (path, range) = parse_file_mention(raw);
     let root = ctx
         .user_git_config()
@@ -275,44 +289,62 @@ fn resolve_file_mention(ctx: &ApiContext, raw: &str) -> Option<String> {
             }
             body.push_str("… and more (narrow the reference to a subdirectory)");
         }
-        return Some(format!("directory: {path}\n{body}"));
+        return Some((format!("directory: {path}\n{body}"), folded));
     }
     let content = std::fs::read_to_string(&canonical).ok()?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
-        return Some(format!("file: {path}"));
+        return Some((format!("file: {path}"), false));
     }
+    let total_lines = lines.len();
     let (start, end) = match range {
         Some((s, e)) => (s as usize, e as usize),
-        None => (1usize, lines.len().min(200)),
+        None => (1usize, total_lines.min(MAX_MENTION_FILE_LINES)),
     };
-    let start = start.max(1).min(lines.len());
-    let end = end.max(start).min(lines.len()).min(start + 199);
-    let selected: Vec<String> = lines[start - 1..end]
-        .iter()
-        .map(|line| (*line).to_string())
-        .collect();
-    Some(format!(
-        "file: {path} (lines {start}-{end})\n{}",
-        selected.join("\n")
-    ))
+    let start = start.max(1).min(total_lines);
+    let end = end
+        .max(start)
+        .min(total_lines)
+        .min(start + MAX_MENTION_FILE_LINES - 1);
+    let line_truncated = range.is_none() && end < total_lines;
+    let selected = lines[start - 1..end].join("\n");
+    let selected_chars = selected.chars().count();
+    let body = if selected_chars > MAX_MENTION_FILE_CHARS {
+        truncate_mention_body(&selected, selected_chars, "file")
+    } else {
+        selected
+    };
+    let char_truncated = body.contains("… truncated");
+    let truncated = line_truncated || char_truncated;
+    let mut header = format!("file: {path} (lines {start}-{end}");
+    if truncated {
+        header.push_str(&format!("; truncated from {total_lines} lines"));
+    }
+    header.push(')');
+    Some((format!("{header}\n{body}"), truncated))
 }
 
-fn resolve_skill_mention(ctx: &ApiContext, id: &str) -> Option<String> {
+fn resolve_skill_mention(ctx: &ApiContext, id: &str) -> Option<(String, bool)> {
     let loader = ctx.tool_registry.skill_loader()?;
     let meta = loader.get_skill(id)?;
     if !loader.is_skill_enabled(id) {
-        return Some(format!(
-            "skill: {} (disabled)\n{}\nEnable the skill before use.",
-            meta.name, meta.description
+        return Some((
+            format!(
+                "skill: {} (disabled)\n{}\nEnable the skill before use.",
+                meta.name, meta.description
+            ),
+            false,
         ));
     }
     let Ok(body) = loader.load_content(id) else {
-        return Some(format!(
-            "skill: {} ({})\n{}",
-            meta.name,
-            meta.version.as_deref().unwrap_or("unknown"),
-            meta.description
+        return Some((
+            format!(
+                "skill: {} ({})\n{}",
+                meta.name,
+                meta.version.as_deref().unwrap_or("unknown"),
+                meta.description
+            ),
+            false,
         ));
     };
     let mut out = format!(
@@ -327,7 +359,13 @@ fn resolve_skill_mention(ctx: &ApiContext, id: &str) -> Option<String> {
         out.push_str("\n\nAvailable resources:\n");
         out.push_str(&inventory);
     }
-    Some(out)
+    if out.chars().count() > MAX_MENTION_SKILL_CHARS {
+        let total = out.chars().count();
+        let kept: String = out.chars().take(MAX_MENTION_SKILL_CHARS).collect();
+        out = format!("{kept}\n… truncated (showing {MAX_MENTION_SKILL_CHARS} of {total} chars)");
+        return Some((out, true));
+    }
+    Some((out, false))
 }
 
 /// One-line-per-kind inventory of bundled skill files. Binary attachments

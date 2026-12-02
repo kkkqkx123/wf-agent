@@ -726,7 +726,7 @@
 	/** The `@…` fragment the caret sits behind, split into kind and term. */
 	const mention = $derived.by(() => {
 		const cursor = box?.selectionStart ?? draft.length;
-		const match = /@([\w./:-]*)$/.exec(draft.slice(0, cursor));
+		const match = /(?:^|[^A-Za-z0-9_\\])@([\w./:-]*)$/.exec(draft.slice(0, cursor));
 		if (!match) return null;
 		const separator = match[1].indexOf(':');
 		if (separator < 0) return { kind: '', term: match[1] };
@@ -859,7 +859,7 @@
 
 	function insertReference(reference: string, separator: string = ' '): void {
 		const cursor = box?.selectionStart ?? draft.length;
-		const before = draft.slice(0, cursor).replace(/@[\w./:-]*$/, reference);
+		const before = draft.slice(0, cursor).replace(/(?<![A-Za-z0-9_\\])@[\w./:-]*$/, reference);
 		// A full reference is followed by a separator; a bare kind prefix stays
 		// open so the value flows straight into the mention.
 		const trailing = reference.endsWith(':') ? '' : separator;

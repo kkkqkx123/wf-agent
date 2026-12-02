@@ -929,3 +929,100 @@ fn test_decision_direct_routing_with_unknown_target_rejected() {
         .iter()
         .any(|e| e.message.contains("targets unknown node")));
 }
+
+#[test]
+fn test_message_mappings_missing_fields_rejected() {
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner(
+                "s",
+                "SYNC",
+                serde_json::json!({
+                    "source_path_id": "p1",
+                    "message_inputs": [{"source_context_id": "chat"}],
+                    "message_outputs": [{"internal_name": "chat"}],
+                }),
+            ),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "s"),
+            make_edge("e2", "s", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    let errors = super::node_types::validate_message_mappings(&graph);
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().all(|e| e.message.contains("missing")));
+}
+
+#[test]
+fn test_message_mappings_invalid_output_mode_rejected() {
+    let graph = make_graph(
+        vec![make_node_with_inner(
+            "j",
+            "JOIN",
+            serde_json::json!({
+                "message_outputs": [{
+                    "internal_name": "chat",
+                    "target_context_id": "merged",
+                    "output_mode": "merge",
+                }],
+            }),
+        )],
+        vec![],
+        None,
+        vec![],
+    );
+    let errors = super::node_types::validate_message_mappings(&graph);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("invalid output_mode"));
+}
+
+#[test]
+fn test_message_mappings_valid_entries_pass() {
+    for node_type in ["FORK", "SYNC", "JOIN", "SUBGRAPH", "LLM", "AGENT_LOOP"] {
+        let graph = make_graph(
+            vec![make_node_with_inner(
+                "n",
+                node_type,
+                serde_json::json!({
+                    "message_inputs": [{
+                        "source_context_id": "chat",
+                        "internal_name": "seeded",
+                        "output_mode": "append",
+                    }],
+                    "message_outputs": [{
+                        "internal_name": "seeded",
+                        "target_context_id": "merged",
+                        "output_mode": "append",
+                    }],
+                }),
+            )],
+            vec![],
+            None,
+            vec![],
+        );
+        let errors = super::node_types::validate_message_mappings(&graph);
+        assert!(errors.is_empty(), "{node_type}: {errors:?}");
+    }
+}
+
+#[test]
+fn test_message_mappings_other_node_types_ignored() {
+    let graph = make_graph(
+        vec![make_node_with_inner(
+            "v",
+            "VARIABLE",
+            serde_json::json!({
+                "message_inputs": [{"source_context_id": "chat"}],
+            }),
+        )],
+        vec![],
+        None,
+        vec![],
+    );
+    assert!(super::node_types::validate_message_mappings(&graph).is_empty());
+}

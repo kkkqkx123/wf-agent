@@ -7,7 +7,7 @@
 
 ### 1.1 编排与类型保证（`validation.rs`）
 
-- 规则模块分工（模块文档 `validation.rs:1-14`）：`basic`（节点/边结构合法性、端点引用、边界数量）、`node_types`（边界拓扑、孤立节点、SYNC/EMBED/SUBGRAPH 约束）、`fork_join`（配对与分支目标）、`loop_pairs`（循环配对）、`route`（路由目标与表达式）、`error_routes`（ERROR 边声明与环）、`connectivity`（环与可达性）。
+- 规则模块分工（模块文档 `validation.rs:1-14`）：`basic`（节点/边结构合法性、端点引用、边界数量）、`node_types`（边界拓扑、孤立节点、SYNC/EMBED/SUBGRAPH 约束）、`fork_join`（配对与分支目标）、`loop_pairs`（循环配对与连通性）、`route`（路由目标与表达式）、`error_routes`（ERROR 边声明与环）、`connectivity`（环与可达性）。
 - `ValidatedGraph`（`validation.rs:46`）是标记类型：只能经 `GraphValidator::validate` / `validate_with_profiles` 构造，使"结构已校验"成为**类型层面的承诺**（访问器 `inner()`/`into_inner()`，`validation.rs:50-55`）。
 - `validate_with_profiles`（`validation.rs:88-118`）按序运行完整规则管线：节点/边基础 → START/END 拓扑 → 引用 → 节点类型拓扑/孤立 → fork/join 配对 → loop 配对 → sync/embed/subgraph → 触发子图 → route → 错误分支 → fork 子节点 → 环 → 可达性 → 节点配置 → 协议一致性；全通过才返回 `ValidatedGraph`。
 - 正式注册变体 `validate_with_reference_context`（`validation.rs:123-155`）：叠加引用闭包校验；告警随结果返回，不阻断注册。
@@ -20,12 +20,14 @@
 | `basic` | 节点 id 唯一、边结构、START/END 数量、边端点引用 | `basic.rs:11` / `:44` / `:63` / `:144` |
 | `node_types` | START 无入边、END 无出边、孤立节点（ERROR 边算连通）、SYNC/EMBED/SUBGRAPH 约束 | `node_types.rs:14` / `:60` / `:87` / `:194` / `:256` |
 | `fork_join` | FORK/JOIN 配对、路径 id、JOIN 从 FORK 可达、分支 `child_node_id` 解析 | `fork_join.rs:17` / `:211` |
-| `loop_pairs` | 每个 loopId 恰一对 LOOP_START/LOOP_END、交叉引用、边界边所在侧 | `loop_pairs.rs:14` |
+| `loop_pairs` | 每个 loopId 恰一对 LOOP_START/LOOP_END、交叉引用、边界边所在侧、起止连通性（起始可达结束、结束可经提示或回边返回） | `loop_pairs.rs:14` |
 | `route` | 路由表达式语法、至少一个条件或默认目标、默认目标不重复 | `route.rs:15` |
 | `error_routes` | ERROR 边声明合法性 + 错误路由环检测（跨 fork 路由仅告警） | `error_routes.rs:25` |
 | `connectivity` | 触发子图、环检测、可达性（每节点从 START 可达且可达某 END） | `connectivity.rs:12` / `:67` / `:85` |
 
 ### 1.3 节点配置与协议一致性
+
+- 求值失败策略不同：循环 `break_condition` 求值失败直接中止执行（配置错误不应静默转圈），普通边条件求值失败只告警并跳过该边（路由容错）——两者行为不同是刻意设计，作者需按此预期编写条件。
 
 - `node_validation.rs:9-21`：字段级业务规则的薄适配层——单一事实源在共享的 `wf-config` 节点校验器（wf-api 保存路径复用），此处桥接为 `ValidationError`。
 - `protocol_consistency.rs:57-110`：所有声明 `tool_call_protocol` 的 LLM/AGENT_LOOP 节点必须使用被识别的协议值，且**全图声明的格式必须一致**；profile 感知变体追加 `profile_id` 存在性与节点格式 ↔ 档案格式兼容检查（`protocol_consistency.rs:104-139`）。

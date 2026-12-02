@@ -15,8 +15,15 @@ use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
 };
+use wf_core::internal_signal::{InternalSignal, InternalSignalBus};
+use wf_core::EventBus;
+use wf_storage::backend::StorageBackend;
+use wf_types::events::EventType;
+use wf_workflow::coordinator::WorkflowExecutionParams;
+use wf_workflow::handler::loop_handler::LoopEndHandler;
 use wf_workflow::handler::NodeHandler;
 use wf_workflow::loop_state::MAX_ITERATIONS_CAP;
+use wf_workflow::{NodeCheckpointStrategy, WorkflowLifecycleCoordinator};
 use wf_workflow::{
     HandlerRegistry, WorkflowError, WorkflowExecutor, WorkflowResult, WorkflowRunRequest,
 };
@@ -720,5 +727,506 @@ async fn three_level_nested_loops_are_isolated() {
         recorded.lock().unwrap().len(),
         2 * 2 * 2,
         "innermost body runs for every combination of levels"
+    );
+}
+
+#[tokio::test]
+async fn zero_max_iterations_skips_body() {
+    // A zero max_iterations is a defined zero-entry loop: the body never
+    // runs and the flow leaves through the LOOP_END exit directly.
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = loop_graph(
+        serde_json::json!({"loop_id": "l1", "max_iterations": 0}),
+        node(
+            "body",
+            "SCRIPT",
+            serde_json::json!({"script_name": "s", "risk": "medium"}),
+        ),
+        None,
+    );
+
+    run_workflow(g, recording_handlers(recorded.clone()), options())
+        .await
+        .expect("zero-iteration loop must complete");
+    assert!(
+        recorded.lock().unwrap().is_empty(),
+        "body must not run for max_iterations 0"
+    );
+}
+
+#[tokio::test]
+async fn empty_iterable_skips_body() {
+    // An empty iterable is a defined zero-entry loop, same as a zero max.
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = loop_graph(
+        serde_json::json!({
+            "loop_id": "l1",
+            "max_iterations": 10,
+            "data_source": {"iterable": [], "variable_name": "item"},
+        }),
+        node(
+            "body",
+            "SCRIPT",
+            serde_json::json!({"script_name": "s", "risk": "medium"}),
+        ),
+        None,
+    );
+
+    run_workflow(g, recording_handlers(recorded.clone()), options())
+        .await
+        .expect("empty-iterable loop must complete");
+    assert!(
+        recorded.lock().unwrap().is_empty(),
+        "body must not run for an empty iterable"
+    );
+}
+
+/// LOOP_END wrapper that delegates to the builtin handler and records the
+/// metadata of every visit, so the iteration sequence is observable.
+struct MetadataCapturingLoopEnd {
+    seen: Arc<std::sync::Mutex<Vec<HashMap<String, serde_json::Value>>>>,
+}
+
+#[async_trait]
+impl NodeHandler for MetadataCapturingLoopEnd {
+    fn node_type(&self) -> StaticNodeType {
+        StaticNodeType::LoopEnd
+    }
+
+    async fn execute(
+        &self,
+        ctx: &mut NodeExecutionContext,
+    ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
+        let out = LoopEndHandler.execute(ctx).await?;
+        self.seen.lock().unwrap().push(out.metadata.clone());
+        Ok(out)
+    }
+}
+
+#[tokio::test]
+async fn loop_end_metadata_reports_iteration_sequence() {
+    // Three iterations: the first two continue, the last one terminates.
+    // The metadata must expose the loop id, the iteration number and the
+    // continuation flag on every visit.
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = loop_graph(
+        serde_json::json!({"loop_id": "l1", "max_iterations": 3}),
+        node(
+            "body",
+            "SCRIPT",
+            serde_json::json!({"script_name": "s", "risk": "medium"}),
+        ),
+        None,
+    );
+    let mut reg = HandlerRegistry::new();
+    reg.register_defaults(Arc::new(wf_llm::LlmGateway::new()));
+    reg.register(Box::new(RecordingBody {
+        recorded: recorded.clone(),
+    }));
+    reg.register(Box::new(MetadataCapturingLoopEnd { seen: seen.clone() }));
+
+    run_workflow(g, reg.into_arc(), options())
+        .await
+        .expect("counting loop must complete");
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "LOOP_END runs once per iteration");
+    let iterations: Vec<u64> = seen
+        .iter()
+        .map(|m| m.get("iteration").and_then(|v| v.as_u64()).unwrap_or(0))
+        .collect();
+    assert_eq!(iterations, vec![1, 2, 3]);
+    let continuing: Vec<bool> = seen
+        .iter()
+        .map(|m| {
+            m.get("should_continue")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        })
+        .collect();
+    assert_eq!(continuing, vec![true, true, false]);
+    assert!(
+        seen.iter()
+            .all(|m| m.get("loop_id") == Some(&serde_json::json!("l1"))),
+        "every visit carries the loop id: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn free_cycle_revisit_then_skip_is_observable() {
+    // Within the per-node revisit budget the cycle re-executes (revisit);
+    // beyond it the nodes are skipped with an already_completed reason.
+    // Both halves must be observable: execution counts and skip events.
+    let visits = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = Arc::new(EventBus::new(1024));
+    let mut sub = bus.subscribe();
+    let mut reg = HandlerRegistry::new();
+    reg.register_defaults(Arc::new(wf_llm::LlmGateway::new()));
+    struct CountingVariable {
+        visits: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    #[async_trait]
+    impl NodeHandler for CountingVariable {
+        fn node_type(&self) -> StaticNodeType {
+            StaticNodeType::Variable
+        }
+        async fn execute(
+            &self,
+            ctx: &mut NodeExecutionContext,
+        ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
+            self.visits.lock().unwrap().push(ctx.node_id.clone());
+            Ok(NodeExecutionResult::simple(ctx.input.clone()))
+        }
+    }
+    reg.register(Box::new(CountingVariable {
+        visits: visits.clone(),
+    }));
+    let g = graph(
+        vec![
+            node("start", "START", serde_json::json!({})),
+            node("a", "VARIABLE", serde_json::json!({})),
+            node("b", "VARIABLE", serde_json::json!({})),
+        ],
+        vec![
+            default_edge("start", "a"),
+            default_edge("a", "b"),
+            default_edge("b", "a"),
+        ],
+        "start",
+        vec![],
+    );
+    let mut opts = options();
+    opts.max_navigation_multiplier = Some(20);
+    opts.cycle_max_revisits_per_node = Some(2);
+    let err = WorkflowExecutor::with_event_bus(bus)
+        .execute_workflow(WorkflowRunRequest {
+            workflow_id: wf_types::Id::new(),
+            graph: g,
+            options: opts,
+            tool_registry: Arc::new(ToolRegistry::new()),
+            handlers: Some(reg.into_arc()),
+            hooks: Vec::new(),
+            resource_registries: None,
+            variables: None,
+        })
+        .await
+        .expect_err("unbounded cycle must trip the backstop");
+    assert!(
+        err.to_string().contains("Infinite loop detected"),
+        "unexpected error: {err}"
+    );
+    let visits = visits.lock().unwrap().clone();
+    assert_eq!(
+        visits.iter().filter(|n| *n == "a").count(),
+        2,
+        "revisit within budget re-executes: {visits:?}"
+    );
+    assert_eq!(
+        visits.iter().filter(|n| *n == "b").count(),
+        2,
+        "revisit within budget re-executes: {visits:?}"
+    );
+    let mut skipped_a = false;
+    let mut skipped_b = false;
+    while let Ok(event) = sub.try_recv() {
+        if event.r#type == EventType::NodeSkipped {
+            let reason_ok = event.metadata.as_ref().and_then(|m| m.get("reason"))
+                == Some(&serde_json::json!("already_completed"));
+            let node_id = event
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("node_id"))
+                .and_then(|v| v.as_str());
+            if reason_ok && node_id == Some("a") {
+                skipped_a = true;
+            }
+            if reason_ok && node_id == Some("b") {
+                skipped_b = true;
+            }
+        }
+    }
+    assert!(
+        skipped_a && skipped_b,
+        "beyond-budget revisits must skip with already_completed, a={skipped_a} b={skipped_b}"
+    );
+}
+
+/// Loop body that records the current item like RecordingBody but requests
+/// a pause through the typed signal bus on its first execution. The signal
+/// lands after the node completes, so the run parks mid-loop through the
+/// standard pause path; later executions are plain successes.
+struct PausingRecordingBody {
+    count: Arc<std::sync::Mutex<u32>>,
+    recorded: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl NodeHandler for PausingRecordingBody {
+    fn node_type(&self) -> StaticNodeType {
+        StaticNodeType::Script
+    }
+
+    async fn execute(
+        &self,
+        ctx: &mut NodeExecutionContext,
+    ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
+        let mut count = self.count.lock().unwrap();
+        *count += 1;
+        let item = ctx
+            .get_variable("item")
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        self.recorded.lock().unwrap().push(item.clone());
+        if *count == 1 {
+            if let Some(ref bus) = ctx.signal_bus {
+                bus.publish(InternalSignal::PauseWorkflow {
+                    source: ctx.execution_id.clone(),
+                    target_execution_id: ctx.execution_id.clone(),
+                    reason: Some("pause mid-loop for resume test".to_string()),
+                });
+            }
+        }
+        Ok(NodeExecutionResult::simple(
+            serde_json::json!({ "item": item }),
+        ))
+    }
+}
+
+fn checkpoint_options() -> WorkflowExecutionOptions {
+    WorkflowExecutionOptions {
+        enable_checkpoints: Some(true),
+        ..options()
+    }
+}
+
+fn pausing_lifecycle(
+    store: Arc<StorageBackend>,
+    signal_bus: Arc<InternalSignalBus>,
+) -> WorkflowLifecycleCoordinator {
+    WorkflowLifecycleCoordinator::with_store(None, store)
+        .with_checkpoint_strategy(NodeCheckpointStrategy::every_node())
+        .with_signal_bus(signal_bus)
+}
+
+fn pausing_handlers(
+    count: Arc<std::sync::Mutex<u32>>,
+    recorded: Arc<std::sync::Mutex<Vec<String>>>,
+) -> Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> {
+    let mut reg = HandlerRegistry::new();
+    reg.register_defaults(Arc::new(wf_llm::LlmGateway::new()));
+    reg.register(Box::new(PausingRecordingBody { count, recorded }));
+    reg.into_arc()
+}
+
+#[tokio::test]
+async fn loop_resume_completes_counting_loop_without_repeats() {
+    // Pause after the first of five iterations; the resume must run the
+    // remaining four exactly once each.
+    let store = Arc::new(StorageBackend::new_memory());
+    let signal_bus = Arc::new(InternalSignalBus::new());
+    let lifecycle = pausing_lifecycle(store.clone(), signal_bus);
+    let workflow_id = wf_types::Id::from("wf-loop-resume-counting".to_string());
+    let tool_registry = Arc::new(ToolRegistry::new());
+    let count = Arc::new(std::sync::Mutex::new(0u32));
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = loop_graph(
+        serde_json::json!({"loop_id": "l1", "max_iterations": 5}),
+        node(
+            "body",
+            "SCRIPT",
+            serde_json::json!({"script_name": "s", "risk": "medium"}),
+        ),
+        None,
+    );
+    let err = lifecycle
+        .execute_workflow(WorkflowExecutionParams {
+            execution_id: wf_types::Id::from("exec-loop-resume-counting".to_string()),
+            workflow_id: workflow_id.clone(),
+            graph: g.clone(),
+            options: checkpoint_options(),
+            handlers: pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry: tool_registry.clone(),
+            resource_registries: None,
+            input: None,
+            hooks: Vec::new(),
+            variables: None,
+        })
+        .await
+        .expect_err("first run must pause mid-loop");
+    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+    assert_eq!(
+        *count.lock().unwrap(),
+        1,
+        "exactly one iteration completes before the pause"
+    );
+
+    lifecycle
+        .resume_workflow(
+            "exec-loop-resume-counting",
+            workflow_id,
+            g,
+            pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry,
+            Vec::new(),
+        )
+        .await
+        .expect("resume must complete the loop");
+    assert_eq!(
+        *count.lock().unwrap(),
+        5,
+        "pause plus resume run all five iterations exactly once"
+    );
+    assert_eq!(
+        recorded.lock().unwrap().len(),
+        5,
+        "all five iterations run exactly once across pause and resume"
+    );
+}
+
+#[tokio::test]
+async fn loop_resume_preserves_data_driven_items() {
+    // Pause after the first of three items; the resume must deliver the
+    // remaining items in order without re-running the first.
+    let store = Arc::new(StorageBackend::new_memory());
+    let signal_bus = Arc::new(InternalSignalBus::new());
+    let lifecycle = pausing_lifecycle(store.clone(), signal_bus);
+    let workflow_id = wf_types::Id::from("wf-loop-resume-items".to_string());
+    let tool_registry = Arc::new(ToolRegistry::new());
+    let count = Arc::new(std::sync::Mutex::new(0u32));
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = loop_graph(
+        serde_json::json!({
+            "loop_id": "l1",
+            "max_iterations": 10,
+            "data_source": {"iterable": ["a", "b", "c"], "variable_name": "item"},
+        }),
+        node(
+            "body",
+            "SCRIPT",
+            serde_json::json!({"script_name": "s", "risk": "medium"}),
+        ),
+        None,
+    );
+    let err = lifecycle
+        .execute_workflow(WorkflowExecutionParams {
+            execution_id: wf_types::Id::from("exec-loop-resume-items".to_string()),
+            workflow_id: workflow_id.clone(),
+            graph: g.clone(),
+            options: checkpoint_options(),
+            handlers: pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry: tool_registry.clone(),
+            resource_registries: None,
+            input: None,
+            hooks: Vec::new(),
+            variables: None,
+        })
+        .await
+        .expect_err("first run must pause mid-loop");
+    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+
+    lifecycle
+        .resume_workflow(
+            "exec-loop-resume-items",
+            workflow_id,
+            g,
+            pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry,
+            Vec::new(),
+        )
+        .await
+        .expect("resume must complete the loop");
+    assert_eq!(
+        recorded.lock().unwrap().clone(),
+        vec!["\"a\"", "\"b\"", "\"c\""],
+        "each item delivered once, in order, across pause and resume"
+    );
+}
+
+#[tokio::test]
+async fn nested_loop_resume_keeps_both_levels_continuous() {
+    // Outer (2) x inner (3): pause during the first inner iteration and
+    // require all six body runs with no repeats after the resume.
+    let store = Arc::new(StorageBackend::new_memory());
+    let signal_bus = Arc::new(InternalSignalBus::new());
+    let lifecycle = pausing_lifecycle(store.clone(), signal_bus);
+    let workflow_id = wf_types::Id::from("wf-loop-resume-nested".to_string());
+    let tool_registry = Arc::new(ToolRegistry::new());
+    let count = Arc::new(std::sync::Mutex::new(0u32));
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = graph(
+        vec![
+            node("start", "START", serde_json::json!({})),
+            node(
+                "ls1",
+                "LOOP_START",
+                serde_json::json!({"loop_id": "outer", "max_iterations": 2}),
+            ),
+            node(
+                "ls2",
+                "LOOP_START",
+                serde_json::json!({"loop_id": "inner", "max_iterations": 3}),
+            ),
+            node(
+                "body",
+                "SCRIPT",
+                serde_json::json!({"script_name": "s", "risk": "medium"}),
+            ),
+            node(
+                "le2",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "inner", "loop_start_node_id": "ls2"}),
+            ),
+            node(
+                "le1",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "outer", "loop_start_node_id": "ls1"}),
+            ),
+            node("end", "END", serde_json::json!({})),
+        ],
+        vec![
+            default_edge("start", "ls1"),
+            default_edge("ls1", "ls2"),
+            default_edge("ls2", "body"),
+            default_edge("body", "le2"),
+            loop_back_edge("le2", "ls2"),
+            default_edge("le2", "le1"),
+            loop_back_edge("le1", "ls1"),
+            default_edge("le1", "end"),
+        ],
+        "start",
+        vec!["end"],
+    );
+    let err = lifecycle
+        .execute_workflow(WorkflowExecutionParams {
+            execution_id: wf_types::Id::from("exec-loop-resume-nested".to_string()),
+            workflow_id: workflow_id.clone(),
+            graph: g.clone(),
+            options: checkpoint_options(),
+            handlers: pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry: tool_registry.clone(),
+            resource_registries: None,
+            input: None,
+            hooks: Vec::new(),
+            variables: None,
+        })
+        .await
+        .expect_err("first run must pause mid-loop");
+    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+
+    lifecycle
+        .resume_workflow(
+            "exec-loop-resume-nested",
+            workflow_id,
+            g,
+            pausing_handlers(count.clone(), recorded.clone()),
+            tool_registry,
+            Vec::new(),
+        )
+        .await
+        .expect("resume must complete the nested loops");
+    assert_eq!(
+        recorded.lock().unwrap().len(),
+        2 * 3,
+        "inner body runs for every outer iteration across pause and resume"
     );
 }

@@ -201,7 +201,15 @@ impl LoopEndHandler {
         let loop_start_node_id = config.get("loop_start_node_id").and_then(|t| t.as_str());
 
         let Some(mut state) = find_loop(&ctx.variables, &loop_id)? else {
-            // No active loop state: nothing to evaluate, flow forward.
+            // No active loop state: nothing to evaluate, flow forward. The
+            // forward is kept for tolerance, but the miss is logged so a
+            // miswired LOOP_END (wrong loop_id, loop already terminated)
+            // can be found instead of looping silently.
+            tracing::warn!(
+                node_id = ctx.node_id,
+                loop_id,
+                "LOOP_END reached with no active loop state; flowing forward without evaluating conditions"
+            );
             return Ok(NodeExecutionResult::simple(ctx.input.clone()));
         };
 

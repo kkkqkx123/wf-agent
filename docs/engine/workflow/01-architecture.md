@@ -63,7 +63,7 @@
 
 ### 3.3 死循环防护
 
-- 双计数器：`navigation_count`（非循环 DAG 环）与 `loop_navigation_count`（循环体内节点数，进出 LOOP_START/LOOP_END 时重置）；任一超过 `total_node_count × max_navigation_multiplier` 即报错（`navigation.rs:25-76`，上限计算 `workflow.rs:136`）。
+- 双计数器：`navigation_count`（非循环 DAG 环）与 `loop_navigation_count`（循环体内节点数，进出 LOOP_START/LOOP_END 时重置）；任一超过 `total_node_count × max_navigation_multiplier` 即报错（`navigation.rs:25-76`，上限计算 `workflow.rs:136`）。乘数为零即显式关闭导航后备（守卫条件永不触发），按节点重访预算不受影响、独立生效。
 - 运行期迭代上限 `loop_max_iterations_cap` 发布给循环处理器（`workflow.rs:141-146`）；`options.max_steps` 限制已完成节点总数。
 
 ### 3.4 节点执行与记账（`workflow/node_exec.rs`）

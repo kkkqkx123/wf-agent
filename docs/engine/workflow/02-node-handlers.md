@@ -28,7 +28,7 @@
 ### LOOP_START / LOOP_END（`handler/loop_handler.rs` + `src/loop_state.rs`）
 
 - LOOP_START（`loop_handler.rs:33-168`）：读取 `loop_id` 与 `max_iterations`（默认 100）；运行期注入的 `__loop_max_iterations_cap`（否则 `MAX_ITERATIONS_CAP = 10000`，`loop_state.rs:23,31`）优先，超上限配置直接报错（`loop_handler.rs:52-62`）。首次进入解析可迭代对象（数组/对象/数字/字符串，`loop_handler.rs:267-307`）、导入 `variable_inputs` 并留快照、压入 `LoopState` 栈。`break_condition` 在起始节点对称生效，退出并路由到 LOOP_END（`loop_handler.rs:127-147`）。
-- LOOP_END（`loop_handler.rs:188-261`）：求值继续/终止条件，终止时 `exit_loop` 并输出 `SHOULD_CONTINUE=false`，否则清 `iteration_started` 路回 `loop_start_node_id`。break 条件求值失败是错误而非"不退出"（`loop_handler.rs:359-370`）。
+- LOOP_END（`loop_handler.rs:188-261`）：求值继续/终止条件，终止时 `exit_loop` 并输出 `SHOULD_CONTINUE=false`，否则清 `iteration_started` 路回 `loop_start_node_id`。break 条件求值失败是错误而非"不退出"（`loop_handler.rs:359-370`）；与之相对，普通边条件求值失败只告警并跳过该边——前者是配置错误，后者是路由容错。
 - 循环状态栈（`loop_state.rs:26`）：保留键 `__loop_state_stack` 下的 JSON 栈，嵌套循环以 push/pop 隔离（`loop_state.rs:93-119`），栈结构损坏即报错；栈参与 checkpoint。`LoopState`（`loop_state.rs:35-65`）记录 loop_id、可迭代对象、索引、迭代数、循环变量、导入变量快照（退出时还原或删除）与每轮 `iteration_nodes`（保证 checkpoint 恢复正确性）。`current_item`（`loop_state.rs:208-233`）产出数组元素/键值对/索引/字符。
 
 ## 4. 并行节点

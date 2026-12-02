@@ -5,7 +5,7 @@
 //! - `basic`: node/edge well-formedness, endpoint references, boundary counts
 //! - `node_types`: boundary topology, isolated nodes, SYNC/EMBED_GRAPH/SUBGRAPH
 //! - `fork_join`: FORK/JOIN pairing and branch target references
-//! - `loop_pairs`: LOOP_START/LOOP_END pairing
+//! - `loop_pairs`: LOOP_START/LOOP_END pairing, connectivity and boundary edges
 //! - `route`: ROUTE target and expression checks
 //! - `error_routes`: ERROR edge declarations and cycle detection
 //! - `connectivity`: cycles and START/END reachability

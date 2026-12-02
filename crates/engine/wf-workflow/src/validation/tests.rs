@@ -328,6 +328,147 @@ fn test_unpaired_loop_end_detected() {
 }
 
 #[test]
+fn test_loop_start_must_reach_loop_end() {
+    // The LOOP_END exists and is reachable from START, but the loop body
+    // does not connect LOOP_START to it: the loop can never iterate.
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("ls", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
+            make_node_with_inner(
+                "body",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "body", "expression": "1"}),
+            ),
+            make_node_with_inner(
+                "le",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "l1", "loop_start_node_id": "ls"}),
+            ),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "ls"),
+            make_edge("e2", "start", "body"),
+            make_edge("e3", "body", "le"),
+            make_edge("e4", "ls", "end"),
+            make_edge("e5", "le", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("cannot reach its LOOP_END")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn test_loop_end_without_back_path_is_rejected() {
+    // No routing hint and no explicit LOOP_END -> LOOP_START edge: the loop
+    // degrades to a single pass instead of iterating.
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("ls", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
+            make_node_with_inner(
+                "body",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "body", "expression": "1"}),
+            ),
+            make_node_with_inner(
+                "le",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "l1"}),
+            ),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "ls"),
+            make_edge("e2", "ls", "body"),
+            make_edge("e3", "body", "le"),
+            make_edge("e4", "le", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("has no path back")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn test_loop_end_with_explicit_back_edge_passes() {
+    // An explicit LOOP_END -> LOOP_START edge satisfies the back path
+    // without a routing hint.
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("ls", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
+            make_node_with_inner(
+                "body",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "body", "expression": "1"}),
+            ),
+            make_node_with_inner(
+                "le",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "l1"}),
+            ),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "ls"),
+            make_edge("e2", "ls", "body"),
+            make_edge("e3", "body", "le"),
+            make_edge("e4", "le", "ls"),
+            make_edge("e5", "le", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    assert!(GraphValidator::validate(graph).is_ok());
+}
+
+#[test]
+fn test_duplicate_loop_id_points_at_namespacing() {
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("ls1", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
+            make_node_with_inner("ls2", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "ls1"),
+            make_edge("e2", "start", "ls2"),
+            make_edge("e3", "ls1", "end"),
+            make_edge("e4", "ls2", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("unique loop_id")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn test_fork_join_pairing_ok() {
     let graph = make_graph(
         vec![

@@ -16,39 +16,38 @@ impl WorkflowCoordinator {
     ///    stays a global safety net for data-driven handoffs as well.
     ///
     /// 2. **`loop_navigation_count`**: Counts node navigations *inside* the
-    ///    current loop body. Reset each time a LOOP_START is re-entered.
+    ///    current loop body. Reset on every LOOP_START or LOOP_END visit.
     ///    This catches loops whose body alone is too large relative to the
     ///    graph size (e.g., a loop body with 100 nodes and a multiplier of 5
     ///    would trigger at 500 iterations within a single pass).
     ///
+    /// Whether the coordinator is inside a loop body is derived from the
+    /// loop state stack on every visit, not tracked with a separate flag:
+    /// navigation and loop state share one source of truth, so a LOOP_START
+    /// visit before the handler pushes the state counts as outside, and a
+    /// LOOP_END visit before the handler pops it counts as inside.
+    ///
     /// Both counters use `total_node_count * max_navigation_multiplier` as
-    /// the budget. Per-node revisit counts bound free cycles more directly.
+    /// the budget. A zero multiplier explicitly disables the backstop (the
+    /// guard never fires); the per-node revisit budget stays independent.
+    /// Per-node revisit counts bound free cycles more directly.
     pub(super) fn check_navigation_backstop(&mut self, node_id: &str) -> WorkflowResult<()> {
         let node_type = self
             .traversal
             .get_node(node_id)
             .map(|n| n.node_type.as_str());
 
-        match node_type {
-            Some("LOOP_START") => {
-                // Entering a loop body: reset the loop-local counter and
-                // mark that we are inside a loop scope. The global
-                // navigation_count is *not* reset here – it continues to
-                // track non-loop cycles.
-                self.in_loop_body = true;
-                self.loop_navigation_count = 0;
-            }
-            Some("LOOP_END") => {
-                // Exiting the loop body: clear the in-loop flag. The next
-                // node (outside the loop) will resume incrementing
-                // navigation_count.
-                self.in_loop_body = false;
-                self.loop_navigation_count = 0;
-            }
-            _ => {}
+        // Reset the loop-local counter on loop boundary visits. Whether
+        // the visit itself counts as inside the loop is derived from the
+        // loop state stack below, so navigation never disagrees with loop
+        // state about the current scope.
+        if matches!(node_type, Some("LOOP_START" | "LOOP_END")) {
+            self.loop_navigation_count = 0;
         }
 
-        if self.in_loop_body {
+        let in_loop_body = !crate::loop_state::try_stack(&self.ctx.variables)?.is_empty();
+
+        if in_loop_body {
             self.loop_navigation_count += 1;
             let max_allowed = self.total_node_count * self.max_navigation_multiplier;
             if self.loop_navigation_count > max_allowed && max_allowed > 0 {

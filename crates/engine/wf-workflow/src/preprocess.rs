@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
+use wf_types::workflow::edge::EdgeType;
 use wf_types::workflow_execution::{WorkflowEdge, WorkflowGraphStructure, WorkflowNode};
 
 use crate::analysis::{analyze_graph, GraphAnalysis};
@@ -222,11 +223,17 @@ fn preprocess_graph_inner(
     // Reported as a warning, never a rejection.
     let mut warnings = Vec::new();
     if analysis.cycle_detection.has_cycle {
-        warnings.push(format!(
+        let mut message = format!(
             "Free cycle detected through nodes [{}]; execution is bounded by the per-node revisit budget (cycle_max_revisits_per_node) with the navigation backstop as safety net",
             analysis.cycle_detection.cycle_nodes.join(", ")
-        ));
+        );
+        if cycle_exits_are_all_conditional(&flattened, &analysis.cycle_detection.cycle_nodes) {
+            message.push_str("; all exits from the cycle are conditional, so constantly-false conditions leave the cycle with no way out - verify the exit conditions instead of tuning the budgets");
+        }
+        warnings.push(message);
     }
+    warnings.extend(degenerate_loop_warnings(&flattened));
+    warnings.extend(non_integer_number_iterable_warnings(&flattened));
     warnings.extend(duplicate_fork_path_warnings(&flattened));
 
     PreprocessedGraph {
@@ -236,6 +243,97 @@ fn preprocess_graph_inner(
         analysis,
         embeds,
     }
+}
+
+/// True when a detected free cycle has at least one exit edge and every
+/// exit is conditional. A constantly-false exit condition then leaves the
+/// cycle with no way out, so the warning points at the conditions rather
+/// than the runtime budgets. ERROR edges are routing, not normal exits,
+/// and are excluded.
+fn cycle_exits_are_all_conditional(graph: &WorkflowGraphStructure, cycle: &[String]) -> bool {
+    let in_cycle: HashSet<&str> = cycle.iter().map(String::as_str).collect();
+    let mut exits = graph.edges.iter().filter(|e| {
+        in_cycle.contains(e.source_node_id.as_str())
+            && !in_cycle.contains(e.target_node_id.as_str())
+            && e.r#type != EdgeType::Error
+    });
+    let Some(first) = exits.next() else {
+        return false;
+    };
+    first.condition.is_some() && exits.all(|e| e.condition.is_some())
+}
+
+/// Warn about degenerate loops whose LOOP_START connects directly to its
+/// LOOP_END: the body holds no business nodes, so the loop only spins to
+/// its iteration cap. Reported as a warning, never a rejection.
+fn degenerate_loop_warnings(graph: &WorkflowGraphStructure) -> Vec<String> {
+    let mut ends_by_loop: HashMap<&str, Vec<&str>> = HashMap::new();
+    for node in &graph.nodes {
+        if node.node_type == "LOOP_END" {
+            if let Some(id) = node.inner.get("loop_id").and_then(|v| v.as_str()) {
+                if !id.is_empty() {
+                    ends_by_loop.entry(id).or_default().push(node.id.as_str());
+                }
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    for node in &graph.nodes {
+        if node.node_type != "LOOP_START" {
+            continue;
+        }
+        let Some(loop_id) = node.inner.get("loop_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(ends) = ends_by_loop.get(loop_id) else {
+            continue;
+        };
+        if ends.len() != 1 {
+            continue;
+        }
+        let direct = graph
+            .edges
+            .iter()
+            .any(|e| e.source_node_id == node.id && e.target_node_id == ends[0]);
+        if direct {
+            warnings.push(format!(
+                "Loop '{}' (LOOP_START node '{}') connects directly to its LOOP_END node ('{}'): the loop body has no business nodes and the loop only spins to its iteration cap",
+                loop_id, node.id, ends[0]
+            ));
+        }
+    }
+    warnings
+}
+
+/// Warn about LOOP_START nodes declaring a literal number iterable that is
+/// negative or fractional. Loop length truncates such values, so the loop
+/// may silently run zero times; only clean non-negative integers (or
+/// integer-valued floats) iterate as written. Variable expressions cannot
+/// be checked statically and are left alone.
+fn non_integer_number_iterable_warnings(graph: &WorkflowGraphStructure) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for node in &graph.nodes {
+        if node.node_type != "LOOP_START" {
+            continue;
+        }
+        let Some(iterable) = node.inner.get("data_source").and_then(|d| d.get("iterable"))
+        else {
+            continue;
+        };
+        let Value::Number(n) = iterable else {
+            continue;
+        };
+        let clean = n
+            .as_f64()
+            .is_some_and(|f| f >= 0.0 && f.fract() == 0.0);
+        if !clean {
+            warnings.push(format!(
+                "LOOP_START node '{}' declares a non-integer number iterable ({}): the loop length truncates, so the loop may silently run zero times; use a non-negative integer or an array",
+                node.id, n
+            ));
+        }
+    }
+    warnings
 }
 
 /// Propagate nested embed diagnostics to the outermost report so any invalid
@@ -1052,6 +1150,156 @@ mod tests {
                 && w.contains("b")),
             "expected a free cycle warning, got: {:?}",
             pre.warnings
+        );
+    }
+
+    #[test]
+    fn conditional_only_cycle_exit_points_at_conditions() {
+        let conditional_edge = |id: &str, source: &str, target: &str| WorkflowEdge {
+            id: id.to_string(),
+            source_node_id: source.to_string(),
+            target_node_id: target.to_string(),
+            r#type: EdgeType::Conditional,
+            condition: Some("eq(done,true)".to_string()),
+            label: None,
+            description: None,
+            error_route: None,
+        };
+        let g = graph(
+            vec![
+                node("start", "START"),
+                node("a", "VARIABLE"),
+                node("b", "VARIABLE"),
+                node("end", "END"),
+            ],
+            vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                conditional_edge("exit", "b", "end"),
+            ],
+            Some("start"),
+            vec!["end"],
+        );
+        let pre = preprocess_graph(g);
+        assert!(pre.is_valid(), "exit hints must not reject the graph");
+        assert!(
+            pre.warnings
+                .iter()
+                .any(|w| w.contains("verify the exit conditions")),
+            "expected a conditional-exit hint, got: {:?}",
+            pre.warnings
+        );
+    }
+
+    #[test]
+    fn unconditional_cycle_exit_emits_no_exit_hint() {
+        let g = graph(
+            vec![
+                node("start", "START"),
+                node("a", "VARIABLE"),
+                node("b", "VARIABLE"),
+                node("end", "END"),
+            ],
+            vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                edge("b", "end"),
+            ],
+            Some("start"),
+            vec!["end"],
+        );
+        let pre = preprocess_graph(g);
+        assert!(
+            pre.warnings.iter().any(|w| w.contains("Free cycle")),
+            "expected the base free cycle warning, got: {:?}",
+            pre.warnings
+        );
+        assert!(
+            pre.warnings
+                .iter()
+                .all(|w| !w.contains("verify the exit conditions")),
+            "unconditional exit must not hint at conditions, got: {:?}",
+            pre.warnings
+        );
+    }
+
+    #[test]
+    fn degenerate_loop_warns_but_stays_valid() {
+        let loop_node = |id: &str, node_type: &str| WorkflowNode {
+            id: id.to_string(),
+            name: Some(id.to_string()),
+            node_type: node_type.to_string(),
+            inner: serde_json::json!({"loop_id": "l1"}),
+        };
+        let g = graph(
+            vec![
+                node("start", "START"),
+                loop_node("ls", "LOOP_START"),
+                loop_node("le", "LOOP_END"),
+                node("end", "END"),
+            ],
+            vec![
+                edge("start", "ls"),
+                edge("ls", "le"),
+                edge("le", "ls"),
+                edge("le", "end"),
+            ],
+            Some("start"),
+            vec!["end"],
+        );
+        let pre = preprocess_graph(g);
+        assert!(pre.is_valid(), "degenerate loops warn, never reject");
+        assert!(
+            pre.warnings.iter().any(|w| w.contains("no business nodes")),
+            "expected a degenerate loop warning, got: {:?}",
+            pre.warnings
+        );
+    }
+
+    #[test]
+    fn non_integer_number_iterable_warns_but_stays_valid() {
+        let loop_start = |iterable: serde_json::Value| WorkflowNode {
+            id: "ls".to_string(),
+            name: Some("ls".to_string()),
+            node_type: "LOOP_START".to_string(),
+            inner: serde_json::json!({
+                "loop_id": "l1",
+                "data_source": {"iterable": iterable, "variable_name": "x"},
+            }),
+        };
+        let build = |iterable: serde_json::Value| {
+            graph(
+                vec![
+                    node("start", "START"),
+                    loop_start(iterable),
+                    node("end", "END"),
+                ],
+                vec![edge("start", "ls"), edge("ls", "end")],
+                Some("start"),
+                vec!["end"],
+            )
+        };
+        for raw in [serde_json::json!(-2), serde_json::json!(2.5)] {
+            let pre = preprocess_graph(build(raw.clone()));
+            assert!(pre.is_valid(), "iterable warnings never reject");
+            assert!(
+                pre.warnings
+                    .iter()
+                    .any(|w| w.contains("non-integer number iterable")),
+                "expected a truncation warning for {raw}, got: {:?}",
+                pre.warnings
+            );
+        }
+        let clean = preprocess_graph(build(serde_json::json!(3)));
+        assert!(
+            clean
+                .warnings
+                .iter()
+                .all(|w| !w.contains("non-integer number iterable")),
+            "clean integer iterable must not warn, got: {:?}",
+            clean.warnings
         );
     }
 

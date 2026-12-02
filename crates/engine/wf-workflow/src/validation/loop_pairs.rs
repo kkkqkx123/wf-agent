@@ -1,5 +1,6 @@
 //! LOOP_START/LOOP_END pairing rules: loop id uniqueness, cross references,
-//! and required boundary edges.
+//! required boundary edges, and loop connectivity (forward body reachability
+//! plus the LOOP_END back path via routing hint or explicit edge).
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,10 +8,12 @@ use wf_types::workflow_execution::WorkflowGraphStructure;
 use wf_types::ValidationError;
 
 use super::helpers::{incoming_edges, outgoing_edges};
+use crate::analysis::get_reachable_nodes;
 
 /// LOOP_START/LOOP_END pairing: each loopId must have exactly one of
-/// each, cross references must resolve, and boundary nodes must have
-/// edges on the required sides.
+/// each, cross references must resolve, boundary nodes must have
+/// edges on the required sides, and the loop must be connected
+/// (LOOP_START reaches LOOP_END; LOOP_END routes back to LOOP_START).
 pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
     let mut errors = Vec::new();
 
@@ -89,7 +92,7 @@ pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<Validat
             errors.push(ValidationError::new(
                 "nodes",
                 format!(
-                    "Multiple LOOP_START nodes share the same loopId ({}): [{}]",
+                    "Multiple LOOP_START nodes share the same loopId ({}): [{}]. Each loop in one graph needs a unique loop_id; ids are only namespaced across EMBED_GRAPH boundaries on expansion",
                     loop_id,
                     node_ids.join(", ")
                 ),
@@ -101,7 +104,7 @@ pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<Validat
             errors.push(ValidationError::new(
                 "nodes",
                 format!(
-                    "Multiple LOOP_END nodes share the same loopId ({}): [{}]",
+                    "Multiple LOOP_END nodes share the same loopId ({}): [{}]. Each loop in one graph needs a unique loop_id; ids are only namespaced across EMBED_GRAPH boundaries on expansion",
                     loop_id,
                     node_ids.join(", ")
                 ),
@@ -145,6 +148,60 @@ pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<Validat
     }
 
     let loop_start_ids: HashSet<&str> = loop_starts.keys().map(String::as_str).collect();
+    // Loop connectivity: the body must be reachable from LOOP_START, and
+    // LOOP_END must route back to LOOP_START (via the routing hint or an
+    // explicit edge). Only checked for unambiguous pairs; missing or
+    // duplicated counterparts are already reported above. A loop that
+    // cannot iterate is rejected instead of silently running one pass.
+    // Forward body: LOOP_START must reach its LOOP_END through the edges.
+    for (node_id, loop_id) in &loop_starts {
+        let ends = end_ids_by_loop
+            .get(loop_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if ends.len() != 1 {
+            continue;
+        }
+        if !get_reachable_nodes(graph, node_id).contains(&ends[0]) {
+            errors.push(ValidationError::new(
+                format!("nodes.{}", node_id),
+                format!(
+                    "LOOP_START node ({}) with loopId ({}) cannot reach its LOOP_END node ({}) through the graph edges; the loop body must connect the two",
+                    node_id, loop_id, ends[0]
+                ),
+            ));
+        }
+    }
+    // Back path: LOOP_END routes back through loop_start_node_id, or
+    // through an explicit LOOP_END -> LOOP_START edge when no hint applies.
+    for (node_id, (loop_id, loop_start_node_id)) in &loop_ends {
+        let starts = start_ids_by_loop
+            .get(loop_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if starts.len() != 1 {
+            continue;
+        }
+        let hint_ok = loop_start_node_id.as_deref().is_some_and(|hint| {
+            loop_starts.get(hint).is_some_and(|lid| lid == loop_id)
+        });
+        if hint_ok {
+            continue;
+        }
+        let edge_back = graph
+            .edges
+            .iter()
+            .any(|e| e.source_node_id == *node_id && e.target_node_id == starts[0]);
+        if !edge_back {
+            errors.push(ValidationError::new(
+                format!("nodes.{}", node_id),
+                format!(
+                    "LOOP_END node ({}) with loopId ({}) has no path back to its LOOP_START node ({}): declare loop_start_node_id or add a LOOP_END -> LOOP_START edge",
+                    node_id, loop_id, starts[0]
+                ),
+            ));
+        }
+    }
     for (node_id, (loop_id, loop_start_node_id)) in &loop_ends {
         let starts = start_ids_by_loop
             .get(loop_id)

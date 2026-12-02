@@ -164,15 +164,29 @@ pub fn record_iteration_completion(variables: &VariableStore, node_id: &str) -> 
 /// completion in `iteration_nodes`, so a node absent from the current
 /// iteration list starts a new iteration and must re-execute. Outside loops
 /// (or when already recorded in this iteration) the marker stays
-/// authoritative. A corrupted stack propagates as an error instead of a
-/// silent pass-through.
+/// authoritative. The skip decision follows the innermost loop only; when
+/// loops nest, the outer loops' lists are logged for diagnosis without
+/// changing the decision. A corrupted stack propagates as an error instead
+/// of a silent pass-through.
 pub fn should_honor_completed_marker(
     variables: &VariableStore,
     node_id: &str,
 ) -> WorkflowResult<bool> {
-    let Some(top) = current_loop(variables)?.filter(|s| !s.loop_id.is_empty()) else {
+    let stack = try_stack(variables)?;
+    let Some(top) = stack.last().filter(|s| !s.loop_id.is_empty()) else {
         return Ok(true);
     };
+    if stack.len() > 1 {
+        tracing::debug!(
+            node_id,
+            innermost_loop = top.loop_id,
+            outer_loops = ?stack[..stack.len() - 1]
+                .iter()
+                .map(|s| s.loop_id.as_str())
+                .collect::<Vec<_>>(),
+            "completed-marker decision follows the innermost loop; outer loop lists are diagnostic only"
+        );
+    }
     Ok(top.iteration_nodes.contains(&node_id.to_string()))
 }
 

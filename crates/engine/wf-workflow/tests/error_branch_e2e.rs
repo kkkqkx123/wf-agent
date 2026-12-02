@@ -795,6 +795,47 @@ async fn error_route_back_edge_is_rejected() {
 }
 
 #[test]
+fn error_route_into_loop_is_rejected() {
+    // An error jump from a loop body back to the loop start re-enters an
+    // ancestor through the error channel: the LOOP_END -> LOOP_START
+    // continuation itself stays legal, but the error jump creating the
+    // cycle must be rejected.
+    let variable = serde_json::json!({"variable_name": "v", "expression": "1"});
+    let graph = graph(
+        vec![
+            node("start", "START", serde_json::json!({})),
+            node(
+                "ls",
+                "LOOP_START",
+                serde_json::json!({"loop_id": "l1"}),
+            ),
+            node("body", "VARIABLE", variable.clone()),
+            node(
+                "le",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "l1", "loop_start_node_id": "ls"}),
+            ),
+            node("handler", "VARIABLE", variable),
+            node("end", "END", serde_json::json!({})),
+        ],
+        vec![
+            edge("start", "ls"),
+            edge("ls", "body"),
+            edge("body", "le"),
+            edge("le", "ls"),
+            edge("le", "end"),
+            edge("handler", "ls"),
+            catch_route("body", "handler"),
+        ],
+    );
+    let errors =
+        wf_workflow::GraphValidator::validate(graph).expect_err("error jump into loop");
+    assert!(errors.iter().any(|e| e
+        .message
+        .contains("must not re-enter an ancestor")));
+}
+
+#[test]
 fn new_routing_events_parse_and_stay_observable() {
     use wf_types::events::{EventCategory, EventType};
     for (text, variant) in [

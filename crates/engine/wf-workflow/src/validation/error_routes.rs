@@ -17,6 +17,10 @@ use crate::analysis::{detect_cycles, get_nodes_reaching_to, get_reachable_nodes}
 /// introduce a control-flow cycle the normal edges alone do not have
 /// (a handler re-entering an ancestor would loop between failing
 /// nodes; the engine only bounds that at runtime, so reject it here).
+/// LOOP_END -> LOOP_START continuation edges stay exempt here as they are
+/// in structural cycle detection (legal loop control, not error routing),
+/// so error jumps into or out of a LOOP construct are still checked while
+/// the loop's own continuation never counts as a cycle.
 /// The workflow default is excluded from the cycle check: it is an
 /// explicit top-level escape hatch, not an edge a graph author wires.
 /// Routing declared inside a FORK..JOIN span is warn-only: an isolated

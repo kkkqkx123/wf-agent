@@ -37,14 +37,13 @@ pub struct WorkflowCoordinator {
     pub(super) start_time: i64,
     pub(super) hooks: Vec<HookDefinition>,
     /// Navigation counter for detecting non-loop dead cycles (e.g., cycles in
-    /// DAG edges that don't pass through LOOP_START/LOOP_END). Reset when
-    /// entering a loop scope; only counts nodes outside loop bodies.
+    /// DAG edges that don't pass through LOOP_START/LOOP_END). Only counts
+    /// nodes visited outside loop bodies; the in-loop scope is derived from
+    /// the loop state stack on every navigation.
     pub(super) navigation_count: u32,
     /// Navigation counter for detecting loops that execute too many iterations.
     /// Tracks the number of nodes executed within the current loop body.
     pub(super) loop_navigation_count: u32,
-    /// Whether the coordinator is currently inside a loop body.
-    pub(super) in_loop_body: bool,
     pub(super) total_node_count: u32,
     pub(super) max_navigation_multiplier: u32,
     /// Per-node successful execution counts backing free-cycle revisits.
@@ -181,7 +180,6 @@ impl WorkflowCoordinator {
             hooks: Vec::new(),
             navigation_count: 0,
             loop_navigation_count: 0,
-            in_loop_body: false,
             total_node_count,
             max_navigation_multiplier,
             node_visit_counts: HashMap::new(),
@@ -1247,6 +1245,174 @@ mod tests {
             node_ctx.parent_retry_policy.as_ref().map(|p| p.max_retries),
             Some(4),
             "nested executions must inherit the parent retry policy"
+        );
+    }
+
+    fn loop_graph_for_navigation() -> WorkflowGraphStructure {
+        WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("ls", "LOOP_START", Value::Null),
+                node("body", "VARIABLE", Value::Null),
+                node("le", "LOOP_END", Value::Null),
+                node("end", "END", Value::Null),
+            ],
+            edges: vec![
+                edge("start", "ls"),
+                edge("ls", "body"),
+                edge("body", "le"),
+                edge("le", "ls"),
+                edge("le", "end"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end".to_string()],
+            error_default: None,
+        }
+    }
+
+    fn navigation_coordinator(multiplier: u32) -> WorkflowCoordinator {
+        let mut opts = options();
+        opts.max_navigation_multiplier = Some(multiplier);
+        let exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            opts,
+        );
+        WorkflowCoordinator::new(
+            exec_ctx,
+            loop_graph_for_navigation(),
+            base_handlers(vec![(
+                StaticNodeType::Variable,
+                Box::new(PassthroughHandler) as Box<dyn NodeHandler>,
+            )]),
+        )
+        .expect("coordinator builds")
+    }
+
+    #[test]
+    fn navigation_scope_derives_from_loop_stack() {
+        use crate::loop_state::{LoopState, enter_loop};
+
+        // Five nodes with a multiplier of 1: the fifth visit is the last
+        // one inside the budget on either counter.
+        let mut outside = navigation_coordinator(1);
+        for _ in 0..5 {
+            outside
+                .check_navigation_backstop("body")
+                .expect("inside the global budget");
+        }
+        let err = outside
+            .check_navigation_backstop("body")
+            .expect_err("the sixth visit must trip the global backstop");
+        assert!(
+            err.to_string().contains("Infinite loop detected"),
+            "empty stack counts as outside loops: {err}"
+        );
+
+        let mut inside = navigation_coordinator(1);
+        enter_loop(
+            &inside.ctx.variables,
+            LoopState {
+                loop_id: "l1".to_string(),
+                iterable: Value::Null,
+                current_index: 0,
+                max_iterations: 10,
+                iteration_count: 0,
+                variable_name: None,
+                imported_variables: Vec::new(),
+                imported_snapshots: HashMap::new(),
+                iteration_started: false,
+                iteration_nodes: Vec::new(),
+            },
+        )
+        .expect("loop state pushes");
+        for _ in 0..5 {
+            inside
+                .check_navigation_backstop("body")
+                .expect("inside the loop budget");
+        }
+        let err = inside
+            .check_navigation_backstop("body")
+            .expect_err("the sixth visit must trip the loop backstop");
+        assert!(
+            err.to_string().contains("Loop body exceeded"),
+            "non-empty stack counts as inside the loop: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_multiplier_disables_navigation_backstop() {
+        // A zero multiplier is the explicit off switch: the backstop never
+        // fires, and the run ends through max_steps instead.
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(PassthroughHandler) as Box<dyn NodeHandler>,
+        )]);
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("a", "VARIABLE", Value::Null),
+                node("b", "VARIABLE", Value::Null),
+            ],
+            edges: vec![edge("start", "a"), edge("a", "b"), edge("b", "a")],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec![],
+            error_default: None,
+        };
+        let mut opts = options();
+        opts.max_navigation_multiplier = Some(0);
+        opts.max_steps = Some(10);
+        let result = run(g, opts, handlers).await;
+        assert!(
+            result.is_ok(),
+            "disabled backstop must not abort the run: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn revisit_budget_survives_disabled_backstop() {
+        // The per-node revisit budget is independent of the navigation
+        // backstop: a directed free-cycle exit still converges with the
+        // backstop switched off.
+        let visits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(HandoffHandler {
+                visits: visits.clone(),
+            }) as Box<dyn NodeHandler>,
+        )]);
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("a", "VARIABLE", Value::Null),
+                node("b", "VARIABLE", Value::Null),
+                node("end", "END", Value::Null),
+            ],
+            edges: vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                edge("b", "end"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end".to_string()],
+            error_default: None,
+        };
+        let mut opts = options();
+        opts.max_navigation_multiplier = Some(0);
+        opts.cycle_max_revisits_per_node = Some(2);
+        let result = run(g, opts, handlers).await;
+        assert!(
+            result.is_ok(),
+            "directed cycle must exit cleanly without the backstop: {result:?}"
+        );
+        assert_eq!(
+            visits.lock().unwrap().clone(),
+            vec!["a", "b", "a", "b"],
+            "revisit budget still bounds the handoff: {:?}",
+            visits.lock().unwrap().clone()
         );
     }
 }

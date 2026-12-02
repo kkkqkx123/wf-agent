@@ -26,6 +26,8 @@ pub const LLM_SUMMARY_PROMPT_KEY: &str = "@standard/llm-summary";
 pub const LLM_SUMMARY_REPRESS_PROMPT_KEY: &str = "@standard/llm-summary-repress";
 pub const CODE_CONTEXT_PREFETCH_PROMPT_KEY: &str = "@standard/code-context-prefetch";
 pub const HANDOFF_PROMPT_KEY: &str = "@standard/handoff";
+pub const HANDOFF_SENDER_PROMPT_KEY: &str = "@standard/agent-handoff-sender";
+pub const HANDOFF_RECEIVER_PROMPT_KEY: &str = "@standard/agent-handoff-receiver";
 pub const PI_CODING_AGENT_PROMPT_KEY: &str = "@standard/pi-coding";
 /// Version stamp of the handoff prompt text, derived from the prompt
 /// content itself so text changes automatically change the version.
@@ -61,6 +63,8 @@ pub const AGENT_PROMPT_KEYS: &[&str] = &[
     LLM_SUMMARY_REPRESS_PROMPT_KEY,
     CODE_CONTEXT_PREFETCH_PROMPT_KEY,
     HANDOFF_PROMPT_KEY,
+    HANDOFF_SENDER_PROMPT_KEY,
+    HANDOFF_RECEIVER_PROMPT_KEY,
     PI_CODING_AGENT_PROMPT_KEY,
 ];
 
@@ -78,6 +82,8 @@ fn display_name(key: &str) -> &'static str {
         LLM_SUMMARY_REPRESS_PROMPT_KEY => "LLM Summary Re-compression Prompt",
         CODE_CONTEXT_PREFETCH_PROMPT_KEY => "Code Context Prefetch Prompt",
         HANDOFF_PROMPT_KEY => "Handoff Document Prompt",
+        HANDOFF_SENDER_PROMPT_KEY => "Agent Handoff Sender Prompt",
+        HANDOFF_RECEIVER_PROMPT_KEY => "Agent Handoff Receiver Prompt",
         PI_CODING_AGENT_PROMPT_KEY => "Pi-compatible Coding Prompt",
         _ => "Built-in Agent Prompt",
     }

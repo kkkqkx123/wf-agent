@@ -99,8 +99,7 @@ impl AgentIterationCoordinator {
                     &outcome,
                 );
                 let mut conversation = entity.conversation().write().await;
-                let (streak, escalate) =
-                    conversation.record_settle_failure_should_escalate();
+                let (streak, escalate) = conversation.record_settle_failure_should_escalate();
                 conversation.end_compression_flight(version);
                 drop(conversation);
                 if escalate {

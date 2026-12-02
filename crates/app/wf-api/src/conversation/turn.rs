@@ -772,8 +772,7 @@ async fn prepare_request(
         })
         .unwrap_or(0);
     let messages = if context_budget > 0 {
-        let (kept, dropped) =
-            conversation_tree::truncate_to_budget(messages, context_budget);
+        let (kept, dropped) = conversation_tree::truncate_to_budget(messages, context_budget);
         if dropped > 0 {
             tracing::warn!(
                 session_id = %session_id,

@@ -45,8 +45,15 @@ pub use child::fold_summary::{
 };
 
 pub use child::handoff::{
-    create_handoff_workflow, HANDOFF_END_NODE_ID, HANDOFF_FEEDBACK_VARIABLE,
-    HANDOFF_RECEIVER_NODE_ID, HANDOFF_REVISION_VARIABLE, HANDOFF_SENDER_NODE_ID,
+    create_handoff_workflow, create_handoff_workflow_with_participants,
+    create_handoff_workflow_with_prompts, create_handoff_workflow_with_prompts_and_tools,
+    create_handoff_workflow_with_prompts_and_toolsets, handoff_default_tools,
+    handoff_receiver_inline_definition, handoff_receiver_inline_definition_with_prompt,
+    handoff_receiver_inline_definition_with_tools, handoff_sender_inline_definition,
+    handoff_sender_inline_definition_with_prompt, handoff_sender_inline_definition_with_tools,
+    HANDOFF_END_NODE_ID, HANDOFF_FEEDBACK_VARIABLE, HANDOFF_RECEIVER_AGENT_ID,
+    HANDOFF_RECEIVER_AGENT_PROMPT_KEY, HANDOFF_RECEIVER_NODE_ID, HANDOFF_REVISION_VARIABLE,
+    HANDOFF_SENDER_AGENT_ID, HANDOFF_SENDER_AGENT_PROMPT_KEY, HANDOFF_SENDER_NODE_ID,
     HANDOFF_SHARED_CONTEXT, HANDOFF_START_NODE_ID, HANDOFF_WORKFLOW_ID,
 };
 

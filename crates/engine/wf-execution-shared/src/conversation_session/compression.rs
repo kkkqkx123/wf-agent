@@ -481,7 +481,11 @@ impl ConversationSession {
             SignalDisposition::ClearWithStreak => {
                 self.clear_pending_compaction();
                 let streak = self.record_compression_no_taker();
-                crate::context_store::report_no_taker(super::CONVERSATION_CONTEXT_ID, version, streak);
+                crate::context_store::report_no_taker(
+                    super::CONVERSATION_CONTEXT_ID,
+                    version,
+                    streak,
+                );
                 false
             }
         }

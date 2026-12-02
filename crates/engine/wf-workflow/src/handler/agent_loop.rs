@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use serde_json::Value;
 use std::sync::Arc;
 
 use wf_agent::registry::AgentLoopRegistry;
@@ -272,6 +273,31 @@ impl AgentLoopHandler {
 
         match coordinator.execute(loop_config, loop_input).await {
             Ok(output) => {
+                // The completion tool carries the verdict: its `result`
+                // is the delivery the next node must read, and its
+                // `variables` are the workflow writes (for example the
+                // handoff revision flag). The agent output alone only
+                // holds the trailing assistant text, which is empty on a
+                // clean tool finish, so the payload takes precedence here.
+                // Variable writes go through the guarded entry, which
+                // rejects engine-internal and read-only system names; a
+                // rejected write warns without failing the node so one bad
+                // key cannot sink an otherwise accepted delivery.
+                let completion = conversation::extract_completion(&output.conversation);
+                let effective_output = completion
+                    .result
+                    .map(Value::String)
+                    .unwrap_or(output.result);
+                for (name, value) in &completion.variables {
+                    if let Err(e) = ctx.set_variable(name.clone(), value.clone()) {
+                        tracing::warn!(
+                            node_id = %ctx.node_id,
+                            variable = %name,
+                            error = %e,
+                            "agent completion variable rejected, keeping previous value"
+                        );
+                    }
+                }
                 conversation::export_conversation(ctx, &output.conversation);
                 // The export bumps the outer array versions, so the outer
                 // arrays resume compression ownership here with a writer
@@ -314,7 +340,7 @@ impl AgentLoopHandler {
                 }
 
                 Ok(NodeExecutionResult {
-                    output: output.result,
+                    output: effective_output,
                     next_node_ids: Vec::new(),
                     metadata,
                 })

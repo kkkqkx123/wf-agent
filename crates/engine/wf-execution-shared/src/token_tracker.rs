@@ -246,14 +246,8 @@ impl TokenTrackerState {
     /// Record a settle wait without a write-back for `target` on a
     /// persisted snapshot; returns the consecutive count.
     pub fn record_settle_failure(&mut self, target: &str) -> u32 {
-        let count = self
-            .settle_failure_counts
-            .get(target)
-            .copied()
-            .unwrap_or(0)
-            + 1;
-        self.settle_failure_counts
-            .insert(target.to_string(), count);
+        let count = self.settle_failure_counts.get(target).copied().unwrap_or(0) + 1;
+        self.settle_failure_counts.insert(target.to_string(), count);
         count
     }
 
@@ -625,14 +619,8 @@ impl TokenUsageTracker {
     /// consecutive count. A version advance resets it via
     /// [`Self::reset_settle_failure`].
     pub fn record_settle_failure(&mut self, target: &str) -> u32 {
-        let count = self
-            .settle_failure_counts
-            .get(target)
-            .copied()
-            .unwrap_or(0)
-            + 1;
-        self.settle_failure_counts
-            .insert(target.to_string(), count);
+        let count = self.settle_failure_counts.get(target).copied().unwrap_or(0) + 1;
+        self.settle_failure_counts.insert(target.to_string(), count);
         count
     }
 

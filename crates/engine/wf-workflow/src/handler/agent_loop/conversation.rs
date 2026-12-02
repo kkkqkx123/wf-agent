@@ -141,6 +141,65 @@ pub(crate) fn normalize_conversation_for_target(
     wf_tools::general_history::normalize_history_for_exposure(&conversation, &resolution)
 }
 
+/// Completion payload carried by the last `attempt_completion` tool call in
+/// a finished conversation: an optional delivery text plus optional workflow
+/// variable writes. The arguments arrive as a JSON string encoding an object
+/// with `result` and `variables` fields, matching the tool definition.
+/// Malformed arguments yield no payload so the caller keeps the previous
+/// output instead of failing the node on model-generated JSON noise.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct CompletionPayload {
+    pub result: Option<String>,
+    pub variables: Vec<(String, Value)>,
+}
+
+/// Scan the finished conversation in reverse for the last `attempt_completion`
+/// call and decode its arguments. The reverse scan keeps the final verdict
+/// when a run called the tool more than once; a missing or malformed call
+/// yields an empty payload.
+pub(crate) fn extract_completion(conversation: &[Message]) -> CompletionPayload {
+    for message in conversation.iter().rev() {
+        let Some(calls) = message.tool_calls.as_ref() else {
+            continue;
+        };
+        for call in calls.iter().rev() {
+            if call.function.name != "attempt_completion" {
+                continue;
+            }
+            return decode_completion_arguments(&call.function.arguments);
+        }
+    }
+    CompletionPayload::default()
+}
+
+fn decode_completion_arguments(arguments: &str) -> CompletionPayload {
+    let parsed: Value = match serde_json::from_str(arguments) {
+        Ok(v) => v,
+        Err(_) => return CompletionPayload::default(),
+    };
+    let mut payload = CompletionPayload::default();
+    if let Some(result) = parsed.get("result") {
+        if let Some(text) = result.as_str() {
+            if !text.is_empty() {
+                payload.result = Some(text.to_string());
+            }
+        } else if !result.is_null() {
+            payload.result = Some(result.to_string());
+        }
+    }
+    if let Some(vars) = parsed.get("variables") {
+        if let Some(map) = vars.as_object() {
+            for (key, value) in map {
+                if key.is_empty() {
+                    continue;
+                }
+                payload.variables.push((key.clone(), value.clone()));
+            }
+        }
+    }
+    payload
+}
+
 /// Export the final conversation to the target contexts declared in
 /// `message_outputs`. Each entry may set `output_mode` to `append` to keep
 /// earlier rounds in the active view; the default `replace` archives the
@@ -262,5 +321,58 @@ mod tests {
         export_conversation(&ctx, &[test_message("first")]);
         export_conversation(&ctx, &[test_message("second")]);
         assert_eq!(message_context::get_context(&vars, "shared").len(), 2);
+    }
+
+    fn completion_message(arguments: &str) -> Message {
+        let mut msg = test_message("");
+        msg.role = wf_types::message::MessageRole::Assistant;
+        msg.tool_calls = Some(vec![wf_types::message::LlmToolCall {
+            id: "call-1".to_string(),
+            r#type: "function".to_string(),
+            call_id: None,
+            thought_signature: None,
+            function: wf_types::message::LlmFunctionCall {
+                name: "attempt_completion".to_string(),
+                arguments: arguments.to_string(),
+            },
+        }]);
+        msg
+    }
+
+    #[test]
+    fn completion_extracts_result_and_variables() {
+        let conversation = vec![completion_message(
+            r#"{"result":"delivery","variables":{"needs_revision":true,"handoff_feedback":"fix it"}}"#,
+        )];
+        let payload = extract_completion(&conversation);
+        assert_eq!(payload.result.as_deref(), Some("delivery"));
+        assert_eq!(payload.variables.len(), 2);
+    }
+
+    #[test]
+    fn completion_prefers_last_call_and_tolerates_malformed() {
+        let conversation = vec![
+            completion_message(r#"{"result":"first"}"#),
+            completion_message("not-json"),
+        ];
+        assert!(extract_completion(&conversation).result.is_none());
+        let conversation = vec![
+            completion_message(r#"{"result":"first"}"#),
+            completion_message(r#"{"result":"second","variables":{"a":1}}"#),
+        ];
+        let payload = extract_completion(&conversation);
+        assert_eq!(payload.result.as_deref(), Some("second"));
+        assert_eq!(payload.variables.len(), 1);
+    }
+
+    #[test]
+    fn completion_ignores_empty_result_and_non_object_variables() {
+        let conversation = vec![completion_message(r#"{"result":"","variables":"oops"}"#)];
+        let payload = extract_completion(&conversation);
+        assert!(payload.result.is_none());
+        assert!(payload.variables.is_empty());
+        assert!(extract_completion(&[test_message("plain")])
+            .variables
+            .is_empty());
     }
 }

@@ -193,10 +193,8 @@ impl ChatSession {
         if self.conversation.view_token_estimate() <= limit {
             return 0;
         }
-        let bounded = wf_execution_shared::message_ops::fitting_tail_len(
-            self.conversation.history(),
-            limit,
-        );
+        let bounded =
+            wf_execution_shared::message_ops::fitting_tail_len(self.conversation.history(), limit);
         if bounded >= self.conversation.view_messages().len() {
             return 0;
         }
@@ -677,10 +675,18 @@ mod tests {
     #[test]
     fn bounded_session_truncates_to_fitting_tail_and_keeps_history() {
         let mut session = ChatSession::new("mock-chat".to_string());
-        session.restore(vec![user_text("alpha"), user_text("beta"), user_text("gamma")]);
+        session.restore(vec![
+            user_text("alpha"),
+            user_text("beta"),
+            user_text("gamma"),
+        ]);
         let full = session.hot_estimate();
         assert!(full > 0);
-        session.configure_budgets(100_000, 1, &wf_types::config::limits::CompactionLimits::default());
+        session.configure_budgets(
+            100_000,
+            1,
+            &wf_types::config::limits::CompactionLimits::default(),
+        );
         assert!(session.is_over_budget());
         assert!(session.ensure_within_budget() > 0);
         assert_eq!(session.history().len(), 3);

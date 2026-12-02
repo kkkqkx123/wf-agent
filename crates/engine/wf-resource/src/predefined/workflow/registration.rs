@@ -1,7 +1,8 @@
 use wf_core::registry::Registry;
 
 use crate::predefined::agent_prompts::{
-    CODE_CONTEXT_PREFETCH_PROMPT_KEY, LLM_SUMMARY_PROMPT_KEY, LLM_SUMMARY_REPRESS_PROMPT_KEY,
+    CODE_CONTEXT_PREFETCH_PROMPT_KEY, HANDOFF_RECEIVER_PROMPT_KEY, HANDOFF_SENDER_PROMPT_KEY,
+    LLM_SUMMARY_PROMPT_KEY, LLM_SUMMARY_REPRESS_PROMPT_KEY,
 };
 use crate::registry::{
     register_item_skip, register_item_strict, RegisterOptions, ResourceRegistries,
@@ -11,7 +12,7 @@ use crate::result::Summary;
 use super::child::fold_summary::{
     create_fold_summary_repress_workflow, create_fold_summary_workflow,
 };
-use super::child::handoff::create_handoff_workflow;
+use super::child::handoff::create_handoff_workflow_with_prompts;
 use super::child::prefetch::create_prefetch_workflow_with_tools;
 
 pub fn register(regs: &ResourceRegistries, opts: &RegisterOptions) -> Summary {
@@ -41,9 +42,21 @@ pub fn register(regs: &ResourceRegistries, opts: &RegisterOptions) -> Summary {
     } else {
         register_item_strict(&regs.workflows, repress_key, repress)
     });
-    // Sender-receiver handoff: free-cycle delivery plus revision back edge.
-    // Always registered; the revisit budget bounds the back edge at runtime.
-    let handoff = create_handoff_workflow();
+    // Sender-receiver handoff default instantiation: free-cycle delivery
+    // plus revision back edge. Always registered; the revisit budget bounds
+    // the back edge at runtime. This is only the generic fallback; callers
+    // with pre-stored participants build their own graph through the
+    // participants constructor instead of reusing this default pair.
+    // Prompt overrides follow the prefetch pattern: a template registered
+    // under the same id wins over the embedded default.
+    let handoff = create_handoff_workflow_with_prompts(
+        regs.templates
+            .get(HANDOFF_SENDER_PROMPT_KEY)
+            .map(|template| template.content.clone()),
+        regs.templates
+            .get(HANDOFF_RECEIVER_PROMPT_KEY)
+            .map(|template| template.content.clone()),
+    );
     summary.merge(if opts.skip_if_exists {
         register_item_skip(&regs.workflows, handoff.id.clone(), handoff)
     } else {

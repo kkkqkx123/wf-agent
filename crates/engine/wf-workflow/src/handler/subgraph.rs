@@ -251,6 +251,18 @@ pub(crate) async fn execute_subgraph(
         &ctx.variables,
         &exec_ctx.variables,
     )?;
+    // Message downlink mirrors the fork branch seeding: the child scope
+    // starts message-blind unless the caller declares message_inputs.
+    // Isolation stays the default; only declared contexts cross over.
+    if let Some(inputs) = config.get("message_inputs") {
+        crate::message_context::seed_message_inputs(
+            &ctx.variables,
+            &exec_ctx.variables,
+            inputs,
+            &format!("SUBGRAPH node '{}'", ctx.node_id),
+        )
+        .map_err(WorkflowError::SubgraphError)?;
+    }
     let sub_variables = exec_ctx.variables.clone();
 
     emit_subgraph_event(
@@ -323,6 +335,18 @@ pub(crate) async fn execute_subgraph(
                 &sub_variables,
                 &ctx.variables,
             )?;
+            // Message uplink mirrors the downlink: only declared outputs
+            // cross back, and only on success, so partial runs never
+            // pollute the parent scope.
+            if let Some(outputs) = config.get("message_outputs") {
+                crate::message_context::apply_message_outputs(
+                    &sub_variables,
+                    &ctx.variables,
+                    outputs,
+                    &format!("SUBGRAPH node '{}'", ctx.node_id),
+                )
+                .map_err(WorkflowError::SubgraphError)?;
+            }
             emit_subgraph_event(
                 ctx.event_bus.as_ref(),
                 EventType::SubgraphCompleted,

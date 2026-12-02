@@ -181,7 +181,7 @@ async fn rebuild_tantivy(
     }
     #[cfg(not(feature = "tantivy"))]
     {
-        let _ = (format, params, batches, cancel);
+        let _ = (format, params, batches, cancel, extensions);
         Err(RagError::keyword(
             "tantivy backend is not compiled; enable wf-rag/tantivy".to_string(),
         ))

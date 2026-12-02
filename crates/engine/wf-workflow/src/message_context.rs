@@ -349,7 +349,11 @@ pub fn get_context_selected(
     }
 }
 
-/// Write one named context honoring an explicit append request.
+/// Write one named context honoring an explicit append request. Append is
+/// incremental: messages already present in the active view or the archive
+/// (matched by message id) are skipped, so re-exporting a full conversation
+/// that contains the seeded prefix never duplicates history. The ledger only
+/// meters the newly added messages.
 pub fn write_context_selected(
     variables: &DashMap<String, Value>,
     context_id: &str,
@@ -357,10 +361,93 @@ pub fn write_context_selected(
     append: bool,
 ) {
     if append {
-        append_context(variables, context_id, messages);
+        append_context_delta(variables, context_id, messages);
     } else {
         register_context(variables, context_id, messages);
     }
+}
+
+/// Append only the messages not already present in the target context.
+/// Presence is checked against the active view plus the archived history by
+/// message id, mirroring the deduplication of the full-history read. An
+/// empty remainder is a no-op and leaves the ledger untouched.
+pub fn append_context_delta(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    messages: Vec<Message>,
+) {
+    if messages.is_empty() {
+        return;
+    }
+    let known: std::collections::HashSet<String> = get_context_history(variables, context_id)
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    let fresh: Vec<Message> = messages
+        .into_iter()
+        .filter(|m| !known.contains(&m.id))
+        .collect();
+    if fresh.is_empty() {
+        return;
+    }
+    append_context(variables, context_id, fresh);
+}
+
+/// Apply `message_outputs` mapping from a child scope back to the parent:
+/// read `internal_name` in the child and write it to `target_context_id` in
+/// the parent. `output_mode: append` accumulates incrementally, otherwise the
+/// write replaces the parent active view (archiving it first) and the child
+/// archive merges into the parent archive either way. Entries missing from
+/// the child are skipped unless required, mirroring the seeding gate.
+pub fn apply_message_outputs(
+    child: &DashMap<String, Value>,
+    parent: &DashMap<String, Value>,
+    mappings: &Value,
+    owner: &str,
+) -> Result<usize, String> {
+    let Some(entries) = mappings.as_array() else {
+        return Ok(0);
+    };
+    let mut written = 0;
+    for entry in entries {
+        let internal_name = entry
+            .get("internal_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let target_context_id = entry
+            .get("target_context_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let required = entry
+            .get("required")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if internal_name.is_empty() || target_context_id.is_empty() {
+            continue;
+        }
+        let active = get_context(child, internal_name);
+        let history = archived_history(child, internal_name);
+        if active.is_empty() && history.is_empty() {
+            if required {
+                return Err(format!(
+                    "{owner}: required message context '{internal_name}' not found"
+                ));
+            }
+            continue;
+        }
+        if message_output_is_append(entry) {
+            if !active.is_empty() {
+                append_context_delta(parent, target_context_id, active);
+            }
+        } else if !active.is_empty() {
+            register_context(parent, target_context_id, active);
+        }
+        if !history.is_empty() {
+            merge_archived_history(parent, target_context_id, history);
+        }
+        written += 1;
+    }
+    Ok(written)
 }
 
 /// Resolve the source and target message contexts for the context
@@ -1199,6 +1286,45 @@ mod tests {
         assert_eq!(get_context_history(&vars, "chat").len(), 3);
         assert_eq!(get_context_selected(&vars, "chat", true).len(), 3);
         assert_eq!(get_context_selected(&vars, "chat", false).len(), 1);
+    }
+
+    #[test]
+    fn delta_append_skips_already_present_messages() {
+        let vars = Arc::new(DashMap::new());
+        let first = msg(MessageRole::User, "first");
+        let second = msg(MessageRole::User, "second");
+        write_context_selected(&vars, "chat", vec![first.clone()], true);
+        // Re-exporting the full conversation (seeded prefix plus new turn)
+        // only adds the genuinely new message.
+        write_context_selected(&vars, "chat", vec![first.clone(), second.clone()], true);
+        assert_eq!(get_context(&vars, "chat").len(), 2);
+        // A pure duplicate export is a no-op.
+        write_context_selected(&vars, "chat", vec![first.clone(), second.clone()], true);
+        assert_eq!(get_context(&vars, "chat").len(), 2);
+        assert_eq!(get_context_history(&vars, "chat").len(), 2);
+    }
+
+    #[test]
+    fn message_outputs_round_trip_between_scopes() {
+        let parent = Arc::new(DashMap::new());
+        let child = Arc::new(DashMap::new());
+        let seed = msg(MessageRole::User, "task");
+        append_context(&parent, "outer", vec![seed.clone()]);
+        let inputs = serde_json::json!([{
+            "source_context_id": "outer",
+            "internal_name": "inner",
+        }]);
+        seed_message_inputs(&parent, &child, &inputs, "owner").expect("seed");
+        assert_eq!(get_context(&child, "inner").len(), 1);
+        let reply = msg(MessageRole::Assistant, "done");
+        append_context(&child, "inner", vec![reply.clone()]);
+        let outputs = serde_json::json!([{
+            "internal_name": "inner",
+            "target_context_id": "outer",
+        }]);
+        apply_message_outputs(&child, &parent, &outputs, "owner").expect("write back");
+        let history = get_context_history(&parent, "outer");
+        assert_eq!(history.len(), 2);
     }
 
     #[test]

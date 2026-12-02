@@ -337,13 +337,24 @@ impl SyncHandler {
                 };
                 match serde_json::from_value::<Vec<wf_types::message::Message>>(value.clone()) {
                     Ok(messages) => {
-                        // Register first so the target's previous active view
-                        // is archived before the source history merges in.
-                        crate::message_context::register_context(
-                            &ctx.variables,
-                            internal_name,
-                            messages,
-                        );
+                        // Default keeps replace semantics so the target's
+                        // previous active view is archived before the source
+                        // history merges in. An explicit append gathers
+                        // multiple branches into one context without
+                        // duplicating already present messages.
+                        if crate::message_context::message_output_is_append(entry) {
+                            crate::message_context::append_context_delta(
+                                &ctx.variables,
+                                internal_name,
+                                messages,
+                            );
+                        } else {
+                            crate::message_context::register_context(
+                                &ctx.variables,
+                                internal_name,
+                                messages,
+                            );
+                        }
                         touched_message_contexts.push(internal_name.to_string());
                         if let Some(history) = history {
                             crate::message_context::merge_archived_history(

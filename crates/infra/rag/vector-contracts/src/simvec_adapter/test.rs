@@ -665,7 +665,7 @@ fn named_collection_round_trips_through_contracts() {
             .with_field(NAMESPACE_KEY, serde_json::json!("kb"))
             .with_field(SOURCE_KEY, serde_json::json!("doc.md"));
         store
-            .upsert("named", &[point.clone()])
+            .upsert("named", std::slice::from_ref(&point))
             .await
             .expect("upsert");
 

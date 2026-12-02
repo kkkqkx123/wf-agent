@@ -12,7 +12,6 @@ use crate::citation::{
     build_citations, check_completeness, render_context, render_no_hits, Citation,
     CitationCompleteness, NoHitContext,
 };
-use crate::config::RagQueryConfig;
 use crate::error::{RagError, Result};
 use crate::llm::PromptTemplates;
 use crate::llm::{map_failure, CompletionLlm};
@@ -224,7 +223,6 @@ fn score_answer(
 }
 
 /// Synthesis invocation bundling the model port and its shaping.
-/// Keeps [`query_and_synthesize`] at seven arguments.
 pub struct SynthesisInvocation<'a, L: ?Sized> {
     /// Model port owned by the host.
     pub llm: &'a L,
@@ -234,37 +232,23 @@ pub struct SynthesisInvocation<'a, L: ?Sized> {
 
 /// Runs the standard read path and synthesizes an answer from its hits.
 pub async fn query_and_synthesize<S, E, L>(
-    store: &S,
-    embedder: &E,
+    retriever: &crate::pipeline::StandardRetriever<'_, S, E>,
     synthesis: SynthesisInvocation<'_, L>,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    query_config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<SynthesizedAnswer>
 where
     S: vector_contracts::VectorStorage + ?Sized,
     E: llm_embedding::provider::EmbeddingProvider + ?Sized,
     L: CompletionLlm + ?Sized,
 {
-    let hits = crate::pipeline::query(
-        store,
-        embedder,
-        collection,
-        namespace,
-        query_text,
-        query_config,
-        extensions,
-    )
-    .await?;
+    let hits = crate::pipeline::query(retriever, query_text).await?;
     synthesize(
         synthesis.llm,
         query_text,
-        namespace,
+        retriever.namespace,
         &hits,
         synthesis.config,
-        extensions,
+        retriever.extensions,
     )
     .await
 }

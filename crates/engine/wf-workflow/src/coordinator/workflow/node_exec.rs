@@ -15,6 +15,7 @@ use wf_types::checkpoint::NodeCheckpointConfig;
 use wf_types::execution::FailurePolicyConfig;
 use wf_types::node::StaticNodeType;
 
+use crate::coordinator::node::NodeExecutionServices;
 use crate::coordinator::NodeCoordinator;
 use crate::entity::WorkflowExecutionEntity;
 use crate::error::{WorkflowError, WorkflowResult};
@@ -161,15 +162,13 @@ impl WorkflowCoordinator {
         // approval accounting below reads through a clone of the shared
         // variable map taken before the future is built.
         let variables = node_ctx.variables.clone();
-        let fut = coordinator.execute_node(
-            entity,
-            handler,
-            node_ctx,
+        let services = NodeExecutionServices {
             event_bus,
-            &self.hooks,
-            self.ctx.hook_handler_registry.as_deref(),
-            self.checkpoint.as_ref(),
-        );
+            hooks: &self.hooks,
+            hook_handler_registry: self.ctx.hook_handler_registry.as_deref(),
+            checkpoint: self.checkpoint.as_ref(),
+        };
+        let fut = coordinator.execute_node(entity, handler, node_ctx, &services);
         // Panic isolation: a panicking handler must surface as a routed node
         // failure instead of aborting the whole execution task.
         let guarded = AssertUnwindSafe(fut).catch_unwind();

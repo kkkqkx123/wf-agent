@@ -290,7 +290,7 @@ impl RagSourceStateStore for MemoryRagSourceStateStore {
                 let state = entry.value();
                 state.collection == collection
                     && state.namespace == namespace
-                    && source.map_or(true, |value| state.source == value)
+                    && source.is_none_or(|value| state.source == value)
             })
             .map(|entry| entry.clone())
             .collect::<Vec<_>>();
@@ -540,9 +540,12 @@ impl RagSourceService {
                 )));
             }
         }
+        let unchanged = known
+            .as_ref()
+            .is_some_and(|state| revision_unchanged(state, &revision));
         let action = if force || known.is_none() {
             RagSourceSyncAction::Insert
-        } else if revision_unchanged(known.as_ref().expect("known state"), &revision) {
+        } else if unchanged {
             RagSourceSyncAction::Skip
         } else {
             RagSourceSyncAction::Update

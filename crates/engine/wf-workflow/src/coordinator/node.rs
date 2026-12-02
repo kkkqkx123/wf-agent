@@ -108,15 +108,26 @@ impl Default for NodeCoordinator {
     }
 }
 
+/// Ambient services for node execution, shared across every node of a run:
+/// event emission, hook handling and checkpoint integration. Built once per
+/// run and threaded through every node instead of repeating four arguments
+/// at each call.
+pub struct NodeExecutionServices<'a> {
+    /// Event bus for emission points; `None` silences event output.
+    pub event_bus: Option<&'a EventBus>,
+    /// Hook definitions visible to emission points.
+    pub hooks: &'a [HookDefinition],
+    /// Registry for hook handlers; `None` runs hooks without handlers.
+    pub hook_handler_registry: Option<&'a HookHandlerRegistry>,
+    /// Checkpoint integration for resumable nodes; `None` disables it.
+    pub checkpoint: Option<&'a WorkflowCheckpointIntegration>,
+}
+
 impl NodeCoordinator {
     pub fn new() -> Self {
         Self
     }
 
-    // Eight inputs, each a distinct channel (identity, handler, context,
-    // buses, hooks, registry, checkpoint); grouping them would only move the
-    // arity into a struct literal at the single call site.
-    #[allow(clippy::too_many_arguments)]
     /// Apply `before-node-execution`: rewrite the node config's runtime
     /// variable parts and the node input.
     ///
@@ -187,11 +198,14 @@ impl NodeCoordinator {
         entity: &WorkflowExecutionEntity,
         handler: &dyn NodeHandler,
         ctx: &mut NodeExecutionContext,
-        event_bus: Option<&EventBus>,
-        hooks: &[HookDefinition],
-        hook_handler_registry: Option<&HookHandlerRegistry>,
-        checkpoint: Option<&WorkflowCheckpointIntegration>,
+        services: &NodeExecutionServices<'_>,
     ) -> WorkflowResult<NodeExecutionResult> {
+        let NodeExecutionServices {
+            event_bus,
+            hooks,
+            hook_handler_registry,
+            checkpoint,
+        } = *services;
         // Static definitions become visible to emission points through the
         // node context; assigned once here where they are in reach.
         ctx.hook_definitions = hooks.to_vec();

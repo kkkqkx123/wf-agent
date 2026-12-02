@@ -47,58 +47,6 @@ pub fn truncate_to_budget(
     wf_execution_shared::message_ops::truncate_to_budget(messages, limit)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wf_types::message::{Message, MessageContentValue, MessageRole};
-
-    fn text(id: &str, body: &str) -> Message {
-        Message {
-            id: id.to_string(),
-            role: MessageRole::User,
-            content: MessageContentValue::Text(body.to_string()),
-            timestamp: 0,
-            tool_call_id: None,
-            tool_name: None,
-            tool_calls: None,
-            thinking: None,
-            thinking_signature: None,
-            metadata: None,
-        }
-    }
-
-    #[test]
-    fn fitting_path_passes_through() {
-        let messages = vec![text("a", "hi")];
-        let (kept, dropped) = truncate_to_budget(messages, 0);
-        assert_eq!(dropped, 0);
-        assert_eq!(kept.len(), 1);
-    }
-
-    #[test]
-    fn over_budget_path_keeps_fitting_suffix_and_reports_dropped() {
-        let messages = vec![
-            text("a", "first message here"),
-            text("b", "second message here"),
-            text("c", "third message here"),
-        ];
-        let full = estimate_projected_messages(&messages);
-        assert!(full > 1);
-        let (kept, dropped) = truncate_to_budget(messages, 1);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].id, "c");
-        assert_eq!(dropped, 2);
-    }
-
-    #[test]
-    fn single_huge_message_still_runs() {
-        let messages = vec![text("only", "a very long message body here")];
-        let (kept, dropped) = truncate_to_budget(messages, 1);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(dropped, 0);
-    }
-}
-
 /// Project the path ending at `leaf`.
 ///
 /// A soft-deleted node contributes nothing itself, but its descendants are
@@ -152,4 +100,56 @@ pub fn project(tree: &ConversationTree, leaf: &str) -> Vec<ProjectedRef> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_types::message::{Message, MessageContentValue, MessageRole};
+
+    fn text(id: &str, body: &str) -> Message {
+        Message {
+            id: id.to_string(),
+            role: MessageRole::User,
+            content: MessageContentValue::Text(body.to_string()),
+            timestamp: 0,
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn fitting_path_passes_through() {
+        let messages = vec![text("a", "hi")];
+        let (kept, dropped) = truncate_to_budget(messages, 0);
+        assert_eq!(dropped, 0);
+        assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn over_budget_path_keeps_fitting_suffix_and_reports_dropped() {
+        let messages = vec![
+            text("a", "first message here"),
+            text("b", "second message here"),
+            text("c", "third message here"),
+        ];
+        let full = estimate_projected_messages(&messages);
+        assert!(full > 1);
+        let (kept, dropped) = truncate_to_budget(messages, 1);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "c");
+        assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn single_huge_message_still_runs() {
+        let messages = vec![text("only", "a very long message body here")];
+        let (kept, dropped) = truncate_to_budget(messages, 1);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(dropped, 0);
+    }
 }

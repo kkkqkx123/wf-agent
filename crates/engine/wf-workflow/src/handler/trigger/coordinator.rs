@@ -425,18 +425,21 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     let engine =
         crate::handler::llm::token_budget::engine_or_builtin(ctx.compaction_engine.as_ref());
     let cancel = ctx.cancellation.clone().unwrap_or_default();
+    let inputs = crate::handler::llm::token_budget::ArrayPlanInputs {
+        variables: &ctx.variables,
+        execution_id: &ctx.execution_id,
+        context_id,
+        context_limit,
+        version,
+        limits: &limits,
+    };
     let Some((plan_items, plan_aggressive, plan_directive)) =
         crate::handler::llm::token_budget::prepare_array_plan(
-            &ctx.variables,
+            &inputs,
             &engine,
-            &ctx.execution_id,
-            context_id,
             &active,
             estimated,
             window,
-            context_limit,
-            version,
-            &limits,
             &cancel,
             ctx.metrics.as_ref(),
         )

@@ -4,45 +4,37 @@ use super::*;
 
 /// Embeds one query and returns ranked hits with optional expansion.
 pub async fn query<S, E>(
-    store: &S,
-    embedder: &E,
-    collection: &str,
-    namespace: &str,
+    retriever: &StandardRetriever<'_, S, E>,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: VectorStorage + ?Sized,
     E: EmbeddingProvider + ?Sized,
 {
     let owned = query_text.to_string();
-    validate_vector_encoding(&owned, config, extensions)?;
-    validate_fusion(config)?;
-    validate_shaping_names(config, extensions)?;
-    let searched = search_variants(
-        store,
-        embedder,
-        collection,
-        namespace,
-        std::slice::from_ref(&owned),
-        config,
-        extensions,
+    validate_vector_encoding(&owned, retriever.config, retriever.extensions)?;
+    validate_fusion(retriever.config)?;
+    validate_shaping_names(retriever.config, retriever.extensions)?;
+    let searched = search_variants(retriever, std::slice::from_ref(&owned)).await?;
+    let advised = apply_configured_shaping(
+        searched.hits,
+        query_text,
+        retriever.config,
+        retriever.extensions,
+    )?;
+    postprocess(
+        retriever.store,
+        retriever.collection,
+        advised,
+        retriever.config,
     )
-    .await?;
-    let advised = apply_configured_shaping(searched.hits, query_text, config, extensions)?;
-    postprocess(store, collection, advised, config).await
+    .await
 }
 
 /// Embeds several query variants and fuses the hit lists before expansion.
 pub async fn query_multi<S, E>(
-    store: &S,
-    embedder: &E,
-    collection: &str,
-    namespace: &str,
+    retriever: &StandardRetriever<'_, S, E>,
     query_texts: &[String],
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: VectorStorage + ?Sized,
@@ -54,23 +46,25 @@ where
         ));
     }
     for variant in query_texts {
-        validate_vector_encoding(variant, config, extensions)?;
+        validate_vector_encoding(variant, retriever.config, retriever.extensions)?;
     }
-    validate_fusion(config)?;
-    validate_shaping_names(config, extensions)?;
-    let searched = search_variants(
-        store,
-        embedder,
-        collection,
-        namespace,
-        query_texts,
-        config,
-        extensions,
-    )
-    .await?;
+    validate_fusion(retriever.config)?;
+    validate_shaping_names(retriever.config, retriever.extensions)?;
+    let searched = search_variants(retriever, query_texts).await?;
     let representative = query_texts.first().map(String::as_str).unwrap_or("");
-    let advised = apply_configured_shaping(searched.hits, representative, config, extensions)?;
-    postprocess(store, collection, advised, config).await
+    let advised = apply_configured_shaping(
+        searched.hits,
+        representative,
+        retriever.config,
+        retriever.extensions,
+    )?;
+    postprocess(
+        retriever.store,
+        retriever.collection,
+        advised,
+        retriever.config,
+    )
+    .await
 }
 
 /// Blends dense retrieval with the keyword index.
@@ -79,14 +73,9 @@ where
 /// as the dense side; fusion follows [`RagQueryConfig::fusion`] with the
 /// keyword weight applied in weighted mode.
 pub async fn query_hybrid<S, E, K>(
-    store: &S,
+    retriever: &StandardRetriever<'_, S, E>,
     keyword: &K,
-    embedder: &E,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: VectorStorage + ?Sized,
@@ -99,32 +88,26 @@ where
         ));
     }
     let owned = query_text.to_string();
-    validate_vector_encoding(&owned, config, extensions)?;
+    let config = retriever.config;
+    validate_vector_encoding(&owned, config, retriever.extensions)?;
     validate_fusion(config)?;
-    validate_shaping_names(config, extensions)?;
-    let searched = search_variants(
-        store,
-        embedder,
-        collection,
-        namespace,
-        std::slice::from_ref(&owned),
-        config,
-        extensions,
-    )
-    .await?;
+    validate_shaping_names(config, retriever.extensions)?;
+    let searched = search_variants(retriever, std::slice::from_ref(&owned)).await?;
     let fused = if config.keyword_candidates > 0 {
-        let filter = query_filter(namespace, config);
-        let scope = KeywordScope::new().with_namespace(namespace);
+        let filter = query_filter(retriever.namespace, config);
+        let scope = KeywordScope::new().with_namespace(retriever.namespace);
         let candidate_limit = config
             .keyword_candidates
             .saturating_mul(KEYWORD_CANDIDATE_OVERFETCH)
             .max(config.keyword_candidates);
         let request = KeywordQuery::new(query_text, candidate_limit).with_scope(scope);
-        let keyword_hits =
-            keyword_chunks(&keyword.search(collection, &request).await?, Some(&filter))
-                .into_iter()
-                .take(config.keyword_candidates)
-                .collect::<Vec<_>>();
+        let keyword_hits = keyword_chunks(
+            &keyword.search(retriever.collection, &request).await?,
+            Some(&filter),
+        )
+        .into_iter()
+        .take(config.keyword_candidates)
+        .collect::<Vec<_>>();
         if keyword_hits.is_empty() {
             searched.hits
         } else {
@@ -136,8 +119,14 @@ where
     } else {
         searched.hits
     };
-    let advised = apply_configured_shaping(fused, query_text, config, extensions)?;
-    postprocess(store, collection, advised, config).await
+    let advised = apply_configured_shaping(fused, query_text, config, retriever.extensions)?;
+    postprocess(
+        retriever.store,
+        retriever.collection,
+        advised,
+        retriever.config,
+    )
+    .await
 }
 
 /// Fuses dense and keyword hits with the configured strategy.
@@ -185,13 +174,8 @@ pub(crate) fn validate_fusion(config: &RagQueryConfig) -> Result<()> {
 /// Latency covers embedding, search and post-processing; candidate
 /// counts cover the fused list before expansion.
 pub async fn query_with_metrics<S, E>(
-    store: &S,
-    embedder: &E,
-    collection: &str,
-    namespace: &str,
+    retriever: &StandardRetriever<'_, S, E>,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<(Vec<RetrievedChunk>, RetrievalMetrics)>
 where
     S: VectorStorage + ?Sized,
@@ -199,24 +183,17 @@ where
 {
     let started = std::time::Instant::now();
     let owned = query_text.to_string();
-    validate_vector_encoding(&owned, config, extensions)?;
+    let config = retriever.config;
+    validate_vector_encoding(&owned, config, retriever.extensions)?;
     validate_fusion(config)?;
-    validate_shaping_names(config, extensions)?;
-    let searched = search_variants(
-        store,
-        embedder,
-        collection,
-        namespace,
-        std::slice::from_ref(&owned),
-        config,
-        extensions,
-    )
-    .await?;
+    validate_shaping_names(config, retriever.extensions)?;
+    let searched = search_variants(retriever, std::slice::from_ref(&owned)).await?;
     let lists = searched.lists;
     let requested = candidate_limit(config) * lists;
     let returned = searched.fused_len;
-    let advised = apply_configured_shaping(searched.hits, query_text, config, extensions)?;
-    let hits = postprocess(store, collection, advised, config).await?;
+    let advised =
+        apply_configured_shaping(searched.hits, query_text, config, retriever.extensions)?;
+    let hits = postprocess(retriever.store, retriever.collection, advised, config).await?;
     let metrics = RetrievalMetrics {
         latency_ms: started.elapsed().as_millis() as u64,
         candidates_requested: requested,
@@ -239,14 +216,9 @@ where
 
 /// Queries, reranks and reports metrics including rank displacement.
 pub async fn query_with_rerank_metrics<S, E, R>(
-    store: &S,
-    embedder: &E,
+    retriever: &StandardRetriever<'_, S, E>,
     rerank: RerankInvocation<'_, R>,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<(Vec<RankedChunk>, RetrievalMetrics)>
 where
     S: VectorStorage + ?Sized,
@@ -254,16 +226,14 @@ where
     R: RerankProvider + ?Sized,
 {
     let started = std::time::Instant::now();
-    let (hits, mut metrics) = query_with_metrics(
-        store, embedder, collection, namespace, query_text, config, extensions,
-    )
-    .await?;
+    let (hits, mut metrics) = query_with_metrics(retriever, query_text).await?;
     let before: Vec<String> = hits.iter().map(|hit| hit.chunk_id.clone()).collect();
-    let top_n = config
+    let top_n = retriever
+        .config
         .rerank
         .as_ref()
         .map(|options| options.top_n)
-        .unwrap_or(config.top_k);
+        .unwrap_or(retriever.config.top_k);
     let ranked = rerank_hits(
         rerank.provider,
         query_text,
@@ -285,7 +255,6 @@ where
 }
 
 /// Rerank invocation bundling the provider and its runtime shaping.
-/// Keeps [`query_with_rerank`] at seven arguments.
 pub struct RerankInvocation<'a, R: ?Sized> {
     /// Rerank provider.
     pub provider: &'a R,
@@ -297,14 +266,9 @@ pub struct RerankInvocation<'a, R: ?Sized> {
 
 /// Queries and reranks, returning ranked chunks.
 pub async fn query_with_rerank<S, E, R>(
-    store: &S,
-    embedder: &E,
+    retriever: &StandardRetriever<'_, S, E>,
     rerank: RerankInvocation<'_, R>,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RankedChunk>>
 where
     S: VectorStorage + ?Sized,
@@ -316,15 +280,13 @@ where
             "query must not be empty".to_string(),
         ));
     }
-    let hits = query(
-        store, embedder, collection, namespace, query_text, config, extensions,
-    )
-    .await?;
-    let top_n = config
+    let hits = query(retriever, query_text).await?;
+    let top_n = retriever
+        .config
         .rerank
         .as_ref()
         .map(|options| options.top_n)
-        .unwrap_or(config.top_k);
+        .unwrap_or(retriever.config.top_k);
     rerank_hits(
         rerank.provider,
         query_text,
@@ -368,18 +330,19 @@ pub(crate) struct SearchedHits {
 }
 
 pub(crate) async fn search_variants<S, E>(
-    store: &S,
-    embedder: &E,
-    collection: &str,
-    namespace: &str,
+    retriever: &StandardRetriever<'_, S, E>,
     variants: &[String],
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<SearchedHits>
 where
     S: VectorStorage + ?Sized,
     E: EmbeddingProvider + ?Sized,
 {
+    let config = retriever.config;
+    let extensions = retriever.extensions;
+    let namespace = retriever.namespace;
+    let store = retriever.store;
+    let embedder = retriever.embedder;
+    let collection = retriever.collection;
     if namespace.is_empty() {
         return Err(RagError::InvalidInput(
             "namespace must not be empty".to_string(),

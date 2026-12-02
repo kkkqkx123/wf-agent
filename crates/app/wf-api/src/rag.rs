@@ -1712,18 +1712,17 @@ mod tests {
             keyword_candidates: 5,
             ..Default::default()
         };
-        let hits = wf_rag::pipeline::query_hybrid(
-            &store,
-            &keyword,
-            &embedder,
-            "kb",
-            "kb",
-            "ownership",
-            &config,
-            &wf_rag::RetrievalExtensions::new(),
-        )
-        .await
-        .expect("hybrid");
+        let retriever = wf_rag::pipeline::StandardRetriever {
+            store: &store,
+            embedder: &embedder,
+            collection: "kb",
+            namespace: "kb",
+            config: &config,
+            extensions: &wf_rag::RetrievalExtensions::new(),
+        };
+        let hits = wf_rag::pipeline::query_hybrid(&retriever, &keyword, "ownership")
+            .await
+            .expect("hybrid");
         assert!(!hits.is_empty());
         assert_eq!(hits[0].source, "rust.md");
     }

@@ -125,12 +125,13 @@ pub(crate) fn validate_ingest_encoding(
             "unknown vector encoding '{name}'"
         )));
     }
-    if config.vector_kind != VectorKind::Dense && config.vector_kind != VectorKind::Multi {
-        if config.sparse_max_index == Some(0) {
-            return Err(RagError::InvalidInput(
-                "sparse_max_index must be positive".to_string(),
-            ));
-        }
+    if config.sparse_max_index == Some(0)
+        && config.vector_kind != VectorKind::Dense
+        && config.vector_kind != VectorKind::Multi
+    {
+        return Err(RagError::InvalidInput(
+            "sparse_max_index must be positive".to_string(),
+        ));
     }
     Ok(())
 }

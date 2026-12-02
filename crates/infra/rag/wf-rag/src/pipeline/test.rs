@@ -123,6 +123,22 @@ impl wf_plugin_sdk::PluginPostprocessor for ReversePostprocessor {
     }
 }
 
+fn test_retriever<'a>(
+    store: &'a InMemoryVectorStore,
+    embedder: &'a UnitEmbedder,
+    config: &'a RagQueryConfig,
+    extensions: &'a crate::plugin::RetrievalExtensions,
+) -> StandardRetriever<'a, InMemoryVectorStore, UnitEmbedder> {
+    StandardRetriever {
+        store,
+        embedder,
+        collection: "kb",
+        namespace: "kb",
+        config,
+        extensions,
+    }
+}
+
 #[tokio::test]
 async fn conditions_and_shaping_apply_on_read_path() {
     let extensions = crate::plugin::RetrievalExtensions::new();
@@ -152,26 +168,16 @@ async fn conditions_and_shaping_apply_on_read_path() {
         ..RagQueryConfig::default()
     };
     let hits = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &config, &extensions),
         "rust ownership",
-        &config,
-        &extensions,
     )
     .await
     .expect("query");
     assert!(!hits.is_empty());
     assert!(hits.iter().all(|hit| hit.source == "b.md"));
     let plain = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "rust ownership",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("query");
@@ -202,13 +208,8 @@ async fn ingest_then_query_roundtrip() {
     assert!(stats.chunks >= 2);
 
     let hits = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "rust ownership",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("query");
@@ -299,13 +300,8 @@ async fn cleaning_applies_before_chunking() {
     .expect("ingest");
     assert_eq!(stats.documents, 1);
     let hits = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "beta",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("query");
@@ -334,26 +330,16 @@ async fn hybrid_query_blends_keyword_signal() {
         ..RagQueryConfig::default()
     };
     let hits = query_hybrid(
-        &store,
+        &test_retriever(&store, &embedder, &config, &extensions),
         &keyword,
-        &embedder,
-        "kb",
-        "kb",
         "ownership",
-        &config,
-        &extensions,
     )
     .await
     .expect("hybrid");
     assert!(!hits.is_empty());
     let (ranked, metrics) = query_with_metrics(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "ownership",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("metrics");
@@ -371,13 +357,8 @@ async fn unknown_shaping_name_fails() {
         ..RagQueryConfig::default()
     };
     let err = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &config, &extensions),
         "ownership",
-        &config,
-        &extensions,
     )
     .await
     .expect_err("unknown shaping must fail");
@@ -481,13 +462,8 @@ async fn extractor_merges_and_splitter_replaces() {
         );
     }
     let hits = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "first",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("query");
@@ -546,24 +522,14 @@ async fn postprocessor_shapes_hits_and_unknown_fails() {
         ..RagQueryConfig::default()
     };
     let plain = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &RagQueryConfig::default(), &extensions),
         "routines",
-        &RagQueryConfig::default(),
-        &extensions,
     )
     .await
     .expect("query");
     let shaped = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &config, &extensions),
         "routines",
-        &config,
-        &extensions,
     )
     .await
     .expect("shaped query");
@@ -573,11 +539,12 @@ async fn postprocessor_shapes_hits_and_unknown_fails() {
         postprocessor: Some("missing-post".to_string()),
         ..RagQueryConfig::default()
     };
-    assert!(
-        query(&store, &embedder, "kb", "kb", "routines", &bad, &extensions)
-            .await
-            .is_err()
-    );
+    assert!(query(
+        &test_retriever(&store, &embedder, &bad, &extensions),
+        "routines"
+    )
+    .await
+    .is_err());
     extensions.clear_postprocessors();
 }
 
@@ -592,13 +559,8 @@ async fn unknown_encoding_name_fails() {
         ..RagQueryConfig::default()
     };
     let err = query(
-        &store,
-        &embedder,
-        "kb",
-        "kb",
+        &test_retriever(&store, &embedder, &config, &extensions),
         "ownership",
-        &config,
-        &extensions,
     )
     .await
     .expect_err("unknown encoding must fail");
@@ -656,9 +618,12 @@ async fn sparse_encoding_ingests_and_queries() {
         sparse_candidates: Some(5),
         ..RagQueryConfig::default()
     };
-    let hits = query(&store, &embedder, "kb", "kb", "rust", &config, &extensions)
-        .await
-        .expect("sparse query");
+    let hits = query(
+        &test_retriever(&store, &embedder, &config, &extensions),
+        "rust",
+    )
+    .await
+    .expect("sparse query");
     assert!(!hits.is_empty());
     assert_eq!(hits[0].source, "rust.md");
     let page = store
@@ -755,17 +720,17 @@ async fn named_encoding_ingests_and_fuses_space_lists() {
         top_k: 5,
         ..RagQueryConfig::default()
     };
-    let (hits, metrics) = query_with_metrics(
-        &store,
-        &embedder,
-        "named-kb",
-        "kb",
-        "rust",
-        &query_config,
-        &extensions,
-    )
-    .await
-    .expect("named query");
+    let retriever = StandardRetriever {
+        store: &store,
+        embedder: &embedder,
+        collection: "named-kb",
+        namespace: "kb",
+        config: &query_config,
+        extensions: &extensions,
+    };
+    let (hits, metrics) = query_with_metrics(&retriever, "rust")
+        .await
+        .expect("named query");
     assert!(!hits.is_empty());
     assert_eq!(metrics.target_space.as_deref(), Some("title"));
     assert_eq!(
@@ -780,17 +745,15 @@ async fn named_encoding_ingests_and_fuses_space_lists() {
         },
         ..query_config
     };
-    assert!(query(
-        &store,
-        &embedder,
-        "named-kb",
-        "kb",
-        "rust",
-        &weighted,
-        &extensions
-    )
-    .await
-    .is_err());
+    let retriever = StandardRetriever {
+        store: &store,
+        embedder: &embedder,
+        collection: "named-kb",
+        namespace: "kb",
+        config: &weighted,
+        extensions: &extensions,
+    };
+    assert!(query(&retriever, "rust").await.is_err());
     extensions.clear_vector_encodings();
     let _ = std::fs::remove_dir_all(&dir);
 }

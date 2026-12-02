@@ -236,17 +236,15 @@ impl StepJob {
                 continue;
             };
             events::turn_started(&self.ctx, &self.session_id, &turn_id, &node_id, &parent);
-            let answer = turn::generate_answer(
-                &self.ctx,
-                &self.session_id,
-                &turn_id,
-                &node_id,
-                &self.profile_id,
-                &self.allowed_tools,
-                &self.cancel,
-                &self.runtime,
-            )
-            .await;
+            let request = turn::GenerateRequest {
+                ctx: &self.ctx,
+                session_id: &self.session_id,
+                turn_id: &turn_id,
+                node_id: &node_id,
+                allowed_tools: &self.allowed_tools,
+                cancel: &self.cancel,
+            };
+            let answer = turn::generate_answer(&request, &self.profile_id, &self.runtime).await;
             let state = answer.state;
             turn::converge_answer(
                 &self.ctx,

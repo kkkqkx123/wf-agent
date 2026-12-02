@@ -415,17 +415,15 @@ struct Driver {
 
 impl Driver {
     async fn run(self) {
-        let answer = generate_answer(
-            &self.ctx,
-            &self.session_id,
-            &self.turn_id,
-            &self.node_id,
-            &self.profile_id,
-            &self.allowed_tools,
-            &self.cancel,
-            &self.runtime,
-        )
-        .await;
+        let request = GenerateRequest {
+            ctx: &self.ctx,
+            session_id: &self.session_id,
+            turn_id: &self.turn_id,
+            node_id: &self.node_id,
+            allowed_tools: &self.allowed_tools,
+            cancel: &self.cancel,
+        };
+        let answer = generate_answer(&request, &self.profile_id, &self.runtime).await;
         converge_answer(
             &self.ctx,
             &self.session_id,
@@ -440,21 +438,40 @@ impl Driver {
     }
 }
 
+/// Shared inputs for one node generation: session/turn/node identity plus
+/// the tooling, cancellation and session the generator needs. Both the turn
+/// driver and the stepper build it so the request assembly cannot drift.
+pub(crate) struct GenerateRequest<'a> {
+    /// Request-scoped services: gateway, middleware and task registry.
+    pub ctx: &'a ApiContext,
+    /// Session the turn belongs to.
+    pub session_id: &'a str,
+    /// Turn under generation.
+    pub turn_id: &'a str,
+    /// Node being regenerated.
+    pub node_id: &'a str,
+    /// Allow-listed tools; empty means plain streaming answer.
+    pub allowed_tools: &'a [String],
+    /// Cooperative cancellation for the generation.
+    pub cancel: &'a CancellationToken,
+}
+
 /// Assemble the request for a node and stream the answer.
 ///
 /// Shared by the turn driver and the stepper: both regenerate one node from its
 /// path, so both must build the request the same way.
 pub(crate) async fn generate_answer(
-    ctx: &ApiContext,
-    session_id: &str,
-    turn_id: &str,
-    node_id: &str,
+    request: &GenerateRequest<'_>,
     profile_id: &str,
-    allowed_tools: &[String],
-    cancel: &CancellationToken,
     runtime: &Arc<SessionRuntime>,
 ) -> GeneratedAnswer {
-    let (request, base) = {
+    let ctx = request.ctx;
+    let session_id = request.session_id;
+    let turn_id = request.turn_id;
+    let node_id = request.node_id;
+    let allowed_tools = request.allowed_tools;
+    let cancel = request.cancel;
+    let (prepared, base) = {
         let runtime = runtime.clone();
         let _guard = runtime.write().await;
         match prepare_request(ctx, session_id, node_id, profile_id, allowed_tools).await {
@@ -474,30 +491,20 @@ pub(crate) async fn generate_answer(
         &ctx.chat_host().middleware_chain(),
         purpose,
         0,
-        &request,
+        &prepared,
     )
     .await;
-    let request = shaped.0.as_ref();
+    let prepared = shaped.0.as_ref();
 
     // A configured tool allow-list opts this turn into the narrow, non-streaming
     // read-only round. Without one the path stays streaming.
     if !allowed_tools.is_empty() {
-        return generate_readonly_answer(
-            ctx,
-            session_id,
-            turn_id,
-            node_id,
-            request,
-            &base,
-            allowed_tools,
-            cancel,
-        )
-        .await;
+        return generate_readonly_answer(request, prepared, &base).await;
     }
 
     let mut stream = match ctx
         .llm_gateway
-        .generate_stream(request, Some(cancel.clone()))
+        .generate_stream(prepared, Some(cancel.clone()))
         .await
     {
         Ok(stream) => stream,
@@ -588,15 +595,16 @@ pub(crate) async fn generate_answer(
 /// as a single `turn_delta` and each executed tool as a `turn_tool` frame; the
 /// round-trip messages are carried back for `reply.trace` archival.
 async fn generate_readonly_answer(
-    ctx: &ApiContext,
-    session_id: &str,
-    turn_id: &str,
-    node_id: &str,
-    request: &wf_types::llm::LlmRequest,
+    request: &GenerateRequest<'_>,
+    prepared: &wf_types::llm::LlmRequest,
     base: &str,
-    allowed_tools: &[String],
-    cancel: &CancellationToken,
 ) -> GeneratedAnswer {
+    let ctx = request.ctx;
+    let session_id = request.session_id;
+    let turn_id = request.turn_id;
+    let node_id = request.node_id;
+    let allowed_tools = request.allowed_tools;
+    let cancel = request.cancel;
     if cancel.is_cancelled() {
         let mut interrupted = GeneratedAnswer::interrupted();
         interrupted.error = Some("cancelled".to_string());
@@ -606,7 +614,7 @@ async fn generate_readonly_answer(
     let outcome = match wf_chat::generate_readonly_turn(
         &ctx.llm_gateway,
         &ctx.tool_registry,
-        request,
+        prepared,
         allowed_tools,
         None,
         turn_id,

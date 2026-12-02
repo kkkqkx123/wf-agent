@@ -16,6 +16,7 @@ use crate::error::{RagError, Result};
 use crate::llm::CompletionLlm;
 use llm_rerank::provider::RerankRuntimeConfig;
 
+use crate::pipeline::StandardRetriever;
 use crate::rerank_adapter::{rerank_hits, RankedChunk};
 use crate::retriever::RetrievedChunk;
 use crate::rewrite::{rewrite_with_fallback, QueryRewriter};
@@ -69,16 +70,15 @@ where
     ) -> Result<SynthesizedAnswer> {
         let query = ensure_query(query_text)?;
         let variants = rewrite_with_fallback(rewriter, query).await;
-        let hits = crate::pipeline::query_multi(
-            self.store,
-            self.flow.embedder,
-            self.flow.collection,
-            self.flow.namespace,
-            &variants,
-            self.flow.query_config,
-            self.flow.extensions,
-        )
-        .await?;
+        let retriever = StandardRetriever {
+            store: self.store,
+            embedder: self.flow.embedder,
+            collection: self.flow.collection,
+            namespace: self.flow.namespace,
+            config: self.flow.query_config,
+            extensions: self.flow.extensions,
+        };
+        let hits = crate::pipeline::query_multi(&retriever, &variants).await?;
         synthesize(
             self.flow.llm,
             query,
@@ -178,13 +178,13 @@ fn ensure_query(query: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-async fn apply_rerank<R: ?Sized>(
+async fn apply_rerank<R>(
     pass: Option<&RerankPass<'_, R>>,
     query: &str,
     hits: Vec<RetrievedChunk>,
 ) -> Vec<RetrievedChunk>
 where
-    R: llm_rerank::provider::RerankProvider,
+    R: llm_rerank::provider::RerankProvider + ?Sized,
 {
     let Some(pass) = pass else {
         return hits;
@@ -230,16 +230,15 @@ where
 {
     let query = ensure_query(query_text)?;
     let variants = rewrite_with_fallback(rewriter, query).await;
-    let hits = crate::pipeline::query_multi(
+    let retriever = StandardRetriever {
         store,
-        flow.embedder,
-        flow.collection,
-        flow.namespace,
-        &variants,
-        flow.query_config,
+        embedder: flow.embedder,
+        collection: flow.collection,
+        namespace: flow.namespace,
+        config: flow.query_config,
         extensions,
-    )
-    .await?;
+    };
+    let hits = crate::pipeline::query_multi(&retriever, &variants).await?;
     let hits = apply_rerank(rerank, query, hits).await;
     synthesize(
         flow.llm,
@@ -271,16 +270,15 @@ where
     let variants =
         crate::transform::decompose_questions(flow.llm, query, max_sub, &flow.query_config.prompts)
             .await;
-    let hits = crate::pipeline::query_multi(
+    let retriever = StandardRetriever {
         store,
-        flow.embedder,
-        flow.collection,
-        flow.namespace,
-        &variants,
-        flow.query_config,
+        embedder: flow.embedder,
+        collection: flow.collection,
+        namespace: flow.namespace,
+        config: flow.query_config,
         extensions,
-    )
-    .await?;
+    };
+    let hits = crate::pipeline::query_multi(&retriever, &variants).await?;
     let hits = apply_rerank(rerank, query, hits).await;
     synthesize(
         flow.llm,
@@ -311,17 +309,15 @@ where
     R: llm_rerank::provider::RerankProvider + ?Sized,
 {
     let query = ensure_query(query_text)?;
-    let hits = crate::transform::query_with_hyde(
+    let retriever = StandardRetriever {
         store,
-        flow.embedder,
-        flow.llm,
-        flow.collection,
-        flow.namespace,
-        query,
-        flow.query_config,
+        embedder: flow.embedder,
+        collection: flow.collection,
+        namespace: flow.namespace,
+        config: flow.query_config,
         extensions,
-    )
-    .await?;
+    };
+    let hits = crate::transform::query_with_hyde(&retriever, flow.llm, query).await?;
     let hits = apply_rerank(rerank, query, hits).await;
     synthesize(
         flow.llm,

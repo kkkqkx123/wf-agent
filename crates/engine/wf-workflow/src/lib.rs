@@ -43,7 +43,8 @@ pub use checkpoint::{
     NodeCheckpointStrategy, WorkflowCheckpointIntegration, WorkflowCheckpointTiming,
 };
 pub use coordinator::{
-    NodeCoordinator, WorkflowCoordinator, WorkflowExecutionParams, WorkflowLifecycleCoordinator,
+    NodeCoordinator, NodeExecutionServices, WorkflowCoordinator, WorkflowExecutionParams,
+    WorkflowLifecycleCoordinator,
 };
 pub use degradation::{emit_data_degradation, DATA_DEGRADED_EVENT};
 pub use entity::WorkflowExecutionEntity;

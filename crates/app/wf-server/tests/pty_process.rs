@@ -90,9 +90,11 @@ async fn pty_child_streams_input_and_is_reaped_on_shutdown() {
         DirectoryContext::with_default(DirectoryConfig::default(), workspace.path())
             .expect("directory scope"),
     );
-    let mut config = ServerConfig::default();
-    config.bind_addr = "127.0.0.1:0".parse().expect("loopback bind address");
-    config.shutdown_drain_secs = 0;
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().expect("loopback bind address"),
+        shutdown_drain_secs: 0,
+        ..ServerConfig::default()
+    };
 
     let handle = serve_api_with_config(ctx, &config, dirs)
         .await

@@ -149,16 +149,15 @@ where
                 target.name
             )));
         }
-        let hits = crate::pipeline::query(
+        let retriever = crate::pipeline::StandardRetriever {
             store,
             embedder,
-            &target.collection,
-            &target.namespace,
-            query_text,
-            query_config,
+            collection: &target.collection,
+            namespace: &target.namespace,
+            config: query_config,
             extensions,
-        )
-        .await?;
+        };
+        let hits = crate::pipeline::query(&retriever, query_text).await?;
         weighted.push((target.weight.max(0.0), hits));
     }
     let fused = fuse_scoped(weighted, &router.fusion);

@@ -99,17 +99,18 @@ async fn eval_set_reruns_with_full_recall() {
 
     let mut outcomes = Vec::new();
     for case in &set.cases {
-        let hits = wf_rag::pipeline::query(
-            &store,
-            &embedder,
-            &set.collection,
-            &case.namespace,
-            &case.query,
-            &RagQueryConfig::default(),
-            &extensions,
-        )
-        .await
-        .expect("query");
+        let config = RagQueryConfig::default();
+        let retriever = wf_rag::pipeline::StandardRetriever {
+            store: &store,
+            embedder: &embedder,
+            collection: &set.collection,
+            namespace: &case.namespace,
+            config: &config,
+            extensions: &extensions,
+        };
+        let hits = wf_rag::pipeline::query(&retriever, &case.query)
+            .await
+            .expect("query");
         outcomes.push(score_case(case, &hits));
     }
     let summary = summarize(&outcomes);

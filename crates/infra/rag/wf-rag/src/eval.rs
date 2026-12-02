@@ -117,16 +117,15 @@ where
         } else {
             &case.namespace
         };
-        let hits = crate::pipeline::query(
+        let retriever = crate::pipeline::StandardRetriever {
             store,
             embedder,
             collection,
-            scope,
-            &case.query,
+            namespace: scope,
             config,
             extensions,
-        )
-        .await?;
+        };
+        let hits = crate::pipeline::query(&retriever, &case.query).await?;
         outcomes.push(score_case(case, &hits));
     }
     let summary = summarize(&outcomes);

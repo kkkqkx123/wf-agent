@@ -117,12 +117,12 @@ pub(crate) async fn handle_list_node_templates(
                 .filter(|template| {
                     node_type
                         .as_ref()
-                        .map_or(true, |expected| template.node_type == *expected)
+                        .is_none_or(|expected| template.node_type == *expected)
                 })
                 .filter(|template| {
                     needle
                         .as_ref()
-                        .map_or(true, |value| template.name.to_lowercase().contains(value))
+                        .is_none_or(|value| template.name.to_lowercase().contains(value))
                 })
                 .skip(offset as usize)
                 .take(fetch_size(limit) as usize)

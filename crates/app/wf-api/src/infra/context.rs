@@ -344,10 +344,12 @@ impl ApiContext {
     }
 
     /// Attach the file checkpoint manager. When attached:
+    ///
     /// - workflow/agent checkpoint coordinators create/restore file
     ///   snapshots alongside execution checkpoints,
     /// - the shared handler set is rebuilt so script handlers capture their
     ///   workspace changes onto the executing actor partition.
+    ///
     /// Apply before the retrieval handler wiring below; the rebuild drops
     /// previously registered retrieval handlers.
     pub fn with_file_checkpoint_manager(

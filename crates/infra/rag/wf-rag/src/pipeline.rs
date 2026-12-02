@@ -97,30 +97,12 @@ where
 {
     /// Runs the standard read path and returns fused hits.
     pub async fn retrieve(&self, query_text: &str) -> Result<Vec<RetrievedChunk>> {
-        query(
-            self.store,
-            self.embedder,
-            self.collection,
-            self.namespace,
-            query_text,
-            self.config,
-            self.extensions,
-        )
-        .await
+        query(self, query_text).await
     }
 
     /// Runs the standard read path with several variants fused once.
     pub async fn retrieve_multi(&self, query_texts: &[String]) -> Result<Vec<RetrievedChunk>> {
-        query_multi(
-            self.store,
-            self.embedder,
-            self.collection,
-            self.namespace,
-            query_texts,
-            self.config,
-            self.extensions,
-        )
-        .await
+        query_multi(self, query_texts).await
     }
 
     /// Runs the standard read path and returns hits with retrieval metrics.
@@ -128,16 +110,7 @@ where
         &self,
         query_text: &str,
     ) -> Result<(Vec<RetrievedChunk>, RetrievalMetrics)> {
-        query_with_metrics(
-            self.store,
-            self.embedder,
-            self.collection,
-            self.namespace,
-            query_text,
-            self.config,
-            self.extensions,
-        )
-        .await
+        query_with_metrics(self, query_text).await
     }
 
     /// Blends keyword recall into the standard read path.
@@ -149,17 +122,7 @@ where
     where
         K: keyword_contracts::KeywordIndex + ?Sized,
     {
-        query_hybrid(
-            self.store,
-            keyword,
-            self.embedder,
-            self.collection,
-            self.namespace,
-            query_text,
-            self.config,
-            self.extensions,
-        )
-        .await
+        query_hybrid(self, keyword, query_text).await
     }
 
     /// Fans out to routed scopes and fuses their hit lists once.

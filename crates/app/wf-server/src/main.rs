@@ -350,9 +350,8 @@ mod tests {
         for raw in ["false", "0", "NO"] {
             std::env::set_var("WF_USER_GIT_ENABLED", raw);
             let (config, _) = build_runtime_config(&args());
-            assert_eq!(
-                config.user_git.expect("user git config").enabled,
-                false,
+            assert!(
+                !config.user_git.expect("user git config").enabled,
                 "{raw} must disable workspace routes"
             );
         }

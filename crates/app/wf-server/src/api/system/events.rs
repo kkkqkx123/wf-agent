@@ -766,10 +766,7 @@ pub(crate) async fn handle_event_stream(
     // Keep the admission guard in the stream state: it is released when the
     // client disconnects, the stream ends, or the response is dropped.
     let guarded = futures::stream::unfold((stream, guard), |(mut stream, guard)| async move {
-        match stream.next().await {
-            Some(item) => Some((item, (stream, guard))),
-            None => None,
-        }
+        stream.next().await.map(|item| (item, (stream, guard)))
     });
     sse_response(guarded)
 }

@@ -152,22 +152,44 @@ pub(crate) fn engine_or_builtin(
     }
 }
 
+/// Shared inputs for array-plan decisions on one context.
+///
+/// Planning (`plan_with_engine_on_variables`) and finalization
+/// (`finalize_decided_plan`) always run on the same variable store,
+/// execution, context identity, limits and version. Bundling them keeps
+/// every emission site (reader, writer, trigger) on the same contract
+/// instead of repeating five arguments at each call.
+pub(crate) struct ArrayPlanInputs<'a> {
+    /// Variable store carrying the context blocks.
+    pub variables: &'a Arc<dashmap::DashMap<String, Value>>,
+    /// Execution the plan belongs to.
+    pub execution_id: &'a wf_types::Id,
+    /// Context the arrays belong to.
+    pub context_id: &'a str,
+    /// Model window the plan is budgeted against.
+    pub context_limit: u64,
+    /// Compaction generation; guards against stale write-backs.
+    pub version: u64,
+    /// Array shaping limits.
+    pub limits: &'a wf_types::config::limits::CompactionLimits,
+}
+
 /// Engine decision for one named array over variable-map state.
 /// Node and trigger emitters share this path so custom engines apply on
 /// every emission site instead of the trigger path bypassing them.
-#[allow(clippy::too_many_arguments)]
 async fn plan_with_engine_on_variables(
-    variables: &Arc<dashmap::DashMap<String, Value>>,
+    inputs: &ArrayPlanInputs<'_>,
     engine: &Arc<dyn wf_execution_shared::CompactionEngine>,
-    execution_id: &wf_types::Id,
-    context_id: &str,
     hot: u64,
     window: u64,
-    context_limit: u64,
-    version: u64,
-    limits: &wf_types::config::limits::CompactionLimits,
     cancel: &CancellationToken,
 ) -> Option<ArrayPlan> {
+    let variables = inputs.variables;
+    let execution_id = inputs.execution_id;
+    let context_id = inputs.context_id;
+    let context_limit = inputs.context_limit;
+    let version = inputs.version;
+    let limits = inputs.limits;
     let active = message_context::get_context(variables, context_id);
     if active.is_empty() {
         return None;
@@ -319,20 +341,17 @@ fn record_plan_capped_shared(metrics: Option<&Arc<wf_metrics::MetricsRegistry>>)
 /// and trigger window branches so the fallback and pending contract
 /// cannot drift between emission sites.
 fn finalize_decided_plan(
-    variables: &Arc<dashmap::DashMap<String, Value>>,
-    context_id: &str,
+    inputs: &ArrayPlanInputs<'_>,
     context_messages: &[wf_types::message::Message],
     estimated: u64,
-    context_limit: u64,
-    version: u64,
-    limits: &wf_types::config::limits::CompactionLimits,
     decided: ArrayPlan,
     metrics: Option<&Arc<wf_metrics::MetricsRegistry>>,
-) -> (
-    Vec<wf_execution_shared::CompactionPlanItem>,
-    bool,
-    String,
-) {
+) -> (Vec<wf_execution_shared::CompactionPlanItem>, bool, String) {
+    let variables = inputs.variables;
+    let context_id = inputs.context_id;
+    let context_limit = inputs.context_limit;
+    let version = inputs.version;
+    let limits = inputs.limits;
     let ArrayPlan {
         items,
         drops,
@@ -365,50 +384,27 @@ fn finalize_decided_plan(
 /// window stateless fallback plus the synced engine plan with its pending
 /// write-back. Returns the emission items with their aggressiveness and
 /// directive, or `None` when the array holds this round.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_array_plan(
-    variables: &Arc<dashmap::DashMap<String, Value>>,
+    inputs: &ArrayPlanInputs<'_>,
     engine: &Arc<dyn wf_execution_shared::CompactionEngine>,
-    execution_id: &wf_types::Id,
-    context_id: &str,
     context_messages: &[wf_types::message::Message],
     hot: u64,
     window: u64,
-    context_limit: u64,
-    version: u64,
-    limits: &wf_types::config::limits::CompactionLimits,
     cancel: &CancellationToken,
     metrics: Option<&Arc<wf_metrics::MetricsRegistry>>,
-) -> Option<(
-    Vec<wf_execution_shared::CompactionPlanItem>,
-    bool,
-    String,
-)> {
+) -> Option<(Vec<wf_execution_shared::CompactionPlanItem>, bool, String)> {
+    let variables = inputs.variables;
+    let context_id = inputs.context_id;
+    let limits = inputs.limits;
     if wf_execution_shared::unknown_window_holds(window, false) {
         return None;
     }
     message_context::sync_array_blocks(variables, context_id, window, limits);
-    let decided = plan_with_engine_on_variables(
-        variables,
-        engine,
-        execution_id,
-        context_id,
-        hot,
-        window,
-        context_limit,
-        version,
-        limits,
-        cancel,
-    )
-    .await?;
+    let decided = plan_with_engine_on_variables(inputs, engine, hot, window, cancel).await?;
     Some(finalize_decided_plan(
-        variables,
-        context_id,
+        inputs,
         context_messages,
         hot,
-        context_limit,
-        version,
-        limits,
         decided,
         metrics,
     ))
@@ -526,17 +522,20 @@ pub async fn emit_token_usage_events(
         let window = message_context::window_for_limit(context_limit);
         let engine = engine_for_ctx(ctx);
         let cancel = ctx.cancellation.clone().unwrap_or_default();
+        let inputs = ArrayPlanInputs {
+            variables: &ctx.variables,
+            execution_id: &ctx.execution_id,
+            context_id: &context_id,
+            context_limit,
+            version,
+            limits: &limits,
+        };
         let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
-            &ctx.variables,
+            &inputs,
             &engine,
-            &ctx.execution_id,
-            &context_id,
             &context_messages,
             estimated,
             window,
-            context_limit,
-            version,
-            &limits,
             &cancel,
             ctx.metrics.as_ref(),
         )
@@ -666,17 +665,20 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
         let window = message_context::window_for_limit(context_limit);
         let engine = engine_for_ctx(ctx);
         let cancel = ctx.cancellation.clone().unwrap_or_default();
-        let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
-            &ctx.variables,
-            &engine,
-            &ctx.execution_id,
+        let inputs = ArrayPlanInputs {
+            variables: &ctx.variables,
+            execution_id: &ctx.execution_id,
             context_id,
+            context_limit,
+            version,
+            limits: &limits,
+        };
+        let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
+            &inputs,
+            &engine,
             &context_messages,
             estimated,
             window,
-            context_limit,
-            version,
-            &limits,
             &cancel,
             ctx.metrics.as_ref(),
         )

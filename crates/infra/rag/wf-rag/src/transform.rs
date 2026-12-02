@@ -7,7 +7,6 @@
 
 use async_trait::async_trait;
 
-use crate::config::RagQueryConfig;
 use crate::error::{RagError, Result};
 use crate::llm::{map_failure, CompletionLlm, PromptTemplates};
 use crate::retriever::RetrievedChunk;
@@ -191,7 +190,6 @@ impl<L: CompletionLlm + ?Sized> QueryRewriter for LlmQueryRewriter<'_, L> {
 }
 
 /// Decomposition invocation bundling the model port and its shaping.
-/// Keeps [`query_sub_questions`] at seven arguments.
 pub struct TransformInvocation<'a, L: ?Sized> {
     /// Model port owned by the host.
     pub llm: &'a L,
@@ -201,14 +199,9 @@ pub struct TransformInvocation<'a, L: ?Sized> {
 
 /// Retrieves with decomposed sub-questions fused into one hit list.
 pub async fn query_sub_questions<S, E, L>(
-    store: &S,
-    embedder: &E,
+    retriever: &crate::pipeline::StandardRetriever<'_, S, E>,
     transform: TransformInvocation<'_, L>,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: vector_contracts::VectorStorage + ?Sized,
@@ -224,27 +217,19 @@ where
         transform.llm,
         query_text,
         transform.max_sub,
-        &config.prompts,
+        &retriever.config.prompts,
     )
     .await;
-    crate::pipeline::query_multi(
-        store, embedder, collection, namespace, &variants, config, extensions,
-    )
-    .await
+    crate::pipeline::query_multi(retriever, &variants).await
 }
 
 /// Retrieves with a hypothetical answer passage as an extra variant.
 ///
 /// Falls back to a single-variant query when the model yields nothing.
 pub async fn query_with_hyde<S, E, L>(
-    store: &S,
-    embedder: &E,
+    retriever: &crate::pipeline::StandardRetriever<'_, S, E>,
     llm: &L,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: vector_contracts::VectorStorage + ?Sized,
@@ -257,25 +242,9 @@ where
         ));
     }
     let original = query_text.trim().to_string();
-    match hypothetical_passage(llm, &original, &config.prompts).await {
-        Some(passage) => {
-            crate::pipeline::query_multi(
-                store,
-                embedder,
-                collection,
-                namespace,
-                &[original, passage],
-                config,
-                extensions,
-            )
-            .await
-        }
-        None => {
-            crate::pipeline::query(
-                store, embedder, collection, namespace, &original, config, extensions,
-            )
-            .await
-        }
+    match hypothetical_passage(llm, &original, &retriever.config.prompts).await {
+        Some(passage) => crate::pipeline::query_multi(retriever, &[original, passage]).await,
+        None => crate::pipeline::query(retriever, &original).await,
     }
 }
 
@@ -284,14 +253,9 @@ where
 /// Returns the first-pass hits when refinement changes nothing or the
 /// second pass finds nothing, so feedback never loses results.
 pub async fn query_with_feedback<S, E, L>(
-    store: &S,
-    embedder: &E,
+    retriever: &crate::pipeline::StandardRetriever<'_, S, E>,
     llm: &L,
-    collection: &str,
-    namespace: &str,
     query_text: &str,
-    config: &RagQueryConfig,
-    extensions: &crate::plugin::RetrievalExtensions,
 ) -> Result<Vec<RetrievedChunk>>
 where
     S: vector_contracts::VectorStorage + ?Sized,
@@ -303,22 +267,16 @@ where
             "query must not be empty".to_string(),
         ));
     }
-    let first = crate::pipeline::query(
-        store, embedder, collection, namespace, query_text, config, extensions,
-    )
-    .await?;
+    let first = crate::pipeline::query(retriever, query_text).await?;
     if first.is_empty() {
         return Ok(first);
     }
     let excerpts: Vec<String> = first.iter().map(|hit| hit.content.clone()).collect();
-    let refined = refine_with_feedback(llm, query_text, &excerpts, &config.prompts).await;
+    let refined = refine_with_feedback(llm, query_text, &excerpts, &retriever.config.prompts).await;
     if refined == query_text.trim() {
         return Ok(first);
     }
-    let second = crate::pipeline::query(
-        store, embedder, collection, namespace, &refined, config, extensions,
-    )
-    .await?;
+    let second = crate::pipeline::query(retriever, &refined).await?;
     if second.is_empty() {
         Ok(first)
     } else {
@@ -598,36 +556,27 @@ mod tests {
             llm: &llm,
             max_sub: 2,
         };
-        let hits = query_sub_questions(
-            &store,
-            &embedder,
-            transform,
-            "kb",
-            "kb",
-            "rust ownership?",
-            &crate::RagQueryConfig::default(),
-            &extensions,
-        )
-        .await
-        .expect("query");
+        let config = crate::RagQueryConfig::default();
+        let retriever = crate::pipeline::StandardRetriever {
+            store: &store,
+            embedder: &embedder,
+            collection: "kb",
+            namespace: "kb",
+            config: &config,
+            extensions: &extensions,
+        };
+        let hits = query_sub_questions(&retriever, transform, "rust ownership?")
+            .await
+            .expect("query");
         assert!(!hits.is_empty());
         assert_eq!(llm.calls.load(Ordering::SeqCst), 1);
         let transform = TransformInvocation {
             llm: &llm,
             max_sub: 2,
         };
-        assert!(query_sub_questions(
-            &store,
-            &embedder,
-            transform,
-            "kb",
-            "kb",
-            "   ",
-            &crate::RagQueryConfig::default(),
-            &extensions,
-        )
-        .await
-        .is_err());
+        assert!(query_sub_questions(&retriever, transform, "   ")
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -635,18 +584,18 @@ mod tests {
         let extensions = crate::plugin::RetrievalExtensions::new();
         let (store, embedder) = seeded_store(&extensions).await;
         let llm = ScriptedLlm::new("   ");
-        let hits = query_with_hyde(
-            &store,
-            &embedder,
-            &llm,
-            "kb",
-            "kb",
-            "rust ownership?",
-            &crate::RagQueryConfig::default(),
-            &extensions,
-        )
-        .await
-        .expect("query");
+        let config = crate::RagQueryConfig::default();
+        let retriever = crate::pipeline::StandardRetriever {
+            store: &store,
+            embedder: &embedder,
+            collection: "kb",
+            namespace: "kb",
+            config: &config,
+            extensions: &extensions,
+        };
+        let hits = query_with_hyde(&retriever, &llm, "rust ownership?")
+            .await
+            .expect("query");
         assert!(!hits.is_empty());
     }
 
@@ -656,18 +605,18 @@ mod tests {
         let (store, embedder) = seeded_store(&extensions).await;
         let query = "rust ownership?";
         let llm = ScriptedLlm::new(query);
-        let hits = query_with_feedback(
-            &store,
-            &embedder,
-            &llm,
-            "kb",
-            "kb",
-            query,
-            &crate::RagQueryConfig::default(),
-            &extensions,
-        )
-        .await
-        .expect("query");
+        let config = crate::RagQueryConfig::default();
+        let retriever = crate::pipeline::StandardRetriever {
+            store: &store,
+            embedder: &embedder,
+            collection: "kb",
+            namespace: "kb",
+            config: &config,
+            extensions: &extensions,
+        };
+        let hits = query_with_feedback(&retriever, &llm, query)
+            .await
+            .expect("query");
         assert!(!hits.is_empty());
         assert_eq!(llm.calls.load(Ordering::SeqCst), 1);
     }

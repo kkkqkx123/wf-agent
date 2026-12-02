@@ -20,31 +20,25 @@ pub(super) fn parse_node_type(node_type_str: &str) -> WorkflowResult<StaticNodeT
 }
 
 impl WorkflowCoordinator {
-    pub(super) async fn determine_next_node_without_output(
+    fn select_next_from_outgoing(
         &self,
-    ) -> WorkflowResult<Option<String>> {
-        let current_id = match &self.current_node_id {
-            Some(id) => id.clone(),
-            None => return Ok(None),
-        };
-
-        let outgoing = self.traversal.get_outgoing_edges(&current_id);
+        current_id: &str,
+        outgoing: &[&wf_types::workflow_execution::WorkflowEdge],
+    ) -> Option<String> {
         if outgoing.is_empty() {
-            return Ok(None);
+            return None;
         }
-
         if outgoing.len() == 1 {
-            return Ok(Some(outgoing[0].target_node_id.clone()));
+            return Some(outgoing[0].target_node_id.clone());
         }
-
-        for edge in &outgoing {
+        for edge in outgoing {
             if let Some(ref condition) = edge.condition {
                 let mut context_map = HashMap::new();
                 for entry in self.ctx.variables.iter() {
                     context_map.insert(entry.key().clone(), entry.value().clone());
                 }
                 match ConditionEvaluator::evaluate(condition, &context_map) {
-                    Ok(true) => return Ok(Some(edge.target_node_id.clone())),
+                    Ok(true) => return Some(edge.target_node_id.clone()),
                     // An unevaluable edge keeps the "do not take this edge"
                     // semantics, but the defect is logged so broken edge
                     // conditions stay discoverable.
@@ -60,11 +54,21 @@ impl WorkflowCoordinator {
                     }
                 }
             } else {
-                return Ok(Some(edge.target_node_id.clone()));
+                return Some(edge.target_node_id.clone());
             }
         }
+        None
+    }
 
-        Ok(None)
+    pub(super) async fn determine_next_node_without_output(
+        &self,
+    ) -> WorkflowResult<Option<String>> {
+        let current_id = match &self.current_node_id {
+            Some(id) => id.clone(),
+            None => return Ok(None),
+        };
+        let outgoing = self.traversal.get_outgoing_edges(&current_id);
+        Ok(self.select_next_from_outgoing(&current_id, &outgoing))
     }
 
     pub(super) async fn build_node_context(
@@ -152,9 +156,12 @@ impl WorkflowCoordinator {
     ///
     /// Shape contract (aligned with `NodeInputShape`): a node with no incoming
     /// edges receives the workflow-level input; a node with exactly one
-    /// incoming edge receives that source's raw output unwrapped (`Single`);
-    /// a node with multiple incoming edges receives an object merging each
-    /// edge's output keyed by source node id / edge label (`Merged`).
+    /// incoming edge receives that source's raw output unwrapped (`Single`).
+    /// A node with multiple incoming edges normally receives an object
+    /// merging each edge's output keyed by source node id / edge label
+    /// (`Merged`). A cycle revisit keeps the shape stable by preferring the
+    /// immediate predecessor output (`Single`) when the last completed node
+    /// is one of the incoming sources; only an undecidable fan-in merges.
     pub(super) fn compute_node_input(&self, node_id: &str) -> (Value, NodeInputShape) {
         let incoming_edges = self.traversal.get_incoming_edges(node_id);
 
@@ -166,13 +173,29 @@ impl WorkflowCoordinator {
         }
 
         let mut inputs = serde_json::Map::new();
-        for edge in incoming_edges {
+        for edge in &incoming_edges {
             if let Some(output) = self.node_outputs.get(&edge.source_node_id) {
                 let key = edge.label.as_deref().unwrap_or(&edge.source_node_id);
                 inputs.insert(key.to_string(), output.clone());
             }
         }
 
+        if inputs.len() == 1 {
+            return (
+                inputs.values().next().cloned().unwrap_or(Value::Null),
+                NodeInputShape::Single,
+            );
+        }
+        if inputs.len() > 1 {
+            if let Some(last) = self.completed_nodes.last() {
+                let is_incoming = incoming_edges.iter().any(|e| &e.source_node_id == last);
+                if is_incoming {
+                    if let Some(output) = self.node_outputs.get(last) {
+                        return (output.clone(), NodeInputShape::Single);
+                    }
+                }
+            }
+        }
         if inputs.len() == 1 {
             (
                 inputs.values().next().cloned().unwrap_or(Value::Null),
@@ -205,37 +228,7 @@ impl WorkflowCoordinator {
             return Ok(None);
         }
 
-        if outgoing.len() == 1 {
-            let edge = &outgoing[0];
-            return Ok(Some(edge.target_node_id.clone()));
-        }
-
-        for edge in &outgoing {
-            if let Some(ref condition) = edge.condition {
-                let mut context_map = HashMap::new();
-                for entry in self.ctx.variables.iter() {
-                    context_map.insert(entry.key().clone(), entry.value().clone());
-                }
-                match ConditionEvaluator::evaluate(condition, &context_map) {
-                    Ok(true) => return Ok(Some(edge.target_node_id.clone())),
-                    // An unevaluable edge keeps the "do not take this edge"
-                    // semantics, but the defect is logged so broken edge
-                    // conditions stay discoverable.
-                    Ok(false) => continue,
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            "edge condition failed to evaluate; edge skipped"
-                        );
-                        continue;
-                    }
-                }
-            } else {
-                return Ok(Some(edge.target_node_id.clone()));
-            }
-        }
-
-        Ok(None)
+        Ok(self.select_next_from_outgoing(&current_id, &outgoing))
     }
 
     pub(super) fn compute_final_output(&self) -> Value {
@@ -264,7 +257,92 @@ impl WorkflowCoordinator {
 #[cfg(test)]
 mod tests {
     use super::parse_node_type;
+    use super::WorkflowCoordinator;
     use wf_types::node::StaticNodeType;
+
+    #[test]
+    fn cycle_revisit_prefers_predecessor_input() {
+        use serde_json::Value;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        use wf_execution_shared::context::NodeInputShape;
+        use wf_tools::registry::ToolRegistry;
+        use wf_types::workflow::EdgeType;
+        use wf_types::workflow_execution::{
+            WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
+        };
+        fn node(id: &str, node_type: &str) -> WorkflowNode {
+            WorkflowNode {
+                id: id.to_string(),
+                name: Some(id.to_string()),
+                node_type: node_type.to_string(),
+                inner: Value::Null,
+            }
+        }
+        fn edge(source: &str, target: &str) -> WorkflowEdge {
+            WorkflowEdge {
+                id: format!("{}-{}", source, target),
+                source_node_id: source.to_string(),
+                target_node_id: target.to_string(),
+                r#type: EdgeType::Default,
+                condition: None,
+                label: None,
+                description: None,
+                error_route: None,
+            }
+        }
+        let graph = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START"),
+                node("a", "VARIABLE"),
+                node("b", "VARIABLE"),
+                node("end", "END"),
+            ],
+            edges: vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                edge("b", "end"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end".to_string()],
+            error_default: None,
+        };
+        let options = WorkflowExecutionOptions {
+            file_scope: None,
+            input: None,
+            max_steps: None,
+            timeout: None,
+            max_execution_time: None,
+            enable_checkpoints: Some(false),
+            node_timeout: None,
+            max_pause_duration: None,
+            max_navigation_multiplier: None,
+            loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
+        };
+        let exec_ctx = wf_execution_shared::context::ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            options,
+        );
+        let handlers: Arc<HashMap<StaticNodeType, Box<dyn crate::handler::NodeHandler>>> =
+            Arc::new(HashMap::new());
+        let mut coordinator = WorkflowCoordinator::new_preprocessed(exec_ctx, graph, handlers)
+            .expect("coordinator builds");
+        coordinator
+            .node_outputs
+            .insert("start".to_string(), Value::String("from-start".to_string()));
+        coordinator
+            .node_outputs
+            .insert("b".to_string(), Value::String("from-receiver".to_string()));
+        coordinator.completed_nodes = vec!["start".to_string(), "a".to_string(), "b".to_string()];
+        let (input, shape) = coordinator.compute_node_input("a");
+        assert_eq!(shape, NodeInputShape::Single);
+        assert_eq!(input, Value::String("from-receiver".to_string()));
+    }
 
     #[test]
     fn routing_covers_all_builtin_node_types() {

@@ -1,10 +1,10 @@
 //! Graph connectivity rules: triggered-subgraph internal reachability,
 //! cycle rejection, and START/END reachability for normal workflows.
 
-use wf_types::workflow_execution::WorkflowGraphStructure;
 use wf_types::ValidationError;
+use wf_types::workflow_execution::WorkflowGraphStructure;
 
-use crate::analysis::{analyze_reachability, detect_cycles, get_reachable_nodes};
+use crate::analysis::{analyze_reachability, get_reachable_nodes};
 
 /// Internal connectivity of triggered subgraphs: every node must be
 /// reachable from START_FROM_MESSAGE and able to reach
@@ -62,21 +62,14 @@ pub(super) fn validate_triggered_subgraph(graph: &WorkflowGraphStructure) -> Vec
     errors
 }
 
-/// Structural cycles are rejected. Loop continuation edges
-/// (LOOP_END -> LOOP_START) are legal control flow and excluded.
-pub(super) fn validate_cycles(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
-    let result = detect_cycles(graph);
-    if result.has_cycle {
-        vec![ValidationError::new(
-            "nodes",
-            format!(
-                "Circular dependencies exist in the workflow: cycle through nodes [{}]",
-                result.cycle_nodes.join(", ")
-            ),
-        )]
-    } else {
-        Vec::new()
-    }
+/// Free cycles are legal control flow for data-driven handoffs (a receiver
+/// asking a sender to answer again). Termination is guarded by the per-node
+/// revisit budget plus the navigation backstop at runtime, and by
+/// reachability at validation time: a cycle without an exit cannot reach an
+/// END node and still fails validation. Cycle detection stays available as
+/// analysis tooling, it just no longer blocks registration.
+pub(super) fn validate_cycles(_graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
+    Vec::new()
 }
 
 /// Reachability for normal workflows: every node must be reachable from

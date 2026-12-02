@@ -68,9 +68,11 @@ fn test_empty_nodes() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("at least one node")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("at least one node"))
+    );
 }
 
 #[test]
@@ -144,9 +146,11 @@ fn test_trigger_graph_with_start() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("cannot contain START")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("cannot contain START"))
+    );
 }
 
 #[test]
@@ -167,9 +171,11 @@ fn test_fork_with_empty_branches() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("empty fork_paths")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("empty fork_paths"))
+    );
 }
 
 #[test]
@@ -208,9 +214,11 @@ fn test_start_cannot_have_incoming_edges() {
     );
     let result = GraphValidator::validate(graph);
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("START node cannot have incoming edges")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("START node cannot have incoming edges"))
+    );
 }
 
 #[test]
@@ -227,18 +235,20 @@ fn test_end_cannot_have_outgoing_edges() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("END node (end) cannot have outgoing edges")));
+    assert!(errors.iter().any(|e| {
+        e.message
+            .contains("END node (end) cannot have outgoing edges")
+    }));
 }
 
 #[test]
-fn test_cycle_detected() {
+fn test_cycle_with_exit_is_allowed() {
+    let variable = serde_json::json!({"variable_name": "v", "expression": "1"});
     let graph = make_graph(
         vec![
             make_node("start", "START"),
-            make_node("a", "VARIABLE"),
-            make_node("b", "VARIABLE"),
+            make_node_with_inner("a", "VARIABLE", variable.clone()),
+            make_node_with_inner("b", "VARIABLE", variable),
             make_node("end", "END"),
         ],
         vec![
@@ -250,12 +260,28 @@ fn test_cycle_detected() {
         Some("start"),
         vec!["end"],
     );
+    assert!(GraphValidator::validate(graph).is_ok());
+}
+
+#[test]
+fn test_cycle_without_exit_still_fails_reachability() {
+    let variable = serde_json::json!({"variable_name": "v", "expression": "1"});
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("a", "VARIABLE", variable.clone()),
+            make_node_with_inner("b", "VARIABLE", variable),
+        ],
+        vec![
+            make_edge("e1", "start", "a"),
+            make_edge("e2", "a", "b"),
+            make_edge("e3", "b", "a"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
-    let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("Circular dependencies")));
 }
 
 #[test]
@@ -304,9 +330,11 @@ fn test_unpaired_loop_end_detected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("no matching LOOP_END")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("no matching LOOP_END"))
+    );
 }
 
 #[test]
@@ -381,9 +409,10 @@ fn test_fork_without_join_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("FORK node (fork) has no matching JOIN node")));
+    assert!(errors.iter().any(|e| {
+        e.message
+            .contains("FORK node (fork) has no matching JOIN node")
+    }));
 }
 
 #[test]
@@ -455,9 +484,11 @@ fn test_fork_join_unreachable_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("cannot reach the paired JOIN node")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("cannot reach the paired JOIN node"))
+    );
 }
 
 #[test]
@@ -488,9 +519,10 @@ fn test_sync_with_invalid_path_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("does not exist in any FORK node's fork_paths")));
+    assert!(errors.iter().any(|e| {
+        e.message
+            .contains("does not exist in any FORK node's fork_paths")
+    }));
 }
 
 #[test]
@@ -511,9 +543,11 @@ fn test_embed_graph_requires_definition() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("missing embed_id configuration")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("missing embed_id configuration"))
+    );
 }
 
 #[test]
@@ -562,9 +596,11 @@ fn test_triggered_subgraph_disconnected_detected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("not reachable from START_FROM_MESSAGE")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("not reachable from START_FROM_MESSAGE"))
+    );
 }
 
 #[test]
@@ -582,9 +618,11 @@ fn test_unreachable_node_detected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("is not reachable from START")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("is not reachable from START"))
+    );
 }
 
 #[test]
@@ -605,9 +643,11 @@ fn test_llm_node_missing_profile_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("missing required config 'profile_id'")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("missing required config 'profile_id'"))
+    );
 }
 
 #[test]
@@ -644,9 +684,11 @@ fn test_inconsistent_tool_call_protocols_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("Inconsistent tool call protocols")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("Inconsistent tool call protocols"))
+    );
 }
 
 #[test]
@@ -681,9 +723,11 @@ fn test_route_with_invalid_expression_syntax_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("invalid condition expression")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("invalid condition expression"))
+    );
 }
 
 #[test]
@@ -704,9 +748,10 @@ fn test_route_without_conditions_or_default_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("at least one condition or a default_target_node_id")));
+    assert!(errors.iter().any(|e| {
+        e.message
+            .contains("at least one condition or a default_target_node_id")
+    }));
 }
 
 #[test]
@@ -734,9 +779,11 @@ fn test_route_duplicate_default_target_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("duplicates the default target")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("duplicates the default target"))
+    );
 }
 
 #[test]
@@ -838,9 +885,11 @@ fn test_fork_join_count_mismatch_reports_counts() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("do not match") && e.message.contains("2 path(s)")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("do not match") && e.message.contains("2 path(s)"))
+    );
 }
 
 #[test]

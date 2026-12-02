@@ -216,15 +216,14 @@ fn preprocess_graph_inner(
     let flattened = flatten_graph(&graph);
     let analysis = analyze_graph(&flattened);
 
-    // Structural cycles that are not legal loops (a loop closes through the
-    // LOOP_END -> LOOP_START back edge, which `detect_cycles` excludes):
-    // such cycles never converge through loop state and can only be stopped
-    // by the runtime navigation backstop. Reported as a warning, never a
-    // rejection.
+    // Free cycles are legal data-driven control flow outside LOOP_START
+    // and LOOP_END. Revisit convergence is bounded by the per-node revisit
+    // budget first, with the navigation backstop as the safety net.
+    // Reported as a warning, never a rejection.
     let mut warnings = Vec::new();
     if analysis.cycle_detection.has_cycle {
         warnings.push(format!(
-            "Non-loop cycle detected through nodes [{}]; execution depends on the navigation backstop (max_navigation_multiplier)",
+            "Free cycle detected through nodes [{}]; execution is bounded by the per-node revisit budget (cycle_max_revisits_per_node) with the navigation backstop as safety net",
             analysis.cycle_detection.cycle_nodes.join(", ")
         ));
     }
@@ -1033,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn non_loop_cycle_emits_warning_but_stays_valid() {
+    fn free_cycle_emits_warning_but_stays_valid() {
         let g = graph(
             vec![
                 node("start", "START"),
@@ -1047,10 +1046,11 @@ mod tests {
         let pre = preprocess_graph(g);
         assert!(pre.is_valid(), "cycle warnings must not reject the graph");
         assert!(
-            pre.warnings
-                .iter()
-                .any(|w| w.contains("Non-loop cycle") && w.contains("a") && w.contains("b")),
-            "expected a non-loop cycle warning, got: {:?}",
+            pre.warnings.iter().any(|w| w.contains("Free cycle")
+                && w.contains("revisit budget")
+                && w.contains("a")
+                && w.contains("b")),
+            "expected a free cycle warning, got: {:?}",
             pre.warnings
         );
     }

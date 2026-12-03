@@ -1152,6 +1152,43 @@ fn test_message_mappings_valid_entries_pass() {
 }
 
 #[test]
+fn test_overlapping_loops_are_rejected() {
+    let graph = make_graph(
+        vec![
+            make_node("start", "START"),
+            make_node_with_inner("ls1", "LOOP_START", serde_json::json!({"loop_id": "a"})),
+            make_node_with_inner("ls2", "LOOP_START", serde_json::json!({"loop_id": "b"})),
+            make_node_with_inner(
+                "le1",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "a", "loop_start_node_id": "ls1"}),
+            ),
+            make_node_with_inner(
+                "le2",
+                "LOOP_END",
+                serde_json::json!({"loop_id": "b", "loop_start_node_id": "ls2"}),
+            ),
+            make_node("end", "END"),
+        ],
+        vec![
+            make_edge("e1", "start", "ls1"),
+            make_edge("e2", "ls1", "ls2"),
+            make_edge("e3", "ls2", "le1"),
+            make_edge("e4", "le1", "le2"),
+            make_edge("e5", "le1", "ls1"),
+            make_edge("e6", "le2", "ls2"),
+            make_edge("e7", "le2", "end"),
+        ],
+        Some("start"),
+        vec!["end"],
+    );
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("overlap")), "{errors:?}");
+}
+
+#[test]
 fn test_message_mappings_other_node_types_ignored() {
     let graph = make_graph(
         vec![make_node_with_inner(

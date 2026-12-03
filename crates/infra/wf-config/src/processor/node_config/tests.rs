@@ -769,3 +769,54 @@ fn agent_loop_inline_requires_profile_and_ranges() {
     );
     assert!(errors.iter().any(|e| e.message.contains("tool name")));
 }
+
+#[test]
+fn loop_start_accepts_empty_and_validates_fields() {
+    assert!(validate_node_config("LOOP_START", "ls", Some(&serde_json::json!({}))).is_empty());
+    assert!(validate_node_config(
+        "LOOP_START",
+        "ls",
+        Some(&serde_json::json!({"loop_id": "l1", "max_iterations": 3})),
+    )
+    .is_empty());
+    let errors = validate_node_config(
+        "LOOP_START",
+        "ls",
+        Some(&serde_json::json!({"loop_id": "", "max_iterations": "many"})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("loop_id")));
+    assert!(errors.iter().any(|e| e.message.contains("max_iterations")));
+    let errors = validate_node_config(
+        "LOOP_START",
+        "ls",
+        Some(&serde_json::json!({
+            "loop_id": "l1",
+            "break_condition": "eq(",
+            "data_source": {"iterable": true, "variable_name": "9bad"},
+            "variable_inputs": [{"source_path": "a", "internal_name": "x"}, {"source_path": "b", "internal_name": "x"}],
+        })),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("break_condition")));
+    assert!(errors.iter().any(|e| e.message.contains("iterable")));
+    assert!(errors.iter().any(|e| e.message.contains("variable_name")));
+    assert!(errors.iter().any(|e| e.message.contains("more than once")));
+}
+
+#[test]
+fn loop_end_validates_ids_and_break_condition() {
+    assert!(validate_node_config("LOOP_END", "le", Some(&serde_json::json!({}))).is_empty());
+    assert!(validate_node_config(
+        "LOOP_END",
+        "le",
+        Some(&serde_json::json!({"loop_id": "l1", "loop_start_node_id": "ls"})),
+    )
+    .is_empty());
+    let errors = validate_node_config(
+        "LOOP_END",
+        "le",
+        Some(&serde_json::json!({"loop_id": "", "loop_start_node_id": "", "break_condition": 1})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("loop_id")));
+    assert!(errors.iter().any(|e| e.message.contains("loop_start_node_id")));
+    assert!(errors.iter().any(|e| e.message.contains("break_condition")));
+}

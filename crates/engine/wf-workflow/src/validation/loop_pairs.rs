@@ -249,5 +249,123 @@ pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<Validat
         }
     }
 
+    errors.extend(validate_loop_overlap(graph, &loop_starts, &loop_ends));
+
     errors
+}
+
+/// Overlapping loops: bodies are the nodes reachable from the start that can
+/// still reach the end. Disjoint and truly nested loops pass; a pair where
+/// exactly one boundary of one loop falls inside the body of the other is an
+/// interleaving that the stack cannot represent, so it is rejected.
+fn validate_loop_overlap(
+    graph: &WorkflowGraphStructure,
+    loop_starts: &HashMap<String, String>,
+    loop_ends: &HashMap<String, (String, Option<String>)>,
+) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    let mut pairs: Vec<(String, String, String, String)> = Vec::new();
+    for (start_id, loop_id) in loop_starts {
+        let Some((end_id, _)) = loop_ends
+            .iter()
+            .find(|(_, (lid, _))| lid == loop_id)
+            .map(|(eid, _)| (eid.clone(), ()))
+        else {
+            continue;
+        };
+        pairs.push((loop_id.clone(), start_id.clone(), end_id, loop_id.clone()));
+    }
+    for i in 0..pairs.len() {
+        for j in (i + 1)..pairs.len() {
+            let (id_a, start_a, end_a, _) = &pairs[i];
+            let (id_b, start_b, end_b, _) = &pairs[j];
+            if id_a == id_b {
+                continue;
+            }
+            let body_a = loop_body(graph, start_a, end_a);
+            let body_b = loop_body(graph, start_b, end_b);
+            let a_in_b_start = body_b.contains(start_a);
+            let a_in_b_end = body_b.contains(end_a);
+            let b_in_a_start = body_a.contains(start_b);
+            let b_in_a_end = body_a.contains(end_b);
+            if a_in_b_start != a_in_b_end || b_in_a_start != b_in_a_end {
+                errors.push(ValidationError::new(
+                    "nodes".to_string(),
+                    format!(
+                        "Loops '{id_a}' and '{id_b}' overlap: one boundary falls inside the other loop body; nest loops fully or keep them disjoint"
+                    ),
+                ));
+            }
+        }
+    }
+    errors
+}
+
+fn is_loop_back_edge(
+    graph: &WorkflowGraphStructure,
+    edge: &wf_types::workflow_execution::WorkflowEdge,
+) -> bool {
+    let node_type_of = |id: &str| -> Option<&str> {
+        graph
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.node_type.as_str())
+    };
+    node_type_of(&edge.source_node_id) == Some("LOOP_END")
+        && node_type_of(&edge.target_node_id) == Some("LOOP_START")
+}
+
+fn structural_reachable_from(graph: &WorkflowGraphStructure, start_id: &str) -> HashSet<String> {
+    use std::collections::VecDeque;
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(start_id.to_string());
+    visited.insert(start_id.to_string());
+    while let Some(current) = queue.pop_front() {
+        for edge in &graph.edges {
+            if edge.source_node_id != current {
+                continue;
+            }
+            if crate::error_branch::is_error_edge(edge) || is_loop_back_edge(graph, edge) {
+                continue;
+            }
+            if visited.insert(edge.target_node_id.clone()) {
+                queue.push_back(edge.target_node_id.clone());
+            }
+        }
+    }
+    visited
+}
+
+fn structural_reaching_to(graph: &WorkflowGraphStructure, target_id: &str) -> HashSet<String> {
+    use std::collections::VecDeque;
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(target_id.to_string());
+    visited.insert(target_id.to_string());
+    while let Some(current) = queue.pop_front() {
+        for edge in &graph.edges {
+            if edge.target_node_id != current {
+                continue;
+            }
+            if crate::error_branch::is_error_edge(edge) || is_loop_back_edge(graph, edge) {
+                continue;
+            }
+            if visited.insert(edge.source_node_id.clone()) {
+                queue.push_back(edge.source_node_id.clone());
+            }
+        }
+    }
+    visited
+}
+
+fn loop_body(
+    graph: &WorkflowGraphStructure,
+    start_id: &str,
+    end_id: &str,
+) -> HashSet<String> {
+    let from_start = structural_reachable_from(graph, start_id);
+    let to_end = structural_reaching_to(graph, end_id);
+    from_start.intersection(&to_end).cloned().collect()
 }

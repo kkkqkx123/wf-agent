@@ -4,6 +4,7 @@ mod decision;
 mod fork_join;
 mod interaction;
 mod llm;
+mod loop_nodes;
 mod route;
 mod script;
 mod subgraph;
@@ -16,6 +17,7 @@ use serde_json::Value;
 use self::agent_loop::validate_agent_loop_node;
 use self::decision::validate_decision_node;
 use self::fork_join::{validate_fork_node, validate_join_node};
+use self::loop_nodes::{validate_loop_end_node, validate_loop_start_node};
 use self::interaction::{validate_tool_visibility_node, validate_user_interaction_node};
 use self::llm::validate_llm_node;
 use self::route::validate_route_node;
@@ -54,6 +56,8 @@ pub fn validate_node_config(
         "DECISION" => validate_decision_node(node_id, node_type, effective),
         "TOOL_VISIBILITY" => validate_tool_visibility_node(node_id, node_type, effective),
         "CONTEXT_PROCESSOR" => validate_context_processor_node(node_id, node_type, config),
+        "LOOP_START" => validate_loop_start_node(node_id, node_type, effective),
+        "LOOP_END" => validate_loop_end_node(node_id, node_type, effective),
         "START"
         | "END"
         | "EMBED_START"
@@ -61,8 +65,6 @@ pub fn validate_node_config(
         | "SYNC"
         | "EMBED_GRAPH"
         | "INTERACTIVE_SCRIPT"
-        | "LOOP_START"
-        | "LOOP_END"
         | "START_FROM_MESSAGE"
         | "CONTINUE_FROM_MESSAGE" => Vec::new(),
         // Plugin-contributed types have no builtin config schema, so there is

@@ -131,14 +131,18 @@ pub fn find_loop(variables: &VariableStore, loop_id: &str) -> WorkflowResult<Opt
         .find(|s| s.loop_id == loop_id))
 }
 
-/// Persist an updated loop state (matched by id).
+/// Persist an updated loop state (matched by id from the innermost loop).
+/// A missing id is a caller logic error, not an implicit entry: it fails
+/// loudly instead of resurrecting a terminated loop.
 pub fn update_loop(variables: &VariableStore, state: LoopState) -> WorkflowResult<()> {
     let mut current = try_stack(variables)?;
-    if let Some(existing) = current.iter_mut().find(|s| s.loop_id == state.loop_id) {
-        *existing = state;
-    } else {
-        current.push(state);
-    }
+    let Some(pos) = current.iter().rposition(|s| s.loop_id == state.loop_id) else {
+        return Err(WorkflowError::LoopError(format!(
+            "loop state '{}' not found for update",
+            state.loop_id
+        )));
+    };
+    current[pos] = state;
     set_stack(variables, &current)
 }
 
@@ -297,6 +301,27 @@ mod tests {
         update_loop(&vars, inner).unwrap();
         assert_eq!(find_loop(&vars, "l2").unwrap().unwrap().iteration_count, 2);
         assert_eq!(find_loop(&vars, "l1").unwrap().unwrap().iteration_count, 0);
+    }
+
+    #[test]
+    fn update_matches_innermost_loop() {
+        let vars = store();
+        enter_loop(&vars, state("dup", Value::Null, 3)).unwrap();
+        enter_loop(&vars, state("dup", Value::Null, 5)).unwrap();
+        let mut inner = find_loop(&vars, "dup").unwrap().unwrap();
+        inner.iteration_count = 7;
+        update_loop(&vars, inner).unwrap();
+        let stack = try_stack(&vars).unwrap();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[1].iteration_count, 7);
+        assert_eq!(stack[0].iteration_count, 0);
+    }
+
+    #[test]
+    fn update_missing_loop_fails() {
+        let vars = store();
+        let err = update_loop(&vars, state("ghost", Value::Null, 3)).unwrap_err();
+        assert!(err.to_string().contains("not found for update"), "{err}");
     }
 
     #[test]

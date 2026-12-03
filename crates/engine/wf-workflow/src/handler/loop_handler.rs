@@ -43,10 +43,15 @@ impl LoopStartHandler {
             .unwrap_or(&ctx.node_id)
             .to_string();
 
-        let max_iterations = config
-            .get("max_iterations")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(100) as u32;
+        let max_iterations = match config.get("max_iterations") {
+            None | Some(Value::Null) => 100u32,
+            Some(v) => v.as_u64().ok_or_else(|| {
+                WorkflowError::LoopError(format!(
+                    "max_iterations must be an integer for loop '{}', got: {}",
+                    loop_id, v
+                ))
+            })? as u32,
+        };
         // Runtime-injected cap (from limits configuration) wins over the
         // built-in constant when present.
         let max_iterations_cap = ctx
@@ -61,7 +66,10 @@ impl LoopStartHandler {
             )));
         }
 
-        let break_condition = config.get("break_condition").and_then(|c| c.as_str());
+        let break_condition = config
+            .get("break_condition")
+            .and_then(|c| c.as_str())
+            .filter(|s| !s.trim().is_empty());
 
         // First visit: resolve the iterable, import variable_inputs and push
         // the loop state.
@@ -78,16 +86,31 @@ impl LoopStartHandler {
             if let Some(inputs) = config.get("variable_inputs").and_then(|v| v.as_array()) {
                 for input in inputs {
                     if let Some(name) = input.get("internal_name").and_then(|v| v.as_str()) {
-                        imported_variables.push(name.to_string());
+                        if !imported_variables.iter().any(|n| n == name) {
+                            imported_variables.push(name.to_string());
+                        }
                     }
                 }
-                // Snapshot pre-existing values before the self-mapping below
-                // overwrites them, so loop exit restores instead of deletes.
-                for name in &imported_variables {
-                    if let Some(previous) = ctx.variables.get(name) {
-                        imported_snapshots.insert(name.clone(), previous.clone());
-                    }
+            }
+            // The loop variable is scoped to the loop like an import: a
+            // shadowing entry restores on exit, an absent entry is removed.
+            if let Some(ref name) = variable_name {
+                if !imported_variables.iter().any(|n| n == name) {
+                    imported_variables.push(name.clone());
                 }
+            }
+            // Snapshot pre-existing values before the self-mapping below
+            // overwrites them, so loop exit restores instead of deletes.
+            for name in &imported_variables {
+                if let Some(previous) = ctx.variables.get(name) {
+                    imported_snapshots.insert(name.clone(), previous.clone());
+                }
+            }
+            if config
+                .get("variable_inputs")
+                .and_then(|v| v.as_array())
+                .is_some()
+            {
                 crate::handler::variable_mapping::apply_variable_inputs(
                     config,
                     &ctx.variables,
@@ -194,10 +217,18 @@ impl LoopEndHandler {
             .get("loop_id")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("default")
-            .to_string();
+            .map(String::from)
+            .ok_or_else(|| {
+                WorkflowError::LoopError(format!(
+                    "LOOP_END node ({}) must have a non-empty loop_id in its config",
+                    ctx.node_id
+                ))
+            })?;
 
-        let break_condition = config.get("break_condition").and_then(|c| c.as_str());
+        let break_condition = config
+            .get("break_condition")
+            .and_then(|c| c.as_str())
+            .filter(|s| !s.trim().is_empty());
         let loop_start_node_id = config.get("loop_start_node_id").and_then(|t| t.as_str());
 
         let Some(mut state) = find_loop(&ctx.variables, &loop_id)? else {
@@ -477,6 +508,65 @@ mod tests {
             err.to_string().contains("Invalid variable scope"),
             "{}",
             err
+        );
+    }
+
+    #[tokio::test]
+    async fn loop_end_missing_loop_id_fails() {
+        let mut ctx = NodeExecutionContext::new(
+            wf_common::generate_id(),
+            "le".to_string(),
+            StaticNodeType::LoopEnd,
+            Value::Null,
+            Arc::new(DashMap::new()),
+        );
+        ctx.node_config = Some(serde_json::json!({}));
+        let err = LoopEndHandler
+            .execute_inner(&mut ctx)
+            .await
+            .err()
+            .expect("missing loop_id must fail");
+        assert!(err.to_string().contains("non-empty loop_id"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn loop_start_rejects_non_integer_max_iterations() {
+        let mut ctx = ctx_with(serde_json::json!({
+            "loop_id": "l1",
+            "max_iterations": "many",
+        }));
+        let err = LoopStartHandler
+            .execute_inner(&mut ctx)
+            .await
+            .err()
+            .expect("non-integer max_iterations must fail");
+        assert!(
+            err.to_string()
+                .contains("max_iterations must be an integer"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn loop_variable_is_scoped_and_restored() {
+        let mut ctx = ctx_with(serde_json::json!({
+            "loop_id": "l1",
+            "max_iterations": 1,
+            "data_source": {"iterable": ["a"], "variable_name": "item"},
+        }));
+        ctx.variables
+            .insert("item".to_string(), serde_json::json!("outer"));
+        LoopStartHandler.execute_inner(&mut ctx).await.unwrap();
+        assert_eq!(
+            ctx.variables.get("item").unwrap().clone(),
+            serde_json::json!("a")
+        );
+        let state = find_loop(&ctx.variables, "l1").unwrap().unwrap();
+        assert!(state.imported_variables.contains(&"item".to_string()));
+        exit_loop(&ctx.variables, "l1").unwrap();
+        assert_eq!(
+            ctx.variables.get("item").unwrap().clone(),
+            serde_json::json!("outer")
         );
     }
 

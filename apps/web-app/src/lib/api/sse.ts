@@ -29,10 +29,18 @@ function toEventRecord(frame: BaseEventFrame | StreamFrame): EventRecord {
 	};
 }
 
+/** Serialize canonical event type names into the SSE filter query. */
+export function encodeEventTypes(types: string[] | undefined): string | undefined {
+	if (!types || types.length === 0) return undefined;
+	return types.join(',');
+}
+
 export interface EventStreamOptions {
 	executionId?: string;
 	agentLoopId?: string;
 	workflowId?: string;
+	/** Canonical event names to subscribe, for example debug breakpoint events. */
+	eventTypes?: string[];
 	/** Only checkpoint-domain events (excludes execution noise). */
 	checkpointOnly?: boolean;
 	/** Narrow checkpoint events to one file path. */
@@ -89,6 +97,8 @@ export function openEventStream(options: EventStreamOptions): () => void {
 			if (options.executionId) params.set('execution_id', options.executionId);
 			if (options.agentLoopId) params.set('agent_loop_id', options.agentLoopId);
 			if (options.workflowId) params.set('workflow_id', options.workflowId);
+			const eventTypes = encodeEventTypes(options.eventTypes);
+			if (eventTypes) params.set('event_types', eventTypes);
 			if (options.checkpointOnly) params.set('checkpoint_only', 'true');
 			if (options.filePath) params.set('file_path', options.filePath);
 			if (options.snapshotId) params.set('snapshot_id', options.snapshotId);

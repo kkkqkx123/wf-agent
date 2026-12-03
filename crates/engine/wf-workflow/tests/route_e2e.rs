@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
 use wf_tools::registry::ToolRegistry;
 use wf_types::node::StaticNodeType;
+use wf_types::workflow::error_branch::WorkflowErrorDefault;
 use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
@@ -140,6 +141,58 @@ fn route_graph(choice: &str) -> WorkflowGraphStructure {
     )
 }
 
+/// A ROUTE whose winner is read from the `choice` variable. `branch_error`
+/// is only entered when an unresolved target fails and the workflow error
+/// default takes over.
+fn dynamic_route_graph(choice: &str, with_error_default: bool) -> WorkflowGraphStructure {
+    let mut graph = graph(
+        vec![
+            node("start", "START", serde_json::json!({})),
+            node(
+                "v1",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "choice", "expression": choice}),
+            ),
+            node(
+                "route",
+                "ROUTE",
+                serde_json::json!({
+                    "conditions": [{
+                        "expression": format!("eq(choice, \"{choice}\")"),
+                        "target_node_id": "${choice}"
+                    }]
+                }),
+            ),
+            node(
+                "branch_a",
+                "SCRIPT",
+                serde_json::json!({"script_name": "a", "risk": "medium", "name": "branch_a"}),
+            ),
+            node(
+                "branch_error",
+                "SCRIPT",
+                serde_json::json!({"script_name": "e", "risk": "medium", "name": "branch_error"}),
+            ),
+            node("end", "END", serde_json::json!({})),
+        ],
+        vec![
+            edge("start", "v1"),
+            edge("v1", "route"),
+            edge("route", "branch_a"),
+            edge("route", "branch_error"),
+            edge("branch_a", "end"),
+            edge("branch_error", "end"),
+        ],
+    );
+    if with_error_default {
+        graph.error_default = Some(WorkflowErrorDefault {
+            target_node_id: "branch_error".to_string(),
+            suspend: None,
+        });
+    }
+    graph
+}
+
 async fn run(
     g: WorkflowGraphStructure,
     recorded: Arc<std::sync::Mutex<Vec<String>>>,
@@ -178,6 +231,24 @@ async fn route_selects_second_condition_branch() {
         .await
         .expect("route workflow must complete");
     assert_eq!(recorded.lock().unwrap().clone(), vec!["branch_b"]);
+}
+
+#[tokio::test]
+async fn route_resolves_dynamic_target_from_variable() {
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    run(dynamic_route_graph("branch_a", false), recorded.clone())
+        .await
+        .expect("a resolved dynamic target must navigate like a literal one");
+    assert_eq!(recorded.lock().unwrap().clone(), vec!["branch_a"]);
+}
+
+#[tokio::test]
+async fn unresolved_dynamic_target_takes_the_error_default() {
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    run(dynamic_route_graph("ghost", true), recorded.clone())
+        .await
+        .expect("a dynamic target with no matching node must take the error default");
+    assert_eq!(recorded.lock().unwrap().clone(), vec!["branch_error"]);
 }
 
 #[tokio::test]

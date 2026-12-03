@@ -223,10 +223,25 @@ impl WorkflowCoordinator {
                         ),
                     };
                     if !conflicted_keys.is_empty() {
+                        let mut keys = conflicted_keys;
+                        keys.sort();
                         tracing::warn!(
                             node_id = %node_id,
-                            keys = ?conflicted_keys,
+                            keys = ?keys,
                             "fan-in merge overwrote keys; later edge output won"
+                        );
+                        // Last-wins must stay diagnosable after the run:
+                        // the same data-degradation audit channel the branch
+                        // join uses carries the overwritten key names only.
+                        crate::degradation::emit_data_degradation(
+                            self.ctx.event_bus.as_deref(),
+                            Some(self.ctx.workflow_id.clone()),
+                            &self.ctx.execution_id,
+                            "fanin_merge_conflicts",
+                            &format!(
+                                "fan-in merge at node '{node_id}' overwrote keys [{}]; later edge output won",
+                                keys.join(", ")
+                            ),
                         );
                     }
                     merged = next;

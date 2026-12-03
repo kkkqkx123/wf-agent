@@ -6,14 +6,22 @@ use std::collections::HashSet;
 use wf_types::workflow_execution::WorkflowGraphStructure;
 use wf_types::ValidationError;
 
-/// Returns true when the target text is dynamic (carries a `${...}`
-/// variable reference) rather than a literal node id. Shared by the ROUTE
-/// validator and handler so static and dynamic targets take different
-/// paths. Detection stays on the variable-reference marker on purpose:
-/// operator-shaped literal ids (for example `my-node`) must keep
-/// validating and executing as literals.
-pub fn is_dynamic_target(text: &str) -> bool {
+/// Whether the text carries the `${` marker at all, closed or not. Used
+/// only to keep malformed dynamic targets distinct from literal ids.
+fn has_dynamic_marker(text: &str) -> bool {
     text.contains("${")
+}
+
+/// Returns true when the target text carries a closed, non-empty
+/// `${...}` reference and resolves at runtime instead of being a literal
+/// node id. Shared by the ROUTE validator and handler so static and
+/// dynamic targets take different paths. An unclosed marker is not a
+/// dynamic target: the validator reports it as malformed, and a literal
+/// id that merely contains `${` is never sent down the expression path.
+pub fn is_dynamic_target(text: &str) -> bool {
+    wf_common::template::scan_variable_spans(text)
+        .iter()
+        .any(|span| span.closed && !span.path.is_empty())
 }
 
 /// ROUTE targets must resolve to real graph nodes: every condition
@@ -102,8 +110,8 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                     // Dynamic targets resolve at runtime against the variable
                     // store; only the reference shape is checked here, never
                     // the node existence.
-                    if is_dynamic_target(target) {
-                        if !target.contains('}') {
+                    if has_dynamic_marker(target) {
+                        if !is_dynamic_target(target) {
                             errors.push(ValidationError::new(
                                 format!("nodes.{}.config.conditions[{}]", node.id, idx),
                                 format!(
@@ -139,8 +147,8 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
         {
-            if is_dynamic_target(target) {
-                if !target.contains('}') {
+            if has_dynamic_marker(target) {
+                if !is_dynamic_target(target) {
                     errors.push(ValidationError::new(
                         format!("nodes.{}.config.default_target_node_id", node.id),
                         format!(
@@ -161,4 +169,19 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
         }
     }
     errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_targets_need_a_closed_reference() {
+        assert!(is_dynamic_target("${node}"));
+        assert!(is_dynamic_target("prefix-${node}-suffix"));
+        assert!(!is_dynamic_target("literal-node"));
+        assert!(!is_dynamic_target("literal-${unterminated"));
+        assert!(!is_dynamic_target("${}"));
+        assert!(has_dynamic_marker("literal-${unterminated"));
+    }
 }

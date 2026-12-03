@@ -1053,6 +1053,70 @@ mod tests {
         assert_eq!(input, serde_json::json!({"a": {"x": 1}, "b": {"y": 2}}));
     }
 
+    #[tokio::test]
+    async fn fanin_merge_conflicts_reach_the_degradation_audit_channel() {
+        let handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> = Arc::new(HashMap::new());
+        let graph = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("a", "VARIABLE", Value::Null),
+                node("b", "VARIABLE", Value::Null),
+                node(
+                    "join_v",
+                    "VARIABLE",
+                    serde_json::json!({"merge_strategy": "merge"}),
+                ),
+            ],
+            edges: vec![
+                edge("start", "a"),
+                edge("start", "b"),
+                edge("a", "join_v"),
+                edge("b", "join_v"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["join_v".to_string()],
+            error_default: None,
+        };
+        let bus = Arc::new(wf_core::EventBus::new(32));
+        let mut subscription = bus.subscribe();
+        let mut exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            options(),
+        );
+        exec_ctx.event_bus = Some(bus);
+        let mut coordinator =
+            WorkflowCoordinator::new_preprocessed(exec_ctx, graph, handlers).unwrap();
+        coordinator
+            .node_outputs
+            .insert("a".to_string(), serde_json::json!({"x": 1}));
+        coordinator
+            .node_outputs
+            .insert("b".to_string(), serde_json::json!({"x": 2}));
+
+        let (input, shape) = coordinator.compute_node_input("join_v");
+        assert_eq!(shape, wf_execution_shared::context::NodeInputShape::Merged);
+        assert_eq!(input, serde_json::json!({"x": 2}));
+
+        let event = subscription
+            .try_recv()
+            .expect("a last-wins fan-in must emit an audit event");
+        assert_eq!(event.r#type, wf_types::events::EventType::NodeCustomEvent);
+        let metadata = event.metadata.expect("degradation event metadata");
+        assert_eq!(
+            metadata.get("site").and_then(|v| v.as_str()),
+            Some("fanin_merge_conflicts")
+        );
+        let detail = metadata
+            .get("detail")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        assert!(detail.contains("join_v"), "{detail}");
+        assert!(detail.contains("x"), "{detail}");
+    }
+
     /// Fails the first `fail_times` invocations, then succeeds. Shared counter
     /// lets a test assert how many attempts the retry loop actually made.
     struct FlakyHandler {

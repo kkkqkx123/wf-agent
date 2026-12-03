@@ -100,10 +100,24 @@ impl WorkflowCoordinator {
             .as_ref()
             .is_some_and(|s| is_loop_control || !s.iteration_nodes.iter().any(|n| n == node_id));
         if self.completed_nodes.iter().any(|n| n == node_id) && !reexec_in_loop {
-            let visits = self.node_visit_counts.get(node_id).copied().unwrap_or(0);
-            let budget = self.cycle_max_revisits_per_node.max(1);
-            if visits < budget {
-                return Ok(false);
+            // Restored nodes skip unconditionally: replaying a previous run
+            // is never a free-cycle revisit, so the budget gate does not
+            // apply. Nodes completed in this run keep the revisit behavior.
+            if !self.restored_nodes.contains(node_id) {
+                let visits = self.node_visit_counts.get(node_id).copied().unwrap_or(0);
+                let budget = self.cycle_max_revisits_per_node.max(1);
+                if visits < budget {
+                    return Ok(false);
+                }
+            }
+            // A repeated skip with no execution in between cannot make
+            // progress: the run would cycle through skips forever (the
+            // navigation backstop cannot help when disabled, and max_steps
+            // only counts executions). Report loudly instead of hanging.
+            if !self.skip_seen.insert(node_id.to_string()) {
+                return Err(crate::error::WorkflowError::CoordinatorError(format!(
+                    "Infinite loop detected: node '{node_id}' was skipped twice with no execution in between; the run cycles through completed-node skips without progress"
+                )));
             }
             self.emit_event(
                 event_bus,

@@ -33,6 +33,11 @@ pub struct WorkflowCoordinator {
     pub(super) handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
     pub(super) current_node_id: Option<String>,
     pub(super) completed_nodes: Vec<String>,
+    /// Nodes restored as completed from a checkpoint snapshot. Unlike nodes
+    /// completed in this run, restored nodes always skip: the revisit
+    /// budget governs free-cycle re-execution within a run, never replay of
+    /// a previous run. Active-loop re-execution still takes precedence.
+    pub(super) restored_nodes: HashSet<String>,
     pub(super) node_outputs: HashMap<String, Value>,
     pub(super) start_time: i64,
     pub(super) hooks: Vec<HookDefinition>,
@@ -49,6 +54,10 @@ pub struct WorkflowCoordinator {
     /// Per-node successful execution counts backing free-cycle revisits.
     /// Linear flows never revisit, so the map stays at one per node there.
     pub(super) node_visit_counts: HashMap<String, u32>,
+    /// Nodes skipped without executing since the last execution. A repeat
+    /// means the run cycles through skips without progress; the skip path
+    /// reports it instead of looping forever. Cleared on every execution.
+    pub(super) skip_seen: HashSet<String>,
     /// Max successful executions of one node within a single run. Free
     /// cycles (receiver asking sender to answer again) consume this budget.
     pub(super) cycle_max_revisits_per_node: u32,
@@ -175,6 +184,7 @@ impl WorkflowCoordinator {
             handlers,
             current_node_id: Some(start_node_id),
             completed_nodes: Vec::new(),
+            restored_nodes: HashSet::new(),
             node_outputs: HashMap::new(),
             start_time: now(),
             hooks: Vec::new(),
@@ -183,6 +193,7 @@ impl WorkflowCoordinator {
             total_node_count,
             max_navigation_multiplier,
             node_visit_counts: HashMap::new(),
+            skip_seen: HashSet::new(),
             cycle_max_revisits_per_node,
             checkpoint: None,
             state_manager: None,
@@ -292,9 +303,9 @@ impl WorkflowCoordinator {
     }
 
     /// Resume from a restored checkpoint snapshot: seed completed node
-    /// outputs and restart at the checkpointed node. Completed nodes are
-    /// skipped by the main loop within the revisit budget; their outputs
-    /// feed the edges downstream.
+    /// outputs and restart at the checkpointed node. Nodes restored from the
+    /// snapshot always skip (their outputs feed the edges downstream);
+    /// only nodes completed in this run consume the revisit budget.
     pub fn resume_from(
         &mut self,
         snapshot: &wf_types::checkpoint::workflow::WorkflowExecutionStateSnapshot,
@@ -305,6 +316,7 @@ impl WorkflowCoordinator {
                 if !self.completed_nodes.contains(node_id) {
                     self.completed_nodes.push(node_id.clone());
                 }
+                self.restored_nodes.insert(node_id.clone());
             }
         }
         if let Some(node_id) = &snapshot.current_node_id {
@@ -397,6 +409,10 @@ impl WorkflowCoordinator {
                 self.current_node_id = self.determine_next_node_without_output().await?;
                 continue;
             }
+
+            // Any node reaching execution is forward progress: clear the
+            // skip-repeat guard so later skips start a fresh watch.
+            self.skip_seen.clear();
 
             entity
                 .state
@@ -1344,30 +1360,89 @@ mod tests {
 
     #[tokio::test]
     async fn zero_multiplier_disables_navigation_backstop() {
-        // A zero multiplier is the explicit off switch: the backstop never
-        // fires, and the run ends through max_steps instead.
-        let handlers = base_handlers(vec![(
-            StaticNodeType::Variable,
-            Box::new(PassthroughHandler) as Box<dyn NodeHandler>,
-        )]);
-        let g = WorkflowGraphStructure {
+        // A zero multiplier is the off switch: the backstop never fires
+        // and the run ends through max_steps instead. The revisit budget
+        // is set high so the cycle keeps re-executing: skipped nodes do
+        // not advance max_steps, so an all-skip cycle would never reach it.
+        struct CountingVariable {
+            visits: Arc<std::sync::Mutex<u32>>,
+        }
+        #[async_trait]
+        impl NodeHandler for CountingVariable {
+            fn node_type(&self) -> StaticNodeType {
+                StaticNodeType::Variable
+            }
+            async fn execute(
+                &self,
+                ctx: &mut wf_execution_shared::context::NodeExecutionContext,
+            ) -> wf_execution_shared::error::ExecutionSharedResult<
+                wf_execution_shared::context::NodeExecutionResult,
+            > {
+                *self.visits.lock().unwrap() += 1;
+                Ok(wf_execution_shared::context::NodeExecutionResult::simple(
+                    ctx.input.clone(),
+                ))
+            }
+        }
+        let cycle = || WorkflowGraphStructure {
             nodes: vec![
                 node("start", "START", Value::Null),
-                node("a", "VARIABLE", Value::Null),
-                node("b", "VARIABLE", Value::Null),
+                node(
+                    "a",
+                    "VARIABLE",
+                    serde_json::json!({"variable_name": "v", "expression": "1"}),
+                ),
+                node(
+                    "b",
+                    "VARIABLE",
+                    serde_json::json!({"variable_name": "v", "expression": "1"}),
+                ),
+                node("end", "END", serde_json::json!({})),
             ],
-            edges: vec![edge("start", "a"), edge("a", "b"), edge("b", "a")],
+            edges: vec![
+                edge("start", "a"),
+                edge("a", "b"),
+                edge("b", "a"),
+                edge("b", "end"),
+            ],
             start_node_id: Some("start".to_string()),
-            end_node_ids: vec![],
+            end_node_ids: vec!["end".to_string()],
             error_default: None,
         };
-        let mut opts = options();
-        opts.max_navigation_multiplier = Some(0);
-        opts.max_steps = Some(10);
-        let result = run(g, opts, handlers).await;
+        let run_with = |multiplier: u32,
+                        visits: Arc<std::sync::Mutex<u32>>| {
+            let handlers = base_handlers(vec![(
+                StaticNodeType::Variable,
+                Box::new(CountingVariable {
+                    visits: visits.clone(),
+                }) as Box<dyn NodeHandler>,
+            )]);
+            let mut opts = options();
+            opts.max_navigation_multiplier = Some(multiplier);
+            opts.cycle_max_revisits_per_node = Some(100);
+            // max_steps counts every executed node including START, so 11
+            // steps admit exactly 10 cycle visits.
+            opts.max_steps = Some(11);
+            run(cycle(), opts, handlers)
+        };
+        let visits = Arc::new(std::sync::Mutex::new(0u32));
+        let result = run_with(0, visits.clone()).await;
         assert!(
             result.is_ok(),
             "disabled backstop must not abort the run: {result:?}"
+        );
+        assert_eq!(
+            *visits.lock().unwrap(),
+            10,
+            "without the backstop the cycle runs into max_steps"
+        );
+        let visits = Arc::new(std::sync::Mutex::new(0u32));
+        let err = run_with(1, visits)
+            .await
+            .expect_err("multiplier 1 must trip on the same cycle");
+        assert!(
+            err.to_string().contains("Infinite loop detected"),
+            "unexpected error: {err}"
         );
     }
 
@@ -1413,6 +1488,52 @@ mod tests {
             vec!["a", "b", "a", "b"],
             "revisit budget still bounds the handoff: {:?}",
             visits.lock().unwrap().clone()
+        );
+    }
+
+    #[tokio::test]
+    async fn repeat_skip_without_progress_reports_instead_of_hanging() {
+        // Budget 1 with the backstop disabled: after one execution each,
+        // the cycle degrades into pure skips. Skips advance neither the
+        // completed count nor (with multiplier 0) the backstop, so without
+        // the repeat guard this run would hang; the guard must report.
+        let handlers = base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(PassthroughHandler) as Box<dyn NodeHandler>,
+        )]);
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node(
+                    "a",
+                    "VARIABLE",
+                    serde_json::json!({"variable_name": "v", "expression": "1"}),
+                ),
+                node(
+                    "b",
+                    "VARIABLE",
+                    serde_json::json!({"variable_name": "v", "expression": "1"}),
+                ),
+            ],
+            edges: vec![edge("start", "a"), edge("a", "b"), edge("b", "a")],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec![],
+            error_default: None,
+        };
+        let mut opts = options();
+        opts.max_navigation_multiplier = Some(0);
+        opts.cycle_max_revisits_per_node = Some(1);
+        opts.max_steps = Some(1000);
+        let err = run(g, opts, handlers)
+            .await
+            .expect_err("pure skip cycle must be reported");
+        assert!(
+            err.to_string().contains("Infinite loop detected"),
+            "skip cycle shares the infinite-loop error family: {err}"
+        );
+        assert!(
+            err.to_string().contains("skipped twice"),
+            "report names the no-progress cause: {err}"
         );
     }
 }

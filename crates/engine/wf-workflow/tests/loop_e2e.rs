@@ -857,6 +857,10 @@ async fn free_cycle_revisit_then_skip_is_observable() {
     // Within the per-node revisit budget the cycle re-executes (revisit);
     // beyond it the nodes are skipped with an already_completed reason.
     // Both halves must be observable: execution counts and skip events.
+    // The repeat-skip guard reports the terminal skip cycle (it shares the
+    // infinite-loop error family with the navigation backstop).
+    // The b->end edge exists only so the graph validates; the handler
+    // always directs b back to a, so the exit never fires at runtime.
     let visits = Arc::new(std::sync::Mutex::new(Vec::new()));
     let bus = Arc::new(EventBus::new(1024));
     let mut sub = bus.subscribe();
@@ -875,6 +879,14 @@ async fn free_cycle_revisit_then_skip_is_observable() {
             ctx: &mut NodeExecutionContext,
         ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
             self.visits.lock().unwrap().push(ctx.node_id.clone());
+            if ctx.node_id == "b" {
+                return Ok(
+                    wf_execution_shared::context::NodeExecutionResult::with_next_nodes(
+                        ctx.input.clone(),
+                        vec!["a".to_string()],
+                    ),
+                );
+            }
             Ok(NodeExecutionResult::simple(ctx.input.clone()))
         }
     }
@@ -884,16 +896,26 @@ async fn free_cycle_revisit_then_skip_is_observable() {
     let g = graph(
         vec![
             node("start", "START", serde_json::json!({})),
-            node("a", "VARIABLE", serde_json::json!({})),
-            node("b", "VARIABLE", serde_json::json!({})),
+            node(
+                "a",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "v", "expression": "1"}),
+            ),
+            node(
+                "b",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "v", "expression": "1"}),
+            ),
+            node("end", "END", serde_json::json!({})),
         ],
         vec![
             default_edge("start", "a"),
             default_edge("a", "b"),
             default_edge("b", "a"),
+            default_edge("b", "end"),
         ],
         "start",
-        vec![],
+        vec!["end"],
     );
     let mut opts = options();
     opts.max_navigation_multiplier = Some(20);
@@ -1020,8 +1042,8 @@ fn pausing_handlers(
 
 #[tokio::test]
 async fn loop_resume_completes_counting_loop_without_repeats() {
-    // Pause after the first of five iterations; the resume must run the
-    // remaining four exactly once each.
+    // Pause after the first of five iterations. Restored nodes always
+    // skip, so the resume runs the remaining four exactly once each.
     let store = Arc::new(StorageBackend::new_memory());
     let signal_bus = Arc::new(InternalSignalBus::new());
     let lifecycle = pausing_lifecycle(store.clone(), signal_bus);
@@ -1079,14 +1101,14 @@ async fn loop_resume_completes_counting_loop_without_repeats() {
     assert_eq!(
         recorded.lock().unwrap().len(),
         5,
-        "all five iterations run exactly once across pause and resume"
+        "the parked iteration is not re-executed by the resume"
     );
 }
 
 #[tokio::test]
 async fn loop_resume_preserves_data_driven_items() {
-    // Pause after the first of three items; the resume must deliver the
-    // remaining items in order without re-running the first.
+    // Pause after the first of three items. The resume skips the restored
+    // iteration and delivers the remaining items in order.
     let store = Arc::new(StorageBackend::new_memory());
     let signal_bus = Arc::new(InternalSignalBus::new());
     let lifecycle = pausing_lifecycle(store.clone(), signal_bus);
@@ -1227,6 +1249,6 @@ async fn nested_loop_resume_keeps_both_levels_continuous() {
     assert_eq!(
         recorded.lock().unwrap().len(),
         2 * 3,
-        "inner body runs for every outer iteration across pause and resume"
+        "inner body runs once for every outer iteration across pause and resume"
     );
 }

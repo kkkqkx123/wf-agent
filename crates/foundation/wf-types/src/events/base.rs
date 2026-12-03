@@ -8,6 +8,14 @@ pub enum EventType {
     WorkflowExecutionFailed,
     WorkflowExecutionPaused,
     WorkflowExecutionResumed,
+    /// A debug-mode breakpoint froze the run before or after a node.
+    /// Emitted only when debug breakpoints are armed; deployments never
+    /// produce it. Payload carries execution, node, and position.
+    WorkflowDebugBreakpointHit,
+    /// A debug-paused run continued with an operator variable patch.
+    /// Payload carries the resumed node and the patched variable names
+    /// (never the values).
+    WorkflowDebugResumed,
     WorkflowExecutionCancelled,
     WorkflowExecutionStateChanged,
     WorkflowExecutionForkStarted,
@@ -241,6 +249,8 @@ impl EventType {
             EventType::WorkflowExecutionFailed => "WORKFLOW_EXECUTION_FAILED",
             EventType::WorkflowExecutionPaused => "WORKFLOW_EXECUTION_PAUSED",
             EventType::WorkflowExecutionResumed => "WORKFLOW_EXECUTION_RESUMED",
+            EventType::WorkflowDebugBreakpointHit => "WORKFLOW_DEBUG_BREAKPOINT_HIT",
+            EventType::WorkflowDebugResumed => "WORKFLOW_DEBUG_RESUMED",
             EventType::WorkflowExecutionCancelled => "WORKFLOW_EXECUTION_CANCELLED",
             EventType::WorkflowExecutionStateChanged => "WORKFLOW_EXECUTION_STATE_CHANGED",
             EventType::WorkflowExecutionForkStarted => "WORKFLOW_EXECUTION_FORK_STARTED",

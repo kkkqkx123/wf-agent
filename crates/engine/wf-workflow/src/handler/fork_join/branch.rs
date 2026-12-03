@@ -42,6 +42,10 @@ pub struct BranchContext {
     /// the parent's message contexts (messages never ride the variable
     /// snapshot, so this explicit mapping is the only downlink).
     pub fork_message_inputs: Option<Value>,
+    /// Declared merge strategies inherited from the parent execution, so
+    /// VARIABLE writes inside the branch merge like the parent. `None`
+    /// keeps the historical overwrite behavior.
+    pub merge_strategies: Option<std::sync::Arc<std::collections::HashMap<String, String>>>,
 }
 
 /// Per-branch execution inputs bundled together so the branch runners take
@@ -317,6 +321,11 @@ async fn execute_branch(
     // the branch resolve their fork.
     if !branch_ctx.fork_registries.is_empty() {
         exec_ctx = exec_ctx.with_fork_registries(branch_ctx.fork_registries.clone());
+    }
+    // Branches inherit the parent's declared merge strategies so VARIABLE
+    // writes inside the branch merge like the parent execution.
+    if let Some(ref strategies) = branch_ctx.merge_strategies {
+        exec_ctx = exec_ctx.with_merge_strategies(strategies.clone());
     }
     // Branches inherit a read-only snapshot of the parent variables.
     crate::handler::variable_mapping::inherit_all_variables(

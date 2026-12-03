@@ -71,6 +71,7 @@ impl From<WorkflowExecutionStateSnapshot> for WorkflowExecution {
                 .variables
                 .into_iter()
                 .map(|(name, value)| VariableDefinition {
+                    merge_strategy: None,
                     name,
                     value,
                     r#type: None,

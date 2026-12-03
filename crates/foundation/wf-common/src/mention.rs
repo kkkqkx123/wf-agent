@@ -235,9 +235,10 @@ pub fn is_mention_boundary(text: &str, pos: usize) -> bool {
     if pos == 0 {
         return true;
     }
-    text[..pos].chars().next_back().is_none_or(|prev| {
-        !(prev.is_ascii_alphanumeric() || prev == '_')
-    })
+    text[..pos]
+        .chars()
+        .next_back()
+        .is_none_or(|prev| !(prev.is_ascii_alphanumeric() || prev == '_'))
 }
 
 /// Whether the `@` at byte `pos` is escaped by an odd run of backslashes.
@@ -296,11 +297,7 @@ pub fn extract_ordered_references(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'@'
-            && !mask[i]
-            && !is_escaped_at(text, i)
-            && is_mention_boundary(text, i)
-        {
+        if bytes[i] == b'@' && !mask[i] && !is_escaped_at(text, i) && is_mention_boundary(text, i) {
             let mut end = i + 1;
             while end < bytes.len() {
                 let b = bytes[end];

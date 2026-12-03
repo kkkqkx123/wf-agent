@@ -3,13 +3,11 @@ use std::sync::Arc;
 
 use wf_tools::callback::WorkflowOutput;
 
-use wf_execution_shared::context::ExecutorContext;
 use wf_execution_shared::hooks::types::HookDefinition;
 use wf_types::node::StaticNodeType;
 use wf_types::workflow_execution::WorkflowGraphStructure;
 
 use crate::coordinator::WorkflowCoordinator;
-use crate::entity::WorkflowExecutionEntity;
 use crate::error::WorkflowResult;
 use crate::handler::NodeHandler;
 
@@ -27,6 +25,7 @@ impl WorkflowLifecycleCoordinator {
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
         tool_registry: Arc<wf_tools::registry::ToolRegistry>,
         hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
     ) -> WorkflowResult<(WorkflowCoordinator, String)> {
         use wf_checkpoint::{CheckpointStateManager, WorkflowCheckpointStateManager};
 
@@ -53,6 +52,7 @@ impl WorkflowLifecycleCoordinator {
             handlers,
             tool_registry,
             hooks,
+            variables,
         )
         .await
     }
@@ -61,6 +61,7 @@ impl WorkflowLifecycleCoordinator {
     /// resume a historical point rather than only the newest row. Terminal
     /// snapshots stay rejected; continuation otherwise mirrors the newest
     /// path, including budget inheritance and error-suspend rebuild.
+    /// Shares the time-travel rebuild (plain mode, no fork).
     pub(super) async fn build_resumed_coordinator_from_checkpoint(
         &self,
         checkpoint_id: &str,
@@ -69,158 +70,19 @@ impl WorkflowLifecycleCoordinator {
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
         tool_registry: Arc<wf_tools::registry::ToolRegistry>,
         hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
     ) -> WorkflowResult<(WorkflowCoordinator, String)> {
-        use wf_checkpoint::coordinator::workflow::WorkflowCheckpointCoordinator;
-        use wf_checkpoint::coordinator::CheckpointCoordinator;
-
-        let mut cp_coordinator = WorkflowCheckpointCoordinator::new(
-            wf_checkpoint::WorkflowCheckpointStateManager::new(self.store.clone()),
-        );
-        if let Some(ref manager) = self.file_checkpoint_manager {
-            cp_coordinator = cp_coordinator.with_file_checkpoint_manager(manager.clone());
-        }
-
-        let restored = cp_coordinator.restore(checkpoint_id).await.map_err(|e| {
-            crate::error::WorkflowError::CoordinatorError(format!(
-                "checkpoint restore failed: {}",
-                e
-            ))
-        })?;
-        let snapshot = restored.snapshot;
-        {
-            use std::str::FromStr;
-            use wf_types::execution::status::ExecutionStatus as PersistedStatus;
-            let status = PersistedStatus::from_str(&snapshot.status).map_err(|e| {
-                crate::error::WorkflowError::CoordinatorError(format!(
-                    "checkpoint {} carries unrecognized status '{}': {}",
-                    checkpoint_id, snapshot.status, e
-                ))
-            })?;
-            use PersistedStatus as S;
-            if matches!(
-                status,
-                S::Completed | S::Failed | S::Cancelled | S::Stopped | S::Timeout
-            ) {
-                return Err(crate::error::WorkflowError::StateTransitionError(format!(
-                    "checkpoint {} records terminal status '{}': \
-                     resume only continues a live run, start a new execution to re-drive it",
-                    checkpoint_id, snapshot.status
-                )));
-            }
-        }
-
-        let mut entity = WorkflowExecutionEntity::new(
-            wf_types::Id::from(snapshot.execution_id.clone()),
-            workflow_id.clone(),
-        );
-        if let Some(hierarchy) = snapshot.hierarchy.as_ref() {
-            let manager = wf_core::hierarchy::ExecutionHierarchyManager::restore(
-                entity.id().clone(),
-                wf_types::execution::ExecutionType::Workflow,
-                hierarchy,
-                wf_types::execution::ExecutionType::Workflow,
-            );
-            entity = entity.with_hierarchy_manager(manager);
-        }
-        {
-            let mut state = entity.state.write().await;
-            state.start()?;
-            for node_id in snapshot
-                .node_results
-                .as_ref()
-                .map(|m| m.keys())
-                .into_iter()
-                .flatten()
-            {
-                state.mark_node_completed(node_id.clone());
-            }
-            // Carry the parked error-branch record into the fresh entity so
-            // `restore_suspended_error_branch` can consume and rebuild it.
-            if let Some(suspend) = snapshot.error_suspend.clone() {
-                state.set_error_suspend(Some(suspend));
-            }
-        }
-
-        // The continuation inherits the frozen budget totals with only the
-        // remainder of the wall-clock budget left; suspend/resume must not
-        // lift the original timeouts.
-        let mut options = crate::execution_budgets::continuation_options(
-            &snapshot.execution_id,
-            snapshot.execution_config.as_ref(),
-        )?;
-        // The input lives in the restored "input" variable; without
-        // it, restarted nodes would compute a Null input.
-        options.input = snapshot.variable_state.variables.get("input").cloned();
-        let mut ctx = ExecutorContext::new(
-            wf_types::Id::from(snapshot.execution_id.clone()),
+        self.build_resumed_coordinator_from_checkpoint_with_fork(
+            checkpoint_id,
             workflow_id,
-            self.event_bus.clone(),
+            graph,
+            handlers,
             tool_registry,
-            options,
-        );
-        ctx.variables = entity.variables().clone();
-        for (name, value) in &snapshot.variable_state.variables {
-            ctx.variables.insert(name.clone(), value.clone());
-        }
-        // Reseed the cumulative active time so the next checkpoint keeps
-        // accumulating instead of restarting the clock.
-        ctx.variables.insert(
-            crate::execution_budgets::ELAPSED_VAR.to_string(),
-            serde_json::Value::from(crate::execution_budgets::snapshot_elapsed_ms(
-                snapshot.execution_config.as_ref(),
-            )),
-        );
-        if let Some(ref bus) = self.signal_bus {
-            ctx = ctx.with_signal_bus(bus.clone());
-        }
-        if let Some(ref metrics) = self.metrics {
-            ctx = ctx.with_metrics(metrics.clone());
-        }
-        if let Some(ref registry) = self.hook_handler_registry {
-            ctx = ctx.with_hook_handler_registry(registry.clone());
-        }
-
-        // A resumed execution continues checkpointing unless the options
-        // explicitly disable it (sub-workflow resume semantics).
-        let checkpoints_enabled = ctx.options.enable_checkpoints.unwrap_or(true);
-
-        let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
-            .with_entity(entity)
-            .with_hooks(hooks);
-        coordinator.resume_from(&snapshot);
-        // A checkpointed error suspend rebuilds its isolated scope (error
-        // namespace over the frozen main path) so the resumed run continues
-        // from the branch target exactly as a fresh suspend entry would.
-        coordinator.restore_suspended_error_branch().await;
-
-        // Same sub-workflow skip semantics as `execute`: checkpoints are
-        // wired only when the (resumed) execution enables them.
-        if checkpoints_enabled {
-            if let Some(ref strategy) = self.checkpoint_strategy {
-                let mut cp = crate::checkpoint::WorkflowCheckpointIntegration::new(
-                    self.store.clone(),
-                    strategy.clone(),
-                );
-                if let Some(ref manager) = self.file_checkpoint_manager {
-                    cp = cp.with_file_checkpoint_manager(manager.clone());
-                }
-                if let Some(ref registry) = self.trigger_state_registry {
-                    cp = cp.with_trigger_state_registry(registry.clone());
-                }
-                if let Some(ref bus) = self.checkpoint_event_bus {
-                    cp = cp.with_event_bus(bus.clone());
-                }
-                if let Some(ref core_bus) = self.event_bus {
-                    cp = cp.with_core_event_bus(core_bus.clone());
-                }
-                if let Some(ref bus) = self.checkpoint_execution_events {
-                    cp = cp.with_execution_event_bus(bus.clone());
-                }
-                coordinator = coordinator.with_checkpoint(cp);
-            }
-        }
-
-        Ok((coordinator, snapshot.execution_id))
+            hooks,
+            variables,
+            None,
+        )
+        .await
     }
 
     /// Resume a workflow execution from its latest checkpoint.
@@ -236,6 +98,7 @@ impl WorkflowLifecycleCoordinator {
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
         tool_registry: Arc<wf_tools::registry::ToolRegistry>,
         hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
     ) -> WorkflowResult<WorkflowOutput> {
         let (mut coordinator, snapshot_execution_id) = self
             .build_resumed_coordinator(
@@ -245,8 +108,109 @@ impl WorkflowLifecycleCoordinator {
                 handlers,
                 tool_registry,
                 hooks,
+                variables,
             )
             .await?;
+
+        let result = coordinator.execute().await;
+        match result {
+            Ok(output) => Ok(WorkflowOutput {
+                execution_id: wf_types::Id::from(snapshot_execution_id),
+                result: output,
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Resume a debug-paused execution, injecting a variable patch before
+    /// continuing. Patch names follow the injection boundary (top-level
+    /// only, no internal or reserved names) and the payload is size-capped;
+    /// illegal patches fail the resume instead of writing silently. The
+    /// satisfied before-breakpoint is dropped one-shot so the paused node
+    /// executes; the lifecycle coordinator's remaining breakpoints stay
+    /// armed for the rest of the run.
+    pub async fn resume_workflow_with_variable_patch(
+        &self,
+        execution_id: &str,
+        workflow_id: wf_types::Id,
+        graph: WorkflowGraphStructure,
+        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
+        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
+        hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        patch: HashMap<String, serde_json::Value>,
+    ) -> WorkflowResult<WorkflowOutput> {
+        for name in patch.keys() {
+            crate::entity::validate_injection_variable_name(name)
+                .map_err(crate::error::WorkflowError::VariableError)?;
+        }
+        let patch_bytes = serde_json::to_vec(&patch).map(|b| b.len()).unwrap_or(0);
+        if patch_bytes > crate::debug::MAX_DEBUG_PATCH_BYTES {
+            return Err(crate::error::WorkflowError::VariableError(format!(
+                "debug patch payload ({} bytes) exceeds the {} byte cap",
+                patch_bytes,
+                crate::debug::MAX_DEBUG_PATCH_BYTES,
+            )));
+        }
+        // Collect the patched names before the patch map is consumed by
+        // the variable injection below; the resume event names variables
+        // but never their values.
+        let mut patched: Vec<String> = patch.keys().cloned().collect();
+        patched.sort();
+        let (mut coordinator, snapshot_execution_id) = self
+            .build_resumed_coordinator(
+                execution_id,
+                workflow_id.clone(),
+                graph,
+                handlers,
+                tool_registry,
+                hooks,
+                variables,
+            )
+            .await?;
+        for (name, value) in patch {
+            coordinator.ctx.variables.insert(name, value);
+        }
+        let current = coordinator.current_node_id.clone();
+        let breakpoints = crate::debug::without_resumed_before(
+            self.debug_breakpoints.clone(),
+            current.as_deref(),
+        );
+        coordinator = coordinator.with_debug_breakpoints(breakpoints);
+
+        // Announce the debug continuation for subscribers; the payload
+        // names the patched variables but never their values.
+        if let Some(ref bus) = self.event_bus {
+            let mut metadata = wf_types::Metadata::new();
+            metadata.insert(
+                "node_id".to_string(),
+                current
+                    .clone()
+                    .map(serde_json::Value::from)
+                    .unwrap_or(serde_json::Value::Null),
+            );
+            metadata.insert(
+                "patched_variables".to_string(),
+                serde_json::Value::from(patched),
+            );
+            let event = wf_types::events::BaseEvent {
+                id: wf_types::Id::new(),
+                r#type: wf_types::events::EventType::WorkflowDebugResumed,
+                timestamp: wf_common::now(),
+                event_name: None,
+                workflow_id: Some(workflow_id.clone()),
+                execution_id: Some(snapshot_execution_id.clone()),
+                agent_loop_id: None,
+                metadata: Some(metadata),
+            };
+            if let Err(e) = bus.publish_logged(event, "workflow-debug-resumed") {
+                tracing::warn!(
+                    execution_id = %snapshot_execution_id,
+                    error = ?e,
+                    "debug-resumed event publish failed; execution continues"
+                );
+            }
+        }
 
         let result = coordinator.execute().await;
         match result {
@@ -269,6 +233,7 @@ impl WorkflowLifecycleCoordinator {
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
         tool_registry: Arc<wf_tools::registry::ToolRegistry>,
         hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
     ) -> WorkflowResult<WorkflowOutput> {
         let (mut coordinator, snapshot_execution_id) = self
             .build_resumed_coordinator_from_checkpoint(
@@ -278,6 +243,7 @@ impl WorkflowLifecycleCoordinator {
                 handlers,
                 tool_registry,
                 hooks,
+                variables,
             )
             .await?;
 
@@ -305,6 +271,7 @@ impl WorkflowLifecycleCoordinator {
         handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
         tool_registry: Arc<wf_tools::registry::ToolRegistry>,
         hooks: Vec<HookDefinition>,
+        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
     ) -> WorkflowResult<WorkflowOutput> {
         self.resume_workflow(
             execution_id,
@@ -313,6 +280,7 @@ impl WorkflowLifecycleCoordinator {
             handlers,
             tool_registry,
             hooks,
+            variables,
         )
         .await
     }

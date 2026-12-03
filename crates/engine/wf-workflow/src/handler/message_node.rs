@@ -63,6 +63,9 @@ fn build_trigger_context(ctx: &NodeExecutionContext) -> WorkflowResult<TriggerCo
     tctx = tctx.with_parent_timeouts(ctx.parent_node_timeout_ms, ctx.parent_max_execution_time_ms);
     tctx = tctx.with_parent_checkpoints(ctx.parent_checkpoints_enabled);
     tctx = tctx.with_parent_retry_policy(ctx.parent_retry_policy.clone());
+    if let Some(ref strategies) = ctx.merge_strategies {
+        tctx = tctx.with_merge_strategies(strategies.clone());
+    }
     tctx = tctx.with_file_scope(ctx.file_scope.inner.clone());
     if let Some(manager) = ctx.hierarchy_manager.clone() {
         tctx = tctx.with_hierarchy_manager(manager);

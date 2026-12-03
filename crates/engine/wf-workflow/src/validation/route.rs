@@ -89,7 +89,20 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
                 {
-                    if !node_ids.contains(target) {
+                    // Dynamic targets resolve at runtime against the variable
+                    // store; only the reference shape is checked here, never
+                    // the node existence.
+                    if super::merge::is_dynamic_target(target) {
+                        if !target.contains('}') {
+                            errors.push(ValidationError::new(
+                                format!("nodes.{}.config.conditions[{}]", node.id, idx),
+                                format!(
+                                    "{} node '{}' has an unterminated dynamic target '{}'",
+                                    node.node_type, node.id, target
+                                ),
+                            ));
+                        }
+                    } else if !node_ids.contains(target) {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.conditions[{}]", node.id, idx),
                             format!(
@@ -116,7 +129,17 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
         {
-            if !node_ids.contains(target) {
+            if super::merge::is_dynamic_target(target) {
+                if !target.contains('}') {
+                    errors.push(ValidationError::new(
+                        format!("nodes.{}.config.default_target_node_id", node.id),
+                        format!(
+                            "{} node '{}' has an unterminated dynamic default target '{}'",
+                            node.node_type, node.id, target
+                        ),
+                    ));
+                }
+            } else if !node_ids.contains(target) {
                 errors.push(ValidationError::new(
                     format!("nodes.{}.config.default_target_node_id", node.id),
                     format!(

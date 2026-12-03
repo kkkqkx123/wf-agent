@@ -82,6 +82,9 @@ pub struct WorkflowCoordinator {
     /// Nodes requested for skipping by `InternalSignal::SkipNode`, applied
     /// at dispatch time (one-shot per node).
     pub(super) skipped_nodes: HashSet<String>,
+    /// Debug-mode breakpoints (execution input, never graph content).
+    /// Empty disables the debug gate entirely; deployments never set it.
+    pub(super) debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
     /// Active error-branch variable scope (`None` on the main path). While
     /// set, the branch runs on an overlay cloned from the entry snapshot;
     /// the main-path map stays frozen until an explicit JOIN merge.
@@ -201,6 +204,7 @@ impl WorkflowCoordinator {
             plugin_handlers: Arc::new(HashMap::new()),
             signal_receiver,
             skipped_nodes: HashSet::new(),
+            debug_breakpoints: Vec::new(),
             error_scope: None,
         })
     }
@@ -288,6 +292,16 @@ impl WorkflowCoordinator {
         self
     }
 
+    /// Attach debug-mode breakpoints for this run. Empty keeps the gate
+    /// disabled; breakpoints never persist into checkpoints or graphs.
+    pub fn with_debug_breakpoints(
+        mut self,
+        breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    ) -> Self {
+        self.debug_breakpoints = breakpoints;
+        self
+    }
+
     pub fn completed_nodes(&self) -> &[String] {
         &self.completed_nodes
     }
@@ -334,6 +348,36 @@ impl WorkflowCoordinator {
     /// after the execution reaches a terminal state (completed / failed /
     /// cancelled / paused). Phase-based writes keep the record consistent with
     /// the live entity state on every exit path.
+    /// Freeze the run at a debug breakpoint: audit the stop as a debug
+    /// pause (distinct from business pauses), publish a dedicated debug
+    /// event for subscribers, and persist a checkpoint when one is wired.
+    /// The caller returns the pause as control flow.
+    async fn pause_at_debug_breakpoint(
+        &mut self,
+        entity: &WorkflowExecutionEntity,
+        node_id: &str,
+        position: crate::debug::DebugBreakpointPosition,
+    ) {
+        entity.state.write().await.record_interruption(serde_json::json!({
+            "type": "debug_breakpoint",
+            "node_id": node_id,
+            "position": position.label(),
+        }));
+        self.emit_event(
+            self.ctx.event_bus.as_deref(),
+            wf_types::events::EventType::WorkflowDebugBreakpointHit,
+            entity,
+            &serde_json::json!({
+                "node_id": node_id,
+                "position": position.label(),
+            }),
+        )
+        .await;
+        if let Some(ref mut cp) = self.checkpoint {
+            cp.on_pause(entity).await;
+        }
+    }
+
     pub async fn execute(&mut self) -> WorkflowResult<Value> {
         self.persist_start().await;
         self.execute_workflow_scope_hook("WORKFLOW_BEFORE").await;
@@ -414,6 +458,21 @@ impl WorkflowCoordinator {
             // skip-repeat guard so later skips start a fresh watch.
             self.skip_seen.clear();
 
+            // Debug-mode breakpoint (before): freeze before execution so an
+            // operator can inspect the checkpoint and resume with a patch.
+            // Independent of the business pause gate; disabled when empty.
+            if crate::debug::matching_before(&self.debug_breakpoints, node_id) {
+                self.pause_at_debug_breakpoint(
+                    &entity,
+                    node_id,
+                    crate::debug::DebugBreakpointPosition::Before,
+                )
+                .await;
+                return Err(WorkflowError::ExecutionPaused(format!(
+                    "debug breakpoint before node '{node_id}'"
+                )));
+            }
+
             entity
                 .state
                 .write()
@@ -474,6 +533,19 @@ impl WorkflowCoordinator {
                 Ok(output) => {
                     self.record_node_success(&attempt, &outcome, &node_ctx, &output)
                         .await?;
+                    // Debug-mode breakpoint (after): the node already
+                    // completed, so a resume skips it via the completed set.
+                    if crate::debug::matching_after(&self.debug_breakpoints, node_id) {
+                        self.pause_at_debug_breakpoint(
+                            &entity,
+                            node_id,
+                            crate::debug::DebugBreakpointPosition::After,
+                        )
+                        .await;
+                        return Err(WorkflowError::ExecutionPaused(format!(
+                            "debug breakpoint after node '{node_id}'"
+                        )));
+                    }
                     self.current_node_id = self.determine_next_node(&output).await?;
                 }
                 Err(e) => {
@@ -932,7 +1004,7 @@ mod tests {
         coordinator
             .node_outputs
             .insert("b".to_string(), serde_json::json!({"y": 2}));
-        let (input, shape) = coordinator.compute_node_input("join_v");
+        let (input, shape) = coordinator.compute_node_input("join_v", None);
         assert_eq!(shape, wf_execution_shared::context::NodeInputShape::Merged);
         assert_eq!(input, serde_json::json!({"a": {"x": 1}, "b": {"y": 2}}));
     }

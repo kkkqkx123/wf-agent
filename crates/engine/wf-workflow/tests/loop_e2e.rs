@@ -8,25 +8,25 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use wf_core::internal_signal::{InternalSignal, InternalSignalBus};
+use wf_core::EventBus;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
+use wf_storage::backend::StorageBackend;
 use wf_tools::registry::ToolRegistry;
+use wf_types::events::EventType;
 use wf_types::node::StaticNodeType;
 use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
 };
-use wf_core::internal_signal::{InternalSignal, InternalSignalBus};
-use wf_core::EventBus;
-use wf_storage::backend::StorageBackend;
-use wf_types::events::EventType;
 use wf_workflow::coordinator::WorkflowExecutionParams;
 use wf_workflow::handler::loop_handler::LoopEndHandler;
 use wf_workflow::handler::NodeHandler;
 use wf_workflow::loop_state::MAX_ITERATIONS_CAP;
-use wf_workflow::{NodeCheckpointStrategy, WorkflowLifecycleCoordinator};
 use wf_workflow::{
     HandlerRegistry, WorkflowError, WorkflowExecutor, WorkflowResult, WorkflowRunRequest,
 };
+use wf_workflow::{NodeCheckpointStrategy, WorkflowLifecycleCoordinator};
 
 /// Loop body stand-in: records the current `item` (loop variable) plus the
 /// `n` counter, writes them back to the variables.
@@ -1075,7 +1075,10 @@ async fn loop_resume_completes_counting_loop_without_repeats() {
         })
         .await
         .expect_err("first run must pause mid-loop");
-    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("paused"),
+        "unexpected error: {err}"
+    );
     assert_eq!(
         *count.lock().unwrap(),
         1,
@@ -1090,6 +1093,7 @@ async fn loop_resume_completes_counting_loop_without_repeats() {
             pausing_handlers(count.clone(), recorded.clone()),
             tool_registry,
             Vec::new(),
+            None,
         )
         .await
         .expect("resume must complete the loop");
@@ -1144,7 +1148,10 @@ async fn loop_resume_preserves_data_driven_items() {
         })
         .await
         .expect_err("first run must pause mid-loop");
-    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("paused"),
+        "unexpected error: {err}"
+    );
 
     lifecycle
         .resume_workflow(
@@ -1154,6 +1161,7 @@ async fn loop_resume_preserves_data_driven_items() {
             pausing_handlers(count.clone(), recorded.clone()),
             tool_registry,
             Vec::new(),
+            None,
         )
         .await
         .expect("resume must complete the loop");
@@ -1233,7 +1241,10 @@ async fn nested_loop_resume_keeps_both_levels_continuous() {
         })
         .await
         .expect_err("first run must pause mid-loop");
-    assert!(err.to_string().contains("paused"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("paused"),
+        "unexpected error: {err}"
+    );
 
     lifecycle
         .resume_workflow(
@@ -1243,6 +1254,7 @@ async fn nested_loop_resume_keeps_both_levels_continuous() {
             pausing_handlers(count.clone(), recorded.clone()),
             tool_registry,
             Vec::new(),
+            None,
         )
         .await
         .expect("resume must complete the nested loops");

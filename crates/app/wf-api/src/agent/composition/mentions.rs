@@ -106,24 +106,20 @@ pub async fn resolve_mentions(
                     .map(|entity| {
                         format!(
                             "execution: {} (workflow {})\nstatus: {}",
-                            entity.id, entity.workflow_id, entity.status.as_str()
+                            entity.id,
+                            entity.workflow_id,
+                            entity.status.as_str()
                         )
                     }),
                 false,
             ),
             "task" => (
-                ctx.storage
-                    .task
-                    .load(id)
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|meta| {
-                        format!(
-                            "task: {} ({})\nstatus: {}",
-                            meta.id, meta.task_type, meta.status
-                        )
-                    }),
+                ctx.storage.task.load(id).await.ok().flatten().map(|meta| {
+                    format!(
+                        "task: {} ({})\nstatus: {}",
+                        meta.id, meta.task_type, meta.status
+                    )
+                }),
                 false,
             ),
             "checkpoint" => (
@@ -150,18 +146,21 @@ pub async fn resolve_mentions(
                 false,
             ),
             "message" => (
-                crate::entity::message::get(ctx, id).await.ok().map(|record| {
-                    let text = crate::entity::message::message_text(&record.message);
-                    let mut snippet: String = text.chars().take(121).collect();
-                    if snippet.chars().count() > 120 {
-                        snippet = snippet.chars().take(120).collect();
-                        snippet.push('…');
-                    }
-                    format!(
-                        "message: {} (execution {})\n{}",
-                        record.id, record.execution_id, snippet
-                    )
-                }),
+                crate::entity::message::get(ctx, id)
+                    .await
+                    .ok()
+                    .map(|record| {
+                        let text = crate::entity::message::message_text(&record.message);
+                        let mut snippet: String = text.chars().take(121).collect();
+                        if snippet.chars().count() > 120 {
+                            snippet = snippet.chars().take(120).collect();
+                            snippet.push('…');
+                        }
+                        format!(
+                            "message: {} (execution {})\n{}",
+                            record.id, record.execution_id, snippet
+                        )
+                    }),
                 false,
             ),
             _ => (None, false),

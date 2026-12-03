@@ -295,6 +295,7 @@ fn workflow_input_shape_gate() {
 fn workflow_input_typed_gate_checks_declared_types() {
     use wf_types::workflow_execution::{VariableDefinition, VariableValueType};
     let variables = vec![VariableDefinition {
+        merge_strategy: None,
         name: "count".to_string(),
         value: serde_json::Value::Null,
         r#type: Some(VariableValueType::Number),

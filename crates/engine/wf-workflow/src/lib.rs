@@ -3,6 +3,7 @@ pub mod barrier;
 pub mod checkpoint;
 pub mod config_parse;
 pub mod coordinator;
+pub mod debug;
 pub mod degradation;
 pub mod entity;
 pub mod error;
@@ -43,9 +44,10 @@ pub use checkpoint::{
     NodeCheckpointStrategy, WorkflowCheckpointIntegration, WorkflowCheckpointTiming,
 };
 pub use coordinator::{
-    NodeCoordinator, NodeExecutionServices, WorkflowCoordinator, WorkflowExecutionParams,
-    WorkflowLifecycleCoordinator,
+    ForkBudgetPolicy, NodeCoordinator, NodeExecutionServices, TimeTravelHistoryEntry,
+    TimeTravelView, WorkflowCoordinator, WorkflowExecutionParams, WorkflowLifecycleCoordinator,
 };
+pub use debug::{DebugBreakpoint, DebugBreakpointPosition, MAX_DEBUG_PATCH_BYTES};
 pub use degradation::{emit_data_degradation, DATA_DEGRADED_EVENT};
 pub use entity::WorkflowExecutionEntity;
 pub use error::{WorkflowError, WorkflowResult};

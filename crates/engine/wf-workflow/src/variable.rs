@@ -798,7 +798,7 @@ fn is_semantic_evaluation_error(e: &ExpressionError) -> bool {
 /// Operators inside `${...}` spans never count, and an operator directly
 /// adjacent to a span edge (`${a}-done`) counts as template text, not as an
 /// expression operator. Spaced or multi-character operators still count.
-fn looks_like_expression(s: &str) -> bool {
+pub(crate) fn looks_like_expression(s: &str) -> bool {
     let spans = wf_common::template::scan_variable_spans(s);
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -925,6 +925,140 @@ pub fn convert_variable_type(
         }
     };
     Ok(converted)
+}
+
+/// Declared merge strategy for a variable written more than once within
+/// an execution (repeated visits, concurrent branch write-back).
+/// `overwrite` keeps the historical last-wins behavior and stays the
+/// default; `append` concatenates arrays and falls back to overwrite for
+/// other shapes; `merge` additionally merges objects field-by-field with
+/// the incoming value winning per key (array fields concatenate).
+/// Scalar conflicts under `append` or `merge` overwrite deterministically
+/// instead of failing, so misdeclared strategies degrade to a readable
+/// last-wins value rather than an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeStrategy {
+    Overwrite,
+    Append,
+    Merge,
+}
+
+/// Node-config key carrying the per-write strategy override, shared by
+/// VARIABLE writes and fan-in input assembly. A variable declaration
+/// default lives in the typed declaration field; the node config wins
+/// when both are present.
+pub const MERGE_STRATEGY_CONFIG_KEY: &str = "merge_strategy";
+
+/// Parse a caller-supplied strategy name. `None` means no declaration and
+/// resolves to the historical `overwrite` behavior; unknown names are
+/// explicit errors so misconfiguration never degrades silently.
+pub fn parse_merge_strategy(raw: Option<&str>) -> Result<MergeStrategy, String> {
+    match raw.map(str::trim) {
+        None => Ok(MergeStrategy::Overwrite),
+        Some(name) => match name.to_lowercase().as_str() {
+            "overwrite" | "replace" | "last_wins" | "last-wins" => Ok(MergeStrategy::Overwrite),
+            "append" | "concat" => Ok(MergeStrategy::Append),
+            "merge" | "merge_by_key" | "merge-by-key" => Ok(MergeStrategy::Merge),
+            other => Err(format!("unknown merge strategy '{other}'")),
+        },
+    }
+}
+
+/// Build the execution-wide strategy table from variable declarations.
+/// The declaration carries its strategy in the typed declaration field;
+/// absent means no entry (historical overwrite at write time). Unknown
+/// names are explicit errors so a misdeclared variable fails at request
+/// time instead of merging wrongly.
+pub fn merge_strategies_from_declarations(
+    declarations: &[wf_types::workflow_execution::VariableDefinition],
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let mut strategies = std::collections::HashMap::new();
+    for declaration in declarations {
+        let Some(name) = declaration.merge_strategy.as_deref() else {
+            continue;
+        };
+        parse_merge_strategy(Some(name))?;
+        strategies.insert(declaration.name.clone(), name.to_string());
+    }
+    Ok(strategies)
+}
+
+/// Merge one object onto another field-by-field: array fields concatenate,
+/// other fields overwrite with the incoming value winning. Returns the
+/// merged map plus one conflicted key per overwrite whose value actually
+/// changed, so callers can surface silent last-wins collisions instead of
+/// losing a contribution unnoticed. Shared kernel for VARIABLE writes,
+/// fan-in assembly, and branch-output merging.
+pub fn merge_object_fields(
+    prev: &serde_json::Map<String, Value>,
+    items: &serde_json::Map<String, Value>,
+) -> (serde_json::Map<String, Value>, Vec<String>) {
+    let mut merged = prev.clone();
+    let mut conflicted_keys = Vec::new();
+    for (key, value) in items {
+        match (merged.get_mut(key), value) {
+            (Some(Value::Array(prev_items)), Value::Array(items)) => {
+                prev_items.extend(items.iter().cloned());
+            }
+            (Some(prev_value), value) => {
+                if prev_value != value {
+                    conflicted_keys.push(key.clone());
+                }
+                *prev_value = value.clone();
+            }
+            (None, value) => {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    (merged, conflicted_keys)
+}
+
+/// Merge one value onto another under the `merge` strategy, reporting
+/// conflicted keys. Non-object pairs fall back to last-wins without a
+/// report, matching the historical branch-merge short-circuit.
+pub fn merge_values_with_conflicts(old: &Value, incoming: &Value) -> (Value, Vec<String>) {
+    match (old, incoming) {
+        (Value::Object(prev), Value::Object(items)) => {
+            let (merged, conflicted_keys) = merge_object_fields(prev, items);
+            (Value::Object(merged), conflicted_keys)
+        }
+        (_, incoming) => (incoming.clone(), Vec::new()),
+    }
+}
+
+/// Merge one incoming value onto the previous value under the strategy.
+/// `None` previous means first write and passes through untouched.
+pub fn apply_merge_strategy(
+    old: Option<&Value>,
+    incoming: Value,
+    strategy: MergeStrategy,
+) -> Value {
+    let Some(previous) = old else {
+        return incoming;
+    };
+    match strategy {
+        MergeStrategy::Overwrite => incoming,
+        MergeStrategy::Append => match (previous, &incoming) {
+            (Value::Array(prev), Value::Array(items)) => {
+                let mut merged = prev.clone();
+                merged.extend(items.iter().cloned());
+                Value::Array(merged)
+            }
+            _ => incoming,
+        },
+        MergeStrategy::Merge => match (previous, &incoming) {
+            (Value::Array(prev), Value::Array(items)) => {
+                let mut merged = prev.clone();
+                merged.extend(items.iter().cloned());
+                Value::Array(merged)
+            }
+            (Value::Object(prev), Value::Object(items)) => {
+                Value::Object(merge_object_fields(prev, items).0)
+            }
+            _ => incoming,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1142,6 +1276,47 @@ mod tests {
         let vars = store(&[("a", Value::from(1))]);
         assert!(evaluate_expression("${a} / 0", &vars, None).is_err());
         assert!(evaluate_expression("${a} + missing", &vars, None).is_err());
+    }
+
+    #[test]
+    fn merge_strategy_parsing_covers_aliases_and_rejects_unknown() {
+        assert_eq!(
+            parse_merge_strategy(None).unwrap(),
+            MergeStrategy::Overwrite
+        );
+        assert_eq!(
+            parse_merge_strategy(Some("append")).unwrap(),
+            MergeStrategy::Append
+        );
+        assert_eq!(
+            parse_merge_strategy(Some("merge_by_key")).unwrap(),
+            MergeStrategy::Merge
+        );
+        assert!(parse_merge_strategy(Some("sometimes")).is_err());
+    }
+
+    #[test]
+    fn apply_merge_strategy_matches_declared_semantics() {
+        let old = serde_json::json!([1, 2]);
+        let incoming = serde_json::json!([3]);
+        assert_eq!(
+            apply_merge_strategy(Some(&old), incoming.clone(), MergeStrategy::Append),
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(
+            apply_merge_strategy(Some(&old), incoming.clone(), MergeStrategy::Overwrite),
+            serde_json::json!([3])
+        );
+        let old_obj = serde_json::json!({"a": 1, "b": 2});
+        let new_obj = serde_json::json!({"b": 3, "c": 4});
+        assert_eq!(
+            apply_merge_strategy(Some(&old_obj), new_obj, MergeStrategy::Merge),
+            serde_json::json!({"a": 1, "b": 3, "c": 4})
+        );
+        assert_eq!(
+            apply_merge_strategy(None, incoming.clone(), MergeStrategy::Merge),
+            serde_json::json!([3])
+        );
     }
 
     #[test]

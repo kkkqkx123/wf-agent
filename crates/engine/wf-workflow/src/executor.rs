@@ -18,6 +18,9 @@ pub struct WorkflowExecutor {
     event_bus: Option<Arc<EventBus>>,
     /// Typed signal bus for internal workflow/agent signals.
     signal_bus: Option<Arc<InternalSignalBus>>,
+    /// Debug-mode breakpoints attached to executions started here.
+    /// Empty disables the debug gate; deployments never set it.
+    debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
     gateway: Arc<LlmGateway>,
     /// Shared sandbox runtime (global profiles + routing rules); injected
     /// into the script handlers of executions started here. `None` uses
@@ -55,6 +58,7 @@ impl WorkflowExecutor {
             signal_bus: None,
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
+            debug_breakpoints: Vec::new(),
         }
     }
 
@@ -64,6 +68,7 @@ impl WorkflowExecutor {
             signal_bus: None,
             gateway,
             sandbox: None,
+            debug_breakpoints: Vec::new(),
         }
     }
 
@@ -73,6 +78,7 @@ impl WorkflowExecutor {
             signal_bus: None,
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
+            debug_breakpoints: Vec::new(),
         }
     }
 
@@ -82,7 +88,18 @@ impl WorkflowExecutor {
             signal_bus: None,
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
+            debug_breakpoints: Vec::new(),
         }
+    }
+
+    /// Attach debug-mode breakpoints to executions started here. They ride
+    /// the executor, never the graph definition.
+    pub fn with_debug_breakpoints(
+        mut self,
+        breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    ) -> Self {
+        self.debug_breakpoints = breakpoints;
+        self
     }
 
     /// Inject a shared sandbox runtime (compiled global profiles + routing
@@ -138,6 +155,9 @@ impl WorkflowExecutor {
         let mut lifecycle = WorkflowLifecycleCoordinator::new(self.event_bus.clone());
         if let Some(ref bus) = self.signal_bus {
             lifecycle = lifecycle.with_signal_bus(bus.clone());
+        }
+        if !self.debug_breakpoints.is_empty() {
+            lifecycle = lifecycle.with_debug_breakpoints(self.debug_breakpoints.clone());
         }
         lifecycle.execute_workflow(params).await
     }

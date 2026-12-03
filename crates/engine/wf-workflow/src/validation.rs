@@ -30,6 +30,7 @@ mod error_routes;
 mod fork_join;
 mod helpers;
 mod loop_pairs;
+pub(crate) mod merge;
 mod node_types;
 mod route;
 #[cfg(test)]
@@ -104,6 +105,7 @@ impl GraphValidator {
         errors.extend(node_types::validate_message_mappings(&graph));
         errors.extend(connectivity::validate_triggered_subgraph(&graph));
         errors.extend(route::validate_route_targets(&graph));
+        errors.extend(merge::validate_merge_strategy_configs(&graph));
         errors.extend(error_routes::validate_error_branches(&graph));
         errors.extend(fork_join::validate_fork_children(&graph));
         errors.extend(connectivity::validate_cycles(&graph));
@@ -140,6 +142,7 @@ impl GraphValidator {
         errors.extend(node_types::validate_message_mappings(&graph));
         errors.extend(connectivity::validate_triggered_subgraph(&graph));
         errors.extend(route::validate_route_targets(&graph));
+        errors.extend(merge::validate_merge_strategy_configs(&graph));
         errors.extend(error_routes::validate_error_branches(&graph));
         errors.extend(fork_join::validate_fork_children(&graph));
         errors.extend(connectivity::validate_cycles(&graph));

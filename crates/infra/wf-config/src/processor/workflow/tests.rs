@@ -379,6 +379,7 @@ fn test_triggered_subworkflow_config_validation() {
 fn test_workflow_variables_validation() {
     let mut wf = make_workflow();
     wf.variables = Some(vec![wf_types::workflow_execution::VariableDefinition {
+        merge_strategy: None,
         name: "9bad".to_string(),
         value: serde_json::json!(null),
         r#type: None,
@@ -392,6 +393,7 @@ fn test_workflow_variables_validation() {
     assert!(validate_workflow_definition(&wf).is_err());
 
     wf.variables = Some(vec![wf_types::workflow_execution::VariableDefinition {
+        merge_strategy: None,
         name: "valid_name".to_string(),
         value: serde_json::json!(null),
         r#type: None,

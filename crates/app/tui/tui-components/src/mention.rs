@@ -523,7 +523,11 @@ pub fn mention_query_at_cursor(text: &str, cursor: usize) -> Option<String> {
     {
         return None;
     }
-    if wf_common::mention::code_span_mask(text).get(at).copied().unwrap_or(false) {
+    if wf_common::mention::code_span_mask(text)
+        .get(at)
+        .copied()
+        .unwrap_or(false)
+    {
         return None;
     }
     let after = &prefix[at + 1..];

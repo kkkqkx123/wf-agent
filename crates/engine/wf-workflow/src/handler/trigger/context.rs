@@ -68,6 +68,10 @@ pub struct TriggerContext {
     /// sub-workflow applies the same retry behavior as its parent. `None`
     /// keeps the engine's single-shot default.
     pub parent_retry_policy: Option<wf_types::execution::RetryPolicy>,
+    /// Declared merge strategies inherited from the owning execution, so
+    /// VARIABLE writes inside a triggered sub-workflow merge like the
+    /// parent. `None` keeps the historical overwrite behavior.
+    pub merge_strategies: Option<std::sync::Arc<std::collections::HashMap<String, String>>>,
     pub file_scope: wf_types::config::file_scope::ResolvedExecutionScope,
     /// Shared hook handler registry for compression signal dispatch.
     pub hook_handler_registry:
@@ -103,6 +107,7 @@ impl TriggerContext {
             checkpoint_scope: None,
             parent_checkpoints_enabled: None,
             parent_retry_policy: None,
+            merge_strategies: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             hook_handler_registry: None,
             compaction_limits: None,
@@ -196,6 +201,15 @@ impl TriggerContext {
         policy: Option<wf_types::execution::RetryPolicy>,
     ) -> Self {
         self.parent_retry_policy = policy;
+        self
+    }
+
+    /// Inherit the owning execution's declared merge strategies.
+    pub fn with_merge_strategies(
+        mut self,
+        strategies: std::sync::Arc<std::collections::HashMap<String, String>>,
+    ) -> Self {
+        self.merge_strategies = Some(strategies);
         self
     }
 

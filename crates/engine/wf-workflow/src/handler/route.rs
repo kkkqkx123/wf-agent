@@ -26,6 +26,32 @@ impl NodeHandler for RouteHandler {
 }
 
 impl RouteHandler {
+    /// Resolve a winning target into a literal node id. Static targets
+    /// pass through untouched; dynamic targets (`${...}`) resolve against
+    /// the variable store with type preservation, then coerce to text.
+    /// Unresolvable targets yield `None` so the caller audits instead of
+    /// navigating to a phantom node.
+    fn resolve_target(target: &str, ctx: &NodeExecutionContext) -> Option<String> {
+        if !crate::validation::merge::is_dynamic_target(target) {
+            return Some(target.to_string());
+        }
+        let system = ctx.system_context();
+        let value =
+            crate::variable::evaluate_expression(target, &ctx.variables, Some(&system)).ok()?;
+        match value {
+            Value::String(s) if !s.trim().is_empty() => Some(s),
+            Value::String(_) => None,
+            other => {
+                let text = wf_common::template::value_to_display_string(&other);
+                if text.trim().is_empty() {
+                    None
+                } else {
+                    Some(text)
+                }
+            }
+        }
+    }
+
     async fn execute_inner(
         &self,
         ctx: &mut NodeExecutionContext,
@@ -58,7 +84,16 @@ impl RouteHandler {
         }
         let mut next_nodes: Vec<String> = Vec::new();
         if let Some(target) = ConditionEvaluator::first_matching_target(&entries, &vars) {
-            next_nodes.push(target.to_string());
+            match Self::resolve_target(target, ctx) {
+                Some(resolved) => next_nodes.push(resolved),
+                None => {
+                    tracing::warn!(
+                        node_id = %ctx.node_id,
+                        target,
+                        "ROUTE dynamic target did not resolve to a node id; staying without navigation"
+                    );
+                }
+            }
         }
 
         Ok(NodeExecutionResult::with_next_nodes(

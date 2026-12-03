@@ -21,24 +21,16 @@ pub fn merge_outputs_with_conflicts(outputs: &[Value]) -> (Value, Vec<String>) {
     for output in outputs {
         match output {
             Value::Object(map) => {
-                for (key, value) in map {
-                    match (merged.get_mut(key), value) {
-                        (Some(Value::Array(prev)), Value::Array(items)) => {
-                            prev.extend(items.clone());
-                        }
-                        (Some(prev), value) => {
-                            if prev != value {
-                                conflicts.push(format!(
-                                    "merge overwrote key '{key}'; later branch output won"
-                                ));
-                            }
-                            *prev = value.clone();
-                        }
-                        (None, value) => {
-                            merged.insert(key.clone(), value.clone());
-                        }
-                    }
-                }
+                // Shared kernel: array fields concatenate, other fields
+                // overwrite; one detail string per changed key names the
+                // winning side as the later branch output.
+                let (next, conflicted_keys) = crate::variable::merge_object_fields(&merged, map);
+                merged = next;
+                conflicts.extend(
+                    conflicted_keys
+                        .into_iter()
+                        .map(|key| format!("merge overwrote key '{key}'; later branch output won")),
+                );
             }
             value => {
                 return (value.clone(), conflicts);

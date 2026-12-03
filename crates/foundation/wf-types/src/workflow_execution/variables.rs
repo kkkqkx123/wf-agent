@@ -437,6 +437,11 @@ pub struct VariableDefinition {
     pub scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readonly: Option<bool>,
+    /// Declared merge strategy name (`overwrite` / `append` / `merge`)
+    /// for repeated writes to this variable within one execution.
+    /// `None` keeps the historical overwrite behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_strategy: Option<String>,
     /// Whether the execution input must carry this variable. `None`
     /// (including all persisted definitions) means optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +463,7 @@ mod tests {
 
     fn definition(name: &str, r#type: Option<VariableValueType>) -> VariableDefinition {
         VariableDefinition {
+            merge_strategy: None,
             name: name.to_string(),
             value: serde_json::Value::Null,
             r#type,
@@ -476,6 +482,7 @@ mod tests {
         default: serde_json::Value,
     ) -> VariableDefinition {
         VariableDefinition {
+            merge_strategy: None,
             name: name.to_string(),
             value: default,
             r#type,
@@ -646,6 +653,7 @@ mod tests {
         properties: HashMap<String, VariableProperty>,
     ) -> VariableDefinition {
         VariableDefinition {
+            merge_strategy: None,
             name: name.to_string(),
             value: serde_json::Value::Null,
             r#type: Some(VariableValueType::Object),
@@ -660,6 +668,7 @@ mod tests {
 
     fn array_variable(name: &str, element: VariableValueType) -> VariableDefinition {
         VariableDefinition {
+            merge_strategy: None,
             name: name.to_string(),
             value: serde_json::Value::Null,
             r#type: Some(VariableValueType::Array),

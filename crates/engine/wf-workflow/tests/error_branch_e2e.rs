@@ -678,6 +678,7 @@ async fn suspend_parks_and_resumes_from_branch_target() {
             world.handlers.clone(),
             tool_registry,
             Vec::new(),
+            None,
         )
         .await
         .expect("suspended branch must resume from its target");
@@ -804,11 +805,7 @@ fn error_route_into_loop_is_rejected() {
     let graph = graph(
         vec![
             node("start", "START", serde_json::json!({})),
-            node(
-                "ls",
-                "LOOP_START",
-                serde_json::json!({"loop_id": "l1"}),
-            ),
+            node("ls", "LOOP_START", serde_json::json!({"loop_id": "l1"})),
             node("body", "VARIABLE", variable.clone()),
             node(
                 "le",
@@ -828,11 +825,10 @@ fn error_route_into_loop_is_rejected() {
             catch_route("body", "handler"),
         ],
     );
-    let errors =
-        wf_workflow::GraphValidator::validate(graph).expect_err("error jump into loop");
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("must not re-enter an ancestor")));
+    let errors = wf_workflow::GraphValidator::validate(graph).expect_err("error jump into loop");
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("must not re-enter an ancestor")));
 }
 
 #[test]

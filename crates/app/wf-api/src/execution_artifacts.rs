@@ -291,6 +291,7 @@ mod tests {
             current_node_id: None,
             graph: None,
             variables: Some(vec![wf_types::workflow_execution::VariableDefinition {
+                merge_strategy: None,
                 name: "city".to_string(),
                 value: serde_json::Value::String("paris".to_string()),
                 r#type: None,

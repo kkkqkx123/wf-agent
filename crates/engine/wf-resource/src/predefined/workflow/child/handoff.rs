@@ -325,6 +325,7 @@ pub fn create_handoff_workflow_with_participants(
             config: None,
             variables: Some(vec![
                 VariableDefinition {
+                    merge_strategy: None,
                     name: HANDOFF_REVISION_VARIABLE.into(),
                     value: serde_json::Value::Bool(false),
                     r#type: Some(VariableValueType::Boolean),
@@ -338,6 +339,7 @@ pub fn create_handoff_workflow_with_participants(
                     ),
                 },
                 VariableDefinition {
+                    merge_strategy: None,
                     name: HANDOFF_FEEDBACK_VARIABLE.into(),
                     value: serde_json::Value::String(String::new()),
                     r#type: Some(VariableValueType::String),

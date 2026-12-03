@@ -19,8 +19,12 @@ use crate::trigger::states::TriggerStateRegistry;
 
 mod params;
 mod resume;
+mod time_travel;
 
 pub use params::WorkflowExecutionParams;
+pub use time_travel::{
+    ForkBudgetPolicy, TimeTravelHistoryEntry, TimeTravelView, MAX_FORK_PATCH_BYTES,
+};
 
 pub struct WorkflowLifecycleCoordinator {
     event_bus: Option<Arc<EventBus>>,
@@ -35,6 +39,9 @@ pub struct WorkflowLifecycleCoordinator {
     trigger_state_registry: Option<Arc<TriggerStateRegistry>>,
     /// Shared hook receiver registry; hook points dispatch through it.
     hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
+    /// Debug-mode breakpoints attached to executions started here.
+    /// Empty disables the debug gate; deployments never set it.
+    debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
     /// Optional file checkpoint manager: file snapshots are created on
     /// checkpoint persistence and restored after workflow restore
     /// (best-effort).
@@ -57,6 +64,7 @@ impl WorkflowLifecycleCoordinator {
             metrics: None,
             trigger_state_registry: None,
             hook_handler_registry: None,
+            debug_breakpoints: Vec::new(),
             file_checkpoint_manager: None,
         }
     }
@@ -111,6 +119,16 @@ impl WorkflowLifecycleCoordinator {
     /// signals of executions started here dispatch through it.
     pub fn with_hook_handler_registry(mut self, registry: Arc<HookHandlerRegistry>) -> Self {
         self.hook_handler_registry = Some(registry);
+        self
+    }
+
+    /// Attach debug-mode breakpoints to executions started here. They ride
+    /// the lifecycle coordinator, never the graph or the checkpoint.
+    pub fn with_debug_breakpoints(
+        mut self,
+        breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    ) -> Self {
+        self.debug_breakpoints = breakpoints;
         self
     }
 
@@ -226,6 +244,18 @@ impl WorkflowLifecycleCoordinator {
         // The coordinator and the entity share one variable map so that
         // checkpoints (built from the entity) capture live variables.
         ctx.variables = entity.variables().clone();
+        // Declared merge strategies travel on the execution context so
+        // VARIABLE nodes merge repeated writes deterministically. Unknown
+        // names fail here, before any node runs.
+        if let Some(ref declarations) = variables {
+            let strategies =
+                crate::variable::merge_strategies_from_declarations(declarations).map_err(
+                    WorkflowError::VariableError,
+                )?;
+            if !strategies.is_empty() {
+                ctx = ctx.with_merge_strategies(std::sync::Arc::new(strategies));
+            }
+        }
         if let Some(ref bus) = self.signal_bus {
             ctx = ctx.with_signal_bus(bus.clone());
         }
@@ -271,7 +301,8 @@ impl WorkflowLifecycleCoordinator {
 
         let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
             .with_entity(entity)
-            .with_hooks(hooks);
+            .with_hooks(hooks)
+            .with_debug_breakpoints(self.debug_breakpoints.clone());
 
         // Checkpoints are skipped unless explicitly enabled: sub-workflows
         // (SUBGRAPH/EMBED/trigger) pass `enable_checkpoints: Some(false)`.

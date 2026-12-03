@@ -54,11 +54,7 @@ fn validate_loop_id(node_id: &str, node_type: &str, config: &Value) -> Vec<NodeC
     errors
 }
 
-fn validate_max_iterations(
-    node_id: &str,
-    node_type: &str,
-    config: &Value,
-) -> Vec<NodeConfigIssue> {
+fn validate_max_iterations(node_id: &str, node_type: &str, config: &Value) -> Vec<NodeConfigIssue> {
     let mut errors = Vec::new();
     if let Some(raw) = config.get("max_iterations").filter(|v| !v.is_null()) {
         if raw.as_u64().is_none() {
@@ -193,10 +189,7 @@ pub(crate) fn validate_loop_end_node(
     let mut errors = Vec::new();
     errors.extend(validate_loop_id(node_id, node_type, &config));
     errors.extend(validate_break_condition(node_id, node_type, &config));
-    if let Some(raw) = config
-        .get("loop_start_node_id")
-        .filter(|v| !v.is_null())
-    {
+    if let Some(raw) = config.get("loop_start_node_id").filter(|v| !v.is_null()) {
         match raw.as_str() {
             Some(s) if !s.trim().is_empty() => {}
             _ => errors.push(NodeConfigIssue::new(

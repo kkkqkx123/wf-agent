@@ -148,6 +148,7 @@ impl ForkRuntime {
                 fork_registries: self.branch_ctx.fork_registries.clone(),
                 fork_registry: self.branch_ctx.fork_registry.clone(),
                 fork_message_inputs: self.branch_ctx.fork_message_inputs.clone(),
+                merge_strategies: self.branch_ctx.merge_strategies.clone(),
             },
         }
     }
@@ -490,6 +491,7 @@ impl ForkHandler {
                 fork_registries: ctx.fork_registries.clone(),
                 fork_registry: registry,
                 fork_message_inputs: cfg.message_inputs.clone(),
+                merge_strategies: ctx.merge_strategies.clone(),
             },
             execution_id: execution_id.clone(),
             parent_manager: ctx.hierarchy_manager.clone().ok_or_else(|| {

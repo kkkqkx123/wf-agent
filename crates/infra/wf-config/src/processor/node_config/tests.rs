@@ -817,6 +817,8 @@ fn loop_end_validates_ids_and_break_condition() {
         Some(&serde_json::json!({"loop_id": "", "loop_start_node_id": "", "break_condition": 1})),
     );
     assert!(errors.iter().any(|e| e.message.contains("loop_id")));
-    assert!(errors.iter().any(|e| e.message.contains("loop_start_node_id")));
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("loop_start_node_id")));
     assert!(errors.iter().any(|e| e.message.contains("break_condition")));
 }

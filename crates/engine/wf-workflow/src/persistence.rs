@@ -65,6 +65,7 @@ pub async fn build_workflow_execution(
         .iter()
         .filter(|entry| !WorkflowExecutionEntity::is_internal_variable(entry.key()))
         .map(|entry| VariableDefinition {
+            merge_strategy: None,
             name: entry.key().clone(),
             value: entry.value().clone(),
             r#type: None,

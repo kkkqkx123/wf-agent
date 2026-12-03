@@ -226,6 +226,9 @@ pub(crate) async fn execute_subgraph(
     .with_retry_policy(ctx.parent_retry_policy.clone())
     .with_hierarchy_manager(child_manager)
     .with_file_scope(ctx.file_scope.inner.clone());
+    if let Some(ref strategies) = ctx.merge_strategies {
+        exec_ctx = exec_ctx.with_merge_strategies(strategies.clone());
+    }
     if let Some(scope) = child_scope.clone() {
         exec_ctx = exec_ctx.with_checkpoint_scope(scope);
     }

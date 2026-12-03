@@ -200,6 +200,7 @@ mod tests {
         default: Value,
     ) -> wf_types::workflow_execution::VariableDefinition {
         wf_types::workflow_execution::VariableDefinition {
+            merge_strategy: None,
             name: name.to_string(),
             value: default,
             r#type,

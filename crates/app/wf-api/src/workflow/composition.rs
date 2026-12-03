@@ -168,6 +168,7 @@ mod tests {
         use wf_types::workflow_execution::{VariableDefinition, VariableValueType};
         let mut definition = definition_with(None, None, None);
         definition.variables = Some(vec![VariableDefinition {
+            merge_strategy: None,
             name: "city".to_string(),
             value: serde_json::json!("paris"),
             r#type: Some(VariableValueType::String),

@@ -28,6 +28,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
 
     let variables = vec![
         VariableDefinition {
+            merge_strategy: None,
             name: "rootRequirement".into(),
             value: Value::String(config.root_requirement.clone()),
             r#type: Some(VariableValueType::String),
@@ -44,6 +45,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
             )])),
         },
         VariableDefinition {
+            merge_strategy: None,
             name: "status".into(),
             value: Value::String("planning".into()),
             r#type: Some(VariableValueType::String),
@@ -61,6 +63,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
             )])),
         },
         VariableDefinition {
+            merge_strategy: None,
             name: "complete".into(),
             value: Value::Bool(false),
             r#type: Some(VariableValueType::Boolean),
@@ -75,6 +78,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
             )])),
         },
         VariableDefinition {
+            merge_strategy: None,
             name: "judges".into(),
             value: Value::Array(Vec::new()),
             r#type: Some(VariableValueType::Array),
@@ -89,6 +93,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
             )])),
         },
         VariableDefinition {
+            merge_strategy: None,
             name: "iterationCount".into(),
             value: Value::Number(0.into()),
             r#type: Some(VariableValueType::Number),

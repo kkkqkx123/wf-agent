@@ -60,11 +60,11 @@ impl WorkflowCoordinator {
         node_id: &str,
         node_type: &StaticNodeType,
     ) -> WorkflowResult<NodeExecutionContext> {
-        let (input, input_shape) = self.compute_node_input(node_id);
-
         let node = self.traversal.get_node(node_id);
         let node_name = node.and_then(|n| n.name.clone());
         let node_config = node.map(|n| n.inner.clone());
+
+        let (input, input_shape) = self.compute_node_input(node_id, node_config.as_ref());
 
         let mut ctx = NodeExecutionContext::new(
             self.ctx.execution_id.clone(),
@@ -117,6 +117,11 @@ impl WorkflowCoordinator {
         );
         ctx = ctx.with_parent_checkpoints(self.ctx.options.enable_checkpoints);
         ctx = ctx.with_parent_retry_policy(self.ctx.retry_policy.clone());
+        // Declared merge strategies ride the execution context into every
+        // node visit so VARIABLE writes merge deterministically.
+        if let Some(ref strategies) = self.ctx.merge_strategies {
+            ctx = ctx.with_merge_strategies(strategies.clone());
+        }
         if let Some(ref limits) = self.ctx.compaction_limits {
             ctx = ctx.with_compaction_limits(limits.clone());
         }
@@ -143,10 +148,17 @@ impl WorkflowCoordinator {
     /// incoming edge receives that source's raw output unwrapped (`Single`).
     /// A node with multiple incoming edges normally receives an object
     /// merging each edge's output keyed by source node id / edge label
-    /// (`Merged`). A cycle revisit keeps the shape stable by preferring the
-    /// immediate predecessor output (`Single`) when the last completed node
-    /// is one of the incoming sources; only an undecidable fan-in merges.
-    pub(super) fn compute_node_input(&self, node_id: &str) -> (Value, NodeInputShape) {
+    /// (`Merged`), unless the node declares a `merge_strategy` config: the
+    /// outputs then fold in edge order under that strategy and the result
+    /// is the input directly. A cycle revisit keeps the shape stable by
+    /// preferring the immediate predecessor output (`Single`) when the last
+    /// completed node is one of the incoming sources; only an undecidable
+    /// fan-in merges.
+    pub(super) fn compute_node_input(
+        &self,
+        node_id: &str,
+        node_config: Option<&Value>,
+    ) -> (Value, NodeInputShape) {
         let incoming_edges = self.traversal.get_incoming_edges(node_id);
 
         if incoming_edges.is_empty() {
@@ -186,6 +198,61 @@ impl WorkflowCoordinator {
                 NodeInputShape::Single,
             )
         } else {
+            // Declared fan-in merge: fold the edge outputs in edge order
+            // under the node's strategy instead of packaging by source.
+            // The config spelling is validated at registration; an absent
+            // or unparsable entry keeps the historical package.
+            let strategy = node_config
+                .and_then(|c| c.get(crate::variable::MERGE_STRATEGY_CONFIG_KEY))
+                .and_then(|v| v.as_str())
+                .and_then(
+                    |raw| match crate::variable::parse_merge_strategy(Some(raw)) {
+                        Ok(strategy) => Some(strategy),
+                        Err(reason) => {
+                            tracing::warn!(
+                                node_id = %node_id,
+                                reason = %reason,
+                                "fan-in merge strategy unparsable, keeping source-keyed package"
+                            );
+                            None
+                        }
+                    },
+                );
+            if let Some(strategy) = strategy {
+                let mut merged = Value::Null;
+                let mut first = true;
+                for value in inputs.values() {
+                    if first {
+                        merged = value.clone();
+                        first = false;
+                        continue;
+                    }
+                    // Reuse the shared kernels: only `merge` reports
+                    // conflicted keys, other strategies fold silently.
+                    let (next, conflicted_keys) = match strategy {
+                        crate::variable::MergeStrategy::Merge => {
+                            crate::variable::merge_values_with_conflicts(&merged, value)
+                        }
+                        other => (
+                            crate::variable::apply_merge_strategy(
+                                Some(&merged),
+                                value.clone(),
+                                other,
+                            ),
+                            Vec::new(),
+                        ),
+                    };
+                    if !conflicted_keys.is_empty() {
+                        tracing::warn!(
+                            node_id = %node_id,
+                            keys = ?conflicted_keys,
+                            "fan-in merge overwrote keys; later edge output won"
+                        );
+                    }
+                    merged = next;
+                }
+                return (merged, NodeInputShape::Merged);
+            }
             (Value::Object(inputs), NodeInputShape::Merged)
         }
     }
@@ -323,7 +390,7 @@ mod tests {
             .node_outputs
             .insert("b".to_string(), Value::String("from-receiver".to_string()));
         coordinator.completed_nodes = vec!["start".to_string(), "a".to_string(), "b".to_string()];
-        let (input, shape) = coordinator.compute_node_input("a");
+        let (input, shape) = coordinator.compute_node_input("a", None);
         assert_eq!(shape, NodeInputShape::Single);
         assert_eq!(input, Value::String("from-receiver".to_string()));
     }

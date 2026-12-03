@@ -98,7 +98,31 @@ impl VariableHandler {
         let resolved =
             crate::variable::convert_variable_type(variable_name, resolved, variable_type)?;
 
-        ctx.set_variable(variable_name.to_string(), resolved.clone())?;
+        // Declared merge strategy: node config wins, the execution-wide
+        // declaration map (built from variable declaration metadata) is
+        // the default, absent means historical overwrite. Unknown names
+        // fail the write instead of silently falling back.
+        let declared_raw = ctx
+            .merge_strategies
+            .as_ref()
+            .and_then(|strategies| strategies.get(variable_name))
+            .map(String::as_str);
+        let override_raw = config
+            .get(crate::variable::MERGE_STRATEGY_CONFIG_KEY)
+            .and_then(|v| v.as_str());
+        let strategy =
+            crate::variable::parse_merge_strategy(override_raw.or(declared_raw)).map_err(
+                |reason| {
+                    WorkflowError::VariableError(format!(
+                        "VARIABLE '{}': {}",
+                        variable_name, reason
+                    ))
+                },
+            )?;
+        let merged =
+            crate::variable::apply_merge_strategy(old_value.as_ref(), resolved, strategy);
+
+        ctx.set_variable(variable_name.to_string(), merged.clone())?;
 
         let mut metadata = std::collections::HashMap::new();
         {
@@ -110,7 +134,7 @@ impl VariableHandler {
             if let Some(old) = old_value {
                 metadata.insert(keys::OLD_VALUE.to_string(), old.clone());
             }
-            metadata.insert(keys::NEW_VALUE.to_string(), resolved);
+            metadata.insert(keys::NEW_VALUE.to_string(), merged);
         }
 
         Ok(NodeExecutionResult {

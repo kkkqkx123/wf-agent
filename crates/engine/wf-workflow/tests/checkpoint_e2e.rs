@@ -197,6 +197,7 @@ async fn checkpoint_pause_and_resume_completes_linear_workflow() {
             handlers(count.clone()),
             tool_registry,
             Vec::new(),
+            None,
         )
         .await
         .expect("resume must complete the workflow");

@@ -48,6 +48,7 @@ async fn degrades_gracefully_without_live_state() {
         current_node_id: None,
         graph: None,
         variables: Some(vec![wf_types::workflow_execution::VariableDefinition {
+            merge_strategy: None,
             name: "x".into(),
             value: serde_json::json!(1),
             r#type: None,
@@ -297,6 +298,7 @@ async fn deep_analysis_degrades_to_persisted() {
         current_node_id: None,
         graph: None,
         variables: Some(vec![wf_types::workflow_execution::VariableDefinition {
+            merge_strategy: None,
             name: "v".into(),
             value: serde_json::json!("val"),
             r#type: None,

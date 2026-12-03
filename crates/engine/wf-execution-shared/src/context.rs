@@ -59,6 +59,12 @@ pub struct ExecutorContext {
     /// VARIABLE nodes targeting them are skipped; `None` = no declarations
     /// were injected (no extra protection).
     pub readonly_variables: Option<Arc<std::collections::HashSet<String>>>,
+    /// Declared per-variable merge strategy names (see
+    /// `wf_workflow::variable::MergeStrategy`), keyed by variable name.
+    /// Raw strings travel here so this crate stays independent of the
+    /// workflow strategy vocabulary; the VARIABLE handler parses them.
+    /// `None` means no declarations were injected (historical overwrite).
+    pub merge_strategies: Option<Arc<std::collections::HashMap<String, String>>>,
     /// Live registries of the forks launched by this execution, keyed by
     /// fork node id. Shared with branch executions so SYNC nodes read the
     /// source branch's state and JOIN nodes aggregate the final results.
@@ -106,6 +112,7 @@ impl ExecutorContext {
             tool_approval_handler: None,
             tool_approval_options: None,
             readonly_variables: None,
+            merge_strategies: None,
             fork_registries: Arc::new(std::collections::HashMap::new()),
             signal_bus: None,
             retry_policy: None,
@@ -245,6 +252,16 @@ impl ExecutorContext {
         self
     }
 
+    /// Inject the declared per-variable merge strategy names for the
+    /// execution. VARIABLE nodes merge repeated writes under them.
+    pub fn with_merge_strategies(
+        mut self,
+        strategies: Arc<std::collections::HashMap<String, String>>,
+    ) -> Self {
+        self.merge_strategies = Some(strategies);
+        self
+    }
+
     /// Inject a typed signal bus for internal workflow/agent signals.
     pub fn with_signal_bus(mut self, bus: Arc<InternalSignalBus>) -> Self {
         self.signal_bus = Some(bus);
@@ -360,6 +377,12 @@ pub struct NodeExecutionContext {
     /// Variables declared `readonly` in the workflow definition (inherited
     /// from the execution). VARIABLE nodes targeting them are skipped.
     pub readonly_variables: Option<Arc<std::collections::HashSet<String>>>,
+    /// Declared per-variable merge strategy names (see
+    /// `wf_workflow::variable::MergeStrategy`), keyed by variable name.
+    /// Raw strings travel here so this crate stays independent of the
+    /// workflow strategy vocabulary; the VARIABLE handler parses them.
+    /// `None` means no declarations were injected (historical overwrite).
+    pub merge_strategies: Option<Arc<std::collections::HashMap<String, String>>>,
     /// Fork registries inherited from the parent execution (keyed by fork
     /// node id). SYNC/JOIN nodes locate the fork that launched their source
     /// branch and read/wait on its registry.
@@ -444,6 +467,7 @@ impl NodeExecutionContext {
             tool_approval_handler: None,
             tool_approval_options: None,
             readonly_variables: None,
+            merge_strategies: None,
             fork_registries: Arc::new(std::collections::HashMap::new()),
             signal_bus: None,
             session_cache: None,
@@ -622,6 +646,16 @@ impl NodeExecutionContext {
         names: Arc<std::collections::HashSet<String>>,
     ) -> Self {
         self.readonly_variables = Some(names);
+        self
+    }
+
+    /// Inject the declared per-variable merge strategy names for this node
+    /// execution (mirrors [`ExecutorContext::with_merge_strategies`]).
+    pub fn with_merge_strategies(
+        mut self,
+        strategies: Arc<std::collections::HashMap<String, String>>,
+    ) -> Self {
+        self.merge_strategies = Some(strategies);
         self
     }
 

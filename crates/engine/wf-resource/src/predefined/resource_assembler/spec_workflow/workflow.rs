@@ -27,6 +27,7 @@ fn variable(
     description: &str,
 ) -> VariableDefinition {
     VariableDefinition {
+        merge_strategy: None,
         name: name.into(),
         value,
         r#type: Some(value_type),

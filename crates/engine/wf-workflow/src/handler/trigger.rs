@@ -11,23 +11,21 @@
 //!
 //! Module split (each stage owns one concern):
 //!
-//! - [`runner`]: sandbox script execution abstraction (`ScriptRunner`).
 //! - [`context`]: per-execution `TriggerContext` and its builders.
 //! - [`events`]: event-bus emission helpers for trigger actions.
 //! - [`subworkflow`]: `ExecuteTriggeredSubworkflow` action execution.
-//! - [`script_exec`]: `ExecuteScript` action execution (legacy + routed).
+//! - [`script_exec`]: `ExecuteScript` action execution over the routed
+//!   script transport.
 //! - [`coordinator`]: `TriggerCoordinator` dispatch and result shaping.
 
 pub mod context;
 pub mod coordinator;
 pub mod events;
-pub mod runner;
 pub mod script_exec;
 pub mod subworkflow;
 
 pub use context::TriggerContext;
 pub use coordinator::TriggerCoordinator;
-pub use runner::{SandboxScriptRunner, ScriptRunner};
 
 #[cfg(test)]
 mod tests;

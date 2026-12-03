@@ -314,8 +314,7 @@ pub(super) fn validate_message_mappings(graph: &WorkflowGraphStructure) -> Vec<V
                     ));
                 }
                 if let Some(mode) = entry.get("output_mode").and_then(|v| v.as_str()) {
-                    if !mode.eq_ignore_ascii_case("append")
-                        && !mode.eq_ignore_ascii_case("replace")
+                    if !mode.eq_ignore_ascii_case("append") && !mode.eq_ignore_ascii_case("replace")
                     {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.message_inputs[{}]", node.id, idx),
@@ -328,11 +327,7 @@ pub(super) fn validate_message_mappings(graph: &WorkflowGraphStructure) -> Vec<V
                 }
             }
         }
-        if let Some(outputs) = node
-            .inner
-            .get("message_outputs")
-            .and_then(|v| v.as_array())
-        {
+        if let Some(outputs) = node.inner.get("message_outputs").and_then(|v| v.as_array()) {
             for (idx, entry) in outputs.iter().enumerate() {
                 let internal = entry
                     .get("internal_name")
@@ -352,8 +347,7 @@ pub(super) fn validate_message_mappings(graph: &WorkflowGraphStructure) -> Vec<V
                     ));
                 }
                 if let Some(mode) = entry.get("output_mode").and_then(|v| v.as_str()) {
-                    if !mode.eq_ignore_ascii_case("append")
-                        && !mode.eq_ignore_ascii_case("replace")
+                    if !mode.eq_ignore_ascii_case("append") && !mode.eq_ignore_ascii_case("replace")
                     {
                         errors.push(ValidationError::new(
                             format!("nodes.{}.config.message_outputs[{}]", node.id, idx),

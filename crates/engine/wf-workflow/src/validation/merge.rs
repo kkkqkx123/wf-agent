@@ -10,16 +10,6 @@
 
 use wf_types::ValidationError;
 
-/// Returns true when the target text is dynamic (carries a `${...}`
-/// variable reference) rather than a literal node id. Shared by the ROUTE
-/// validator and handler so static and dynamic targets take different
-/// paths. Detection stays on the variable-reference marker on purpose:
-/// operator-shaped literal ids (for example `my-node`) must keep
-/// validating and executing as literals.
-pub fn is_dynamic_target(text: &str) -> bool {
-    text.contains("${")
-}
-
 /// Any node may declare a `merge_strategy`: a per-write override on
 /// VARIABLE nodes, a fan-in assembly rule on other node types. Unknown
 /// names are rejected here; missing means the historical behavior.

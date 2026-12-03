@@ -237,9 +237,9 @@ pub(crate) async fn request_user_approval_in(
     // Register the wait channel first so a fast response cannot race it. The
     // wait owns the registry entry and removes it on drop, so a cancelled
     // waiter never leaks the oneshot sender.
-    let rx = wf_workflow::InteractionWait::new(
+    let rx = wf_execution_shared::interaction::InteractionWait::new(
         interaction_id.clone(),
-        wf_workflow::interaction_registry().register(interaction_id.clone()),
+        wf_execution_shared::interaction::interaction_registry().register(interaction_id.clone()),
     );
 
     // Publish the request event for server/SSE consumers.

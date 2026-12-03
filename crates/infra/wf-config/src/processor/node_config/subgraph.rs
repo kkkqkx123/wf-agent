@@ -38,6 +38,18 @@ pub(crate) fn validate_subgraph_node(
         ));
     }
 
+    if let Some(flag) = config.get("inherit_merge_strategies") {
+        if !flag.is_boolean() {
+            errors.push(NodeConfigIssue::new(
+                field_path(node_id, "inherit_merge_strategies"),
+                format!(
+                    "Node '{}' ({}) field 'inherit_merge_strategies' must be a boolean",
+                    node_id, node_type
+                ),
+            ));
+        }
+    }
+
     if let Some(inputs) = config.get("variable_inputs").and_then(|v| v.as_array()) {
         let mut seen_internal = std::collections::HashSet::new();
         for (idx, input) in inputs.iter().enumerate() {

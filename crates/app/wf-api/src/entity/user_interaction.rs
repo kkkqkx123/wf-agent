@@ -190,7 +190,7 @@ pub async fn respond_interaction(
 
     // Resolve the in-process wait of a live USER_INTERACTION node, if any.
     // Returns false when no node is currently waiting on this interaction.
-    let _ = wf_workflow::complete_interaction(
+    let _ = wf_execution_shared::interaction::complete_interaction(
         id,
         interaction.response_data.clone().unwrap_or(
             interaction

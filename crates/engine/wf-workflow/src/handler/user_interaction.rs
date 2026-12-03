@@ -12,8 +12,8 @@ use wf_types::node::StaticNodeType;
 use crate::error::{WorkflowError, WorkflowResult};
 use crate::handler::interaction_keys;
 use crate::handler::NodeHandler;
-use crate::interaction::register_interaction;
 use crate::message_context;
+use wf_execution_shared::interaction::register_interaction;
 
 fn emit_interaction_event(
     event_bus: Option<&EventBus>,
@@ -134,7 +134,9 @@ impl UserInteractionHandler {
 
         let user_response_var = interaction_keys::RESPONSE_VAR;
 
-        // 1. Pre-set response (synchronous path, kept for compatibility).
+        // 1. Pre-set response (synchronous path): an operator-seeded
+        // response completes the node without waiting. The slot is
+        // consumed below, so every execution observes at most one preset.
         let existing_response = ctx.get_variable(user_response_var);
 
         let (response, interaction_id, responded) = match existing_response {
@@ -392,9 +394,9 @@ mod tests {
     use crate::coordinator::WorkflowCoordinator;
     use crate::entity::WorkflowExecutionEntity;
     use crate::handler::HandlerRegistry;
-    use crate::interaction::complete_interaction;
     use std::sync::Arc;
     use wf_execution_shared::context::ExecutorContext;
+    use wf_execution_shared::interaction::complete_interaction;
     use wf_tools::registry::ToolRegistry;
     use wf_types::workflow::EdgeType;
     use wf_types::workflow_execution::{
@@ -459,8 +461,8 @@ mod tests {
 
     #[tokio::test]
     async fn async_wait_resolves_and_updates_variables() {
-        let _registry_guard = crate::interaction::acquire_registry_test_lock().await;
-        crate::interaction::interaction_registry().reset_for_tests();
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
         let bus = Arc::new(wf_core::EventBus::new(64));
         let mut sub = bus.subscribe();
 
@@ -568,8 +570,8 @@ mod tests {
 
     #[tokio::test]
     async fn timeout_fails_node_and_cleans_registry() {
-        let _registry_guard = crate::interaction::acquire_registry_test_lock().await;
-        crate::interaction::interaction_registry().reset_for_tests();
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
         let bus = Arc::new(wf_core::EventBus::new(64));
         let mut sub = bus.subscribe();
         let graph = build_graph(
@@ -652,20 +654,22 @@ mod tests {
             .expect("interaction request event must be published");
 
         // The timed-out interaction must have been removed from the registry.
-        assert!(!crate::interaction::interaction_registry().is_pending(&interaction_id));
+        assert!(
+            !wf_execution_shared::interaction::interaction_registry().is_pending(&interaction_id)
+        );
         assert_eq!(
-            crate::interaction::interaction_registry().pending_count(),
+            wf_execution_shared::interaction::interaction_registry().pending_count(),
             0
         );
-        crate::interaction::interaction_registry().reset_for_tests();
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
     }
 
     /// Cancel path: cancelling a workflow while an interaction is pending
     /// leaves no registry residue once the run settles.
     #[tokio::test]
     async fn cancellation_while_waiting_cleans_registry() {
-        let _registry_guard = crate::interaction::acquire_registry_test_lock().await;
-        crate::interaction::interaction_registry().reset_for_tests();
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
         let bus = Arc::new(wf_core::EventBus::new(64));
         let mut sub = bus.subscribe();
 
@@ -737,7 +741,9 @@ mod tests {
                 Err(_) => panic!("event bus closed before the interaction request"),
             }
         };
-        assert!(crate::interaction::interaction_registry().is_pending(&interaction_id));
+        assert!(
+            wf_execution_shared::interaction::interaction_registry().is_pending(&interaction_id)
+        );
 
         // Cancel the workflow while the interaction is still waiting.
         interruption.stop().expect("stop signal must send");
@@ -750,12 +756,14 @@ mod tests {
         );
 
         // The pending entry must be gone after the run settles (no leak).
-        assert!(!crate::interaction::interaction_registry().is_pending(&interaction_id));
+        assert!(
+            !wf_execution_shared::interaction::interaction_registry().is_pending(&interaction_id)
+        );
         assert_eq!(
-            crate::interaction::interaction_registry().pending_count(),
+            wf_execution_shared::interaction::interaction_registry().pending_count(),
             0
         );
-        crate::interaction::interaction_registry().reset_for_tests();
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
     }
 
     #[tokio::test]
@@ -799,8 +807,8 @@ mod tests {
         use wf_execution_shared::context::NodeExecutionContext;
         use wf_types::node::StaticNodeType;
 
-        let _registry_guard = crate::interaction::acquire_registry_test_lock().await;
-        crate::interaction::interaction_registry().reset_for_tests();
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
         let bus = Arc::new(wf_core::EventBus::new(64));
         let mut sub = bus.subscribe();
         let vars = Arc::new(dashmap::DashMap::new());
@@ -839,8 +847,13 @@ mod tests {
                 Err(_) => panic!("event bus closed before the interaction request"),
             }
         };
-        assert!(crate::interaction::interaction_registry().is_pending(&interaction_id));
-        crate::interaction::complete_interaction(&interaction_id, Value::from("async-ok"));
+        assert!(
+            wf_execution_shared::interaction::interaction_registry().is_pending(&interaction_id)
+        );
+        wf_execution_shared::interaction::complete_interaction(
+            &interaction_id,
+            Value::from("async-ok"),
+        );
         let (result, _ctx) = handler.await.unwrap();
         let result = result.expect("async path must succeed");
         assert_eq!(result.output, Value::from("async-ok"));
@@ -850,7 +863,7 @@ mod tests {
             vars.get("user_choice").map(|v| v.clone()),
             Some(Value::from("async-ok"))
         );
-        crate::interaction::interaction_registry().reset_for_tests();
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
     }
 
     #[tokio::test]
@@ -858,8 +871,8 @@ mod tests {
         use wf_execution_shared::context::NodeExecutionContext;
         use wf_types::node::StaticNodeType;
 
-        let _registry_guard = crate::interaction::acquire_registry_test_lock().await;
-        crate::interaction::interaction_registry().reset_for_tests();
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
         let vars = Arc::new(dashmap::DashMap::new());
         vars.insert(
             crate::handler::interaction_keys::RESPONSE_VAR.to_string(),
@@ -909,9 +922,9 @@ mod tests {
         assert!(err.to_string().contains("timeout"), "{err:?}");
         assert!(!vars.contains_key(crate::handler::interaction_keys::WAITING_VAR));
         assert_eq!(
-            crate::interaction::interaction_registry().pending_count(),
+            wf_execution_shared::interaction::interaction_registry().pending_count(),
             0
         );
-        crate::interaction::interaction_registry().reset_for_tests();
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
     }
 }

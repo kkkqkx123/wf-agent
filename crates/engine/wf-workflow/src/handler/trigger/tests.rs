@@ -1,13 +1,9 @@
 use super::*;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
-use async_trait::async_trait;
 use wf_types::events::EventType;
-use wf_types::script::sandbox::{SandboxConfig, ScriptExecutionResult};
 use wf_types::trigger::TriggerAction;
 use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{WorkflowEdge, WorkflowGraphStructure, WorkflowNode};
@@ -50,84 +46,20 @@ fn build_graph(nodes: Vec<WorkflowNode>, edges: Vec<WorkflowEdge>) -> WorkflowGr
     }
 }
 
-/// Hermetic script runner for trigger-script unit tests: no real
-/// interpreter subprocess, no load sensitivity.
-struct MockScriptRunner {
-    stdout: Option<String>,
-    stderr: Option<String>,
-    success: bool,
-    delay_ms: u64,
-    calls: Arc<AtomicU32>,
-}
-
-#[async_trait]
-impl ScriptRunner for MockScriptRunner {
-    async fn execute(
-        &self,
-        _language: &str,
-        _code: &str,
-        _config: &SandboxConfig,
-    ) -> ScriptExecutionResult {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        if self.delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
-        }
-        ScriptExecutionResult {
-            success: self.success,
-            script_name: "mock".to_string(),
-            stdout: self.stdout.clone(),
-            stderr: self.stderr.clone(),
-            exit_code: Some(if self.success { 0 } else { 1 }),
-            execution_time: 0,
-            error: if self.success {
-                None
-            } else {
-                self.stderr.clone().or(Some("mock failure".to_string()))
-            },
-            sandbox_mode: Some("Strict".to_string()),
-            strategy_id: Some("mock".to_string()),
-            violations: None,
-        }
-    }
-}
-
-fn mock_runner(stdout: Option<&str>, success: bool) -> Arc<dyn ScriptRunner> {
-    Arc::new(MockScriptRunner {
-        stdout: stdout.map(|s| s.to_string()),
-        stderr: if success {
-            None
-        } else {
-            Some("mock failure".to_string())
-        },
-        success,
-        delay_ms: 0,
-        calls: Arc::new(AtomicU32::new(0)),
-    })
-}
-
-fn script_context(registry: &Arc<ScriptRegistry>, runner: Arc<dyn ScriptRunner>) -> TriggerContext {
-    TriggerContext::new(Id::new(), Id::new())
-        .with_script_registry(registry.clone())
-        .with_script_runner(runner)
+fn router_context(registry: &Arc<ScriptRegistry>) -> TriggerContext {
+    TriggerContext::new(Id::new(), Id::new()).with_script_registry(registry.clone())
 }
 
 #[tokio::test]
 async fn test_trigger_execute_script() {
     let registry = Arc::new(ScriptRegistry::new());
-    registry.register_script(
-        "hello",
-        "javascript",
-        "console.log(JSON.stringify({greeting: 'Hello, ' + parameters.name}));",
-    );
-    let ctx = script_context(
-        &registry,
-        mock_runner(Some("{\"greeting\":\"Hello, world\"}"), true),
-    );
+    registry.register_script("hello", "shell", "echo '{\"greeting\":\"Hello, world\"}'");
+    let ctx = router_context(&registry);
 
     let result = TriggerCoordinator::execute(
         &TriggerAction::ExecuteScript {
             script_name: "hello".to_string(),
-            parameters: Some(serde_json::json!({"name": "world"})),
+            parameters: None,
             timeout: Some(5000),
             ignore_error: Some(false),
         },
@@ -155,7 +87,7 @@ async fn test_trigger_execute_script() {
 #[tokio::test]
 async fn test_trigger_execute_script_missing() {
     let registry = Arc::new(ScriptRegistry::new());
-    let ctx = script_context(&registry, mock_runner(None, true));
+    let ctx = router_context(&registry);
     let result = TriggerCoordinator::execute(
         &TriggerAction::ExecuteScript {
             script_name: "not_registered".to_string(),
@@ -174,8 +106,8 @@ async fn test_trigger_execute_script_missing() {
 #[tokio::test]
 async fn test_trigger_execute_script_ignore_error() {
     let registry = Arc::new(ScriptRegistry::new());
-    registry.register_script("boom", "javascript", "throw new Error('kaboom');");
-    let ctx = script_context(&registry, mock_runner(None, false));
+    registry.register_script("boom", "shell", "exit 1");
+    let ctx = router_context(&registry);
     let result = TriggerCoordinator::execute(
         &TriggerAction::ExecuteScript {
             script_name: "boom".to_string(),
@@ -194,15 +126,8 @@ async fn test_trigger_execute_script_ignore_error() {
 #[tokio::test]
 async fn test_trigger_execute_script_timeout() {
     let registry = Arc::new(ScriptRegistry::new());
-    registry.register_script("slow", "javascript", "while (true) {}");
-    let runner: Arc<dyn ScriptRunner> = Arc::new(MockScriptRunner {
-        stdout: None,
-        stderr: None,
-        success: true,
-        delay_ms: 10_000,
-        calls: Arc::new(AtomicU32::new(0)),
-    });
-    let ctx = script_context(&registry, runner);
+    registry.register_script("slow", "shell", "sleep 10");
+    let ctx = router_context(&registry);
     let result = TriggerCoordinator::execute(
         &TriggerAction::ExecuteScript {
             script_name: "slow".to_string(),
@@ -215,11 +140,7 @@ async fn test_trigger_execute_script_timeout() {
     )
     .await;
     assert!(!result.success, "timeout must fail the trigger");
-    assert!(result.error.unwrap().contains("timed out after 50ms"));
-}
-
-fn router_context(registry: &Arc<ScriptRegistry>) -> TriggerContext {
-    TriggerContext::new(Id::new(), Id::new()).with_script_registry(registry.clone())
+    assert!(result.error.unwrap().contains("timed out"));
 }
 
 #[tokio::test]

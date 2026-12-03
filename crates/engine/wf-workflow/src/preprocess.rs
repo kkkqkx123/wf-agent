@@ -316,16 +316,17 @@ fn non_integer_number_iterable_warnings(graph: &WorkflowGraphStructure) -> Vec<S
         if node.node_type != "LOOP_START" {
             continue;
         }
-        let Some(iterable) = node.inner.get("data_source").and_then(|d| d.get("iterable"))
+        let Some(iterable) = node
+            .inner
+            .get("data_source")
+            .and_then(|d| d.get("iterable"))
         else {
             continue;
         };
         let Value::Number(n) = iterable else {
             continue;
         };
-        let clean = n
-            .as_f64()
-            .is_some_and(|f| f >= 0.0 && f.fract() == 0.0);
+        let clean = n.as_f64().is_some_and(|f| f >= 0.0 && f.fract() == 0.0);
         if !clean {
             warnings.push(format!(
                 "LOOP_START node '{}' declares a non-integer number iterable ({}): the loop length truncates, so the loop may silently run zero times; use a non-negative integer or an array",

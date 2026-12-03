@@ -17,7 +17,6 @@ use wf_metrics::MetricsRegistry;
 use wf_types::node::StaticNodeType;
 use wf_types::Id;
 
-use crate::handler::trigger::runner::ScriptRunner;
 use crate::handler::NodeHandler;
 use crate::registry::ScriptRegistry;
 use wf_execution_shared::script_router::ScriptRouter;
@@ -39,7 +38,6 @@ pub struct TriggerContext {
     pub handlers: Option<Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>>,
     pub tool_registry: Option<Arc<ToolRegistry>>,
     pub metrics: Option<Arc<MetricsRegistry>>,
-    pub script_runner: Option<Arc<dyn ScriptRunner>>,
     pub script_registry: Option<Arc<ScriptRegistry>>,
     pub script_router: Option<Arc<ScriptRouter>>,
     /// Abort signal of the owning execution; background triggered
@@ -96,7 +94,6 @@ impl TriggerContext {
             handlers: None,
             tool_registry: None,
             metrics: None,
-            script_runner: None,
             script_registry: None,
             script_router: None,
             cancellation: None,
@@ -147,11 +144,6 @@ impl TriggerContext {
 
     pub fn with_metrics(mut self, metrics: Arc<MetricsRegistry>) -> Self {
         self.metrics = Some(metrics);
-        self
-    }
-
-    pub fn with_script_runner(mut self, runner: Arc<dyn ScriptRunner>) -> Self {
-        self.script_runner = Some(runner);
         self
     }
 

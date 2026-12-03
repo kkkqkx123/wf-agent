@@ -248,10 +248,8 @@ impl WorkflowLifecycleCoordinator {
         // VARIABLE nodes merge repeated writes deterministically. Unknown
         // names fail here, before any node runs.
         if let Some(ref declarations) = variables {
-            let strategies =
-                crate::variable::merge_strategies_from_declarations(declarations).map_err(
-                    WorkflowError::VariableError,
-                )?;
+            let strategies = crate::variable::merge_strategies_from_declarations(declarations)
+                .map_err(WorkflowError::VariableError)?;
             if !strategies.is_empty() {
                 ctx = ctx.with_merge_strategies(std::sync::Arc::new(strategies));
             }

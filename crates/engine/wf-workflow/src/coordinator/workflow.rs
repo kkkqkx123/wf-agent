@@ -85,6 +85,11 @@ pub struct WorkflowCoordinator {
     /// Debug-mode breakpoints (execution input, never graph content).
     /// Empty disables the debug gate entirely; deployments never set it.
     pub(super) debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    /// Per-node fan-in merge strategies parsed once at construction from
+    /// the graph node configs. Only nodes with a valid strategy appear;
+    /// absent means the historical source-keyed package. Parsing here keeps
+    /// the hot input path free of string parsing and per-visit fallbacks.
+    pub(super) merge_strategy_cache: HashMap<String, crate::variable::MergeStrategy>,
     /// Active error-branch variable scope (`None` on the main path). While
     /// set, the branch runs on an overlay cloned from the entry snapshot;
     /// the main-path map stays frozen until an explicit JOIN merge.
@@ -148,6 +153,40 @@ impl WorkflowCoordinator {
             .start_node_id()
             .ok_or_else(|| WorkflowError::GraphError("Start node not found".to_string()))?
             .to_string();
+        // Parse fan-in merge strategies once: valid names enter the cache,
+        // unknown names warn once here instead of on every fan-in visit
+        // (registration validation still owns the hard rejection), and a
+        // strategy on a node with at most one incoming edge warns since
+        // the single/empty shape never consults the cache.
+        let mut merge_strategy_cache = HashMap::new();
+        for node in traversal.graph().nodes.iter() {
+            let Some(raw) = node
+                .inner
+                .get(crate::variable::MERGE_STRATEGY_CONFIG_KEY)
+                .and_then(|v| v.as_str())
+            else {
+                continue;
+            };
+            match crate::variable::parse_merge_strategy(Some(raw)) {
+                Ok(strategy) => {
+                    if traversal.get_incoming_edges(&node.id).len() <= 1 {
+                        tracing::warn!(
+                            node_id = node.id.as_str(),
+                            strategy = raw,
+                            "merge strategy declared on a node with at most one incoming edge; the single-input shape ignores it"
+                        );
+                    }
+                    merge_strategy_cache.insert(node.id.clone(), strategy);
+                }
+                Err(reason) => {
+                    tracing::warn!(
+                        node_id = node.id.as_str(),
+                        reason = reason.as_str(),
+                        "fan-in merge strategy unparsable; keeping source-keyed package"
+                    );
+                }
+            }
+        }
 
         let total_node_count = traversal.node_count() as u32;
         let max_navigation_multiplier = ctx.options.max_navigation_multiplier.unwrap_or(5);
@@ -205,6 +244,7 @@ impl WorkflowCoordinator {
             signal_receiver,
             skipped_nodes: HashSet::new(),
             debug_breakpoints: Vec::new(),
+            merge_strategy_cache,
             error_scope: None,
         })
     }
@@ -358,11 +398,15 @@ impl WorkflowCoordinator {
         node_id: &str,
         position: crate::debug::DebugBreakpointPosition,
     ) {
-        entity.state.write().await.record_interruption(serde_json::json!({
-            "type": "debug_breakpoint",
-            "node_id": node_id,
-            "position": position.label(),
-        }));
+        entity
+            .state
+            .write()
+            .await
+            .record_interruption(serde_json::json!({
+                "type": "debug_breakpoint",
+                "node_id": node_id,
+                "position": position.label(),
+            }));
         self.emit_event(
             self.ctx.event_bus.as_deref(),
             wf_types::events::EventType::WorkflowDebugBreakpointHit,
@@ -1004,7 +1048,7 @@ mod tests {
         coordinator
             .node_outputs
             .insert("b".to_string(), serde_json::json!({"y": 2}));
-        let (input, shape) = coordinator.compute_node_input("join_v", None);
+        let (input, shape) = coordinator.compute_node_input("join_v");
         assert_eq!(shape, wf_execution_shared::context::NodeInputShape::Merged);
         assert_eq!(input, serde_json::json!({"a": {"x": 1}, "b": {"y": 2}}));
     }
@@ -1381,7 +1425,7 @@ mod tests {
 
     #[test]
     fn navigation_scope_derives_from_loop_stack() {
-        use crate::loop_state::{LoopState, enter_loop};
+        use crate::loop_state::{enter_loop, LoopState};
 
         // Five nodes with a multiplier of 1: the fifth visit is the last
         // one inside the budget on either counter.
@@ -1481,8 +1525,7 @@ mod tests {
             end_node_ids: vec!["end".to_string()],
             error_default: None,
         };
-        let run_with = |multiplier: u32,
-                        visits: Arc<std::sync::Mutex<u32>>| {
+        let run_with = |multiplier: u32, visits: Arc<std::sync::Mutex<u32>>| {
             let handlers = base_handlers(vec![(
                 StaticNodeType::Variable,
                 Box::new(CountingVariable {

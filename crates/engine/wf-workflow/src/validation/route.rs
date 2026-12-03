@@ -6,6 +6,16 @@ use std::collections::HashSet;
 use wf_types::workflow_execution::WorkflowGraphStructure;
 use wf_types::ValidationError;
 
+/// Returns true when the target text is dynamic (carries a `${...}`
+/// variable reference) rather than a literal node id. Shared by the ROUTE
+/// validator and handler so static and dynamic targets take different
+/// paths. Detection stays on the variable-reference marker on purpose:
+/// operator-shaped literal ids (for example `my-node`) must keep
+/// validating and executing as literals.
+pub fn is_dynamic_target(text: &str) -> bool {
+    text.contains("${")
+}
+
 /// ROUTE targets must resolve to real graph nodes: every condition
 /// target and the default target are instance-level references.
 /// Condition expressions are checked for static syntax (empty, unknown
@@ -92,7 +102,7 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
                     // Dynamic targets resolve at runtime against the variable
                     // store; only the reference shape is checked here, never
                     // the node existence.
-                    if super::merge::is_dynamic_target(target) {
+                    if is_dynamic_target(target) {
                         if !target.contains('}') {
                             errors.push(ValidationError::new(
                                 format!("nodes.{}.config.conditions[{}]", node.id, idx),
@@ -129,7 +139,7 @@ pub(super) fn validate_route_targets(graph: &WorkflowGraphStructure) -> Vec<Vali
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
         {
-            if super::merge::is_dynamic_target(target) {
+            if is_dynamic_target(target) {
                 if !target.contains('}') {
                     errors.push(ValidationError::new(
                         format!("nodes.{}.config.default_target_node_id", node.id),

@@ -23,7 +23,8 @@ use crate::variable::VariableResolver;
 /// is attached and enabled, a configured directory must sit inside the read
 /// or write prefixes. Absolute paths are judged directly; relative paths are
 /// resolved against the scope workdir or the checkpoint workspace root when
-/// one is known, otherwise the legacy behavior is kept.
+/// one is known. With neither base available there is nothing to judge
+/// against, so the check passes.
 pub(crate) fn validate_script_working_directory(
     working_directory: Option<&str>,
     scope: Option<&wf_types::config::file_scope::ResolvedFileScope>,

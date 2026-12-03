@@ -64,7 +64,7 @@ impl WorkflowCoordinator {
         let node_name = node.and_then(|n| n.name.clone());
         let node_config = node.map(|n| n.inner.clone());
 
-        let (input, input_shape) = self.compute_node_input(node_id, node_config.as_ref());
+        let (input, input_shape) = self.compute_node_input(node_id);
 
         let mut ctx = NodeExecutionContext::new(
             self.ctx.execution_id.clone(),
@@ -149,16 +149,12 @@ impl WorkflowCoordinator {
     /// A node with multiple incoming edges normally receives an object
     /// merging each edge's output keyed by source node id / edge label
     /// (`Merged`), unless the node declares a `merge_strategy` config: the
-    /// outputs then fold in edge order under that strategy and the result
-    /// is the input directly. A cycle revisit keeps the shape stable by
-    /// preferring the immediate predecessor output (`Single`) when the last
-    /// completed node is one of the incoming sources; only an undecidable
-    /// fan-in merges.
-    pub(super) fn compute_node_input(
-        &self,
-        node_id: &str,
-        node_config: Option<&Value>,
-    ) -> (Value, NodeInputShape) {
+    /// outputs then fold in edge order under the cached strategy and the
+    /// result is the input directly. A cycle revisit keeps the shape stable
+    /// by preferring the immediate predecessor output (`Single`) when the
+    /// last completed node is one of the incoming sources; only an
+    /// undecidable fan-in merges.
+    pub(super) fn compute_node_input(&self, node_id: &str) -> (Value, NodeInputShape) {
         let incoming_edges = self.traversal.get_incoming_edges(node_id);
 
         if incoming_edges.is_empty() {
@@ -199,26 +195,10 @@ impl WorkflowCoordinator {
             )
         } else {
             // Declared fan-in merge: fold the edge outputs in edge order
-            // under the node's strategy instead of packaging by source.
-            // The config spelling is validated at registration; an absent
-            // or unparsable entry keeps the historical package.
-            let strategy = node_config
-                .and_then(|c| c.get(crate::variable::MERGE_STRATEGY_CONFIG_KEY))
-                .and_then(|v| v.as_str())
-                .and_then(
-                    |raw| match crate::variable::parse_merge_strategy(Some(raw)) {
-                        Ok(strategy) => Some(strategy),
-                        Err(reason) => {
-                            tracing::warn!(
-                                node_id = %node_id,
-                                reason = %reason,
-                                "fan-in merge strategy unparsable, keeping source-keyed package"
-                            );
-                            None
-                        }
-                    },
-                );
-            if let Some(strategy) = strategy {
+            // under the node's cached strategy instead of packaging by
+            // source. The cache is parsed once at construction; absent
+            // means the default source-keyed package.
+            if let Some(strategy) = self.merge_strategy_cache.get(node_id).copied() {
                 let mut merged = Value::Null;
                 let mut first = true;
                 for value in inputs.values() {
@@ -390,7 +370,7 @@ mod tests {
             .node_outputs
             .insert("b".to_string(), Value::String("from-receiver".to_string()));
         coordinator.completed_nodes = vec!["start".to_string(), "a".to_string(), "b".to_string()];
-        let (input, shape) = coordinator.compute_node_input("a", None);
+        let (input, shape) = coordinator.compute_node_input("a");
         assert_eq!(shape, NodeInputShape::Single);
         assert_eq!(input, Value::String("from-receiver".to_string()));
     }

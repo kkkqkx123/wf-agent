@@ -28,8 +28,9 @@ pub const MAX_FORK_PATCH_BYTES: usize = 65536;
 
 /// Budget policy for a forked execution. `InheritRemaining` continues under
 /// the source run's remaining wall-clock budget (the historical behavior);
-/// `Fresh` restarts the clock with caller-supplied totals. Positive values
-/// only; `None` keeps the inherited remainder for that dimension.
+/// `Fresh` replaces the supplied totals and restarts the wall-clock from
+/// zero, while any dimension left as `None` keeps the inherited total and
+/// the inherited remainder. Positive values only when supplied.
 #[derive(Debug, Clone)]
 pub enum ForkBudgetPolicy {
     InheritRemaining,
@@ -103,13 +104,22 @@ impl WorkflowLifecycleCoordinator {
             .as_ref()
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
+        // Business state only: engine-owned `__` keys never leave the
+        // read-only projection.
+        let variables = snapshot
+            .variable_state
+            .variables
+            .iter()
+            .filter(|(name, _)| !wf_execution_shared::context::is_internal_variable(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         Ok(TimeTravelView {
             checkpoint_id: checkpoint_id.to_string(),
             execution_id: snapshot.execution_id.clone(),
             status: snapshot.status.clone(),
             current_node_id: snapshot.current_node_id.clone(),
             completed_node_ids,
-            variables: snapshot.variable_state.variables.clone(),
+            variables,
             input: snapshot.input.clone(),
             output: snapshot.output.clone(),
         })
@@ -137,7 +147,15 @@ impl WorkflowLifecycleCoordinator {
             .into_iter()
             .map(|row| TimeTravelHistoryEntry {
                 checkpoint_id: row.id.clone(),
-                status: format!("{:?}", row.status),
+                // Canonical snake_case wire form, matching the snapshot
+                // status strings the read-only view carries (never
+                // `Debug` PascalCase).
+                status: match row.status {
+                    wf_types::checkpoint::CheckpointStatus::Active => "active".to_string(),
+                    wf_types::checkpoint::CheckpointStatus::Completed => "completed".to_string(),
+                    wf_types::checkpoint::CheckpointStatus::Expired => "expired".to_string(),
+                    wf_types::checkpoint::CheckpointStatus::Corrupted => "corrupted".to_string(),
+                },
                 timestamp: row.timestamp,
                 previous_checkpoint_id: row.previous_checkpoint_id.clone(),
                 chain_position: row.chain_position,
@@ -173,6 +191,10 @@ impl WorkflowLifecycleCoordinator {
                 "fork patch payload ({patch_bytes} bytes) exceeds the {MAX_FORK_PATCH_BYTES} byte cap"
             )));
         }
+        // Declared types gate the values, mirroring the debug resume path:
+        // a patch contradicting a declaration fails before any write lands.
+        crate::variable::validate_patch_types(&patch, variables.as_deref())
+            .map_err(WorkflowError::VariableError)?;
         if let ForkBudgetPolicy::Fresh {
             max_execution_time_ms,
             node_timeout_ms,
@@ -313,8 +335,10 @@ impl WorkflowLifecycleCoordinator {
             snapshot.execution_config.as_ref(),
         )?;
         options.input = snapshot.variable_state.variables.get("input").cloned();
-        // A fresh fork budget replaces the inherited totals and restarts
-        // the clock; the inherited mode keeps the source remainder.
+        // A fresh fork budget replaces the supplied totals; the wall-clock
+        // restarts only when a new wall-clock total arrives, otherwise the
+        // inherited remainder keeps running. Unsupplied dimensions stay
+        // inherited in both total and remainder.
         let mut elapsed_ms =
             crate::execution_budgets::snapshot_elapsed_ms(snapshot.execution_config.as_ref());
         if let Some((ref fork, _)) = fork {
@@ -325,11 +349,11 @@ impl WorkflowLifecycleCoordinator {
             {
                 if let Some(total) = max_execution_time_ms {
                     options.max_execution_time = Some(*total);
+                    elapsed_ms = 0;
                 }
                 if let Some(timeout) = node_timeout_ms {
                     options.node_timeout = Some(*timeout);
                 }
-                elapsed_ms = 0;
             }
         }
         let mut ctx = ExecutorContext::new(

@@ -379,10 +379,7 @@ pub fn append_context_delta(
     if messages.is_empty() {
         return;
     }
-    let empty_ids = messages
-        .iter()
-        .filter(|m| m.id.is_empty())
-        .count();
+    let empty_ids = messages.iter().filter(|m| m.id.is_empty()).count();
     if empty_ids > 0 {
         tracing::warn!(
             context_id = %normalize_id(context_id),

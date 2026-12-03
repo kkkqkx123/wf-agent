@@ -300,10 +300,8 @@ impl SyncHandler {
                     if let Some(defaults) = entry
                         .get("default_messages")
                         .and_then(|v| {
-                            serde_json::from_value::<Vec<wf_types::message::Message>>(
-                                v.clone(),
-                            )
-                            .ok()
+                            serde_json::from_value::<Vec<wf_types::message::Message>>(v.clone())
+                                .ok()
                         })
                         .filter(|defaults| !defaults.is_empty())
                     {

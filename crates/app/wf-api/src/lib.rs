@@ -337,6 +337,10 @@ pub use wf_agent::visibility::{
 };
 
 // -- wf-workflow --
+pub use wf_execution_shared::interaction::{
+    complete_interaction, interaction_registry, register_interaction, InteractionRegistry,
+    InteractionWait,
+};
 pub use wf_workflow::analysis::{
     analyze_graph, detect_cycles, get_nodes_reaching_to, topological_sort, CycleDetectionResult,
     GraphAnalysis, ReachabilityResult, TopologicalSortResult,
@@ -353,10 +357,6 @@ pub use wf_workflow::execution_context::{ExecutionContextRegistry, WriteBackErro
 pub use wf_workflow::executor::WorkflowExecutor;
 pub use wf_workflow::graph::GraphTraversal;
 pub use wf_workflow::handler::{HandlerRegistry, NodeHandlerResult};
-pub use wf_workflow::interaction::{
-    complete_interaction, interaction_registry, register_interaction, InteractionRegistry,
-    InteractionWait,
-};
 pub use wf_workflow::loop_state::{
     current_item, current_loop, enter_loop, exit_loop, find_loop, iterable_len, loop_condition_met,
     update_loop, LoopState, MAX_ITERATIONS_CAP,

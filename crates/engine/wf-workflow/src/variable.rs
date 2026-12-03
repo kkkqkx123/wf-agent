@@ -949,16 +949,58 @@ pub enum MergeStrategy {
 /// when both are present.
 pub const MERGE_STRATEGY_CONFIG_KEY: &str = "merge_strategy";
 
+/// Node-config key opting a nested execution out of the parent merge
+/// strategy table. Only `SUBGRAPH` (and the trigger sub-workflow runner,
+/// which honors the same key through the trigger action config) reads it:
+/// absent or `true` inherits the parent table, explicit `false` isolates
+/// the child. Branches always inherit; isolation there would break the
+/// join contract, so no opt-out exists for them.
+pub const INHERIT_MERGE_STRATEGIES_CONFIG_KEY: &str = "inherit_merge_strategies";
+
+/// Whether a nested execution inherits the parent merge strategy table.
+/// Explicit `false` isolates; anything else (absent, `true`, non-boolean)
+/// inherits so a misspelled flag never silently isolates a child.
+pub fn should_inherit_merge_strategies(config: Option<&Value>) -> bool {
+    config
+        .and_then(|c| c.get(INHERIT_MERGE_STRATEGIES_CONFIG_KEY))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+/// Reject patch values whose shape contradicts the declared variable type.
+/// Unknown names pass: patches may introduce new variables. Only
+/// declarations carrying both a name match and a type are checked, so
+/// untyped declarations never block an operator patch.
+pub fn validate_patch_types(
+    patch: &std::collections::HashMap<String, Value>,
+    declarations: Option<&[wf_types::workflow_execution::VariableDefinition]>,
+) -> Result<(), String> {
+    let Some(declarations) = declarations else {
+        return Ok(());
+    };
+    for (name, value) in patch {
+        let Some(declared) = declarations.iter().find(|d| d.name == *name) else {
+            continue;
+        };
+        let Some(expected) = declared.r#type.as_ref() else {
+            continue;
+        };
+        expected.validate_value(name, value)?;
+    }
+    Ok(())
+}
+
 /// Parse a caller-supplied strategy name. `None` means no declaration and
-/// resolves to the historical `overwrite` behavior; unknown names are
-/// explicit errors so misconfiguration never degrades silently.
+/// resolves to the default `overwrite` behavior; unknown names are explicit
+/// errors so misconfiguration never degrades silently. Only the canonical
+/// vocabulary is accepted (`overwrite` / `append` / `merge`).
 pub fn parse_merge_strategy(raw: Option<&str>) -> Result<MergeStrategy, String> {
     match raw.map(str::trim) {
         None => Ok(MergeStrategy::Overwrite),
         Some(name) => match name.to_lowercase().as_str() {
-            "overwrite" | "replace" | "last_wins" | "last-wins" => Ok(MergeStrategy::Overwrite),
-            "append" | "concat" => Ok(MergeStrategy::Append),
-            "merge" | "merge_by_key" | "merge-by-key" => Ok(MergeStrategy::Merge),
+            "overwrite" => Ok(MergeStrategy::Overwrite),
+            "append" => Ok(MergeStrategy::Append),
+            "merge" => Ok(MergeStrategy::Merge),
             other => Err(format!("unknown merge strategy '{other}'")),
         },
     }
@@ -977,7 +1019,27 @@ pub fn merge_strategies_from_declarations(
         let Some(name) = declaration.merge_strategy.as_deref() else {
             continue;
         };
-        parse_merge_strategy(Some(name))?;
+        let strategy = parse_merge_strategy(Some(name))?;
+        // Element-wise strategies degrade to last-wins on scalars instead
+        // of failing; warn once at request time so the declaration stays
+        // visible instead of silently degrading every write.
+        if !matches!(strategy, MergeStrategy::Overwrite) {
+            let scalar = declaration.r#type.as_ref().is_some_and(|t| {
+                matches!(
+                    t,
+                    wf_types::workflow_execution::VariableValueType::String
+                        | wf_types::workflow_execution::VariableValueType::Number
+                        | wf_types::workflow_execution::VariableValueType::Boolean
+                )
+            });
+            if scalar {
+                tracing::warn!(
+                    variable = declaration.name.as_str(),
+                    strategy = name,
+                    "merge strategy on a scalar variable degrades to overwrite; use append/merge on array/object variables"
+                );
+            }
+        }
         strategies.insert(declaration.name.clone(), name.to_string());
     }
     Ok(strategies)
@@ -1279,7 +1341,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_strategy_parsing_covers_aliases_and_rejects_unknown() {
+    fn merge_strategy_parsing_accepts_only_canonical_names() {
         assert_eq!(
             parse_merge_strategy(None).unwrap(),
             MergeStrategy::Overwrite
@@ -1289,10 +1351,14 @@ mod tests {
             MergeStrategy::Append
         );
         assert_eq!(
-            parse_merge_strategy(Some("merge_by_key")).unwrap(),
+            parse_merge_strategy(Some("merge")).unwrap(),
             MergeStrategy::Merge
         );
         assert!(parse_merge_strategy(Some("sometimes")).is_err());
+        assert!(parse_merge_strategy(Some("replace")).is_err());
+        assert!(parse_merge_strategy(Some("last_wins")).is_err());
+        assert!(parse_merge_strategy(Some("concat")).is_err());
+        assert!(parse_merge_strategy(Some("merge_by_key")).is_err());
     }
 
     #[test]
@@ -1317,6 +1383,60 @@ mod tests {
             apply_merge_strategy(None, incoming.clone(), MergeStrategy::Merge),
             serde_json::json!([3])
         );
+    }
+
+    #[test]
+    fn patch_types_gate_values_against_declarations() {
+        use wf_types::workflow_execution::{VariableDefinition, VariableValueType};
+        fn typed(name: &str, kind: VariableValueType) -> VariableDefinition {
+            VariableDefinition {
+                merge_strategy: None,
+                name: name.to_string(),
+                value: Value::Null,
+                r#type: Some(kind),
+                properties: None,
+                element_type: None,
+                scope: None,
+                readonly: None,
+                required: None,
+                metadata: None,
+            }
+        }
+        let declarations = vec![
+            typed("count", VariableValueType::Number),
+            typed("tags", VariableValueType::Array),
+        ];
+        let ok: std::collections::HashMap<String, Value> = [
+            ("count".to_string(), serde_json::json!(3)),
+            ("fresh".to_string(), serde_json::json!("anything")),
+        ]
+        .into_iter()
+        .collect();
+        assert!(validate_patch_types(&ok, Some(&declarations)).is_ok());
+        assert!(validate_patch_types(&ok, None).is_ok());
+        let bad: std::collections::HashMap<String, Value> =
+            [("count".to_string(), serde_json::json!("many"))]
+                .into_iter()
+                .collect();
+        assert!(validate_patch_types(&bad, Some(&declarations)).is_err());
+    }
+
+    #[test]
+    fn nested_inheritance_opts_out_only_on_explicit_false() {
+        assert!(should_inherit_merge_strategies(None));
+        assert!(should_inherit_merge_strategies(Some(
+            &serde_json::json!({})
+        )));
+        assert!(should_inherit_merge_strategies(Some(
+            &serde_json::json!({ "inherit_merge_strategies": true })
+        )));
+        assert!(!should_inherit_merge_strategies(Some(
+            &serde_json::json!({ "inherit_merge_strategies": false })
+        )));
+        // Non-boolean spellings never silently isolate a child.
+        assert!(should_inherit_merge_strategies(Some(
+            &serde_json::json!({ "inherit_merge_strategies": "no" })
+        )));
     }
 
     #[test]

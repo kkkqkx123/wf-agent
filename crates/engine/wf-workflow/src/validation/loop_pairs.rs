@@ -182,9 +182,9 @@ pub(super) fn validate_loop_pairs(graph: &WorkflowGraphStructure) -> Vec<Validat
         if starts.len() != 1 {
             continue;
         }
-        let hint_ok = loop_start_node_id.as_deref().is_some_and(|hint| {
-            loop_starts.get(hint).is_some_and(|lid| lid == loop_id)
-        });
+        let hint_ok = loop_start_node_id
+            .as_deref()
+            .is_some_and(|hint| loop_starts.get(hint).is_some_and(|lid| lid == loop_id));
         if hint_ok {
             continue;
         }
@@ -360,11 +360,7 @@ fn structural_reaching_to(graph: &WorkflowGraphStructure, target_id: &str) -> Ha
     visited
 }
 
-fn loop_body(
-    graph: &WorkflowGraphStructure,
-    start_id: &str,
-    end_id: &str,
-) -> HashSet<String> {
+fn loop_body(graph: &WorkflowGraphStructure, start_id: &str, end_id: &str) -> HashSet<String> {
     let from_start = structural_reachable_from(graph, start_id);
     let to_end = structural_reaching_to(graph, end_id);
     from_start.intersection(&to_end).cloned().collect()

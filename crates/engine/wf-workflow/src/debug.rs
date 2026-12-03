@@ -19,13 +19,14 @@ pub enum DebugBreakpointPosition {
 
 impl DebugBreakpointPosition {
     /// Parse a caller-supplied position label; `None` means `before`.
-    /// Unknown labels are explicit errors, never silent defaults.
+    /// Unknown labels are explicit errors, never silent defaults. Only the
+    /// canonical labels are accepted (`before` / `after`).
     pub fn parse(raw: Option<&str>) -> Result<Self, String> {
         match raw.map(str::trim) {
             None => Ok(Self::Before),
             Some(label) => match label.to_lowercase().as_str() {
-                "before" | "pre" => Ok(Self::Before),
-                "after" | "post" => Ok(Self::After),
+                "before" => Ok(Self::Before),
+                "after" => Ok(Self::After),
                 other => Err(format!("unknown debug breakpoint position '{other}'")),
             },
         }
@@ -65,8 +66,7 @@ impl DebugBreakpoint {
 /// Whether any before-breakpoint matches the node about to execute.
 pub fn matching_before(breakpoints: &[DebugBreakpoint], node_id: &str) -> bool {
     breakpoints.iter().any(|breakpoint| {
-        breakpoint.node_id == node_id
-            && breakpoint.position == DebugBreakpointPosition::Before
+        breakpoint.node_id == node_id && breakpoint.position == DebugBreakpointPosition::Before
     })
 }
 

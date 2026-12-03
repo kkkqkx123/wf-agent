@@ -1,4 +1,4 @@
-//! `ExecuteScript` action execution (legacy sandbox runner + routed transport).
+//! `ExecuteScript` action execution over the routed script transport.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,10 +74,6 @@ pub(crate) async fn handle_execute_script(
         context_variables: &context_variables,
         timeout,
     };
-    if let Some(runner) = ctx.script_runner.clone() {
-        let execution_result = execute_legacy(ctx, &invocation, &runner).await?;
-        return finish_script_execution(ctx, &script_name, execution_result, ignore_error).await;
-    }
 
     let router = ctx
         .script_router
@@ -96,9 +92,13 @@ pub(crate) async fn finish_script_execution(
     use wf_types::events::EventType;
 
     if !execution_result.success {
+        // Prefer the engine error detail (timeout, policy, transport) over
+        // raw stderr so routed failures keep their cause instead of
+        // degrading to a placeholder.
         let stderr = execution_result
             .stderr
             .as_deref()
+            .or(execution_result.error.as_deref())
             .unwrap_or("unknown error")
             .to_string();
         if ignore_error {
@@ -214,77 +214,6 @@ fn trigger_effective_content(
     }
     code.push_str(script.content.as_deref().unwrap_or_default());
     code
-}
-
-async fn execute_legacy(
-    ctx: &TriggerContext,
-    run: &ScriptRun<'_>,
-    runner: &Arc<dyn crate::handler::trigger::runner::ScriptRunner>,
-) -> WorkflowResult<ScriptExecutionResult> {
-    use wf_types::events::EventType;
-
-    let ScriptRun {
-        script,
-        script_name,
-        language,
-        parameters,
-        provided,
-        context_variables,
-        timeout,
-    } = run;
-    wf_script::ScriptEngine::validate_definition_shape(script)
-        .map_err(|e| WorkflowError::TriggerError(e.to_string()))?;
-    if script.interactive.is_some() {
-        return Err(WorkflowError::TriggerError(format!(
-            "Script '{script_name}' declares interactive input: run it through the interactive session driver instead of the trigger path"
-        )));
-    }
-    if let Some(policy) = script.security_policy.as_ref() {
-        wf_script::ScriptEngine::check_security_policy(script, policy)
-            .map_err(|e| WorkflowError::TriggerError(e.to_string()))?;
-    }
-    let mut code = String::new();
-    if let Some(template) = script.template.clone() {
-        let declarations = script.arguments.clone().unwrap_or_default();
-        let rendered = wf_script::ScriptTemplateEngine::render_command_braced_only(
-            &template,
-            &declarations,
-            provided,
-            context_variables,
-            None,
-        )
-        .map_err(|e| WorkflowError::TriggerError(e.to_string()))?;
-        code.push_str(&rendered);
-    } else {
-        code.push_str(&trigger_effective_content(script, language, *parameters));
-    }
-    if let Some(policy) = script.security_policy.as_ref() {
-        wf_script::ScriptEngine::check_final_command(script_name, &code, policy)
-            .map_err(|e| WorkflowError::TriggerError(e.to_string()))?;
-    }
-    let sandbox_config = trigger_sandbox_config();
-    let execution = runner.execute(language, &code, &sandbox_config);
-    if *timeout > 0 {
-        match tokio::time::timeout(std::time::Duration::from_millis(*timeout), execution).await {
-            Ok(result) => Ok(result),
-            Err(_) => {
-                emit(
-                    ctx,
-                    EventType::ScriptFailed,
-                    &format!("trigger_script_failed:{script_name}"),
-                )
-                .await;
-                Err(WorkflowError::NodeFailure {
-                    node_id: ctx.node_id.clone(),
-                    category: wf_types::workflow::error_branch::NodeErrorCategory::TransportTimeout,
-                    detail: format!("Script '{script_name}' timed out after {timeout}ms"),
-                    failure_source: wf_types::workflow::error_branch::NodeFailureSource::Handler,
-                })
-            }
-        }
-    } else {
-        Ok(execution.await)
-    }
 }
 
 async fn execute_routed(

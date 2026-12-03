@@ -110,17 +110,11 @@ impl VariableHandler {
         let override_raw = config
             .get(crate::variable::MERGE_STRATEGY_CONFIG_KEY)
             .and_then(|v| v.as_str());
-        let strategy =
-            crate::variable::parse_merge_strategy(override_raw.or(declared_raw)).map_err(
-                |reason| {
-                    WorkflowError::VariableError(format!(
-                        "VARIABLE '{}': {}",
-                        variable_name, reason
-                    ))
-                },
-            )?;
-        let merged =
-            crate::variable::apply_merge_strategy(old_value.as_ref(), resolved, strategy);
+        let strategy = crate::variable::parse_merge_strategy(override_raw.or(declared_raw))
+            .map_err(|reason| {
+                WorkflowError::VariableError(format!("VARIABLE '{}': {}", variable_name, reason))
+            })?;
+        let merged = crate::variable::apply_merge_strategy(old_value.as_ref(), resolved, strategy);
 
         ctx.set_variable(variable_name.to_string(), merged.clone())?;
 

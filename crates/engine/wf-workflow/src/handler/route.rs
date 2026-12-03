@@ -32,7 +32,7 @@ impl RouteHandler {
     /// Unresolvable targets yield `None` so the caller audits instead of
     /// navigating to a phantom node.
     fn resolve_target(target: &str, ctx: &NodeExecutionContext) -> Option<String> {
-        if !crate::validation::merge::is_dynamic_target(target) {
+        if !crate::validation::route::is_dynamic_target(target) {
             return Some(target.to_string());
         }
         let system = ctx.system_context();
@@ -85,7 +85,24 @@ impl RouteHandler {
         let mut next_nodes: Vec<String> = Vec::new();
         if let Some(target) = ConditionEvaluator::first_matching_target(&entries, &vars) {
             match Self::resolve_target(target, ctx) {
-                Some(resolved) => next_nodes.push(resolved),
+                Some(resolved) => {
+                    // Runtime existence check for dynamic targets: static
+                    // targets are validated at registration, but a resolved
+                    // dynamic id may name no node. Failing here routes the
+                    // run through the error branch instead of navigating to
+                    // a phantom node that would fail as a graph error.
+                    let known = ctx
+                        .graph_structure
+                        .as_ref()
+                        .is_some_and(|graph| graph.nodes.iter().any(|n| n.id == resolved));
+                    if crate::validation::route::is_dynamic_target(target) && !known {
+                        return Err(crate::error::WorkflowError::CoordinatorError(format!(
+                            "ROUTE node '{}' resolved dynamic target '{}' to unknown node '{}'",
+                            ctx.node_id, target, resolved
+                        )));
+                    }
+                    next_nodes.push(resolved);
+                }
                 None => {
                     tracing::warn!(
                         node_id = %ctx.node_id,

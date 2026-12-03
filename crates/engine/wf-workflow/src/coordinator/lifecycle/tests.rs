@@ -148,7 +148,7 @@ async fn test_execute_then_resume() {
             handlers,
             tool_registry,
             Vec::new(),
-                    None,
+            None,
         )
         .await
         .expect_err("resume of a completed run must fail");
@@ -171,7 +171,7 @@ async fn test_resume_without_checkpoint_fails() {
             make_handlers(),
             Arc::new(wf_tools::registry::ToolRegistry::new()),
             Vec::new(),
-                    None,
+            None,
         )
         .await
         .expect_err("resume without checkpoint must fail");
@@ -1095,7 +1095,7 @@ async fn test_resume_from_before_node_checkpoint() {
             handlers,
             tool_registry,
             Vec::new(),
-                    None,
+            None,
         )
         .await
         .expect_err("resume of a completed run must fail");
@@ -1184,7 +1184,7 @@ async fn test_resume_from_before_node_checkpoint_reruns_incomplete_node() {
             handlers,
             tool_registry,
             Vec::new(),
-                    None,
+            None,
         )
         .await
         .expect_err("incomplete node must re-execute and fail");

@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod barrier;
+pub mod builder;
 pub mod checkpoint;
 pub mod config_parse;
 pub mod coordinator;
@@ -18,7 +19,6 @@ pub mod graph;
 pub mod handler;
 pub mod hook;
 pub mod input_gate;
-pub mod interaction;
 pub mod interactive_script_session;
 pub mod loop_state;
 pub mod message_context;
@@ -29,6 +29,7 @@ pub mod protocol_consistency;
 pub mod reference_closure;
 pub mod registry;
 pub mod state;
+pub mod stream;
 pub mod trigger;
 pub mod types;
 pub mod validation;
@@ -40,6 +41,7 @@ pub use analysis::{
     TopologicalSortResult,
 };
 pub use barrier::{BranchResult, FailureStrategy, ForkOutcome};
+pub use builder::WorkflowGraphBuilder;
 pub use checkpoint::{
     NodeCheckpointStrategy, WorkflowCheckpointIntegration, WorkflowCheckpointTiming,
 };
@@ -82,10 +84,6 @@ pub use handler::{
     HandlerRegistry, NodeHandler, NodeHandlerResult,
 };
 pub use hook::WorkflowHookEmitter;
-pub use interaction::{
-    complete_interaction, interaction_registry, register_interaction, InteractionRegistry,
-    InteractionWait,
-};
 pub use loop_state::{
     current_item, current_loop, enter_loop, exit_loop, find_loop, iterable_len, loop_condition_met,
     update_loop, LoopState, MAX_ITERATIONS_CAP,
@@ -105,6 +103,10 @@ pub use registry::{
 pub use state::{
     NodeExecutionRecord, WorkflowExecutionState, WorkflowExecutionStateSnapshot,
     WorkflowInterruptionStatistics,
+};
+pub use stream::{
+    project_event, project_recent, WorkflowStreamBuffer, WorkflowStreamEvent, WorkflowStreamFilter,
+    WorkflowStreamKind, WorkflowStreamSubscription,
 };
 pub use trigger::{
     SubworkflowRunner, TriggerActionRunner, TriggerEventListener, TriggerStateRecord,

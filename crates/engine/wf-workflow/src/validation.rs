@@ -32,7 +32,7 @@ mod helpers;
 mod loop_pairs;
 pub(crate) mod merge;
 mod node_types;
-mod route;
+pub(crate) mod route;
 #[cfg(test)]
 mod tests;
 

@@ -152,6 +152,10 @@ impl WorkflowLifecycleCoordinator {
                 crate::debug::MAX_DEBUG_PATCH_BYTES,
             )));
         }
+        // Declared types gate the values: a patch contradicting a
+        // declaration fails before any write lands.
+        crate::variable::validate_patch_types(&patch, variables.as_deref())
+            .map_err(crate::error::WorkflowError::VariableError)?;
         // Collect the patched names before the patch map is consumed by
         // the variable injection below; the resume event names variables
         // but never their values.

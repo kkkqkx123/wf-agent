@@ -381,11 +381,7 @@ fn test_loop_end_without_back_path_is_rejected() {
                 "VARIABLE",
                 serde_json::json!({"variable_name": "body", "expression": "1"}),
             ),
-            make_node_with_inner(
-                "le",
-                "LOOP_END",
-                serde_json::json!({"loop_id": "l1"}),
-            ),
+            make_node_with_inner("le", "LOOP_END", serde_json::json!({"loop_id": "l1"})),
             make_node("end", "END"),
         ],
         vec![
@@ -401,7 +397,9 @@ fn test_loop_end_without_back_path_is_rejected() {
     assert!(result.is_err());
     let errors = result.unwrap_err();
     assert!(
-        errors.iter().any(|e| e.message.contains("has no path back")),
+        errors
+            .iter()
+            .any(|e| e.message.contains("has no path back")),
         "{errors:?}"
     );
 }
@@ -419,11 +417,7 @@ fn test_loop_end_with_explicit_back_edge_passes() {
                 "VARIABLE",
                 serde_json::json!({"variable_name": "body", "expression": "1"}),
             ),
-            make_node_with_inner(
-                "le",
-                "LOOP_END",
-                serde_json::json!({"loop_id": "l1"}),
-            ),
+            make_node_with_inner("le", "LOOP_END", serde_json::json!({"loop_id": "l1"})),
             make_node("end", "END"),
         ],
         vec![
@@ -461,9 +455,7 @@ fn test_duplicate_loop_id_points_at_namespacing() {
     assert!(result.is_err());
     let errors = result.unwrap_err();
     assert!(
-        errors
-            .iter()
-            .any(|e| e.message.contains("unique loop_id")),
+        errors.iter().any(|e| e.message.contains("unique loop_id")),
         "{errors:?}"
     );
 }
@@ -1087,10 +1079,7 @@ fn test_message_mappings_missing_fields_rejected() {
             ),
             make_node("end", "END"),
         ],
-        vec![
-            make_edge("e1", "start", "s"),
-            make_edge("e2", "s", "end"),
-        ],
+        vec![make_edge("e1", "start", "s"), make_edge("e2", "s", "end")],
         Some("start"),
         vec!["end"],
     );
@@ -1185,7 +1174,10 @@ fn test_overlapping_loops_are_rejected() {
     let result = GraphValidator::validate(graph);
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("overlap")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.message.contains("overlap")),
+        "{errors:?}"
+    );
 }
 
 #[test]

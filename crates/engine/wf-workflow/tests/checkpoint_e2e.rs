@@ -14,7 +14,7 @@ use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
 };
-use wf_workflow::coordinator::WorkflowExecutionParams;
+use wf_workflow::coordinator::{ResumeWorkflowParams, WorkflowExecutionParams};
 use wf_workflow::handler::NodeHandler;
 use wf_workflow::{HandlerRegistry, NodeCheckpointStrategy, WorkflowLifecycleCoordinator};
 
@@ -192,12 +192,14 @@ async fn checkpoint_pause_and_resume_completes_linear_workflow() {
     let resumed = lifecycle
         .resume_workflow(
             "exec-checkpoint-linear",
-            workflow_id,
-            g,
-            handlers(count.clone()),
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: g,
+                handlers: handlers(count.clone()),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect("resume must complete the workflow");

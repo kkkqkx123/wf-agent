@@ -15,7 +15,7 @@ use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
 };
-use wf_workflow::coordinator::WorkflowCoordinator;
+use wf_workflow::coordinator::{ResumeWorkflowParams, WorkflowCoordinator};
 use wf_workflow::entity::WorkflowExecutionEntity;
 use wf_workflow::handler::NodeHandler;
 use wf_workflow::JoinHandler;
@@ -673,12 +673,14 @@ async fn suspend_parks_and_resumes_from_branch_target() {
     let resumed = lifecycle
         .resume_suspended_error_branch(
             "exec-suspend-1",
-            wf_types::Id::from("wf-suspend-1".to_string()),
-            mk_graph(),
-            world.handlers.clone(),
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id: wf_types::Id::from("wf-suspend-1".to_string()),
+                graph: mk_graph(),
+                handlers: world.handlers.clone(),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect("suspended branch must resume from its target");

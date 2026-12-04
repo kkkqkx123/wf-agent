@@ -143,12 +143,14 @@ async fn test_execute_then_resume() {
     let err = lifecycle
         .resume_workflow(
             "exec-resume-1",
-            workflow_id,
-            make_graph(),
-            handlers,
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: make_graph(),
+                handlers,
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect_err("resume of a completed run must fail");
@@ -166,12 +168,14 @@ async fn test_resume_without_checkpoint_fails() {
     let err = lifecycle
         .resume_workflow(
             "exec-missing",
-            wf_types::Id::from("wf-x".to_string()),
-            make_graph(),
-            make_handlers(),
-            Arc::new(wf_tools::registry::ToolRegistry::new()),
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id: wf_types::Id::from("wf-x".to_string()),
+                graph: make_graph(),
+                handlers: make_handlers(),
+                tool_registry: Arc::new(wf_tools::registry::ToolRegistry::new()),
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect_err("resume without checkpoint must fail");
@@ -1090,12 +1094,14 @@ async fn test_resume_from_before_node_checkpoint() {
     let err = lifecycle
         .resume_workflow(
             "exec-before-2",
-            workflow_id,
-            make_graph(),
-            handlers,
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: make_graph(),
+                handlers,
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect_err("resume of a completed run must fail");
@@ -1179,12 +1185,14 @@ async fn test_resume_from_before_node_checkpoint_reruns_incomplete_node() {
     let err = lifecycle
         .resume_workflow(
             "exec-before-3",
-            workflow_id,
-            graph,
-            handlers,
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph,
+                handlers,
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect_err("incomplete node must re-execute and fail");

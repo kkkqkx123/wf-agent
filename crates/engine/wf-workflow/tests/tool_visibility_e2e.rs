@@ -134,7 +134,7 @@ async fn run_visibility(
 }
 
 #[tokio::test]
-async fn tool_visibility_block_sets_marker_and_announces() {
+async fn tool_visibility_block_sets_marker_without_context_message() {
     let captured = run_visibility(serde_json::json!({
         "action": "block",
         "tool_ids": ["shell"]
@@ -145,7 +145,10 @@ async fn tool_visibility_block_sets_marker_and_announces() {
         captured.get("__tool_blocked_shell").unwrap(),
         &serde_json::json!(true)
     );
-    assert_eq!(captured.get("context_len").unwrap(), &serde_json::json!(1));
+    // No per-node announcement is written: the loop-entry merged notice
+    // owns the model-visible announcement, so the default context stays
+    // empty and only the variable markers persist.
+    assert_eq!(captured.get("context_len").unwrap(), &serde_json::json!(0));
 }
 
 #[tokio::test]

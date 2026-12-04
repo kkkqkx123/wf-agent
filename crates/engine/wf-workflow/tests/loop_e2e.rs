@@ -19,7 +19,7 @@ use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{
     WorkflowEdge, WorkflowExecutionOptions, WorkflowGraphStructure, WorkflowNode,
 };
-use wf_workflow::coordinator::WorkflowExecutionParams;
+use wf_workflow::coordinator::{ResumeWorkflowParams, WorkflowExecutionParams};
 use wf_workflow::handler::loop_handler::LoopEndHandler;
 use wf_workflow::handler::NodeHandler;
 use wf_workflow::loop_state::MAX_ITERATIONS_CAP;
@@ -1088,12 +1088,14 @@ async fn loop_resume_completes_counting_loop_without_repeats() {
     lifecycle
         .resume_workflow(
             "exec-loop-resume-counting",
-            workflow_id,
-            g,
-            pausing_handlers(count.clone(), recorded.clone()),
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: g,
+                handlers: pausing_handlers(count.clone(), recorded.clone()),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect("resume must complete the loop");
@@ -1156,12 +1158,14 @@ async fn loop_resume_preserves_data_driven_items() {
     lifecycle
         .resume_workflow(
             "exec-loop-resume-items",
-            workflow_id,
-            g,
-            pausing_handlers(count.clone(), recorded.clone()),
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: g,
+                handlers: pausing_handlers(count.clone(), recorded.clone()),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect("resume must complete the loop");
@@ -1249,12 +1253,14 @@ async fn nested_loop_resume_keeps_both_levels_continuous() {
     lifecycle
         .resume_workflow(
             "exec-loop-resume-nested",
-            workflow_id,
-            g,
-            pausing_handlers(count.clone(), recorded.clone()),
-            tool_registry,
-            Vec::new(),
-            None,
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: g,
+                handlers: pausing_handlers(count.clone(), recorded.clone()),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
         )
         .await
         .expect("resume must complete the nested loops");

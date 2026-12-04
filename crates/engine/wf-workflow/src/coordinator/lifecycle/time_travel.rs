@@ -5,20 +5,16 @@
 //! source chain stays append-only.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use wf_tools::callback::WorkflowOutput;
 
 use wf_execution_shared::context::ExecutorContext;
-use wf_execution_shared::hooks::types::HookDefinition;
-use wf_types::node::StaticNodeType;
-use wf_types::workflow_execution::WorkflowGraphStructure;
 
 use crate::coordinator::WorkflowCoordinator;
 use crate::entity::WorkflowExecutionEntity;
 use crate::error::{WorkflowError, WorkflowResult};
-use crate::handler::NodeHandler;
 
+use super::params::ResumeWorkflowParams;
 use super::WorkflowLifecycleCoordinator;
 
 /// Cap for a fork patch payload (serialized JSON bytes). Fork patches ride
@@ -168,16 +164,10 @@ impl WorkflowLifecycleCoordinator {
     /// is applied on top, and the run continues under a fresh execution id
     /// with the requested budget policy. Terminal snapshots stay rejected;
     /// the source chain is never rewritten.
-    #[allow(clippy::too_many_arguments)]
     pub async fn fork_from_checkpoint(
         &self,
         checkpoint_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
         patch: HashMap<String, serde_json::Value>,
         budget: ForkBudgetPolicy,
     ) -> WorkflowResult<WorkflowOutput> {
@@ -193,7 +183,7 @@ impl WorkflowLifecycleCoordinator {
         }
         // Declared types gate the values, mirroring the debug resume path:
         // a patch contradicting a declaration fails before any write lands.
-        crate::variable::validate_patch_types(&patch, variables.as_deref())
+        crate::variable::validate_patch_types(&patch, params.variables.as_deref())
             .map_err(WorkflowError::VariableError)?;
         if let ForkBudgetPolicy::Fresh {
             max_execution_time_ms,
@@ -219,12 +209,7 @@ impl WorkflowLifecycleCoordinator {
         let (mut coordinator, new_execution_id) = self
             .build_resumed_coordinator_from_checkpoint_with_fork(
                 checkpoint_id,
-                workflow_id,
-                graph,
-                handlers,
-                tool_registry,
-                hooks,
-                variables,
+                params,
                 Some((fork, checkpoint_id.to_string())),
             )
             .await?;
@@ -247,16 +232,20 @@ impl WorkflowLifecycleCoordinator {
     pub(super) async fn build_resumed_coordinator_from_checkpoint_with_fork(
         &self,
         checkpoint_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
         fork: Option<(TimeTravelFork, String)>,
     ) -> WorkflowResult<(WorkflowCoordinator, String)> {
         use wf_checkpoint::coordinator::workflow::WorkflowCheckpointCoordinator;
         use wf_checkpoint::coordinator::CheckpointCoordinator;
+
+        let ResumeWorkflowParams {
+            workflow_id,
+            graph,
+            handlers,
+            tool_registry,
+            hooks,
+            variables,
+        } = params;
 
         let mut cp_coordinator = WorkflowCheckpointCoordinator::new(
             wf_checkpoint::WorkflowCheckpointStateManager::new(self.store.clone()),

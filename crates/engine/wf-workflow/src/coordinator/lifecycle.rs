@@ -21,7 +21,7 @@ mod params;
 mod resume;
 mod time_travel;
 
-pub use params::WorkflowExecutionParams;
+pub use params::{ResumeWorkflowParams, WorkflowExecutionParams};
 pub use time_travel::{
     ForkBudgetPolicy, TimeTravelHistoryEntry, TimeTravelView, MAX_FORK_PATCH_BYTES,
 };

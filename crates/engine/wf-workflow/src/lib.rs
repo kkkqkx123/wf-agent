@@ -46,8 +46,9 @@ pub use checkpoint::{
     NodeCheckpointStrategy, WorkflowCheckpointIntegration, WorkflowCheckpointTiming,
 };
 pub use coordinator::{
-    ForkBudgetPolicy, NodeCoordinator, NodeExecutionServices, TimeTravelHistoryEntry,
-    TimeTravelView, WorkflowCoordinator, WorkflowExecutionParams, WorkflowLifecycleCoordinator,
+    ForkBudgetPolicy, NodeCoordinator, NodeExecutionServices, ResumeWorkflowParams,
+    TimeTravelHistoryEntry, TimeTravelView, WorkflowCoordinator, WorkflowExecutionParams,
+    WorkflowLifecycleCoordinator,
 };
 pub use debug::{DebugBreakpoint, DebugBreakpointPosition, MAX_DEBUG_PATCH_BYTES};
 pub use degradation::{emit_data_degradation, DATA_DEGRADED_EVENT};

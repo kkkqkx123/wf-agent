@@ -28,3 +28,19 @@ pub struct WorkflowExecutionParams {
     /// without declarations.
     pub variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
 }
+
+/// Inputs shared by every resume and time-travel entry point. Bundling
+/// them keeps the coordinator surface at two arguments (the lookup key
+/// plus this struct) instead of repeating the same seven parameters on
+/// every function.
+#[derive(Clone)]
+pub struct ResumeWorkflowParams {
+    pub workflow_id: wf_types::Id,
+    pub graph: WorkflowGraphStructure,
+    pub handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
+    pub tool_registry: Arc<wf_tools::registry::ToolRegistry>,
+    pub hooks: Vec<HookDefinition>,
+    /// Optional variable declarations for input defaults and typed checks.
+    /// `None` keeps the historical unchecked behavior.
+    pub variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+}

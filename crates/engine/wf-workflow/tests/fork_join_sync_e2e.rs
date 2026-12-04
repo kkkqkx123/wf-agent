@@ -350,7 +350,7 @@ async fn join_and_sync_propagate_branch_message_contexts() {
                     "fork_path_ids": ["p1", "p2"],
                     "join_strategy": "wait_for_all",
                     "message_outputs": [
-                        {"context_id": "chat", "target_context_id": "merged"}
+                        {"internal_name": "chat", "target_context_id": "merged"}
                     ]
                 }),
             ),

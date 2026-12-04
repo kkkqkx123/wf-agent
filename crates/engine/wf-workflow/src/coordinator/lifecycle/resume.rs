@@ -1,16 +1,11 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use wf_tools::callback::WorkflowOutput;
 
-use wf_execution_shared::hooks::types::HookDefinition;
-use wf_types::node::StaticNodeType;
-use wf_types::workflow_execution::WorkflowGraphStructure;
-
 use crate::coordinator::WorkflowCoordinator;
 use crate::error::WorkflowResult;
-use crate::handler::NodeHandler;
 
+use super::params::ResumeWorkflowParams;
 use super::WorkflowLifecycleCoordinator;
 
 impl WorkflowLifecycleCoordinator {
@@ -20,12 +15,7 @@ impl WorkflowLifecycleCoordinator {
     pub(super) async fn build_resumed_coordinator(
         &self,
         execution_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
     ) -> WorkflowResult<(WorkflowCoordinator, String)> {
         use wf_checkpoint::{CheckpointStateManager, WorkflowCheckpointStateManager};
 
@@ -45,16 +35,8 @@ impl WorkflowLifecycleCoordinator {
                     execution_id
                 ))
             })?;
-        self.build_resumed_coordinator_from_checkpoint(
-            &metadata.id,
-            workflow_id,
-            graph,
-            handlers,
-            tool_registry,
-            hooks,
-            variables,
-        )
-        .await
+        self.build_resumed_coordinator_from_checkpoint(&metadata.id, params)
+            .await
     }
 
     /// Rebuild a coordinator from an explicit checkpoint id, so callers can
@@ -65,24 +47,10 @@ impl WorkflowLifecycleCoordinator {
     pub(super) async fn build_resumed_coordinator_from_checkpoint(
         &self,
         checkpoint_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
     ) -> WorkflowResult<(WorkflowCoordinator, String)> {
-        self.build_resumed_coordinator_from_checkpoint_with_fork(
-            checkpoint_id,
-            workflow_id,
-            graph,
-            handlers,
-            tool_registry,
-            hooks,
-            variables,
-            None,
-        )
-        .await
+        self.build_resumed_coordinator_from_checkpoint_with_fork(checkpoint_id, params, None)
+            .await
     }
 
     /// Resume a workflow execution from its latest checkpoint.
@@ -93,23 +61,10 @@ impl WorkflowLifecycleCoordinator {
     pub async fn resume_workflow(
         &self,
         execution_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
     ) -> WorkflowResult<WorkflowOutput> {
         let (mut coordinator, snapshot_execution_id) = self
-            .build_resumed_coordinator(
-                execution_id,
-                workflow_id,
-                graph,
-                handlers,
-                tool_registry,
-                hooks,
-                variables,
-            )
+            .build_resumed_coordinator(execution_id, params)
             .await?;
 
         let result = coordinator.execute().await;
@@ -132,12 +87,7 @@ impl WorkflowLifecycleCoordinator {
     pub async fn resume_workflow_with_variable_patch(
         &self,
         execution_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
         patch: HashMap<String, serde_json::Value>,
     ) -> WorkflowResult<WorkflowOutput> {
         for name in patch.keys() {
@@ -154,23 +104,16 @@ impl WorkflowLifecycleCoordinator {
         }
         // Declared types gate the values: a patch contradicting a
         // declaration fails before any write lands.
-        crate::variable::validate_patch_types(&patch, variables.as_deref())
+        crate::variable::validate_patch_types(&patch, params.variables.as_deref())
             .map_err(crate::error::WorkflowError::VariableError)?;
         // Collect the patched names before the patch map is consumed by
         // the variable injection below; the resume event names variables
         // but never their values.
         let mut patched: Vec<String> = patch.keys().cloned().collect();
         patched.sort();
+        let workflow_id = params.workflow_id.clone();
         let (mut coordinator, snapshot_execution_id) = self
-            .build_resumed_coordinator(
-                execution_id,
-                workflow_id.clone(),
-                graph,
-                handlers,
-                tool_registry,
-                hooks,
-                variables,
-            )
+            .build_resumed_coordinator(execution_id, params)
             .await?;
         for (name, value) in patch {
             coordinator.ctx.variables.insert(name, value);
@@ -232,23 +175,10 @@ impl WorkflowLifecycleCoordinator {
     pub async fn resume_workflow_from_checkpoint(
         &self,
         checkpoint_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
     ) -> WorkflowResult<WorkflowOutput> {
         let (mut coordinator, snapshot_execution_id) = self
-            .build_resumed_coordinator_from_checkpoint(
-                checkpoint_id,
-                workflow_id,
-                graph,
-                handlers,
-                tool_registry,
-                hooks,
-                variables,
-            )
+            .build_resumed_coordinator_from_checkpoint(checkpoint_id, params)
             .await?;
 
         let result = coordinator.execute().await;
@@ -270,22 +200,8 @@ impl WorkflowLifecycleCoordinator {
     pub async fn resume_suspended_error_branch(
         &self,
         execution_id: &str,
-        workflow_id: wf_types::Id,
-        graph: WorkflowGraphStructure,
-        handlers: Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>>,
-        tool_registry: Arc<wf_tools::registry::ToolRegistry>,
-        hooks: Vec<HookDefinition>,
-        variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+        params: ResumeWorkflowParams,
     ) -> WorkflowResult<WorkflowOutput> {
-        self.resume_workflow(
-            execution_id,
-            workflow_id,
-            graph,
-            handlers,
-            tool_registry,
-            hooks,
-            variables,
-        )
-        .await
+        self.resume_workflow(execution_id, params).await
     }
 }

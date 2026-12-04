@@ -1,0 +1,2418 @@
+diff --git a/apps/web-app/messages/en.json b/apps/web-app/messages/en.json
+index 82192a3..ff9eb6d 100644
+--- a/apps/web-app/messages/en.json
++++ b/apps/web-app/messages/en.json
+@@ -1232,6 +1232,17 @@
+ 	"domain.workflowUnsaved.description": "The edit canvas has unsaved draft changes. Leaving discards the canvas edits.",
+ 	"domain.workflowUnsaved.saveAndLeave": "Save draft & leave",
+ 	"layout.appShell.navigation": "Navigation",
++	"layout.commandPalette.commandHelp": "Show help",
++	"layout.commandPalette.commandMode": "Commands",
++	"layout.commandPalette.commandPlaceholder": "Type a command…",
++	"layout.commandPalette.commandQuickOpen": "Quick open file",
++	"layout.commandPalette.commandSaveAll": "Save all files",
++	"layout.commandPalette.commandSearch": "Search contents",
++	"layout.commandPalette.commandSettings": "Open settings",
++	"layout.commandPalette.commandToggleHistory": "Toggle history",
++	"layout.commandPalette.commandToggleSidebar": "Toggle sidebar",
++	"layout.commandPalette.commandToggleTerminal": "Toggle terminal",
++	"layout.commandPalette.commandToggleTheme": "Toggle light and dark theme",
+ 	"layout.commandPalette.description": "Search navigation, executions, workflows and loops",
+ 	"layout.commandPalette.filesTruncated": "Results truncated; refine the query to narrow down.",
+ 	"layout.commandPalette.groupExecutions": "Executions",
+@@ -1241,6 +1252,7 @@
+ 	"layout.commandPalette.groupNavigate": "Navigate",
+ 	"layout.commandPalette.groupSearch": "Search",
+ 	"layout.commandPalette.groupWorkflows": "Workflows",
++	"layout.commandPalette.noCommands": "No matching commands",
+ 	"layout.commandPalette.noMatches": "No matches",
+ 	"layout.commandPalette.placeholder": "Type to search…",
+ 	"layout.commandPalette.searchLabel": "Command palette search",
+@@ -1468,8 +1480,17 @@
+ 	"page.ide.clearSelection": "Clear selection",
+ 	"page.ide.clipboardCopy": "Copy: {count} item(s)",
+ 	"page.ide.clipboardCut": "Cut: {count} item(s)",
++	"page.ide.closeAll": "Close all tabs",
++	"page.ide.closeAllKept": "{count} unsaved tab(s) kept open.",
++	"page.ide.closeOthers": "Close other tabs",
++	"page.ide.closeOthersKept": "{count} unsaved tab(s) kept open.",
+ 	"page.ide.closeTab": "Close tab",
+ 	"page.ide.collapseSection": "Collapse {section}",
++	"page.ide.commandGoGit": "Open Git page",
++	"page.ide.commandSettings": "Open settings",
++	"page.ide.commandToggleHistory": "Toggle history",
++	"page.ide.commandToggleSidebar": "Toggle sidebar",
++	"page.ide.commandToggleTerminal": "Toggle terminal",
+ 	"page.ide.commit": "Commit",
+ 	"page.ide.commitEmpty": "Enter a commit message first.",
+ 	"page.ide.commitNeedStaged": "Stage changes first — nothing staged to commit.",
+@@ -1526,15 +1547,19 @@
+ 	"page.ide.menuOpen": "Open",
+ 	"page.ide.menuOpenPinned": "Open pinned",
+ 	"page.ide.menuOpenTerminal": "Open in terminal",
++	"page.ide.moreTabs": "More tabs",
+ 	"page.ide.newFile": "New file",
+ 	"page.ide.newFolder": "New folder",
+ 	"page.ide.nextChange": "Next change",
++	"page.ide.noClosedTab": "No recently closed tab.",
+ 	"page.ide.noFileOpen": "No file open",
+ 	"page.ide.noFileOpenDesc": "Select a file in the tree to preview it. Double-click to pin it as a tab.",
+ 	"page.ide.noRepoDesc": "Configure user_git.repo_root with user_git.enabled=true to attach the workspace.",
+ 	"page.ide.noRepoTitle": "No workspace",
+ 	"page.ide.openInGit": "Open in Git page",
+ 	"page.ide.openInNewWindow": "Open in new window",
++	"page.ide.outlineEmpty": "No symbols found.",
++	"page.ide.outlineNoFile": "Open a file to see its outline.",
+ 	"page.ide.overwrite": "Overwrite on-disk changes",
+ 	"page.ide.overwriteAll": "Overwrite all",
+ 	"page.ide.overwriteDesc": "{names} already exist. Overwrite them?",
+@@ -1550,13 +1575,17 @@
+ 	"page.ide.problemErrors": "{count} errors",
+ 	"page.ide.problemWarnings": "{count} warnings",
+ 	"page.ide.quickOpen": "Quick open file",
++	"page.ide.quickOpenCommands": "Commands",
+ 	"page.ide.quickOpenDesc": "Fuzzy file names. Append :line:col to jump directly.",
+ 	"page.ide.quickOpenEmpty": "No matching files",
++	"page.ide.quickOpenHint": "Enter to open · Esc to close",
+ 	"page.ide.quickOpenPlaceholder": "File name, supports path:line:col…",
++	"page.ide.quickOpenRecent": "Recently opened",
+ 	"page.ide.quickOpenTitle": "Quick open",
+ 	"page.ide.quickOpenTruncated": "Index truncated; refine the query to narrow down.",
+ 	"page.ide.reloadFile": "Reload from disk",
+ 	"page.ide.rename": "Rename",
++	"page.ide.reopenClosed": "Reopen closed tab",
+ 	"page.ide.resetHard": "Hard (discard all changes)",
+ 	"page.ide.resetHardConfirmHint": "Type the short hash {sha} to confirm hard reset.",
+ 	"page.ide.resetMixed": "Mixed (keep changes unstaged)",
+@@ -1589,14 +1618,29 @@
+ 	"page.ide.showRemainingChanges": "+{count} more — open in Git page",
+ 	"page.ide.showTerminal": "Terminal",
+ 	"page.ide.sidebarFiles": "Files",
++	"page.ide.sidebarOutline": "Outline",
+ 	"page.ide.sidebarSearch": "Search",
+ 	"page.ide.skipConflicts": "Skip",
+ 	"page.ide.sourceView": "Source",
+ 	"page.ide.splitView": "Split",
+ 	"page.ide.stage": "Stage",
+ 	"page.ide.stageAll": "Stage all",
++	"page.ide.statusBranch": "Branch {branch}",
++	"page.ide.statusChanges": "{count} changes",
++	"page.ide.statusCursor": "Ln {line}, Col {column}",
++	"page.ide.statusEncoding": "Encoding: {value}",
++	"page.ide.statusIndentSpaces": "Spaces: {count}",
++	"page.ide.statusIndentTabs": "Tabs",
++	"page.ide.statusLineEnding": "Line ending: {value}",
++	"page.ide.statusNoProblems": "No problems",
++	"page.ide.statusOpenGit": "Open Git page",
++	"page.ide.statusProblems": "{errors} errors, {warnings} warnings",
++	"page.ide.statusSyncAhead": "{count} ahead",
++	"page.ide.statusSyncBehind": "{count} behind",
++	"page.ide.statusToggleTerminal": "Toggle terminal",
+ 	"page.ide.switchBack": "Switch back",
+ 	"page.ide.tabLimitTitle": "{count} clean tab(s) were closed automatically at the open-tab limit",
++	"page.ide.tabMenuTitle": "Tab actions",
+ 	"page.ide.terminalFailed": "Failed to open terminal here",
+ 	"page.ide.title": "IDE",
+ 	"page.ide.toggleMaximize": "Maximize terminal",
+@@ -1930,6 +1974,9 @@
+ 	"page.settings.saveServerPrefs": "Save server preferences",
+ 	"page.settings.saved": "Saved",
+ 	"page.settings.saving": "Saving…",
++	"page.settings.searchEmpty": "No settings match “{query}”",
++	"page.settings.searchPlaceholder": "Search settings",
++	"page.settings.searchResults": "Results",
+ 	"page.settings.serverDirectory": "Server workspace directory",
+ 	"page.settings.serverDirectoryAllowAny": "Server allows any explicit directory.",
+ 	"page.settings.serverDirectoryAllowed": "Server allows: {roots}",
+diff --git a/apps/web-app/messages/fragments/layout.en.json b/apps/web-app/messages/fragments/layout.en.json
+index 76642cd..3cc1982 100644
+--- a/apps/web-app/messages/fragments/layout.en.json
++++ b/apps/web-app/messages/fragments/layout.en.json
+@@ -60,5 +60,17 @@
+ 	"layout.shortcuts.remapped": "{action} remapped to {keys}.",
+ 	"layout.shortcuts.restored": "{action} restored to its default binding.",
+ 	"layout.shortcuts.disabledMessage": "{action} disabled.",
+-	"layout.sidebar.resize": "Resize sidebar"
++	"layout.sidebar.resize": "Resize sidebar",
++	"layout.commandPalette.commandMode": "Commands",
++	"layout.commandPalette.commandPlaceholder": "Type a command…",
++	"layout.commandPalette.noCommands": "No matching commands",
++	"layout.commandPalette.commandQuickOpen": "Quick open file",
++	"layout.commandPalette.commandSearch": "Search contents",
++	"layout.commandPalette.commandToggleSidebar": "Toggle sidebar",
++	"layout.commandPalette.commandToggleTerminal": "Toggle terminal",
++	"layout.commandPalette.commandToggleHistory": "Toggle history",
++	"layout.commandPalette.commandSaveAll": "Save all files",
++	"layout.commandPalette.commandToggleTheme": "Toggle light and dark theme",
++	"layout.commandPalette.commandHelp": "Show help",
++	"layout.commandPalette.commandSettings": "Open settings"
+ }
+diff --git a/apps/web-app/messages/fragments/layout.zh.json b/apps/web-app/messages/fragments/layout.zh.json
+index 7014358..f3722ce 100644
+--- a/apps/web-app/messages/fragments/layout.zh.json
++++ b/apps/web-app/messages/fragments/layout.zh.json
+@@ -60,5 +60,17 @@
+ 	"layout.shortcuts.remapped": "{action} 已重新映射为 {keys}。",
+ 	"layout.shortcuts.restored": "{action} 已恢复为默认绑定。",
+ 	"layout.shortcuts.disabledMessage": "{action} 已禁用。",
+-	"layout.sidebar.resize": "调整侧边栏宽度"
++	"layout.sidebar.resize": "调整侧边栏宽度",
++	"layout.commandPalette.commandMode": "命令",
++	"layout.commandPalette.commandPlaceholder": "输入命令…",
++	"layout.commandPalette.noCommands": "没有匹配的命令",
++	"layout.commandPalette.commandQuickOpen": "快速打开文件",
++	"layout.commandPalette.commandSearch": "搜索文件内容",
++	"layout.commandPalette.commandToggleSidebar": "切换侧边栏",
++	"layout.commandPalette.commandToggleTerminal": "切换终端",
++	"layout.commandPalette.commandToggleHistory": "切换历史面板",
++	"layout.commandPalette.commandSaveAll": "保存全部文件",
++	"layout.commandPalette.commandToggleTheme": "切换亮色与暗色主题",
++	"layout.commandPalette.commandHelp": "显示帮助",
++	"layout.commandPalette.commandSettings": "打开设置"
+ }
+diff --git a/apps/web-app/messages/fragments/pages.en.json b/apps/web-app/messages/fragments/pages.en.json
+index d2adf97..54eee4c 100644
+--- a/apps/web-app/messages/fragments/pages.en.json
++++ b/apps/web-app/messages/fragments/pages.en.json
+@@ -774,5 +774,40 @@
+ 	"page.rag.loadFailed": "Could not load knowledge-base data: {message}",
+ 	"page.rag.actionFailed": "Operation failed: {message}",
+ 	"page.rag.ingested": "Ingested {chunks} chunks from {source}.",
+-	"page.rag.deleted": "Removed {count} source(s)."
++	"page.rag.deleted": "Removed {count} source(s).",
++	"page.ide.statusBranch": "Branch {branch}",
++	"page.ide.statusSyncAhead": "{count} ahead",
++	"page.ide.statusSyncBehind": "{count} behind",
++	"page.ide.statusChanges": "{count} changes",
++	"page.ide.statusProblems": "{errors} errors, {warnings} warnings",
++	"page.ide.statusNoProblems": "No problems",
++	"page.ide.statusCursor": "Ln {line}, Col {column}",
++	"page.ide.statusIndentSpaces": "Spaces: {count}",
++	"page.ide.statusIndentTabs": "Tabs",
++	"page.ide.statusLineEnding": "Line ending: {value}",
++	"page.ide.statusEncoding": "Encoding: {value}",
++	"page.ide.statusOpenGit": "Open Git page",
++	"page.ide.statusToggleTerminal": "Toggle terminal",
++	"page.ide.sidebarOutline": "Outline",
++	"page.ide.outlineNoFile": "Open a file to see its outline.",
++	"page.ide.outlineEmpty": "No symbols found.",
++	"page.ide.tabMenuTitle": "Tab actions",
++	"page.ide.closeOthers": "Close other tabs",
++	"page.ide.closeAll": "Close all tabs",
++	"page.ide.reopenClosed": "Reopen closed tab",
++	"page.ide.moreTabs": "More tabs",
++	"page.ide.quickOpenCommands": "Commands",
++	"page.ide.quickOpenRecent": "Recently opened",
++	"page.ide.quickOpenHint": "Enter to open · Esc to close",
++	"page.ide.commandToggleSidebar": "Toggle sidebar",
++	"page.ide.commandToggleTerminal": "Toggle terminal",
++	"page.ide.commandToggleHistory": "Toggle history",
++	"page.ide.commandGoGit": "Open Git page",
++	"page.ide.commandSettings": "Open settings",
++	"page.ide.closeOthersKept": "{count} unsaved tab(s) kept open.",
++	"page.ide.closeAllKept": "{count} unsaved tab(s) kept open.",
++	"page.ide.noClosedTab": "No recently closed tab.",
++	"page.settings.searchPlaceholder": "Search settings",
++	"page.settings.searchEmpty": "No settings match “{query}”",
++	"page.settings.searchResults": "Results"
+ }
+diff --git a/apps/web-app/messages/fragments/pages.zh.json b/apps/web-app/messages/fragments/pages.zh.json
+index 2add9de..9c031df 100644
+--- a/apps/web-app/messages/fragments/pages.zh.json
++++ b/apps/web-app/messages/fragments/pages.zh.json
+@@ -774,5 +774,40 @@
+ 	"page.rag.loadFailed": "加载知识库数据失败：{message}",
+ 	"page.rag.actionFailed": "操作失败：{message}",
+ 	"page.rag.ingested": "已从 {source} 摄取 {chunks} 个分块。",
+-	"page.rag.deleted": "已移除 {count} 个数据源。"
++	"page.rag.deleted": "已移除 {count} 个数据源。",
++	"page.ide.statusBranch": "分支 {branch}",
++	"page.ide.statusSyncAhead": "领先 {count}",
++	"page.ide.statusSyncBehind": "落后 {count}",
++	"page.ide.statusChanges": "{count} 项变更",
++	"page.ide.statusProblems": "{errors} 个错误，{warnings} 个警告",
++	"page.ide.statusNoProblems": "没有问题",
++	"page.ide.statusCursor": "行 {line}，列 {column}",
++	"page.ide.statusIndentSpaces": "空格：{count}",
++	"page.ide.statusIndentTabs": "制表符",
++	"page.ide.statusLineEnding": "行尾：{value}",
++	"page.ide.statusEncoding": "编码：{value}",
++	"page.ide.statusOpenGit": "打开 Git 页面",
++	"page.ide.statusToggleTerminal": "切换终端",
++	"page.ide.sidebarOutline": "大纲",
++	"page.ide.outlineNoFile": "打开一个文件以查看大纲。",
++	"page.ide.outlineEmpty": "未找到符号。",
++	"page.ide.tabMenuTitle": "标签页操作",
++	"page.ide.closeOthers": "关闭其他标签页",
++	"page.ide.closeAll": "关闭全部标签页",
++	"page.ide.reopenClosed": "重新打开已关闭的标签页",
++	"page.ide.moreTabs": "更多标签页",
++	"page.ide.quickOpenCommands": "命令",
++	"page.ide.quickOpenRecent": "最近打开",
++	"page.ide.quickOpenHint": "回车打开 · Esc 关闭",
++	"page.ide.commandToggleSidebar": "切换侧边栏",
++	"page.ide.commandToggleTerminal": "切换终端",
++	"page.ide.commandToggleHistory": "切换历史面板",
++	"page.ide.commandGoGit": "打开 Git 页面",
++	"page.ide.commandSettings": "打开设置",
++	"page.ide.closeOthersKept": "保留了 {count} 个未保存的标签页。",
++	"page.ide.closeAllKept": "保留了 {count} 个未保存的标签页。",
++	"page.ide.noClosedTab": "没有最近关闭的标签页。",
++	"page.settings.searchPlaceholder": "搜索设置",
++	"page.settings.searchEmpty": "没有匹配“{query}”的设置",
++	"page.settings.searchResults": "搜索结果"
+ }
+diff --git a/apps/web-app/messages/zh.json b/apps/web-app/messages/zh.json
+index c898bb4..d2a832e 100644
+--- a/apps/web-app/messages/zh.json
++++ b/apps/web-app/messages/zh.json
+@@ -1232,6 +1232,17 @@
+ 	"domain.workflowUnsaved.description": "编辑画布存在未保存的草稿更改。离开将丢弃画布编辑。",
+ 	"domain.workflowUnsaved.saveAndLeave": "保存草稿并离开",
+ 	"layout.appShell.navigation": "导航",
++	"layout.commandPalette.commandHelp": "显示帮助",
++	"layout.commandPalette.commandMode": "命令",
++	"layout.commandPalette.commandPlaceholder": "输入命令…",
++	"layout.commandPalette.commandQuickOpen": "快速打开文件",
++	"layout.commandPalette.commandSaveAll": "保存全部文件",
++	"layout.commandPalette.commandSearch": "搜索文件内容",
++	"layout.commandPalette.commandSettings": "打开设置",
++	"layout.commandPalette.commandToggleHistory": "切换历史面板",
++	"layout.commandPalette.commandToggleSidebar": "切换侧边栏",
++	"layout.commandPalette.commandToggleTerminal": "切换终端",
++	"layout.commandPalette.commandToggleTheme": "切换亮色与暗色主题",
+ 	"layout.commandPalette.description": "搜索导航、执行、工作流和循环",
+ 	"layout.commandPalette.filesTruncated": "结果已被截断；请细化查询以缩小范围。",
+ 	"layout.commandPalette.groupExecutions": "执行",
+@@ -1241,6 +1252,7 @@
+ 	"layout.commandPalette.groupNavigate": "导航",
+ 	"layout.commandPalette.groupSearch": "搜索",
+ 	"layout.commandPalette.groupWorkflows": "工作流",
++	"layout.commandPalette.noCommands": "没有匹配的命令",
+ 	"layout.commandPalette.noMatches": "没有匹配项",
+ 	"layout.commandPalette.placeholder": "输入以搜索…",
+ 	"layout.commandPalette.searchLabel": "命令面板搜索",
+@@ -1468,8 +1480,17 @@
+ 	"page.ide.clearSelection": "清除选择",
+ 	"page.ide.clipboardCopy": "已复制 {count} 项",
+ 	"page.ide.clipboardCut": "已剪切 {count} 项",
++	"page.ide.closeAll": "关闭全部标签页",
++	"page.ide.closeAllKept": "保留了 {count} 个未保存的标签页。",
++	"page.ide.closeOthers": "关闭其他标签页",
++	"page.ide.closeOthersKept": "保留了 {count} 个未保存的标签页。",
+ 	"page.ide.closeTab": "关闭标签",
+ 	"page.ide.collapseSection": "收起{section}",
++	"page.ide.commandGoGit": "打开 Git 页面",
++	"page.ide.commandSettings": "打开设置",
++	"page.ide.commandToggleHistory": "切换历史面板",
++	"page.ide.commandToggleSidebar": "切换侧边栏",
++	"page.ide.commandToggleTerminal": "切换终端",
+ 	"page.ide.commit": "提交",
+ 	"page.ide.commitEmpty": "请先输入提交信息。",
+ 	"page.ide.commitNeedStaged": "请先暂存更改——暂存区为空，无可提交内容。",
+@@ -1526,15 +1547,19 @@
+ 	"page.ide.menuOpen": "打开",
+ 	"page.ide.menuOpenPinned": "固定打开",
+ 	"page.ide.menuOpenTerminal": "在终端中打开",
++	"page.ide.moreTabs": "更多标签页",
+ 	"page.ide.newFile": "新建文件",
+ 	"page.ide.newFolder": "新建文件夹",
+ 	"page.ide.nextChange": "下一个变更",
++	"page.ide.noClosedTab": "没有最近关闭的标签页。",
+ 	"page.ide.noFileOpen": "未打开文件",
+ 	"page.ide.noFileOpenDesc": "在文件树中选择文件进行预览，双击固定为标签页。",
+ 	"page.ide.noRepoDesc": "配置 user_git.repo_root 并启用 user_git.enabled=true 以挂载工作区。",
+ 	"page.ide.noRepoTitle": "未配置工作区",
+ 	"page.ide.openInGit": "在 Git 页打开",
+ 	"page.ide.openInNewWindow": "在新窗口打开",
++	"page.ide.outlineEmpty": "未找到符号。",
++	"page.ide.outlineNoFile": "打开一个文件以查看大纲。",
+ 	"page.ide.overwrite": "覆盖磁盘上的更改",
+ 	"page.ide.overwriteAll": "全部覆盖",
+ 	"page.ide.overwriteDesc": "{names} 已存在，是否覆盖？",
+@@ -1550,13 +1575,17 @@
+ 	"page.ide.problemErrors": "{count} 个错误",
+ 	"page.ide.problemWarnings": "{count} 个警告",
+ 	"page.ide.quickOpen": "快速打开文件",
++	"page.ide.quickOpenCommands": "命令",
+ 	"page.ide.quickOpenDesc": "模糊匹配文件名，可追加 :行号:列号直达。",
+ 	"page.ide.quickOpenEmpty": "没有匹配的文件",
++	"page.ide.quickOpenHint": "回车打开 · Esc 关闭",
+ 	"page.ide.quickOpenPlaceholder": "文件名，支持 路径:行:列…",
++	"page.ide.quickOpenRecent": "最近打开",
+ 	"page.ide.quickOpenTitle": "快速打开",
+ 	"page.ide.quickOpenTruncated": "索引已被截断；请细化查询以缩小范围。",
+ 	"page.ide.reloadFile": "从磁盘重新加载",
+ 	"page.ide.rename": "重命名",
++	"page.ide.reopenClosed": "重新打开已关闭的标签页",
+ 	"page.ide.resetHard": "硬重置（丢弃全部改动）",
+ 	"page.ide.resetHardConfirmHint": "输入短哈希 {sha} 以确认硬重置。",
+ 	"page.ide.resetMixed": "混合重置（保留未暂存改动）",
+@@ -1589,14 +1618,29 @@
+ 	"page.ide.showRemainingChanges": "+{count} 个更多——前往 Git 页查看",
+ 	"page.ide.showTerminal": "终端",
+ 	"page.ide.sidebarFiles": "文件",
++	"page.ide.sidebarOutline": "大纲",
+ 	"page.ide.sidebarSearch": "搜索",
+ 	"page.ide.skipConflicts": "跳过",
+ 	"page.ide.sourceView": "源码",
+ 	"page.ide.splitView": "分屏",
+ 	"page.ide.stage": "暂存",
+ 	"page.ide.stageAll": "全部暂存",
++	"page.ide.statusBranch": "分支 {branch}",
++	"page.ide.statusChanges": "{count} 项变更",
++	"page.ide.statusCursor": "行 {line}，列 {column}",
++	"page.ide.statusEncoding": "编码：{value}",
++	"page.ide.statusIndentSpaces": "空格：{count}",
++	"page.ide.statusIndentTabs": "制表符",
++	"page.ide.statusLineEnding": "行尾：{value}",
++	"page.ide.statusNoProblems": "没有问题",
++	"page.ide.statusOpenGit": "打开 Git 页面",
++	"page.ide.statusProblems": "{errors} 个错误，{warnings} 个警告",
++	"page.ide.statusSyncAhead": "领先 {count}",
++	"page.ide.statusSyncBehind": "落后 {count}",
++	"page.ide.statusToggleTerminal": "切换终端",
+ 	"page.ide.switchBack": "切回",
+ 	"page.ide.tabLimitTitle": "已打开 {count} 个干净标签被自动关闭",
++	"page.ide.tabMenuTitle": "标签页操作",
+ 	"page.ide.terminalFailed": "无法在此处打开终端",
+ 	"page.ide.title": "IDE",
+ 	"page.ide.toggleMaximize": "最大化终端",
+@@ -1930,6 +1974,9 @@
+ 	"page.settings.saveServerPrefs": "保存服务端偏好",
+ 	"page.settings.saved": "已保存",
+ 	"page.settings.saving": "保存中…",
++	"page.settings.searchEmpty": "没有匹配“{query}”的设置",
++	"page.settings.searchPlaceholder": "搜索设置",
++	"page.settings.searchResults": "搜索结果",
+ 	"page.settings.serverDirectory": "服务端工作区目录",
+ 	"page.settings.serverDirectoryAllowAny": "服务端允许任意显式目录。",
+ 	"page.settings.serverDirectoryAllowed": "服务端允许：{roots}",
+diff --git a/apps/web-app/src/lib/components/domain/ide/FileEditor.svelte b/apps/web-app/src/lib/components/domain/ide/FileEditor.svelte
+index 6d56a5b..af0845c 100644
+--- a/apps/web-app/src/lib/components/domain/ide/FileEditor.svelte
++++ b/apps/web-app/src/lib/components/domain/ide/FileEditor.svelte
+@@ -9,7 +9,10 @@
+ 	import IdeMarkdownPreview from './IdeMarkdownPreview.svelte';
+ 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
+ 	import Segmented from '#lib/ui/components/Segmented.svelte';
++	import ContextMenu from '#lib/ui/components/ContextMenu.svelte';
++	import DropdownMenu from '#lib/ui/components/DropdownMenu.svelte';
+ 	import { ide } from '#lib/stores/ide.svelte';
++	import { toasts } from '#lib/stores/toast.svelte';
+ 	import type { GutterMark } from '#lib/ide/git-diff-lines';
+ 	import type { GitBadgeLevel } from '#lib/utils/git-badges';
+ 	import type { FileDecoration } from '#lib/ide/file-decorations';
+@@ -25,6 +28,7 @@
+ 		diffOverflow?: boolean;
+ 		onOpenFullDiff?: () => void;
+ 		onOpenInGit?: () => void;
++		onCursorChange?: (cursor: { line: number; col: number } | null) => void;
+ 	}
+ 
+ 	let {
+@@ -33,6 +37,7 @@
+ 		diffOverflow = false,
+ 		onOpenFullDiff,
+ 		onOpenInGit,
++		onCursorChange,
+ 	}: Props = $props();
+ 
+ 	function diffTitle(path: string, kind: string, commit?: string): string {
+@@ -49,10 +54,121 @@
+ 	let markdownMode = $state<'source' | 'preview' | 'split'>('preview');
+ 	let splitPct = $state(50);
+ 	let splitContainer: HTMLElement | null = $state(null);
++	let tabMenu = $state<{
++		x: number;
++		y: number;
++		path: string;
++		kind: 'file' | 'diff';
++		diffKey?: string;
++	} | null>(null);
++
++	const totalTabs = $derived(ide.tabs.length + ide.diffs.length);
++
++	const overflowItems = $derived.by(() => [
++		...ide.tabs.map((tab) => ({
++			id: `file:${tab.path}`,
++			label: fileName(tab.path),
++			icon: iconForFile(tab.path),
++			selected: tab.path === ide.activePath && ide.activeDiffKey === null,
++			onselect: () => {
++				ide.activePath = tab.path;
++				ide.activeDiffKey = null;
++				cursor = null;
++			},
++		})),
++		...ide.diffs.map((diff) => ({
++			id: `diff:${diff.key}`,
++			label: diffTitle(
++				diff.path,
++				diff.base.kind,
++				diff.base.kind === 'commit' ? diff.base.commit : undefined,
++			),
++			icon: iconForFile(diff.path),
++			selected: diff.key === ide.activeDiffKey,
++			onselect: () => {
++				ide.activeDiffKey = diff.key;
++				cursor = null;
++			},
++		})),
++	]);
++
++	const tabMenuItems = $derived.by(() => {
++		if (!tabMenu) return [] as Array<{ id: string; label: string; danger?: boolean }>;
++		const items: Array<{ id: string; label: string; danger?: boolean }> = [
++			{ id: 'close', label: t('page.ide.closeTab') },
++		];
++		if (tabMenu.kind === 'file') {
++			items.push(
++				{ id: 'closeOthers', label: t('page.ide.closeOthers') },
++				{ id: 'closeAll', label: t('page.ide.closeAll') },
++			);
++		}
++		items.push({ id: 'copyPath', label: t('page.ide.copyPath') });
++		if (tabMenu.kind === 'file') {
++			items.push(
++				{ id: 'reveal', label: t('page.ide.locateInTree') },
++				{ id: 'viewDiff', label: t('page.ide.viewDiff') },
++			);
++		}
++		return items;
++	});
++
++	function openTabMenu(
++		event: MouseEvent,
++		path: string,
++		kind: 'file' | 'diff',
++		diffKey?: string,
++	): void {
++		event.preventDefault();
++		tabMenu = { x: event.clientX, y: event.clientY, path, kind, diffKey };
++	}
++
++	function copyPath(path: string): void {
++		const write = navigator.clipboard?.writeText(path);
++		if (write) {
++			void write.catch(() => {
++				toasts.error(t('page.ide.copyFailed'));
++			});
++		}
++	}
++
++	function runTabAction(id: string): void {
++		const menu = tabMenu;
++		tabMenu = null;
++		if (!menu) return;
++		if (id === 'close') {
++			if (menu.kind === 'diff' && menu.diffKey) ide.closeDiff(menu.diffKey);
++			else if (menu.kind === 'file') onRequestClose?.(menu.path);
++			return;
++		}
++		if (id === 'closeOthers') {
++			const outcome = ide.closeOtherTabs(menu.path);
++			if (outcome.kept > 0) toasts.warning(t('page.ide.closeOthersKept', { count: outcome.kept }));
++			return;
++		}
++		if (id === 'closeAll') {
++			const outcome = ide.closeAllTabs();
++			if (outcome.kept > 0) toasts.warning(t('page.ide.closeAllKept', { count: outcome.kept }));
++			return;
++		}
++		if (id === 'copyPath') {
++			copyPath(menu.path);
++			return;
++		}
++		if (id === 'reveal') {
++			ide.setSidebarOpen(true);
++			ide.requestReveal(menu.path);
++			return;
++		}
++		if (id === 'viewDiff') {
++			ide.openDiff({ path: menu.path, base: { kind: 'unstaged' } });
++		}
++	}
+ 
+ 	$effect(() => {
+ 		void ide.activePath;
+ 		cursor = null;
++		onCursorChange?.(null);
+ 		svgMode = 'preview';
+ 		markdownMode = 'preview';
+ 		splitPct = 50;
+@@ -164,6 +280,7 @@
+ 					ondragstart={(e) => onDragStart(tab.path, e)}
+ 					ondragover={(e) => e.preventDefault()}
+ 					ondrop={(e) => onTabDrop(tab.path, e)}
++					oncontextmenu={(e) => openTabMenu(e, tab.path, 'file')}
+ 					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activePath ===
+ 					tab.path
+ 						? 'border-primary bg-primary/10'
+@@ -209,6 +326,7 @@
+ 					role="tab"
+ 					tabindex={0}
+ 					aria-selected={ide.activeDiffKey === diff.key}
++					oncontextmenu={(e) => openTabMenu(e, diff.path, 'diff', diff.key)}
+ 					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activeDiffKey ===
+ 					diff.key
+ 						? 'border-primary bg-primary/10'
+@@ -243,6 +361,23 @@
+ 					/>
+ 				</div>
+ 			{/each}
++			<IconButton
++				icon="history"
++				label={t('page.ide.reopenClosed')}
++				compact
++				variant="ghost"
++				disabled={ide.recentlyClosed.length === 0}
++				onclick={() => {
++					if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
++				}}
++			/>
++			{#if totalTabs > 6}
++				<DropdownMenu items={overflowItems} label={t('page.ide.moreTabs')} width="16rem">
++					{#snippet trigger()}
++						<Icon name="chevron-down" size={14} class="text-muted-foreground" />
++					{/snippet}
++				</DropdownMenu>
++			{/if}
+ 			{#if ide.dirtyPaths.length > 0}
+ 				<Button size="sm" variant="ghost" onclick={() => void ide.saveAll()}>
+ 					{t('page.ide.saveAll')}
+@@ -378,7 +513,10 @@
+ 									if (!active.isBinary && !active.saving) void ide.saveFile(active.path);
+ 								}}
+ 								onCursor={(line, col) => {
+-									if (ide.activePath === active.path) cursor = { line, col };
++									if (ide.activePath === active.path) {
++										cursor = { line, col };
++										onCursorChange?.(cursor);
++									}
+ 								}}
+ 							/>
+ 						{/snippet}
+@@ -443,3 +581,14 @@
+ 		{/if}
+ 	{/if}
+ </div>
++
++{#if tabMenu}
++	<ContextMenu
++		x={tabMenu.x}
++		y={tabMenu.y}
++		title={t('page.ide.tabMenuTitle')}
++		items={tabMenuItems}
++		onaction={runTabAction}
++		onclose={() => (tabMenu = null)}
++	/>
++{/if}
+diff --git a/apps/web-app/src/lib/components/domain/ide/IdeOutlinePanel.svelte b/apps/web-app/src/lib/components/domain/ide/IdeOutlinePanel.svelte
+new file mode 100644
+index 0000000..81a250f
+--- /dev/null
++++ b/apps/web-app/src/lib/components/domain/ide/IdeOutlinePanel.svelte
+@@ -0,0 +1,191 @@
++<script lang="ts">
++	import Icon from '#lib/ui/icons/Icon.svelte';
++	import type { IconName } from '#lib/ui/icons/paths';
++	import { ide } from '#lib/stores/ide.svelte';
++	import { t } from '#lib/i18n';
++
++	interface SymbolItem {
++		line: number;
++		label: string;
++		depth: number;
++		kind: 'heading' | 'function' | 'class' | 'type' | 'module';
++	}
++
++	const active = $derived(ide.active());
++	const symbols = $derived.by(() => {
++		if (!active || active.isBinary) return [];
++		return extractSymbols(active.content, active.language, active.path);
++	});
++
++	function indentation(line: string): number {
++		const match = /^[ \t]*/.exec(line);
++		if (!match) return 0;
++		const width = match[0].replace(/\t/g, '  ').length;
++		return Math.min(6, Math.floor(width / 2));
++	}
++
++	function extractSymbols(content: string, language: string, path: string): SymbolItem[] {
++		const items: SymbolItem[] = [];
++		const lines = content.split('\n', 4000);
++		const lowerPath = path.toLowerCase();
++		const isMarkdown =
++			language === 'markdown' ||
++			lowerPath.endsWith('.md') ||
++			lowerPath.endsWith('.mdx') ||
++			lowerPath.endsWith('.markdown');
++
++		if (isMarkdown) {
++			let fenced = false;
++			for (let index = 0; index < lines.length; index += 1) {
++				const line = lines[index] ?? '';
++				if (/^\s*(```|~~~)/.test(line)) {
++					fenced = !fenced;
++					continue;
++				}
++				if (fenced) continue;
++				const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
++				if (heading?.[2]) {
++					items.push({
++						line: index + 1,
++						label: heading[2],
++						depth: (heading[1]?.length ?? 1) - 1,
++						kind: 'heading',
++					});
++				}
++			}
++			return items.slice(0, 500);
++		}
++
++		const tsLike =
++			language === 'typescript' ||
++			language === 'javascript' ||
++			language === 'typescriptreact' ||
++			language === 'javascriptreact' ||
++			/\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/.test(lowerPath);
++		const rust = language === 'rust' || lowerPath.endsWith('.rs');
++		const python = language === 'python' || lowerPath.endsWith('.py');
++
++		for (let index = 0; index < lines.length; index += 1) {
++			const line = lines[index] ?? '';
++			const trimmed = line.trim();
++			if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
++			const depth = indentation(line);
++			let item: SymbolItem | null = null;
++
++			if (rust) {
++				const declaration =
++					/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(fn|struct|enum|trait|mod)\s+([A-Za-z0-9_]+)/.exec(
++						trimmed,
++					);
++				const implementation =
++					/^impl(?:<[^>]*>)?\s+(?:[A-Za-z0-9_:<>]+\s+for\s+)?([A-Za-z0-9_]+)/.exec(trimmed);
++				if (declaration?.[2]) {
++					item = {
++						line: index + 1,
++						label: `${declaration[1] ?? ''} ${declaration[2]}`.trim(),
++						depth,
++						kind: declaration[1] === 'mod' ? 'module' : 'type',
++					};
++				} else if (implementation?.[1]) {
++					item = {
++						line: index + 1,
++						label: `impl ${implementation[1]}`,
++						depth,
++						kind: 'class',
++					};
++				}
++			} else if (python) {
++				const declaration = /^(?:async\s+)?(def|class)\s+([A-Za-z0-9_]+)/.exec(trimmed);
++				if (declaration?.[2]) {
++					item = {
++						line: index + 1,
++						label: declaration[2],
++						depth,
++						kind: declaration[1] === 'class' ? 'class' : 'function',
++					};
++				}
++			} else if (tsLike) {
++				const declaration =
++					/^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(class|interface|type|enum)\s+([A-Za-z0-9_$]+)/.exec(
++						trimmed,
++					);
++				const fn = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)/.exec(
++					trimmed,
++				);
++				const arrow =
++					/^(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>/.exec(
++						trimmed,
++					);
++				if (declaration?.[2]) {
++					item = {
++						line: index + 1,
++						label: `${declaration[1]} ${declaration[2]}`,
++						depth,
++						kind: declaration[1] === 'class' ? 'class' : 'type',
++					};
++				} else if (fn?.[1]) {
++					item = { line: index + 1, label: fn[1], depth, kind: 'function' };
++				} else if (arrow?.[1]) {
++					item = { line: index + 1, label: arrow[1], depth, kind: 'function' };
++				}
++			}
++
++			if (!item) {
++				const generic =
++					/^(?:export\s+)?(function|class|interface|type|enum|struct|trait|def|fn)\s+([A-Za-z0-9_$]+)/.exec(
++						trimmed,
++					);
++				if (generic?.[2]) {
++					item = {
++						line: index + 1,
++						label: `${generic[1]} ${generic[2]}`,
++						depth,
++						kind: generic[1] === 'class' ? 'class' : 'function',
++					};
++				}
++			}
++
++			if (item) {
++				items.push(item);
++				if (items.length >= 500) break;
++			}
++		}
++		return items;
++	}
++
++	function iconFor(kind: SymbolItem['kind']): IconName {
++		if (kind === 'heading') return 'hash';
++		if (kind === 'class') return 'blocks';
++		if (kind === 'type') return 'layers';
++		if (kind === 'module') return 'folder';
++		return 'code';
++	}
++
++	function jump(line: number): void {
++		if (!active) return;
++		void ide.openFile(active.path, false, line, 1);
++	}
++</script>
++
++<div class="flex h-full min-h-0 flex-col">
++	{#if !active}
++		<p class="px-3 py-4 text-caption text-muted-foreground">{t('page.ide.outlineNoFile')}</p>
++	{:else if symbols.length === 0}
++		<p class="px-3 py-4 text-caption text-muted-foreground">{t('page.ide.outlineEmpty')}</p>
++	{:else}
++		<div class="min-h-0 flex-1 overflow-y-auto py-1">
++			{#each symbols as symbol (`${symbol.line}:${symbol.label}`)}
++				<button
++					type="button"
++					onclick={() => jump(symbol.line)}
++					class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent"
++					style:padding-left={`${8 + symbol.depth * 12}px`}
++				>
++					<Icon name={iconFor(symbol.kind)} size={12} class="shrink-0 text-muted-foreground" />
++					<span class="min-w-0 flex-1 truncate">{symbol.label}</span>
++					<span class="shrink-0 text-micro tabular-nums text-muted-foreground">{symbol.line}</span>
++				</button>
++			{/each}
++		</div>
++	{/if}
++</div>
+diff --git a/apps/web-app/src/lib/components/domain/ide/IdeQuickOpen.svelte b/apps/web-app/src/lib/components/domain/ide/IdeQuickOpen.svelte
+new file mode 100644
+index 0000000..ed348d9
+--- /dev/null
++++ b/apps/web-app/src/lib/components/domain/ide/IdeQuickOpen.svelte
+@@ -0,0 +1,354 @@
++<script lang="ts">
++	import { tick, untrack } from 'svelte';
++	import { goto } from '$app/navigation';
++	import { resolve } from '$app/paths';
++	import Icon from '#lib/ui/icons/Icon.svelte';
++	import type { IconName } from '#lib/ui/icons/paths';
++	import { ide } from '#lib/stores/ide.svelte';
++	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
++	import { t } from '#lib/i18n';
++
++	interface Props {
++		open?: boolean;
++	}
++
++	let { open = $bindable(false) }: Props = $props();
++
++	interface QuickItem {
++		id: string;
++		label: string;
++		hint: string;
++		icon: IconName;
++		run: () => void;
++	}
++
++	let query = $state('');
++	let rawIndex = $state(0);
++	let inputEl: HTMLInputElement | null = $state(null);
++	let fileEntries = $state<FsTreeIndex['entries']>([]);
++	let truncated = $state(false);
++	let loadingIndex = $state(false);
++	let loadedRoot = $state('');
++
++	const commandMode = $derived(query.trimStart().startsWith('>'));
++	const needle = $derived(commandMode ? query.trimStart().slice(1).trim() : query.trim());
++
++	/** Split a `path:line:col` target without treating Windows-like colons
++	 * specially; quick open only addresses workspace-relative paths. */
++	function parseTarget(raw: string): { path: string; line: number | null; col: number | null } {
++		const match = /^(.*?)(?::(\d+))?(?::(\d+))?$/.exec(raw);
++		if (!match) return { path: raw, line: null, col: null };
++		return {
++			path: match[1] || raw,
++			line: match[2] ? Number(match[2]) : null,
++			col: match[3] ? Number(match[3]) : null,
++		};
++	}
++
++	function close(): void {
++		open = false;
++	}
++
++	function openTarget(raw: string): void {
++		const target = parseTarget(raw);
++		if (!target.path) return;
++		close();
++		void ide.openFile(target.path, false, target.line, target.col);
++	}
++
++	const commands = $derived<QuickItem[]>([
++		{
++			id: 'cmd:search',
++			label: t('page.ide.searchTitle'),
++			hint: t('page.ide.searchDesc'),
++			icon: 'search',
++			run: () => {
++				close();
++				ide.setSidebarOpen(true);
++				ide.sidebarView = 'search';
++				ide.searchTab = 'content';
++			},
++		},
++		{
++			id: 'cmd:sidebar',
++			label: t('page.ide.commandToggleSidebar'),
++			hint: t('page.ide.sidebarFiles'),
++			icon: 'panel-left',
++			run: () => {
++				close();
++				ide.setSidebarOpen(!ide.sidebarOpen);
++			},
++		},
++		{
++			id: 'cmd:terminal',
++			label: t('page.ide.commandToggleTerminal'),
++			hint: t('page.ide.showTerminal'),
++			icon: 'terminal',
++			run: () => {
++				close();
++				ide.setTerminalOpen(!ide.terminalOpen);
++			},
++		},
++		{
++			id: 'cmd:history',
++			label: t('page.ide.commandToggleHistory'),
++			hint: t('page.ide.historyTitle'),
++			icon: 'history',
++			run: () => {
++				close();
++				ide.setHistoryOpen(!ide.historyOpen);
++			},
++		},
++		{
++			id: 'cmd:save',
++			label: t('page.ide.saveFile'),
++			hint: t('page.ide.saveAll'),
++			icon: 'check',
++			run: () => {
++				close();
++				ide.requestCommand('saveFile');
++			},
++		},
++		{
++			id: 'cmd:saveAll',
++			label: t('page.ide.saveAll'),
++			hint: '',
++			icon: 'check-circle',
++			run: () => {
++				close();
++				ide.requestCommand('saveAll');
++			},
++		},
++		{
++			id: 'cmd:newFile',
++			label: t('page.ide.newFile'),
++			hint: '',
++			icon: 'plus',
++			run: () => {
++				close();
++				ide.setSidebarOpen(true);
++				ide.requestRootCreate(false);
++			},
++		},
++		{
++			id: 'cmd:newFolder',
++			label: t('page.ide.newFolder'),
++			hint: '',
++			icon: 'folder',
++			run: () => {
++				close();
++				ide.setSidebarOpen(true);
++				ide.requestRootCreate(true);
++			},
++		},
++		{
++			id: 'cmd:reveal',
++			label: t('page.ide.locateInTree'),
++			hint: '',
++			icon: 'folder',
++			run: () => {
++				close();
++				ide.requestCommand('reveal');
++			},
++		},
++		{
++			id: 'cmd:git',
++			label: t('page.ide.commandGoGit'),
++			hint: '',
++			icon: 'git-commit',
++			run: () => {
++				close();
++				void goto(resolve('/git'));
++			},
++		},
++		{
++			id: 'cmd:settings',
++			label: t('page.ide.commandSettings'),
++			hint: '',
++			icon: 'sliders',
++			run: () => {
++				close();
++				void goto(resolve('/settings'));
++			},
++		},
++	]);
++
++	const items = $derived.by<QuickItem[]>(() => {
++		if (commandMode) {
++			const filtered = needle
++				? commands.filter(
++						(item) =>
++							item.label.toLowerCase().includes(needle.toLowerCase()) ||
++							item.hint.toLowerCase().includes(needle.toLowerCase()),
++					)
++				: commands;
++			return filtered;
++		}
++		if (needle.length < 2) {
++			return ide.tabs
++				.slice()
++				.reverse()
++				.slice(0, 8)
++				.map((tab) => ({
++					id: `recent:${tab.path}`,
++					label: tab.path.split('/').pop() ?? tab.path,
++					hint: tab.path,
++					icon: 'file' as IconName,
++					run: () => openTarget(tab.path),
++				}));
++		}
++		return filterFsTree(fileEntries, needle, 14)
++			.filter((entry) => !entry.is_dir)
++			.map((entry) => ({
++				id: `file:${entry.path}`,
++				label: entry.path.split('/').pop() ?? entry.path,
++				hint: entry.path,
++				icon: 'file' as IconName,
++				run: () => openTarget(entry.path),
++			}));
++	});
++
++	const activeIndex = $derived(Math.min(rawIndex, Math.max(0, items.length - 1)));
++
++	const sectionLabel = $derived(
++		commandMode
++			? t('page.ide.quickOpenCommands')
++			: needle.length < 2
++				? t('page.ide.quickOpenRecent')
++				: '',
++	);
++
++	async function loadIndex(): Promise<void> {
++		const root = ide.root || 'workspace';
++		if (loadedRoot === root && fileEntries.length > 0) return;
++		loadingIndex = true;
++		try {
++			const index = await getFsTreeIndex(root);
++			fileEntries = index.entries;
++			truncated = index.truncated;
++			loadedRoot = root;
++		} catch {
++			fileEntries = [];
++			truncated = false;
++		} finally {
++			loadingIndex = false;
++		}
++	}
++
++	function onkeydown(event: KeyboardEvent): void {
++		if (event.key === 'Escape') {
++			event.preventDefault();
++			close();
++		} else if (event.key === 'ArrowDown') {
++			event.preventDefault();
++			rawIndex = (activeIndex + 1) % Math.max(1, items.length);
++		} else if (event.key === 'ArrowUp') {
++			event.preventDefault();
++			rawIndex = (activeIndex - 1 + items.length) % Math.max(1, items.length);
++		} else if (event.key === 'Enter') {
++			event.preventDefault();
++			items[activeIndex]?.run();
++		}
++	}
++
++	let wasOpen = false;
++	$effect(() => {
++		if (open === wasOpen) return;
++		wasOpen = open;
++		if (!open) return;
++		query = '';
++		rawIndex = 0;
++		untrack(() => {
++			void loadIndex();
++			void tick().then(() => inputEl?.focus());
++		});
++	});
++
++	$effect(() => {
++		// Keep the highlight inside range when results shrink.
++		if (rawIndex > items.length - 1) rawIndex = Math.max(0, items.length - 1);
++	});
++</script>
++
++{#if open}
++	<div
++		class="fixed inset-0 z-50 flex items-start justify-center bg-black/35 px-4 pt-[10vh]"
++		role="presentation"
++		onclick={(event) => {
++			if (event.target === event.currentTarget) close();
++		}}
++	>
++		<div
++			class="animate-ide-pop w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
++			role="dialog"
++			aria-modal="true"
++			aria-label={t('page.ide.quickOpenTitle')}
++		>
++			<div class="flex items-center gap-2 border-b border-border px-3">
++				<Icon
++					name={commandMode ? 'command' : 'search'}
++					size={15}
++					class="shrink-0 text-muted-foreground"
++				/>
++				<input
++					bind:this={inputEl}
++					bind:value={query}
++					{onkeydown}
++					placeholder={commandMode
++						? t('layout.commandPalette.commandPlaceholder')
++						: t('page.ide.quickOpenPlaceholder')}
++					aria-label={t('page.ide.quickOpenTitle')}
++					class="h-11 min-w-0 flex-1 bg-transparent text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
++				/>
++				<kbd
++					class="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground"
++				>
++					Esc
++				</kbd>
++			</div>
++
++			<div class="max-h-80 overflow-y-auto p-1">
++				{#if sectionLabel}
++					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
++						{sectionLabel}
++					</p>
++				{/if}
++				{#if loadingIndex && needle.length >= 2 && !commandMode}
++					<p class="px-2 py-6 text-center text-caption text-muted-foreground">
++						{t('common.loading')}
++					</p>
++				{:else if items.length === 0}
++					<p class="px-2 py-6 text-center text-caption text-muted-foreground">
++						{commandMode ? t('layout.commandPalette.noCommands') : t('page.ide.quickOpenEmpty')}
++					</p>
++				{:else}
++					{#each items as item, index (item.id)}
++						<button
++							type="button"
++							onclick={item.run}
++							onmouseenter={() => (rawIndex = index)}
++							class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors {index ===
++							activeIndex
++								? 'bg-accent text-accent-foreground'
++								: 'hover:bg-accent/60'}"
++						>
++							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />
++							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>
++							<span class="shrink-0 truncate text-micro text-muted-foreground">{item.hint}</span>
++						</button>
++					{/each}
++					{#if truncated && !commandMode}
++						<p class="px-2 py-1 text-micro text-muted-foreground">
++							{t('page.ide.quickOpenTruncated')}
++						</p>
++					{/if}
++				{/if}
++			</div>
++
++			<p class="border-t border-border px-3 py-1 text-micro text-muted-foreground">
++				{t('page.ide.quickOpenHint')} · &gt;
++				{t('layout.commandPalette.commandMode')}
++			</p>
++		</div>
++	</div>
++{/if}
+diff --git a/apps/web-app/src/lib/components/domain/ide/IdeStatusBar.svelte b/apps/web-app/src/lib/components/domain/ide/IdeStatusBar.svelte
+new file mode 100644
+index 0000000..ed5e739
+--- /dev/null
++++ b/apps/web-app/src/lib/components/domain/ide/IdeStatusBar.svelte
+@@ -0,0 +1,151 @@
++<script lang="ts">
++	import { goto } from '$app/navigation';
++	import { resolve } from '$app/paths';
++	import Icon from '#lib/ui/icons/Icon.svelte';
++	import { ide } from '#lib/stores/ide.svelte';
++	import { t } from '#lib/i18n';
++
++	interface Props {
++		cursor?: { line: number; col: number } | null;
++	}
++
++	let { cursor = null }: Props = $props();
++
++	const active = $derived(ide.active());
++	const meta = $derived(ide.gitMeta);
++	const counts = $derived(ide.gitCounts);
++	const branch = $derived(counts?.branch || meta?.branch || '');
++	const changes = $derived(
++		counts ? counts.staged + counts.unstaged + counts.untracked + counts.conflicted : 0,
++	);
++
++	const problems = $derived.by(() => {
++		let errors = 0;
++		let warnings = 0;
++		for (const summary of ide.problems.values()) {
++			errors += summary.errors;
++			warnings += summary.warnings;
++		}
++		return { errors, warnings };
++	});
++
++	/** Indentation inferred from the active file: tabs win, otherwise the
++	 * smallest common leading-space run is treated as one level. */
++	const indent = $derived.by(() => {
++		const content = active?.content ?? '';
++		if (!content) return null;
++		let tabLines = 0;
++		let spaceLines = 0;
++		const widths: number[] = [];
++		for (const line of content.split('\n', 400)) {
++			if (!line.trim()) continue;
++			if (/^\t/.test(line)) {
++				tabLines += 1;
++				continue;
++			}
++			const match = /^( +)\S/.exec(line);
++			if (match?.[1]) {
++				spaceLines += 1;
++				widths.push(match[1].length);
++			}
++			if (widths.length >= 80) break;
++		}
++		if (tabLines > spaceLines) return t('page.ide.statusIndentTabs');
++		if (widths.length === 0) return null;
++		const width = Math.min(8, Math.min(...widths));
++		return t('page.ide.statusIndentSpaces', { count: width });
++	});
++
++	const lineEnding = $derived(active ? (active.content.includes('\r\n') ? 'CRLF' : 'LF') : null);
++
++	function openGit(): void {
++		void goto(resolve('/git'));
++	}
++</script>
++
++<div
++	class="flex h-6 shrink-0 select-none items-center gap-0.5 overflow-hidden border-t border-border bg-muted/40 px-1.5 text-micro text-muted-foreground"
++	role="status"
++	aria-label={t('page.ide.title')}
++>
++	{#if branch}
++		<button
++			type="button"
++			class="flex h-full max-w-56 items-center gap-1 rounded px-1.5 hover:bg-accent hover:text-foreground"
++			title={t('page.ide.statusBranch', { branch })}
++			onclick={openGit}
++		>
++			<Icon name="git-branch" size={12} />
++			<span class="truncate">{branch}</span>
++			{#if meta && meta.ahead > 0}
++				<span class="tabular-nums">↑{meta.ahead}</span>
++			{/if}
++			{#if meta && meta.behind > 0}
++				<span class="tabular-nums">↓{meta.behind}</span>
++			{/if}
++		</button>
++	{/if}
++
++	{#if changes > 0}
++		<button
++			type="button"
++			class="flex h-full items-center gap-1 rounded px-1.5 hover:bg-accent hover:text-foreground"
++			title={t('page.ide.statusOpenGit')}
++			onclick={openGit}
++		>
++			<Icon name="git-commit" size={12} />
++			<span class="tabular-nums">{t('page.ide.statusChanges', { count: changes })}</span>
++		</button>
++	{/if}
++
++	<span class="flex-1"></span>
++
++	{#if problems.errors > 0 || problems.warnings > 0}
++		<span
++			class="flex h-full items-center gap-1 px-1.5"
++			title={t('page.ide.statusProblems', {
++				errors: problems.errors,
++				warnings: problems.warnings,
++			})}
++		>
++			<Icon
++				name={problems.errors > 0 ? 'alert-circle' : 'alert-triangle'}
++				size={12}
++				class={problems.errors > 0 ? 'text-destructive' : 'text-warning'}
++			/>
++			<span class="tabular-nums">{problems.errors + problems.warnings}</span>
++		</span>
++	{/if}
++
++	{#if cursor && active}
++		<span class="hidden h-full items-center px-1.5 tabular-nums sm:flex">
++			{t('page.ide.statusCursor', { line: cursor.line, column: cursor.col })}
++		</span>
++	{/if}
++	{#if indent}
++		<span class="hidden h-full items-center px-1.5 md:flex">{indent}</span>
++	{/if}
++	{#if lineEnding}
++		<span class="hidden h-full items-center px-1.5 lg:flex">
++			{t('page.ide.statusLineEnding', { value: lineEnding })}
++		</span>
++	{/if}
++	{#if active}
++		<span class="hidden h-full items-center px-1.5 lg:flex">
++			{t('page.ide.statusEncoding', { value: 'UTF-8' })}
++		</span>
++		<span class="h-full items-center truncate px-1.5">{active.language}</span>
++	{/if}
++
++	<button
++		type="button"
++		class="flex h-full items-center rounded px-1.5 hover:bg-accent hover:text-foreground {ide.terminalOpen
++			? 'text-foreground'
++			: ''}"
++		title={t('page.ide.statusToggleTerminal')}
++		aria-pressed={ide.terminalOpen}
++		onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
++	>
++		<Icon name="terminal" size={12} />
++	</button>
++</div>
+diff --git a/apps/web-app/src/lib/components/domain/ide/MonacoEditor.svelte b/apps/web-app/src/lib/components/domain/ide/MonacoEditor.svelte
+index 833b18c..d533126 100644
+--- a/apps/web-app/src/lib/components/domain/ide/MonacoEditor.svelte
++++ b/apps/web-app/src/lib/components/domain/ide/MonacoEditor.svelte
+@@ -89,7 +89,7 @@
+ 		const instance = monacoNs.editor.create(container, {
+ 			readOnly,
+ 			automaticLayout: true,
+-			minimap: { enabled: false },
++			minimap: { enabled: preferences.minimapMode !== 'off' },
+ 			fontSize: preferences.editorFontSize,
+ 			wordWrap: preferences.editorWordWrap ? 'on' : 'off',
+ 			fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
+@@ -226,6 +226,7 @@
+ 			readOnly,
+ 			fontSize: preferences.editorFontSize,
+ 			wordWrap: (preferences.editorWordWrap ? 'on' : 'off') as 'on' | 'off',
++			minimap: { enabled: preferences.minimapMode !== 'off' },
+ 		};
+ 		if (!editor) return;
+ 		editor.updateOptions(opts);
+diff --git a/apps/web-app/src/lib/components/layout/CommandPalette.svelte b/apps/web-app/src/lib/components/layout/CommandPalette.svelte
+index 293821e..7244531 100644
+--- a/apps/web-app/src/lib/components/layout/CommandPalette.svelte
++++ b/apps/web-app/src/lib/components/layout/CommandPalette.svelte
+@@ -1,6 +1,7 @@
+ <script lang="ts">
+ 	import { goto } from '$app/navigation';
+ 	import { resolve } from '$app/paths';
++	import { page } from '$app/state';
+ 	import Icon from '#lib/ui/icons/Icon.svelte';
+ 	import type { IconName } from '#lib/ui/icons/paths';
+ 	import Dialog from '#lib/ui/components/Dialog.svelte';
+@@ -15,6 +16,7 @@
+ 	import { ide, type IdeCommand } from '#lib/stores/ide.svelte';
+ 	import type { AgentLoop, Execution, Workflow } from '#lib/types/models';
+ 	import { ui } from '#lib/stores/ui.svelte';
++	import { preferences } from '#lib/stores/preferences.svelte';
+ 	import { cn } from '#lib/ui/cn';
+ 	import { t, type MessageKey } from '#lib/i18n';
+ 
+@@ -28,6 +30,7 @@
+ 		Workflows: 'layout.commandPalette.groupWorkflows',
+ 		'Agent loops': 'layout.commandPalette.groupLoops',
+ 		Search: 'layout.commandPalette.groupSearch',
++		Commands: 'layout.commandPalette.commandMode',
+ 	};
+ 
+ 	interface CommandItem {
+@@ -41,6 +44,7 @@
+ 
+ 	let query = $state('');
+ 	let rawIndex = $state(0);
++	const commandMode = $derived(query.trimStart().startsWith('>'));
+ 	let executions = $state<Execution[]>([]);
+ 	let workflows = $state<Workflow[]>([]);
+ 	let agentLoops = $state<AgentLoop[]>([]);
+@@ -72,7 +76,7 @@
+ 
+ 	$effect(() => {
+ 		const needle = query.trim();
+-		if (!ui.commandOpen || needle.length < 2) {
++		if (!ui.commandOpen || commandMode || needle.length < 2) {
+ 			fileHits = [];
+ 			fileTruncated = false;
+ 			return;
+@@ -101,7 +105,7 @@
+ 
+ 	$effect(() => {
+ 		const needle = query.trim();
+-		if (!needle) {
++		if (commandMode || !needle) {
+ 			remoteHits = [];
+ 			return;
+ 		}
+@@ -121,7 +125,124 @@
+ 		};
+ 	});
+ 
++	function dismiss(): void {
++		ui.setCommandOpen(false);
++	}
++
++	function runIdeCommand(command: IdeCommand): void {
++		dismiss();
++		ide.requestCommand(command);
++		if (!page.url.pathname.startsWith('/ide')) void goto(resolve('/ide'));
++	}
++
++	function runIdeToggle(panel: 'sidebar' | 'terminal' | 'history'): void {
++		dismiss();
++		if (!page.url.pathname.startsWith('/ide')) {
++			void goto(resolve('/ide'));
++			return;
++		}
++		if (panel === 'sidebar') ide.setSidebarOpen(!ide.sidebarOpen);
++		else if (panel === 'terminal') ide.setTerminalOpen(!ide.terminalOpen);
++		else ide.setHistoryOpen(!ide.historyOpen);
++	}
++
++	const commandItems = $derived<CommandItem[]>([
++		{
++			id: 'cmd:quickOpen',
++			label: t('layout.commandPalette.commandQuickOpen'),
++			group: 'Commands',
++			icon: 'search',
++			hint: 'Mod+P',
++			run: () => runIdeCommand('quickOpen'),
++		},
++		{
++			id: 'cmd:search',
++			label: t('layout.commandPalette.commandSearch'),
++			group: 'Commands',
++			icon: 'search',
++			hint: 'Shift+Mod+F',
++			run: () => runIdeCommand('focusSearch'),
++		},
++		{
++			id: 'cmd:sidebar',
++			label: t('layout.commandPalette.commandToggleSidebar'),
++			group: 'Commands',
++			icon: 'panel-left',
++			hint: 'Mod+B',
++			run: () => runIdeToggle('sidebar'),
++		},
++		{
++			id: 'cmd:terminal',
++			label: t('layout.commandPalette.commandToggleTerminal'),
++			group: 'Commands',
++			icon: 'terminal',
++			hint: 'Mod+J',
++			run: () => runIdeToggle('terminal'),
++		},
++		{
++			id: 'cmd:history',
++			label: t('layout.commandPalette.commandToggleHistory'),
++			group: 'Commands',
++			icon: 'history',
++			hint: '',
++			run: () => runIdeToggle('history'),
++		},
++		{
++			id: 'cmd:saveAll',
++			label: t('layout.commandPalette.commandSaveAll'),
++			group: 'Commands',
++			icon: 'check',
++			hint: 'Shift+Mod+S',
++			run: () => runIdeCommand('saveAll'),
++		},
++		{
++			id: 'cmd:theme',
++			label: t('layout.commandPalette.commandToggleTheme'),
++			group: 'Commands',
++			icon: 'sun',
++			hint: '',
++			run: () => {
++				dismiss();
++				preferences.setTheme(preferences.theme === 'dark' ? 'light' : 'dark');
++			},
++		},
++		{
++			id: 'cmd:help',
++			label: t('layout.commandPalette.commandHelp'),
++			group: 'Commands',
++			icon: 'info',
++			hint: '?',
++			run: () => {
++				dismiss();
++				ui.setHelpOpen(true);
++			},
++		},
++		{
++			id: 'cmd:settings',
++			label: t('layout.commandPalette.commandSettings'),
++			group: 'Commands',
++			icon: 'sliders',
++			hint: '',
++			run: () => {
++				dismiss();
++				void goto(resolve('/settings'));
++			},
++		},
++	]);
++
+ 	const items = $derived.by<CommandItem[]>(() => {
++		const needle = commandMode
++			? query.trimStart().slice(1).trim().toLowerCase()
++			: query.trim().toLowerCase();
++
++		if (commandMode) {
++			if (!needle) return commandItems;
++			return commandItems.filter(
++				(item) =>
++					item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
++			);
++		}
++
+ 		const nav: CommandItem[] = NAV_ITEMS.map((item) => ({
+ 			id: `nav:${item.href}`,
+ 			label: item.label(),
+@@ -231,13 +352,13 @@
+ 				{
+ 					id: 'ide:saveFile',
+ 					label: t('page.ide.saveFile'),
+-					icon: 'save' as IconName,
++					icon: 'check' as IconName,
+ 					command: 'saveFile',
+ 				},
+ 				{
+ 					id: 'ide:saveAll',
+ 					label: t('page.ide.saveAll'),
+-					icon: 'save' as IconName,
++					icon: 'check-circle' as IconName,
+ 					command: 'saveAll',
+ 				},
+ 				{
+@@ -317,7 +438,6 @@
+ 		}));
+ 
+ 		const all = [...nav, ...ideCommands, ...files, ...execs, ...flows, ...loops, ...remote];
+-		const needle = query.trim().toLowerCase();
+ 		if (!needle) return all.filter((item) => item.group === 'Navigate' || item.group === 'IDE');
+ 		return all.filter(
+ 			(item) =>
+@@ -374,13 +494,15 @@
+ 	<div {onkeydown} role="presentation">
+ 		<div class="relative">
+ 			<Icon
+-				name="search"
++				name={commandMode ? 'command' : 'search'}
+ 				size={15}
+ 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+ 			/>
+ 			<input
+ 				bind:value={query}
+-				placeholder={t('layout.commandPalette.placeholder')}
++				placeholder={commandMode
++					? t('layout.commandPalette.commandPlaceholder')
++					: t('layout.commandPalette.placeholder')}
+ 				aria-label={t('layout.commandPalette.searchLabel')}
+ 				class="h-9 w-full rounded-md border border-input bg-card pl-8 pr-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+ 			/>
+@@ -389,7 +511,9 @@
+ 		<div class="mt-2 max-h-80 overflow-y-auto">
+ 			{#if flat.length === 0}
+ 				<p class="px-2 py-6 text-center text-caption text-muted-foreground">
+-					{t('layout.commandPalette.noMatches')}
++					{commandMode
++						? t('layout.commandPalette.noCommands')
++						: t('layout.commandPalette.noMatches')}
+ 				</p>
+ 			{:else}
+ 				{#each grouped as group (group.name)}
+diff --git a/apps/web-app/src/lib/ide/ide-shortcuts.ts b/apps/web-app/src/lib/ide/ide-shortcuts.ts
+index 2ccdc3d..1b2b994 100644
+--- a/apps/web-app/src/lib/ide/ide-shortcuts.ts
++++ b/apps/web-app/src/lib/ide/ide-shortcuts.ts
+@@ -15,6 +15,7 @@ export interface IdeShortcutHandlers {
+ 	saveFile(): void;
+ 	saveAll(): void;
+ 	closeTab(): void;
++	reopenClosed(): void;
+ 	toggleSidebar(): void;
+ 	toggleTerminal(): void;
+ 	quickOpen(): void;
+@@ -74,6 +75,7 @@ export function registerIdeShortcuts(
+ 	bind('ide.saveFile', (h) => h.saveFile());
+ 	bind('ide.saveAll', (h) => h.saveAll());
+ 	bind('ide.closeTab', (h) => h.closeTab());
++	bind('ide.reopenClosed', (h) => h.reopenClosed());
+ 	bind('ide.toggleSidebar', (h) => h.toggleSidebar());
+ 	bind('ide.toggleTerminal', (h) => h.toggleTerminal());
+ 	bind('ide.quickOpen', (h) => h.quickOpen());
+diff --git a/apps/web-app/src/lib/shortcuts/actions.ts b/apps/web-app/src/lib/shortcuts/actions.ts
+index 60b3387..90b498b 100644
+--- a/apps/web-app/src/lib/shortcuts/actions.ts
++++ b/apps/web-app/src/lib/shortcuts/actions.ts
+@@ -163,6 +163,12 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
+ 		defaultKeys: 'Mod+w',
+ 		scope: 'ide',
+ 	},
++	{
++		id: 'ide.reopenClosed',
++		label: 'Reopen closed tab',
++		defaultKeys: 'Shift+Mod+t',
++		scope: 'ide',
++	},
+ 	{
+ 		id: 'ide.toggleSidebar',
+ 		label: 'Toggle file tree',
+diff --git a/apps/web-app/src/lib/stores/ide.svelte.ts b/apps/web-app/src/lib/stores/ide.svelte.ts
+index b3bee27..fc17063 100644
+--- a/apps/web-app/src/lib/stores/ide.svelte.ts
++++ b/apps/web-app/src/lib/stores/ide.svelte.ts
+@@ -3,7 +3,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+ import { releaseFileModel, retargetFileModel } from '#lib/ide/editor-models';
+ import { diffKeyFor, type DiffBase, type DiffTarget } from '#lib/ide/diff-tabs';
+ import { listFs, readFsFile, writeFsFile, languageForPath } from '#lib/services/fs';
+-import { listFiles } from '#lib/services/git';
++import { getMeta, getStatus, listFiles, type RepoMeta, type StatusCounts } from '#lib/services/git';
+ import { aggregateBadges, badgeForFile, type GitBadgeLevel } from '#lib/utils/git-badges';
+ import {
+ 	resolveDirDecoration,
+@@ -144,7 +144,7 @@ export interface IdeClipboard {
+ 	paths: string[];
+ }
+ 
+-export type IdeSidebarView = 'tree' | 'search';
++export type IdeSidebarView = 'tree' | 'search' | 'outline';
+ 
+ export class IdeStore {
+ 	dirs = $state<SvelteMap<string, IdeDirState>>(new SvelteMap());
+@@ -175,6 +175,12 @@ export class IdeStore {
+ 	sidebarView = $state<IdeSidebarView>('tree');
+ 	searchTab = $state<'files' | 'content'>('files');
+ 	historyOpen = $state(false);
++	/** Centered quick-open overlay, toggled by Mod+P. */
++	quickOpenOpen = $state(false);
++	/** Most recently closed file tabs, newest last; bounded for session use. */
++	recentlyClosed = $state<string[]>([]);
++	gitMeta = $state<RepoMeta | null>(null);
++	gitCounts = $state<StatusCounts | null>(null);
+ 	/** Bumped after saves and git writes so gutter and history refresh. */
+ 	gitRefreshSeq = $state(0);
+ 
+@@ -726,11 +732,16 @@ export class IdeStore {
+ 		}
+ 	}
+ 
++	private rememberClosed(path: string): void {
++		this.recentlyClosed = [...this.recentlyClosed.filter((item) => item !== path), path].slice(-10);
++	}
++
+ 	closeFile(path: string): boolean {
+ 		const tab = this.tabs.find((t) => t.path === path);
+ 		if (!tab) return true;
+ 		if (tab.content !== tab.original) return false;
+ 		this.tabs = this.tabs.filter((t) => t.path !== path);
++		this.rememberClosed(path);
+ 		releaseFileModel(path);
+ 		this.problems.delete(path);
+ 		if (this.activePath === path) {
+@@ -741,7 +752,9 @@ export class IdeStore {
+ 	}
+ 
+ 	forceClose(path: string): void {
++		const existed = this.tabs.some((t) => t.path === path);
+ 		this.tabs = this.tabs.filter((t) => t.path !== path);
++		if (existed) this.rememberClosed(path);
+ 		this.dropDiffsForPath(path);
+ 		releaseFileModel(path);
+ 		this.problems.delete(path);
+@@ -752,6 +765,42 @@ export class IdeStore {
+ 		this.persistTabs();
+ 	}
+ 
++	/** Close every clean tab except `path`; dirty tabs stay open. */
++	closeOtherTabs(path: string): { closed: number; kept: number } {
++		const targets = this.tabs.filter((t) => t.path !== path && t.content === t.original);
++		for (const tab of targets) this.forceClose(tab.path);
++		this.activePath = path;
++		this.persistTabs();
++		return {
++			closed: targets.length,
++			kept: this.tabs.filter((t) => t.path !== path).length,
++		};
++	}
++
++	/** Close every clean tab; dirty tabs stay open. */
++	closeAllTabs(): { closed: number; kept: number } {
++		const targets = this.tabs.filter((t) => t.content === t.original);
++		for (const tab of targets) this.forceClose(tab.path);
++		return { closed: targets.length, kept: this.tabs.length };
++	}
++
++	/** Restore the most recently closed tab and focus it. */
++	reopenClosed(): string | null {
++		for (let index = this.recentlyClosed.length - 1; index >= 0; index -= 1) {
++			const path = this.recentlyClosed[index];
++			if (!path) continue;
++			this.recentlyClosed = this.recentlyClosed.filter((item) => item !== path);
++			if (this.tabs.some((t) => t.path === path)) {
++				this.activePath = path;
++				this.persistTabs();
++				return path;
++			}
++			void this.openFile(path, false);
++			return path;
++		}
++		return null;
++	}
++
+ 	setTerminalOpen(open: boolean): void {
+ 		this.terminalOpen = open;
+ 		try {
+@@ -993,21 +1042,27 @@ export class IdeStore {
+ 		this.uploadRequest = { dir, nonce: (this.uploadRequest?.nonce ?? 0) + 1 };
+ 	}
+ 
+-	/** Refresh the version-status table from the git change list. Never throws. */
++	/** Refresh the version-status table, repository meta and counts. Never throws. */
+ 	async refreshGitStatus(): Promise<void> {
+-		try {
+-			const files = await listFiles();
+-			const next = new SvelteMap<string, GitBadgeLevel>();
+-			for (const file of files) {
+-				const level = badgeForFile(file);
+-				if (level) next.set(file.path, level);
+-			}
+-			this.gitBadges = next;
+-			this.gitBadgesAvailable = true;
+-		} catch {
++		const [files, meta, counts] = await Promise.all([
++			listFiles().catch(() => null),
++			getMeta().catch(() => null),
++			getStatus().catch(() => null),
++		]);
++		this.gitMeta = meta;
++		this.gitCounts = counts;
++		if (files === null) {
+ 			this.gitBadges = new SvelteMap<string, GitBadgeLevel>();
+ 			this.gitBadgesAvailable = false;
++			return;
++		}
++		const next = new SvelteMap<string, GitBadgeLevel>();
++		for (const file of files) {
++			const level = badgeForFile(file);
++			if (level) next.set(file.path, level);
+ 		}
++		this.gitBadges = next;
++		this.gitBadgesAvailable = true;
+ 	}
+ 
+ 	/** Record Monaco marker counts for one file. Zero counts clear the entry. */
+diff --git a/apps/web-app/src/lib/ui/icons/paths.ts b/apps/web-app/src/lib/ui/icons/paths.ts
+index e3b5c98..c2456c0 100644
+--- a/apps/web-app/src/lib/ui/icons/paths.ts
++++ b/apps/web-app/src/lib/ui/icons/paths.ts
+@@ -78,6 +78,12 @@ export const ICON_PATHS = {
+ 	],
+ 	layers: ['m12 2 9 5-9 5-9-5 9-5', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5'],
+ 	'git-commit': ['M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10', 'M3 12h4', 'M17 12h4'],
++	'git-branch': [
++		'M6 3v12',
++		'M18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
++		'M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
++		'M18 9a9 9 0 0 1-9 9',
++	],
+ 	'alert-triangle': ['M12 3 2 20h20L12 3Z', 'M12 9v5', 'M12 17h.01'],
+ 	'alert-circle': ['M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10', 'M12 8v5', 'M12 16h.01'],
+ 	'check-circle': ['M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10', 'm9 12 2 2 4-4'],
+diff --git a/apps/web-app/src/lib/ui/styles/tokens.css b/apps/web-app/src/lib/ui/styles/tokens.css
+index 389a625..084442d 100644
+--- a/apps/web-app/src/lib/ui/styles/tokens.css
++++ b/apps/web-app/src/lib/ui/styles/tokens.css
+@@ -214,3 +214,26 @@
+ 	--text-small: calc(0.75rem * var(--font-scale));
+ 	--text-micro: calc(0.6875rem * var(--font-scale));
+ }
++
++/* Workbench overlays enter with a short, low-amplitude motion so the focus
++ * shift is legible without adding visual noise. */
++@keyframes ide-pop-in {
++	from {
++		opacity: 0;
++		transform: translateY(-6px) scale(0.985);
++	}
++	to {
++		opacity: 1;
++		transform: translateY(0) scale(1);
++	}
++}
++
++.animate-ide-pop {
++	animation: ide-pop-in 140ms ease-out;
++}
++
++@media (prefers-reduced-motion: reduce) {
++	.animate-ide-pop {
++		animation: none;
++	}
++}
+diff --git a/apps/web-app/src/routes/ide/+page.svelte b/apps/web-app/src/routes/ide/+page.svelte
+index 05e319d..d35aeb9 100644
+--- a/apps/web-app/src/routes/ide/+page.svelte
++++ b/apps/web-app/src/routes/ide/+page.svelte
+@@ -3,7 +3,6 @@
+ 	import { goto } from '$app/navigation';
+ 	import { resolve } from '$app/paths';
+ 	import { page } from '$app/state';
+-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+ 	import PageState from '#lib/components/layout/PageState.svelte';
+ 	import Icon from '#lib/ui/icons/Icon.svelte';
+ 	import Button from '#lib/ui/components/Button.svelte';
+@@ -17,6 +16,9 @@
+ 	import IdeSearchPanel from '#lib/components/domain/ide/IdeSearchPanel.svelte';
+ 	import IdeHistoryPanel from '#lib/components/domain/ide/IdeHistoryPanel.svelte';
+ 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
++	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
++	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
++	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
+ 	import { ide } from '#lib/stores/ide.svelte';
+ 	import { toasts } from '#lib/stores/toast.svelte';
+ 	import { getMeta, getDiff } from '#lib/services/git';
+@@ -38,6 +40,7 @@
+ 	let ideRoot: HTMLElement | null = $state(null);
+ 	let lastQueryKey = $state<string | null>(null);
+ 	let dropNotice = $state<string | null>(null);
++	let editorCursor = $state<{ line: number; col: number } | null>(null);
+ 
+ 	let gutterMarks = $state<GutterMark[]>([]);
+ 	let changeLines = $state<number[]>([]);
+@@ -256,11 +259,14 @@
+ 				const current = ide.active();
+ 				if (current) requestClose(current.path);
+ 			},
++			reopenClosed: () => {
++				if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
++			},
+ 			toggleSidebar: () => ide.setSidebarOpen(!ide.sidebarOpen),
+ 			toggleTerminal: () => {
+ 				ide.setTerminalOpen(!ide.terminalOpen);
+ 			},
+-			quickOpen: () => focusSearch('files'),
++			quickOpen: () => (ide.quickOpenOpen = true),
+ 			contentSearch: () => focusSearch('content'),
+ 			revealInTree: () => {
+ 				const current = ide.active();
+@@ -343,7 +349,7 @@
+ 		const current = ide.active();
+ 		switch (command) {
+ 			case 'quickOpen':
+-				focusSearch('files');
++				ide.quickOpenOpen = true;
+ 				break;
+ 			case 'contentSearch':
+ 			case 'focusSearch':
+@@ -491,6 +497,7 @@
+ 			items={[
+ 				{ id: 'tree', label: t('page.ide.sidebarFiles') },
+ 				{ id: 'search', label: t('page.ide.sidebarSearch') },
++				{ id: 'outline', label: t('page.ide.sidebarOutline') },
+ 			]}
+ 			bind:value={ide.sidebarView}
+ 			size="sm"
+@@ -510,64 +517,67 @@
+ 	<div class="min-h-0 flex-1 {ide.sidebarView === 'search' ? '' : 'hidden'}">
+ 		<IdeSearchPanel />
+ 	</div>
++	<div class="min-h-0 flex-1 {ide.sidebarView === 'outline' ? '' : 'hidden'}">
++		<IdeOutlinePanel />
++	</div>
+ {/snippet}
+ 
+ <div class="flex h-full min-h-0 flex-col" bind:this={ideRoot}>
+-	<PageHeader title={t('page.ide.title')} description={t('page.ide.description')}>
+-		{#snippet actions()}
+-			{#if ide.root}
+-				<Badge variant="neutral">{ide.root}</Badge>
+-			{/if}
+-			{#if refreshing}
+-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
+-					<Icon name="loader" size={12} class="animate-spin" />
+-				</span>
+-			{/if}
+-			{#if ide.dirtyPaths.length > 0}
+-				<Badge variant="warning"
+-					>{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}</Badge
+-				>
+-			{/if}
+-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
+-			<Button
+-				size="sm"
+-				variant={ide.sidebarOpen ? 'secondary' : 'outline'}
++	<div class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
++		<span class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
++			<Icon name="folder" size={13} class="shrink-0" />
++			<span class="truncate font-mono text-micro" title={ide.root}>
++				{ide.root || t('page.ide.title')}
++			</span>
++		</span>
++		{#if refreshing}
++			<Icon name="loader" size={12} class="shrink-0 animate-spin text-muted-foreground" />
++		{/if}
++		{#if ide.dirtyPaths.length > 0}
++			<Badge variant="warning">
++				{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}
++			</Badge>
++		{/if}
++		<div class="ml-auto flex items-center gap-0.5">
++			<IconButton
++				icon="refresh"
++				label={t('common.refresh')}
++				compact
++				onclick={() => void reload()}
++			/>
++			<IconButton
++				icon="panel-left"
++				label={t('page.ide.sidebarFiles')}
++				compact
+ 				active={ide.sidebarOpen}
+-				onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
+ 				aria-pressed={ide.sidebarOpen}
+-			>
+-				{t('page.ide.sidebarFiles')}
+-			</Button>
+-			<Button
+-				size="sm"
+-				variant={ide.historyOpen ? 'secondary' : 'outline'}
++				onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
++			/>
++			<IconButton
++				icon="history"
++				label={t('page.ide.historyTitle')}
++				compact
+ 				active={ide.historyOpen}
+-				onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
+ 				aria-pressed={ide.historyOpen}
+-			>
+-				{t('page.ide.historyTitle')}
+-			</Button>
+-			<Button
+-				size="sm"
+-				variant={ide.terminalOpen ? 'secondary' : 'outline'}
++				onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
++			/>
++			<IconButton
++				icon="terminal"
++				label={t('page.ide.showTerminal')}
++				compact
+ 				active={ide.terminalOpen}
+-				onclick={() => {
+-					ide.setTerminalOpen(!ide.terminalOpen);
+-				}}
+ 				aria-pressed={ide.terminalOpen}
+-			>
+-				{t('page.ide.showTerminal')}
+-			</Button>
+-			<Button
+-				size="sm"
+-				variant="outline"
+-				onclick={() => void ide.saveAll()}
++				onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
++			/>
++			<IconButton
++				icon="check"
++				label={t('page.ide.saveAll')}
++				compact
+ 				disabled={ide.dirtyPaths.length === 0}
+-			>
+-				{t('page.ide.saveAll')}
+-			</Button>
+-		{/snippet}
+-	</PageHeader>
++				onclick={() => void ide.saveAll()}
++			/>
++		</div>
++	</div>
+ 
+ 	<div class="min-h-0 flex-1">
+ 		<PageState
+@@ -620,6 +630,7 @@
+ 							onRequestClose={requestClose}
+ 							{gutterMarks}
+ 							{diffOverflow}
++							onCursorChange={(next) => (editorCursor = next)}
+ 							onOpenFullDiff={() => {
+ 								const path = ide.diffTargetPath() ?? ide.active()?.path;
+ 								if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
+@@ -652,6 +663,7 @@
+ 				<div class="shrink-0 border-t border-border {ide.terminalOpen ? '' : 'hidden'}">
+ 					<IdeTerminalPanel repo={ide.root} />
+ 				</div>
++				<IdeStatusBar cursor={editorCursor} />
+ 			</div>
+ 		</PageState>
+ 	</div>
+@@ -712,3 +724,5 @@
+ 		</Button>
+ 	</div>
+ </Dialog>
++
++<IdeQuickOpen bind:open={ide.quickOpenOpen} />
+diff --git a/apps/web-app/src/routes/settings/+page.svelte b/apps/web-app/src/routes/settings/+page.svelte
+index 1ed2fb4..209ce06 100644
+--- a/apps/web-app/src/routes/settings/+page.svelte
++++ b/apps/web-app/src/routes/settings/+page.svelte
+@@ -60,7 +60,7 @@
+ 		setTabName,
+ 		type RecentDirectory,
+ 	} from '#lib/api/client';
+-	import { t, message } from '#lib/i18n';
++	import { t, message, type MessageKey } from '#lib/i18n';
+ 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
+ 
+ 	const SECTIONS = [
+@@ -101,6 +101,97 @@
+ 		},
+ 	] as const;
+ 
++	type SectionId = (typeof SECTIONS)[number]['id'];
++
++	interface SettingsTopic {
++		section: SectionId;
++		label: MessageKey;
++		keywords: string[];
++	}
++
++	const SETTINGS_TOPICS: SettingsTopic[] = [
++		{
++			section: 'appearance',
++			label: 'page.settings.theme',
++			keywords: ['theme', 'dark', 'light', 'system', '主题', '暗色', '亮色', '外观'],
++		},
++		{
++			section: 'appearance',
++			label: 'page.settings.typeDensity',
++			keywords: ['density', 'compact', 'comfortable', '密度', '紧凑'],
++		},
++		{
++			section: 'appearance',
++			label: 'page.settings.toolOutput',
++			keywords: ['tool output', 'preview', 'summary', '工具输出', '摘要'],
++		},
++		{
++			section: 'appearance',
++			label: 'page.settings.accessibility',
++			keywords: ['accessibility', 'motion', 'contrast', '无障碍', '动效'],
++		},
++		{
++			section: 'shortcuts',
++			label: 'page.settings.shortcuts',
++			keywords: ['shortcut', 'keybinding', 'hotkey', '快捷键', '键位'],
++		},
++		{
++			section: 'execution',
++			label: 'page.settings.executionDefaults',
++			keywords: ['execution', 'default', 'agent', 'workflow', '执行', '默认'],
++		},
++		{
++			section: 'execution',
++			label: 'page.settings.autoTitleMode',
++			keywords: ['auto title', 'title', '自动标题'],
++		},
++		{
++			section: 'execution',
++			label: 'page.settings.paging',
++			keywords: ['page size', 'paging', '分页', '每页'],
++		},
++		{
++			section: 'notifications',
++			label: 'page.settings.notifications',
++			keywords: ['notification', 'toast', 'alert', '通知', '提醒'],
++		},
++		{
++			section: 'workspace',
++			label: 'page.settings.collapseSidebar',
++			keywords: ['sidebar', 'workspace', 'inspector', '侧栏', '工作区', '检查器'],
++		},
++		{
++			section: 'remote',
++			label: 'page.settings.remoteServers',
++			keywords: ['remote', 'server', 'ssh', '远程', '服务器'],
++		},
++		{
++			section: 'portability',
++			label: 'page.settings.backup',
++			keywords: ['backup', 'export', 'import', '备份', '导出', '导入'],
++		},
++		{
++			section: 'portability',
++			label: 'page.settings.retention',
++			keywords: ['retention', 'cleanup', '保留', '清理'],
++		},
++	];
++
++	let settingsQuery = $state('');
++
++	const searchResults = $derived.by(() => {
++		const needle = settingsQuery.trim().toLowerCase();
++		if (!needle) return [];
++		return SETTINGS_TOPICS.filter((topic) => {
++			if (t(topic.label).toLowerCase().includes(needle)) return true;
++			return topic.keywords.some((keyword) => keyword.toLowerCase().includes(needle));
++		});
++	});
++
++	function sectionLabel(id: SectionId): string {
++		return SECTIONS.find((item) => item.id === id)?.label() ?? id;
++	}
++
+ 	const requestedSection = parseListParams(page.url as unknown as URL).tab;
+ 	let section = $state<(typeof SECTIONS)[number]['id']>(
+ 		requestedSection === 'shortcuts' ||
+@@ -267,7 +358,10 @@
+ 		try {
+ 			retention = await loadRetentionSettings();
+ 		} catch (error) {
+-			toasts.error(t('page.settings.serverPrefsUnavailable'), error instanceof Error ? error.message : String(error));
++			toasts.error(
++				t('page.settings.serverPrefsUnavailable'),
++				error instanceof Error ? error.message : String(error),
++			);
+ 		} finally {
+ 			retentionLoading = false;
+ 		}
+@@ -279,7 +373,10 @@
+ 			retention = await saveRetentionSettings(retention);
+ 			toasts.success(t('page.settings.retentionSaved'));
+ 		} catch (error) {
+-			toasts.error(t('page.settings.retentionSaveFailed'), error instanceof Error ? error.message : String(error));
++			toasts.error(
++				t('page.settings.retentionSaveFailed'),
++				error instanceof Error ? error.message : String(error),
++			);
+ 		} finally {
+ 			retentionBusy = false;
+ 		}
+@@ -297,7 +394,10 @@
+ 				triggers: report.trigger_executions_removed,
+ 			});
+ 		} catch (error) {
+-			toasts.error(t('page.settings.retentionScanFailed'), error instanceof Error ? error.message : String(error));
++			toasts.error(
++				t('page.settings.retentionScanFailed'),
++				error instanceof Error ? error.message : String(error),
++			);
+ 		} finally {
+ 			retentionBusy = false;
+ 		}
+@@ -510,23 +610,81 @@
+ 	<div
+ 		class="grid min-h-0 flex-1 gap-3 overflow-hidden px-4 pb-4 lg:grid-cols-[14rem_minmax(0,1fr)]"
+ 	>
+-		<nav class="space-y-1 overflow-y-auto">
+-			{#each SECTIONS as item (item.id)}
+-				<button
+-					type="button"
+-					onclick={() => (section = item.id)}
+-					class={cn(
+-						'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+-						section === item.id
+-							? 'bg-accent font-medium text-accent-foreground'
+-							: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+-					)}
+-				>
+-					<Icon name={item.icon} size={15} />
+-					<span class="truncate">{item.label()}</span>
+-				</button>
+-			{/each}
+-		</nav>
++		<div class="space-y-2">
++			<div class="relative">
++				<Icon
++					name="search"
++					size={13}
++					class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
++				/>
++				<input
++					bind:value={settingsQuery}
++					placeholder={t('page.settings.searchPlaceholder')}
++					aria-label={t('page.settings.searchPlaceholder')}
++					class="h-8 w-full rounded-md border border-input bg-card pr-7 pl-7 text-caption text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
++				/>
++				{#if settingsQuery}
++					<button
++						type="button"
++						class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
++						aria-label={t('common.close')}
++						onclick={() => (settingsQuery = '')}
++					>
++						<Icon name="x" size={12} />
++					</button>
++				{/if}
++			</div>
++
++			<nav class="space-y-1 overflow-y-auto">
++				{#if settingsQuery.trim()}
++					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
++						{t('page.settings.searchResults')}
++					</p>
++					{#if searchResults.length === 0}
++						<p class="px-2 py-2 text-caption text-muted-foreground">
++							{t('page.settings.searchEmpty', { query: settingsQuery.trim() })}
++						</p>
++					{:else}
++						{#each searchResults as result (`${result.section}:${result.label}`)}
++							<button
++								type="button"
++								onclick={() => {
++									section = result.section;
++									settingsQuery = '';
++								}}
++								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent/60"
++							>
++								<Icon
++									name={SECTIONS.find((item) => item.id === result.section)?.icon ?? 'sliders'}
++									size={14}
++									class="shrink-0 text-muted-foreground"
++								/>
++								<span class="min-w-0 flex-1 truncate">{t(result.label)}</span>
++								<span class="shrink-0 truncate text-micro text-muted-foreground">
++									{sectionLabel(result.section)}
++								</span>
++							</button>
++						{/each}
++					{/if}
++				{:else}
++					{#each SECTIONS as item (item.id)}
++						<button
++							type="button"
++							onclick={() => (section = item.id)}
++							class={cn(
++								'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
++								section === item.id
++									? 'bg-accent font-medium text-accent-foreground'
++									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
++							)}
++						>
++							<Icon name={item.icon} size={15} />
++							<span class="truncate">{item.label()}</span>
++						</button>
++					{/each}
++				{/if}
++			</nav>
++		</div>
+ 
+ 		<div class="min-h-0 overflow-y-auto pb-2">
+ 			{#if section === 'appearance'}
+@@ -728,7 +886,10 @@
+ 									})}
+ 								</p>
+ 							{/if}
+-							<Card title={t('page.settings.retention')} description={t('page.settings.retentionDesc')}>
++							<Card
++								title={t('page.settings.retention')}
++								description={t('page.settings.retentionDesc')}
++							>
+ 								<Switch
+ 									checked={retention.enabled}
+ 									label={t('page.settings.retentionEnabled')}
+@@ -806,7 +967,11 @@
+ 									</label>
+ 								</div>
+ 								<div class="mt-3 flex flex-wrap gap-2">
+-									<Button size="sm" disabled={retentionBusy || retentionLoading} onclick={() => void saveRetention()}>
++									<Button
++										size="sm"
++										disabled={retentionBusy || retentionLoading}
++										onclick={() => void saveRetention()}
++									>
+ 										{t('page.settings.retentionSave')}
+ 									</Button>
+ 									<Button
+@@ -815,7 +980,9 @@
+ 										disabled={retentionBusy || retentionLoading}
+ 										onclick={() => void previewRetention()}
+ 									>
+-										{retentionBusy ? t('page.settings.retentionScanning') : t('page.settings.retentionScan')}
++										{retentionBusy
++											? t('page.settings.retentionScanning')
++											: t('page.settings.retentionScan')}
+ 									</Button>
+ 								</div>
+ 								{#if retentionScanResult}
+diff --git a/docs/plan/web-frontend-winc-alignment-analysis-and-plan.md b/docs/plan/web-frontend-winc-alignment-analysis-and-plan.md
+new file mode 100644
+index 0000000..d94bed7
+--- /dev/null
++++ b/docs/plan/web-frontend-winc-alignment-analysis-and-plan.md
+@@ -0,0 +1,123 @@
++# Web 前端与 winc 对比分析及分阶段改造方案
++
++## 背景与范围
++
++参考对象为 `https://github.com/DEEIX-AI/winc`（分析时 `dev@cfd828a`），一个基于 Rust 与自研 UI 工具链的桌面编辑器。对比对象为当前 `apps/web-app`（SvelteKit 5 + Tailwind 4 + Monaco）。
++
++两者定位不同：winc 是单窗口、编辑器优先的工作台；当前项目是 Agent 编排优先的控制台，IDE 只是其中一个模块。因此本方案只吸收 winc 在工作台组织、编辑器交互、状态反馈和键盘流上的做法，不复制其桌面端专属能力，也不削弱当前项目在 Agent、执行、资源与可观测性上的优势。
++
++分析基于源码静态阅读，未做像素级截图对比。
++
++## 一、总体结论
++
++1. 当前前端的功能广度更大：Chat、执行、工作流、模板、资源、RAG、触发器、事件、洞察、检查点、仪表盘均已成型，IDE、Git、终端也有可用实现。
++2. winc 的深度优势明显：编辑器分屏、LSP、Vim、缩略图、大纲、状态栏、面板停靠、快速打开、键位体系、主题库。
++3. 最大结构性差距不是单点功能，而是工作台形态：
++   - 当前 IDE、Git、终端是三个并列路由，跨模块操作需要跳页；
++   - IDE 顶部有全局顶栏、页面标题、标签栏三层横栏，纵向空间利用率低；
++   - 缺少统一状态栏，分支、同步、问题、光标、编码等信息分散或缺失；
++   - 快速打开被降级为“聚焦侧栏搜索”，没有浮层选择器体验。
++4. 当前 IDE 已具备的基础不应重复建设：标签、预览态、diff 标签、Git 行级标记、右侧历史/变更/提交面板、终端多会话、内容搜索、可编辑快捷键目录。
++
++## 二、差异分析
++
++### 2.1 UI 视觉语言
++
++- winc 采用“岛屿式”布局：窗口底色之上悬浮侧栏卡片与编辑区卡片，留白、间距、圆角、动效统一。当前前端是常规 Web 控制台：整块侧栏、顶栏、页面内容，页面内再用大标题与卡片。
++- winc 信息密度高，工作台字号与行高更紧凑；当前工作台仍沿用控制台的宽松间距和大标题。
++- winc 有面板滑入、标签过渡、状态项宽度动画等动效；当前基本是静态切换和加载动画。
++- winc 提供多套内置主题与自定义主题；当前只有亮/暗/跟随系统与密度、字号。
++
++### 2.2 页面布局与信息架构
++
++- winc：一个工作区内完成编辑、预览、Git、终端、设置；侧栏三视图（文件、搜索、提交）加底部大纲；Git 与终端是面板而非页面。
++- 当前：目录导航分组合理，但 IDE、Git、终端、设置各自成页。IDE 内已有右侧历史面板，可暂存、提交、切分支，但变更视图在右侧而非侧栏，且无法与 Git 主视图并排。
++- IDE 顶部 `PageHeader` 承担了刷新、侧栏、历史、终端、保存全部等操作，占据较多纵向空间。
++- 列表型页面普遍是“页面标题 + 列表 + 跳页详情”，缺少列表与详情的常驻分栏。
++
++### 2.3 交互逻辑
++
++- 快速打开：winc 为编辑区上方居中浮层，支持文件、符号、行号跳转；当前 `Mod+P` 只是切换到侧栏文件搜索页签。
++- 命令入口：当前 `Mod+K` 汇总导航、IDE 命令、执行、工作流、文件与搜索，但没有 `>` 命令模式、`@` 符号模式、`:` 行号模式。
++- 键盘流：当前有较完整的快捷键目录、冲突检测和可编辑绑定，但缺少预设、导入、录制与文件树单键导航。
++- 标签：当前支持拖拽排序、预览态和 diff 标签，但没有标签右键菜单、溢出切换、重开已关闭标签、分屏。
++- 面板：当前终端固定在底部，可最大化；winc 支持底部/右侧停靠、最大化、标签组和分屏。
++- 搜索：当前支持包含过滤、大小写、全词、正则；winc 还支持替换、排除、忽略规则、仅打开文件与结果停靠。
++
++### 2.4 功能
++
++winc 强项：分屏编辑、LSP 跳转与引用、Vim、缩略图、大纲、超大文件、格式化、终端停靠与运行配置、并排 word-level diff、冲突解决、PDF/Word/表格预览、开始页、主题库、键位导入、SSH 远程、原生多窗口。
++
++当前项目强项：Agent 会话树与星标、流式消息、工具卡、子 Agent、后台任务、交互审批、文件/资源/Agent mention、附件与图片、模型与 Agent 选择、执行与工作流、模板、资源、RAG、触发器、事件、洞察、检查点、仪表盘、PTY 会话游离与重新挂载、预览 fixtures、完整国际化。
++
++结论：不要为对标 winc 而复制桌面端能力；应把工作台形态、状态反馈、快速导航和编辑器深度补进 IDE，同时把“Agent 与编辑器的联动”做成差异化优势。
++
++## 三、分阶段改造方案
++
++### 阶段一：IDE 工作台外壳
++
++目标：让 IDE 更像一个工作台，而不是一个带标题的内容页。
++
++1. 新增 IDE 状态栏，常驻工作台底部。展示分支、领先/落后、变更数、问题数、光标位置、语言、缩进、行尾、编码与终端开关；分支与变更可跳转 Git 页。
++2. 精简 IDE 顶部：移除大标题与描述，改为紧凑工具条，保留工作区路径、未保存计数、刷新、侧栏、历史、终端与保存全部入口。
++3. 新增快速打开浮层：`Mod+P` 在编辑区上方打开，支持文件模糊匹配、最近打开、`:行:列` 跳转，以及 `>` 命令模式。
++4. 标签增强：标签右键菜单（关闭、关闭其他、关闭全部、复制路径、在文件树中定位、查看 diff）、标签溢出切换菜单、重开已关闭标签。
++5. 缩略图：让既有缩略图偏好真正作用于 Monaco。
++
++验收：IDE 内无需跳页即可看到分支、问题、光标和终端状态；`Mod+P` 打开浮层而非侧栏；标签可右键与溢出切换；重开已关闭标签可用；缩略图偏好生效。
++
++### 阶段二：导航与信息补全
++
++1. IDE 侧栏新增“大纲”视图：从当前文件内容提取 Markdown 标题、常见语言的函数/类/结构/类型等符号，点击跳转对应行。
++2. 全局命令面板增加 `>` 命令模式，覆盖快速打开、内容搜索、侧栏/终端/历史切换、保存全部、主题切换、设置与帮助。
++3. 快捷键目录补充“重开已关闭标签”，并接入 IDE 快捷键注册。
++
++验收：大纲对常见文件类型可用；命令面板 `>` 模式可执行核心工作台命令；重开标签有快捷键。
++
++### 阶段三：设置效率与视觉统一
++
++1. 设置页增加设置搜索：按关键词过滤分区并跳转，覆盖主题、密度、字号、自动换行、工具输出、推理展示、自动标题、快捷键、远程、备份、保留策略、通知与执行默认值。
++2. 工作台视觉收紧：统一紧凑行高、微调字号、为快速打开与面板增加轻量进出场动效，保持与控制台页面同一套 token。
++
++验收：设置搜索能定位到主要设置分区；工作台视觉密度明显高于控制台页面但不破坏一致性。
++
++## 四、后续增强（不在本次阶段内）
++
++以下能力价值高，但涉及编辑器分组模型、后端接口或较大交互重构，单独排期：
++
++1. 编辑器分屏与标签组：需要把“单活动文件”的 store 扩展为 editor group 模型，并处理 diff、预览、终端与 URL 深链的交互。
++2. LSP 或等价的语言服务：定义跳转、引用查找、问题面板与代码操作。
++3. 终端底部/右侧停靠与终端分屏。
++4. 搜索替换、排除规则、忽略规则与结果停靠。
++5. 预览扩展：PDF、Office、表格、缩放平移与目录。
++6. Agent 与编辑器深度融合：选区发送到对话、行内编辑与按块接受/拒绝、工具结果深链、检查点联动。
++7. 开始页与最近工作区、键位预设与导入。
++
++## 五、风险与约束
++
++- 所有改动必须保持现有 URL 深链、会话级标签恢复、草稿恢复与移动端抽屉行为。
++- 状态栏与快速打开需要容忍后端不可达、无仓库、无打开文件等空状态。
++- 新增文案必须同时补齐英文与中文；代码与注释只使用英文。
++- 标签关闭、重开与批量关闭必须尊重未保存内容，不能静默丢弃草稿。
++
++## 六、实施记录与验证
++
++阶段一至阶段三已完成，主要落点如下：
++
++- 新增 IDE 状态栏：分支、领先/落后、变更数、问题数、光标、语言、缩进、行尾、编码与终端开关。
++- IDE 顶部改为紧凑工具条，移除大标题与描述，操作入口收敛为图标按钮。
++- 新增居中快速打开浮层，支持文件模糊匹配、最近打开、`:行:列` 跳转与 `>` 命令模式；`Mod+P` 不再切换侧栏。
++- 标签增强：右键菜单、标签溢出切换、重开已关闭标签，并补充对应快捷键。
++- 缩略图偏好接入 Monaco 的初建配置与运行时更新。
++- IDE 侧栏新增大纲视图，覆盖 Markdown、TypeScript/JavaScript、Rust、Python 与通用声明，点击跳转对应行。
++- 全局命令面板新增 `>` 命令模式，覆盖快速打开、内容搜索、侧栏/终端/历史切换、保存全部、主题、帮助与设置。
++- 设置页新增关键词搜索，按主题标签与中英文关键词过滤并跳转分区。
++- 工作台新增轻量浮层动效，并遵循减少动效偏好。
++
++验证结果：
++
++- `npm run check`：0 error，0 warning。
++- `npm run lint:i18n`：中英各 2171 个键，检查通过。
++- 变更文件 ESLint：通过。
++- `npm run build:preview`：构建成功。
++- 浏览器验证：IDE 状态栏可见，`Ctrl+P` 浮层可开关，大纲视图可用，设置搜索可过滤并跳转到主题分区。

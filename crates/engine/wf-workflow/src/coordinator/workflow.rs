@@ -215,6 +215,13 @@ impl WorkflowCoordinator {
 
         let signal_receiver = ctx.signal_bus.as_ref().map(|bus| bus.subscribe());
 
+        // The policy declaration rides the execution options, so every
+        // coordinator built from the same options arms the same gate: fresh
+        // runs, resumes read back from the stored record, and fork branches.
+        // An executor-level policy still overrides through
+        // `with_policy_pause`, which tests and embedders use directly.
+        let policy_pause = ctx.options.policy_pause.clone();
+
         if let Some(max_execution_time) = ctx.options.max_execution_time {
             if max_execution_time > 0 {
                 if let Some(ref metrics) = ctx.metrics {
@@ -252,7 +259,7 @@ impl WorkflowCoordinator {
             signal_receiver,
             skipped_nodes: HashSet::new(),
             debug_breakpoints: Vec::new(),
-            policy_pause: None,
+            policy_pause,
             policy_pause_bypass: HashSet::new(),
             merge_strategy_cache,
             error_scope: None,
@@ -853,6 +860,7 @@ mod tests {
 
     fn options() -> WorkflowExecutionOptions {
         WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: None,
             max_steps: None,

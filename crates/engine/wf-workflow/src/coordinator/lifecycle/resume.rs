@@ -196,7 +196,11 @@ impl WorkflowLifecycleCoordinator {
         }
         let mut patched: Vec<String> = patch.keys().cloned().collect();
         patched.sort();
-        coordinator = coordinator.with_policy_pause(self.policy_pause.clone());
+        // Keep the option-derived gate when this lifecycle carries none: the
+        // resumed coordinator already armed what the stored record declared.
+        if self.policy_pause.is_some() {
+            coordinator = coordinator.with_policy_pause(self.policy_pause.clone());
+        }
         // One-shot release for the checkpointed node: without this the
         // re-armed gate would pause again on the same node and the patch
         // would never advance. Later visits re-arm normally.

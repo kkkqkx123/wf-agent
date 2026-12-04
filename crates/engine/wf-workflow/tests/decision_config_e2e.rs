@@ -50,6 +50,7 @@ fn graph(decision_inner: serde_json::Value) -> WorkflowGraphStructure {
 
 fn options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

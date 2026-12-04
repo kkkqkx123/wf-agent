@@ -141,6 +141,7 @@ pub(crate) async fn execute_subgraph(
     // because they scale with the child graph size, while the inherited
     // wall-clock remains the ultimate bound on runaway children.
     let options = WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: Some(ctx.input.clone()),
         max_steps: None,

@@ -311,8 +311,14 @@ impl WorkflowLifecycleCoordinator {
         let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
             .with_entity(entity)
             .with_hooks(hooks)
-            .with_debug_breakpoints(self.debug_breakpoints.clone())
-            .with_policy_pause(self.policy_pause.clone());
+            .with_debug_breakpoints(self.debug_breakpoints.clone());
+        // The gate the coordinator already derived from the execution
+        // options stays unless this lifecycle carries an explicit policy, so
+        // a caller-level override wins and an unset lifecycle never wipes a
+        // declared policy.
+        if self.policy_pause.is_some() {
+            coordinator = coordinator.with_policy_pause(self.policy_pause.clone());
+        }
 
         // Checkpoints are skipped unless explicitly enabled: sub-workflows
         // (SUBGRAPH/EMBED/trigger) pass `enable_checkpoints: Some(false)`.

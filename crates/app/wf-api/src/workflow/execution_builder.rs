@@ -334,6 +334,7 @@ fn node_info(event: &wf_types::events::BaseEvent) -> Option<NodeExecutedInfo> {
 
 fn default_options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

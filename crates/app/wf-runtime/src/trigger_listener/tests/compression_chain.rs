@@ -24,6 +24,7 @@ fn edge(source: &str, target: &str) -> WorkflowEdge {
 
 fn workflow_options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

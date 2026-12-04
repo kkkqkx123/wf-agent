@@ -183,6 +183,7 @@ mod tests {
 
     fn empty_options() -> WorkflowExecutionOptions {
         WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: None,
             max_steps: None,

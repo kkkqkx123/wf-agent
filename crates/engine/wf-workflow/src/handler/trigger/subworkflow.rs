@@ -232,6 +232,7 @@ async fn run_triggered_subworkflow(
     // because they scale with the child graph size, while the inherited
     // wall-clock remains the ultimate bound on runaway children.
     let options = WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: Some(Value::Object(
             run.input_mapping.clone().into_iter().collect(),

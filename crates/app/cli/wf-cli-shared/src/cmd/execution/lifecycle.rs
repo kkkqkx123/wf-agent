@@ -32,3 +32,19 @@ pub(crate) async fn resume_execution(client: &WfClient, id: &str) -> CliResult<s
         .await
         .map_err(|e| CliError::Business(format!("execution [{id}] resume failed: {e}")))
 }
+
+/// Resume with an operator payload. The payload rides the resume body, so it
+/// is applied before the remaining graph re-drives and never enters storage.
+/// The server validates names, size and declared types; the CLI only forwards
+/// what the caller supplied.
+pub(crate) async fn resume_execution_with_payload(
+    client: &WfClient,
+    id: &str,
+    variables: serde_json::Map<String, serde_json::Value>,
+) -> CliResult<serde_json::Value> {
+    let body = serde_json::json!({ "variables": variables });
+    client
+        .post_json(&format!("/api/v1/executions/{id}/resume"), &body)
+        .await
+        .map_err(|e| CliError::Business(format!("execution [{id}] resume failed: {e}")))
+}

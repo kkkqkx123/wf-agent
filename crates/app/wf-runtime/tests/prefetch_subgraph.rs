@@ -101,6 +101,7 @@ async fn prefetch_template_executes_as_subgraph_child() {
         "maxResults": 12,
     });
     let options = WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: Some(input.clone()),
         max_steps: None,

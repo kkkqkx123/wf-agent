@@ -168,19 +168,38 @@ pub(crate) async fn run_workflow_streaming(
     client: &WfClient,
     workflow: &str,
     input: Option<serde_json::Value>,
+    policy: Option<serde_json::Value>,
     background: bool,
 ) -> CliResult<()> {
     crate::turn::validate_workflow_input_value(input.as_ref()).map_err(CliError::Arguments)?;
     if background {
-        let typed = crate::turn::TurnParams::workflow_typed_body(input.as_ref());
-        let view = client.execute_workflow_background(workflow, &typed).await?;
-        let data = serde_json::to_value(&view).unwrap_or(serde_json::Value::Null);
+        let data = match policy {
+            // The typed body only learns about the declaration when the
+            // committed snapshot is refreshed, so the raw body carries it.
+            Some(policy) => {
+                let mut body = crate::turn::TurnParams::workflow_request_body(input.as_ref());
+                if let serde_json::Value::Object(ref mut fields) = body {
+                    fields.insert("policy".to_string(), policy);
+                }
+                client
+                    .post_json::<_, serde_json::Value>(
+                        &format!("/api/v1/workflows/{workflow}/execute/background"),
+                        &body,
+                    )
+                    .await?
+            }
+            None => {
+                let typed = crate::turn::TurnParams::workflow_typed_body(input.as_ref());
+                let view = client.execute_workflow_background(workflow, &typed).await?;
+                serde_json::to_value(&view).unwrap_or(serde_json::Value::Null)
+            }
+        };
         return render_envelope_to_cli(
             cli,
             OutputEnvelope::success("execution-run", data).with_entity(workflow.to_string()),
         );
     }
-    run_stream(cli, client, workflow, input).await
+    run_stream(cli, client, workflow, input, policy).await
 }
 
 /// Stream a workflow run event by event.
@@ -189,11 +208,17 @@ pub(crate) async fn run_stream(
     client: &WfClient,
     workflow: &str,
     input: Option<serde_json::Value>,
+    policy: Option<serde_json::Value>,
 ) -> CliResult<()> {
     let text = cli.output == OutputFormat::Text;
     crate::turn::validate_workflow_input_value(input.as_ref()).map_err(CliError::Arguments)?;
     let typed = crate::turn::TurnParams::workflow_typed_body(input.as_ref());
-    let body = serde_json::to_value(&typed).unwrap_or(serde_json::Value::Null);
+    let mut body = serde_json::to_value(&typed).unwrap_or(serde_json::Value::Null);
+    if let Some(policy) = policy {
+        if let serde_json::Value::Object(ref mut fields) = body {
+            fields.insert("policy".to_string(), policy);
+        }
+    }
     let stream = client
         .post_stream(&wf_client::endpoints::workflow_execute(workflow), &body)
         .await

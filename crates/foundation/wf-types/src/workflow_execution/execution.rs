@@ -46,6 +46,12 @@ pub struct WorkflowExecutionOptions {
     /// execution then the global default; explicit values override per field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_scope: Option<crate::config::file_scope::ExecutionFileScope>,
+    /// Policy pause declaration. `None` (and a disabled policy) keeps the gate
+    /// off, so a deployment that never sets it behaves exactly as before.
+    /// Persisted with the execution options, so a resume rebuilds the same
+    /// gate from the record instead of a side channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_pause: Option<super::policy::PolicyPausePolicy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -68,6 +68,7 @@ fn graph(nodes: Vec<WorkflowNode>, edges: Vec<WorkflowEdge>) -> WorkflowGraphStr
 
 fn options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

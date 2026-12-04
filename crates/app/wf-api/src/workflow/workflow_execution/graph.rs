@@ -172,6 +172,78 @@ fn node_type_string(node_type: &wf_types::node::StaticNodeType) -> String {
     node_type.canonical_name().to_string()
 }
 
+/// Convert a graph structure back into a workflow definition.
+///
+/// The inverse of [`definition_to_graph`] for graphs that originate in code
+/// rather than in stored JSON (assembly templates, task placeholders). Node
+/// payloads become the node's `config`; the start/end declarations carried
+/// by the graph are re-derived from the nodes on the next conversion, so
+/// they are not written into the workflow config here. Unknown node type
+/// names are kept as plugin-contributed custom types, exactly like the
+/// deserializer does.
+pub fn definition_from_graph(
+    graph: &WorkflowGraphStructure,
+    id: &str,
+    name: &str,
+    description: Option<String>,
+) -> Result<wf_types::WorkflowDefinition, ApiError> {
+    use wf_types::node::{BaseStaticNode, StaticNodeType};
+    use wf_types::workflow::Edge;
+
+    let mut nodes = Vec::with_capacity(graph.nodes.len());
+    for node in &graph.nodes {
+        let node_type = StaticNodeType::from_str_ci(&node.node_type)
+            .unwrap_or_else(|| StaticNodeType::Custom(node.node_type.clone()));
+        nodes.push(BaseStaticNode {
+            id: node.id.clone().into(),
+            node_type,
+            name: node.name.clone(),
+            description: None,
+            config: match &node.inner {
+                Value::Null => None,
+                other => Some(other.clone()),
+            },
+            execution_config: None,
+        });
+    }
+    let edges = graph
+        .edges
+        .iter()
+        .map(|edge| Edge {
+            id: edge.id.clone().into(),
+            source_node_id: edge.source_node_id.clone(),
+            target_node_id: edge.target_node_id.clone(),
+            r#type: edge.r#type.clone(),
+            condition: edge.condition.clone(),
+            label: edge.label.clone(),
+            description: edge.description.clone(),
+            weight: None,
+            error_route: edge.error_route.clone(),
+            metadata: None,
+        })
+        .collect();
+
+    Ok(wf_types::WorkflowDefinition {
+        id: id.into(),
+        name: name.to_string(),
+        description,
+        r#type: None,
+        version: None,
+        nodes,
+        edges,
+        config: None,
+        variables: None,
+        input_strict: None,
+        triggered_subworkflow_config: None,
+        metadata: None,
+        available_tools: None,
+        hooks: None,
+        layout: None,
+        created_at: wf_common::now(),
+        updated_at: wf_common::now(),
+    })
+}
+
 /// Node config plus execution config merged into a single JSON object
 /// (execution config wins on conflicts). The runtime reads node-level
 /// behavior (`checkpoint`, `timeout_seconds`, retry policy, ...) from the

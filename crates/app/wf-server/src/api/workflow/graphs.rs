@@ -4,7 +4,8 @@
 
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
+use axum::Json;
 use axum::Router;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,8 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/workflows/{id}/graph/reachability",
             get(handle_graph_reachability),
         )
+        .route("/workflows/{id}/graph/export", get(handle_graph_export))
+        .route("/workflows/graph/export", post(handle_graph_export_batch))
 }
 
 // ── typed view docs (C1 mirrors) ────────────────────────────────────
@@ -421,6 +424,93 @@ pub(crate) async fn handle_graph_reachability(
     }
 }
 
+/// Review text of one exported workflow graph.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct GraphExportDoc {
+    workflow_id: String,
+    /// Stable review text: no timestamps, no execution state. Meant for
+    /// review and triage, not for re-import into another platform.
+    text: String,
+}
+
+impl From<wf_api::workflow::graph_query::GraphExportView> for GraphExportDoc {
+    fn from(view: wf_api::workflow::graph_query::GraphExportView) -> Self {
+        Self {
+            workflow_id: view.workflow_id,
+            text: view.text,
+        }
+    }
+}
+
+/// One entry of a batch graph export.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct GraphExportItemDoc {
+    workflow_id: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl From<wf_api::workflow::graph_query::GraphExportItem> for GraphExportItemDoc {
+    fn from(item: wf_api::workflow::graph_query::GraphExportItem) -> Self {
+        Self {
+            workflow_id: item.workflow_id,
+            ok: item.ok,
+            text: item.text,
+            error: item.error,
+        }
+    }
+}
+
+/// Batch graph export request.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub(crate) struct GraphExportBatchBody {
+    /// Workflow ids to export, in result order. Bounded per request.
+    pub(crate) workflow_ids: Vec<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workflows/{id}/graph/export",
+    tag = "workflow",
+    params(IdPath),
+    responses((status = 200, description = "Workflow graph as review text (nodes, edges, conditions, dynamic targets, error edges). Debug/review aid only: not promised to re-import into other platforms", body = crate::envelope::ApiEnvelope<GraphExportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_graph_export(
+    State(state): State<ApiState>,
+    Path(path): Path<IdPath>,
+) -> impl IntoResponse {
+    match wf_api::workflow::graph_query::export_graph_text(&state.ctx, &path.id).await {
+        Ok(view) => ok(GraphExportDoc::from(view)).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workflows/graph/export",
+    tag = "workflow",
+    request_body = GraphExportBatchBody,
+    responses((status = 200, description = "Per-id export results, in request order. A failed id carries an error and no text", body = crate::envelope::ApiEnvelope<Vec<GraphExportItemDoc>>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_graph_export_batch(
+    State(state): State<ApiState>,
+    Json(body): Json<GraphExportBatchBody>,
+) -> impl IntoResponse {
+    match wf_api::workflow::graph_query::export_graphs_text(&state.ctx, &body.workflow_ids).await {
+        Ok(items) => ok(items
+            .into_iter()
+            .map(GraphExportItemDoc::from)
+            .collect::<Vec<_>>())
+        .into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body as AxBody;
@@ -482,6 +572,7 @@ mod tests {
             "/api/v1/workflows/wf-graph/graph/cycles",
             "/api/v1/workflows/wf-graph/graph/topology",
             "/api/v1/workflows/wf-graph/graph/reachability",
+            "/api/v1/workflows/wf-graph/graph/export",
         ] {
             let response = crate::router::api_router(ctx.clone())
                 .oneshot(Request::builder().uri(uri).body(AxBody::empty()).unwrap())
@@ -489,5 +580,69 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), axum::http::StatusCode::OK, "uri: {uri}");
         }
+    }
+
+    #[tokio::test]
+    async fn graph_export_endpoints_return_text_per_id() {
+        let ctx = make_ctx();
+        let create = crate::router::api_router(ctx.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/workflows")
+                    .header("content-type", "application/json")
+                    .body(AxBody::from(
+                        serde_json::to_vec(&sample_workflow("wf-export")).unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create.status(), axum::http::StatusCode::OK);
+
+        let single = crate::router::api_router(ctx.clone())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workflows/wf-export/graph/export")
+                    .body(AxBody::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(single.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(single.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["data"]["workflow_id"], "wf-export");
+        let text = value["data"]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("node start type=START"), "{text}");
+
+        let batch = crate::router::api_router(ctx.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/workflows/graph/export")
+                    .header("content-type", "application/json")
+                    .body(AxBody::from(
+                        serde_json::to_vec(&serde_json::json!({
+                            "workflow_ids": ["wf-export", "missing"],
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(batch.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let items = value["data"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["ok"], true);
+        assert_eq!(items[1]["ok"], false);
+        assert!(items[1]["error"].is_string());
     }
 }

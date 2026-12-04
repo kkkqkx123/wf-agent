@@ -392,6 +392,127 @@ pub(crate) async fn run_with_client(
                 }
             }
         }
+        WorkflowSub::Assemble {
+            flavor,
+            name,
+            workflow_id,
+            preview,
+        } => {
+            let body = serde_json::json!({
+                "flavor": flavor,
+                "name": name,
+                "workflow_id": workflow_id,
+                "preview": preview,
+            });
+            let data: serde_json::Value = client
+                .post_json("/api/v1/workflows/assemblies", &body)
+                .await?;
+            let entity = data
+                .get("workflow_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            render_envelope(
+                cli.output,
+                OutputEnvelope::success("workflow-assemble", data).with_entity(entity),
+            )
+        }
+        WorkflowSub::TaskList => {
+            let tasks: serde_json::Value =
+                client.get_json("/api/v1/workflows/durable-tasks").await?;
+            render_envelope(
+                cli.output,
+                OutputEnvelope::success("workflow-task-list", tasks),
+            )
+        }
+        WorkflowSub::TaskGraph {
+            name,
+            workflow_id,
+            dry_run,
+        } => {
+            let body = serde_json::json!({
+                "workflow_id": workflow_id,
+                "dry_run": dry_run,
+            });
+            let data: serde_json::Value = client
+                .post_json(
+                    &format!("/api/v1/workflows/durable-tasks/{}/graph", name.trim()),
+                    &body,
+                )
+                .await?;
+            let entity = data
+                .get("workflow_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            render_envelope(
+                cli.output,
+                OutputEnvelope::success("workflow-task-graph", data).with_entity(entity),
+            )
+        }
+        WorkflowSub::GraphExport { id, ids, file } => match (id, ids) {
+            (Some(single), None) => {
+                let data: serde_json::Value = client
+                    .get_json(&format!("/api/v1/workflows/{single}/graph/export"))
+                    .await?;
+                let text = data
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CliError::Business("graph export returned no text".to_string()))?
+                    .to_string();
+                write_graph_export(cli, file.as_deref(), &text, single)
+            }
+            (None, Some(list)) => {
+                let workflow_ids: Vec<String> = list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if workflow_ids.is_empty() {
+                    return Err(CliError::Arguments(
+                        "--ids needs at least one workflow id".to_string(),
+                    ));
+                }
+                let body = serde_json::json!({ "workflow_ids": workflow_ids });
+                let items: Vec<serde_json::Value> = client
+                    .post_json("/api/v1/workflows/graph/export", &body)
+                    .await?;
+                let failed = items
+                    .iter()
+                    .filter(|item| item.get("ok").and_then(|v| v.as_bool()) != Some(true))
+                    .count();
+                if let Some(path) = file {
+                    let text = items
+                        .iter()
+                        .filter_map(|item| item.get("text").and_then(|v| v.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    std::fs::write(path, text)
+                        .map_err(|e| CliError::Configuration(format!("write failed: {e}")))?;
+                }
+                let data = serde_json::json!({
+                    "exported": items.len() - failed,
+                    "failed": failed,
+                    "file": file,
+                    "items": items,
+                });
+                render_envelope(
+                    cli.output,
+                    OutputEnvelope::success("workflow-graph-export", data),
+                )?;
+                if failed > 0 {
+                    return Err(CliError::Business(format!(
+                        "{failed} of {} workflow graphs failed to export",
+                        items.len()
+                    )));
+                }
+                Ok(())
+            }
+            _ => Err(CliError::Arguments(
+                "graph-export takes either a workflow id or --ids, not both".to_string(),
+            )),
+        },
         WorkflowSub::Import { file, format } => {
             let def = load_workflow_file(Path::new(file), format)?;
             // Named request body; response stays passthrough JSON.
@@ -764,4 +885,34 @@ fn diff_workflow_values(a: &serde_json::Value, b: &serde_json::Value) -> Workflo
         added_edge_ids,
         removed_edge_ids,
     }
+}
+
+/// Write exported graph text to a file, or print it on stdout in text
+/// output. Structured output carries the text in a named field instead of
+/// mixing free text into the envelope.
+fn write_graph_export(
+    cli: &Cli,
+    file: Option<&str>,
+    text: &str,
+    workflow_id: &str,
+) -> CliResult<()> {
+    if let Some(path) = file {
+        std::fs::write(path, text)
+            .map_err(|e| CliError::Configuration(format!("write failed: {e}")))?;
+        let data = serde_json::json!({"exported": workflow_id, "output": path});
+        return render_envelope(
+            cli.output,
+            OutputEnvelope::success("workflow-graph-export", data)
+                .with_entity(workflow_id.to_string()),
+        );
+    }
+    if cli.output == crate::output::OutputFormat::Text {
+        println!("{text}");
+        return Ok(());
+    }
+    let data = serde_json::json!({"workflow_id": workflow_id, "text": text});
+    render_envelope(
+        cli.output,
+        OutputEnvelope::success("workflow-graph-export", data).with_entity(workflow_id.to_string()),
+    )
 }

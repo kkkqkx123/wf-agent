@@ -31,6 +31,7 @@ pub fn apply_workflow_config_defaults(
 /// is applied after the merge.
 pub fn empty_options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

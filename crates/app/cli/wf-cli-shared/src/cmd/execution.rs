@@ -160,6 +160,8 @@ pub(crate) async fn run_with_client(
             vars,
             background,
             stream,
+            policy,
+            policy_file,
         } => {
             for var in vars {
                 crate::turn::parse_workflow_var_arg(var).map_err(CliError::Arguments)?;
@@ -187,13 +189,32 @@ pub(crate) async fn run_with_client(
                     return Err(CliError::Arguments(reason));
                 }
             }
+            let policy = read_policy_declaration(policy.as_deref(), policy_file.as_deref())?;
             if *background || *stream {
-                run_workflow_streaming(cli, client, workflow, input_value, *background)
+                run_workflow_streaming(cli, client, workflow, input_value, policy, *background)
                     .await
                     .map_err(|e| {
                         CliError::Business(format!("workflow [{workflow}] run failed: {e}"))
                     })?;
                 Ok(())
+            } else if let Some(policy) = policy {
+                // The typed body comes from the generated client, which only
+                // learns about the declaration when the committed snapshot is
+                // refreshed; the raw body carries it today.
+                let mut body = crate::turn::TurnParams::workflow_request_body(input_value.as_ref());
+                if let serde_json::Value::Object(ref mut fields) = body {
+                    fields.insert("policy".to_string(), policy);
+                }
+                let data: serde_json::Value = client
+                    .post_json(&format!("/api/v1/workflows/{workflow}/execute"), &body)
+                    .await
+                    .map_err(|e| {
+                        CliError::Business(format!("workflow [{workflow}] run failed: {e}"))
+                    })?;
+                render_envelope_to_cli(
+                    cli,
+                    OutputEnvelope::success("execution-run", data).with_entity(workflow.clone()),
+                )
             } else {
                 let typed = crate::turn::TurnParams::workflow_typed_body(input_value.as_ref());
                 let view = client
@@ -246,8 +267,16 @@ pub(crate) async fn run_with_client(
                 OutputEnvelope::success("execution-pause", data).with_entity(id.clone()),
             )
         }
-        ExecutionSub::Resume { id, .. } => {
-            let data = resume_execution(client, id).await?;
+        ExecutionSub::Resume {
+            id, payload_file, ..
+        } => {
+            let data = match payload_file {
+                Some(path) => {
+                    let payload = read_resume_payload(path)?;
+                    lifecycle::resume_execution_with_payload(client, id, payload).await?
+                }
+                None => resume_execution(client, id).await?,
+            };
             render_envelope_to_cli(
                 cli,
                 OutputEnvelope::success("execution-resume", data).with_entity(id.clone()),
@@ -526,5 +555,48 @@ pub(crate) async fn run_with_client(
                 OutputEnvelope::success(kind, data).with_entity(id.clone()),
             )
         }
+    }
+}
+
+/// Read the policy pause declaration from `--policy` inline JSON or
+/// `--policy-file`. The flags are mutually exclusive at the argument level,
+/// so at most one is present. The declaration is forwarded verbatim: the
+/// engine decides whether it arms, and a declaration that names no node
+/// simply never matches.
+fn read_policy_declaration(
+    inline: Option<&str>,
+    file: Option<&std::path::Path>,
+) -> CliResult<Option<serde_json::Value>> {
+    let raw = match (inline, file) {
+        (Some(text), _) => text.to_string(),
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .map_err(|e| CliError::Configuration(format!("read {}: {e}", path.display())))?,
+        (None, None) => return Ok(None),
+    };
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| CliError::Arguments(format!("policy declaration is not valid JSON: {e}")))?;
+    if !value.is_object() {
+        return Err(CliError::Arguments(
+            "policy declaration must be a JSON object".to_string(),
+        ));
+    }
+    Ok(Some(value))
+}
+
+/// Read a resume payload file: a JSON object of variable name to value.
+/// Names and size stay checked at the API boundary, so the CLI only rejects
+/// shapes it cannot forward.
+fn read_resume_payload(
+    path: &std::path::Path,
+) -> CliResult<serde_json::Map<String, serde_json::Value>> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| CliError::Configuration(format!("read {}: {e}", path.display())))?;
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| CliError::Arguments(format!("payload is not valid JSON: {e}")))?;
+    match value {
+        serde_json::Value::Object(map) => Ok(map),
+        _ => Err(CliError::Arguments(
+            "resume payload must be a JSON object of variable name to value".to_string(),
+        )),
     }
 }

@@ -364,6 +364,7 @@ mod tests {
             error_default: None,
         };
         let options = WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: None,
             max_steps: None,

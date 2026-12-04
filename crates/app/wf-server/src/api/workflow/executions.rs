@@ -112,6 +112,12 @@ pub struct ExecuteBody {
     /// never reads it for budgets or scheduling.
     #[serde(default)]
     pub(crate) debug: Option<bool>,
+    /// Policy pause declaration: `{ "enabled": true, "rules": [{ "node_id":
+    /// "review" }] }`. Missing keeps the gate off, so the run behaves
+    /// exactly as before.
+    #[serde(default)]
+    #[schema(value_type = Option<serde_json::Value>)]
+    pub(crate) policy: Option<wf_types::workflow_execution::PolicyPausePolicy>,
 }
 
 /// Execution creation inputs derived from the request: engine options
@@ -153,6 +159,7 @@ fn execution_options(
         || body.max_navigation_multiplier.is_some()
         || body.loop_max_iterations_cap.is_some()
         || body.cycle_max_revisits_per_node.is_some()
+        || body.policy.is_some()
         || file_scope.is_some();
     if !has_runtime {
         return Ok((None, directory));
@@ -170,9 +177,20 @@ fn execution_options(
             max_navigation_multiplier: body.max_navigation_multiplier,
             loop_max_iterations_cap: body.loop_max_iterations_cap,
             cycle_max_revisits_per_node: body.cycle_max_revisits_per_node,
+            policy_pause: body.policy.clone(),
         }),
         directory,
     ))
+}
+
+/// Optional resume payload: variable values applied before the run
+/// continues. The payload rides the operator channel, never storage.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub(crate) struct ResumeBody {
+    /// Variable name to value. Names are checked at the API boundary;
+    /// values are type-checked against the declared variables on apply.
+    #[serde(default)]
+    pub(crate) variables: std::collections::HashMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -581,6 +599,7 @@ pub(crate) async fn handle_pause(
     path = "/api/v1/executions/{id}/resume",
     tag = "workflow",
     params(IdPath),
+    request_body = ResumeBody,
     responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::workflow::executions::ExecuteView>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
@@ -588,11 +607,18 @@ pub(crate) async fn handle_resume(
     State(state): State<ApiState>,
     Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<IdPath>,
+    body: axum::body::Bytes,
 ) -> impl IntoResponse {
     if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
         return error_response(e);
     }
-    match wf_api::workflow::workflow_execution::resume(&state.ctx, &path.id).await {
+    let payload = match parse_resume_payload(&body) {
+        Ok(payload) => payload,
+        Err(e) => return error_response(e),
+    };
+    match wf_api::workflow::workflow_execution::resume_with_payload(&state.ctx, &path.id, payload)
+        .await
+    {
         Ok(output) => ok(ExecuteView {
             execution_id: output.execution_id.to_string(),
             result: output.result,
@@ -600,6 +626,21 @@ pub(crate) async fn handle_resume(
         .into_response(),
         Err(e) => error_response(e),
     }
+}
+
+/// Parse an optional resume payload. An empty body is a plain resume; a body
+/// that does not parse is rejected instead of being ignored, so a malformed
+/// patch cannot look like a successful resume without it.
+fn parse_resume_payload(
+    body: &axum::body::Bytes,
+) -> Result<std::collections::HashMap<String, serde_json::Value>, wf_api::ApiError> {
+    if body.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let parsed: ResumeBody = serde_json::from_slice(body).map_err(|e| {
+        wf_api::ApiError::Validation(format!("resume payload is not valid JSON: {e}"))
+    })?;
+    Ok(parsed.variables)
 }
 
 #[utoipa::path(

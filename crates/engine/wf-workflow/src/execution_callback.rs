@@ -438,6 +438,7 @@ impl Default for WorkflowExecutionCallback {
 
 fn default_options(input: Option<Value>) -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input,
         max_steps: None,

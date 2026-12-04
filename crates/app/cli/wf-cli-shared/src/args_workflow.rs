@@ -113,6 +113,49 @@ pub enum WorkflowSub {
         #[arg(long = "file", value_name = "FILE")]
         file: Option<String>,
     },
+    /// Build a workflow from a prebuilt assembly (standard / review).
+    Assemble {
+        /// Assembly flavour (standard, review).
+        #[arg(long, value_name = "FLAVOR", default_value = "standard")]
+        flavor: String,
+        /// Display name of the new workflow.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Target workflow id (generated when omitted).
+        #[arg(long = "id", value_name = "ID")]
+        workflow_id: Option<String>,
+        /// Expand and validate without storing anything.
+        #[arg(long)]
+        preview: bool,
+    },
+    /// List registered durable tasks.
+    TaskList,
+    /// Build a workflow from a registered durable task name. The graph is a
+    /// plain single-node placeholder, editable like any other workflow.
+    TaskGraph {
+        /// Registered task name.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Target workflow id (generated when omitted).
+        #[arg(long = "id", value_name = "ID")]
+        workflow_id: Option<String>,
+        /// Expand and validate without storing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Export a workflow graph as review text (nodes, edges, conditions,
+    /// dynamic targets, error edges). Review aid only: not re-importable.
+    GraphExport {
+        /// Workflow id for a single export (omit when using --ids).
+        #[arg(value_name = "ID")]
+        id: Option<String>,
+        /// Comma-separated workflow ids for a batch export.
+        #[arg(long, value_name = "IDS")]
+        ids: Option<String>,
+        /// Output file (stdout when omitted).
+        #[arg(long = "file", value_name = "FILE")]
+        file: Option<String>,
+    },
     /// Import a workflow from a file.
     Import {
         /// Path to workflow file.

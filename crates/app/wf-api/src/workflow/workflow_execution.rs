@@ -19,10 +19,10 @@ pub use checkpoint::{
     restore_checkpoint, restore_checkpoint_with_files, FileMaterializeOutcome, RestorePreview,
     RestoredCheckpoint, UnifiedRestore,
 };
-pub use graph::{definition_to_graph, resolve_graph};
+pub use graph::{definition_from_graph, definition_to_graph, resolve_graph};
 pub use lifecycle::{
-    cancel, execute, pause, rerun, resume, status, stream, ExecuteWorkflowParams,
-    DEFAULT_EXECUTION_TIMEOUT_MS,
+    cancel, execute, pause, rerun, resume, resume_with_payload, status, stream,
+    ExecuteWorkflowParams, DEFAULT_EXECUTION_TIMEOUT_MS,
 };
 pub use summary::{execution_summaries, ExecutionSummary};
 

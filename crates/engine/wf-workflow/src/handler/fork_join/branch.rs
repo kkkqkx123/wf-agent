@@ -279,6 +279,7 @@ async fn execute_branch(
     let workflow_id = wf_common::generate_id();
 
     let options = WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: Some(input),
         max_steps: None,

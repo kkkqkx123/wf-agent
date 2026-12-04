@@ -39,6 +39,11 @@ pub struct WorkflowExecutionStateView {
     pub end_time: Option<i64>,
     pub error: Option<String>,
     pub source: String,
+    /// Why a paused execution is parked: `policy_pause`, `approval_wait`,
+    /// `debug_breakpoint` or `business_pause`. Absent when the execution is
+    /// not paused, so an unpaused view never implies a stop reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_kind: Option<String>,
 }
 
 /// A reconstructed state transition (derived from lifecycle events).

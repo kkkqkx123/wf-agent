@@ -492,6 +492,7 @@ mod tests {
             reg.into_arc()
         };
         let options = WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(Value::Null),
             max_steps: None,
@@ -596,6 +597,7 @@ mod tests {
             reg.into_arc()
         };
         let options = WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(Value::Null),
             max_steps: None,
@@ -695,6 +697,7 @@ mod tests {
             reg.into_arc()
         };
         let options = WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(Value::Null),
             max_steps: None,

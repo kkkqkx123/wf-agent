@@ -105,6 +105,8 @@ pub fn api_router_with_dirs_and_backends(
         .merge(api::workflow::locks::routes())
         .merge(api::workflow::versions::routes())
         .merge(api::workflow::graphs::routes())
+        .merge(api::workflow::assemblies::routes())
+        .merge(api::workflow::durable_tasks::routes())
         .merge(api::workflow::executions::routes())
         .merge(api::workflow::variable_injections::routes())
         .merge(api::workflow::execution_state::routes())

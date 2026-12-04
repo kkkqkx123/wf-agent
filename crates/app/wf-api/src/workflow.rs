@@ -2,11 +2,13 @@
 //! iteration, execution graph/state analysis, approvals and checkpointing.
 
 pub mod agent_loops;
+pub mod assembly;
 pub mod approval;
 pub mod builder;
 pub mod composition;
 pub mod definition;
 pub mod draft;
+pub mod durable;
 pub mod execution;
 pub mod execution_builder;
 pub mod execution_graph;
@@ -27,6 +29,10 @@ pub mod workflow_execution;
 pub mod workflow_iteration;
 
 pub use agent_loops::*;
+pub use assembly::{
+    assembly_flavors, create_assembled_workflow, expand_assembly, preview_assembly,
+    AssemblyFlavor, AssemblyFlavorView, AssemblyOutcome,
+};
 
 pub use definition::{
     carry_metadata, clone_workflow, delete_workflow, derive_workflow_from_template, get_workflow,
@@ -34,6 +40,11 @@ pub use definition::{
     rollback_workflow, save_workflow, save_workflow_layout, save_workflow_with_impact,
     set_published, unpublish_workflow, update_workflow_metadata, upsert_workflow_registry,
     workflow_exists, LibraryFacts,
+};
+pub use durable::{
+    create_durable_task_workflow, durable_task_references, expand_durable_task, list_durable_tasks,
+    preview_durable_task, register_durable_task, validate_durable_task_references,
+    DurableTaskCatalog, DurableTaskEntry, DurableTaskGraphOutcome,
 };
 pub use execution::{
     delete_execution, delete_execution_full, get_execution, list_executions, save_execution,

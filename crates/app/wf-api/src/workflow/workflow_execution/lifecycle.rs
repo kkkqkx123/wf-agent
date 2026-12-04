@@ -372,6 +372,42 @@ pub async fn pause(ctx: &ApiContext, execution_id: &str) -> crate::infra::error:
     Ok(())
 }
 
+/// Resume with an operator payload applied before the run continues.
+///
+/// The payload rides the held-back injection channel, so it never touches a
+/// node that is still running and never enters storage. Names and size are
+/// checked here, before the execution state changes: a rejected payload
+/// leaves the execution exactly where it was, still paused on the same node.
+/// An empty payload is a plain resume.
+pub async fn resume_with_payload(
+    ctx: &ApiContext,
+    execution_id: &str,
+    payload: std::collections::HashMap<String, Value>,
+) -> crate::infra::error::ApiResult<WorkflowOutput> {
+    if payload.is_empty() {
+        return resume(ctx, execution_id).await;
+    }
+    wf_workflow::policy_pause::validate_policy_patch_size(&payload)
+        .map_err(ApiError::Validation)?;
+    // Sorted so the buffer order and the audit trail do not depend on hash
+    // iteration order.
+    let mut names: Vec<String> = payload.keys().cloned().collect();
+    names.sort();
+    for name in names {
+        let value = payload.get(&name).cloned().unwrap_or(Value::Null);
+        crate::workflow::variable_injection::submit_variable_injection(
+            ctx,
+            execution_id,
+            name,
+            value,
+            Some("policy_pause_resume"),
+            Some("on_resume"),
+        )
+        .await?;
+    }
+    resume(ctx, execution_id).await
+}
+
 /// Resume a paused workflow execution and drive it to completion, returning
 /// the resumed `WorkflowExecutionResult`.
 ///
@@ -670,6 +706,7 @@ fn hooks_for_definition(
 
 pub(crate) fn default_options() -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input: None,
         max_steps: None,

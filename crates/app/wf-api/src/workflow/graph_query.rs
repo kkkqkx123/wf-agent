@@ -181,6 +181,83 @@ pub async fn list_graph_workflows(ctx: &ApiContext) -> ApiResult<Vec<String>> {
     Ok(ctx.registries.workflows.list())
 }
 
+// ── text export ─────────────────────────────────────────────────────────
+
+/// Cap for one batch export request. Exporting is a review/debug aid, not
+/// a bulk transfer path, so an unbounded id list is rejected instead of
+/// pinning the request on a large preallocated result.
+pub const MAX_GRAPH_EXPORT_BATCH: usize = 100;
+
+/// Exported text of one workflow graph.
+#[derive(Debug, Clone, Serialize)]
+pub struct GraphExportView {
+    pub workflow_id: String,
+    /// Review-facing text. Stable for the same graph: no timestamps, no
+    /// execution state, no coordinates.
+    pub text: String,
+}
+
+/// One entry of a batch export. A failed entry carries the error and no
+/// text, so a single bad id never hides the other results.
+#[derive(Debug, Clone, Serialize)]
+pub struct GraphExportItem {
+    pub workflow_id: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Export one stored workflow graph as review text.
+///
+/// Resolution runs first, so an unresolvable or invalid graph returns the
+/// validation error instead of a partial rendering.
+pub async fn export_graph_text(ctx: &ApiContext, workflow_id: &str) -> ApiResult<GraphExportView> {
+    let graph = get_graph(ctx, workflow_id).await?;
+    Ok(GraphExportView {
+        workflow_id: workflow_id.to_string(),
+        text: wf_workflow::export_graph_text(&graph),
+    })
+}
+
+/// Export a batch of workflow graphs, one entry per requested id in the
+/// requested order. Each id resolves independently.
+pub async fn export_graphs_text(
+    ctx: &ApiContext,
+    workflow_ids: &[String],
+) -> ApiResult<Vec<GraphExportItem>> {
+    if workflow_ids.is_empty() {
+        return Err(crate::infra::error::ApiError::Validation(
+            "graph export requires at least one workflow id".to_string(),
+        ));
+    }
+    if workflow_ids.len() > MAX_GRAPH_EXPORT_BATCH {
+        return Err(crate::infra::error::ApiError::Validation(format!(
+            "graph export accepts at most {MAX_GRAPH_EXPORT_BATCH} workflow ids per request, got {}",
+            workflow_ids.len()
+        )));
+    }
+    let mut items = Vec::with_capacity(workflow_ids.len());
+    for workflow_id in workflow_ids {
+        items.push(match export_graph_text(ctx, workflow_id).await {
+            Ok(view) => GraphExportItem {
+                workflow_id: view.workflow_id,
+                ok: true,
+                text: Some(view.text),
+                error: None,
+            },
+            Err(e) => GraphExportItem {
+                workflow_id: workflow_id.clone(),
+                ok: false,
+                text: None,
+                error: Some(e.to_string()),
+            },
+        });
+    }
+    Ok(items)
+}
+
 fn graph_node_view(node: WorkflowNode) -> GraphNodeView {
     GraphNodeView {
         id: node.id,
@@ -467,5 +544,41 @@ mod tests {
 
         let registered = list_graph_workflows(&ctx).await.unwrap();
         assert!(registered.contains(&"gq-2".to_string()));
+    }
+
+    #[tokio::test]
+    async fn graph_export_is_stable_and_batches_per_id() {
+        let ctx = make_ctx();
+        save_workflow(&ctx, &make_workflow("gq-export"))
+            .await
+            .unwrap();
+
+        let first = export_graph_text(&ctx, "gq-export").await.unwrap();
+        let second = export_graph_text(&ctx, "gq-export").await.unwrap();
+        assert_eq!(first.workflow_id, "gq-export");
+        assert_eq!(first.text, second.text, "export must be reproducible");
+        assert!(first.text.contains("node llm-1 type=LLM"), "{}", first.text);
+        assert!(first.text.contains("edge e1 [normal] start -> llm-1"));
+
+        let items = export_graphs_text(&ctx, &["gq-export".to_string(), "missing".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items[0].ok);
+        assert_eq!(items[0].text.as_deref(), Some(first.text.as_str()));
+        assert!(!items[1].ok);
+        assert!(items[1].text.is_none());
+        assert!(items[1].error.is_some());
+
+        let empty = export_graphs_text(&ctx, &[]).await;
+        assert!(empty.is_err(), "an empty batch is rejected");
+    }
+
+    #[tokio::test]
+    async fn graph_export_reports_validation_failure_without_text() {
+        let ctx = make_ctx();
+        // An unresolvable id surfaces as an error, never as partial text.
+        let err = export_graph_text(&ctx, "no-such-workflow").await;
+        assert!(err.is_err());
     }
 }

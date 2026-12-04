@@ -78,6 +78,14 @@ pub enum ExecutionSub {
         /// Stream execution events to stdout while the run proceeds.
         #[arg(long)]
         stream: bool,
+        /// Policy pause declaration as inline JSON
+        /// (`{"enabled":true,"rules":[{"node_id":"review"}]}`). A hit freezes
+        /// the run before the matching node executes.
+        #[arg(long, value_name = "JSON", conflicts_with = "policy_file")]
+        policy: Option<String>,
+        /// Policy pause declaration read from a JSON file.
+        #[arg(long = "policy-file", value_name = "PATH")]
+        policy_file: Option<std::path::PathBuf>,
     },
     /// Watch an execution until it reaches a terminal status.
     Watch {
@@ -141,6 +149,11 @@ pub enum ExecutionSub {
         /// Optional resume reason.
         #[arg(long, value_name = "REASON")]
         reason: Option<String>,
+        /// Variable values applied before the run continues, as a JSON
+        /// object file. Names and size are checked server-side; the patch
+        /// rides the operator channel and never enters storage.
+        #[arg(long = "payload-file", value_name = "PATH")]
+        payload_file: Option<std::path::PathBuf>,
     },
     /// Inspect execution state details.
     Inspect {

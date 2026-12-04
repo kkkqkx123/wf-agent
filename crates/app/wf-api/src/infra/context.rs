@@ -46,6 +46,11 @@ pub type LiveExecutionInstance =
 pub struct ApiContext {
     pub storage: Arc<StorageContext>,
     pub registries: Arc<ResourceRegistries>,
+    /// Process-local durable task name index (see `workflow::durable`).
+    /// Registration records intent only: no callable is stored and nothing is
+    /// persisted, so a name cannot carry code and a restart cannot revive a
+    /// stale handler binding.
+    pub durable_tasks: Arc<crate::workflow::durable::DurableTaskCatalog>,
     /// Shared event bus; workflow/agent engines publish lifecycle events here
     /// and `ExecutionEventStream` subscribes to them.
     pub event_bus: Arc<EventBus>,
@@ -196,6 +201,7 @@ impl ApiContext {
         let ctx = Self {
             storage: storage.clone(),
             registries,
+            durable_tasks: Arc::new(crate::workflow::durable::DurableTaskCatalog::new()),
             event_bus,
             metrics,
             llm_gateway,

@@ -39,10 +39,12 @@ pub async fn workflow_execution_get_state(
             }
             variables.insert(entry.key().clone(), entry.value().clone());
         }
+        let status: ExecutionStatus = snapshot.status.into();
+        let pause_kind = paused_kind(&entity, &status).await;
         return Ok(WorkflowExecutionStateView {
             execution_id: execution_id.to_string(),
             workflow_id: Some(entity.workflow_id().to_string()),
-            status: snapshot.status.into(),
+            status,
             current_node_id: snapshot.current_node_id,
             completed_nodes: snapshot.completed_nodes,
             node_execution_history: snapshot
@@ -64,6 +66,7 @@ pub async fn workflow_execution_get_state(
             end_time: snapshot.end_time,
             error: snapshot.error,
             source: "live".into(),
+            pause_kind,
         });
     }
 
@@ -82,6 +85,7 @@ pub async fn workflow_execution_get_state(
                 end_time: None,
                 error: None,
                 source: "unknown".into(),
+                pause_kind: None,
             });
         }
     };
@@ -97,7 +101,52 @@ pub async fn workflow_execution_get_state(
         end_time: record.completed_at,
         error: record.error,
         source: "persisted".into(),
+        // The persisted record keeps the status but not the interruption
+        // trail, so a finished run reports no pause reason.
+        pause_kind: None,
     })
+}
+
+/// Classify why a paused execution is parked.
+///
+/// Derived from the interruption record the engine writes at each pause site
+/// plus the approval-wait marker, so the four pause kinds stay
+/// distinguishable without adding a persisted field. Runs that are not
+/// paused report nothing.
+async fn paused_kind(
+    entity: &wf_workflow::entity::WorkflowExecutionEntity,
+    status: &ExecutionStatus,
+) -> Option<String> {
+    if *status != ExecutionStatus::Paused {
+        return None;
+    }
+    let recorded = {
+        let state = entity.state.read().await;
+        state
+            .interruption_records()
+            .last()
+            .and_then(|record| record.get("type"))
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+    };
+    // A policy hit also opens the approval-wait clock, so the interruption
+    // record decides before the marker does.
+    match recorded.as_deref() {
+        Some("policy_pause") => return Some("policy_pause".to_string()),
+        Some("debug_breakpoint") => return Some("debug_breakpoint".to_string()),
+        _ => {}
+    }
+    if entity
+        .variables()
+        .get(wf_workflow::execution_budgets::APPROVAL_WAITING_VAR)
+        .is_some()
+    {
+        return Some("approval_wait".to_string());
+    }
+    match recorded.as_deref() {
+        Some("pause") => Some("business_pause".to_string()),
+        _ => None,
+    }
 }
 
 /// Variable snapshot of an execution (live when present, persisted

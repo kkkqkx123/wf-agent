@@ -320,6 +320,7 @@ mod tests {
 
     fn options_with_input(input: serde_json::Value) -> WorkflowExecutionOptions {
         WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(input),
             max_steps: None,

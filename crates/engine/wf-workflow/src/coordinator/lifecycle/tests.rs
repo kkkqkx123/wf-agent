@@ -102,6 +102,7 @@ async fn test_execute_then_resume() {
         workflow_id: workflow_id.clone(),
         graph: make_graph(),
         options: WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(serde_json::json!({"greeting": "hello"})),
             max_steps: Some(2),
@@ -193,6 +194,7 @@ async fn test_checkpoints_disabled_execution_skips_checkpointing() {
         workflow_id: wf_types::Id::from("wf-no-cp".to_string()),
         graph: make_graph(),
         options: WorkflowExecutionOptions {
+            policy_pause: None,
             file_scope: None,
             input: Some(serde_json::json!({"greeting": "hello"})),
             max_steps: Some(2),
@@ -229,6 +231,7 @@ async fn test_checkpoints_disabled_execution_skips_checkpointing() {
 
 fn options_with(input: Option<Value>) -> WorkflowExecutionOptions {
     WorkflowExecutionOptions {
+        policy_pause: None,
         file_scope: None,
         input,
         max_steps: None,

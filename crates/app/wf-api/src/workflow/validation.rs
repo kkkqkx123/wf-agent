@@ -306,6 +306,25 @@ pub async fn validate_workflow_for_publish(
     }
 
     let graph = definition_to_graph(workflow);
+
+    // A variable node may name a durable task; an unregistered name would
+    // otherwise only surface at execution, with the graph already stored.
+    // Checked before the reference closure so the error points at the node
+    // instead of the workflow as a whole.
+    let durable_errors = crate::workflow::durable::validate_durable_task_references(ctx, workflow);
+    if !durable_errors.is_empty() {
+        let detail = durable_errors
+            .iter()
+            .map(|e| format!("{}: {}", e.field, e.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(ApiError::Validation(format!(
+            "durable task reference validation failed ({} error(s)): {}",
+            durable_errors.len(),
+            detail
+        )));
+    }
+
     let val_ctx = build_reference_context(ctx).await;
     let ref_ctx = val_ctx_to_reference_context(&val_ctx);
     match wf_workflow::validation::GraphValidator::validate_with_reference_context(graph, &ref_ctx)

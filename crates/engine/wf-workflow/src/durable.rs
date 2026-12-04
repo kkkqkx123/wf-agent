@@ -1,13 +1,13 @@
 //! Functional durable task interface over the checkpoint channel.
 //!
 //! An ordinary async function becomes a recoverable task unit: the wrapper
-//! checkpoints before running, retries under the existing budget policy,
-//! and reuses the entity snapshot chain for resume instead of inventing a
-//! storage format. A durable task also embeds as a single node in an
-//! existing graph and interoperates with the handler model.
+//! checkpoints before running and reuses the entity snapshot chain for
+//! resume instead of inventing a storage format. Retry and timeout stay
+//! with the caller budget; a durable task also embeds as a single node in
+//! an existing graph as a plain placeholder the handler model can run.
 
+use std::collections::HashSet;
 use std::future::Future;
-use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -15,18 +15,10 @@ use wf_types::workflow_execution::WorkflowGraphStructure;
 
 use crate::error::{WorkflowError, WorkflowResult};
 
-/// Outcome of one durable task attempt. `Completed` carries the task value;
-/// `Paused` carries the checkpoint id the caller resumes from.
-#[derive(Debug, Clone)]
-pub enum DurableTaskOutcome {
-    Completed(Value),
-    Paused(String),
-}
-
 /// Run an async task function with checkpoint-backed durability. The
 /// checkpoint hook fires before the attempt so a failure resumes from a
-/// consistent snapshot; retry and timeout reuse the caller's budget policy
-/// instead of a parallel system.
+/// consistent snapshot; retry and timeout stay with the caller instead of
+/// a parallel system. Failures name the task for triage.
 pub async fn run_durable_task<F, Fut>(
     task_name: &str,
     entity: &crate::entity::WorkflowExecutionEntity,
@@ -50,9 +42,9 @@ where
 }
 
 /// Build a single-node graph embedding a durable task: START -> VARIABLE ->
-/// END. The variable node carries the task name in its config so the
-/// handler layer can route it; execution semantics stay identical to a
-/// hand-built single-node graph.
+/// END. The variable node carries the task name in its config so the name
+/// stays recoverable from the graph; execution semantics stay identical to
+/// a hand-built single-node graph.
 pub fn durable_task_graph(task_name: &str) -> wf_types::workflow_execution::WorkflowGraphStructure {
     use wf_types::workflow::EdgeType;
     use wf_types::workflow_execution::{WorkflowEdge, WorkflowNode};
@@ -63,6 +55,7 @@ pub fn durable_task_graph(task_name: &str) -> wf_types::workflow_execution::Work
         inner: serde_json::json!({
             "variable_name": "durable_result",
             "expression": "${input}",
+            "durable_task": task_name,
         }),
     };
     WorkflowGraphStructure {
@@ -109,27 +102,27 @@ pub fn durable_task_graph(task_name: &str) -> wf_types::workflow_execution::Work
     }
 }
 
-/// Shared task registry backing named durable tasks: handlers register by
-/// task name and the graph embedding resolves them at runtime.
+/// Named durable task placeholders referenced by graph embeddings.
+/// Registration records intent; execution still runs through the normal
+/// handler model and the checkpoint channel.
 #[derive(Debug, Default)]
 pub struct DurableTaskRegistry {
-    tasks: std::collections::HashMap<String, Arc<String>>,
+    tasks: HashSet<String>,
 }
 
 impl DurableTaskRegistry {
     pub fn new() -> Self {
         Self {
-            tasks: std::collections::HashMap::new(),
+            tasks: HashSet::new(),
         }
     }
 
     pub fn register(&mut self, task_name: &str) {
-        self.tasks
-            .insert(task_name.to_string(), Arc::new(task_name.to_string()));
+        self.tasks.insert(task_name.to_string());
     }
 
     pub fn contains(&self, task_name: &str) -> bool {
-        self.tasks.contains_key(task_name)
+        self.tasks.contains(task_name)
     }
 }
 
@@ -169,6 +162,15 @@ mod tests {
     fn durable_graph_is_a_plain_single_node_graph() {
         let graph = durable_task_graph("billing");
         assert!(crate::validation::GraphValidator::validate(graph.clone()).is_ok());
-        assert!(crate::prebuilt::prebuilt_agent_graph("x").nodes.len() >= 3);
+        assert_eq!(graph.nodes.len(), 3);
+        let task_node = graph
+            .nodes
+            .iter()
+            .find(|n| n.id == "task")
+            .expect("task node");
+        assert_eq!(
+            task_node.inner.get("durable_task").and_then(|v| v.as_str()),
+            Some("billing")
+        );
     }
 }

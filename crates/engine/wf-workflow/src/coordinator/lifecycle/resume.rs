@@ -197,6 +197,12 @@ impl WorkflowLifecycleCoordinator {
         let mut patched: Vec<String> = patch.keys().cloned().collect();
         patched.sort();
         coordinator = coordinator.with_policy_pause(self.policy_pause.clone());
+        // One-shot release for the checkpointed node: without this the
+        // re-armed gate would pause again on the same node and the patch
+        // would never advance. Later visits re-arm normally.
+        if let Some(current) = coordinator.current_node_id.clone() {
+            coordinator = coordinator.with_policy_pause_bypass(current);
+        }
         if let Some(ref bus) = self.event_bus {
             let mut metadata = wf_types::Metadata::new();
             metadata.insert(

@@ -102,13 +102,12 @@ pub fn export_graph_text(graph: &WorkflowGraphStructure) -> String {
             "edge {} [{}] {} -> {}",
             edge.id, kind, edge.source_node_id, edge.target_node_id
         ));
+        // Edge conditions are boolean expressions, never navigation
+        // targets: render them verbatim without dynamic-target marking.
+        // Dynamic marking only applies to ROUTE-style targets above.
         if let Some(ref condition) = edge.condition {
             if !condition.trim().is_empty() {
-                let dynamic = crate::validation::route::is_dynamic_target(condition);
-                out.push_str(&format!(
-                    " when `{condition}`{}",
-                    if dynamic { " [dynamic]" } else { "" }
-                ));
+                out.push_str(&format!(" when `{condition}`"));
             }
         }
         out.push('\n');

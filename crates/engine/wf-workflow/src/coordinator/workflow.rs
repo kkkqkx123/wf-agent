@@ -89,6 +89,10 @@ pub struct WorkflowCoordinator {
     /// options, never graph content). `None` disables the gate; deployed
     /// runs without a policy behave exactly as before.
     pub(super) policy_pause: Option<crate::policy_pause::PolicyPausePolicy>,
+    /// One-shot bypass for the policy pause gate. Holds node ids that
+    /// resume already satisfied: the next visit executes instead of
+    /// pausing again, later visits re-arm normally.
+    pub(super) policy_pause_bypass: HashSet<String>,
     /// Per-node fan-in merge strategies parsed once at construction from
     /// the graph node configs. Only nodes with a valid strategy appear;
     /// absent means the historical source-keyed package. Parsing here keeps
@@ -249,6 +253,7 @@ impl WorkflowCoordinator {
             skipped_nodes: HashSet::new(),
             debug_breakpoints: Vec::new(),
             policy_pause: None,
+            policy_pause_bypass: HashSet::new(),
             merge_strategy_cache,
             error_scope: None,
         })
@@ -355,6 +360,14 @@ impl WorkflowCoordinator {
         policy: Option<crate::policy_pause::PolicyPausePolicy>,
     ) -> Self {
         self.policy_pause = policy;
+        self
+    }
+
+    /// Bypass the policy pause gate once for one node. Resume uses this
+    /// for the checkpointed node it already satisfied; the node executes
+    /// on the next visit while later visits re-arm normally.
+    pub fn with_policy_pause_bypass(mut self, node_id: String) -> Self {
+        self.policy_pause_bypass.insert(node_id);
         self
     }
 
@@ -585,10 +598,14 @@ impl WorkflowCoordinator {
             // adjacent to but independent of the interruption and debug
             // gates. A hit freezes before execution through the checkpoint
             // channel; with no policy the run behaves exactly as before.
-            if self
-                .policy_pause
-                .as_ref()
-                .is_some_and(|policy| policy.matches(node_id, &node_type_str))
+            // A resume bypass consumes one visit so a payload resume does
+            // not pause again on the node it already satisfied.
+            let bypassed = self.policy_pause_bypass.remove(node_id);
+            if !bypassed
+                && self
+                    .policy_pause
+                    .as_ref()
+                    .is_some_and(|policy| policy.matches(node_id, &node_type_str))
             {
                 self.pause_at_policy_pause(&entity, node_id, &node_type_str)
                     .await;

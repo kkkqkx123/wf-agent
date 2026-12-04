@@ -1,19 +1,19 @@
 //! Prebuilt agent assembly from existing node types.
 //!
-//! The standard assembly (agent loop plus tool approval plus context
-//! handling) is a graph template with default configs, not a new engine
-//! primitive. Approval reuses the tool approval policy, human input reuses
-//! the human interaction node, and the template versions with the graph:
-//! it can be decomposed into an ordinary graph and evolved independently.
+//! The standard assembly is a graph template with default configs, not a
+//! new engine primitive. Approval reuses the tool approval policy, human
+//! input reuses the human interaction node, and the template versions with
+//! the graph: it can be decomposed into an ordinary graph and evolved
+//! independently.
 
 use serde_json::{json, Value};
 use wf_types::workflow::EdgeType;
 use wf_types::workflow_execution::{WorkflowEdge, WorkflowGraphStructure, WorkflowNode};
 
-fn node(id: &str, node_type: &str, inner: Value) -> WorkflowNode {
+fn node_with_name(id: &str, name: &str, node_type: &str, inner: Value) -> WorkflowNode {
     WorkflowNode {
         id: id.to_string(),
-        name: Some(id.to_string()),
+        name: Some(name.to_string()),
         node_type: node_type.to_string(),
         inner,
     }
@@ -36,19 +36,25 @@ fn edge(id: &str, source: &str, target: &str) -> WorkflowEdge {
 /// default agent loop config that leaves tool approval and context
 /// handling to the existing policies. The graph is an ordinary graph:
 /// callers store, audit and decompose it like any hand-built equivalent.
+/// The name labels the agent node; an empty name keeps the node id label.
 pub fn prebuilt_agent_graph(name: &str) -> WorkflowGraphStructure {
-    let _ = name;
+    let agent_name = if name.trim().is_empty() {
+        "agent".to_string()
+    } else {
+        name.trim().to_string()
+    };
     WorkflowGraphStructure {
         nodes: vec![
-            node("start", "START", json!({})),
-            node(
+            node_with_name("start", "start", "START", json!({})),
+            node_with_name(
                 "agent",
+                &agent_name,
                 "AGENT_LOOP",
                 json!({
                     "agent_loop_id": "prebuilt-default",
                 }),
             ),
-            node("end", "END", json!({})),
+            node_with_name("end", "end", "END", json!({})),
         ],
         edges: vec![
             edge("e-start-agent", "start", "agent"),
@@ -66,15 +72,17 @@ pub fn prebuilt_agent_graph(name: &str) -> WorkflowGraphStructure {
 pub fn prebuilt_agent_with_review_graph() -> WorkflowGraphStructure {
     WorkflowGraphStructure {
         nodes: vec![
-            node("start", "START", json!({})),
-            node(
+            node_with_name("start", "start", "START", json!({})),
+            node_with_name(
+                "agent",
                 "agent",
                 "AGENT_LOOP",
                 json!({
                     "agent_loop_id": "prebuilt-default",
                 }),
             ),
-            node(
+            node_with_name(
+                "review",
                 "review",
                 "USER_INTERACTION",
                 json!({
@@ -82,7 +90,7 @@ pub fn prebuilt_agent_with_review_graph() -> WorkflowGraphStructure {
                     "operation_type": "update_variables",
                 }),
             ),
-            node("end", "END", json!({})),
+            node_with_name("end", "end", "END", json!({})),
         ],
         edges: vec![
             edge("e-start-agent", "start", "agent"),

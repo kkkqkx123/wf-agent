@@ -182,7 +182,7 @@ impl DecisionHandler {
         // Optional direct routing shares the ROUTE fan-out protocol so a
         // receiver-side verdict can point back to the sender without an
         // extra judge node. Absent routing keeps the edge-condition path.
-        let next_node_ids = direct_routing_next_nodes(ctx, &config, &output);
+        let next_node_ids = direct_routing_next_nodes(ctx, &config, &output)?;
 
         Ok(NodeExecutionResult {
             output,
@@ -280,18 +280,21 @@ impl DecisionHandler {
 /// The variable table already carries the output variable; answers are
 /// also exposed under `answers` so conditions work without an explicit
 /// output variable. Absent routing returns no hop and keeps edge routing.
+/// Unresolvable dynamic targets stay without navigation with a warning;
+/// resolved dynamic targets naming no node fail like ROUTE so the caller
+/// routes them through the error branch instead of navigating silently.
 fn direct_routing_next_nodes(
     ctx: &NodeExecutionContext,
     config: &DecisionNodeConfig,
     output: &Value,
-) -> Vec<String> {
+) -> WorkflowResult<Vec<String>> {
     let has_conditions = config.conditions.as_ref().is_some_and(|c| !c.is_empty());
     let has_default = config
         .default_target_node_id
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
     if !has_conditions && !has_default {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut context = HashMap::new();
     for entry in ctx.variables.iter() {
@@ -314,14 +317,36 @@ fn direct_routing_next_nodes(
     }
     // Unified navigation entry: ordered evaluation shared with edge
     // routing; dynamic targets resolve through the same resolver so
-    // extension and decision hops share one validation path.
+    // extension and decision hops share one validation path. Existence
+    // of resolved dynamic targets is checked here for parity with ROUTE;
+    // the coordinator re-checks every handler-proposed hop.
     let Some(target) = crate::navigation_resolve::first_matching_target(&entries, &context) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let system = ctx.system_context();
-    crate::navigation_resolve::resolve_dynamic_target(target, &ctx.variables, Some(&system))
-        .map(|resolved| vec![resolved])
-        .unwrap_or_default()
+    match crate::navigation_resolve::resolve_dynamic_target(target, &ctx.variables, Some(&system)) {
+        Some(resolved) => {
+            let known = ctx
+                .graph_structure
+                .as_ref()
+                .is_some_and(|graph| graph.nodes.iter().any(|n| n.id == resolved));
+            if crate::validation::route::is_dynamic_target(target) && !known {
+                return Err(crate::error::WorkflowError::CoordinatorError(format!(
+                    "DECISION node '{}' resolved dynamic target '{}' to unknown node '{}'",
+                    ctx.node_id, target, resolved
+                )));
+            }
+            Ok(vec![resolved])
+        }
+        None => {
+            tracing::warn!(
+                node_id = %ctx.node_id,
+                target,
+                "DECISION dynamic target did not resolve to a node id; staying without navigation"
+            );
+            Ok(Vec::new())
+        }
+    }
 }
 
 fn resolve_field(

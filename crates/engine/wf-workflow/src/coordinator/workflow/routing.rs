@@ -39,7 +39,9 @@ impl WorkflowCoordinator {
             .map(|edge| (edge.condition.as_deref(), edge.target_node_id.as_str()))
             .collect();
         // Unified navigation entry: ordered conditions with an
-        // unconditional tail, shared with ROUTE and loop back-edges.
+        // unconditional tail, shared with ROUTE and DECISION direct
+        // routing. Loop break conditions and trigger matchers evaluate a
+        // single boolean and stay on the condition evaluator directly.
         crate::navigation_resolve::first_matching_target(&entries, &context_map).map(str::to_string)
     }
 
@@ -254,7 +256,9 @@ impl WorkflowCoordinator {
     /// Resolve the next node through the unified navigation entry.
     /// Handler-proposed hops share the existence check with routed hops:
     /// unknown ids fail as routing errors so the caller routes them
-    /// through the error branch instead of advancing silently.
+    /// through the error branch instead of advancing silently. Loop
+    /// back-edges arrive here as handler-proposed hops and receive the
+    /// same check.
     pub(super) async fn determine_next_node(
         &self,
         result: &NodeExecutionResult,

@@ -42,6 +42,9 @@ pub struct WorkflowLifecycleCoordinator {
     /// Debug-mode breakpoints attached to executions started here.
     /// Empty disables the debug gate; deployments never set it.
     debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    /// Policy pause gate attached to executions started here. `None`
+    /// disables the gate; the policy never enters the graph definition.
+    policy_pause: Option<crate::policy_pause::PolicyPausePolicy>,
     /// Optional file checkpoint manager: file snapshots are created on
     /// checkpoint persistence and restored after workflow restore
     /// (best-effort).
@@ -65,6 +68,7 @@ impl WorkflowLifecycleCoordinator {
             trigger_state_registry: None,
             hook_handler_registry: None,
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
             file_checkpoint_manager: None,
         }
     }
@@ -129,6 +133,13 @@ impl WorkflowLifecycleCoordinator {
         breakpoints: Vec<crate::debug::DebugBreakpoint>,
     ) -> Self {
         self.debug_breakpoints = breakpoints;
+        self
+    }
+
+    /// Attach the policy pause gate to executions started here. It rides
+    /// the lifecycle coordinator, never the graph definition.
+    pub fn with_policy_pause(mut self, policy: crate::policy_pause::PolicyPausePolicy) -> Self {
+        self.policy_pause = Some(policy);
         self
     }
 
@@ -300,7 +311,8 @@ impl WorkflowLifecycleCoordinator {
         let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
             .with_entity(entity)
             .with_hooks(hooks)
-            .with_debug_breakpoints(self.debug_breakpoints.clone());
+            .with_debug_breakpoints(self.debug_breakpoints.clone())
+            .with_policy_pause(self.policy_pause.clone());
 
         // Checkpoints are skipped unless explicitly enabled: sub-workflows
         // (SUBGRAPH/EMBED/trigger) pass `enable_checkpoints: Some(false)`.

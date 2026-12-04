@@ -21,6 +21,9 @@ pub struct WorkflowExecutor {
     /// Debug-mode breakpoints attached to executions started here.
     /// Empty disables the debug gate; deployments never set it.
     debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    /// Policy pause gate attached to executions started here. `None`
+    /// disables the gate; the policy never enters the graph definition.
+    policy_pause: Option<crate::policy_pause::PolicyPausePolicy>,
     gateway: Arc<LlmGateway>,
     /// Shared sandbox runtime (global profiles + routing rules); injected
     /// into the script handlers of executions started here. `None` uses
@@ -59,6 +62,7 @@ impl WorkflowExecutor {
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
         }
     }
 
@@ -69,6 +73,7 @@ impl WorkflowExecutor {
             gateway,
             sandbox: None,
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
         }
     }
 
@@ -79,6 +84,7 @@ impl WorkflowExecutor {
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
         }
     }
 
@@ -89,6 +95,7 @@ impl WorkflowExecutor {
             gateway: Arc::new(LlmGateway::new()),
             sandbox: None,
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
         }
     }
 
@@ -99,6 +106,13 @@ impl WorkflowExecutor {
         breakpoints: Vec<crate::debug::DebugBreakpoint>,
     ) -> Self {
         self.debug_breakpoints = breakpoints;
+        self
+    }
+
+    /// Attach the policy pause gate to executions started here. It rides
+    /// the executor, never the graph definition.
+    pub fn with_policy_pause(mut self, policy: crate::policy_pause::PolicyPausePolicy) -> Self {
+        self.policy_pause = Some(policy);
         self
     }
 
@@ -158,6 +172,9 @@ impl WorkflowExecutor {
         }
         if !self.debug_breakpoints.is_empty() {
             lifecycle = lifecycle.with_debug_breakpoints(self.debug_breakpoints.clone());
+        }
+        if let Some(ref policy) = self.policy_pause {
+            lifecycle = lifecycle.with_policy_pause(policy.clone());
         }
         lifecycle.execute_workflow(params).await
     }

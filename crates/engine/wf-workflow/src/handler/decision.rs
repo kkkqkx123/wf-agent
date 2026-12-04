@@ -312,8 +312,15 @@ fn direct_routing_next_nodes(
             entries.push((None, default));
         }
     }
-    wf_core::condition::ConditionEvaluator::first_matching_target(&entries, &context)
-        .map(|target| vec![target.to_string()])
+    // Unified navigation entry: ordered evaluation shared with edge
+    // routing; dynamic targets resolve through the same resolver so
+    // extension and decision hops share one validation path.
+    let Some(target) = crate::navigation_resolve::first_matching_target(&entries, &context) else {
+        return Vec::new();
+    };
+    let system = ctx.system_context();
+    crate::navigation_resolve::resolve_dynamic_target(target, &ctx.variables, Some(&system))
+        .map(|resolved| vec![resolved])
         .unwrap_or_default()
 }
 

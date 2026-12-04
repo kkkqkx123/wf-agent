@@ -6,6 +6,7 @@ pub mod config_parse;
 pub mod coordinator;
 pub mod debug;
 pub mod degradation;
+pub mod durable;
 pub mod entity;
 pub mod error;
 pub mod error_analysis;
@@ -14,16 +15,21 @@ pub mod execution_budgets;
 pub mod execution_callback;
 pub mod execution_context;
 pub mod executor;
+pub mod export;
 pub mod factory;
 pub mod graph;
 pub mod handler;
 pub mod hook;
 pub mod input_gate;
 pub mod interactive_script_session;
+pub mod longterm;
 pub mod loop_state;
 pub mod message_context;
+pub mod navigation_resolve;
 pub mod node_validation;
 pub mod persistence;
+pub mod policy_pause;
+pub mod prebuilt;
 pub mod preprocess;
 pub mod protocol_consistency;
 pub mod reference_closure;
@@ -52,6 +58,7 @@ pub use coordinator::{
 };
 pub use debug::{DebugBreakpoint, DebugBreakpointPosition, MAX_DEBUG_PATCH_BYTES};
 pub use degradation::{emit_data_degradation, DATA_DEGRADED_EVENT};
+pub use durable::{durable_task_graph, run_durable_task, DurableTaskOutcome, DurableTaskRegistry};
 pub use entity::WorkflowExecutionEntity;
 pub use error::{WorkflowError, WorkflowResult};
 pub use error_analysis::{
@@ -61,6 +68,7 @@ pub use error_analysis::{
 pub use execution_callback::WorkflowExecutionCallback;
 pub use execution_context::{ExecutionContextRegistry, WriteBackError};
 pub use executor::{WorkflowExecutor, WorkflowRunRequest};
+pub use export::export_graph_text;
 pub use factory::WorkflowExecutionBuilder;
 pub use handler::{
     agent_loop::AgentLoopHandler,
@@ -85,6 +93,7 @@ pub use handler::{
     HandlerRegistry, NodeHandler, NodeHandlerResult,
 };
 pub use hook::WorkflowHookEmitter;
+pub use longterm::LongTermStore;
 pub use loop_state::{
     current_item, current_loop, enter_loop, exit_loop, find_loop, iterable_len, loop_condition_met,
     update_loop, LoopState, MAX_ITERATIONS_CAP,
@@ -93,7 +102,10 @@ pub use message_context::{
     append_context, append_context_delta, apply_message_outputs, archived_history, get_context,
     get_context_history, has_context, register_context, restore_full_history, DEFAULT_CONTEXT_ID,
 };
+pub use navigation_resolve::{node_exists, request_jump, resolve_dynamic_target, validate_hop};
 pub use persistence::build_workflow_execution;
+pub use policy_pause::{PolicyPausePolicy, PolicyPauseRule, MAX_POLICY_PAUSE_PATCH_BYTES};
+pub use prebuilt::{prebuilt_agent_graph, prebuilt_agent_with_review_graph};
 pub use reference_closure::{ReferenceClosureReport, ReferenceContext, MAX_REFERENCE_DEPTH};
 pub use registry::{
     create_execution_registry, create_graph_registry, lookup_flow, lookup_graph, lookup_script,

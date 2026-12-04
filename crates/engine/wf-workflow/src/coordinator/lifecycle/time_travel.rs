@@ -387,9 +387,12 @@ impl WorkflowLifecycleCoordinator {
 
         let checkpoints_enabled = ctx.options.enable_checkpoints.unwrap_or(true);
 
+        crate::execution_budgets::end_approval_wait(&ctx.variables);
         let mut coordinator = WorkflowCoordinator::new(ctx, graph, handlers)?
             .with_entity(entity)
-            .with_hooks(hooks);
+            .with_hooks(hooks)
+            .with_debug_breakpoints(self.debug_breakpoints.clone())
+            .with_policy_pause(self.policy_pause.clone());
         coordinator.resume_from(&snapshot);
         coordinator.restore_suspended_error_branch().await;
 

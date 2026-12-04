@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use wf_core::condition::ConditionEvaluator;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
 use wf_types::node::StaticNodeType;
 
@@ -26,30 +25,12 @@ impl NodeHandler for RouteHandler {
 }
 
 impl RouteHandler {
-    /// Resolve a winning target into a literal node id. Static targets
-    /// pass through untouched; dynamic targets (`${...}`) resolve against
-    /// the variable store with type preservation, then coerce to text.
-    /// Unresolvable targets yield `None` so the caller audits instead of
-    /// navigating to a phantom node.
+    /// Resolve a winning target through the unified navigation entry:
+    /// ordered evaluation, dynamic resolution, then validation shared
+    /// with edge routing and loop back-edges.
     fn resolve_target(target: &str, ctx: &NodeExecutionContext) -> Option<String> {
-        if !crate::validation::route::is_dynamic_target(target) {
-            return Some(target.to_string());
-        }
         let system = ctx.system_context();
-        let value =
-            crate::variable::evaluate_expression(target, &ctx.variables, Some(&system)).ok()?;
-        match value {
-            Value::String(s) if !s.trim().is_empty() => Some(s),
-            Value::String(_) => None,
-            other => {
-                let text = wf_common::template::value_to_display_string(&other);
-                if text.trim().is_empty() {
-                    None
-                } else {
-                    Some(text)
-                }
-            }
-        }
+        crate::navigation_resolve::resolve_dynamic_target(target, &ctx.variables, Some(&system))
     }
 
     async fn execute_inner(
@@ -83,7 +64,7 @@ impl RouteHandler {
             entries.push((None, default));
         }
         let mut next_nodes: Vec<String> = Vec::new();
-        if let Some(target) = ConditionEvaluator::first_matching_target(&entries, &vars) {
+        if let Some(target) = crate::navigation_resolve::first_matching_target(&entries, &vars) {
             match Self::resolve_target(target, ctx) {
                 Some(resolved) => {
                     // Runtime existence check for dynamic targets: static

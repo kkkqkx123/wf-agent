@@ -63,9 +63,8 @@ impl WorkflowLifecycleCoordinator {
         execution_id: &str,
         params: ResumeWorkflowParams,
     ) -> WorkflowResult<WorkflowOutput> {
-        let (mut coordinator, snapshot_execution_id) = self
-            .build_resumed_coordinator(execution_id, params)
-            .await?;
+        let (mut coordinator, snapshot_execution_id) =
+            self.build_resumed_coordinator(execution_id, params).await?;
 
         let result = coordinator.execute().await;
         match result {
@@ -112,9 +111,8 @@ impl WorkflowLifecycleCoordinator {
         let mut patched: Vec<String> = patch.keys().cloned().collect();
         patched.sort();
         let workflow_id = params.workflow_id.clone();
-        let (mut coordinator, snapshot_execution_id) = self
-            .build_resumed_coordinator(execution_id, params)
-            .await?;
+        let (mut coordinator, snapshot_execution_id) =
+            self.build_resumed_coordinator(execution_id, params).await?;
         for (name, value) in patch {
             coordinator.ctx.variables.insert(name, value);
         }
@@ -159,6 +157,78 @@ impl WorkflowLifecycleCoordinator {
             }
         }
 
+        let result = coordinator.execute().await;
+        match result {
+            Ok(output) => Ok(WorkflowOutput {
+                execution_id: wf_types::Id::from(snapshot_execution_id),
+                result: output,
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Resume a policy-paused execution, optionally carrying a resume
+    /// payload. The payload injects a variable patch before continuing
+    /// per the original navigation rules; illegal payloads reject the
+    /// resume and the run stays parked. A policy wait already credited
+    /// through the approval-wait clock is landed here so the parked wait
+    /// never consumes the wall-clock budget. Empty payloads keep the
+    /// ordinary resume behavior.
+    pub async fn resume_workflow_with_policy_payload(
+        &self,
+        execution_id: &str,
+        params: ResumeWorkflowParams,
+        patch: HashMap<String, serde_json::Value>,
+    ) -> WorkflowResult<WorkflowOutput> {
+        crate::policy_pause::validate_policy_patch_size(&patch)
+            .map_err(crate::error::WorkflowError::VariableError)?;
+        crate::variable::validate_patch_types(&patch, params.variables.as_deref())
+            .map_err(crate::error::WorkflowError::VariableError)?;
+        let workflow_id = params.workflow_id.clone();
+        let (mut coordinator, snapshot_execution_id) =
+            self.build_resumed_coordinator(execution_id, params).await?;
+        crate::execution_budgets::end_approval_wait(&coordinator.ctx.variables);
+        for (name, value) in &patch {
+            coordinator
+                .ctx
+                .variables
+                .insert(name.clone(), value.clone());
+        }
+        let mut patched: Vec<String> = patch.keys().cloned().collect();
+        patched.sort();
+        coordinator = coordinator.with_policy_pause(self.policy_pause.clone());
+        if let Some(ref bus) = self.event_bus {
+            let mut metadata = wf_types::Metadata::new();
+            metadata.insert(
+                "node_id".to_string(),
+                coordinator
+                    .current_node_id
+                    .clone()
+                    .map(serde_json::Value::from)
+                    .unwrap_or(serde_json::Value::Null),
+            );
+            metadata.insert(
+                "patched_variables".to_string(),
+                serde_json::Value::from(patched),
+            );
+            let event = wf_types::events::BaseEvent {
+                id: wf_types::Id::new(),
+                r#type: wf_types::events::EventType::WorkflowExecutionResumed,
+                timestamp: wf_common::now(),
+                event_name: None,
+                workflow_id: Some(workflow_id.clone()),
+                execution_id: Some(snapshot_execution_id.clone()),
+                agent_loop_id: None,
+                metadata: Some(metadata),
+            };
+            if let Err(e) = bus.publish_logged(event, "workflow-policy-resumed") {
+                tracing::warn!(
+                    execution_id = %snapshot_execution_id,
+                    error = ?e,
+                    "policy-resumed event publish failed; execution continues"
+                );
+            }
+        }
         let result = coordinator.execute().await;
         match result {
             Ok(output) => Ok(WorkflowOutput {

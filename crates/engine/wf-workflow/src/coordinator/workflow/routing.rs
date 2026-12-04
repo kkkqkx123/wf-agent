@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
-use wf_core::condition::ConditionEvaluator;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult, NodeInputShape};
 use wf_execution_shared::types::execution_entity::ExecutionEntity as _;
 use wf_types::node::StaticNodeType;
@@ -39,9 +38,9 @@ impl WorkflowCoordinator {
             .iter()
             .map(|edge| (edge.condition.as_deref(), edge.target_node_id.as_str()))
             .collect();
-        // Shared fan-out with node-level routing: ordered conditions with
-        // an unconditional tail, warn-and-skip on evaluation failure.
-        ConditionEvaluator::first_matching_target(&entries, &context_map).map(str::to_string)
+        // Unified navigation entry: ordered conditions with an
+        // unconditional tail, shared with ROUTE and loop back-edges.
+        crate::navigation_resolve::first_matching_target(&entries, &context_map).map(str::to_string)
     }
 
     pub(super) async fn determine_next_node_without_output(
@@ -252,12 +251,18 @@ impl WorkflowCoordinator {
         }
     }
 
+    /// Resolve the next node through the unified navigation entry.
+    /// Handler-proposed hops share the existence check with routed hops:
+    /// unknown ids fail as routing errors so the caller routes them
+    /// through the error branch instead of advancing silently.
     pub(super) async fn determine_next_node(
         &self,
         result: &NodeExecutionResult,
     ) -> WorkflowResult<Option<String>> {
         if !result.next_node_ids.is_empty() {
-            return Ok(result.next_node_ids.first().cloned());
+            let proposed = result.next_node_ids.first().cloned().expect("non-empty");
+            crate::navigation_resolve::validate_hop(self.traversal.graph(), &proposed)?;
+            return Ok(Some(proposed));
         }
 
         let current_id = match &self.current_node_id {

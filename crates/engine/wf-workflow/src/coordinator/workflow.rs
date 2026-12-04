@@ -85,6 +85,10 @@ pub struct WorkflowCoordinator {
     /// Debug-mode breakpoints (execution input, never graph content).
     /// Empty disables the debug gate entirely; deployments never set it.
     pub(super) debug_breakpoints: Vec<crate::debug::DebugBreakpoint>,
+    /// Policy pause gate (execution input, same layer as tool approval
+    /// options, never graph content). `None` disables the gate; deployed
+    /// runs without a policy behave exactly as before.
+    pub(super) policy_pause: Option<crate::policy_pause::PolicyPausePolicy>,
     /// Per-node fan-in merge strategies parsed once at construction from
     /// the graph node configs. Only nodes with a valid strategy appear;
     /// absent means the historical source-keyed package. Parsing here keeps
@@ -244,6 +248,7 @@ impl WorkflowCoordinator {
             signal_receiver,
             skipped_nodes: HashSet::new(),
             debug_breakpoints: Vec::new(),
+            policy_pause: None,
             merge_strategy_cache,
             error_scope: None,
         })
@@ -342,6 +347,17 @@ impl WorkflowCoordinator {
         self
     }
 
+    /// Attach the policy pause gate for this run. `None` disables the
+    /// gate; the policy never enters the graph definition or the
+    /// checkpoint snapshot.
+    pub fn with_policy_pause(
+        mut self,
+        policy: Option<crate::policy_pause::PolicyPausePolicy>,
+    ) -> Self {
+        self.policy_pause = policy;
+        self
+    }
+
     pub fn completed_nodes(&self) -> &[String] {
         &self.completed_nodes
     }
@@ -414,6 +430,42 @@ impl WorkflowCoordinator {
             &serde_json::json!({
                 "node_id": node_id,
                 "position": position.label(),
+            }),
+        )
+        .await;
+        if let Some(ref mut cp) = self.checkpoint {
+            cp.on_pause(entity).await;
+        }
+    }
+
+    /// Freeze the run at a policy pause: audit the stop as a policy pause
+    /// (distinct from business, approval-wait and debug pauses), persist
+    /// a checkpoint when one is wired, and mark the approval-wait clock
+    /// so the parked wait never consumes the wall-clock budget.
+    async fn pause_at_policy_pause(
+        &mut self,
+        entity: &WorkflowExecutionEntity,
+        node_id: &str,
+        node_type: &str,
+    ) {
+        crate::execution_budgets::begin_approval_wait(entity.variables());
+        entity
+            .state
+            .write()
+            .await
+            .record_interruption(serde_json::json!({
+                "type": "policy_pause",
+                "node_id": node_id,
+                "node_type": node_type,
+            }));
+        self.emit_event(
+            self.ctx.event_bus.as_deref(),
+            wf_types::events::EventType::WorkflowExecutionPaused,
+            entity,
+            &serde_json::json!({
+                "node_id": node_id,
+                "node_type": node_type,
+                "reason": "policy_pause",
             }),
         )
         .await;
@@ -529,6 +581,21 @@ impl WorkflowCoordinator {
 
             let node_type = routing::parse_node_type(&node.node_type)?;
             let node_type_str = node.node_type.clone();
+            // Policy pause gate: execution input by node id or node type,
+            // adjacent to but independent of the interruption and debug
+            // gates. A hit freezes before execution through the checkpoint
+            // channel; with no policy the run behaves exactly as before.
+            if self
+                .policy_pause
+                .as_ref()
+                .is_some_and(|policy| policy.matches(node_id, &node_type_str))
+            {
+                self.pause_at_policy_pause(&entity, node_id, &node_type_str)
+                    .await;
+                return Err(WorkflowError::ExecutionPaused(format!(
+                    "policy pause before node '{node_id}'"
+                )));
+            }
             let checkpoint_config = timeout::node_checkpoint_config(node_id, &node.inner)?;
             let force_checkpoint_before =
                 timeout::node_force_checkpoint(&node.inner, "checkpoint_before_execute");
@@ -590,7 +657,33 @@ impl WorkflowCoordinator {
                             "debug breakpoint after node '{node_id}'"
                         )));
                     }
-                    self.current_node_id = self.determine_next_node(&output).await?;
+                    match self.determine_next_node(&output).await {
+                        Ok(next) => self.current_node_id = next,
+                        Err(navigation_error) => {
+                            // Unified navigation rejection (unknown
+                            // handler-proposed hop): route as a routing
+                            // failure through the error branch instead of
+                            // advancing silently.
+                            match self
+                                .route_node_failure(
+                                    &entity,
+                                    event_bus_ref,
+                                    node_id,
+                                    &node_type_str,
+                                    &navigation_error,
+                                )
+                                .await?
+                            {
+                                crate::error_branch::ErrorFailureAction::Continue => {}
+                                crate::error_branch::ErrorFailureAction::Suspended(suspend_err) => {
+                                    return Err(suspend_err)
+                                }
+                                crate::error_branch::ErrorFailureAction::Interrupt => {
+                                    return Err(navigation_error);
+                                }
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     self.record_node_failure(&attempt, &outcome, &node_ctx, &e)

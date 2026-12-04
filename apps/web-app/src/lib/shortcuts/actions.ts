@@ -164,6 +164,12 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
 		scope: 'ide',
 	},
 	{
+		id: 'ide.reopenClosed',
+		label: 'Reopen closed tab',
+		defaultKeys: 'Shift+Mod+t',
+		scope: 'ide',
+	},
+	{
 		id: 'ide.toggleSidebar',
 		label: 'Toggle file tree',
 		defaultKeys: 'Mod+b',

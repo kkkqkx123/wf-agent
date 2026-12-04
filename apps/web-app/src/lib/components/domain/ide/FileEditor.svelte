@@ -9,7 +9,10 @@
 	import IdeMarkdownPreview from './IdeMarkdownPreview.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import ContextMenu from '#lib/ui/components/ContextMenu.svelte';
+	import DropdownMenu from '#lib/ui/components/DropdownMenu.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
+	import { toasts } from '#lib/stores/toast.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import type { GitBadgeLevel } from '#lib/utils/git-badges';
 	import type { FileDecoration } from '#lib/ide/file-decorations';
@@ -25,6 +28,7 @@
 		diffOverflow?: boolean;
 		onOpenFullDiff?: () => void;
 		onOpenInGit?: () => void;
+		onCursorChange?: (cursor: { line: number; col: number } | null) => void;
 	}
 
 	let {
@@ -33,6 +37,7 @@
 		diffOverflow = false,
 		onOpenFullDiff,
 		onOpenInGit,
+		onCursorChange,
 	}: Props = $props();
 
 	function diffTitle(path: string, kind: string, commit?: string): string {
@@ -49,10 +54,121 @@
 	let markdownMode = $state<'source' | 'preview' | 'split'>('preview');
 	let splitPct = $state(50);
 	let splitContainer: HTMLElement | null = $state(null);
+	let tabMenu = $state<{
+		x: number;
+		y: number;
+		path: string;
+		kind: 'file' | 'diff';
+		diffKey?: string;
+	} | null>(null);
+
+	const totalTabs = $derived(ide.tabs.length + ide.diffs.length);
+
+	const overflowItems = $derived.by(() => [
+		...ide.tabs.map((tab) => ({
+			id: `file:${tab.path}`,
+			label: fileName(tab.path),
+			icon: iconForFile(tab.path),
+			selected: tab.path === ide.activePath && ide.activeDiffKey === null,
+			onselect: () => {
+				ide.activePath = tab.path;
+				ide.activeDiffKey = null;
+				cursor = null;
+			},
+		})),
+		...ide.diffs.map((diff) => ({
+			id: `diff:${diff.key}`,
+			label: diffTitle(
+				diff.path,
+				diff.base.kind,
+				diff.base.kind === 'commit' ? diff.base.commit : undefined,
+			),
+			icon: iconForFile(diff.path),
+			selected: diff.key === ide.activeDiffKey,
+			onselect: () => {
+				ide.activeDiffKey = diff.key;
+				cursor = null;
+			},
+		})),
+	]);
+
+	const tabMenuItems = $derived.by(() => {
+		if (!tabMenu) return [] as Array<{ id: string; label: string; danger?: boolean }>;
+		const items: Array<{ id: string; label: string; danger?: boolean }> = [
+			{ id: 'close', label: t('page.ide.closeTab') },
+		];
+		if (tabMenu.kind === 'file') {
+			items.push(
+				{ id: 'closeOthers', label: t('page.ide.closeOthers') },
+				{ id: 'closeAll', label: t('page.ide.closeAll') },
+			);
+		}
+		items.push({ id: 'copyPath', label: t('page.ide.copyPath') });
+		if (tabMenu.kind === 'file') {
+			items.push(
+				{ id: 'reveal', label: t('page.ide.locateInTree') },
+				{ id: 'viewDiff', label: t('page.ide.viewDiff') },
+			);
+		}
+		return items;
+	});
+
+	function openTabMenu(
+		event: MouseEvent,
+		path: string,
+		kind: 'file' | 'diff',
+		diffKey?: string,
+	): void {
+		event.preventDefault();
+		tabMenu = { x: event.clientX, y: event.clientY, path, kind, diffKey };
+	}
+
+	function copyPath(path: string): void {
+		const write = navigator.clipboard?.writeText(path);
+		if (write) {
+			void write.catch(() => {
+				toasts.error(t('page.ide.copyFailed'));
+			});
+		}
+	}
+
+	function runTabAction(id: string): void {
+		const menu = tabMenu;
+		tabMenu = null;
+		if (!menu) return;
+		if (id === 'close') {
+			if (menu.kind === 'diff' && menu.diffKey) ide.closeDiff(menu.diffKey);
+			else if (menu.kind === 'file') onRequestClose?.(menu.path);
+			return;
+		}
+		if (id === 'closeOthers') {
+			const outcome = ide.closeOtherTabs(menu.path);
+			if (outcome.kept > 0) toasts.warning(t('page.ide.closeOthersKept', { count: outcome.kept }));
+			return;
+		}
+		if (id === 'closeAll') {
+			const outcome = ide.closeAllTabs();
+			if (outcome.kept > 0) toasts.warning(t('page.ide.closeAllKept', { count: outcome.kept }));
+			return;
+		}
+		if (id === 'copyPath') {
+			copyPath(menu.path);
+			return;
+		}
+		if (id === 'reveal') {
+			ide.setSidebarOpen(true);
+			ide.requestReveal(menu.path);
+			return;
+		}
+		if (id === 'viewDiff') {
+			ide.openDiff({ path: menu.path, base: { kind: 'unstaged' } });
+		}
+	}
 
 	$effect(() => {
 		void ide.activePath;
 		cursor = null;
+		onCursorChange?.(null);
 		svgMode = 'preview';
 		markdownMode = 'preview';
 		splitPct = 50;
@@ -164,6 +280,7 @@
 					ondragstart={(e) => onDragStart(tab.path, e)}
 					ondragover={(e) => e.preventDefault()}
 					ondrop={(e) => onTabDrop(tab.path, e)}
+					oncontextmenu={(e) => openTabMenu(e, tab.path, 'file')}
 					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activePath ===
 					tab.path
 						? 'border-primary bg-primary/10'
@@ -209,6 +326,7 @@
 					role="tab"
 					tabindex={0}
 					aria-selected={ide.activeDiffKey === diff.key}
+					oncontextmenu={(e) => openTabMenu(e, diff.path, 'diff', diff.key)}
 					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activeDiffKey ===
 					diff.key
 						? 'border-primary bg-primary/10'
@@ -243,6 +361,23 @@
 					/>
 				</div>
 			{/each}
+			<IconButton
+				icon="history"
+				label={t('page.ide.reopenClosed')}
+				compact
+				variant="ghost"
+				disabled={ide.recentlyClosed.length === 0}
+				onclick={() => {
+					if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
+				}}
+			/>
+			{#if totalTabs > 6}
+				<DropdownMenu items={overflowItems} label={t('page.ide.moreTabs')} width="16rem">
+					{#snippet trigger()}
+						<Icon name="chevron-down" size={14} class="text-muted-foreground" />
+					{/snippet}
+				</DropdownMenu>
+			{/if}
 			{#if ide.dirtyPaths.length > 0}
 				<Button size="sm" variant="ghost" onclick={() => void ide.saveAll()}>
 					{t('page.ide.saveAll')}
@@ -378,7 +513,10 @@
 									if (!active.isBinary && !active.saving) void ide.saveFile(active.path);
 								}}
 								onCursor={(line, col) => {
-									if (ide.activePath === active.path) cursor = { line, col };
+									if (ide.activePath === active.path) {
+										cursor = { line, col };
+										onCursorChange?.(cursor);
+									}
 								}}
 							/>
 						{/snippet}
@@ -443,3 +581,14 @@
 		{/if}
 	{/if}
 </div>
+
+{#if tabMenu}
+	<ContextMenu
+		x={tabMenu.x}
+		y={tabMenu.y}
+		title={t('page.ide.tabMenuTitle')}
+		items={tabMenuItems}
+		onaction={runTabAction}
+		onclose={() => (tabMenu = null)}
+	/>
+{/if}

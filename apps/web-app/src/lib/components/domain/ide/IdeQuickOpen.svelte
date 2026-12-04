@@ -1,0 +1,354 @@
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import Icon from '#lib/ui/icons/Icon.svelte';
+	import type { IconName } from '#lib/ui/icons/paths';
+	import { ide } from '#lib/stores/ide.svelte';
+	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
+	import { t } from '#lib/i18n';
+
+	interface Props {
+		open?: boolean;
+	}
+
+	let { open = $bindable(false) }: Props = $props();
+
+	interface QuickItem {
+		id: string;
+		label: string;
+		hint: string;
+		icon: IconName;
+		run: () => void;
+	}
+
+	let query = $state('');
+	let rawIndex = $state(0);
+	let inputEl: HTMLInputElement | null = $state(null);
+	let fileEntries = $state<FsTreeIndex['entries']>([]);
+	let truncated = $state(false);
+	let loadingIndex = $state(false);
+	let loadedRoot = $state('');
+
+	const commandMode = $derived(query.trimStart().startsWith('>'));
+	const needle = $derived(commandMode ? query.trimStart().slice(1).trim() : query.trim());
+
+	/** Split a `path:line:col` target without treating Windows-like colons
+	 * specially; quick open only addresses workspace-relative paths. */
+	function parseTarget(raw: string): { path: string; line: number | null; col: number | null } {
+		const match = /^(.*?)(?::(\d+))?(?::(\d+))?$/.exec(raw);
+		if (!match) return { path: raw, line: null, col: null };
+		return {
+			path: match[1] || raw,
+			line: match[2] ? Number(match[2]) : null,
+			col: match[3] ? Number(match[3]) : null,
+		};
+	}
+
+	function close(): void {
+		open = false;
+	}
+
+	function openTarget(raw: string): void {
+		const target = parseTarget(raw);
+		if (!target.path) return;
+		close();
+		void ide.openFile(target.path, false, target.line, target.col);
+	}
+
+	const commands = $derived<QuickItem[]>([
+		{
+			id: 'cmd:search',
+			label: t('page.ide.searchTitle'),
+			hint: t('page.ide.searchDesc'),
+			icon: 'search',
+			run: () => {
+				close();
+				ide.setSidebarOpen(true);
+				ide.sidebarView = 'search';
+				ide.searchTab = 'content';
+			},
+		},
+		{
+			id: 'cmd:sidebar',
+			label: t('page.ide.commandToggleSidebar'),
+			hint: t('page.ide.sidebarFiles'),
+			icon: 'panel-left',
+			run: () => {
+				close();
+				ide.setSidebarOpen(!ide.sidebarOpen);
+			},
+		},
+		{
+			id: 'cmd:terminal',
+			label: t('page.ide.commandToggleTerminal'),
+			hint: t('page.ide.showTerminal'),
+			icon: 'terminal',
+			run: () => {
+				close();
+				ide.setTerminalOpen(!ide.terminalOpen);
+			},
+		},
+		{
+			id: 'cmd:history',
+			label: t('page.ide.commandToggleHistory'),
+			hint: t('page.ide.historyTitle'),
+			icon: 'history',
+			run: () => {
+				close();
+				ide.setHistoryOpen(!ide.historyOpen);
+			},
+		},
+		{
+			id: 'cmd:save',
+			label: t('page.ide.saveFile'),
+			hint: t('page.ide.saveAll'),
+			icon: 'check',
+			run: () => {
+				close();
+				ide.requestCommand('saveFile');
+			},
+		},
+		{
+			id: 'cmd:saveAll',
+			label: t('page.ide.saveAll'),
+			hint: '',
+			icon: 'check-circle',
+			run: () => {
+				close();
+				ide.requestCommand('saveAll');
+			},
+		},
+		{
+			id: 'cmd:newFile',
+			label: t('page.ide.newFile'),
+			hint: '',
+			icon: 'plus',
+			run: () => {
+				close();
+				ide.setSidebarOpen(true);
+				ide.requestRootCreate(false);
+			},
+		},
+		{
+			id: 'cmd:newFolder',
+			label: t('page.ide.newFolder'),
+			hint: '',
+			icon: 'folder',
+			run: () => {
+				close();
+				ide.setSidebarOpen(true);
+				ide.requestRootCreate(true);
+			},
+		},
+		{
+			id: 'cmd:reveal',
+			label: t('page.ide.locateInTree'),
+			hint: '',
+			icon: 'folder',
+			run: () => {
+				close();
+				ide.requestCommand('reveal');
+			},
+		},
+		{
+			id: 'cmd:git',
+			label: t('page.ide.commandGoGit'),
+			hint: '',
+			icon: 'git-commit',
+			run: () => {
+				close();
+				void goto(resolve('/git'));
+			},
+		},
+		{
+			id: 'cmd:settings',
+			label: t('page.ide.commandSettings'),
+			hint: '',
+			icon: 'sliders',
+			run: () => {
+				close();
+				void goto(resolve('/settings'));
+			},
+		},
+	]);
+
+	const items = $derived.by<QuickItem[]>(() => {
+		if (commandMode) {
+			const filtered = needle
+				? commands.filter(
+						(item) =>
+							item.label.toLowerCase().includes(needle.toLowerCase()) ||
+							item.hint.toLowerCase().includes(needle.toLowerCase()),
+					)
+				: commands;
+			return filtered;
+		}
+		if (needle.length < 2) {
+			return ide.tabs
+				.slice()
+				.reverse()
+				.slice(0, 8)
+				.map((tab) => ({
+					id: `recent:${tab.path}`,
+					label: tab.path.split('/').pop() ?? tab.path,
+					hint: tab.path,
+					icon: 'file' as IconName,
+					run: () => openTarget(tab.path),
+				}));
+		}
+		return filterFsTree(fileEntries, needle, 14)
+			.filter((entry) => !entry.is_dir)
+			.map((entry) => ({
+				id: `file:${entry.path}`,
+				label: entry.path.split('/').pop() ?? entry.path,
+				hint: entry.path,
+				icon: 'file' as IconName,
+				run: () => openTarget(entry.path),
+			}));
+	});
+
+	const activeIndex = $derived(Math.min(rawIndex, Math.max(0, items.length - 1)));
+
+	const sectionLabel = $derived(
+		commandMode
+			? t('page.ide.quickOpenCommands')
+			: needle.length < 2
+				? t('page.ide.quickOpenRecent')
+				: '',
+	);
+
+	async function loadIndex(): Promise<void> {
+		const root = ide.root || 'workspace';
+		if (loadedRoot === root && fileEntries.length > 0) return;
+		loadingIndex = true;
+		try {
+			const index = await getFsTreeIndex(root);
+			fileEntries = index.entries;
+			truncated = index.truncated;
+			loadedRoot = root;
+		} catch {
+			fileEntries = [];
+			truncated = false;
+		} finally {
+			loadingIndex = false;
+		}
+	}
+
+	function onkeydown(event: KeyboardEvent): void {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			close();
+		} else if (event.key === 'ArrowDown') {
+			event.preventDefault();
+			rawIndex = (activeIndex + 1) % Math.max(1, items.length);
+		} else if (event.key === 'ArrowUp') {
+			event.preventDefault();
+			rawIndex = (activeIndex - 1 + items.length) % Math.max(1, items.length);
+		} else if (event.key === 'Enter') {
+			event.preventDefault();
+			items[activeIndex]?.run();
+		}
+	}
+
+	let wasOpen = false;
+	$effect(() => {
+		if (open === wasOpen) return;
+		wasOpen = open;
+		if (!open) return;
+		query = '';
+		rawIndex = 0;
+		untrack(() => {
+			void loadIndex();
+			void tick().then(() => inputEl?.focus());
+		});
+	});
+
+	$effect(() => {
+		// Keep the highlight inside range when results shrink.
+		if (rawIndex > items.length - 1) rawIndex = Math.max(0, items.length - 1);
+	});
+</script>
+
+{#if open}
+	<div
+		class="fixed inset-0 z-50 flex items-start justify-center bg-black/35 px-4 pt-[10vh]"
+		role="presentation"
+		onclick={(event) => {
+			if (event.target === event.currentTarget) close();
+		}}
+	>
+		<div
+			class="animate-ide-pop w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+			role="dialog"
+			aria-modal="true"
+			aria-label={t('page.ide.quickOpenTitle')}
+		>
+			<div class="flex items-center gap-2 border-b border-border px-3">
+				<Icon
+					name={commandMode ? 'command' : 'search'}
+					size={15}
+					class="shrink-0 text-muted-foreground"
+				/>
+				<input
+					bind:this={inputEl}
+					bind:value={query}
+					{onkeydown}
+					placeholder={commandMode
+						? t('layout.commandPalette.commandPlaceholder')
+						: t('page.ide.quickOpenPlaceholder')}
+					aria-label={t('page.ide.quickOpenTitle')}
+					class="h-11 min-w-0 flex-1 bg-transparent text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+				/>
+				<kbd
+					class="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground"
+				>
+					Esc
+				</kbd>
+			</div>
+
+			<div class="max-h-80 overflow-y-auto p-1">
+				{#if sectionLabel}
+					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
+						{sectionLabel}
+					</p>
+				{/if}
+				{#if loadingIndex && needle.length >= 2 && !commandMode}
+					<p class="px-2 py-6 text-center text-caption text-muted-foreground">
+						{t('common.loading')}
+					</p>
+				{:else if items.length === 0}
+					<p class="px-2 py-6 text-center text-caption text-muted-foreground">
+						{commandMode ? t('layout.commandPalette.noCommands') : t('page.ide.quickOpenEmpty')}
+					</p>
+				{:else}
+					{#each items as item, index (item.id)}
+						<button
+							type="button"
+							onclick={item.run}
+							onmouseenter={() => (rawIndex = index)}
+							class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors {index ===
+							activeIndex
+								? 'bg-accent text-accent-foreground'
+								: 'hover:bg-accent/60'}"
+						>
+							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />
+							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>
+							<span class="shrink-0 truncate text-micro text-muted-foreground">{item.hint}</span>
+						</button>
+					{/each}
+					{#if truncated && !commandMode}
+						<p class="px-2 py-1 text-micro text-muted-foreground">
+							{t('page.ide.quickOpenTruncated')}
+						</p>
+					{/if}
+				{/if}
+			</div>
+
+			<p class="border-t border-border px-3 py-1 text-micro text-muted-foreground">
+				{t('page.ide.quickOpenHint')} · &gt;
+				{t('layout.commandPalette.commandMode')}
+			</p>
+		</div>
+	</div>
+{/if}

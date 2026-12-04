@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
@@ -15,6 +16,7 @@
 	import { ide, type IdeCommand } from '#lib/stores/ide.svelte';
 	import type { AgentLoop, Execution, Workflow } from '#lib/types/models';
 	import { ui } from '#lib/stores/ui.svelte';
+	import { preferences } from '#lib/stores/preferences.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t, type MessageKey } from '#lib/i18n';
 
@@ -28,6 +30,7 @@
 		Workflows: 'layout.commandPalette.groupWorkflows',
 		'Agent loops': 'layout.commandPalette.groupLoops',
 		Search: 'layout.commandPalette.groupSearch',
+		Commands: 'layout.commandPalette.commandMode',
 	};
 
 	interface CommandItem {
@@ -41,6 +44,7 @@
 
 	let query = $state('');
 	let rawIndex = $state(0);
+	const commandMode = $derived(query.trimStart().startsWith('>'));
 	let executions = $state<Execution[]>([]);
 	let workflows = $state<Workflow[]>([]);
 	let agentLoops = $state<AgentLoop[]>([]);
@@ -72,7 +76,7 @@
 
 	$effect(() => {
 		const needle = query.trim();
-		if (!ui.commandOpen || needle.length < 2) {
+		if (!ui.commandOpen || commandMode || needle.length < 2) {
 			fileHits = [];
 			fileTruncated = false;
 			return;
@@ -101,7 +105,7 @@
 
 	$effect(() => {
 		const needle = query.trim();
-		if (!needle) {
+		if (commandMode || !needle) {
 			remoteHits = [];
 			return;
 		}
@@ -121,7 +125,124 @@
 		};
 	});
 
+	function dismiss(): void {
+		ui.setCommandOpen(false);
+	}
+
+	function runIdeCommand(command: IdeCommand): void {
+		dismiss();
+		ide.requestCommand(command);
+		if (!page.url.pathname.startsWith('/ide')) void goto(resolve('/ide'));
+	}
+
+	function runIdeToggle(panel: 'sidebar' | 'terminal' | 'history'): void {
+		dismiss();
+		if (!page.url.pathname.startsWith('/ide')) {
+			void goto(resolve('/ide'));
+			return;
+		}
+		if (panel === 'sidebar') ide.setSidebarOpen(!ide.sidebarOpen);
+		else if (panel === 'terminal') ide.setTerminalOpen(!ide.terminalOpen);
+		else ide.setHistoryOpen(!ide.historyOpen);
+	}
+
+	const commandItems = $derived<CommandItem[]>([
+		{
+			id: 'cmd:quickOpen',
+			label: t('layout.commandPalette.commandQuickOpen'),
+			group: 'Commands',
+			icon: 'search',
+			hint: 'Mod+P',
+			run: () => runIdeCommand('quickOpen'),
+		},
+		{
+			id: 'cmd:search',
+			label: t('layout.commandPalette.commandSearch'),
+			group: 'Commands',
+			icon: 'search',
+			hint: 'Shift+Mod+F',
+			run: () => runIdeCommand('focusSearch'),
+		},
+		{
+			id: 'cmd:sidebar',
+			label: t('layout.commandPalette.commandToggleSidebar'),
+			group: 'Commands',
+			icon: 'panel-left',
+			hint: 'Mod+B',
+			run: () => runIdeToggle('sidebar'),
+		},
+		{
+			id: 'cmd:terminal',
+			label: t('layout.commandPalette.commandToggleTerminal'),
+			group: 'Commands',
+			icon: 'terminal',
+			hint: 'Mod+J',
+			run: () => runIdeToggle('terminal'),
+		},
+		{
+			id: 'cmd:history',
+			label: t('layout.commandPalette.commandToggleHistory'),
+			group: 'Commands',
+			icon: 'history',
+			hint: '',
+			run: () => runIdeToggle('history'),
+		},
+		{
+			id: 'cmd:saveAll',
+			label: t('layout.commandPalette.commandSaveAll'),
+			group: 'Commands',
+			icon: 'check',
+			hint: 'Shift+Mod+S',
+			run: () => runIdeCommand('saveAll'),
+		},
+		{
+			id: 'cmd:theme',
+			label: t('layout.commandPalette.commandToggleTheme'),
+			group: 'Commands',
+			icon: 'sun',
+			hint: '',
+			run: () => {
+				dismiss();
+				preferences.setTheme(preferences.theme === 'dark' ? 'light' : 'dark');
+			},
+		},
+		{
+			id: 'cmd:help',
+			label: t('layout.commandPalette.commandHelp'),
+			group: 'Commands',
+			icon: 'info',
+			hint: '?',
+			run: () => {
+				dismiss();
+				ui.setHelpOpen(true);
+			},
+		},
+		{
+			id: 'cmd:settings',
+			label: t('layout.commandPalette.commandSettings'),
+			group: 'Commands',
+			icon: 'sliders',
+			hint: '',
+			run: () => {
+				dismiss();
+				void goto(resolve('/settings'));
+			},
+		},
+	]);
+
 	const items = $derived.by<CommandItem[]>(() => {
+		const needle = commandMode
+			? query.trimStart().slice(1).trim().toLowerCase()
+			: query.trim().toLowerCase();
+
+		if (commandMode) {
+			if (!needle) return commandItems;
+			return commandItems.filter(
+				(item) =>
+					item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
+			);
+		}
+
 		const nav: CommandItem[] = NAV_ITEMS.map((item) => ({
 			id: `nav:${item.href}`,
 			label: item.label(),
@@ -231,13 +352,13 @@
 				{
 					id: 'ide:saveFile',
 					label: t('page.ide.saveFile'),
-					icon: 'save' as IconName,
+					icon: 'check' as IconName,
 					command: 'saveFile',
 				},
 				{
 					id: 'ide:saveAll',
 					label: t('page.ide.saveAll'),
-					icon: 'save' as IconName,
+					icon: 'check-circle' as IconName,
 					command: 'saveAll',
 				},
 				{
@@ -317,7 +438,6 @@
 		}));
 
 		const all = [...nav, ...ideCommands, ...files, ...execs, ...flows, ...loops, ...remote];
-		const needle = query.trim().toLowerCase();
 		if (!needle) return all.filter((item) => item.group === 'Navigate' || item.group === 'IDE');
 		return all.filter(
 			(item) =>
@@ -374,13 +494,15 @@
 	<div {onkeydown} role="presentation">
 		<div class="relative">
 			<Icon
-				name="search"
+				name={commandMode ? 'command' : 'search'}
 				size={15}
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
 			<input
 				bind:value={query}
-				placeholder={t('layout.commandPalette.placeholder')}
+				placeholder={commandMode
+					? t('layout.commandPalette.commandPlaceholder')
+					: t('layout.commandPalette.placeholder')}
 				aria-label={t('layout.commandPalette.searchLabel')}
 				class="h-9 w-full rounded-md border border-input bg-card pl-8 pr-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 			/>
@@ -389,7 +511,9 @@
 		<div class="mt-2 max-h-80 overflow-y-auto">
 			{#if flat.length === 0}
 				<p class="px-2 py-6 text-center text-caption text-muted-foreground">
-					{t('layout.commandPalette.noMatches')}
+					{commandMode
+						? t('layout.commandPalette.noCommands')
+						: t('layout.commandPalette.noMatches')}
 				</p>
 			{:else}
 				{#each grouped as group (group.name)}

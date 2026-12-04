@@ -60,7 +60,7 @@
 		setTabName,
 		type RecentDirectory,
 	} from '#lib/api/client';
-	import { t, message } from '#lib/i18n';
+	import { t, message, type MessageKey } from '#lib/i18n';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 
 	const SECTIONS = [
@@ -100,6 +100,97 @@
 			icon: 'archive',
 		},
 	] as const;
+
+	type SectionId = (typeof SECTIONS)[number]['id'];
+
+	interface SettingsTopic {
+		section: SectionId;
+		label: MessageKey;
+		keywords: string[];
+	}
+
+	const SETTINGS_TOPICS: SettingsTopic[] = [
+		{
+			section: 'appearance',
+			label: 'page.settings.theme',
+			keywords: ['theme', 'dark', 'light', 'system', '主题', '暗色', '亮色', '外观'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.typeDensity',
+			keywords: ['density', 'compact', 'comfortable', '密度', '紧凑'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.toolOutput',
+			keywords: ['tool output', 'preview', 'summary', '工具输出', '摘要'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.accessibility',
+			keywords: ['accessibility', 'motion', 'contrast', '无障碍', '动效'],
+		},
+		{
+			section: 'shortcuts',
+			label: 'page.settings.shortcuts',
+			keywords: ['shortcut', 'keybinding', 'hotkey', '快捷键', '键位'],
+		},
+		{
+			section: 'execution',
+			label: 'page.settings.executionDefaults',
+			keywords: ['execution', 'default', 'agent', 'workflow', '执行', '默认'],
+		},
+		{
+			section: 'execution',
+			label: 'page.settings.autoTitleMode',
+			keywords: ['auto title', 'title', '自动标题'],
+		},
+		{
+			section: 'execution',
+			label: 'page.settings.paging',
+			keywords: ['page size', 'paging', '分页', '每页'],
+		},
+		{
+			section: 'notifications',
+			label: 'page.settings.notifications',
+			keywords: ['notification', 'toast', 'alert', '通知', '提醒'],
+		},
+		{
+			section: 'workspace',
+			label: 'page.settings.collapseSidebar',
+			keywords: ['sidebar', 'workspace', 'inspector', '侧栏', '工作区', '检查器'],
+		},
+		{
+			section: 'remote',
+			label: 'page.settings.remoteServers',
+			keywords: ['remote', 'server', 'ssh', '远程', '服务器'],
+		},
+		{
+			section: 'portability',
+			label: 'page.settings.backup',
+			keywords: ['backup', 'export', 'import', '备份', '导出', '导入'],
+		},
+		{
+			section: 'portability',
+			label: 'page.settings.retention',
+			keywords: ['retention', 'cleanup', '保留', '清理'],
+		},
+	];
+
+	let settingsQuery = $state('');
+
+	const searchResults = $derived.by(() => {
+		const needle = settingsQuery.trim().toLowerCase();
+		if (!needle) return [];
+		return SETTINGS_TOPICS.filter((topic) => {
+			if (t(topic.label).toLowerCase().includes(needle)) return true;
+			return topic.keywords.some((keyword) => keyword.toLowerCase().includes(needle));
+		});
+	});
+
+	function sectionLabel(id: SectionId): string {
+		return SECTIONS.find((item) => item.id === id)?.label() ?? id;
+	}
 
 	const requestedSection = parseListParams(page.url as unknown as URL).tab;
 	let section = $state<(typeof SECTIONS)[number]['id']>(
@@ -267,7 +358,10 @@
 		try {
 			retention = await loadRetentionSettings();
 		} catch (error) {
-			toasts.error(t('page.settings.serverPrefsUnavailable'), error instanceof Error ? error.message : String(error));
+			toasts.error(
+				t('page.settings.serverPrefsUnavailable'),
+				error instanceof Error ? error.message : String(error),
+			);
 		} finally {
 			retentionLoading = false;
 		}
@@ -279,7 +373,10 @@
 			retention = await saveRetentionSettings(retention);
 			toasts.success(t('page.settings.retentionSaved'));
 		} catch (error) {
-			toasts.error(t('page.settings.retentionSaveFailed'), error instanceof Error ? error.message : String(error));
+			toasts.error(
+				t('page.settings.retentionSaveFailed'),
+				error instanceof Error ? error.message : String(error),
+			);
 		} finally {
 			retentionBusy = false;
 		}
@@ -297,7 +394,10 @@
 				triggers: report.trigger_executions_removed,
 			});
 		} catch (error) {
-			toasts.error(t('page.settings.retentionScanFailed'), error instanceof Error ? error.message : String(error));
+			toasts.error(
+				t('page.settings.retentionScanFailed'),
+				error instanceof Error ? error.message : String(error),
+			);
 		} finally {
 			retentionBusy = false;
 		}
@@ -510,23 +610,81 @@
 	<div
 		class="grid min-h-0 flex-1 gap-3 overflow-hidden px-4 pb-4 lg:grid-cols-[14rem_minmax(0,1fr)]"
 	>
-		<nav class="space-y-1 overflow-y-auto">
-			{#each SECTIONS as item (item.id)}
-				<button
-					type="button"
-					onclick={() => (section = item.id)}
-					class={cn(
-						'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
-						section === item.id
-							? 'bg-accent font-medium text-accent-foreground'
-							: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-					)}
-				>
-					<Icon name={item.icon} size={15} />
-					<span class="truncate">{item.label()}</span>
-				</button>
-			{/each}
-		</nav>
+		<div class="space-y-2">
+			<div class="relative">
+				<Icon
+					name="search"
+					size={13}
+					class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
+				/>
+				<input
+					bind:value={settingsQuery}
+					placeholder={t('page.settings.searchPlaceholder')}
+					aria-label={t('page.settings.searchPlaceholder')}
+					class="h-8 w-full rounded-md border border-input bg-card pr-7 pl-7 text-caption text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				/>
+				{#if settingsQuery}
+					<button
+						type="button"
+						class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+						aria-label={t('common.close')}
+						onclick={() => (settingsQuery = '')}
+					>
+						<Icon name="x" size={12} />
+					</button>
+				{/if}
+			</div>
+
+			<nav class="space-y-1 overflow-y-auto">
+				{#if settingsQuery.trim()}
+					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
+						{t('page.settings.searchResults')}
+					</p>
+					{#if searchResults.length === 0}
+						<p class="px-2 py-2 text-caption text-muted-foreground">
+							{t('page.settings.searchEmpty', { query: settingsQuery.trim() })}
+						</p>
+					{:else}
+						{#each searchResults as result (`${result.section}:${result.label}`)}
+							<button
+								type="button"
+								onclick={() => {
+									section = result.section;
+									settingsQuery = '';
+								}}
+								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent/60"
+							>
+								<Icon
+									name={SECTIONS.find((item) => item.id === result.section)?.icon ?? 'sliders'}
+									size={14}
+									class="shrink-0 text-muted-foreground"
+								/>
+								<span class="min-w-0 flex-1 truncate">{t(result.label)}</span>
+								<span class="shrink-0 truncate text-micro text-muted-foreground">
+									{sectionLabel(result.section)}
+								</span>
+							</button>
+						{/each}
+					{/if}
+				{:else}
+					{#each SECTIONS as item (item.id)}
+						<button
+							type="button"
+							onclick={() => (section = item.id)}
+							class={cn(
+								'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+								section === item.id
+									? 'bg-accent font-medium text-accent-foreground'
+									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+							)}
+						>
+							<Icon name={item.icon} size={15} />
+							<span class="truncate">{item.label()}</span>
+						</button>
+					{/each}
+				{/if}
+			</nav>
+		</div>
 
 		<div class="min-h-0 overflow-y-auto pb-2">
 			{#if section === 'appearance'}
@@ -728,7 +886,10 @@
 									})}
 								</p>
 							{/if}
-							<Card title={t('page.settings.retention')} description={t('page.settings.retentionDesc')}>
+							<Card
+								title={t('page.settings.retention')}
+								description={t('page.settings.retentionDesc')}
+							>
 								<Switch
 									checked={retention.enabled}
 									label={t('page.settings.retentionEnabled')}
@@ -806,7 +967,11 @@
 									</label>
 								</div>
 								<div class="mt-3 flex flex-wrap gap-2">
-									<Button size="sm" disabled={retentionBusy || retentionLoading} onclick={() => void saveRetention()}>
+									<Button
+										size="sm"
+										disabled={retentionBusy || retentionLoading}
+										onclick={() => void saveRetention()}
+									>
 										{t('page.settings.retentionSave')}
 									</Button>
 									<Button
@@ -815,7 +980,9 @@
 										disabled={retentionBusy || retentionLoading}
 										onclick={() => void previewRetention()}
 									>
-										{retentionBusy ? t('page.settings.retentionScanning') : t('page.settings.retentionScan')}
+										{retentionBusy
+											? t('page.settings.retentionScanning')
+											: t('page.settings.retentionScan')}
 									</Button>
 								</div>
 								{#if retentionScanResult}

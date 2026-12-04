@@ -214,3 +214,26 @@
 	--text-small: calc(0.75rem * var(--font-scale));
 	--text-micro: calc(0.6875rem * var(--font-scale));
 }
+
+/* Workbench overlays enter with a short, low-amplitude motion so the focus
+ * shift is legible without adding visual noise. */
+@keyframes ide-pop-in {
+	from {
+		opacity: 0;
+		transform: translateY(-6px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+.animate-ide-pop {
+	animation: ide-pop-in 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.animate-ide-pop {
+		animation: none;
+	}
+}

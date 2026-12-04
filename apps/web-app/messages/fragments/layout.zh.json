@@ -60,5 +60,17 @@
 	"layout.shortcuts.remapped": "{action} 已重新映射为 {keys}。",
 	"layout.shortcuts.restored": "{action} 已恢复为默认绑定。",
 	"layout.shortcuts.disabledMessage": "{action} 已禁用。",
-	"layout.sidebar.resize": "调整侧边栏宽度"
+	"layout.sidebar.resize": "调整侧边栏宽度",
+	"layout.commandPalette.commandMode": "命令",
+	"layout.commandPalette.commandPlaceholder": "输入命令…",
+	"layout.commandPalette.noCommands": "没有匹配的命令",
+	"layout.commandPalette.commandQuickOpen": "快速打开文件",
+	"layout.commandPalette.commandSearch": "搜索文件内容",
+	"layout.commandPalette.commandToggleSidebar": "切换侧边栏",
+	"layout.commandPalette.commandToggleTerminal": "切换终端",
+	"layout.commandPalette.commandToggleHistory": "切换历史面板",
+	"layout.commandPalette.commandSaveAll": "保存全部文件",
+	"layout.commandPalette.commandToggleTheme": "切换亮色与暗色主题",
+	"layout.commandPalette.commandHelp": "显示帮助",
+	"layout.commandPalette.commandSettings": "打开设置"
 }

@@ -3,7 +3,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { releaseFileModel, retargetFileModel } from '#lib/ide/editor-models';
 import { diffKeyFor, type DiffBase, type DiffTarget } from '#lib/ide/diff-tabs';
 import { listFs, readFsFile, writeFsFile, languageForPath } from '#lib/services/fs';
-import { listFiles } from '#lib/services/git';
+import { getMeta, getStatus, listFiles, type RepoMeta, type StatusCounts } from '#lib/services/git';
 import { aggregateBadges, badgeForFile, type GitBadgeLevel } from '#lib/utils/git-badges';
 import {
 	resolveDirDecoration,
@@ -144,7 +144,7 @@ export interface IdeClipboard {
 	paths: string[];
 }
 
-export type IdeSidebarView = 'tree' | 'search';
+export type IdeSidebarView = 'tree' | 'search' | 'outline';
 
 export class IdeStore {
 	dirs = $state<SvelteMap<string, IdeDirState>>(new SvelteMap());
@@ -175,6 +175,12 @@ export class IdeStore {
 	sidebarView = $state<IdeSidebarView>('tree');
 	searchTab = $state<'files' | 'content'>('files');
 	historyOpen = $state(false);
+	/** Centered quick-open overlay, toggled by Mod+P. */
+	quickOpenOpen = $state(false);
+	/** Most recently closed file tabs, newest last; bounded for session use. */
+	recentlyClosed = $state<string[]>([]);
+	gitMeta = $state<RepoMeta | null>(null);
+	gitCounts = $state<StatusCounts | null>(null);
 	/** Bumped after saves and git writes so gutter and history refresh. */
 	gitRefreshSeq = $state(0);
 
@@ -726,11 +732,16 @@ export class IdeStore {
 		}
 	}
 
+	private rememberClosed(path: string): void {
+		this.recentlyClosed = [...this.recentlyClosed.filter((item) => item !== path), path].slice(-10);
+	}
+
 	closeFile(path: string): boolean {
 		const tab = this.tabs.find((t) => t.path === path);
 		if (!tab) return true;
 		if (tab.content !== tab.original) return false;
 		this.tabs = this.tabs.filter((t) => t.path !== path);
+		this.rememberClosed(path);
 		releaseFileModel(path);
 		this.problems.delete(path);
 		if (this.activePath === path) {
@@ -741,7 +752,9 @@ export class IdeStore {
 	}
 
 	forceClose(path: string): void {
+		const existed = this.tabs.some((t) => t.path === path);
 		this.tabs = this.tabs.filter((t) => t.path !== path);
+		if (existed) this.rememberClosed(path);
 		this.dropDiffsForPath(path);
 		releaseFileModel(path);
 		this.problems.delete(path);
@@ -750,6 +763,42 @@ export class IdeStore {
 		}
 		this.clearDraft(path);
 		this.persistTabs();
+	}
+
+	/** Close every clean tab except `path`; dirty tabs stay open. */
+	closeOtherTabs(path: string): { closed: number; kept: number } {
+		const targets = this.tabs.filter((t) => t.path !== path && t.content === t.original);
+		for (const tab of targets) this.forceClose(tab.path);
+		this.activePath = path;
+		this.persistTabs();
+		return {
+			closed: targets.length,
+			kept: this.tabs.filter((t) => t.path !== path).length,
+		};
+	}
+
+	/** Close every clean tab; dirty tabs stay open. */
+	closeAllTabs(): { closed: number; kept: number } {
+		const targets = this.tabs.filter((t) => t.content === t.original);
+		for (const tab of targets) this.forceClose(tab.path);
+		return { closed: targets.length, kept: this.tabs.length };
+	}
+
+	/** Restore the most recently closed tab and focus it. */
+	reopenClosed(): string | null {
+		for (let index = this.recentlyClosed.length - 1; index >= 0; index -= 1) {
+			const path = this.recentlyClosed[index];
+			if (!path) continue;
+			this.recentlyClosed = this.recentlyClosed.filter((item) => item !== path);
+			if (this.tabs.some((t) => t.path === path)) {
+				this.activePath = path;
+				this.persistTabs();
+				return path;
+			}
+			void this.openFile(path, false);
+			return path;
+		}
+		return null;
 	}
 
 	setTerminalOpen(open: boolean): void {
@@ -993,21 +1042,27 @@ export class IdeStore {
 		this.uploadRequest = { dir, nonce: (this.uploadRequest?.nonce ?? 0) + 1 };
 	}
 
-	/** Refresh the version-status table from the git change list. Never throws. */
+	/** Refresh the version-status table, repository meta and counts. Never throws. */
 	async refreshGitStatus(): Promise<void> {
-		try {
-			const files = await listFiles();
-			const next = new SvelteMap<string, GitBadgeLevel>();
-			for (const file of files) {
-				const level = badgeForFile(file);
-				if (level) next.set(file.path, level);
-			}
-			this.gitBadges = next;
-			this.gitBadgesAvailable = true;
-		} catch {
+		const [files, meta, counts] = await Promise.all([
+			listFiles().catch(() => null),
+			getMeta().catch(() => null),
+			getStatus().catch(() => null),
+		]);
+		this.gitMeta = meta;
+		this.gitCounts = counts;
+		if (files === null) {
 			this.gitBadges = new SvelteMap<string, GitBadgeLevel>();
 			this.gitBadgesAvailable = false;
+			return;
 		}
+		const next = new SvelteMap<string, GitBadgeLevel>();
+		for (const file of files) {
+			const level = badgeForFile(file);
+			if (level) next.set(file.path, level);
+		}
+		this.gitBadges = next;
+		this.gitBadgesAvailable = true;
 	}
 
 	/** Record Monaco marker counts for one file. Zero counts clear the entry. */

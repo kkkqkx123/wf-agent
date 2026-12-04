@@ -60,5 +60,17 @@
 	"layout.shortcuts.remapped": "{action} remapped to {keys}.",
 	"layout.shortcuts.restored": "{action} restored to its default binding.",
 	"layout.shortcuts.disabledMessage": "{action} disabled.",
-	"layout.sidebar.resize": "Resize sidebar"
+	"layout.sidebar.resize": "Resize sidebar",
+	"layout.commandPalette.commandMode": "Commands",
+	"layout.commandPalette.commandPlaceholder": "Type a command…",
+	"layout.commandPalette.noCommands": "No matching commands",
+	"layout.commandPalette.commandQuickOpen": "Quick open file",
+	"layout.commandPalette.commandSearch": "Search contents",
+	"layout.commandPalette.commandToggleSidebar": "Toggle sidebar",
+	"layout.commandPalette.commandToggleTerminal": "Toggle terminal",
+	"layout.commandPalette.commandToggleHistory": "Toggle history",
+	"layout.commandPalette.commandSaveAll": "Save all files",
+	"layout.commandPalette.commandToggleTheme": "Toggle light and dark theme",
+	"layout.commandPalette.commandHelp": "Show help",
+	"layout.commandPalette.commandSettings": "Open settings"
 }

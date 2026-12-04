@@ -15,6 +15,7 @@ export interface IdeShortcutHandlers {
 	saveFile(): void;
 	saveAll(): void;
 	closeTab(): void;
+	reopenClosed(): void;
 	toggleSidebar(): void;
 	toggleTerminal(): void;
 	quickOpen(): void;
@@ -74,6 +75,7 @@ export function registerIdeShortcuts(
 	bind('ide.saveFile', (h) => h.saveFile());
 	bind('ide.saveAll', (h) => h.saveAll());
 	bind('ide.closeTab', (h) => h.closeTab());
+	bind('ide.reopenClosed', (h) => h.reopenClosed());
 	bind('ide.toggleSidebar', (h) => h.toggleSidebar());
 	bind('ide.toggleTerminal', (h) => h.toggleTerminal());
 	bind('ide.quickOpen', (h) => h.quickOpen());

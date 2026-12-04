@@ -3,7 +3,6 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
@@ -17,6 +16,9 @@
 	import IdeSearchPanel from '#lib/components/domain/ide/IdeSearchPanel.svelte';
 	import IdeHistoryPanel from '#lib/components/domain/ide/IdeHistoryPanel.svelte';
 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
+	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
+	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
+	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { getMeta, getDiff } from '#lib/services/git';
@@ -38,6 +40,7 @@
 	let ideRoot: HTMLElement | null = $state(null);
 	let lastQueryKey = $state<string | null>(null);
 	let dropNotice = $state<string | null>(null);
+	let editorCursor = $state<{ line: number; col: number } | null>(null);
 
 	let gutterMarks = $state<GutterMark[]>([]);
 	let changeLines = $state<number[]>([]);
@@ -256,11 +259,14 @@
 				const current = ide.active();
 				if (current) requestClose(current.path);
 			},
+			reopenClosed: () => {
+				if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
+			},
 			toggleSidebar: () => ide.setSidebarOpen(!ide.sidebarOpen),
 			toggleTerminal: () => {
 				ide.setTerminalOpen(!ide.terminalOpen);
 			},
-			quickOpen: () => focusSearch('files'),
+			quickOpen: () => (ide.quickOpenOpen = true),
 			contentSearch: () => focusSearch('content'),
 			revealInTree: () => {
 				const current = ide.active();
@@ -343,7 +349,7 @@
 		const current = ide.active();
 		switch (command) {
 			case 'quickOpen':
-				focusSearch('files');
+				ide.quickOpenOpen = true;
 				break;
 			case 'contentSearch':
 			case 'focusSearch':
@@ -491,6 +497,7 @@
 			items={[
 				{ id: 'tree', label: t('page.ide.sidebarFiles') },
 				{ id: 'search', label: t('page.ide.sidebarSearch') },
+				{ id: 'outline', label: t('page.ide.sidebarOutline') },
 			]}
 			bind:value={ide.sidebarView}
 			size="sm"
@@ -510,64 +517,67 @@
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'search' ? '' : 'hidden'}">
 		<IdeSearchPanel />
 	</div>
+	<div class="min-h-0 flex-1 {ide.sidebarView === 'outline' ? '' : 'hidden'}">
+		<IdeOutlinePanel />
+	</div>
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col" bind:this={ideRoot}>
-	<PageHeader title={t('page.ide.title')} description={t('page.ide.description')}>
-		{#snippet actions()}
-			{#if ide.root}
-				<Badge variant="neutral">{ide.root}</Badge>
-			{/if}
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			{#if ide.dirtyPaths.length > 0}
-				<Badge variant="warning"
-					>{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}</Badge
-				>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-			<Button
-				size="sm"
-				variant={ide.sidebarOpen ? 'secondary' : 'outline'}
+	<div class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+		<span class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+			<Icon name="folder" size={13} class="shrink-0" />
+			<span class="truncate font-mono text-micro" title={ide.root}>
+				{ide.root || t('page.ide.title')}
+			</span>
+		</span>
+		{#if refreshing}
+			<Icon name="loader" size={12} class="shrink-0 animate-spin text-muted-foreground" />
+		{/if}
+		{#if ide.dirtyPaths.length > 0}
+			<Badge variant="warning">
+				{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}
+			</Badge>
+		{/if}
+		<div class="ml-auto flex items-center gap-0.5">
+			<IconButton
+				icon="refresh"
+				label={t('common.refresh')}
+				compact
+				onclick={() => void reload()}
+			/>
+			<IconButton
+				icon="panel-left"
+				label={t('page.ide.sidebarFiles')}
+				compact
 				active={ide.sidebarOpen}
-				onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
 				aria-pressed={ide.sidebarOpen}
-			>
-				{t('page.ide.sidebarFiles')}
-			</Button>
-			<Button
-				size="sm"
-				variant={ide.historyOpen ? 'secondary' : 'outline'}
+				onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
+			/>
+			<IconButton
+				icon="history"
+				label={t('page.ide.historyTitle')}
+				compact
 				active={ide.historyOpen}
-				onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
 				aria-pressed={ide.historyOpen}
-			>
-				{t('page.ide.historyTitle')}
-			</Button>
-			<Button
-				size="sm"
-				variant={ide.terminalOpen ? 'secondary' : 'outline'}
+				onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
+			/>
+			<IconButton
+				icon="terminal"
+				label={t('page.ide.showTerminal')}
+				compact
 				active={ide.terminalOpen}
-				onclick={() => {
-					ide.setTerminalOpen(!ide.terminalOpen);
-				}}
 				aria-pressed={ide.terminalOpen}
-			>
-				{t('page.ide.showTerminal')}
-			</Button>
-			<Button
-				size="sm"
-				variant="outline"
-				onclick={() => void ide.saveAll()}
+				onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
+			/>
+			<IconButton
+				icon="check"
+				label={t('page.ide.saveAll')}
+				compact
 				disabled={ide.dirtyPaths.length === 0}
-			>
-				{t('page.ide.saveAll')}
-			</Button>
-		{/snippet}
-	</PageHeader>
+				onclick={() => void ide.saveAll()}
+			/>
+		</div>
+	</div>
 
 	<div class="min-h-0 flex-1">
 		<PageState
@@ -620,6 +630,7 @@
 							onRequestClose={requestClose}
 							{gutterMarks}
 							{diffOverflow}
+							onCursorChange={(next) => (editorCursor = next)}
 							onOpenFullDiff={() => {
 								const path = ide.diffTargetPath() ?? ide.active()?.path;
 								if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
@@ -652,6 +663,7 @@
 				<div class="shrink-0 border-t border-border {ide.terminalOpen ? '' : 'hidden'}">
 					<IdeTerminalPanel repo={ide.root} />
 				</div>
+				<IdeStatusBar cursor={editorCursor} />
 			</div>
 		</PageState>
 	</div>
@@ -712,3 +724,5 @@
 		</Button>
 	</div>
 </Dialog>
+
+<IdeQuickOpen bind:open={ide.quickOpenOpen} />

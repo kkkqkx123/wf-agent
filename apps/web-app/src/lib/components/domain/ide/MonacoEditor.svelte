@@ -89,7 +89,7 @@
 		const instance = monacoNs.editor.create(container, {
 			readOnly,
 			automaticLayout: true,
-			minimap: { enabled: false },
+			minimap: { enabled: preferences.minimapMode !== 'off' },
 			fontSize: preferences.editorFontSize,
 			wordWrap: preferences.editorWordWrap ? 'on' : 'off',
 			fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
@@ -226,6 +226,7 @@
 			readOnly,
 			fontSize: preferences.editorFontSize,
 			wordWrap: (preferences.editorWordWrap ? 'on' : 'off') as 'on' | 'off',
+			minimap: { enabled: preferences.minimapMode !== 'off' },
 		};
 		if (!editor) return;
 		editor.updateOptions(opts);

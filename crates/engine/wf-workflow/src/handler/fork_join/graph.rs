@@ -167,13 +167,45 @@ pub fn find_fork_by_path(graph: &WorkflowGraphStructure, path_id: &str) -> Optio
         .map(|n| n.id.clone())
 }
 
+/// Numeric gather order of a data-parallel branch id (`item-<idx>`).
+/// Non-matching ids sort last so a mixed registry never panics the sort.
+pub fn item_branch_index(path_id: &str) -> usize {
+    path_id
+        .strip_prefix("item-")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(usize::MAX)
+}
+
+/// Whether the named node is a FORK in data-parallel mode.
+pub fn is_dynamic_fork(graph: &WorkflowGraphStructure, fork_id: &str) -> bool {
+    graph.nodes.iter().any(|n| {
+        n.id == fork_id
+            && n.node_type == "FORK"
+            && n.inner.get("fork_mode").and_then(|v| v.as_str()) == Some("dynamic")
+    })
+}
+
 /// Locate the FORK node whose `fork_paths` match this JOIN's `fork_path_ids`.
 /// The comparison is order-insensitive (both sides sorted), so declaration
-/// order never affects fork resolution.
+/// order never affects fork resolution. A JOIN carrying `fork_id` names a
+/// data-parallel FORK directly and skips path-id matching.
 pub fn find_fork_node(
     ctx: &NodeExecutionContext,
     graph: &WorkflowGraphStructure,
 ) -> Option<String> {
+    if let Some(fork_id) = ctx
+        .node_config
+        .as_ref()
+        .and_then(|c| c.get("fork_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return graph
+            .nodes
+            .iter()
+            .find(|n| n.id == fork_id && n.node_type == "FORK")
+            .map(|n| n.id.clone());
+    }
     let mut path_ids: Vec<&str> = ctx
         .node_config
         .as_ref()

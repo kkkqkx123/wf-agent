@@ -1180,6 +1180,140 @@ fn test_overlapping_loops_are_rejected() {
     );
 }
 
+fn dynamic_fork_nodes() -> Vec<WorkflowNode> {
+    vec![
+        make_node("start", "START"),
+        make_node_with_inner(
+            "fork",
+            "FORK",
+            serde_json::json!({"fork_mode": "dynamic", "items": "${docs}"}),
+        ),
+        make_node_with_inner(
+            "work",
+            "VARIABLE",
+            serde_json::json!({"variable_name": "x", "expression": "1"}),
+        ),
+        make_node_with_inner("join", "JOIN", serde_json::json!({"fork_id": "fork"})),
+        make_node("end", "END"),
+    ]
+}
+
+fn dynamic_fork_edges() -> Vec<WorkflowEdge> {
+    vec![
+        make_edge("e1", "start", "fork"),
+        make_edge("e2", "fork", "work"),
+        make_edge("e3", "work", "join"),
+        make_edge("e4", "join", "end"),
+    ]
+}
+
+#[test]
+fn test_dynamic_fork_join_pairing_ok() {
+    let graph = make_graph(
+        dynamic_fork_nodes(),
+        dynamic_fork_edges(),
+        Some("start"),
+        vec!["end"],
+    );
+    assert!(GraphValidator::validate(graph).is_ok());
+}
+
+#[test]
+fn test_dynamic_fork_without_join_rejected() {
+    let mut nodes = dynamic_fork_nodes();
+    nodes.retain(|n| n.id != "join");
+    let mut edges: Vec<WorkflowEdge> = dynamic_fork_edges()
+        .into_iter()
+        .filter(|e| e.target_node_id != "join" && e.source_node_id != "join")
+        .collect();
+    edges.push(make_edge("e4", "work", "end"));
+    let graph = make_graph(nodes, edges, Some("start"), vec!["end"]);
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("no matching JOIN node")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn test_dynamic_fork_multiple_template_edges_rejected() {
+    let mut nodes = dynamic_fork_nodes();
+    nodes.push(make_node_with_inner(
+        "extra",
+        "VARIABLE",
+        serde_json::json!({"variable_name": "y", "expression": "2"}),
+    ));
+    let mut edges = dynamic_fork_edges();
+    edges.push(make_edge("e5", "fork", "extra"));
+    edges.push(make_edge("e6", "extra", "join"));
+    let graph = make_graph(nodes, edges, Some("start"), vec!["end"]);
+    let result = GraphValidator::validate(graph);
+    assert!(result.is_err());
+    let errors = result.unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("exactly one template edge")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn test_join_fork_id_claims_rejected() {
+    // Unknown fork target.
+    let mut nodes = dynamic_fork_nodes();
+    if let Some(join) = nodes.iter_mut().find(|n| n.id == "join") {
+        join.inner = serde_json::json!({"fork_id": "ghost"});
+    }
+    let graph = make_graph(nodes, dynamic_fork_edges(), Some("start"), vec!["end"]);
+    let errors = GraphValidator::validate(graph).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("unknown FORK node")),
+        "{errors:?}"
+    );
+
+    // Static fork claimed by fork_id.
+    let mut nodes = dynamic_fork_nodes();
+    if let Some(fork) = nodes.iter_mut().find(|n| n.id == "fork") {
+        fork.inner = serde_json::json!({
+            "fork_paths": [{"path_id": "p1", "child_node_id": "work"}]
+        });
+    }
+    let graph = make_graph(nodes, dynamic_fork_edges(), Some("start"), vec!["end"]);
+    let errors = GraphValidator::validate(graph).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("static forks pair by fork_path_ids")),
+        "{errors:?}"
+    );
+
+    // Two JOINs claiming one dynamic fork.
+    let mut nodes = dynamic_fork_nodes();
+    nodes.push(make_node_with_inner(
+        "join2",
+        "JOIN",
+        serde_json::json!({"fork_id": "fork"}),
+    ));
+    let mut edges = dynamic_fork_edges();
+    edges.push(make_edge("e5", "work", "join2"));
+    edges.push(make_edge("e6", "join2", "end"));
+    let graph = make_graph(nodes, edges, Some("start"), vec!["end"]);
+    let errors = GraphValidator::validate(graph).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("pairs with exactly one JOIN")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn test_message_mappings_other_node_types_ignored() {
     let graph = make_graph(

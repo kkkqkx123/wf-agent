@@ -822,3 +822,109 @@ fn loop_end_validates_ids_and_break_condition() {
         .any(|e| e.message.contains("loop_start_node_id")));
     assert!(errors.iter().any(|e| e.message.contains("break_condition")));
 }
+
+#[test]
+fn dynamic_fork_requires_items_and_caps() {
+    let ok = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({"fork_mode": "dynamic", "items": "${docs}"})),
+    );
+    assert!(ok.is_empty(), "minimal dynamic fork passes: {ok:?}");
+
+    let ok = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({
+            "fork_mode": "dynamic",
+            "items": "${docs}",
+            "max_items": 50,
+            "max_parallelism": 4,
+            "item_key": "doc",
+            "index_key": "i",
+            "fork_strategy": "parallel",
+        })),
+    );
+    assert!(ok.is_empty(), "full dynamic fork passes: {ok:?}");
+
+    let errors = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({"fork_mode": "dynamic"})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("items")));
+
+    let errors = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({
+            "fork_mode": "dynamic",
+            "items": "${docs}",
+            "fork_paths": [{"path_id": "p1", "child_node_id": "a"}],
+        })),
+    );
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("mutually exclusive")));
+
+    for bad in [
+        serde_json::json!({"fork_mode": "dynamic", "items": "${docs}", "max_items": 0}),
+        serde_json::json!({"fork_mode": "dynamic", "items": "${docs}", "max_items": 1001}),
+        serde_json::json!({"fork_mode": "dynamic", "items": "${docs}", "max_parallelism": 0}),
+        serde_json::json!({"fork_mode": "dynamic", "items": "${docs}", "item_key": "9bad"}),
+        serde_json::json!({"fork_mode": "dynamic", "items": "${docs}", "item_key": "x", "index_key": "x"}),
+    ] {
+        let errors = validate_node_config("FORK", "f", Some(&bad));
+        assert!(!errors.is_empty(), "bad dynamic fork must fail: {bad}");
+    }
+
+    let errors = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({"fork_mode": "sideways"})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("fork_mode")));
+
+    let errors = validate_node_config(
+        "FORK",
+        "f",
+        Some(&serde_json::json!({
+            "fork_paths": [{"path_id": "p1", "child_node_id": "a"}],
+            "items": "${docs}",
+        })),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("fork_mode")));
+}
+
+#[test]
+fn join_accepts_fork_id_pairing() {
+    let ok = validate_node_config(
+        "JOIN",
+        "j",
+        Some(&serde_json::json!({"fork_id": "fork1", "join_strategy": "wait_for_all"})),
+    );
+    assert!(ok.is_empty(), "fork_id pairing passes: {ok:?}");
+
+    let errors = validate_node_config(
+        "JOIN",
+        "j",
+        Some(&serde_json::json!({"fork_id": "fork1", "fork_path_ids": ["p1"]})),
+    );
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("mutually exclusive")));
+
+    let errors = validate_node_config(
+        "JOIN",
+        "j",
+        Some(&serde_json::json!({"fork_id": "fork1", "main_path_id": "p1"})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("main_path_id")));
+
+    let errors = validate_node_config(
+        "JOIN",
+        "j",
+        Some(&serde_json::json!({"fork_id": "fork1", "threshold": 0})),
+    );
+    assert!(errors.iter().any(|e| e.message.contains("threshold")));
+}

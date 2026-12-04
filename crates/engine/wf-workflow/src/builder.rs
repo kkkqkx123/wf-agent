@@ -342,6 +342,55 @@ impl WorkflowGraphBuilder {
         self
     }
 
+    /// Add a data-parallel FORK plus JOIN: the fork carries the items
+    /// expression with caps and a single template edge to `template_id`,
+    /// the join carries `fork_id` with a wait-for-all strategy.
+    ///
+    /// The template body itself is added separately with [`node`]; pairing
+    /// here only removes the config-shape mistakes, while the validator
+    /// still owns the pairing rules.
+    pub fn dynamic_fork_join(
+        mut self,
+        fork_id: impl Into<String>,
+        template_id: impl Into<String>,
+        join_id: impl Into<String>,
+        items: impl Into<String>,
+    ) -> Self {
+        let fork_id = fork_id.into();
+        let template_id = template_id.into();
+        let join_id = join_id.into();
+        self.nodes.push(WorkflowNode {
+            id: fork_id.clone(),
+            name: None,
+            node_type: "FORK".to_string(),
+            inner: serde_json::json!({
+                "fork_mode": "dynamic",
+                "items": items.into(),
+            }),
+        });
+        self.nodes.push(WorkflowNode {
+            id: join_id.clone(),
+            name: None,
+            node_type: "JOIN".to_string(),
+            inner: serde_json::json!({
+                "fork_id": fork_id,
+                "join_strategy": "wait_for_all",
+            }),
+        });
+        let edge_id = self.next_edge_id(&fork_id, &template_id);
+        self.edges.push(WorkflowEdge {
+            id: edge_id,
+            source_node_id: fork_id,
+            target_node_id: template_id,
+            r#type: EdgeType::Default,
+            condition: None,
+            label: None,
+            description: None,
+            error_route: None,
+        });
+        self
+    }
+
     /// Add a paired LOOP_START plus LOOP_END sharing one loop id.
     ///
     /// The end node carries the `loop_start_node_id` routing hint so no

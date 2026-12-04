@@ -7,7 +7,7 @@ use wf_execution_shared::fork::BranchStatus;
 use wf_types::node::StaticNodeType;
 
 use super::events::{publish_join_completed, publish_join_started};
-use super::graph::find_fork_node;
+use super::graph::{find_fork_node, is_dynamic_fork, item_branch_index};
 use super::merge::{
     aggregate_branch_data_outputs, aggregate_branch_messages, aggregate_branch_variables,
     collect_branch_records, merge_outputs_with_conflicts,
@@ -75,6 +75,14 @@ impl JoinHandler {
         if path_ids.is_empty() {
             if let Some(registry) = &registry {
                 path_ids = registry.path_ids();
+            }
+        }
+        // Data-parallel gather order: the live registry has no ordering
+        // guarantee, so restore index order before collecting. Static
+        // path order is declaration order and stays untouched.
+        if let (Some(fork_id), Some(graph)) = (fork_id.as_ref(), ctx.graph_structure.as_ref()) {
+            if is_dynamic_fork(graph, fork_id) {
+                path_ids.sort_by_key(|p| item_branch_index(p));
             }
         }
 

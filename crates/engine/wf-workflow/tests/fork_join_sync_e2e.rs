@@ -712,3 +712,111 @@ async fn sync_deep_clones_source_branch_variables() {
         "sync imported source branch variable"
     );
 }
+
+/// SCRIPT stand-in for data-parallel fan-out: `seed` publishes the item
+/// array, `map` doubles the scattered item under an index key so the
+/// merged JOIN output proves every branch saw its own item and index.
+struct SeedMapScript;
+
+#[async_trait]
+impl NodeHandler for SeedMapScript {
+    fn node_type(&self) -> StaticNodeType {
+        StaticNodeType::Script
+    }
+
+    async fn execute(
+        &self,
+        ctx: &mut NodeExecutionContext,
+    ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
+        let name = ctx
+            .node_config
+            .as_ref()
+            .and_then(|c| c.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if name == "seed" {
+            ctx.set_variable("docs".to_string(), serde_json::json!([30, 10, 20]))?;
+            return Ok(NodeExecutionResult::simple(serde_json::json!({
+                "seeded": true
+            })));
+        }
+        let idx = ctx
+            .input
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .expect("dynamic branch input carries the item index");
+        let item = ctx
+            .input
+            .get("item")
+            .and_then(|v| v.as_i64())
+            .expect("dynamic branch input carries the item");
+        let mut output = serde_json::Map::with_capacity(1);
+        output.insert(format!("r{idx}"), serde_json::json!(item * 2));
+        Ok(NodeExecutionResult::simple(serde_json::Value::Object(
+            output,
+        )))
+    }
+}
+
+#[tokio::test]
+async fn dynamic_fork_scatters_items_and_join_merges() {
+    let g = graph(
+        vec![
+            node("start", "START", serde_json::json!({})),
+            node(
+                "seed",
+                "SCRIPT",
+                serde_json::json!({"script_name": "seed", "risk": "medium", "name": "seed"}),
+            ),
+            node(
+                "fork",
+                "FORK",
+                serde_json::json!({"fork_mode": "dynamic", "items": "${docs}"}),
+            ),
+            node(
+                "proc",
+                "SCRIPT",
+                serde_json::json!({"script_name": "map", "risk": "medium", "name": "map"}),
+            ),
+            node(
+                "join",
+                "JOIN",
+                serde_json::json!({"fork_id": "fork", "join_strategy": "wait_for_all"}),
+            ),
+            node("end", "END", serde_json::json!({})),
+        ],
+        vec![
+            edge("start", "seed"),
+            edge("seed", "fork"),
+            edge("fork", "proc"),
+            edge("proc", "join"),
+            edge("join", "end"),
+        ],
+        "start",
+        vec!["end"],
+    );
+
+    let mut reg = HandlerRegistry::new();
+    reg.register_defaults(Arc::new(wf_llm::LlmGateway::new()));
+    reg.register(Box::new(SeedMapScript));
+    let captured_input = Arc::new(std::sync::Mutex::new(serde_json::Value::Null));
+    reg.register(Box::new(CaptureEnd {
+        captured: Arc::new(std::sync::Mutex::new(serde_json::Value::Null)),
+        captured_input: Some(captured_input.clone()),
+    }));
+    let result = run_workflow(g, reg.into_arc())
+        .await
+        .expect("dynamic fan-out workflow must complete");
+    // Every branch doubled its own item under its own index key.
+    assert_eq!(
+        result,
+        serde_json::json!({"r0": 60, "r1": 20, "r2": 40}),
+        "scatter/gather mismatch"
+    );
+    assert_eq!(
+        *captured_input.lock().unwrap(),
+        serde_json::json!({"r0": 60, "r1": 20, "r2": 40}),
+        "JOIN output reaches the end node"
+    );
+}

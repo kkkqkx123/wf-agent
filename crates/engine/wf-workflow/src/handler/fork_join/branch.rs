@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use wf_core::EventBus;
 use wf_execution_shared::approval::ToolApprovalHandler;
@@ -46,6 +47,10 @@ pub struct BranchContext {
     /// VARIABLE writes inside the branch merge like the parent. `None`
     /// keeps the historical overwrite behavior.
     pub merge_strategies: Option<std::sync::Arc<std::collections::HashMap<String, String>>>,
+    /// Data-parallel concurrency bound: `Some` caps how many branches of
+    /// one dynamic fork run at once. `None` keeps the unbounded static
+    /// behavior. The permit is held for the whole branch visit.
+    pub semaphore: Option<Arc<Semaphore>>,
 }
 
 /// Per-branch execution inputs bundled together so the branch runners take
@@ -81,6 +86,22 @@ pub async fn run_branch(
         .and_then(|v| v.as_str())
         .unwrap_or("path")
         .to_string();
+
+    // Data-parallel bound: at most `max_parallelism` branches hold a
+    // permit at once. The guard lives until the branch settles, so an
+    // early return still releases its slot.
+    let _permit = match &ctx.branch_ctx.semaphore {
+        Some(semaphore) => match semaphore.clone().acquire_owned().await {
+            Ok(permit) => Some(permit),
+            Err(_) => {
+                return BranchResult::failure(
+                    &path_id,
+                    "fork concurrency limiter closed unexpectedly",
+                )
+            }
+        },
+        None => None,
+    };
 
     emit_fork_event(
         ctx.branch_ctx.event_bus.as_ref(),

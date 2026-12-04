@@ -8,6 +8,22 @@ use wf_types::ValidationError;
 
 use super::helpers::{fork_path_ids, incoming_edges, join_path_ids, outgoing_edges};
 use crate::analysis::get_reachable_nodes;
+use crate::error_branch::is_error_edge;
+
+/// A FORK in data-parallel mode: branches are enumerated at runtime,
+/// so static path declarations and path-id pairing do not apply.
+fn is_dynamic_fork(node: &WorkflowNode) -> bool {
+    node.inner.get("fork_mode").and_then(|v| v.as_str()) == Some("dynamic")
+}
+
+/// Explicit dynamic pairing: a JOIN naming its FORK by node id.
+fn join_fork_id(join: &WorkflowNode) -> Option<String> {
+    join.inner
+        .get("fork_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+}
 
 /// FORK/JOIN pairing: every FORK must have branches and a matching JOIN,
 /// every JOIN must match a FORK; paired path ids must agree as sets with
@@ -99,6 +115,31 @@ pub(super) fn validate_fork_join_pairs(graph: &WorkflowGraphStructure) -> Vec<Va
             ));
         }
 
+        if is_dynamic_fork(fork) {
+            // Data-parallel template: exactly one non-error branch edge.
+            // The template subgraph is extracted from it once and
+            // instantiated per item at runtime.
+            let branch_edges = outgoing.iter().filter(|e| !is_error_edge(e)).count();
+            if branch_edges == 0 {
+                errors.push(ValidationError::new(
+                    format!("nodes.{}", fork.id),
+                    format!(
+                        "FORK node '{}' in dynamic mode has no branch edge; data-parallel fan-out requires exactly one template edge",
+                        fork.id
+                    ),
+                ));
+            } else if branch_edges > 1 {
+                errors.push(ValidationError::new(
+                    format!("nodes.{}", fork.id),
+                    format!(
+                        "FORK node '{}' in dynamic mode has {} branch edges; data-parallel fan-out requires exactly one template edge",
+                        fork.id, branch_edges
+                    ),
+                ));
+            }
+            continue;
+        }
+
         let branches = fork.inner.get("fork_paths").and_then(|b| b.as_array());
         match branches {
             None => errors.push(ValidationError::new(
@@ -126,9 +167,68 @@ pub(super) fn validate_fork_join_pairs(graph: &WorkflowGraphStructure) -> Vec<Va
         }
     }
 
-    // Pairing by the first fork path id.
+    // Explicit dynamic pairing: JOINs naming a FORK by node id.
+    let mut join_by_fork_id: HashMap<String, Vec<&WorkflowNode>> = HashMap::new();
+    for join in &join_nodes {
+        if let Some(fork_id) = join_fork_id(join) {
+            join_by_fork_id.entry(fork_id).or_default().push(*join);
+        }
+    }
+    let node_by_id: HashMap<&str, &WorkflowNode> =
+        graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    for (fork_id, claimants) in &join_by_fork_id {
+        match node_by_id.get(fork_id.as_str()) {
+            None => errors.push(ValidationError::new(
+                format!(
+                    "nodes.{}",
+                    claimants.first().map(|j| j.id.as_str()).unwrap_or("?")
+                ),
+                format!(
+                    "JOIN node claims unknown FORK node '{}' via fork_id",
+                    fork_id
+                ),
+            )),
+            Some(target) if target.node_type != "FORK" => {
+                errors.push(ValidationError::new(
+                    format!(
+                        "nodes.{}",
+                        claimants.first().map(|j| j.id.as_str()).unwrap_or("?")
+                    ),
+                    format!(
+                        "JOIN node claims node '{}' via fork_id, but it is a {} node, not a FORK",
+                        fork_id, target.node_type
+                    ),
+                ));
+            }
+            Some(target) if !is_dynamic_fork(target) => {
+                errors.push(ValidationError::new(
+                    format!("nodes.{}", claimants.first().map(|j| j.id.as_str()).unwrap_or("?")),
+                    format!(
+                        "JOIN node claims static FORK node '{}' via fork_id; static forks pair by fork_path_ids",
+                        fork_id
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        if claimants.len() > 1 {
+            let ids: Vec<&str> = claimants.iter().map(|j| j.id.as_str()).collect();
+            errors.push(ValidationError::new(
+                format!("nodes.{}", ids.join(",")),
+                format!(
+                    "Multiple JOIN nodes [{}] claim FORK node '{}' via fork_id; a dynamic FORK pairs with exactly one JOIN",
+                    ids.join(", "),
+                    fork_id
+                ),
+            ));
+        }
+    }
+
+    // Pairing by the first fork path id (static forks only; fork_id
+    // claimants never enter path-id matching).
     let join_by_first_path: HashMap<String, &WorkflowNode> = join_nodes
         .iter()
+        .filter(|j| join_fork_id(j).is_none())
         .filter_map(|j| join_path_ids(j).into_iter().next().map(|first| (first, *j)))
         .collect();
 
@@ -136,6 +236,39 @@ pub(super) fn validate_fork_join_pairs(graph: &WorkflowGraphStructure) -> Vec<Va
     let mut paired_joins: HashSet<&str> = HashSet::new();
 
     for fork in &fork_nodes {
+        if is_dynamic_fork(fork) {
+            match join_by_fork_id.get(&fork.id) {
+                Some(claimants) if claimants.len() == 1 => {
+                    let join = claimants[0];
+                    let reachable = get_reachable_nodes(graph, &fork.id);
+                    if !reachable.contains(&join.id) {
+                        errors.push(ValidationError::new(
+                            format!("nodes.{}", fork.id),
+                            format!(
+                                "FORK node ({}) cannot reach the paired JOIN node ({})",
+                                fork.id, join.id
+                            ),
+                        ));
+                    } else {
+                        pairs.push((fork, join));
+                        paired_joins.insert(join.id.as_str());
+                    }
+                }
+                // Multiple claimants are already reported above; only the
+                // missing-pair case needs an error here.
+                None => {
+                    errors.push(ValidationError::new(
+                        format!("nodes.{}", fork.id),
+                        format!(
+                            "FORK node ({}) in dynamic mode has no matching JOIN node; pair it with a JOIN carrying fork_id '{}'",
+                            fork.id, fork.id
+                        ),
+                    ));
+                }
+                Some(_) => {}
+            }
+            continue;
+        }
         let path_ids = fork_path_ids(fork);
         let matched: Option<&WorkflowNode> = path_ids
             .first()
@@ -182,6 +315,11 @@ pub(super) fn validate_fork_join_pairs(graph: &WorkflowGraphStructure) -> Vec<Va
     }
 
     for join in &join_nodes {
+        // fork_id claimants are diagnosed in the explicit-pairing block
+        // above; only path-id joins fall through to this check.
+        if join_fork_id(join).is_some() {
+            continue;
+        }
         if !paired_joins.contains(join.id.as_str()) {
             errors.push(ValidationError::new(
                 format!("nodes.{}", join.id),

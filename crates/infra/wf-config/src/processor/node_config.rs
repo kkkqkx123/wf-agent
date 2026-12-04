@@ -11,6 +11,7 @@ mod subgraph;
 mod variable;
 
 pub use common::{is_valid_identifier, NodeConfigIssue};
+pub use fork_join::{DEFAULT_MAX_FORK_PARALLELISM, MAX_DYNAMIC_FORK_ITEMS};
 
 use serde_json::Value;
 

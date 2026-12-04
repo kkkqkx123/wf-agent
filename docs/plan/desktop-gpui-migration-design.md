@@ -190,6 +190,8 @@ desktop-data ← desktop-terminal / desktop-editor / desktop-graph ← desktop
 
 ### 4.1 compograph（组合图 / 图可视化）
 
+本体改造设计见 [compograph 工作流图增强设计](./compograph-workflow-enhancement-design.md)；本节只说明桌面端如何接入。
+
 能力：
 
 - L1：`StableGraph`、节点/边业务数据、坐标外挂、变更事件、JSON/DOT 导入导出、petgraph 算法桥（最短路、SCC、PageRank、MST、拓扑排序等）。

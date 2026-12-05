@@ -9519,6 +9519,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflows/assemblies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handle_assemble_workflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/assemblies/flavors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_assembly_flavors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workflows/by-author/{author}": {
         parameters: {
             query?: never;
@@ -9663,6 +9695,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflows/durable-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_list_durable_tasks"];
+        put?: never;
+        post: operations["handle_register_durable_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/durable-tasks/{name}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handle_durable_task_graph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workflows/export-all": {
         parameters: {
             query?: never;
@@ -9673,6 +9737,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["handle_export_workflows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/graph/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handle_graph_export_batch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9965,6 +10045,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["handle_graph_edges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/{id}/graph/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_graph_export"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10407,6 +10503,19 @@ export interface components {
                 execution_id: string;
                 injection: components["schemas"]["VariableInjectionView"];
                 result: unknown;
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
+        ApiEnvelope_AssemblyOutcomeDoc: {
+            /** @description Assembly outcome: what was expanded and whether it was stored. */
+            data?: {
+                edge_count: number;
+                flavor: string;
+                node_count: number;
+                saved: boolean;
+                warnings?: string[] | null;
+                workflow_id: string;
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -10998,6 +11107,29 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_DurableTaskDoc: {
+            /** @description One registered durable task. */
+            data?: {
+                description?: string | null;
+                name: string;
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
+        ApiEnvelope_DurableTaskGraphDoc: {
+            /** @description Task graph outcome: what was expanded and whether it was stored. */
+            data?: {
+                edge_count: number;
+                node_count: number;
+                node_id: string;
+                saved: boolean;
+                task: string;
+                warnings?: string[] | null;
+                workflow_id: string;
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_EntityMetadataDoc: {
             /**
              * @description Entity metadata document: a bare map of arbitrary JSON values, or
@@ -11185,6 +11317,19 @@ export interface components {
                 node_total: number;
                 reachability: components["schemas"]["ReachabilityDoc"];
                 topological_sort: components["schemas"]["TopologicalSortDoc"];
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
+        ApiEnvelope_GraphExportDoc: {
+            /** @description Review text of one exported workflow graph. */
+            data?: {
+                /**
+                 * @description Stable review text: no timestamps, no execution state. Meant for
+                 *     review and triage, not for re-import into another platform.
+                 */
+                text: string;
+                workflow_id: string;
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -12087,6 +12232,15 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_Vec_AssemblyFlavorDoc: {
+            data?: {
+                /** @description Node composition the flavour expands to. */
+                composition: string;
+                flavor: string;
+            }[];
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_Vec_ConflictFileDoc: {
             data?: {
                 /** @description Conflict regions re-derived from the standard markers on disk. */
@@ -12160,6 +12314,14 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_Vec_DurableTaskDoc: {
+            data?: {
+                description?: string | null;
+                name: string;
+            }[];
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_Vec_ExecutionPathStatsDoc: {
             data?: {
                 edge_count: number;
@@ -12209,6 +12371,16 @@ export interface components {
                 id: string;
                 source_node_id: string;
                 target_node_id: string;
+            }[];
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
+        ApiEnvelope_Vec_GraphExportItemDoc: {
+            data?: {
+                error?: string | null;
+                ok: boolean;
+                text?: string | null;
+                workflow_id: string;
             }[];
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -12482,6 +12654,35 @@ export interface components {
             sha256?: string | null;
             /** @description Version to install. Absent means the management server's version. */
             version?: string | null;
+        };
+        /** @description Assembly request. `preview` expands and validates without storing. */
+        AssembleWorkflowBody: {
+            /** @description `standard` or `review`. */
+            flavor: string;
+            /**
+             * @description Display name of the new workflow; the flavour label applies when
+             *     absent.
+             */
+            name?: string | null;
+            /** @description Expand and validate only, without storing anything. */
+            preview?: boolean;
+            /** @description Target workflow id; generated when absent. */
+            workflow_id?: string | null;
+        };
+        /** @description One assembly flavour as listed. */
+        AssemblyFlavorDoc: {
+            /** @description Node composition the flavour expands to. */
+            composition: string;
+            flavor: string;
+        };
+        /** @description Assembly outcome: what was expanded and whether it was stored. */
+        AssemblyOutcomeDoc: {
+            edge_count: number;
+            flavor: string;
+            node_count: number;
+            saved: boolean;
+            warnings?: string[] | null;
+            workflow_id: string;
         };
         AttachBody: {
             graft_id: string;
@@ -13456,6 +13657,31 @@ export interface components {
             detached: boolean;
             execution_id: string;
         };
+        /** @description One registered durable task. */
+        DurableTaskDoc: {
+            description?: string | null;
+            name: string;
+        };
+        /**
+         * @description Graph expansion request. `dry_run` expands and validates without
+         *     storing.
+         */
+        DurableTaskGraphBody: {
+            /** @description Validate only, without storing the workflow. */
+            dry_run?: boolean;
+            /** @description Target workflow id; generated when absent. */
+            workflow_id?: string | null;
+        };
+        /** @description Task graph outcome: what was expanded and whether it was stored. */
+        DurableTaskGraphDoc: {
+            edge_count: number;
+            node_count: number;
+            node_id: string;
+            saved: boolean;
+            task: string;
+            warnings?: string[] | null;
+            workflow_id: string;
+        };
         /**
          * @description One staged edit group (`wf_checkpoint::file::session::EditGroup`
          *     mirrored): the group id stringifies to `sess-<ts>-<pid>-<n>`.
@@ -13496,6 +13722,8 @@ export interface components {
             record: unknown;
         };
         ExecuteBody: {
+            /** Format: int32 */
+            cycle_max_revisits_per_node?: number | null;
             /**
              * @description Debug marker for direct subworkflow runs. Metadata only; the engine
              *     never reads it for budgets or scheduling.
@@ -13523,6 +13751,12 @@ export interface components {
             max_steps?: number | null;
             /** Format: int64 */
             node_timeout?: number | null;
+            /**
+             * @description Policy pause declaration: `{ "enabled": true, "rules": [{ "node_id":
+             *     "review" }] }`. Missing keeps the gate off, so the run behaves
+             *     exactly as before.
+             */
+            policy?: unknown;
             /** Format: int64 */
             timeout?: number | null;
             /**
@@ -13902,6 +14136,27 @@ export interface components {
             id: string;
             source_node_id: string;
             target_node_id: string;
+        };
+        /** @description Batch graph export request. */
+        GraphExportBatchBody: {
+            /** @description Workflow ids to export, in result order. Bounded per request. */
+            workflow_ids: string[];
+        };
+        /** @description Review text of one exported workflow graph. */
+        GraphExportDoc: {
+            /**
+             * @description Stable review text: no timestamps, no execution state. Meant for
+             *     review and triage, not for re-import into another platform.
+             */
+            text: string;
+            workflow_id: string;
+        };
+        /** @description One entry of a batch graph export. */
+        GraphExportItemDoc: {
+            error?: string | null;
+            ok: boolean;
+            text?: string | null;
+            workflow_id: string;
         };
         /** @description Predecessors and successors of one graph node. */
         GraphNeighborsDoc: {
@@ -14466,6 +14721,16 @@ export interface components {
             /** Format: int64 */
             updated_at_ms: number;
         };
+        /**
+         * @description Registration request. The declaration carries no executable body:
+         *     execution still runs through the graph and the checkpoint channel.
+         */
+        RegisterDurableTaskBody: {
+            /** @description Free-text note shown in listings. */
+            description?: string | null;
+            /** @description Task name referenced by a variable node's `durable_task` config. */
+            name: string;
+        };
         RejectRequest: {
             /** @description Optional human-readable rejection reason */
             reason?: string | null;
@@ -14612,6 +14877,19 @@ export interface components {
             } | null;
             status: string;
             variables: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description Optional resume payload: variable values applied before the run
+         *     continues. The payload rides the operator channel, never storage.
+         */
+        ResumeBody: {
+            /**
+             * @description Variable name to value. Names are checked at the API boundary;
+             *     values are type-checked against the declared variables on apply.
+             */
+            variables?: {
                 [key: string]: unknown;
             };
         };
@@ -37558,7 +37836,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeBody"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -64971,6 +65253,156 @@ export interface operations {
             };
         };
     };
+    handle_assemble_workflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssembleWorkflowBody"];
+            };
+        };
+        responses: {
+            /** @description Expanded assembly; stored as an ordinary workflow unless preview was requested */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_AssemblyOutcomeDoc"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Workflow id already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_assembly_flavors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assembly flavours with their node composition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_AssemblyFlavorDoc"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     handle_workflows_by_author: {
         parameters: {
             query?: {
@@ -65801,6 +66233,236 @@ export interface operations {
             };
         };
     };
+    handle_list_durable_tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered durable tasks, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_DurableTaskDoc"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_register_durable_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterDurableTaskBody"];
+            };
+        };
+        responses: {
+            /** @description Registered task; re-registering refreshes the description */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_DurableTaskDoc"];
+                };
+            };
+            /** @description Invalid task name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_durable_task_graph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Registered task name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DurableTaskGraphBody"];
+            };
+        };
+        responses: {
+            /** @description Task placeholder graph; stored as an ordinary workflow unless dry_run was requested */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_DurableTaskGraphDoc"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Task name is not registered */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workflow id already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     handle_export_workflows: {
         parameters: {
             query?: never;
@@ -65821,6 +66483,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_graph_export_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphExportBatchBody"];
+            };
+        };
+        responses: {
+            /** @description Per-id export results, in request order. A failed id carries an error and no text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_GraphExportItemDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -67405,6 +68144,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_Vec_GraphEdgeDoc"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_graph_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workflow graph as review text (nodes, edges, conditions, dynamic targets, error edges). Debug/review aid only: not promised to re-import into other platforms */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_GraphExportDoc"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

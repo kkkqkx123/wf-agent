@@ -195,7 +195,7 @@ pub fn definition_from_graph(
         let node_type = StaticNodeType::from_str_ci(&node.node_type)
             .unwrap_or_else(|| StaticNodeType::Custom(node.node_type.clone()));
         nodes.push(BaseStaticNode {
-            id: node.id.clone().into(),
+            id: node.id.clone(),
             node_type,
             name: node.name.clone(),
             description: None,
@@ -210,7 +210,7 @@ pub fn definition_from_graph(
         .edges
         .iter()
         .map(|edge| Edge {
-            id: edge.id.clone().into(),
+            id: edge.id.clone(),
             source_node_id: edge.source_node_id.clone(),
             target_node_id: edge.target_node_id.clone(),
             r#type: edge.r#type.clone(),

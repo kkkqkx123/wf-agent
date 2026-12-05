@@ -22326,6 +22326,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Success",
@@ -48552,6 +48562,136 @@
         ]
       }
     },
+    "/api/v1/workflows/assemblies": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_assemble_workflow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssembleWorkflowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Expanded assembly; stored as an ordinary workflow unless preview was requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_AssemblyOutcomeDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "409": {
+            "description": "Workflow id already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workflows/assemblies/flavors": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_assembly_flavors",
+        "responses": {
+          "200": {
+            "description": "Assembly flavours with their node composition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_AssemblyFlavorDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workflows/by-author/{author}": {
       "get": {
         "tags": [
@@ -49383,6 +49523,215 @@
         ]
       }
     },
+    "/api/v1/workflows/durable-tasks": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_list_durable_tasks",
+        "responses": {
+          "200": {
+            "description": "Registered durable tasks, sorted by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_DurableTaskDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_register_durable_task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDurableTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Registered task; re-registering refreshes the description",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_DurableTaskDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid task name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workflows/durable-tasks/{name}/graph": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_durable_task_graph",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Registered task name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DurableTaskGraphBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Task placeholder graph; stored as an ordinary workflow unless dry_run was requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_DurableTaskGraphDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Task name is not registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Workflow id already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/workflows/export-all": {
       "post": {
         "tags": [
@@ -49406,6 +49755,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workflows/graph/export": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_graph_export_batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphExportBatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Per-id export results, in request order. A failed id carries an error and no text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_GraphExportItemDoc"
                 }
               }
             }
@@ -50985,6 +51404,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiEnvelope_Vec_GraphEdgeDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workflows/{id}/graph/export": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_graph_export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workflow graph as review text (nodes, edges, conditions, dynamic targets, error edges). Debug/review aid only: not promised to re-import into other platforms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_GraphExportDoc"
                 }
               }
             }
@@ -53050,6 +53539,66 @@
                 "$ref": "#/components/schemas/VariableInjectionView"
               },
               "result": {}
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiEnvelope_AssemblyOutcomeDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Assembly outcome: what was expanded and whether it was stored.",
+            "required": [
+              "workflow_id",
+              "flavor",
+              "node_count",
+              "edge_count",
+              "saved"
+            ],
+            "properties": {
+              "edge_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "flavor": {
+                "type": "string"
+              },
+              "node_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "saved": {
+                "type": "boolean"
+              },
+              "warnings": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "workflow_id": {
+                "type": "string"
+              }
             }
           },
           "error": {
@@ -55197,6 +55746,109 @@
           }
         }
       },
+      "ApiEnvelope_DurableTaskDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One registered durable task.",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiEnvelope_DurableTaskGraphDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Task graph outcome: what was expanded and whether it was stored.",
+            "required": [
+              "workflow_id",
+              "task",
+              "node_id",
+              "node_count",
+              "edge_count",
+              "saved"
+            ],
+            "properties": {
+              "edge_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "node_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "node_id": {
+                "type": "string"
+              },
+              "saved": {
+                "type": "boolean"
+              },
+              "task": {
+                "type": "string"
+              },
+              "warnings": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "workflow_id": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_EntityMetadataDoc": {
         "type": "object",
         "required": [
@@ -55764,6 +56416,44 @@
               },
               "topological_sort": {
                 "$ref": "#/components/schemas/TopologicalSortDoc"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiEnvelope_GraphExportDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Review text of one exported workflow graph.",
+            "required": [
+              "workflow_id",
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Stable review text: no timestamps, no execution state. Meant for\nreview and triage, not for re-import into another platform."
+              },
+              "workflow_id": {
+                "type": "string"
               }
             }
           },
@@ -59244,6 +59934,47 @@
           }
         }
       },
+      "ApiEnvelope_Vec_AssemblyFlavorDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One assembly flavour as listed.",
+              "required": [
+                "flavor",
+                "composition"
+              ],
+              "properties": {
+                "composition": {
+                  "type": "string",
+                  "description": "Node composition the flavour expands to."
+                },
+                "flavor": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_Vec_ConflictFileDoc": {
         "type": "object",
         "required": [
@@ -59544,6 +60275,48 @@
           }
         }
       },
+      "ApiEnvelope_Vec_DurableTaskDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One registered durable task.",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_Vec_ExecutionPathStatsDoc": {
         "type": "object",
         "required": [
@@ -59763,6 +60536,58 @@
                   "type": "string"
                 },
                 "target_node_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiEnvelope_Vec_GraphExportItemDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One entry of a batch graph export.",
+              "required": [
+                "workflow_id",
+                "ok"
+              ],
+              "properties": {
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workflow_id": {
                   "type": "string"
                 }
               }
@@ -60717,6 +61542,93 @@
               "null"
             ],
             "description": "Version to install. Absent means the management server's version."
+          }
+        }
+      },
+      "AssembleWorkflowBody": {
+        "type": "object",
+        "description": "Assembly request. `preview` expands and validates without storing.",
+        "required": [
+          "flavor"
+        ],
+        "properties": {
+          "flavor": {
+            "type": "string",
+            "description": "`standard` or `review`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the new workflow; the flavour label applies when\nabsent."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Expand and validate only, without storing anything."
+          },
+          "workflow_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target workflow id; generated when absent."
+          }
+        }
+      },
+      "AssemblyFlavorDoc": {
+        "type": "object",
+        "description": "One assembly flavour as listed.",
+        "required": [
+          "flavor",
+          "composition"
+        ],
+        "properties": {
+          "composition": {
+            "type": "string",
+            "description": "Node composition the flavour expands to."
+          },
+          "flavor": {
+            "type": "string"
+          }
+        }
+      },
+      "AssemblyOutcomeDoc": {
+        "type": "object",
+        "description": "Assembly outcome: what was expanded and whether it was stored.",
+        "required": [
+          "workflow_id",
+          "flavor",
+          "node_count",
+          "edge_count",
+          "saved"
+        ],
+        "properties": {
+          "edge_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flavor": {
+            "type": "string"
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "workflow_id": {
+            "type": "string"
           }
         }
       },
@@ -63548,6 +64460,84 @@
           }
         }
       },
+      "DurableTaskDoc": {
+        "type": "object",
+        "description": "One registered durable task.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "DurableTaskGraphBody": {
+        "type": "object",
+        "description": "Graph expansion request. `dry_run` expands and validates without\nstoring.",
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Validate only, without storing the workflow."
+          },
+          "workflow_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target workflow id; generated when absent."
+          }
+        }
+      },
+      "DurableTaskGraphDoc": {
+        "type": "object",
+        "description": "Task graph outcome: what was expanded and whether it was stored.",
+        "required": [
+          "workflow_id",
+          "task",
+          "node_id",
+          "node_count",
+          "edge_count",
+          "saved"
+        ],
+        "properties": {
+          "edge_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "task": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "workflow_id": {
+            "type": "string"
+          }
+        }
+      },
       "EditGroupDoc": {
         "type": "object",
         "description": "One staged edit group (`wf_checkpoint::file::session::EditGroup`\nmirrored): the group id stringifies to `sess-<ts>-<pid>-<n>`.",
@@ -63693,6 +64683,9 @@
             ],
             "format": "int64",
             "minimum": 1
+          },
+          "policy": {
+            "description": "Policy pause declaration: `{ \"enabled\": true, \"rules\": [{ \"node_id\":\n\"review\" }] }`. Missing keeps the gate off, so the run behaves\nexactly as before."
           },
           "timeout": {
             "type": [
@@ -64794,6 +65787,67 @@
             "type": "string"
           },
           "target_node_id": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphExportBatchBody": {
+        "type": "object",
+        "description": "Batch graph export request.",
+        "required": [
+          "workflow_ids"
+        ],
+        "properties": {
+          "workflow_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Workflow ids to export, in result order. Bounded per request."
+          }
+        }
+      },
+      "GraphExportDoc": {
+        "type": "object",
+        "description": "Review text of one exported workflow graph.",
+        "required": [
+          "workflow_id",
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Stable review text: no timestamps, no execution state. Meant for\nreview and triage, not for re-import into another platform."
+          },
+          "workflow_id": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphExportItemDoc": {
+        "type": "object",
+        "description": "One entry of a batch graph export.",
+        "required": [
+          "workflow_id",
+          "ok"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflow_id": {
             "type": "string"
           }
         }
@@ -66595,6 +67649,26 @@
           }
         }
       },
+      "RegisterDurableTaskBody": {
+        "type": "object",
+        "description": "Registration request. The declaration carries no executable body:\nexecution still runs through the graph and the checkpoint channel.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text note shown in listings."
+          },
+          "name": {
+            "type": "string",
+            "description": "Task name referenced by a variable node's `durable_task` config."
+          }
+        }
+      },
       "RejectRequest": {
         "type": "object",
         "properties": {
@@ -67005,6 +68079,20 @@
           },
           "variables": {
             "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ResumeBody": {
+        "type": "object",
+        "description": "Optional resume payload: variable values applied before the run\ncontinues. The payload rides the operator channel, never storage.",
+        "properties": {
+          "variables": {
+            "type": "object",
+            "description": "Variable name to value. Names are checked at the API boundary;\nvalues are type-checked against the declared variables on apply.",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"

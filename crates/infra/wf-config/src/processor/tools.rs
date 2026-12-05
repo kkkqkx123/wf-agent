@@ -457,12 +457,15 @@ pub struct RemoteToolConfigInput {
     pub enabled: Option<bool>,
     pub binary: Option<String>,
     pub default_connection: Option<String>,
+    pub allowed_connections: Option<Vec<String>>,
     pub timeout_ms: Option<u64>,
     pub config_path: Option<String>,
     pub max_output_bytes: Option<u64>,
     pub no_cache: Option<bool>,
     pub proxy_enabled: Option<bool>,
     pub proxy_remote_root: Option<String>,
+    pub proxy_except: Option<Vec<String>>,
+    pub refresh_interval_secs: Option<u64>,
 }
 
 pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResult<()> {
@@ -497,6 +500,36 @@ pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResul
             "remote-tool proxy requires the remote backend to be enabled".into(),
         ));
     }
+    if input.proxy_enabled == Some(true)
+        && input.proxy_remote_root.as_deref().is_none_or(|root| root.trim().is_empty())
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool proxy requires proxyRemoteRoot; refusing passthrough".into(),
+        ));
+    }
+    if input
+        .allowed_connections
+        .as_deref()
+        .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool allowedConnections must not contain blanks".into(),
+        ));
+    }
+    if input
+        .proxy_except
+        .as_deref()
+        .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool proxyExcept must not contain blanks".into(),
+        ));
+    }
+    if input.refresh_interval_secs.is_some_and(|secs| secs < 1) {
+        return Err(ConfigError::Validation(
+            "remote-tool refreshIntervalSecs must be at least 1".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -515,12 +548,21 @@ pub fn transform_remote_tool_config(
         enabled: input.enabled.unwrap_or(false),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
         default_connection: blank_to_none(input.default_connection),
+        allowed_connections: input.allowed_connections.map(|names| {
+            names
+                .into_iter()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect::<Vec<_>>()
+        }).filter(|names| !names.is_empty()),
         timeout_ms: input.timeout_ms.unwrap_or(defaults.timeout_ms),
         config_path: blank_to_none(input.config_path),
         max_output_bytes: input.max_output_bytes.unwrap_or(defaults.max_output_bytes),
         no_cache: input.no_cache.unwrap_or(false),
         proxy_enabled: input.proxy_enabled.unwrap_or(false),
         proxy_remote_root: blank_to_none(input.proxy_remote_root),
+        proxy_except: input.proxy_except.unwrap_or_default().into_iter().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect(),
+        refresh_interval_secs: input.refresh_interval_secs,
     };
     config.validate().map_err(ConfigError::Validation)?;
     Ok(config)
@@ -727,5 +769,31 @@ mod tests {
         })
         .unwrap_err();
         assert!(matches!(err, ConfigError::Validation(_)));
+
+        let err = transform_remote_tool_config(RemoteToolConfigInput {
+            enabled: Some(true),
+            proxy_enabled: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Validation(_)));
+
+        let config = transform_remote_tool_config(RemoteToolConfigInput {
+            enabled: Some(true),
+            default_connection: Some("box".into()),
+            allowed_connections: Some(vec!["box".into(), "lab".into()]),
+            proxy_enabled: Some(true),
+            proxy_remote_root: Some("/srv/app".into()),
+            proxy_except: Some(vec!["execute_in_session".into()]),
+            refresh_interval_secs: Some(60),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            config.connection_allowlist(),
+            Some(vec!["box".to_string(), "lab".to_string()])
+        );
+        assert!(config.proxy_excluded("execute_in_session"));
+        assert_eq!(config.refresh_interval_secs, Some(60));
     }
 }

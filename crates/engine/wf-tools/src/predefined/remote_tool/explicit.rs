@@ -71,15 +71,26 @@ fn explicit_tool(spec: &RemoteToolSpec, default_connection: Option<&str>) -> Too
 }
 
 /// Envelope-shaped success value: the model sees the full backend output
-/// instead of a lossy projection.
-fn success_value(outcome: &wf_integration::remote_tool::RemoteToolOutcome) -> Value {
+/// with remote origin markers so audit and checkpoints stay distinguishable.
+fn success_value(
+    tool_id: &str,
+    backend_tool: &str,
+    connection: Option<&str>,
+    outcome: &wf_integration::remote_tool::RemoteToolOutcome,
+) -> Value {
     serde_json::json!({
+        "remote": true,
+        "tool": tool_id,
+        "backend_tool": backend_tool,
+        "connection": connection,
         "stdout": outcome.stdout,
         "stderr": outcome.stderr,
         "exitCode": outcome.exit_code,
         "data": outcome.data,
         "truncated": outcome.truncated,
         "outputPath": outcome.output_path,
+        "durationMs": outcome.duration_ms,
+        "retryCount": outcome.retry_count,
     })
 }
 
@@ -91,7 +102,7 @@ fn explicit_handler(
     let client = Arc::clone(client);
     let tool_id = tool_id.to_string();
     let backend_tool = backend_tool.to_string();
-    Arc::new(move |parameters: Value, _ctx| {
+    Arc::new(move |parameters: Value, ctx| {
         let client = Arc::clone(&client);
         let tool_id = tool_id.clone();
         let backend_tool = backend_tool.clone();
@@ -104,11 +115,20 @@ fn explicit_handler(
             if let Some(object) = args.as_object_mut() {
                 object.remove(CONNECTION_PARAM);
             }
-            // The engine applies `ToolExecutionOptions.timeout` around the
-            // executor; the client applies its configured budget inside, so
-            // no per-call override is needed here.
+            // The registry applies `ToolExecutionOptions.timeout` around the
+            // executor; the backend budget is capped by the caller when one
+            // is known, otherwise the configured budget applies. Engine
+            // cancellation aborts the wait promptly.
+            let cancellation = ctx.cancellation.clone();
             let outcome = client
-                .run_tool(&backend_tool, &args, connection.as_deref(), None)
+                .run_tool_with_cancel(
+                    &backend_tool,
+                    &args,
+                    connection.as_deref(),
+                    None,
+                    None,
+                    cancellation,
+                )
                 .await
                 .map_err(|error| invocation_error(&tool_id, &error))?;
             if !outcome.success {
@@ -117,7 +137,12 @@ fn explicit_handler(
                     RemoteOutcomeFailure::Payload(value) => Ok(value),
                 };
             }
-            Ok(success_value(&outcome))
+            Ok(success_value(
+                &tool_id,
+                &backend_tool,
+                connection.as_deref(),
+                &outcome,
+            ))
         })
     })
 }
@@ -236,7 +261,7 @@ mod tests {
         let stub = dir.path().join("ssh-wrapper");
         std::fs::write(
             &stub,
-            "#!/bin/sh\necho \"$@\" > \"$0.args\"\ncat \"$0.outcome\"\n",
+            "#!/bin/sh\ncat > \"$0.stdin\"\necho \"$@\" > \"$0.args\"\ncat \"$0.outcome\"\n",
         )
         .expect("write stub");
         let mut permissions = std::fs::metadata(&stub).expect("stat").permissions();
@@ -276,9 +301,17 @@ mod tests {
         let recorded = std::fs::read_to_string(dir.path().join("ssh-wrapper.args"))
             .expect("stub recorded args");
         assert!(recorded.contains("--conn other"), "{recorded}");
+        assert!(recorded.contains("--args-stdin"), "{recorded}");
         assert!(
-            !recorded.contains("connection"),
-            "connection must be stripped: {recorded}"
+            !recorded.contains("uptime"),
+            "sensitive payload must travel over stdin, not argv: {recorded}"
+        );
+        let stdin_recorded = std::fs::read_to_string(dir.path().join("ssh-wrapper.stdin"))
+            .expect("stub recorded stdin");
+        assert!(stdin_recorded.contains("uptime"), "{stdin_recorded}");
+        assert!(
+            !stdin_recorded.contains("connection"),
+            "connection must be stripped: {stdin_recorded}"
         );
     }
 }

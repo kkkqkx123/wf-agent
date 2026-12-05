@@ -26,6 +26,10 @@ pub struct RemoteToolConfig {
     /// Default connection name used when a call names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_connection: Option<String>,
+    /// Allowlist for model-selected connections. `None` means only the
+    /// default connection is usable; an empty list is normalized to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_connections: Option<Vec<String>>,
     /// Per-call overall timeout in milliseconds (inner backend timeout).
     pub timeout_ms: u64,
     /// Config file forwarded to ssh-wrapper through `--config`.
@@ -38,10 +42,19 @@ pub struct RemoteToolConfig {
     pub no_cache: bool,
     /// Proxy mode: same-name local tools delegate to the remote backend.
     pub proxy_enabled: bool,
-    /// Remote root every proxied path resolves under. Absent means paths
-    /// pass through untouched.
+    /// Remote root every proxied path resolves under. Required when proxy
+    /// mode is enabled; absence fails closed instead of passing paths
+    /// through untouched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_remote_root: Option<String>,
+    /// Local tool ids excluded from proxying. Listed tools keep their
+    /// local executors even when proxy mode is enabled.
+    #[serde(default)]
+    pub proxy_except: Vec<String>,
+    /// Catalogue refresh interval in seconds. `None` disables background
+    /// refresh and keeps the startup snapshot for the process lifetime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_interval_secs: Option<u64>,
 }
 
 impl Default for RemoteToolConfig {
@@ -50,12 +63,15 @@ impl Default for RemoteToolConfig {
             enabled: false,
             binary: "ssh-wrapper".to_string(),
             default_connection: None,
+            allowed_connections: None,
             timeout_ms: DEFAULT_REMOTE_TOOL_TIMEOUT_MS,
             config_path: None,
             max_output_bytes: DEFAULT_REMOTE_TOOL_MAX_OUTPUT_BYTES,
             no_cache: false,
             proxy_enabled: false,
             proxy_remote_root: None,
+            proxy_except: Vec::new(),
+            refresh_interval_secs: None,
         }
     }
 }
@@ -79,7 +95,51 @@ impl RemoteToolConfig {
         {
             return Err("remote-tool proxyRemoteRoot must not be blank".to_string());
         }
+        if self.proxy_enabled && self.proxy_remote_root.is_none() {
+            return Err(
+                "remote-tool proxy requires proxyRemoteRoot; refusing passthrough".to_string(),
+            );
+        }
+        if let Some(allowlist) = self.allowed_connections.as_deref() {
+            if allowlist.iter().any(|name| name.trim().is_empty()) {
+                return Err("remote-tool allowedConnections must not contain blanks".to_string());
+            }
+        }
+        if self.proxy_except.iter().any(|name| name.trim().is_empty()) {
+            return Err("remote-tool proxyExcept must not contain blanks".to_string());
+        }
+        if self.refresh_interval_secs.is_some_and(|secs| secs < 1) {
+            return Err("remote-tool refreshIntervalSecs must be at least 1".to_string());
+        }
         Ok(())
+    }
+
+    /// Whether `tool_id` stays local even when proxy mode is enabled.
+    pub fn proxy_excluded(&self, tool_id: &str) -> bool {
+        self.proxy_except
+            .iter()
+            .any(|excluded| excluded.trim() == tool_id)
+    }
+
+    /// Effective connection allowlist: explicit entries plus the default.
+    /// `None` means the caller must use the default connection.
+    pub fn connection_allowlist(&self) -> Option<Vec<String>> {
+        let mut names: Vec<String> = self
+            .allowed_connections
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if let Some(default) = self.default_connection.as_deref().map(str::trim) {
+            if !default.is_empty() && !names.iter().any(|name| name == default) {
+                names.push(default.to_string());
+            }
+        }
+        names.sort();
+        names.dedup();
+        if names.is_empty() { None } else { Some(names) }
     }
 }
 
@@ -118,5 +178,41 @@ mod tests {
             ..RemoteToolConfig::default()
         };
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn proxy_requires_a_remote_root() {
+        let config = RemoteToolConfig {
+            enabled: true,
+            proxy_enabled: true,
+            ..RemoteToolConfig::default()
+        };
+        assert!(config.validate().is_err());
+        let config = RemoteToolConfig {
+            enabled: true,
+            proxy_enabled: true,
+            proxy_remote_root: Some("/srv/app".to_string()),
+            ..RemoteToolConfig::default()
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn allowlist_merges_the_default_connection() {
+        let config = RemoteToolConfig {
+            default_connection: Some("box".to_string()),
+            allowed_connections: Some(vec!["lab".to_string()]),
+            ..RemoteToolConfig::default()
+        };
+        assert_eq!(
+            config.connection_allowlist(),
+            Some(vec!["box".to_string(), "lab".to_string()])
+        );
+        assert!(!config.proxy_excluded("read_file"));
+        let config = RemoteToolConfig {
+            proxy_except: vec!["execute_in_session".to_string()],
+            ..RemoteToolConfig::default()
+        };
+        assert!(config.proxy_excluded("execute_in_session"));
     }
 }

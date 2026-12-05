@@ -5,8 +5,8 @@
 //! Explicit mode registers one namespaced tool per backend entry, so the
 //! model sees remote tools alongside local ones and approval applies per
 //! tool. Proxy mode keeps local tool names, schemas and risk levels and
-//! only swaps the executor, so orchestration, approval and checkpoints
-//! stay unaware of the redirection.
+//! only swaps the executor; every proxied result still carries remote
+//! origin markers so audit and checkpoints can tell local from remote.
 
 pub mod explicit;
 pub mod proxy;
@@ -41,10 +41,15 @@ pub fn parse_risk_level(level: &str) -> ToolRiskLevel {
 
 /// Map a call-chain failure to a typed execution error. Upstream failures
 /// stay retryable through the engine classification; usage failures do not.
+/// Forbidden connections are usage failures: the model named a connection
+/// outside the configured allowlist and must pick another one.
 pub fn invocation_error(tool_id: &str, error: &RemoteToolError) -> ToolError {
     match error {
         RemoteToolError::NoConnection => ToolError::ValidationFailed(format!(
             "remote tool '{tool_id}' names no connection and none is configured"
+        )),
+        RemoteToolError::Forbidden(name) => ToolError::ValidationFailed(format!(
+            "remote tool '{tool_id}' connection '{name}' is not allowed"
         )),
         RemoteToolError::Timeout { timeout_ms } => ToolError::Timeout {
             tool_id: tool_id.to_string(),
@@ -64,6 +69,21 @@ pub fn invocation_error(tool_id: &str, error: &RemoteToolError) -> ToolError {
             reason: format!("remote backend returned an undecodable envelope: {detail}"),
         },
     }
+}
+
+/// Shared remote origin marker attached to every remote success and failure
+/// payload so audit and checkpoints can tell local from remote execution.
+pub fn remote_marker(
+    tool_id: &str,
+    backend_tool: &str,
+    connection: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "remote": true,
+        "tool": tool_id,
+        "backend_tool": backend_tool,
+        "connection": connection,
+    })
 }
 
 /// Outcome of checking a backend envelope: either a typed error or a
@@ -114,6 +134,7 @@ pub fn classify_outcome_failure(
             };
             RemoteOutcomeFailure::Payload(serde_json::json!({
                 "success": false,
+                "remote": true,
                 "tool": tool_id,
                 "error": failure_message(outcome),
                 "error_code": error_code,
@@ -175,6 +196,9 @@ mod tests {
         assert!(matches!(timeout, ToolError::Timeout { .. }));
         let missing = invocation_error("remote_exec", &RemoteToolError::NoConnection);
         assert!(matches!(missing, ToolError::ValidationFailed(_)));
+        let forbidden =
+            invocation_error("remote_exec", &RemoteToolError::Forbidden("other".into()));
+        assert!(matches!(forbidden, ToolError::ValidationFailed(_)));
         let gone = invocation_error(
             "remote_exec",
             &RemoteToolError::BinaryNotFound("nope".into()),

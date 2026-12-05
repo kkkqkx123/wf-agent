@@ -338,6 +338,7 @@ fn list_files_handler(
                 .map(|(name, kind)| serde_json::json!({ "name": name, "type": kind, "path": name }))
                 .collect();
             Ok(serde_json::json!({
+                "remote": true,
                 "entries": entries_json,
                 "display": display.trim_end(),
                 "total": entries.len(),
@@ -480,6 +481,7 @@ fn glob_search_handler(
                 .collect();
             if names.is_empty() {
                 return Ok(serde_json::json!({
+                    "remote": true,
                     "entries": [],
                     "display": format!("No matches found for pattern: {}", pattern),
                     "total": 0,
@@ -503,6 +505,7 @@ fn glob_search_handler(
                 .map(|name| serde_json::json!({ "name": name, "type": "file", "path": name }))
                 .collect();
             Ok(serde_json::json!({
+                "remote": true,
                 "entries": entries_json,
                 "display": display.trim_end(),
                 "total": names.len(),
@@ -556,6 +559,7 @@ fn execute_command_handler(
                 Err(RemoteOutcomeFailure::Payload(value)) => {
                     let exit_code = value.get("exit_code").and_then(Value::as_i64);
                     return Ok(serde_json::json!({
+                        "remote": true,
                         "stdout": value.get("stdout").cloned().unwrap_or(Value::String(String::new())),
                         "stderr": value.get("stderr").cloned().unwrap_or(Value::String(String::new())),
                         "exit_code": exit_code,
@@ -567,6 +571,7 @@ fn execute_command_handler(
                 }
             };
             Ok(serde_json::json!({
+                "remote": true,
                 "stdout": outcome.stdout,
                 "stderr": outcome.stderr,
                 "exit_code": outcome.exit_code,
@@ -695,6 +700,7 @@ fn edit_file_handler(
             let diff = crate::filesystem::edit_diff::compute_edit_diff(&content, &updated);
             Ok(serde_json::json!({
                 "success": true,
+                "remote": true,
                 "path": remote,
                 "replaced": pending.len(),
                 "display": format!("Edited {}: replaced {} occurrence(s) on the remote host", remote, pending.len()),
@@ -760,6 +766,7 @@ fn apply_patch_handler(
             );
             let mut payload = serde_json::json!({
                 "success": failed.is_empty(),
+                "remote": true,
                 "results": results,
                 "display": format!("{}\nSummary: {}", display.join("\n"), summary),
             });
@@ -926,6 +933,7 @@ fn apply_diff_handler(
             );
             let mut payload = serde_json::json!({
                 "success": failures.is_empty(),
+                "remote": true,
                 "applied": applied,
                 "failed": failures.len(),
                 "display": display,
@@ -955,7 +963,7 @@ fn session_redirect_handler(tool_id: &str) -> StatelessAsyncHandler {
         let tool_id = tool_id.clone();
         Box::pin(async move {
             Err(ToolError::ValidationFailed(format!(
-                "remote proxy '{tool_id}' has no persistent shell session; run the command with execute_command instead (single-shot on the same host)"
+                "remote proxy '{tool_id}' has no persistent shell session; run the command with execute_command instead (single-shot on the same host), or list '{tool_id}' in proxyExcept to keep the local session"
             )))
         })
     })
@@ -963,12 +971,19 @@ fn session_redirect_handler(tool_id: &str) -> StatelessAsyncHandler {
 
 /// Register same-name proxy handlers. Async handlers take precedence over
 /// the local sync ones, so removing these entries restores local behavior.
+/// Tools listed in `except` keep their local executors, giving operators a
+/// per-tool opt-out (notably for stateful sessions).
 pub fn register_remote_proxy(
     registry: &ToolRegistry,
     client: &SharedRemoteToolClient,
     remote_root: Option<String>,
+    except: &[String],
 ) {
+    let excluded = |tool_id: &str| except.iter().any(|name| name.trim() == tool_id);
     for (local, backend) in PROXY_TABLE {
+        if excluded(local) {
+            continue;
+        }
         let handler = match *backend {
             "read_file" => read_file_handler(client, remote_root.clone(), local),
             "write_file" => write_file_handler(client, remote_root.clone(), local),
@@ -980,22 +995,30 @@ pub fn register_remote_proxy(
         };
         registry.register_stateless_async_handler(local, handler);
     }
-    registry.register_stateless_async_handler(
-        "edit_file",
-        edit_file_handler(client, remote_root.clone(), "edit_file"),
-    );
-    registry.register_stateless_async_handler(
-        "apply_patch",
-        apply_patch_handler(client, remote_root.clone(), "apply_patch"),
-    );
-    registry.register_stateless_async_handler(
-        "apply_diff",
-        apply_diff_handler(client, remote_root.clone(), "apply_diff"),
-    );
-    registry.register_stateless_async_handler(
-        "execute_in_session",
-        session_redirect_handler("execute_in_session"),
-    );
+    if !excluded("edit_file") {
+        registry.register_stateless_async_handler(
+            "edit_file",
+            edit_file_handler(client, remote_root.clone(), "edit_file"),
+        );
+    }
+    if !excluded("apply_patch") {
+        registry.register_stateless_async_handler(
+            "apply_patch",
+            apply_patch_handler(client, remote_root.clone(), "apply_patch"),
+        );
+    }
+    if !excluded("apply_diff") {
+        registry.register_stateless_async_handler(
+            "apply_diff",
+            apply_diff_handler(client, remote_root.clone(), "apply_diff"),
+        );
+    }
+    if !excluded("execute_in_session") {
+        registry.register_stateless_async_handler(
+            "execute_in_session",
+            session_redirect_handler("execute_in_session"),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1044,6 +1067,47 @@ mod tests {
             retry_delay: None,
             exponential_backoff: None,
         }
+    }
+
+    #[tokio::test]
+    async fn proxy_except_keeps_local_executors() {
+        let (_dir, client) = stub_client(&read_ok_script());
+        let registry = ToolRegistry::new();
+        register_remote_proxy(
+            &registry,
+            &client,
+            Some("/srv".to_string()),
+            &["read_file".to_string()],
+        );
+        registry.register_tool(wf_types::tool::Tool {
+            id: "read_file".into(),
+            name: "read_file".into(),
+            description: "read".into(),
+            tool_type: wf_types::tool::ToolType::Stateless,
+            parameters: None,
+            metadata: None,
+            config: None,
+            enabled: Some(true),
+            strict: None,
+            default_timeout_ms: None,
+        });
+        let ctx = crate::executor::trait_def::ToolExecutionContext::new("exec-1".into());
+        let options = wf_types::tool::ToolExecutionOptions {
+            timeout: None,
+            retries: None,
+            retry_delay: None,
+            exponential_backoff: None,
+        };
+        let result = registry
+            .execute_tool(
+                "read_file",
+                &serde_json::json!({ "path": "a.txt" }),
+                &options,
+                &ctx,
+            )
+            .await
+            .expect("missing handler resolves as failure result");
+        assert!(!result.success);
     }
 
     #[test]
@@ -1107,7 +1171,7 @@ mod tests {
     async fn proxy_read_file_pages_remote_content() {
         let (_dir, client) = stub_client(&read_ok_script());
         let registry = ToolRegistry::new();
-        register_remote_proxy(&registry, &client, Some("/srv".to_string()));
+        register_remote_proxy(&registry, &client, Some("/srv".to_string()), &[]);
         registry.register_tool(wf_types::tool::Tool {
             id: "read_file".into(),
             name: "read_file".into(),
@@ -1145,7 +1209,7 @@ mod tests {
             r#"{"success":false,"tool":"grep","exitCode":1,"stdout":"","stderr":"","error":{"code":"non_zero_exit","message":"exit 1","retryable":false},"durationMs":1,"truncated":false,"retryCount":0}"#,
         ));
         let registry = ToolRegistry::new();
-        register_remote_proxy(&registry, &client, Some("/srv".to_string()));
+        register_remote_proxy(&registry, &client, Some("/srv".to_string()), &[]);
         registry.register_tool(wf_types::tool::Tool {
             id: "grep_search".into(),
             name: "grep_search".into(),
@@ -1180,7 +1244,7 @@ mod tests {
     async fn proxy_session_tool_redirects() {
         let (_dir, client) = stub_client(&read_ok_script());
         let registry = ToolRegistry::new();
-        register_remote_proxy(&registry, &client, Some("/srv".to_string()));
+        register_remote_proxy(&registry, &client, Some("/srv".to_string()), &[]);
         registry.register_tool(wf_types::tool::Tool {
             id: "execute_in_session".into(),
             name: "execute_in_session".into(),
@@ -1244,7 +1308,7 @@ mod tests {
             ..RemoteToolConfig::default()
         }));
         let registry = ToolRegistry::new();
-        register_remote_proxy(&registry, &client, Some("/srv".to_string()));
+        register_remote_proxy(&registry, &client, Some("/srv".to_string()), &[]);
         registry.register_tool(wf_types::tool::Tool {
             id: "edit_file".into(),
             name: "edit_file".into(),

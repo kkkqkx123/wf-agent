@@ -82,6 +82,7 @@ async fn live_proxy_write_read_roundtrip() {
         &registry,
         &client,
         Some(scratch.clone()),
+        &[],
     );
     for id in ["write_file", "read_file", "execute_command"] {
         registry.register_tool(wf_types::tool::Tool {

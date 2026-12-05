@@ -17,6 +17,8 @@ pub enum RemoteToolError {
     SpawnFailed(String),
     /// Neither the call nor the config named a connection.
     NoConnection,
+    /// The requested connection is outside the configured allowlist.
+    Forbidden(String),
     /// The outer watchdog fired; the child was terminated.
     Timeout { timeout_ms: u64 },
     /// The backend exited non-zero: its own usage error, never a tool
@@ -38,6 +40,7 @@ impl RemoteToolError {
             | RemoteToolError::Io(_)
             | RemoteToolError::BinaryNotFound(_) => true,
             RemoteToolError::NoConnection
+            | RemoteToolError::Forbidden(_)
             | RemoteToolError::NonZeroExit { .. }
             | RemoteToolError::Protocol(_) => false,
         }
@@ -58,6 +61,9 @@ impl fmt::Display for RemoteToolError {
                     f,
                     "remote-tool call names no connection and none is configured"
                 )
+            }
+            RemoteToolError::Forbidden(name) => {
+                write!(f, "remote-tool connection '{name}' is not allowed")
             }
             RemoteToolError::Timeout { timeout_ms } => {
                 write!(f, "remote-tool call timed out after {timeout_ms} ms")
@@ -85,6 +91,7 @@ mod tests {
         assert!(RemoteToolError::SpawnFailed("x".into()).retryable());
         assert!(RemoteToolError::BinaryNotFound("x".into()).retryable());
         assert!(!RemoteToolError::NoConnection.retryable());
+        assert!(!RemoteToolError::Forbidden("other".into()).retryable());
         assert!(!RemoteToolError::NonZeroExit {
             code: 2,
             stderr: "usage".into()

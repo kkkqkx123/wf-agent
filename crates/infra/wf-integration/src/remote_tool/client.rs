@@ -1,9 +1,11 @@
 //! Subprocess client for the ssh-wrapper remote-tool CLI.
 //!
 //! Every call spawns one short-lived `ssh-wrapper tool ... --json` process
-//! and decodes its stdout envelope. The backend reports tool failures with
-//! exit zero and `success=false`; a non-zero exit therefore always means
-//! the invocation itself failed and maps to [`RemoteToolError`].
+//! and decodes its stdout envelope. Tool arguments travel over stdin
+//! (`--args-stdin`) so process tables only show scalar flags. The backend
+//! reports tool failures with exit zero and `success=false`; a non-zero
+//! exit therefore always means the invocation itself failed and maps to
+//! [`RemoteToolError`]..
 
 use std::process::Stdio;
 use std::sync::Arc;
@@ -15,12 +17,21 @@ use tokio::process::Command;
 use super::config::{RemoteToolConfig, REMOTE_TOOL_TIMEOUT_SLACK_MS};
 use super::error::RemoteToolError;
 use super::types::{RemoteToolOutcome, RemoteToolSpec};
+use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
 /// Shared remote-tool backend handle injected into tool handlers.
 pub type SharedRemoteToolClient = Arc<SshWrapperClient>;
 
 /// Timeout the backend applies to one tool call when the caller names none.
-fn inner_timeout_ms(config: &RemoteToolConfig, args: &Value, timeout_ms: Option<u64>) -> u64 {
+/// A caller budget never extends the backend budget; it only caps it so the
+/// backend always times out first with a structured timeout.
+fn inner_timeout_ms(
+    config: &RemoteToolConfig,
+    args: &Value,
+    timeout_ms: Option<u64>,
+    caller_timeout_ms: Option<u64>,
+) -> u64 {
     let mut inner = timeout_ms
         .or(Some(config.timeout_ms))
         .unwrap_or(30_000)
@@ -29,6 +40,9 @@ fn inner_timeout_ms(config: &RemoteToolConfig, args: &Value, timeout_ms: Option<
         if arg_timeout > inner {
             inner = arg_timeout;
         }
+    }
+    if let Some(caller) = caller_timeout_ms.map(|timeout| timeout.max(1)) {
+        inner = inner.min(caller);
     }
     inner
 }
@@ -84,6 +98,28 @@ impl SshWrapperClient {
         &self.config
     }
 
+    /// Resolve the effective connection under the configured allowlist.
+    /// An explicit name must belong to the allowlist; an absent name falls
+    /// back to the default. Unknown or missing connections fail closed.
+    pub fn select_connection(&self, requested: Option<&str>) -> Result<String, RemoteToolError> {
+        let requested = requested
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let default = self
+            .config
+            .default_connection
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let selected = requested.or(default).ok_or(RemoteToolError::NoConnection)?;
+        if let Some(allowlist) = self.config.connection_allowlist() {
+            if !allowlist.iter().any(|name| name == selected) {
+                return Err(RemoteToolError::Forbidden(selected.to_string()));
+            }
+        }
+        Ok(selected.to_string())
+    }
+
     /// Fetch the backend tool catalogue. A backend failure surfaces as a
     /// call-chain error; callers degrade to an empty explicit tool set.
     pub async fn list_tools(&self) -> Result<Vec<RemoteToolSpec>, RemoteToolError> {
@@ -100,7 +136,7 @@ impl SshWrapperClient {
             command.arg("--config").arg(config_path);
         }
         let output = self
-            .wait_with_watchdog(command, self.config.timeout_ms)
+            .wait_with_watchdog(command, self.config.timeout_ms, None, None)
             .await?;
         Self::stdout_or_invocation_failure(&output)?;
         Self::decode_list(&output.stdout)
@@ -117,21 +153,28 @@ impl SshWrapperClient {
         connection: Option<&str>,
         timeout_ms: Option<u64>,
     ) -> Result<RemoteToolOutcome, RemoteToolError> {
-        let connection = connection
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .or_else(|| {
-                self.config
-                    .default_connection
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-            })
-            .ok_or(RemoteToolError::NoConnection)?;
+        self.run_tool_with_cancel(tool, args, connection, timeout_ms, None, None)
+            .await
+    }
+
+    /// Cancellation-aware run. `caller_timeout_ms` caps the backend budget
+    /// so an engine deadline always wins; `cancellation` aborts the wait
+    /// promptly instead of running out the watchdog.
+    pub async fn run_tool_with_cancel(
+        &self,
+        tool: &str,
+        args: &Value,
+        connection: Option<&str>,
+        timeout_ms: Option<u64>,
+        caller_timeout_ms: Option<u64>,
+        cancellation: Option<CancellationToken>,
+    ) -> Result<RemoteToolOutcome, RemoteToolError> {
+        let connection = self.select_connection(connection)?;
         let args_json = serde_json::to_string(args).map_err(|error| {
             RemoteToolError::Protocol(format!("arguments are not encodable: {error}"))
         })?;
-        let inner = inner_timeout_ms(&self.config, args, timeout_ms);
+        let inner = inner_timeout_ms(&self.config, args, timeout_ms, caller_timeout_ms);
+        let args_bytes = args_json.into_bytes();
         let mut command = Command::new(&self.config.binary);
         command
             .arg("tool")
@@ -139,14 +182,13 @@ impl SshWrapperClient {
             .arg(tool)
             .arg("--conn")
             .arg(connection)
-            .arg("--args")
-            .arg(args_json)
+            .arg("--args-stdin")
             .arg("--json")
             .arg("--timeout")
             .arg(inner.to_string())
             .arg("--max-output-bytes")
             .arg(self.config.max_output_bytes.to_string())
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -157,7 +199,9 @@ impl SshWrapperClient {
             command.arg("--no-cache");
         }
         let outer = inner.saturating_add(REMOTE_TOOL_TIMEOUT_SLACK_MS);
-        let output = self.wait_with_watchdog(command, outer).await?;
+        let output = self
+            .wait_with_watchdog(command, outer, cancellation, Some(args_bytes))
+            .await?;
         Self::stdout_or_invocation_failure(&output)?;
         Self::decode_outcome(&self.config, tool, &output.stdout)
     }
@@ -206,15 +250,50 @@ impl SshWrapperClient {
         &self,
         mut command: Command,
         timeout_ms: u64,
+        cancellation: Option<CancellationToken>,
+        stdin_payload: Option<Vec<u8>>,
     ) -> Result<std::process::Output, RemoteToolError> {
         let binary = self.config.binary.clone();
-        let output = command.spawn().map_err(|error| io_error(&binary, error))?;
-        match tokio::time::timeout(
-            Duration::from_millis(timeout_ms.max(1)),
-            output.wait_with_output(),
-        )
-        .await
-        {
+        let mut child = command.spawn().map_err(|error| io_error(&binary, error))?;
+        if let Some(payload) = stdin_payload {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(&payload).await.map_err(|error| {
+                    RemoteToolError::Io(format!("failed writing tool args to {binary}: {error}"))
+                })?;
+                stdin.shutdown().await.map_err(|error| {
+                    RemoteToolError::Io(format!("failed closing tool args pipe for {binary}: {error}"))
+                })?;
+            }
+            // Close the pipe so the backend sees EOF; the `Option` drop
+            // releases the taken handle.
+        }
+        let deadline = Duration::from_millis(timeout_ms.max(1));
+        // Prefer cooperative cancellation over the watchdog so engine stops
+        // land promptly. The child carries `kill_on_drop`, so dropping the
+        // losing select branch terminates the subprocess without an
+        // explicit kill here.
+        if let Some(token) = cancellation {
+            if token.is_cancelled() {
+                drop(child);
+                return Err(RemoteToolError::Io("remote-tool call cancelled".to_string()));
+            }
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => {
+                    return Err(RemoteToolError::Io("remote-tool call cancelled".to_string()));
+                }
+                result = tokio::time::timeout(deadline, child.wait_with_output()) => {
+                    return match result {
+                        Ok(Ok(output)) => Ok(output),
+                        Ok(Err(error)) => Err(RemoteToolError::Io(format!(
+                            "failed waiting for {binary}: {error}"
+                        ))),
+                        Err(_) => Err(RemoteToolError::Timeout { timeout_ms }),
+                    };
+                }
+            }
+        }
+        match tokio::time::timeout(deadline, child.wait_with_output()).await {
             Ok(Ok(output)) => Ok(output),
             Ok(Err(error)) => Err(RemoteToolError::Io(format!(
                 "failed waiting for {binary}: {error}"
@@ -296,6 +375,46 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
             .expect("run works");
         assert!(outcome.success);
         assert_eq!(outcome.stdout, "hi\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_tool_sends_args_over_stdin() {
+        let dir = stub_dir();
+        let binary = write_stub(
+            dir.path(),
+            "ssh-wrapper",
+            "#!/bin/sh\ncat > \"$0.stdin\"\necho \"$@\" > \"$0.args\"\ncat \"$0.outcome\"\n",
+        );
+        std::fs::write(
+            dir.path().join("ssh-wrapper.outcome"),
+            r#"{"success":true,"tool":"exec","exitCode":0,"stdout":"ok","stderr":"","durationMs":1,"truncated":false,"retryCount":0}"#,
+        )
+        .expect("write outcome");
+        let binary_str = binary.to_string_lossy().to_string();
+        let outcome = SshWrapperClient::new(RemoteToolConfig {
+            enabled: true,
+            binary: binary_str,
+            default_connection: Some("box".to_string()),
+            ..RemoteToolConfig::default()
+        })
+        .run_tool(
+            "exec",
+            &serde_json::json!({"command": "secret-payload"}),
+            None,
+            None,
+        )
+        .await
+        .expect("run works");
+        assert!(outcome.success);
+        let argv =
+            std::fs::read_to_string(dir.path().join("ssh-wrapper.args")).expect("argv recorded");
+        assert!(argv.contains("--args-stdin"), "{argv}");
+        assert!(!argv.contains("secret-payload"), "{argv}");
+        assert!(!argv.contains("--args "), "{argv}");
+        let stdin =
+            std::fs::read_to_string(dir.path().join("ssh-wrapper.stdin")).expect("stdin recorded");
+        assert!(stdin.contains("secret-payload"), "{stdin}");
     }
 
     #[cfg(unix)]
@@ -383,5 +502,76 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
             .expect_err("sleeping stub must time out");
         assert!(matches!(error, RemoteToolError::Timeout { .. }));
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn allowlist_rejects_unknown_connections() {
+        let client = SshWrapperClient::new(RemoteToolConfig {
+            enabled: true,
+            default_connection: Some("box".to_string()),
+            allowed_connections: Some(vec!["box".to_string()]),
+            ..RemoteToolConfig::default()
+        });
+        assert_eq!(client.select_connection(Some("box")).expect("allowed"), "box");
+        assert_eq!(client.select_connection(None).expect("default"), "box");
+        let forbidden = client
+            .select_connection(Some("other"))
+            .expect_err("outside allowlist must fail");
+        assert!(matches!(forbidden, RemoteToolError::Forbidden(_)));
+        assert!(!forbidden.retryable());
+    }
+
+    #[test]
+    fn caller_budget_caps_the_backend_budget() {
+        let config = RemoteToolConfig {
+            timeout_ms: 30_000,
+            ..RemoteToolConfig::default()
+        };
+        let args = serde_json::json!({});
+        assert_eq!(
+            super::inner_timeout_ms(&config, &args, None, Some(5_000)),
+            5_000
+        );
+        assert_eq!(
+            super::inner_timeout_ms(&config, &args, None, Some(60_000)),
+            30_000
+        );
+        let long = serde_json::json!({ "timeout_ms": 50_000 });
+        assert_eq!(
+            super::inner_timeout_ms(&config, &long, None, Some(60_000)),
+            50_000
+        );
+        assert_eq!(
+            super::inner_timeout_ms(&config, &long, None, Some(40_000)),
+            40_000
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellation_aborts_the_wait() {
+        let dir = stub_dir();
+        let binary = write_stub(dir.path(), "ssh-wrapper", "#!/bin/sh\nsleep 30\n");
+        let client = SshWrapperClient::new(RemoteToolConfig {
+            enabled: true,
+            binary: binary.to_string_lossy().to_string(),
+            timeout_ms: 30_000,
+            default_connection: Some("box".to_string()),
+            ..RemoteToolConfig::default()
+        });
+        let token = tokio_util::sync::CancellationToken::new();
+        token.cancel();
+        let error = client
+            .run_tool_with_cancel(
+                "exec",
+                &serde_json::json!({}),
+                Some("box"),
+                None,
+                None,
+                Some(token),
+            )
+            .await
+            .expect_err("cancelled wait must fail");
+        assert!(matches!(error, RemoteToolError::Io(_)));
     }
 }

@@ -45,7 +45,10 @@ impl CompletionLlm for GatewayCompletionLlm {
             messages.push(wf_llm::message_builder::system_text(system.to_string()));
         }
         messages.push(wf_llm::message_builder::user_text(request.user.clone()));
-        let llm_request = wf_types::llm::new_llm_request(&self.profile_id, messages);
+        let llm_request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
+            &self.profile_id,
+            messages,
+        ));
         let result = self
             .gateway
             .generate(&llm_request, None)

@@ -7,8 +7,14 @@
 //! default-carrying entry point; callers override the few fields their path
 //! actually needs.
 
-use llm_types::llm::LlmRequest;
+use llm_types::llm::{LlmRequest, LlmRequestCaching};
 use llm_types::message::Message;
+
+/// Provider retention value for the default short prompt-cache tier.
+pub const PROMPT_CACHE_TTL_SHORT: &str = "5m";
+
+/// Provider retention value for the extended prompt-cache tier.
+pub const PROMPT_CACHE_TTL_LONG: &str = "1h";
 
 /// Build a request with `profile_id` and `messages` set and every optional
 /// field left at its neutral value.
@@ -40,6 +46,25 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
     }
 }
 
+/// Explicit per-request opt-out of prompt caching.
+///
+/// Profile-level `prompt_caching` is the default for interactive chat, agent
+/// loops and workflow nodes. One-shot side calls (titles, recaps, summaries,
+/// approval verdicts, RAG synthesis) must not inherit it: their prefix is not
+/// reused, so a cache write is pure cost.
+pub fn prompt_caching_disabled() -> LlmRequestCaching {
+    LlmRequestCaching {
+        enabled: false,
+        ttl: None,
+    }
+}
+
+/// Replace any inherited profile-level prompt caching with an explicit opt-out.
+pub fn without_prompt_caching(mut request: LlmRequest) -> LlmRequest {
+    request.prompt_caching = Some(prompt_caching_disabled());
+    request
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +77,15 @@ mod tests {
         assert!(request.tools.is_none());
         assert!(request.execution_id.is_none());
         assert!(request.timeout_ms.is_none());
+        assert!(request.prompt_caching.is_none());
+    }
+
+    #[test]
+    fn prompt_caching_opt_out_is_explicit() {
+        let request = new_llm_request("p1", vec![Message::user_text("hi".to_string())]);
+        let request = without_prompt_caching(request);
+        let caching = request.prompt_caching.expect("opt-out must be explicit");
+        assert!(!caching.enabled);
+        assert!(caching.ttl.is_none());
     }
 }

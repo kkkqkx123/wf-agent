@@ -20,17 +20,17 @@ base_url = "https://api.openai.com/v1"
 # Options: "native" (provider-specific), "bearer", "basic", "header", "custom"
 auth_type = "native"
 
-# Format to use for tool call serialization.
-# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
-[tool_call_protocol]
-format = "native"
-
 # Model's maximum input context window (tokens).
 context_window_size = 128000
 
 timeout = 30000
 max_retries = 2
 retry_delay = 5000
+
+# Format to use for tool call serialization.
+# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
+[tool_call_protocol]
+format = "native"
 
 [generation]
 temperature = 0.5

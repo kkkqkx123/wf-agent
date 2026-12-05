@@ -131,13 +131,13 @@ impl AgentIterationCoordinator {
         );
         let handoff_prompt_version =
             wf_resource::predefined::agent_prompts::handoff_prompt_version();
-        let request = wf_types::llm::new_llm_request(
+        let request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
             wf_resource::predefined::agent_prompts::COMPRESSION_DEFAULT_PROFILE.to_string(),
             vec![
                 Message::system_text(handoff_prompt.to_string()),
                 Message::user_text(handoff_user_text(&summaries, reason)),
             ],
-        );
+        ));
         let first = wf_execution_shared::generate_text_once(&self.gateway, &request, None).await;
         let mut document = match first {
             Ok(result) => result.content.unwrap_or_default(),
@@ -154,7 +154,7 @@ impl AgentIterationCoordinator {
         let mut validation_note: Option<String> = None;
         let mut missing = keep_fact_gaps(&sources, &document);
         if !missing.is_empty() {
-            let retry = wf_types::llm::new_llm_request(
+            let retry = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
                 wf_resource::predefined::agent_prompts::COMPRESSION_DEFAULT_PROFILE.to_string(),
                 vec![
                     Message::system_text(handoff_prompt.to_string()),
@@ -164,7 +164,7 @@ impl AgentIterationCoordinator {
                         missing.join("\n")
                     )),
                 ],
-            );
+            ));
             if let Ok(result) =
                 wf_execution_shared::generate_text_once(&self.gateway, &retry, None).await
             {

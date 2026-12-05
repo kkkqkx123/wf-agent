@@ -218,7 +218,10 @@ pub async fn summarize_once(
     let mut request_messages = Vec::with_capacity(messages.len() + 1);
     request_messages.push(system_text(SUMMARY_INSTRUCTION));
     request_messages.extend(messages.iter().cloned());
-    let request = wf_types::llm::new_llm_request(profile_id.to_string(), request_messages);
+    let request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
+        profile_id.to_string(),
+        request_messages,
+    ));
     let result = generate_text_once(gateway, &request, cancel).await?;
     Ok(result.message)
 }

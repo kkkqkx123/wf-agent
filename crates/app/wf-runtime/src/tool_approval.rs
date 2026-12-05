@@ -242,7 +242,7 @@ impl LlmApprovalHandler {
     }
 
     async fn decide(&self, request: &ToolApprovalRequest) -> Result<bool, String> {
-        let llm_request = wf_types::llm::new_llm_request(
+        let llm_request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
             self.profile_id.clone(),
             vec![
                 Message::system_text(
@@ -253,7 +253,7 @@ impl LlmApprovalHandler {
                     request.tool_name, request.arguments
                 )),
             ],
-        );
+        ));
         let result = wf_execution_shared::generate_text_once(&self.gateway, &llm_request, None)
             .await
             .map_err(|e| e.to_string())?;

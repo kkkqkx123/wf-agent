@@ -6,6 +6,7 @@ use crate::validator::validate_not_empty;
 
 use wf_types::llm::profile::LlmProfile;
 use wf_types::llm::provider_definition::LlmProviderDefinition;
+use wf_types::llm::{PROMPT_CACHE_TTL_LONG, PROMPT_CACHE_TTL_SHORT};
 
 pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
     validate_not_empty(&profile.id, "id")?;
@@ -25,6 +26,38 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
     if let Err(reason) = wf_types::llm::parse_request_limits(&profile.parameters) {
         return Err(crate::error::ConfigError::Validation(format!(
             "invalid request limits: {reason}"
+        )));
+    }
+    validate_prompt_caching(profile)?;
+    Ok(())
+}
+
+/// Prompt-caching TTLs are forwarded verbatim to the provider. Reject values
+/// the Anthropic codec cannot express instead of letting the first request
+/// fail with an opaque provider error.
+fn validate_prompt_caching(profile: &LlmProfile) -> ConfigResult<()> {
+    let Some(caching) = profile.prompt_caching.as_ref() else {
+        return Ok(());
+    };
+    let Some(ttl) = caching.ttl.as_deref() else {
+        return Ok(());
+    };
+    if ttl != PROMPT_CACHE_TTL_SHORT && ttl != PROMPT_CACHE_TTL_LONG {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "prompt_caching.ttl must be \"{PROMPT_CACHE_TTL_SHORT}\" or \
+             \"{PROMPT_CACHE_TTL_LONG}\", got \"{ttl}\""
+        )));
+    }
+    if ttl == PROMPT_CACHE_TTL_LONG
+        && profile
+            .compat
+            .as_ref()
+            .and_then(|compat| compat.supports_long_cache_retention)
+            == Some(false)
+    {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "prompt_caching.ttl = \"{PROMPT_CACHE_TTL_LONG}\" conflicts with \
+             compat.supports_long_cache_retention = false"
         )));
     }
     Ok(())
@@ -145,6 +178,41 @@ mod tests {
     fn test_valid_profile() {
         let profile = make_profile();
         assert!(validate_llm_profile(&profile).is_ok());
+    }
+
+    #[test]
+    fn test_prompt_caching_ttl_accepts_short_and_long() {
+        for ttl in [PROMPT_CACHE_TTL_SHORT, PROMPT_CACHE_TTL_LONG] {
+            let mut profile = make_profile();
+            profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+                ttl: Some(ttl.to_string()),
+            });
+            assert!(validate_llm_profile(&profile).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_prompt_caching_ttl_rejects_unknown_value() {
+        let mut profile = make_profile();
+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+            ttl: Some("30m".to_string()),
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("prompt_caching.ttl"));
+    }
+
+    #[test]
+    fn test_prompt_caching_long_conflicts_with_disabled_compat() {
+        let mut profile = make_profile();
+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+            ttl: Some(PROMPT_CACHE_TTL_LONG.to_string()),
+        });
+        profile.compat = Some(wf_types::llm::ProviderCompat {
+            supports_long_cache_retention: Some(false),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("supports_long_cache_retention"));
     }
 
     #[test]

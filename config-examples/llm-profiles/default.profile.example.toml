@@ -21,3 +21,11 @@ model = "gpt-4o-mini"
 # Static key is the simplest option; prefer `auth` or `${VAR}` for shared hosts.
 # api_key = "${OPENAI_API_KEY}"
 # base_url = "https://api.openai.com/v1"
+
+# Prompt caching is explicit today: it applies to Anthropic-format profiles.
+# Leave the table absent to disable it. Omitting `ttl` keeps the default
+# 5-minute tier; `ttl = "1h"` requests the extended tier and requires the
+# endpoint to accept it. One-shot side calls (titles, recaps, summaries and
+# approval verdicts) opt out automatically.
+# [prompt_caching]
+# ttl = "5m"

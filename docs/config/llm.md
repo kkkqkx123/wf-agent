@@ -43,6 +43,23 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
 - `prompt_caching`
 - `[metadata]`：`tags`、`context_budget_percent`
 
+### 提示词缓存（prompt_caching）
+
+`prompt_caching` 是 profile 级默认值，当前仅 Anthropic 格式的请求会把它转换为 `cache_control` 断点（system、工具声明、最后一条消息）。其他格式忽略该字段，由 provider 自行处理隐式缓存。
+
+```toml
+[prompt_caching]
+# 省略 ttl：使用 provider 默认的 5 分钟档位
+# ttl = "5m"
+# ttl = "1h"   # 扩展档位，需要端点支持
+```
+
+- 不写 `[prompt_caching]` 即关闭显式缓存。
+- `ttl` 只接受 `"5m"` 与 `"1h"`；其他值在配置加载或 profile 校验时直接失败。
+- `ttl = "1h"` 与 `compat.supports_long_cache_retention = false` 冲突时校验失败，避免配置意图被静默忽略。
+- 交互式 chat、agent loop 与 workflow 节点继承 profile 配置；标题、摘要、回顾、审批与 RAG 合成等一次性侧调用会在请求级显式关闭缓存，避免写入不会被复用的前缀。
+- 缓存命中与写入 token 会进入用量统计；Anthropic 的 `cache_read` / `cache_write` 会分别计费。
+
 ## llm-auth/
 
 声明式认证（不含密钥）：端点、client id、环境变量名。驱动内置认证表面；插件可注册更丰富实现。

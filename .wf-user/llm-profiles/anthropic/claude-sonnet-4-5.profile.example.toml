@@ -17,13 +17,19 @@ model = "claude-sonnet-4-5"
 api_key = "${ANTHROPIC_API_KEY}"
 base_url = "https://api.anthropic.com/v1"
 auth_type = "native"
-[tool_call_protocol]
-format = "native"
-context_window_size = 200000
 
+context_window_size = 200000
 timeout = 120000
 max_retries = 3
 retry_delay = 2000
+
+# Anthropic prompt caching: emit cache_control breakpoints on system text,
+# tools and the last message. Omit `ttl` for the default 5-minute retention;
+# set `ttl = "1h"` only when the endpoint supports the extended tier.
+[prompt_caching]
+
+[tool_call_protocol]
+format = "native"
 
 [generation]
 temperature = 0.5

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use wf_llm::profile::validate_profile;
 use wf_types::llm::generation::LlmMaxTokenField;
-use wf_types::llm::{LlmFormat, LlmProfile};
+use wf_types::llm::{LlmFormat, LlmProfile, LlmPromptCaching};
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::{not_found, ApiError, ApiResult};
@@ -45,6 +45,7 @@ pub async fn create(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
         return Err(ApiError::already_exists("profile", &profile.id));
     }
     validate_profile(profile)?;
+    crate::infra::config::validate_llm_profile(profile)?;
     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
     ctx.llm_gateway.register_profile(assembled)?;
     Ok(())
@@ -58,6 +59,7 @@ pub async fn update(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
         return Err(not_found("profile", &profile.id));
     }
     validate_profile(profile)?;
+    crate::infra::config::validate_llm_profile(profile)?;
     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
     ctx.llm_gateway.register_profile(assembled)?;
     Ok(())
@@ -208,15 +210,19 @@ pub async fn import_all_json(ctx: &ApiContext, json: &str) -> ApiResult<Vec<Stri
 
 /// Validate a profile without registering or persisting it.
 ///
-/// Delegates to the shared `wf_llm::config::profile::validate_profile` so
-/// the verdict always agrees with `create` / `update` (which route through
-/// the same check). `api_key` is intentionally not required — it may be
-/// injected per request (see `wf-llm`).
+/// Runs the shared `wf_llm::config::profile::validate_profile` check plus the
+/// config-layer profile checks (request limits, prompt-caching TTL) so the
+/// verdict always agrees with `create` / `update`. `api_key` is intentionally
+/// not required — it may be injected per request (see `wf-llm`).
 pub fn validate(_ctx: &ApiContext, profile: &LlmProfile) -> (bool, Vec<String>) {
-    match validate_profile(profile) {
-        Ok(()) => (true, Vec::new()),
-        Err(err) => (false, vec![err.to_string()]),
+    let mut errors = Vec::new();
+    if let Err(err) = validate_profile(profile) {
+        errors.push(err.to_string());
     }
+    if let Err(err) = crate::infra::config::validate_llm_profile(profile) {
+        errors.push(err.to_string());
+    }
+    (errors.is_empty(), errors)
 }
 
 // ── templates ───────────────────────────────────────────────────
@@ -408,15 +414,22 @@ fn builtin_templates() -> Vec<LlmProfileTemplate> {
         LlmProfileTemplate {
             name: "anthropic".into(),
             description: "Anthropic Claude configuration template".into(),
-            profile: template_profile(
-                LlmFormat::Anthropic,
-                "claude-4.5-opus",
-                LlmGenerationParams {
-                    temperature: Some(0.7),
-                    max_tokens: Some(8192),
-                    ..Default::default()
-                },
-            ),
+            profile: {
+                let mut profile = template_profile(
+                    LlmFormat::Anthropic,
+                    "claude-4.5-opus",
+                    LlmGenerationParams {
+                        temperature: Some(0.7),
+                        max_tokens: Some(8192),
+                        ..Default::default()
+                    },
+                );
+                // Anthropic charges a write premium but discounts later reads;
+                // enable the default 5-minute tier so a new profile keeps the
+                // stable system/tools/history prefix warm across agent turns.
+                profile.prompt_caching = Some(LlmPromptCaching { ttl: None });
+                profile
+            },
         },
         LlmProfileTemplate {
             name: "gemini".into(),
@@ -550,6 +563,11 @@ mod tests {
 
         let templates = list_templates(&ctx).await.unwrap();
         assert_eq!(templates.len(), 3);
+        let anthropic = templates
+            .iter()
+            .find(|template| template.name == "anthropic")
+            .expect("anthropic template is built in");
+        assert!(anthropic.profile.prompt_caching.is_some());
 
         let id = create_from_template(
             &ctx,

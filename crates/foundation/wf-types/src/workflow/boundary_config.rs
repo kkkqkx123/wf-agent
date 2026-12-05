@@ -108,8 +108,7 @@ mod tests {
         let json = serde_json::to_value(&input).expect("input must serialize");
         assert_eq!(json["include_history"], serde_json::json!(true));
         assert_eq!(json["output_mode"], serde_json::json!("append"));
-        let back: WorkflowMessageInput =
-            serde_json::from_value(json).expect("input must parse");
+        let back: WorkflowMessageInput = serde_json::from_value(json).expect("input must parse");
         assert_eq!(back, input);
 
         let output = WorkflowMessageOutput {
@@ -120,8 +119,7 @@ mod tests {
             description: None,
         };
         let json = serde_json::to_value(&output).expect("output must serialize");
-        let back: WorkflowMessageOutput =
-            serde_json::from_value(json).expect("output must parse");
+        let back: WorkflowMessageOutput = serde_json::from_value(json).expect("output must parse");
         assert_eq!(back, output);
     }
 

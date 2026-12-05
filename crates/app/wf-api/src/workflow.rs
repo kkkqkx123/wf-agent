@@ -2,8 +2,8 @@
 //! iteration, execution graph/state analysis, approvals and checkpointing.
 
 pub mod agent_loops;
-pub mod assembly;
 pub mod approval;
+pub mod assembly;
 pub mod builder;
 pub mod composition;
 pub mod definition;
@@ -30,8 +30,8 @@ pub mod workflow_iteration;
 
 pub use agent_loops::*;
 pub use assembly::{
-    assembly_flavors, create_assembled_workflow, expand_assembly, preview_assembly,
-    AssemblyFlavor, AssemblyFlavorView, AssemblyOutcome,
+    assembly_flavors, create_assembled_workflow, expand_assembly, preview_assembly, AssemblyFlavor,
+    AssemblyFlavorView, AssemblyOutcome,
 };
 
 pub use definition::{

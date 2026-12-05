@@ -19,6 +19,7 @@
 | [08 远端备份与恢复链路测试](./08-remote-backup-recovery-tests.md) | 双节点集成用例、端到端脚本、链路级缺陷与未覆盖项 |
 | [09 进程生命周期与双节点增量测试](./09-process-lifecycle-and-two-node-tests.md) | SIGTERM、SSH 隧道、PTY 子进程收敛、隧道双节点与节点重启用例 |
 | [10 工作流 LangGraph 对齐能力测试方案](./10-workflow-langgraph-test-plan.md) | 归约、动态路由、调试中断、时间旅行、构造器、流订阅的覆盖盘点、决策与补测用例 |
+| [远端工具集成端到端验证归档](./remote-tool-e2e-verification.md) | 远端工具链四层验证（桩单测/CLI 契约/客户端实况/注册表实况）用例、步骤、期望结果与复跑手册 |
 
 ## 目录映射
 

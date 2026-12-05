@@ -1,7 +1,7 @@
 pub mod approvals;
 pub mod assemblies;
-pub mod durable_tasks;
 pub mod drafts;
+pub mod durable_tasks;
 pub mod execution_analysis;
 pub mod execution_state;
 pub mod executions;

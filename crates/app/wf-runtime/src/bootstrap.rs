@@ -10,6 +10,7 @@ mod mcp;
 mod metrics;
 mod network;
 mod plugin;
+mod remote_tool;
 mod runtime;
 mod shutdown;
 mod storage;

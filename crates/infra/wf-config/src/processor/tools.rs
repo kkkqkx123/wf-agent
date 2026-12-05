@@ -449,6 +449,83 @@ pub fn transform_code_context_config(
     })
 }
 
+// ── remote-tool ───────────────────────────────────────────────────
+
+/// Raw remote-tool config as loaded from `tools.toml` (`[remote_tool]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RemoteToolConfigInput {
+    pub enabled: Option<bool>,
+    pub binary: Option<String>,
+    pub default_connection: Option<String>,
+    pub timeout_ms: Option<u64>,
+    pub config_path: Option<String>,
+    pub max_output_bytes: Option<u64>,
+    pub no_cache: Option<bool>,
+    pub proxy_enabled: Option<bool>,
+    pub proxy_remote_root: Option<String>,
+}
+
+pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResult<()> {
+    if let Some(binary) = input.binary.as_deref() {
+        if binary.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "remote-tool binary must not be blank".into(),
+            ));
+        }
+    }
+    if input.timeout_ms.is_some_and(|timeout| timeout < 1) {
+        return Err(ConfigError::Validation(
+            "remote-tool timeoutMs must be at least 1".into(),
+        ));
+    }
+    if input.max_output_bytes.is_some_and(|budget| budget < 1) {
+        return Err(ConfigError::Validation(
+            "remote-tool maxOutputBytes must be at least 1".into(),
+        ));
+    }
+    if input
+        .proxy_remote_root
+        .as_deref()
+        .is_some_and(|root| root.trim().is_empty())
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool proxyRemoteRoot must not be blank".into(),
+        ));
+    }
+    if input.proxy_enabled == Some(true) && input.enabled == Some(false) {
+        return Err(ConfigError::Validation(
+            "remote-tool proxy requires the remote backend to be enabled".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn transform_remote_tool_config(
+    input: RemoteToolConfigInput,
+) -> ConfigResult<wf_integration::RemoteToolConfig> {
+    validate_remote_tool_config(&input)?;
+    let defaults = wf_integration::RemoteToolConfig::default();
+    let blank_to_none = |value: Option<String>| {
+        value.and_then(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })
+    };
+    let config = wf_integration::RemoteToolConfig {
+        enabled: input.enabled.unwrap_or(false),
+        binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
+        default_connection: blank_to_none(input.default_connection),
+        timeout_ms: input.timeout_ms.unwrap_or(defaults.timeout_ms),
+        config_path: blank_to_none(input.config_path),
+        max_output_bytes: input.max_output_bytes.unwrap_or(defaults.max_output_bytes),
+        no_cache: input.no_cache.unwrap_or(false),
+        proxy_enabled: input.proxy_enabled.unwrap_or(false),
+        proxy_remote_root: blank_to_none(input.proxy_remote_root),
+    };
+    config.validate().map_err(ConfigError::Validation)?;
+    Ok(config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,6 +682,47 @@ mod tests {
 
         let err = transform_code_context_config(CodeContextConfigInput {
             fold_total_budget_ms: Some(0),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Validation(_)));
+    }
+
+    #[test]
+    fn remote_tool_transform_applies_defaults_and_validates() {
+        let config = transform_remote_tool_config(RemoteToolConfigInput::default()).unwrap();
+        assert!(!config.enabled);
+        assert!(!config.proxy_enabled);
+        assert_eq!(config.binary, "ssh-wrapper");
+        assert_eq!(
+            config.timeout_ms,
+            wf_integration::RemoteToolConfig::default().timeout_ms
+        );
+
+        let config = transform_remote_tool_config(RemoteToolConfigInput {
+            enabled: Some(true),
+            binary: Some(" /usr/bin/ssh-wrapper ".into()),
+            default_connection: Some("box".into()),
+            proxy_enabled: Some(true),
+            proxy_remote_root: Some("/srv/app".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(config.enabled && config.proxy_enabled);
+        assert_eq!(config.binary, "/usr/bin/ssh-wrapper");
+        assert_eq!(config.default_connection.as_deref(), Some("box"));
+        assert_eq!(config.proxy_remote_root.as_deref(), Some("/srv/app"));
+
+        let err = transform_remote_tool_config(RemoteToolConfigInput {
+            timeout_ms: Some(0),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Validation(_)));
+
+        let err = transform_remote_tool_config(RemoteToolConfigInput {
+            proxy_enabled: Some(true),
+            enabled: Some(false),
             ..Default::default()
         })
         .unwrap_err();

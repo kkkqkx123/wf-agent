@@ -1,4 +1,5 @@
 pub mod code_context;
+pub mod remote_tool;
 pub mod transport;
 
 pub use code_context::fold::{
@@ -24,6 +25,10 @@ pub use code_context::{
     DeadLetterAction, DeadLetterFile, DeadLetterList, DeadLetterModule, FoldPolicy,
     IndexSupplyMode, OperationError, ProjectPolicy, ProjectState, ProjectStatus,
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
+};
+pub use remote_tool::{
+    resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure, RemoteToolOutcome,
+    RemoteToolSpec, SharedRemoteToolClient, SshWrapperClient,
 };
 pub use transport::{
     breaker_for, get_json, http_client, origin_of, parse_health, pick_loopback_port, post_json,

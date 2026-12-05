@@ -25,11 +25,12 @@ use crate::processor::retention::{merge_retention_with_defaults, validate_retent
 use crate::processor::sandbox_global::{merge_sandbox_global_config, validate_sandbox_global};
 use crate::processor::tools::{
     transform_code_context_config, transform_glob_config, transform_list_files_config,
-    transform_read_file_config, transform_shell_tool_config, CodeContextConfigInput, GlobConfig,
-    GlobConfigInput, ListFilesConfig, ListFilesConfigInput, ReadFileConfig, ReadFileConfigInput,
+    transform_read_file_config, transform_remote_tool_config, transform_shell_tool_config,
+    CodeContextConfigInput, GlobConfig, GlobConfigInput, ListFilesConfig, ListFilesConfigInput,
+    ReadFileConfig, ReadFileConfigInput, RemoteToolConfigInput,
 };
 pub use crate::processor::tools::{ShellToolConfig, ShellToolConfigInput};
-use wf_integration::CodeContextConfig;
+use wf_integration::{CodeContextConfig, RemoteToolConfig};
 use wf_types::config::file_checkpoint::FileCheckpointConfig;
 use wf_types::config::limits::LimitsConfig;
 use wf_types::config::metrics::MetricsConfig;
@@ -89,6 +90,9 @@ pub struct ToolConfigs {
     /// Code-context service config backing file folding and the retrieval
     /// tools. `None` (the default) disables the service.
     pub code_context: Option<CodeContextConfig>,
+    /// Remote tool backend over the ssh-wrapper CLI. `None` disables both
+    /// explicit remote tools and the same-name proxy.
+    pub remote_tool: Option<RemoteToolConfig>,
     /// Network search backends. `None` uses the built-in DuckDuckGo default.
     pub network: Option<NetworkConfig>,
 }
@@ -775,6 +779,17 @@ pub fn load_tool_configs(
                     })?;
                 tools.code_context = Some(config);
             }
+            "remote_tool" => {
+                let config = serde_json::from_value::<RemoteToolConfigInput>(json)
+                    .map_err(ConfigError::from)
+                    .and_then(transform_remote_tool_config)
+                    .map_err(|e| {
+                        ConfigError::Validation(format!(
+                            "invalid [remote_tool] section in {sources}: {e}"
+                        ))
+                    })?;
+                tools.remote_tool = Some(config);
+            }
             "shell" => {
                 let config = serde_json::from_value::<ShellToolConfigInput>(json)
                     .map_err(ConfigError::from)
@@ -799,7 +814,7 @@ pub fn load_tool_configs(
             }
             _ => {
                 return Err(ConfigError::Validation(format!(
-                    "unknown [{section}] section in {sources}: expected read_file, glob, list_files, shell, code_context or network",
+                    "unknown [{section}] section in {sources}: expected read_file, glob, list_files, shell, code_context, remote_tool or network",
                 )));
             }
         }

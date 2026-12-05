@@ -387,6 +387,20 @@ impl Runtime {
         )
         .await?;
 
+        // Remote tools assemble after the local registry: explicit `remote_*`
+        // tools register first, same-name proxy overrides second. A missing
+        // or unreachable backend warns and continues with local tools only.
+        if let Some(remote_config) = config.tools.remote_tool.clone() {
+            if let Err(error) =
+                super::remote_tool::wire_remote_tools(&tool_registry, remote_config).await
+            {
+                warn!(
+                    error = %error,
+                    "invalid remote-tool config; continuing with local tools only"
+                );
+            }
+        }
+
         if let Some(ref metrics) = metrics {
             tool_registry.set_tool_metrics(metrics.registry().tool());
         }

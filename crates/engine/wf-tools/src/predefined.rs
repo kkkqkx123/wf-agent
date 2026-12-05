@@ -26,6 +26,7 @@ pub mod interaction;
 pub mod knowledge;
 pub mod memory;
 pub mod rag;
+pub mod remote_tool;
 pub mod risk;
 pub mod schema;
 pub mod shell;

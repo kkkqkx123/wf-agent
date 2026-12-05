@@ -21,6 +21,7 @@
 		canZoomSelection: boolean;
 		canFitHighlight: boolean;
 		layoutId?: string;
+		canCopyText?: boolean;
 		foldedCount: number;
 		truncated: boolean;
 		shownCount: number;
@@ -34,6 +35,7 @@
 		onrelayout?: () => void;
 		onresetlayout?: () => void;
 		onexport?: () => void;
+		oncopytext?: () => void;
 		ontogglefilters?: () => void;
 		onzoomselection?: () => void;
 		onfithighlight?: () => void;
@@ -60,6 +62,7 @@
 		canZoomSelection,
 		canFitHighlight,
 		layoutId,
+		canCopyText = false,
 		foldedCount,
 		truncated,
 		shownCount,
@@ -73,6 +76,7 @@
 		onrelayout,
 		onresetlayout,
 		onexport,
+		oncopytext,
 		ontogglefilters,
 		onzoomselection,
 		onfithighlight,
@@ -130,6 +134,13 @@
 	{/if}
 	<Select bind:value={layout} options={layoutOptions} size="sm" placeholder="" class="w-28" />
 	<IconButton icon="download" label={t('domain.graph.exportPng')} onclick={() => onexport?.()} />
+	{#if canCopyText}
+		<IconButton
+			icon="copy"
+			label={t('domain.graph.copyTopologyText')}
+			onclick={() => oncopytext?.()}
+		/>
+	{/if}
 	<IconButton
 		icon="filter"
 		label={showFilters ? t('domain.graph.hideFilters') : t('domain.graph.showFilters')}

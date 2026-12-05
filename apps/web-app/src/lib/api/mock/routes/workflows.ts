@@ -5,6 +5,20 @@ import type { Workflow, WorkflowDetail } from '#lib/types/models';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 
+/** Stable topology text mirroring the backend graph export shape. */
+function topologyText(): string {
+	const graph = workflowDetail.graph;
+	const lines = [`workflow nodes=${graph.nodes.length} edges=${graph.edges.length}`];
+	for (const node of graph.nodes) {
+		lines.push(`node ${node.id} type=${node.kind}`);
+	}
+	for (const edge of graph.edges) {
+		const condition = edge.label ? ` when \`${edge.label}\`` : '';
+		lines.push(`edge ${edge.id} [normal] ${edge.from} -> ${edge.to}${condition}`);
+	}
+	return lines.join('\n');
+}
+
 /** The document the server answers a workflow with: the definition plus
  * the display fields the list view reads from it. */
 function workflowDocument(workflow: Workflow | WorkflowDetail): Record<string, unknown> {
@@ -120,6 +134,12 @@ export function registerWorkflows(router: MockRouter): void {
 			nodeId,
 			predecessors: edges.filter((e) => e.to === nodeId).map((e) => e.from),
 			successors: edges.filter((e) => e.from === nodeId).map((e) => e.to),
+		});
+	});
+	router.on('GET', '/api/v1/workflows/{id}/graph/export', (params) => {
+		return camelToSnakeDeep({
+			workflowId: params.id,
+			text: topologyText(),
 		});
 	});
 

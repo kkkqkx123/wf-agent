@@ -195,6 +195,17 @@ export async function getGraphReachability(id: string): Promise<ReachabilityResu
 	};
 }
 
+/** Topology text of one workflow graph (nodes, routes, edges). */
+export async function getGraphExportText(id: string): Promise<string> {
+	const data = await call<components['schemas']['GraphExportDoc'] | null>(
+		client.GET('/api/v1/workflows/{id}/graph/export', {
+			params: { path: { id } },
+		}),
+	);
+	const view = requireData(data, `Graph export missing for workflow ${id}`);
+	return view.text;
+}
+
 /** Execution graph endpoints (same view layer, execution scope). */
 export async function getExecutionGraphNodes(executionId: string): Promise<NodeDoc[]> {
 	const data = await call<NodeDoc[] | null>(

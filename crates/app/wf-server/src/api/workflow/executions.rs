@@ -599,7 +599,7 @@ pub(crate) async fn handle_pause(
     path = "/api/v1/executions/{id}/resume",
     tag = "workflow",
     params(IdPath),
-    request_body = ResumeBody,
+    request_body = Option<ResumeBody>,
     responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::workflow::executions::ExecuteView>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]

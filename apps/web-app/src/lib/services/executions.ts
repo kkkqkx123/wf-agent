@@ -50,6 +50,8 @@ export async function resumeExecution(id: string): Promise<void> {
 	await call<unknown>(
 		client.POST('/api/v1/executions/{id}/resume', {
 			params: { path: { id } },
+			// Empty payload is a plain resume; the backend applies no variables.
+			body: {},
 		}),
 	);
 }

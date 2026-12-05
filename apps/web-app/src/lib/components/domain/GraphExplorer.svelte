@@ -53,6 +53,7 @@
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
+	import { getGraphExportText } from '#lib/services/graph';
 
 	interface Props {
 		nodes: DisplayNode[];
@@ -707,6 +708,21 @@
 		}
 	}
 
+	async function handleCopyTopologyText(): Promise<void> {
+		if (!layoutId) return;
+		let text: string;
+		try {
+			text = await getGraphExportText(layoutId);
+		} catch (error) {
+			toasts.error(
+				t('domain.graph.copyTopologyTextFailed'),
+				error instanceof Error ? error.message : String(error),
+			);
+			return;
+		}
+		await copyText(text, layoutId);
+	}
+
 	/** Focus a node from outside (version diff rows, validation issues). */
 	export async function focus(id: string): Promise<void> {
 		if (foldedView.hiddenIds.has(id)) {
@@ -761,6 +777,8 @@
 		onrelayout={() => canvas?.relayout()}
 		onresetlayout={() => void layoutState.resetLayout(layoutId, () => canvas?.relayout())}
 		onexport={handleExport}
+		canCopyText={layoutId != null}
+		oncopytext={() => void handleCopyTopologyText()}
 		ontogglefilters={() => (showFilters = !showFilters)}
 		onzoomselection={() => selectedId && canvas?.zoomTo(selectedId)}
 		onfithighlight={() => canvas?.fitTo([...activeIds])}

@@ -498,6 +498,8 @@
 	"domain.graph.copyFailed": "Copy failed",
 	"domain.graph.copyFailedDetail": "Clipboard is unavailable.",
 	"domain.graph.copyNodeId": "Copy node id",
+	"domain.graph.copyTopologyText": "Copy topology text",
+	"domain.graph.copyTopologyTextFailed": "Copy topology text failed",
 	"domain.graph.cycleMinimap": "Cycle minimap auto / on / off",
 	"domain.graph.deleteEdge": "Delete edge",
 	"domain.graph.deleteGroup": "Delete group",

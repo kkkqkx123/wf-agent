@@ -768,6 +768,8 @@
 	"domain.graph.copyFailed": "复制失败",
 	"domain.graph.copyFailedDetail": "剪贴板不可用。",
 	"domain.graph.copyNodeId": "复制节点 id",
+	"domain.graph.copyTopologyText": "复制拓扑文本",
+	"domain.graph.copyTopologyTextFailed": "复制拓扑文本失败",
 	"domain.graph.cycleMinimap": "循环切换小地图 自动/开/关",
 	"domain.graph.deleteEdge": "删除边",
 	"domain.graph.deleteGroup": "删除分组",

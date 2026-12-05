@@ -766,10 +766,9 @@ async fn prepare_request(
     {
         messages.push(record.message);
     }
-    let context_budget = ctx
-        .llm_gateway
-        .profile_registry()
-        .get(profile_id)
+    let profile = ctx.llm_gateway.profile_registry().get(profile_id);
+    let context_budget = profile
+        .as_ref()
         .map(|profile| {
             wf_execution_shared::context_budget_from_profile(
                 profile.context_window_size,
@@ -801,6 +800,7 @@ async fn prepare_request(
         profile_id: profile_id.to_string(),
         parameters: None,
         generation: None,
+        token_estimation: profile.and_then(|profile| profile.token_estimation.clone()),
     };
     let mut request = tool_free_request(&template, messages, Some(session_id));
 

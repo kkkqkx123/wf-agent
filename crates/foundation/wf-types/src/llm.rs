@@ -14,8 +14,8 @@ pub mod usage_merge;
 pub use execution_config::*;
 pub use ledger::*;
 pub use request_builder::{
-    new_llm_request, prompt_caching_disabled, without_prompt_caching, PROMPT_CACHE_TTL_LONG,
-    PROMPT_CACHE_TTL_SHORT,
+    new_llm_request, prompt_caching_disabled, with_token_estimation, without_prompt_caching,
+    PROMPT_CACHE_TTL_LONG, PROMPT_CACHE_TTL_SHORT,
 };
 pub use usage_merge::merge_usage_non_zero;
 

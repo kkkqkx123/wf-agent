@@ -367,6 +367,7 @@ mod tests {
                 no_proxy: None,
                 circuit_breaker: None,
                 prompt_caching: None,
+                token_estimation: None,
                 auth: None,
                 compat: None,
                 identity: None,

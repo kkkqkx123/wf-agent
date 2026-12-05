@@ -85,8 +85,10 @@ pub use llm_proxy as proxy;
 pub use llm_proxy::{compose_proxy_url, credential_key, has_userinfo, reject_userinfo};
 pub use llm_token::count;
 pub use llm_token::count::{
-    estimate_image_tokens, estimate_message_tokens, estimate_messages, estimate_request_tokens,
-    estimate_tool_declarations,
+    estimate_image_tokens, estimate_image_tokens_with, estimate_message_tokens,
+    estimate_message_tokens_with, estimate_messages, estimate_messages_with,
+    estimate_request_tokens, estimate_request_tokens_with, estimate_tool_declarations,
+    estimate_tool_declarations_with,
 };
 pub use llm_token::estimation;
 pub use llm_token::estimation::{estimate_tokens, TokenEstimator};

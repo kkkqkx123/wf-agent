@@ -102,9 +102,7 @@ impl SshWrapperClient {
     /// An explicit name must belong to the allowlist; an absent name falls
     /// back to the default. Unknown or missing connections fail closed.
     pub fn select_connection(&self, requested: Option<&str>) -> Result<String, RemoteToolError> {
-        let requested = requested
-            .map(str::trim)
-            .filter(|name| !name.is_empty());
+        let requested = requested.map(str::trim).filter(|name| !name.is_empty());
         let default = self
             .config
             .default_connection
@@ -261,7 +259,9 @@ impl SshWrapperClient {
                     RemoteToolError::Io(format!("failed writing tool args to {binary}: {error}"))
                 })?;
                 stdin.shutdown().await.map_err(|error| {
-                    RemoteToolError::Io(format!("failed closing tool args pipe for {binary}: {error}"))
+                    RemoteToolError::Io(format!(
+                        "failed closing tool args pipe for {binary}: {error}"
+                    ))
                 })?;
             }
             // Close the pipe so the backend sees EOF; the `Option` drop
@@ -275,7 +275,9 @@ impl SshWrapperClient {
         if let Some(token) = cancellation {
             if token.is_cancelled() {
                 drop(child);
-                return Err(RemoteToolError::Io("remote-tool call cancelled".to_string()));
+                return Err(RemoteToolError::Io(
+                    "remote-tool call cancelled".to_string(),
+                ));
             }
             tokio::select! {
                 biased;
@@ -512,7 +514,10 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
             allowed_connections: Some(vec!["box".to_string()]),
             ..RemoteToolConfig::default()
         });
-        assert_eq!(client.select_connection(Some("box")).expect("allowed"), "box");
+        assert_eq!(
+            client.select_connection(Some("box")).expect("allowed"),
+            "box"
+        );
         assert_eq!(client.select_connection(None).expect("default"), "box");
         let forbidden = client
             .select_connection(Some("other"))

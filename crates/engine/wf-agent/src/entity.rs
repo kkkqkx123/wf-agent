@@ -56,6 +56,9 @@ pub struct AgentLoopEntity {
     effective_config: Option<wf_types::agent_execution::AgentLoopConfig>,
     hooks: Vec<HookDefinition>,
     model: String,
+    /// Profile-level token-estimation coefficients applied to every request
+    /// assembled for this loop.
+    token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
     tool_call_protocol: Option<ToolCallProtocolConfig>,
     available_tool_names: Vec<String>,
     initial_tool_names: Vec<String>,
@@ -157,6 +160,7 @@ impl AgentLoopEntity {
             effective_config: None,
             hooks: Vec::new(),
             model: String::new(),
+            token_estimation: None,
             tool_call_protocol: None,
             available_tool_names: Vec::new(),
             initial_tool_names: Vec::new(),
@@ -376,6 +380,18 @@ impl AgentLoopEntity {
     pub fn with_model(mut self, model: String) -> Self {
         self.model = model;
         self
+    }
+
+    pub fn with_token_estimation(
+        mut self,
+        config: Option<wf_types::llm::TokenEstimationConfig>,
+    ) -> Self {
+        self.token_estimation = config;
+        self
+    }
+
+    pub fn token_estimation(&self) -> Option<&wf_types::llm::TokenEstimationConfig> {
+        self.token_estimation.as_ref()
     }
 
     /// Stamp the owning business directory at spawn. The persisted record

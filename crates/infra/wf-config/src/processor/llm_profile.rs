@@ -29,6 +29,11 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
         )));
     }
     validate_prompt_caching(profile)?;
+    if let Some(estimation) = &profile.token_estimation {
+        estimation.validate().map_err(|reason| {
+            crate::error::ConfigError::Validation(format!("token_estimation: {reason}"))
+        })?;
+    }
     Ok(())
 }
 
@@ -166,6 +171,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,
@@ -213,6 +219,33 @@ mod tests {
         });
         let error = validate_llm_profile(&profile).unwrap_err().to_string();
         assert!(error.contains("supports_long_cache_retention"));
+    }
+
+    #[test]
+    fn test_token_estimation_rejects_invalid_coefficients() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            latin_factor: Some(-0.1),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("token_estimation"));
+        assert!(error.contains("latin_factor"));
+    }
+
+    #[test]
+    fn test_token_estimation_accepts_calibrated_values() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            cjk_factor: Some(1.2),
+            latin_factor: Some(0.28),
+            symbol_factor: Some(0.9),
+            whitespace_factor: Some(0.1),
+            message_overhead: Some(6),
+            image_pixels_per_token: Some(600.0),
+            ..Default::default()
+        });
+        assert!(validate_llm_profile(&profile).is_ok());
     }
 
     #[test]

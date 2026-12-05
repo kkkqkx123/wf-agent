@@ -7,7 +7,7 @@
 //! default-carrying entry point; callers override the few fields their path
 //! actually needs.
 
-use llm_types::llm::{LlmRequest, LlmRequestCaching};
+use llm_types::llm::{LlmRequest, LlmRequestCaching, TokenEstimationConfig};
 use llm_types::message::Message;
 
 /// Provider retention value for the default short prompt-cache tier.
@@ -39,6 +39,7 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
         protocol_auto_converted: None,
         timeout_ms: None,
         prompt_caching: None,
+        token_estimation: None,
         cached_content: None,
         max_retries: None,
         retry_delay_ms: None,
@@ -67,6 +68,19 @@ pub fn without_prompt_caching(mut request: LlmRequest) -> LlmRequest {
     request
 }
 
+/// Attach the profile's token-estimation coefficients to a request.
+///
+/// Request-local estimation (`estimate_request_tokens`, provider count-token
+/// fallbacks and gateway metrics) then uses that model's coefficients instead
+/// of the global defaults. `None` keeps the defaults.
+pub fn with_token_estimation(
+    mut request: LlmRequest,
+    config: Option<TokenEstimationConfig>,
+) -> LlmRequest {
+    request.token_estimation = config;
+    request
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +94,7 @@ mod tests {
         assert!(request.execution_id.is_none());
         assert!(request.timeout_ms.is_none());
         assert!(request.prompt_caching.is_none());
+        assert!(request.token_estimation.is_none());
     }
 
     #[test]

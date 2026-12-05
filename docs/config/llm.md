@@ -41,7 +41,40 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
 - `auth`：引用凭据库（`provider_id` + `method`）
 - `compat`、`identity`、`transport`、`env`
 - `prompt_caching`
+- `token_estimation`：按模型校准 token 估算系数
 - `[metadata]`：`tags`、`context_budget_percent`
+
+### Token 估算系数（token_estimation）
+
+不同模型的 tokenizer 对英文、CJK、代码符号、空白、图片的分段差异很大。`[token_estimation]` 允许按 profile 覆盖本地估算器，用于上下文预算、压缩触发、provider `count_tokens` 回退和 metrics；该配置不会发送给 provider。
+
+```toml
+[token_estimation]
+# 文本分类系数（token / 字符）
+# cjk_factor = 1.0
+# latin_factor = 0.25
+# symbol_factor = 1.0
+# whitespace_factor = 0.2
+# other_unicode_factor = 1.0
+
+# 结构开销（token / 项）
+# message_overhead = 4
+# tool_overhead = 0
+
+# 图片
+# image_pixels_per_token = 750.0
+# image_base_tokens = 200
+# remote_image_tokens = 170
+
+# 音频/文件附件
+# attachment_overhead = 200
+```
+
+- 未设置的字段沿用内置默认值；只覆盖实际校准过的维度。
+- 所有系数必须为有限非负数，`image_pixels_per_token` 必须大于 0，否则 profile 校验失败。
+- 解析顺序：请求级覆盖 > profile `[token_estimation]` > 内置默认值。
+- 校准方法：用代表性英文、中文、代码、JSON、工具声明和图片请求，对比 `estimated_tokens` 与 provider 返回的 `prompt_tokens`，每次只调整一个维度。
+- 估算用于预算与压缩决策，不用于最终计费；provider 提供精确 `count_tokens` 时应优先使用。
 
 ## llm-auth/
 

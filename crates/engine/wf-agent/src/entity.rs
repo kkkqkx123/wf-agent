@@ -56,6 +56,9 @@ pub struct AgentLoopEntity {
     effective_config: Option<wf_types::agent_execution::AgentLoopConfig>,
     hooks: Vec<HookDefinition>,
     model: String,
+    /// Per-model token-estimation calibration copied from the selected
+    /// profile. Local-only; it never travels to a provider.
+    token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
     tool_call_protocol: Option<ToolCallProtocolConfig>,
     available_tool_names: Vec<String>,
     initial_tool_names: Vec<String>,
@@ -157,6 +160,7 @@ impl AgentLoopEntity {
             effective_config: None,
             hooks: Vec::new(),
             model: String::new(),
+            token_estimation: None,
             tool_call_protocol: None,
             available_tool_names: Vec::new(),
             initial_tool_names: Vec::new(),
@@ -396,6 +400,20 @@ impl AgentLoopEntity {
     pub fn with_tool_call_protocol(mut self, format: ToolCallProtocolConfig) -> Self {
         self.tool_call_protocol = Some(format);
         self
+    }
+
+    /// Attach the profile's token-estimation calibration to this run.
+    pub fn with_token_estimation(
+        mut self,
+        config: Option<wf_types::llm::TokenEstimationConfig>,
+    ) -> Self {
+        self.token_estimation = config;
+        self
+    }
+
+    /// Token-estimation calibration of the profile serving this run.
+    pub fn token_estimation(&self) -> Option<&wf_types::llm::TokenEstimationConfig> {
+        self.token_estimation.as_ref()
     }
 
     pub fn with_available_tool_names(mut self, names: Vec<String>) -> Self {

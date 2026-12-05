@@ -146,6 +146,7 @@ async fn token_events_emitted_when_limit_crossed() {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,

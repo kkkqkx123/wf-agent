@@ -1,0 +1,1129 @@
+diff --git a/crates/llm-suite-auth/src/registry.rs b/crates/llm-suite-auth/src/registry.rs
+index afaf4c4..e814879 100644
+--- a/crates/llm-suite-auth/src/registry.rs
++++ b/crates/llm-suite-auth/src/registry.rs
+@@ -447,6 +447,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-client/src/client.rs b/crates/llm-suite-client/src/client.rs
+index 07ee173..536432b 100644
+--- a/crates/llm-suite-client/src/client.rs
++++ b/crates/llm-suite-client/src/client.rs
+@@ -484,6 +484,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+@@ -736,6 +737,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/llm-suite-client/src/mock_test.rs b/crates/llm-suite-client/src/mock_test.rs
+index dac7366..4ba3ff4 100644
+--- a/crates/llm-suite-client/src/mock_test.rs
++++ b/crates/llm-suite-client/src/mock_test.rs
+@@ -29,6 +29,7 @@ fn request(profile_id: &str, text: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/anthropic/test_support.rs b/crates/llm-suite-codec/src/codecs/anthropic/test_support.rs
+index fbcf22d..bcc5d8e 100644
+--- a/crates/llm-suite-codec/src/codecs/anthropic/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/anthropic/test_support.rs
+@@ -27,6 +27,7 @@ pub fn profile() -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -71,6 +72,7 @@ pub fn request(messages: Vec<Message>, params: Option<serde_json::Value>) -> Llm
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/gemini_native/test_support.rs b/crates/llm-suite-codec/src/codecs/gemini_native/test_support.rs
+index 9902292..b87a50d 100644
+--- a/crates/llm-suite-codec/src/codecs/gemini_native/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/gemini_native/test_support.rs
+@@ -27,6 +27,7 @@ pub fn profile() -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -71,6 +72,7 @@ pub fn request(messages: Vec<Message>, params: Option<serde_json::Value>) -> Llm
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/helpers.rs b/crates/llm-suite-codec/src/codecs/helpers.rs
+index 0090b1f..b06de01 100644
+--- a/crates/llm-suite-codec/src/codecs/helpers.rs
++++ b/crates/llm-suite-codec/src/codecs/helpers.rs
+@@ -380,6 +380,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat/messages.rs b/crates/llm-suite-codec/src/codecs/openai_chat/messages.rs
+index 0ed8636..4ce81c0 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat/messages.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat/messages.rs
+@@ -264,6 +264,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs b/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
+index e842289..204563e 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
+@@ -48,6 +48,7 @@ pub(crate) fn profile() -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -89,6 +90,7 @@ pub(crate) fn request_with_format(format: ToolCallProtocol) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat/validate.rs b/crates/llm-suite-codec/src/codecs/openai_chat/validate.rs
+index 4c1e0ed..785f26a 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat/validate.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat/validate.rs
+@@ -122,6 +122,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_response/test_support.rs b/crates/llm-suite-codec/src/codecs/openai_response/test_support.rs
+index 9373263..d2c96ad 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_response/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_response/test_support.rs
+@@ -27,6 +27,7 @@ pub fn count_profile() -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -67,6 +68,7 @@ pub fn count_request() -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+@@ -98,6 +100,7 @@ pub fn minimal_request() -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/src/codecs/shared/test_support.rs b/crates/llm-suite-codec/src/codecs/shared/test_support.rs
+index b1d7a03..d48693a 100644
+--- a/crates/llm-suite-codec/src/codecs/shared/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/shared/test_support.rs
+@@ -36,6 +36,7 @@ pub fn profile_with(auth_type: Option<&str>) -> LlmProfile {
+         ),
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+diff --git a/crates/llm-suite-codec/src/generation.rs b/crates/llm-suite-codec/src/generation.rs
+index 9dcdff8..a8a7998 100644
+--- a/crates/llm-suite-codec/src/generation.rs
++++ b/crates/llm-suite-codec/src/generation.rs
+@@ -75,6 +75,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+@@ -107,6 +108,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/llm-suite-codec/tests/format_consistency.rs b/crates/llm-suite-codec/tests/format_consistency.rs
+index cf4cd57..27e86bf 100644
+--- a/crates/llm-suite-codec/tests/format_consistency.rs
++++ b/crates/llm-suite-codec/tests/format_consistency.rs
+@@ -42,6 +42,7 @@ fn profile(format: LlmFormat, model: &str) -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -111,6 +112,7 @@ fn conversation() -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+@@ -370,6 +372,7 @@ fn empty_request() -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+@@ -711,6 +714,7 @@ fn the_response_envelope_reports_the_reasoning_the_same_way() {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-config/src/catalog.rs b/crates/llm-suite-config/src/catalog.rs
+index c87641d..ef3dd68 100644
+--- a/crates/llm-suite-config/src/catalog.rs
++++ b/crates/llm-suite-config/src/catalog.rs
+@@ -87,6 +87,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-config/src/profile.rs b/crates/llm-suite-config/src/profile.rs
+index 205169d..39befdb 100644
+--- a/crates/llm-suite-config/src/profile.rs
++++ b/crates/llm-suite-config/src/profile.rs
+@@ -226,6 +226,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-config/src/provider.rs b/crates/llm-suite-config/src/provider.rs
+index 7068dc6..97d10dd 100644
+--- a/crates/llm-suite-config/src/provider.rs
++++ b/crates/llm-suite-config/src/provider.rs
+@@ -243,6 +243,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-gateway/src/gateway.rs b/crates/llm-suite-gateway/src/gateway.rs
+index 5899df1..b92777a 100644
+--- a/crates/llm-suite-gateway/src/gateway.rs
++++ b/crates/llm-suite-gateway/src/gateway.rs
+@@ -212,6 +212,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+@@ -241,6 +242,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/llm-suite-gateway/src/gateway/client_cache.rs b/crates/llm-suite-gateway/src/gateway/client_cache.rs
+index 9e952b7..0bbfd3d 100644
+--- a/crates/llm-suite-gateway/src/gateway/client_cache.rs
++++ b/crates/llm-suite-gateway/src/gateway/client_cache.rs
+@@ -253,6 +253,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-gateway/src/gateway/images.rs b/crates/llm-suite-gateway/src/gateway/images.rs
+index 47cd552..acf6c7d 100644
+--- a/crates/llm-suite-gateway/src/gateway/images.rs
++++ b/crates/llm-suite-gateway/src/gateway/images.rs
+@@ -235,6 +235,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-gateway/src/gateway/migrate.rs b/crates/llm-suite-gateway/src/gateway/migrate.rs
+index 57f943e..862de95 100644
+--- a/crates/llm-suite-gateway/src/gateway/migrate.rs
++++ b/crates/llm-suite-gateway/src/gateway/migrate.rs
+@@ -92,6 +92,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: None,
+diff --git a/crates/llm-suite-gateway/src/gateway/proxy_auth.rs b/crates/llm-suite-gateway/src/gateway/proxy_auth.rs
+index bf4b4ac..8fa1cab 100644
+--- a/crates/llm-suite-gateway/src/gateway/proxy_auth.rs
++++ b/crates/llm-suite-gateway/src/gateway/proxy_auth.rs
+@@ -87,6 +87,7 @@ mod tests {
+             query_params: None,
+             stream_options: None,
+             prompt_caching: None,
++            token_estimation: None,
+             context_window_size: None,
+             max_output_tokens: None,
+             proxy: Some(route.to_string()),
+diff --git a/crates/llm-suite-gateway/tests/http_integration.rs b/crates/llm-suite-gateway/tests/http_integration.rs
+index 462a846..665be16 100644
+--- a/crates/llm-suite-gateway/tests/http_integration.rs
++++ b/crates/llm-suite-gateway/tests/http_integration.rs
+@@ -40,6 +40,7 @@ fn http_profile(id: &str, base_url: &str, max_retries: u32) -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -69,6 +70,7 @@ fn chat_request(profile_id: &str, text: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-gateway/tests/mock_routing_integration.rs b/crates/llm-suite-gateway/tests/mock_routing_integration.rs
+index 669b774..9e088d5 100644
+--- a/crates/llm-suite-gateway/tests/mock_routing_integration.rs
++++ b/crates/llm-suite-gateway/tests/mock_routing_integration.rs
+@@ -41,6 +41,7 @@ fn profile_with_retries(id: &str, max_retries: Option<u32>) -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -70,6 +71,7 @@ fn chat_request(profile_id: &str, text: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-gateway/tests/resilience_integration.rs b/crates/llm-suite-gateway/tests/resilience_integration.rs
+index dd4a654..7b0177b 100644
+--- a/crates/llm-suite-gateway/tests/resilience_integration.rs
++++ b/crates/llm-suite-gateway/tests/resilience_integration.rs
+@@ -36,6 +36,7 @@ fn http_profile(id: &str, base_url: &str, max_retries: u32) -> LlmProfile {
+         query_params: None,
+         stream_options: None,
+         prompt_caching: None,
++        token_estimation: None,
+         context_window_size: None,
+         max_output_tokens: None,
+         proxy: None,
+@@ -65,6 +66,7 @@ fn chat_request(profile_id: &str, text: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/llm-suite-token/src/count.rs b/crates/llm-suite-token/src/count.rs
+index d22129d..665f8f0 100644
+--- a/crates/llm-suite-token/src/count.rs
++++ b/crates/llm-suite-token/src/count.rs
+@@ -6,37 +6,43 @@
+ //! `client::LlmClientImpl::count_tokens_inner`; this module never touches
+ //! HTTP clients or codecs.
+ 
+-use super::estimation::{estimate_tokens, TokenEstimator, MESSAGE_OVERHEAD_TOKENS};
++use super::estimation::TokenEstimator;
+ use llm_suite_types::llm::LlmRequest;
+ use llm_suite_types::message::{Message, MessageContent, MessageContentValue};
+ 
+-/// Estimate tokens for a single message: content (text / rich blocks),
+-/// thinking, tool calls, plus a fixed metadata overhead per message.
++/// Estimate tokens for a single message with the built-in estimator.
+ pub fn estimate_message_tokens(msg: &Message) -> u32 {
++    estimate_message_tokens_with(msg, &TokenEstimator::default())
++}
++
++/// Estimate tokens for a single message: content (text / rich blocks),
++/// thinking, tool calls, plus the estimator's per-message overhead.
++pub fn estimate_message_tokens_with(msg: &Message, estimator: &TokenEstimator) -> u32 {
+     let mut total = 0u32;
++    let tokens = |value: &str| estimator.estimate_with_config(value) as u32;
+ 
+     match &msg.content {
+-        MessageContentValue::Text(text) => total += estimate_tokens(text) as u32,
++        MessageContentValue::Text(text) => total += tokens(text),
+         MessageContentValue::Rich(blocks) => {
+             for block in blocks {
+                 total += match block {
+-                    MessageContent::Text { text } => estimate_tokens(text) as u32,
+-                    MessageContent::Thinking { thinking, .. } => estimate_tokens(thinking) as u32,
++                    MessageContent::Text { text } => tokens(text),
++                    MessageContent::Thinking { thinking, .. } => tokens(thinking),
+                     MessageContent::ToolUse { tool_use } => {
+                         let json = serde_json::to_string(&tool_use.input).unwrap_or_default();
+-                        estimate_tokens(&json) as u32
++                        tokens(&json)
+                     }
+                     MessageContent::ToolResult { tool_result } => {
+                         // The plain-text content of the result counts on
+                         // its own; the rich blocks add the media they
+                         // carry.
+-                        let mut total = estimate_tokens(&tool_result.content) as u32;
++                        let mut total = tokens(&tool_result.content);
+                         if let Some(blocks) = &tool_result.blocks {
+                             for block in blocks {
+                                 total += match block {
+-                                    MessageContent::Text { text } => estimate_tokens(text) as u32,
++                                    MessageContent::Text { text } => tokens(text),
+                                     MessageContent::ImageUrl { image_url } => {
+-                                        estimate_image_tokens(&image_url.url)
++                                        estimate_image_tokens_with(&image_url.url, estimator)
+                                     }
+                                     _ => 0,
+                                 };
+@@ -44,30 +50,32 @@ pub fn estimate_message_tokens(msg: &Message) -> u32 {
+                         }
+                         total
+                     }
+-                    MessageContent::ImageUrl { image_url } => estimate_image_tokens(&image_url.url),
+-                    MessageContent::RedactedThinking { data } => estimate_tokens(data) as u32,
++                    MessageContent::ImageUrl { image_url } => {
++                        estimate_image_tokens_with(&image_url.url, estimator)
++                    }
++                    MessageContent::RedactedThinking { data } => tokens(data),
+                     // Audio and file inputs are billed as their metadata
+                     // plus a fixed per-item overhead; the payload itself is
+                     // not text.
+                     MessageContent::InputAudio { input_audio } => {
+-                        estimate_tokens(&input_audio.format) as u32 + 200
++                        tokens(&input_audio.format) + estimator.attachment_overhead
+                     }
+                     MessageContent::FileInput { file } => match &file.source {
+                         llm_suite_types::message::FileSource::Base64 { media_type, .. } => {
+-                            estimate_tokens(media_type) as u32 + 200
++                            tokens(media_type) + estimator.attachment_overhead
+                         }
+                         llm_suite_types::message::FileSource::Url { url } => {
+-                            estimate_tokens(url) as u32 + 200
++                            tokens(url) + estimator.attachment_overhead
+                         }
+                         llm_suite_types::message::FileSource::FileId { file_id } => {
+-                            estimate_tokens(file_id) as u32 + 200
++                            tokens(file_id) + estimator.attachment_overhead
+                         }
+                         llm_suite_types::message::FileSource::Content { blocks } => blocks
+                             .iter()
+                             .map(|block| match block {
+-                                MessageContent::Text { text } => estimate_tokens(text) as u32,
++                                MessageContent::Text { text } => tokens(text),
+                                 MessageContent::ImageUrl { image_url } => {
+-                                    estimate_image_tokens(&image_url.url)
++                                    estimate_image_tokens_with(&image_url.url, estimator)
+                                 }
+                                 _ => 0,
+                             })
+@@ -75,62 +83,89 @@ pub fn estimate_message_tokens(msg: &Message) -> u32 {
+                     },
+                     // A native block is provider JSON; its size is what
+                     // the provider charges for.
+-                    MessageContent::Native { payload, .. } => {
+-                        estimate_tokens(&payload.to_string()) as u32
+-                    }
++                    MessageContent::Native { payload, .. } => tokens(&payload.to_string()),
+                 };
+             }
+         }
+     }
+ 
+     if let Some(thinking) = &msg.thinking {
+-        total += estimate_tokens(thinking) as u32;
++        total += tokens(thinking);
+     }
+ 
+     if let Some(tool_calls) = &msg.tool_calls {
+         if let Ok(json) = serde_json::to_string(tool_calls) {
+-            total += estimate_tokens(&json) as u32;
++            total += tokens(&json);
+         }
+     }
+ 
+-    total + MESSAGE_OVERHEAD_TOKENS
++    total + estimator.message_overhead
+ }
+ 
+ /// Estimate tokens for tool declarations alone (the per-request dynamic
+ /// overhead that never accumulates into a message-array ledger).
+ pub fn estimate_tool_declarations(tools: Option<&[llm_suite_types::tool::Tool]>) -> u32 {
++    estimate_tool_declarations_with(tools, &TokenEstimator::default())
++}
++
++/// Estimate tokens for tool declarations with an explicit estimator.
++pub fn estimate_tool_declarations_with(
++    tools: Option<&[llm_suite_types::tool::Tool]>,
++    estimator: &TokenEstimator,
++) -> u32 {
+     let mut total = 0u32;
+     for tool in tools.unwrap_or_default() {
+-        total += estimate_tokens(&tool.name) as u32;
+-        total += estimate_tokens(&tool.description) as u32;
++        total += estimator.estimate_with_config(&tool.name) as u32;
++        total += estimator.estimate_with_config(&tool.description) as u32;
+         if let Some(params) = &tool.parameters {
+             if let Ok(json) = serde_json::to_string(params) {
+-                total += estimate_tokens(&json) as u32;
++                total += estimator.estimate_with_config(&json) as u32;
+             }
+         }
++        total += estimator.tool_overhead;
+     }
+     total
+ }
+ 
+ /// Estimate tokens for a full LLM request: messages + tool declarations.
++///
++/// Uses the request-level `token_estimation` override when present, then
++/// falls back to the built-in defaults. Hosts populate the override from the
++/// selected profile so one model's tokenizer does not skew another's budget.
+ pub fn estimate_request_tokens(request: &LlmRequest) -> u32 {
++    let estimator = request
++        .token_estimation
++        .as_ref()
++        .map(TokenEstimator::from_config)
++        .unwrap_or_default();
++    estimate_request_tokens_with(request, &estimator)
++}
++
++/// Estimate tokens for a full LLM request with an explicit estimator.
++pub fn estimate_request_tokens_with(request: &LlmRequest, estimator: &TokenEstimator) -> u32 {
+     let mut total = 0u32;
+ 
+     for msg in &request.messages {
+-        total += estimate_message_tokens(msg);
++        total += estimate_message_tokens_with(msg, estimator);
+     }
+ 
+-    total += estimate_tool_declarations(request.tools.as_deref());
++    total += estimate_tool_declarations_with(request.tools.as_deref(), estimator);
+ 
+     total
+ }
+ 
++/// Estimate tokens for an image reference with the built-in estimator.
++pub fn estimate_image_tokens(url_or_data_uri: &str) -> u32 {
++    estimate_image_tokens_with(url_or_data_uri, &TokenEstimator::default())
++}
++
+ /// Estimate tokens for an image reference.
+ ///
+ /// Heuristic:
+-/// - data URI: derive pixel count from base64 length, `ceil(pixels/750) + 200`
+-/// - remote URL: conservative fixed estimate of 170 tokens
+-pub fn estimate_image_tokens(url_or_data_uri: &str) -> u32 {
++/// - data URI: derive pixel count from base64 length,
++///   `ceil(pixels / image_pixels_per_token) + image_base_tokens`
++/// - remote URL: the estimator's `remote_image_tokens`
++pub fn estimate_image_tokens_with(url_or_data_uri: &str, estimator: &TokenEstimator) -> u32 {
+     if let Some(rest) = url_or_data_uri.strip_prefix("data:") {
+         let b64 = if let Some(semicolon) = rest.find(';') {
+             rest[semicolon + 1..]
+@@ -142,15 +177,24 @@ pub fn estimate_image_tokens(url_or_data_uri: &str) -> u32 {
+         // Raw bytes ≈ 3/4 of base64 length; ~3 bytes per pixel (RGB)
+         let bytes = b64.len() as f64 * 3.0 / 4.0;
+         let pixels = bytes / 3.0;
+-        (pixels / 750.0).ceil() as u32 + 200
++        let pixels_per_token = estimator.image_pixels_per_token.max(f32::EPSILON) as f64;
++        (pixels / pixels_per_token).ceil() as u32 + estimator.image_base_tokens
+     } else {
+-        170
++        estimator.remote_image_tokens
+     }
+ }
+ 
+ /// Estimate the token count of the current conversation messages.
+ pub fn estimate_messages(messages: &[Message]) -> u32 {
+-    messages.iter().map(estimate_message_tokens).sum()
++    estimate_messages_with(messages, &TokenEstimator::default())
++}
++
++/// Estimate the token count of messages with an explicit estimator.
++pub fn estimate_messages_with(messages: &[Message], estimator: &TokenEstimator) -> u32 {
++    messages
++        .iter()
++        .map(|message| estimate_message_tokens_with(message, estimator))
++        .sum()
+ }
+ 
+ /// Estimator used by counting helpers.
+@@ -161,6 +205,7 @@ pub fn default_estimator() -> TokenEstimator {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use llm_suite_types::llm::TokenEstimationConfig;
+     use llm_suite_types::message::{
+         ImageUrlContent, Message, MessageContent, MessageContentValue, MessageRole,
+         ToolResultContent,
+@@ -319,6 +364,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+@@ -333,4 +379,71 @@ mod tests {
+     fn test_estimate_messages_empty() {
+         assert_eq!(estimate_messages(&[]), 0);
+     }
++
++    #[test]
++    fn custom_estimator_changes_message_cost() {
++        let msg = text_message(MessageRole::User, "Hello world");
++        let estimator = TokenEstimator {
++            latin_factor: 1.0,
++            message_overhead: 0,
++            ..TokenEstimator::default()
++        };
++        // 10 letters * 1.0 + 1 space * 0.2 = 10.2 -> 10, no overhead.
++        assert_eq!(estimate_message_tokens_with(&msg, &estimator), 10);
++        // Default: 10 * 0.25 + 0.2 = 2.7 -> 3 + 4 overhead = 7.
++        assert_eq!(estimate_message_tokens(&msg), 7);
++    }
++
++    #[test]
++    fn request_override_wins_over_defaults() {
++        let mut req = LlmRequest {
++            profile_id: "default".to_string(),
++            messages: vec![text_message(MessageRole::User, "你好世界")],
++            parameters: None,
++            generation: None,
++            tools: None,
++            tool_call_protocol: None,
++            locked_tool_call_protocol: None,
++            violation_policy: None,
++            execution_id: None,
++            stream: None,
++            dead_loop_detection: None,
++            protocol_auto_converted: None,
++            timeout_ms: None,
++            prompt_caching: None,
++            token_estimation: None,
++            cached_content: None,
++            max_retries: None,
++            retry_delay_ms: None,
++            extra_headers: None,
++        };
++        // Default: 4 CJK + 4 overhead = 8.
++        assert_eq!(estimate_request_tokens(&req), 8);
++        req.token_estimation = Some(TokenEstimationConfig {
++            cjk_factor: Some(0.5),
++            message_overhead: Some(0),
++            ..Default::default()
++        });
++        // Calibrated: 4 * 0.5 = 2.
++        assert_eq!(estimate_request_tokens(&req), 2);
++    }
++
++    #[test]
++    fn custom_image_and_attachment_coefficients() {
++        let estimator = TokenEstimator {
++            image_pixels_per_token: 375.0,
++            image_base_tokens: 10,
++            remote_image_tokens: 42,
++            attachment_overhead: 7,
++            ..TokenEstimator::default()
++        };
++        // 3600 base64 chars -> 900 pixels -> ceil(900/375) + 10 = 13.
++        let uri = format!("data:image/png;base64,{}", "A".repeat(3600));
++        assert_eq!(estimate_image_tokens_with(&uri, &estimator), 13);
++        assert_eq!(
++            estimate_image_tokens_with("https://example.com/a.png", &estimator),
++            42
++        );
++        assert_eq!(estimator.attachment_overhead, 7);
++    }
+ }
+diff --git a/crates/llm-suite-token/src/estimation.rs b/crates/llm-suite-token/src/estimation.rs
+index 92773d8..7681a63 100644
+--- a/crates/llm-suite-token/src/estimation.rs
++++ b/crates/llm-suite-token/src/estimation.rs
+@@ -20,13 +20,47 @@ pub const WHITESPACE_FACTOR: f32 = 0.2;
+ /// Tokens per message metadata overhead (role, separators, etc.)
+ pub const MESSAGE_OVERHEAD_TOKENS: u32 = 4;
+ 
+-/// Token estimator for mixed-language text
+-#[derive(Debug, Clone, Copy)]
++/// Default pixels represented by one image token.
++pub const DEFAULT_IMAGE_PIXELS_PER_TOKEN: f32 = 750.0;
++/// Default fixed token cost added to every inline image.
++pub const DEFAULT_IMAGE_BASE_TOKENS: u32 = 200;
++/// Default token cost of an image referenced by remote URL.
++pub const DEFAULT_REMOTE_IMAGE_TOKENS: u32 = 170;
++/// Default fixed overhead per audio or file attachment.
++pub const DEFAULT_ATTACHMENT_OVERHEAD: u32 = 200;
++/// Default fixed overhead per tool declaration.
++pub const DEFAULT_TOOL_OVERHEAD: u32 = 0;
++
++/// Token estimator for mixed-language text and multimodal content.
++///
++/// Every coefficient is public so a host can calibrate one model against
++/// provider-reported usage without rebuilding the crate. [`Default`] keeps
++/// the historical values; [`TokenEstimator::from_config`] overlays only the
++/// dimensions a profile configured.
++#[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct TokenEstimator {
+     /// Tokens per CJK character (default: 1.0)
+-    cjk_factor: f32,
+-    /// Tokens per Latin character (default: 0.25, ~4 chars per token)
+-    latin_factor: f32,
++    pub cjk_factor: f32,
++    /// Tokens per non-symbol Latin character (default: 0.25, ~4 chars per token)
++    pub latin_factor: f32,
++    /// Tokens per ASCII punctuation character (default: 1.0)
++    pub symbol_factor: f32,
++    /// Tokens per whitespace character (default: 0.2)
++    pub whitespace_factor: f32,
++    /// Tokens per non-ASCII, non-CJK character (default: 1.0)
++    pub other_unicode_factor: f32,
++    /// Fixed overhead per message (default: 4)
++    pub message_overhead: u32,
++    /// Fixed overhead per tool declaration (default: 0)
++    pub tool_overhead: u32,
++    /// Pixels represented by one image token (default: 750)
++    pub image_pixels_per_token: f32,
++    /// Fixed token cost added to every inline image (default: 200)
++    pub image_base_tokens: u32,
++    /// Token cost of an image referenced by remote URL (default: 170)
++    pub remote_image_tokens: u32,
++    /// Fixed overhead per audio or file attachment (default: 200)
++    pub attachment_overhead: u32,
+ }
+ 
+ impl Default for TokenEstimator {
+@@ -34,12 +68,22 @@ impl Default for TokenEstimator {
+         Self {
+             cjk_factor: 1.0,
+             latin_factor: 0.25,
++            symbol_factor: SYMBOL_FACTOR,
++            whitespace_factor: WHITESPACE_FACTOR,
++            other_unicode_factor: 1.0,
++            message_overhead: MESSAGE_OVERHEAD_TOKENS,
++            tool_overhead: DEFAULT_TOOL_OVERHEAD,
++            image_pixels_per_token: DEFAULT_IMAGE_PIXELS_PER_TOKEN,
++            image_base_tokens: DEFAULT_IMAGE_BASE_TOKENS,
++            remote_image_tokens: DEFAULT_REMOTE_IMAGE_TOKENS,
++            attachment_overhead: DEFAULT_ATTACHMENT_OVERHEAD,
+         }
+     }
+ }
+ 
+ impl TokenEstimator {
+-    /// Create a new token estimator with custom factors
++    /// Create a new token estimator with custom text factors; every other
++    /// coefficient keeps its default.
+     ///
+     /// # Example
+     ///
+@@ -52,7 +96,56 @@ impl TokenEstimator {
+         Self {
+             cjk_factor,
+             latin_factor,
++            symbol_factor: SYMBOL_FACTOR,
++            whitespace_factor: WHITESPACE_FACTOR,
++            other_unicode_factor: 1.0,
++            message_overhead: MESSAGE_OVERHEAD_TOKENS,
++            tool_overhead: DEFAULT_TOOL_OVERHEAD,
++            image_pixels_per_token: DEFAULT_IMAGE_PIXELS_PER_TOKEN,
++            image_base_tokens: DEFAULT_IMAGE_BASE_TOKENS,
++            remote_image_tokens: DEFAULT_REMOTE_IMAGE_TOKENS,
++            attachment_overhead: DEFAULT_ATTACHMENT_OVERHEAD,
++        }
++    }
++
++    /// Overlay a configured calibration on the built-in defaults. Absent
++    /// fields keep their default value, so a partial profile is valid.
++    pub fn from_config(config: &llm_suite_types::llm::TokenEstimationConfig) -> Self {
++        let mut estimator = Self::default();
++        if let Some(value) = config.cjk_factor {
++            estimator.cjk_factor = value;
++        }
++        if let Some(value) = config.latin_factor {
++            estimator.latin_factor = value;
++        }
++        if let Some(value) = config.symbol_factor {
++            estimator.symbol_factor = value;
++        }
++        if let Some(value) = config.whitespace_factor {
++            estimator.whitespace_factor = value;
++        }
++        if let Some(value) = config.other_unicode_factor {
++            estimator.other_unicode_factor = value;
++        }
++        if let Some(value) = config.message_overhead {
++            estimator.message_overhead = value;
++        }
++        if let Some(value) = config.tool_overhead {
++            estimator.tool_overhead = value;
++        }
++        if let Some(value) = config.image_pixels_per_token {
++            estimator.image_pixels_per_token = value;
++        }
++        if let Some(value) = config.image_base_tokens {
++            estimator.image_base_tokens = value;
++        }
++        if let Some(value) = config.remote_image_tokens {
++            estimator.remote_image_tokens = value;
++        }
++        if let Some(value) = config.attachment_overhead {
++            estimator.attachment_overhead = value;
+         }
++        estimator
+     }
+ 
+     /// Estimate token count for text using default factors
+@@ -82,8 +175,8 @@ impl TokenEstimator {
+             let symbols = bytes.iter().filter(|&&b| b.is_ascii_punctuation()).count();
+             let letters = non_ws - symbols;
+             let tokens = letters as f32 * self.latin_factor
+-                + symbols as f32 * SYMBOL_FACTOR
+-                + ascii_ws as f32 * WHITESPACE_FACTOR;
++                + symbols as f32 * self.symbol_factor
++                + ascii_ws as f32 * self.whitespace_factor;
+             return tokens.round() as usize;
+         }
+ 
+@@ -92,7 +185,7 @@ impl TokenEstimator {
+         // Count ASCII whitespace quickly
+         let ascii_ws =
+             count_byte(bytes, b' ') + count_byte(bytes, b'\t') + count_byte(bytes, b'\n');
+-        count += ascii_ws as f32 * WHITESPACE_FACTOR;
++        count += ascii_ws as f32 * self.whitespace_factor;
+ 
+         // Process each character
+         for ch in text.chars() {
+@@ -104,12 +197,12 @@ impl TokenEstimator {
+                 count += self.cjk_factor;
+             } else if ch.is_ascii_punctuation() {
+                 // Symbols are tokenized separately from identifiers
+-                count += SYMBOL_FACTOR;
++                count += self.symbol_factor;
+             } else if ch.is_ascii() {
+                 count += self.latin_factor;
+             } else {
+-                // Other Unicode (emoji, symbols, etc.) - count as 1 token
+-                count += 1.0;
++                // Other Unicode (emoji, symbols, etc.)
++                count += self.other_unicode_factor;
+             }
+         }
+ 
+@@ -154,13 +247,13 @@ impl TokenEstimator {
+             let ch_tokens = if Self::is_cjk(ch) {
+                 self.cjk_factor
+             } else if ch.is_ascii_punctuation() {
+-                SYMBOL_FACTOR
++                self.symbol_factor
+             } else if ch.is_ascii() && !ch.is_ascii_whitespace() && !ch.is_ascii_control() {
+                 self.latin_factor
+             } else if ch.is_ascii_whitespace() {
+-                WHITESPACE_FACTOR
++                self.whitespace_factor
+             } else {
+-                1.0
++                self.other_unicode_factor
+             };
+ 
+             if tokens + ch_tokens > max_tokens as f32 {
+@@ -207,10 +300,7 @@ fn count_byte(bytes: &[u8], target: u8) -> usize {
+ }
+ 
+ /// Global default estimator
+-static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator {
+-    cjk_factor: 1.0,
+-    latin_factor: 0.25,
+-};
++static DEFAULT_ESTIMATOR: TokenEstimator = TokenEstimator::new(1.0, 0.25);
+ 
+ /// Estimate tokens using default estimator
+ ///
+diff --git a/crates/llm-suite-token/src/lib.rs b/crates/llm-suite-token/src/lib.rs
+index 13a1391..dcce8e3 100644
+--- a/crates/llm-suite-token/src/lib.rs
++++ b/crates/llm-suite-token/src/lib.rs
+@@ -7,8 +7,10 @@ pub mod pricing_resolver;
+ pub mod usage;
+ 
+ pub use count::{
+-    estimate_image_tokens, estimate_message_tokens, estimate_messages, estimate_request_tokens,
+-    estimate_tool_declarations,
++    default_estimator, estimate_image_tokens, estimate_image_tokens_with, estimate_message_tokens,
++    estimate_message_tokens_with, estimate_messages, estimate_messages_with,
++    estimate_request_tokens, estimate_request_tokens_with, estimate_tool_declarations,
++    estimate_tool_declarations_with,
+ };
+ pub use estimation::{estimate_tokens, TokenEstimator};
+ pub use pricing::{
+diff --git a/crates/llm-suite-types/src/llm.rs b/crates/llm-suite-types/src/llm.rs
+index 3cb6cfd..411caca 100644
+--- a/crates/llm-suite-types/src/llm.rs
++++ b/crates/llm-suite-types/src/llm.rs
+@@ -12,6 +12,7 @@ pub mod provider_definition;
+ pub mod request;
+ pub mod response;
+ pub mod state;
++pub mod token_estimation;
+ pub mod tool_call_protocol;
+ pub mod transport;
+ pub mod usage;
+@@ -30,6 +31,7 @@ pub use provider_definition::*;
+ pub use request::*;
+ pub use response::*;
+ pub use state::*;
++pub use token_estimation::*;
+ pub use tool_call_protocol::*;
+ pub use transport::*;
+ pub use usage::*;
+diff --git a/crates/llm-suite-types/src/llm/profile.rs b/crates/llm-suite-types/src/llm/profile.rs
+index 5382925..83a0623 100644
+--- a/crates/llm-suite-types/src/llm/profile.rs
++++ b/crates/llm-suite-types/src/llm/profile.rs
+@@ -89,6 +89,10 @@ pub struct LlmProfile {
+     /// breakpoints when present).
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub prompt_caching: Option<LlmPromptCaching>,
++    /// Optional token-estimation calibration for this model. Absent fields
++    /// keep the built-in defaults; the value never travels to a provider.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub token_estimation: Option<super::TokenEstimationConfig>,
+     /// Model's maximum input context window size in tokens.
+     ///
+     /// This is a **model capability** property, distinct from the per-request
+diff --git a/crates/llm-suite-types/src/llm/request.rs b/crates/llm-suite-types/src/llm/request.rs
+index 009c899..75caaf4 100644
+--- a/crates/llm-suite-types/src/llm/request.rs
++++ b/crates/llm-suite-types/src/llm/request.rs
+@@ -68,6 +68,11 @@ pub struct LlmRequest {
+     /// including explicitly disabling caching for a caching profile.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub prompt_caching: Option<super::profile::LlmRequestCaching>,
++    /// Per-request token-estimation calibration. Wins over the profile value
++    /// for this call only; skipped on serialization because it is a local
++    /// estimator input, not a wire field.
++    #[serde(default, skip_serializing)]
++    pub token_estimation: Option<super::TokenEstimationConfig>,
+     /// Gemini-native `cachedContent` resource name (e.g.
+     /// `"cachedContents/abc123"`) referencing a pre-built context cache.
+     /// Honored by the Gemini native codec; ignored by other codecs.
+diff --git a/crates/llm-suite-types/src/llm/token_estimation.rs b/crates/llm-suite-types/src/llm/token_estimation.rs
+new file mode 100644
+index 0000000..1cdd4b8
+--- /dev/null
++++ b/crates/llm-suite-types/src/llm/token_estimation.rs
+@@ -0,0 +1,133 @@
++//! Per-model token estimation coefficients.
++//!
++//! Tokenizers differ in how they split Latin text, CJK, code symbols,
++//! whitespace and images. The local estimator needs per-model tuning so
++//! context budgets and compression thresholds follow the selected profile
++//! instead of one global heuristic. Every field is optional: an absent field
++//! keeps the built-in default, so only the dimensions a host calibrated have
++//! to be configured.
++//!
++//! The configuration is local-only: it is carried on the profile and the
++//! request so the estimator can read it, and is never sent to a provider.
++
++use serde::{Deserialize, Serialize};
++
++/// Calibration of the local token estimator for one model.
++#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
++pub struct TokenEstimationConfig {
++    /// Tokens per CJK character.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cjk_factor: Option<f32>,
++    /// Tokens per non-symbol Latin character.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub latin_factor: Option<f32>,
++    /// Tokens per ASCII punctuation character.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub symbol_factor: Option<f32>,
++    /// Tokens per whitespace character.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub whitespace_factor: Option<f32>,
++    /// Tokens per non-ASCII, non-CJK character (emoji, other scripts).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub other_unicode_factor: Option<f32>,
++    /// Fixed overhead per message (role and separators).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub message_overhead: Option<u32>,
++    /// Fixed overhead per tool declaration.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub tool_overhead: Option<u32>,
++    /// Pixels represented by one image token. Must be greater than zero.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub image_pixels_per_token: Option<f32>,
++    /// Fixed token cost added to every inline image.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub image_base_tokens: Option<u32>,
++    /// Token cost of an image referenced by remote URL.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub remote_image_tokens: Option<u32>,
++    /// Fixed overhead per audio or file attachment.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub attachment_overhead: Option<u32>,
++}
++
++impl TokenEstimationConfig {
++    /// Reject coefficients that would make the estimator meaningless:
++    /// factors must be finite and non-negative, and the image density must
++    /// be finite and strictly positive.
++    pub fn validate(&self) -> Result<(), String> {
++        let factors = [
++            ("cjk_factor", self.cjk_factor),
++            ("latin_factor", self.latin_factor),
++            ("symbol_factor", self.symbol_factor),
++            ("whitespace_factor", self.whitespace_factor),
++            ("other_unicode_factor", self.other_unicode_factor),
++        ];
++        for (name, value) in factors {
++            if let Some(value) = value {
++                if !value.is_finite() || value < 0.0 {
++                    return Err(format!("{name} must be a finite non-negative number"));
++                }
++            }
++        }
++        if let Some(value) = self.image_pixels_per_token {
++            if !value.is_finite() || value <= 0.0 {
++                return Err(
++                    "image_pixels_per_token must be a finite number greater than zero".to_string(),
++                );
++            }
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn empty_config_is_valid() {
++        assert!(TokenEstimationConfig::default().validate().is_ok());
++    }
++
++    #[test]
++    fn calibrated_values_pass() {
++        let config = TokenEstimationConfig {
++            cjk_factor: Some(1.2),
++            latin_factor: Some(0.3),
++            image_pixels_per_token: Some(750.0),
++            ..Default::default()
++        };
++        assert!(config.validate().is_ok());
++    }
++
++    #[test]
++    fn negative_or_non_finite_factors_are_rejected() {
++        for config in [
++            TokenEstimationConfig {
++                cjk_factor: Some(-0.1),
++                ..Default::default()
++            },
++            TokenEstimationConfig {
++                latin_factor: Some(f32::NAN),
++                ..Default::default()
++            },
++            TokenEstimationConfig {
++                whitespace_factor: Some(f32::INFINITY),
++                ..Default::default()
++            },
++        ] {
++            assert!(config.validate().is_err());
++        }
++    }
++
++    #[test]
++    fn image_density_must_be_positive() {
++        for value in [0.0, -1.0, f32::NAN] {
++            let config = TokenEstimationConfig {
++                image_pixels_per_token: Some(value),
++                ..Default::default()
++            };
++            assert!(config.validate().is_err(), "value {value} must fail");
++        }
++    }
++}

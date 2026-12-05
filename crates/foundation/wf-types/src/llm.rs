@@ -13,7 +13,7 @@ pub mod usage_merge;
 
 pub use execution_config::*;
 pub use ledger::*;
-pub use request_builder::new_llm_request;
+pub use request_builder::{new_llm_request, with_token_estimation};
 pub use usage_merge::merge_usage_non_zero;
 
 pub use llm_types::llm::*;

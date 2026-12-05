@@ -27,6 +27,13 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
             "invalid request limits: {reason}"
         )));
     }
+    if let Some(estimation) = profile.token_estimation.as_ref() {
+        if let Err(reason) = estimation.validate() {
+            return Err(crate::error::ConfigError::Validation(format!(
+                "token_estimation: {reason}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -133,6 +140,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,
@@ -214,6 +222,29 @@ mod tests {
                 .collect(),
         );
         assert!(validate_llm_profile(&headed).is_err());
+    }
+
+    #[test]
+    fn test_token_estimation_rejects_invalid_coefficients() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            cjk_factor: Some(-1.0),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).expect_err("negative factor must fail");
+        assert!(error.to_string().contains("token_estimation"));
+    }
+
+    #[test]
+    fn test_token_estimation_accepts_calibrated_values() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            cjk_factor: Some(1.1),
+            latin_factor: Some(0.3),
+            image_pixels_per_token: Some(700.0),
+            ..Default::default()
+        });
+        assert!(validate_llm_profile(&profile).is_ok());
     }
 
     #[test]

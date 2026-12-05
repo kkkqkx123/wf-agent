@@ -100,7 +100,7 @@ impl LlmHandler {
         messages: &[Message],
         tools: &[wf_types::tool::Tool],
     ) -> LlmRequest {
-        LlmRequest {
+        let mut request = LlmRequest {
             parameters: node_config.get("parameters").cloned(),
             generation: cfg.node_generation.clone(),
             tools: if tools.is_empty() {
@@ -118,7 +118,15 @@ impl LlmHandler {
             dead_loop_detection: cfg.dead_loop_detection.clone(),
             timeout_ms: cfg.exec_config.timeout,
             ..wf_types::llm::new_llm_request(cfg.profile_id.clone(), messages.to_vec())
-        }
+        };
+        // The estimator follows the node's profile so the context budget uses
+        // the tokenizer of the model that will actually serve the request.
+        request.token_estimation = self
+            .gateway
+            .profile_registry()
+            .get(&cfg.profile_id)
+            .and_then(|profile| profile.token_estimation.clone());
+        request
     }
 
     async fn execute_inner(

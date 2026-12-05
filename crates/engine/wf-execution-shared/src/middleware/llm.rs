@@ -399,6 +399,7 @@ mod tests {
             protocol_auto_converted: None,
             timeout_ms: None,
             prompt_caching: None,
+            token_estimation: None,
             cached_content: None,
             max_retries: None,
             retry_delay_ms: None,

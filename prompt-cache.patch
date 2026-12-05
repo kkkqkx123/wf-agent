@@ -1,0 +1,962 @@
+diff --git a/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml b/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
+index 802b97c..5a320af 100644
+--- a/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
++++ b/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
+@@ -25,6 +25,19 @@ timeout = 120000
+ max_retries = 3
+ retry_delay = 2000
+ 
++# Optional token-estimation calibration for this model. Uncomment only the
++# dimensions you measured against provider-reported prompt_tokens.
++# [token_estimation]
++# cjk_factor = 1.0
++# latin_factor = 0.25
++# symbol_factor = 1.0
++# whitespace_factor = 0.2
++# message_overhead = 4
++# image_pixels_per_token = 750.0
++# image_base_tokens = 200
++# remote_image_tokens = 170
++# attachment_overhead = 200
++
+ [generation]
+ temperature = 0.5
+ max_tokens = 12800
+diff --git a/crates/app/cli/wf-tui/src/interactive/panels/test.rs b/crates/app/cli/wf-tui/src/interactive/panels/test.rs
+index 475a268..a9025c1 100644
+--- a/crates/app/cli/wf-tui/src/interactive/panels/test.rs
++++ b/crates/app/cli/wf-tui/src/interactive/panels/test.rs
+@@ -117,6 +117,7 @@ async fn the_model_selection_sets_the_session_override() {
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+diff --git a/crates/app/tui/tui-components/src/panels.rs b/crates/app/tui/tui-components/src/panels.rs
+index 8a30e06..68a2da2 100644
+--- a/crates/app/tui/tui-components/src/panels.rs
++++ b/crates/app/tui/tui-components/src/panels.rs
+@@ -74,6 +74,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-api/src/checkpoint/approval.rs b/crates/app/wf-api/src/checkpoint/approval.rs
+index bff1ff7..7819bfb 100644
+--- a/crates/app/wf-api/src/checkpoint/approval.rs
++++ b/crates/app/wf-api/src/checkpoint/approval.rs
+@@ -366,6 +366,7 @@ mod tests {
+                 no_proxy: None,
+                 circuit_breaker: None,
+                 prompt_caching: None,
++                token_estimation: None,
+                 auth: None,
+                 compat: None,
+                 identity: None,
+diff --git a/crates/app/wf-api/src/conversation/turn.rs b/crates/app/wf-api/src/conversation/turn.rs
+index 645cd62..38e33af 100644
+--- a/crates/app/wf-api/src/conversation/turn.rs
++++ b/crates/app/wf-api/src/conversation/turn.rs
+@@ -766,10 +766,9 @@ async fn prepare_request(
+     {
+         messages.push(record.message);
+     }
+-    let context_budget = ctx
+-        .llm_gateway
+-        .profile_registry()
+-        .get(profile_id)
++    let llm_profile = ctx.llm_gateway.profile_registry().get(profile_id);
++    let context_budget = llm_profile
++        .as_ref()
+         .map(|profile| {
+             wf_execution_shared::context_budget_from_profile(
+                 profile.context_window_size,
+@@ -801,6 +800,7 @@ async fn prepare_request(
+         profile_id: profile_id.to_string(),
+         parameters: None,
+         generation: None,
++        token_estimation: llm_profile.and_then(|profile| profile.token_estimation),
+     };
+     let mut request = tool_free_request(&template, messages, Some(session_id));
+ 
+diff --git a/crates/app/wf-api/src/infra/dependency.rs b/crates/app/wf-api/src/infra/dependency.rs
+index 85a0dfe..b104a21 100644
+--- a/crates/app/wf-api/src/infra/dependency.rs
++++ b/crates/app/wf-api/src/infra/dependency.rs
+@@ -619,6 +619,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-api/src/llm.rs b/crates/app/wf-api/src/llm.rs
+index e4ee7d7..871a95a 100644
+--- a/crates/app/wf-api/src/llm.rs
++++ b/crates/app/wf-api/src/llm.rs
+@@ -237,6 +237,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+@@ -273,6 +274,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-api/src/llm/llm_profile.rs b/crates/app/wf-api/src/llm/llm_profile.rs
+index fd2cf3a..df4c464 100644
+--- a/crates/app/wf-api/src/llm/llm_profile.rs
++++ b/crates/app/wf-api/src/llm/llm_profile.rs
+@@ -377,6 +377,7 @@ fn template_profile(
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+diff --git a/crates/app/wf-api/src/recap.rs b/crates/app/wf-api/src/recap.rs
+index 5993af0..12229b8 100644
+--- a/crates/app/wf-api/src/recap.rs
++++ b/crates/app/wf-api/src/recap.rs
+@@ -131,6 +131,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-api/src/workflow/graph_query.rs b/crates/app/wf-api/src/workflow/graph_query.rs
+index 3324049..c775f89 100644
+--- a/crates/app/wf-api/src/workflow/graph_query.rs
++++ b/crates/app/wf-api/src/workflow/graph_query.rs
+@@ -420,6 +420,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-runtime/src/bootstrap/remote_tool.rs b/crates/app/wf-runtime/src/bootstrap/remote_tool.rs
+index 8c62d2a..8c4e6a0 100644
+--- a/crates/app/wf-runtime/src/bootstrap/remote_tool.rs
++++ b/crates/app/wf-runtime/src/bootstrap/remote_tool.rs
+@@ -57,8 +57,7 @@ pub async fn wire_remote_tools(
+         let registry = Arc::clone(tool_registry);
+         let refresh_client = Arc::clone(&client);
+         tokio::spawn(async move {
+-            let mut interval =
+-                tokio::time::interval(std::time::Duration::from_secs(secs));
++            let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
+             loop {
+                 interval.tick().await;
+                 match wf_tools::predefined::remote_tool::register_remote_tools(
+diff --git a/crates/app/wf-runtime/src/bootstrap/tests/service_wiring.rs b/crates/app/wf-runtime/src/bootstrap/tests/service_wiring.rs
+index 3cee044..0684443 100644
+--- a/crates/app/wf-runtime/src/bootstrap/tests/service_wiring.rs
++++ b/crates/app/wf-runtime/src/bootstrap/tests/service_wiring.rs
+@@ -195,6 +195,7 @@ fn test_llm_gateway_registers_and_rejects_invalid_profiles() {
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+@@ -245,6 +246,7 @@ fn test_llm_gateway_registers_and_rejects_invalid_profiles() {
+                 no_proxy: None,
+                 circuit_breaker: None,
+                 prompt_caching: None,
++                token_estimation: None,
+                 auth: None,
+                 compat: None,
+                 identity: None,
+diff --git a/crates/app/wf-runtime/src/tool_approval.rs b/crates/app/wf-runtime/src/tool_approval.rs
+index 839b44b..814396b 100644
+--- a/crates/app/wf-runtime/src/tool_approval.rs
++++ b/crates/app/wf-runtime/src/tool_approval.rs
+@@ -341,6 +341,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/app/wf-runtime/src/trigger_listener/tests/compression_chain.rs b/crates/app/wf-runtime/src/trigger_listener/tests/compression_chain.rs
+index 2241b44..2e72acd 100644
+--- a/crates/app/wf-runtime/src/trigger_listener/tests/compression_chain.rs
++++ b/crates/app/wf-runtime/src/trigger_listener/tests/compression_chain.rs
+@@ -100,6 +100,7 @@ async fn context_compression_chain_end_to_end() {
+                 no_proxy: None,
+                 circuit_breaker: None,
+                 prompt_caching: None,
++                token_estimation: None,
+                 auth: None,
+                 compat: None,
+                 identity: None,
+@@ -362,6 +363,7 @@ async fn no_compression_event_when_named_array_within_limit() {
+                 no_proxy: None,
+                 circuit_breaker: None,
+                 prompt_caching: None,
++                token_estimation: None,
+                 auth: None,
+                 compat: None,
+                 identity: None,
+diff --git a/crates/engine/wf-agent/src/agent_request.rs b/crates/engine/wf-agent/src/agent_request.rs
+index 5667c9f..eebff30 100644
+--- a/crates/engine/wf-agent/src/agent_request.rs
++++ b/crates/engine/wf-agent/src/agent_request.rs
+@@ -74,6 +74,7 @@ pub async fn build_agent_request(
+             locked_tool_call_protocol: entity.tool_call_protocol().cloned(),
+             execution_id: Some(entity.id().to_string()),
+             stream: Some(stream),
++            token_estimation: entity.token_estimation().cloned(),
+             ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
+         });
+     }
+@@ -190,6 +191,7 @@ pub async fn build_agent_request(
+         locked_tool_call_protocol: entity.tool_call_protocol().cloned(),
+         execution_id: Some(entity.id().to_string()),
+         stream: Some(stream),
++        token_estimation: entity.token_estimation().cloned(),
+         ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
+     })
+ }
+diff --git a/crates/engine/wf-agent/src/coordinator/lifecycle/entity.rs b/crates/engine/wf-agent/src/coordinator/lifecycle/entity.rs
+index c90122d..91043d6 100644
+--- a/crates/engine/wf-agent/src/coordinator/lifecycle/entity.rs
++++ b/crates/engine/wf-agent/src/coordinator/lifecycle/entity.rs
+@@ -157,11 +157,19 @@ impl AgentLoopCoordinator {
+         let agent_loop_id = forced_id
+             .or_else(|| self.agent_loop_id.clone())
+             .unwrap_or_else(|| Id::from(wf_common::generate_id()));
++        // The calibration follows the profile selected for this run, so one
++        // model's tokenizer does not skew another run's budget.
++        let token_estimation = self
++            .gateway
++            .profile_registry()
++            .get(&config.model)
++            .and_then(|profile| profile.token_estimation.clone());
+         let mut entity = AgentLoopEntity::new(agent_loop_id)
+             .with_directory(self.directory.clone())
+             .with_definition_id(config.agent_id.clone())
+             .with_hooks(hooks)
+-            .with_model(config.model.clone());
++            .with_model(config.model.clone())
++            .with_token_estimation(token_estimation);
+ 
+         // Parent association: the coordinator's typed parent fields are the
+         // sole channel. The parent hierarchy manager is the single source.
+diff --git a/crates/engine/wf-agent/src/entity.rs b/crates/engine/wf-agent/src/entity.rs
+index 307cd98..9d66d14 100644
+--- a/crates/engine/wf-agent/src/entity.rs
++++ b/crates/engine/wf-agent/src/entity.rs
+@@ -56,6 +56,9 @@ pub struct AgentLoopEntity {
+     effective_config: Option<wf_types::agent_execution::AgentLoopConfig>,
+     hooks: Vec<HookDefinition>,
+     model: String,
++    /// Per-model token-estimation calibration copied from the selected
++    /// profile. Local-only; it never travels to a provider.
++    token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
+     tool_call_protocol: Option<ToolCallProtocolConfig>,
+     available_tool_names: Vec<String>,
+     initial_tool_names: Vec<String>,
+@@ -157,6 +160,7 @@ impl AgentLoopEntity {
+             effective_config: None,
+             hooks: Vec::new(),
+             model: String::new(),
++            token_estimation: None,
+             tool_call_protocol: None,
+             available_tool_names: Vec::new(),
+             initial_tool_names: Vec::new(),
+@@ -398,6 +402,20 @@ impl AgentLoopEntity {
+         self
+     }
+ 
++    /// Attach the profile's token-estimation calibration to this run.
++    pub fn with_token_estimation(
++        mut self,
++        config: Option<wf_types::llm::TokenEstimationConfig>,
++    ) -> Self {
++        self.token_estimation = config;
++        self
++    }
++
++    /// Token-estimation calibration of the profile serving this run.
++    pub fn token_estimation(&self) -> Option<&wf_types::llm::TokenEstimationConfig> {
++        self.token_estimation.as_ref()
++    }
++
+     pub fn with_available_tool_names(mut self, names: Vec<String>) -> Self {
+         self.available_is_unset = false;
+         self.available_tool_names = names;
+diff --git a/crates/engine/wf-agent/tests/token.rs b/crates/engine/wf-agent/tests/token.rs
+index a21545a..3c53924 100644
+--- a/crates/engine/wf-agent/tests/token.rs
++++ b/crates/engine/wf-agent/tests/token.rs
+@@ -146,6 +146,7 @@ async fn token_events_emitted_when_limit_crossed() {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/engine/wf-chat/src/chat.rs b/crates/engine/wf-chat/src/chat.rs
+index d4e0e06..07aa28f 100644
+--- a/crates/engine/wf-chat/src/chat.rs
++++ b/crates/engine/wf-chat/src/chat.rs
+@@ -29,6 +29,8 @@ pub struct ChatTemplate {
+     pub profile_id: String,
+     pub parameters: Option<serde_json::Value>,
+     pub generation: Option<LlmGenerationParams>,
++    /// Local token-estimation calibration of the profile serving the chat.
++    pub token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
+ }
+ 
+ /// Compression policy of [`ChatSession`]: unbounded history with manual
+@@ -70,6 +72,7 @@ pub fn tool_free_request(
+         parameters: template.parameters.clone(),
+         generation: template.generation.clone(),
+         execution_id: execution_id.map(str::to_string),
++        token_estimation: template.token_estimation.clone(),
+         ..wf_types::llm::new_llm_request(template.profile_id.clone(), messages)
+     }
+ }
+@@ -100,6 +103,7 @@ impl ChatSession {
+             profile_id,
+             parameters: None,
+             generation: None,
++            token_estimation: None,
+         })
+     }
+ 
+@@ -488,6 +492,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             metadata: None,
+             auth: None,
+             compat: None,
+diff --git a/crates/engine/wf-chat/src/readonly_tool_round.rs b/crates/engine/wf-chat/src/readonly_tool_round.rs
+index 5b8031f..c0dd29c 100644
+--- a/crates/engine/wf-chat/src/readonly_tool_round.rs
++++ b/crates/engine/wf-chat/src/readonly_tool_round.rs
+@@ -169,6 +169,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+@@ -193,6 +194,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/engine/wf-execution-shared/src/middleware/llm.rs b/crates/engine/wf-execution-shared/src/middleware/llm.rs
+index e6f225b..3891bbe 100644
+--- a/crates/engine/wf-execution-shared/src/middleware/llm.rs
++++ b/crates/engine/wf-execution-shared/src/middleware/llm.rs
+@@ -399,6 +399,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/engine/wf-execution-shared/src/recap.rs b/crates/engine/wf-execution-shared/src/recap.rs
+index f0bd640..d8591de 100644
+--- a/crates/engine/wf-execution-shared/src/recap.rs
++++ b/crates/engine/wf-execution-shared/src/recap.rs
+@@ -508,6 +508,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/engine/wf-execution-shared/src/single_shot.rs b/crates/engine/wf-execution-shared/src/single_shot.rs
+index bfc9598..b0136e0 100644
+--- a/crates/engine/wf-execution-shared/src/single_shot.rs
++++ b/crates/engine/wf-execution-shared/src/single_shot.rs
+@@ -298,6 +298,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+@@ -352,6 +353,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/engine/wf-workflow/src/handler/llm.rs b/crates/engine/wf-workflow/src/handler/llm.rs
+index c239f3a..1f1fd5b 100644
+--- a/crates/engine/wf-workflow/src/handler/llm.rs
++++ b/crates/engine/wf-workflow/src/handler/llm.rs
+@@ -100,7 +100,7 @@ impl LlmHandler {
+         messages: &[Message],
+         tools: &[wf_types::tool::Tool],
+     ) -> LlmRequest {
+-        LlmRequest {
++        let mut request = LlmRequest {
+             parameters: node_config.get("parameters").cloned(),
+             generation: cfg.node_generation.clone(),
+             tools: if tools.is_empty() {
+@@ -118,7 +118,15 @@ impl LlmHandler {
+             dead_loop_detection: cfg.dead_loop_detection.clone(),
+             timeout_ms: cfg.exec_config.timeout,
+             ..wf_types::llm::new_llm_request(cfg.profile_id.clone(), messages.to_vec())
+-        }
++        };
++        // The estimator follows the node's profile so the context budget uses
++        // the tokenizer of the model that will actually serve the request.
++        request.token_estimation = self
++            .gateway
++            .profile_registry()
++            .get(&cfg.profile_id)
++            .and_then(|profile| profile.token_estimation.clone());
++        request
+     }
+ 
+     async fn execute_inner(
+diff --git a/crates/engine/wf-workflow/src/handler/llm/token_budget.rs b/crates/engine/wf-workflow/src/handler/llm/token_budget.rs
+index d142aa4..942a8cc 100644
+--- a/crates/engine/wf-workflow/src/handler/llm/token_budget.rs
++++ b/crates/engine/wf-workflow/src/handler/llm/token_budget.rs
+@@ -1131,6 +1131,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+diff --git a/crates/engine/wf-workflow/src/protocol_consistency.rs b/crates/engine/wf-workflow/src/protocol_consistency.rs
+index 0c46d59..71554c0 100644
+--- a/crates/engine/wf-workflow/src/protocol_consistency.rs
++++ b/crates/engine/wf-workflow/src/protocol_consistency.rs
+@@ -253,6 +253,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/foundation/wf-types/src/llm.rs b/crates/foundation/wf-types/src/llm.rs
+index e27dabd..441800e 100644
+--- a/crates/foundation/wf-types/src/llm.rs
++++ b/crates/foundation/wf-types/src/llm.rs
+@@ -13,7 +13,7 @@ pub mod usage_merge;
+ 
+ pub use execution_config::*;
+ pub use ledger::*;
+-pub use request_builder::new_llm_request;
++pub use request_builder::{new_llm_request, with_token_estimation};
+ pub use usage_merge::merge_usage_non_zero;
+ 
+ pub use llm_types::llm::*;
+diff --git a/crates/foundation/wf-types/src/llm/request_builder.rs b/crates/foundation/wf-types/src/llm/request_builder.rs
+index 8baf773..bf5feb0 100644
+--- a/crates/foundation/wf-types/src/llm/request_builder.rs
++++ b/crates/foundation/wf-types/src/llm/request_builder.rs
+@@ -33,6 +33,7 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+@@ -40,6 +41,17 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
+     }
+ }
+ 
++/// Attach the profile's token-estimation calibration to a request. Kept as a
++/// helper because every construction path has to remember this local-only
++/// field; passing `None` leaves the built-in estimator in charge.
++pub fn with_token_estimation(
++    mut request: LlmRequest,
++    config: Option<llm_types::llm::TokenEstimationConfig>,
++) -> LlmRequest {
++    request.token_estimation = config;
++    request
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/infra/wf-config/src/processor/llm_profile.rs b/crates/infra/wf-config/src/processor/llm_profile.rs
+index 37206d1..33c49de 100644
+--- a/crates/infra/wf-config/src/processor/llm_profile.rs
++++ b/crates/infra/wf-config/src/processor/llm_profile.rs
+@@ -27,6 +27,13 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
+             "invalid request limits: {reason}"
+         )));
+     }
++    if let Some(estimation) = profile.token_estimation.as_ref() {
++        if let Err(reason) = estimation.validate() {
++            return Err(crate::error::ConfigError::Validation(format!(
++                "token_estimation: {reason}"
++            )));
++        }
++    }
+     Ok(())
+ }
+ 
+@@ -133,6 +140,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+@@ -216,6 +224,29 @@ mod tests {
+         assert!(validate_llm_profile(&headed).is_err());
+     }
+ 
++    #[test]
++    fn test_token_estimation_rejects_invalid_coefficients() {
++        let mut profile = make_profile();
++        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
++            cjk_factor: Some(-1.0),
++            ..Default::default()
++        });
++        let error = validate_llm_profile(&profile).expect_err("negative factor must fail");
++        assert!(error.to_string().contains("token_estimation"));
++    }
++
++    #[test]
++    fn test_token_estimation_accepts_calibrated_values() {
++        let mut profile = make_profile();
++        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
++            cjk_factor: Some(1.1),
++            latin_factor: Some(0.3),
++            image_pixels_per_token: Some(700.0),
++            ..Default::default()
++        });
++        assert!(validate_llm_profile(&profile).is_ok());
++    }
++
+     #[test]
+     fn test_mistyped_request_limits_rejected() {
+         let mut profile = make_profile();
+diff --git a/crates/infra/wf-config/src/processor/tools.rs b/crates/infra/wf-config/src/processor/tools.rs
+index 1c17ad5..052a937 100644
+--- a/crates/infra/wf-config/src/processor/tools.rs
++++ b/crates/infra/wf-config/src/processor/tools.rs
+@@ -501,7 +501,10 @@ pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResul
+         ));
+     }
+     if input.proxy_enabled == Some(true)
+-        && input.proxy_remote_root.as_deref().is_none_or(|root| root.trim().is_empty())
++        && input
++            .proxy_remote_root
++            .as_deref()
++            .is_none_or(|root| root.trim().is_empty())
+     {
+         return Err(ConfigError::Validation(
+             "remote-tool proxy requires proxyRemoteRoot; refusing passthrough".into(),
+@@ -548,20 +551,29 @@ pub fn transform_remote_tool_config(
+         enabled: input.enabled.unwrap_or(false),
+         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
+         default_connection: blank_to_none(input.default_connection),
+-        allowed_connections: input.allowed_connections.map(|names| {
+-            names
+-                .into_iter()
+-                .map(|name| name.trim().to_string())
+-                .filter(|name| !name.is_empty())
+-                .collect::<Vec<_>>()
+-        }).filter(|names| !names.is_empty()),
++        allowed_connections: input
++            .allowed_connections
++            .map(|names| {
++                names
++                    .into_iter()
++                    .map(|name| name.trim().to_string())
++                    .filter(|name| !name.is_empty())
++                    .collect::<Vec<_>>()
++            })
++            .filter(|names| !names.is_empty()),
+         timeout_ms: input.timeout_ms.unwrap_or(defaults.timeout_ms),
+         config_path: blank_to_none(input.config_path),
+         max_output_bytes: input.max_output_bytes.unwrap_or(defaults.max_output_bytes),
+         no_cache: input.no_cache.unwrap_or(false),
+         proxy_enabled: input.proxy_enabled.unwrap_or(false),
+         proxy_remote_root: blank_to_none(input.proxy_remote_root),
+-        proxy_except: input.proxy_except.unwrap_or_default().into_iter().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect(),
++        proxy_except: input
++            .proxy_except
++            .unwrap_or_default()
++            .into_iter()
++            .map(|name| name.trim().to_string())
++            .filter(|name| !name.is_empty())
++            .collect(),
+         refresh_interval_secs: input.refresh_interval_secs,
+     };
+     config.validate().map_err(ConfigError::Validation)?;
+diff --git a/crates/infra/wf-integration/src/remote_tool/client.rs b/crates/infra/wf-integration/src/remote_tool/client.rs
+index 9114ff1..097da6b 100644
+--- a/crates/infra/wf-integration/src/remote_tool/client.rs
++++ b/crates/infra/wf-integration/src/remote_tool/client.rs
+@@ -102,9 +102,7 @@ impl SshWrapperClient {
+     /// An explicit name must belong to the allowlist; an absent name falls
+     /// back to the default. Unknown or missing connections fail closed.
+     pub fn select_connection(&self, requested: Option<&str>) -> Result<String, RemoteToolError> {
+-        let requested = requested
+-            .map(str::trim)
+-            .filter(|name| !name.is_empty());
++        let requested = requested.map(str::trim).filter(|name| !name.is_empty());
+         let default = self
+             .config
+             .default_connection
+@@ -261,7 +259,9 @@ impl SshWrapperClient {
+                     RemoteToolError::Io(format!("failed writing tool args to {binary}: {error}"))
+                 })?;
+                 stdin.shutdown().await.map_err(|error| {
+-                    RemoteToolError::Io(format!("failed closing tool args pipe for {binary}: {error}"))
++                    RemoteToolError::Io(format!(
++                        "failed closing tool args pipe for {binary}: {error}"
++                    ))
+                 })?;
+             }
+             // Close the pipe so the backend sees EOF; the `Option` drop
+@@ -275,7 +275,9 @@ impl SshWrapperClient {
+         if let Some(token) = cancellation {
+             if token.is_cancelled() {
+                 drop(child);
+-                return Err(RemoteToolError::Io("remote-tool call cancelled".to_string()));
++                return Err(RemoteToolError::Io(
++                    "remote-tool call cancelled".to_string(),
++                ));
+             }
+             tokio::select! {
+                 biased;
+@@ -512,7 +514,10 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
+             allowed_connections: Some(vec!["box".to_string()]),
+             ..RemoteToolConfig::default()
+         });
+-        assert_eq!(client.select_connection(Some("box")).expect("allowed"), "box");
++        assert_eq!(
++            client.select_connection(Some("box")).expect("allowed"),
++            "box"
++        );
+         assert_eq!(client.select_connection(None).expect("default"), "box");
+         let forbidden = client
+             .select_connection(Some("other"))
+diff --git a/crates/infra/wf-integration/src/remote_tool/config.rs b/crates/infra/wf-integration/src/remote_tool/config.rs
+index e1c076e..caf0fcb 100644
+--- a/crates/infra/wf-integration/src/remote_tool/config.rs
++++ b/crates/infra/wf-integration/src/remote_tool/config.rs
+@@ -139,7 +139,11 @@ impl RemoteToolConfig {
+         }
+         names.sort();
+         names.dedup();
+-        if names.is_empty() { None } else { Some(names) }
++        if names.is_empty() {
++            None
++        } else {
++            Some(names)
++        }
+     }
+ }
+ 
+diff --git a/crates/infra/wf-llm/src/codecs_plugin.rs b/crates/infra/wf-llm/src/codecs_plugin.rs
+index e008878..615dfc2 100644
+--- a/crates/infra/wf-llm/src/codecs_plugin.rs
++++ b/crates/infra/wf-llm/src/codecs_plugin.rs
+@@ -196,6 +196,7 @@ mod tests {
+             protocol_auto_converted: None,
+             timeout_ms: None,
+             prompt_caching: None,
++            token_estimation: None,
+             cached_content: None,
+             max_retries: None,
+             retry_delay_ms: None,
+@@ -229,6 +230,7 @@ mod tests {
+             no_proxy: None,
+             circuit_breaker: None,
+             prompt_caching: None,
++            token_estimation: None,
+             auth: None,
+             compat: None,
+             identity: None,
+diff --git a/crates/infra/wf-llm/src/lib.rs b/crates/infra/wf-llm/src/lib.rs
+index 50e2423..b3d9fc6 100644
+--- a/crates/infra/wf-llm/src/lib.rs
++++ b/crates/infra/wf-llm/src/lib.rs
+@@ -85,8 +85,10 @@ pub use llm_proxy as proxy;
+ pub use llm_proxy::{compose_proxy_url, credential_key, has_userinfo, reject_userinfo};
+ pub use llm_token::count;
+ pub use llm_token::count::{
+-    estimate_image_tokens, estimate_message_tokens, estimate_messages, estimate_request_tokens,
+-    estimate_tool_declarations,
++    default_estimator, estimate_image_tokens, estimate_image_tokens_with, estimate_message_tokens,
++    estimate_message_tokens_with, estimate_messages, estimate_messages_with,
++    estimate_request_tokens, estimate_request_tokens_with, estimate_tool_declarations,
++    estimate_tool_declarations_with,
+ };
+ pub use llm_token::estimation;
+ pub use llm_token::estimation::{estimate_tokens, TokenEstimator};
+diff --git a/crates/infra/wf-llm/tests/coverage_e2e.rs b/crates/infra/wf-llm/tests/coverage_e2e.rs
+index 9328d9d..074bd9f 100644
+--- a/crates/infra/wf-llm/tests/coverage_e2e.rs
++++ b/crates/infra/wf-llm/tests/coverage_e2e.rs
+@@ -76,6 +76,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+@@ -111,6 +112,7 @@ fn user_request(profile_id: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/infra/wf-llm/tests/gateway_e2e.rs b/crates/infra/wf-llm/tests/gateway_e2e.rs
+index 80ea7c3..9fb7b08 100644
+--- a/crates/infra/wf-llm/tests/gateway_e2e.rs
++++ b/crates/infra/wf-llm/tests/gateway_e2e.rs
+@@ -62,6 +62,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+@@ -97,6 +98,7 @@ fn user_request(profile_id: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/crates/infra/wf-llm/tests/llm_client_e2e.rs b/crates/infra/wf-llm/tests/llm_client_e2e.rs
+index 1a21140..899d696 100644
+--- a/crates/infra/wf-llm/tests/llm_client_e2e.rs
++++ b/crates/infra/wf-llm/tests/llm_client_e2e.rs
+@@ -57,6 +57,7 @@ fn profile(base_url: String, id: &str) -> LlmProfile {
+         no_proxy: None,
+         circuit_breaker: None,
+         prompt_caching: None,
++        token_estimation: None,
+         auth: None,
+         compat: None,
+         identity: None,
+@@ -92,6 +93,7 @@ fn request(text: &str) -> LlmRequest {
+         protocol_auto_converted: None,
+         timeout_ms: None,
+         prompt_caching: None,
++        token_estimation: None,
+         cached_content: None,
+         max_retries: None,
+         retry_delay_ms: None,
+diff --git a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
+index 802b97c..5a320af 100644
+--- a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
++++ b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
+@@ -25,6 +25,19 @@ timeout = 120000
+ max_retries = 3
+ retry_delay = 2000
+ 
++# Optional token-estimation calibration for this model. Uncomment only the
++# dimensions you measured against provider-reported prompt_tokens.
++# [token_estimation]
++# cjk_factor = 1.0
++# latin_factor = 0.25
++# symbol_factor = 1.0
++# whitespace_factor = 0.2
++# message_overhead = 4
++# image_pixels_per_token = 750.0
++# image_base_tokens = 200
++# remote_image_tokens = 170
++# attachment_overhead = 200
++
+ [generation]
+ temperature = 0.5
+ max_tokens = 12800
+diff --git a/docs/config/llm.md b/docs/config/llm.md
+index f654833..138a01b 100644
+--- a/docs/config/llm.md
++++ b/docs/config/llm.md
+@@ -41,8 +41,41 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
+ - `auth`：引用凭据库（`provider_id` + `method`）
+ - `compat`、`identity`、`transport`、`env`
+ - `prompt_caching`
++- `token_estimation`：按模型校准 token 估算系数
+ - `[metadata]`：`tags`、`context_budget_percent`
+ 
++### Token 估算系数（token_estimation）
++
++不同模型的 tokenizer 对英文、CJK、代码符号、空白、图片的分段差异很大。`[token_estimation]` 允许按 profile 覆盖本地估算器，用于上下文预算、压缩触发、provider `count_tokens` 回退和 metrics；该配置不会发送给 provider。
++
++```toml
++[token_estimation]
++# 文本分类系数（token / 字符）
++# cjk_factor = 1.0
++# latin_factor = 0.25
++# symbol_factor = 1.0
++# whitespace_factor = 0.2
++# other_unicode_factor = 1.0
++
++# 结构开销（token / 项）
++# message_overhead = 4
++# tool_overhead = 0
++
++# 图片
++# image_pixels_per_token = 750.0
++# image_base_tokens = 200
++# remote_image_tokens = 170
++
++# 音频/文件附件
++# attachment_overhead = 200
++```
++
++- 未设置的字段沿用内置默认值；只覆盖实际校准过的维度。
++- 所有系数必须为有限非负数，`image_pixels_per_token` 必须大于 0，否则 profile 校验失败。
++- 解析顺序：请求级覆盖 > profile `[token_estimation]` > 内置默认值。
++- 校准方法：用代表性英文、中文、代码、JSON、工具声明和图片请求，对比 `estimated_tokens` 与 provider 返回的 `prompt_tokens`，每次只调整一个维度。
++- 估算用于预算与压缩决策，不用于最终计费；provider 提供精确 `count_tokens` 时应优先使用。
++
+ ## llm-auth/
+ 
+ 声明式认证（不含密钥）：端点、client id、环境变量名。驱动内置认证表面；插件可注册更丰富实现。
+diff --git a/docs/plan/token-estimation-coefficients-design.md b/docs/plan/token-estimation-coefficients-design.md
+new file mode 100644
+index 0000000..11fc07e
+--- /dev/null
++++ b/docs/plan/token-estimation-coefficients-design.md
+@@ -0,0 +1,95 @@
++# 按模型自定义 Token 估算系数设计
++
++## 背景
++
++本地 token 估算器（`llm-suite-token`）目前使用一组全局常量：CJK 1.0、拉丁 0.25、符号 1.0、空白 0.2、消息开销 4、图片 750 像素/token 等。不同厂商、不同代际模型的分词器差异明显：
++
++- 同一段英文在 GPT 与 Claude 上可能相差 10%~30%；
++- 代码、JSON、工具声明中的符号密度高，固定 1.0 的符号系数容易高估或低估；
++- 中文、日文、韩文的分词粒度不同；
++- 图片计价方式（按像素、按块、固定值）差异更大。
++
++估算值用于上下文预算、压缩触发、provider `count_tokens` 回退和 metrics，偏差会直接影响压缩时机与请求是否超限。因此需要允许用户针对每个模型实测后给出合适系数。
++
++## 方案比较
++
++| 方案 | 说明 | 优点 | 缺点 |
++| --- | --- | --- | --- |
++| A. 保持全局常量 | 所有模型共用一套系数 | 实现最简单 | 无法适配不同分词器，误差不可调 |
++| B. 全局可配置 | 进程级一份 `token_estimation` | 配置集中 | 多模型并发时互相污染，无法按模型区分 |
++| C. 按模型注册表 | 以 model id 为键维护系数表 | 可区分模型 | 与 provider/profile 体系重复，模型名不稳定，跨 provider 冲突 |
++| D. Profile 级 + 请求级覆盖 | 系数挂在 `LlmProfile`，请求可覆盖 | 与现有 profile 体系一致；并发安全；便于校准 | 需要把字段接入请求构造链路 |
++
++采用 **方案 D**：
++
++- `LlmProfile.token_estimation` 是该模型服务的默认校准值；
++- `LlmRequest.token_estimation` 是单次请求覆盖，便于用户用实测数据临时验证；
++- 解析顺序为 **请求级 > profile > 内置默认值**；
++- 配置只在本地参与估算，不序列化到 provider 请求。
++
++## 配置结构
++
++新增 `TokenEstimationConfig`，全部字段可选，未设置时沿用内置默认值：
++
++| 字段 | 类型 | 默认值 | 含义 |
++| --- | --- | --- | --- |
++| `cjk_factor` | f32 | 1.0 | 每个 CJK 字符折算 token |
++| `latin_factor` | f32 | 0.25 | 每个非符号拉丁字符折算 token |
++| `symbol_factor` | f32 | 1.0 | 每个 ASCII 标点折算 token |
++| `whitespace_factor` | f32 | 0.2 | 每个空白字符折算 token |
++| `other_unicode_factor` | f32 | 1.0 | 非 ASCII 非 CJK 字符折算 token |
++| `message_overhead` | u32 | 4 | 每条消息固定开销 |
++| `tool_overhead` | u32 | 0 | 每个工具声明固定开销 |
++| `image_pixels_per_token` | f32 | 750.0 | 每 token 对应像素数，必须大于 0 |
++| `image_base_tokens` | u32 | 200 | 每个内联图片固定开销 |
++| `remote_image_tokens` | u32 | 170 | 远程图片固定估算 |
++| `attachment_overhead` | u32 | 200 | 音频/文件附件固定开销 |
++
++校验规则：
++
++- 所有 f32 系数必须有限且非负；
++- `image_pixels_per_token` 必须有限且大于 0；
++- 校验发生在 profile 加载阶段，错误信息以 `token_estimation:` 前缀返回。
++
++## 代码落点
++
++- `llm-suite-types`：新增 `token_estimation` 模块与 `TokenEstimationConfig`；`LlmProfile`、`LlmRequest` 增加字段，请求侧标记 `skip_serializing`。
++- `llm-suite-token`：
++  - `TokenEstimator` 扩展为 11 个公开字段，`Default` 保持历史默认值，`new(cjk, latin)` 保持兼容；
++  - 新增 `TokenEstimator::from_config`，只覆盖配置中出现的字段；
++  - `estimate_*_with` 系列接受显式估算器；`estimate_request_tokens` 自动读取请求级配置；
++  - 工具、图片、附件、消息开销全部改为读取估算器字段。
++- `wf-types`：`new_llm_request` 初始化新增字段；新增 `with_token_estimation` 帮助函数。
++- `wf-config`：`validate_llm_profile` 调用 `TokenEstimationConfig::validate`。
++- `wf-agent`：`AgentLoopEntity` 保存 profile 校准值，构造请求时注入。
++- `wf-workflow`：LLM 节点按 `profile_id` 注入。
++- `wf-chat` / `wf-api`：`ChatTemplate` 携带校准值，会话与树形对话请求继承。
++- 文档与样例：`docs/config/llm.md`、`claude-sonnet-4-5.profile.example.toml`。
++
++## 校准方法
++
++1. 选取代表性请求：英文长文、中文长文、代码/JSON、含工具声明、含图片。
++2. 记录本地 `estimated_tokens` 与 provider 返回的 `prompt_tokens`（含缓存读写）。
++3. 每次只调整一个维度，优先修正误差最大的类别：
++   - 纯英文偏差 → `latin_factor`；
++   - 中文偏差 → `cjk_factor`；
++   - 代码/JSON 偏差 → `symbol_factor`、`whitespace_factor`；
++   - 图片偏差 → 像素密度与固定开销。
++4. 多轮采样取平均误差，避免针对单条请求过拟合。
++
++估算只用于预算与压缩决策，不用于最终计费；provider 提供精确 `count_tokens` 时应优先使用。
++
++## 测试
++
++- 默认配置与历史行为一致（现有估算测试保持不变）。
++- 自定义 `latin_factor`、`message_overhead` 改变消息估算。
++- 请求级覆盖优先于默认值。
++- 自定义图片像素密度、基础开销、远程图片与附件开销生效。
++- 非法系数在 profile 校验阶段失败。
++- 解析与序列化：请求级 `token_estimation` 不会出现在 provider 请求体中。
++
++## 风险
++
++- 用户配置过激系数会让预算与压缩阈值失真；校验只拦截非法值，合理范围仍需实测。
++- 消息级账本（如按消息累计的 token ledger）仍使用默认估算器，未全链路强制传参；这是当前边界，后续如需逐条精确可再扩展。
++- 不同 provider 的 `prompt_tokens` 统计口径不同（是否包含缓存），校准时需使用同一口径。

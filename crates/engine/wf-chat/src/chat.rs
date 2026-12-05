@@ -29,6 +29,8 @@ pub struct ChatTemplate {
     pub profile_id: String,
     pub parameters: Option<serde_json::Value>,
     pub generation: Option<LlmGenerationParams>,
+    /// Local token-estimation calibration of the profile serving the chat.
+    pub token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
 }
 
 /// Compression policy of [`ChatSession`]: unbounded history with manual
@@ -70,6 +72,7 @@ pub fn tool_free_request(
         parameters: template.parameters.clone(),
         generation: template.generation.clone(),
         execution_id: execution_id.map(str::to_string),
+        token_estimation: template.token_estimation.clone(),
         ..wf_types::llm::new_llm_request(template.profile_id.clone(), messages)
     }
 }
@@ -100,6 +103,7 @@ impl ChatSession {
             profile_id,
             parameters: None,
             generation: None,
+            token_estimation: None,
         })
     }
 
@@ -488,6 +492,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             metadata: None,
             auth: None,
             compat: None,

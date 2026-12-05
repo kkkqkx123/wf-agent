@@ -57,8 +57,7 @@ pub async fn wire_remote_tools(
         let registry = Arc::clone(tool_registry);
         let refresh_client = Arc::clone(&client);
         tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(std::time::Duration::from_secs(secs));
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
             loop {
                 interval.tick().await;
                 match wf_tools::predefined::remote_tool::register_remote_tools(

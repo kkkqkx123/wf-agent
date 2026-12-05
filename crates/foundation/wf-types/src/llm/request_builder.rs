@@ -33,11 +33,23 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
         protocol_auto_converted: None,
         timeout_ms: None,
         prompt_caching: None,
+        token_estimation: None,
         cached_content: None,
         max_retries: None,
         retry_delay_ms: None,
         extra_headers: None,
     }
+}
+
+/// Attach the profile's token-estimation calibration to a request. Kept as a
+/// helper because every construction path has to remember this local-only
+/// field; passing `None` leaves the built-in estimator in charge.
+pub fn with_token_estimation(
+    mut request: LlmRequest,
+    config: Option<llm_types::llm::TokenEstimationConfig>,
+) -> LlmRequest {
+    request.token_estimation = config;
+    request
 }
 
 #[cfg(test)]

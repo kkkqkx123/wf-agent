@@ -501,7 +501,10 @@ pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResul
         ));
     }
     if input.proxy_enabled == Some(true)
-        && input.proxy_remote_root.as_deref().is_none_or(|root| root.trim().is_empty())
+        && input
+            .proxy_remote_root
+            .as_deref()
+            .is_none_or(|root| root.trim().is_empty())
     {
         return Err(ConfigError::Validation(
             "remote-tool proxy requires proxyRemoteRoot; refusing passthrough".into(),
@@ -548,20 +551,29 @@ pub fn transform_remote_tool_config(
         enabled: input.enabled.unwrap_or(false),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
         default_connection: blank_to_none(input.default_connection),
-        allowed_connections: input.allowed_connections.map(|names| {
-            names
-                .into_iter()
-                .map(|name| name.trim().to_string())
-                .filter(|name| !name.is_empty())
-                .collect::<Vec<_>>()
-        }).filter(|names| !names.is_empty()),
+        allowed_connections: input
+            .allowed_connections
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|names| !names.is_empty()),
         timeout_ms: input.timeout_ms.unwrap_or(defaults.timeout_ms),
         config_path: blank_to_none(input.config_path),
         max_output_bytes: input.max_output_bytes.unwrap_or(defaults.max_output_bytes),
         no_cache: input.no_cache.unwrap_or(false),
         proxy_enabled: input.proxy_enabled.unwrap_or(false),
         proxy_remote_root: blank_to_none(input.proxy_remote_root),
-        proxy_except: input.proxy_except.unwrap_or_default().into_iter().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect(),
+        proxy_except: input
+            .proxy_except
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect(),
         refresh_interval_secs: input.refresh_interval_secs,
     };
     config.validate().map_err(ConfigError::Validation)?;

@@ -25,6 +25,19 @@ timeout = 120000
 max_retries = 3
 retry_delay = 2000
 
+# Optional token-estimation calibration for this model. Uncomment only the
+# dimensions you measured against provider-reported prompt_tokens.
+# [token_estimation]
+# cjk_factor = 1.0
+# latin_factor = 0.25
+# symbol_factor = 1.0
+# whitespace_factor = 0.2
+# message_overhead = 4
+# image_pixels_per_token = 750.0
+# image_base_tokens = 200
+# remote_image_tokens = 170
+# attachment_overhead = 200
+
 [generation]
 temperature = 0.5
 max_tokens = 12800

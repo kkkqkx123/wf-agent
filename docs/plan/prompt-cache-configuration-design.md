@@ -113,12 +113,14 @@ pi 的默认策略是“默认开启短期缓存，只有明确的一次性调�
 - `cargo check -p wf-api -p wf-execution-shared -p wf-agent -p wf-runtime`。
 - 确认 `deploy/templates` 与 `.wf-user/llm-profiles/anthropic` 内容一致。
 
-## 八、后续任务（llm-suite 子模块）
+## 八、llm-suite 子模块修复（已落地）
 
 - 移除 Anthropic 首条消息的冗余断点，保持 system、最后一个工具、最后一条消息。
-- 在用量模型中加入 1h 写入 token 拆分，并按 1h 费率计费。
-- 为 OpenAI 增加会话级 `prompt_cache_key` 与 `prompt_cache_retention` 的类型化支持，替代仅靠 `parameters` 透传。
-- 视需要增加 `compat.supports_cache_control_on_tools`，避免不支持工具断点的兼容端点报错。
+- 在用量模型中加入 1h 写入 token 拆分，并按 1h 费率计费；`wf-pricing` 同步映射 LiteLLM 的 `cache_creation_input_token_cost_above_1hr`。
+- 为 OpenAI 增加 `prompt_cache_key` 与 `prompt_cache_retention` 的类型化请求字段，替代仅靠 `parameters` 透传；类型化字段优先于透传参数。
+- 增加 `compat.supports_cache_control_on_tools`，不支持工具断点的兼容端点只保留 system 与最后一条消息断点。
+- 请求级缓存覆盖在只设置 OpenAI 字段时继承 profile 的 Anthropic TTL，避免把 `ttl: None` 误当作重置。
+- 补丁文件：`llm-suite-prompt-cache.patch`（需在 `crates/infra/llm-suite` 子模块内应用）。
 
 ## 九、风险
 

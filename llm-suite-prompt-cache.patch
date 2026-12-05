@@ -1,0 +1,995 @@
+diff --git a/crates/llm-suite-client/src/mock.rs b/crates/llm-suite-client/src/mock.rs
+index 9874341..d5858d8 100644
+--- a/crates/llm-suite-client/src/mock.rs
++++ b/crates/llm-suite-client/src/mock.rs
+@@ -71,6 +71,8 @@ impl LlmResponseSpec {
+             reasoning_tokens: None,
+             cache_read_tokens: None,
+             cache_write_tokens: None,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/llm-suite-client/src/stream.rs b/crates/llm-suite-client/src/stream.rs
+index 35d1190..f2a01a1 100644
+--- a/crates/llm-suite-client/src/stream.rs
++++ b/crates/llm-suite-client/src/stream.rs
+@@ -251,6 +251,8 @@ mod tests {
+                 reasoning_tokens: None,
+                 cache_read_tokens: None,
+                 cache_write_tokens: None,
++                cache_write_5m_tokens: None,
++                cache_write_1h_tokens: None,
+                 prompt_tokens_cost: None,
+                 completion_tokens_cost: None,
+                 total_cost: None,
+@@ -286,6 +288,8 @@ mod tests {
+                 reasoning_tokens: None,
+                 cache_read_tokens: Some(3),
+                 cache_write_tokens: None,
++                cache_write_5m_tokens: None,
++                cache_write_1h_tokens: None,
+                 prompt_tokens_cost: None,
+                 completion_tokens_cost: None,
+                 total_cost: None,
+@@ -301,6 +305,8 @@ mod tests {
+                 reasoning_tokens: Some(2),
+                 cache_read_tokens: None,
+                 cache_write_tokens: None,
++                cache_write_5m_tokens: None,
++                cache_write_1h_tokens: None,
+                 prompt_tokens_cost: None,
+                 completion_tokens_cost: None,
+                 total_cost: None,
+diff --git a/crates/llm-suite-client/src/stream/usage.rs b/crates/llm-suite-client/src/stream/usage.rs
+index a46fcc5..2b7bd16 100644
+--- a/crates/llm-suite-client/src/stream/usage.rs
++++ b/crates/llm-suite-client/src/stream/usage.rs
+@@ -28,6 +28,8 @@ pub fn merge_usage(
+     };
+     let cache_read_tokens = u.cache_read_tokens.or(prev.cache_read_tokens);
+     let cache_write_tokens = u.cache_write_tokens.or(prev.cache_write_tokens);
++    let cache_write_5m_tokens = u.cache_write_5m_tokens.or(prev.cache_write_5m_tokens);
++    let cache_write_1h_tokens = u.cache_write_1h_tokens.or(prev.cache_write_1h_tokens);
+     // A provider that reports a total of its own owns the number. Without
+     // one the total is recomputed from the merged counters, and the cached
+     // input tokens are added: a provider that reports them next to the
+@@ -50,6 +52,8 @@ pub fn merge_usage(
+         reasoning_tokens: u.reasoning_tokens.or(prev.reasoning_tokens),
+         cache_read_tokens,
+         cache_write_tokens,
++        cache_write_5m_tokens,
++        cache_write_1h_tokens,
+         prompt_tokens_cost: u.prompt_tokens_cost.or(prev.prompt_tokens_cost),
+         completion_tokens_cost: u.completion_tokens_cost.or(prev.completion_tokens_cost),
+         total_cost: u.total_cost.or(prev.total_cost),
+diff --git a/crates/llm-suite-client/src/token_stream.rs b/crates/llm-suite-client/src/token_stream.rs
+index 5a807bb..c6516fc 100644
+--- a/crates/llm-suite-client/src/token_stream.rs
++++ b/crates/llm-suite-client/src/token_stream.rs
+@@ -400,6 +400,8 @@ mod tests {
+                         reasoning_tokens: Some(6),
+                         cache_read_tokens: Some(80),
+                         cache_write_tokens: Some(15),
++                        cache_write_5m_tokens: Some(10),
++                        cache_write_1h_tokens: Some(5),
+                         prompt_tokens_cost: None,
+                         completion_tokens_cost: None,
+                         total_cost: None,
+@@ -430,6 +432,8 @@ mod tests {
+         assert_eq!(report.usage.reasoning_tokens, Some(6));
+         assert_eq!(report.usage.cache_read_tokens, Some(80));
+         assert_eq!(report.usage.cache_write_tokens, Some(15));
++        assert_eq!(report.usage.cache_write_5m_tokens, Some(10));
++        assert_eq!(report.usage.cache_write_1h_tokens, Some(5));
+     }
+ 
+     /// Captures the per-stream generation statistics forwarded to
+@@ -499,6 +503,8 @@ mod tests {
+                         reasoning_tokens: None,
+                         cache_read_tokens: None,
+                         cache_write_tokens: None,
++                        cache_write_5m_tokens: None,
++                        cache_write_1h_tokens: None,
+                         prompt_tokens_cost: None,
+                         completion_tokens_cost: None,
+                         total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/anthropic/caching.rs b/crates/llm-suite-codec/src/codecs/anthropic/caching.rs
+index cca21d0..1853878 100644
+--- a/crates/llm-suite-codec/src/codecs/anthropic/caching.rs
++++ b/crates/llm-suite-codec/src/codecs/anthropic/caching.rs
+@@ -4,13 +4,16 @@ use llm_suite_types::llm::{LlmPromptCaching, ProviderCompat};
+ 
+ /// Apply prompt-caching breakpoints (official `CacheControlEphemeralParam`
+ /// shape: `{"type": "ephemeral", "ttl": "5m" | "1h"}`) on the last tool
+-/// declaration, the system block, the first message and the last message
+-/// — the four breakpoints the API allows — honoring the endpoint compat.
++/// declaration, the system block and the last message. The API allows four
++/// breakpoints; the last-message breakpoint already covers the whole prefix,
++/// so a separate first-message breakpoint would only duplicate it.
+ ///
+ /// Endpoints that reject the long retention (`supports_long_cache_retention
+ /// == Some(false)`) get the provider-default retention instead of `1h`:
+-/// the `ttl` marker is omitted, which the API reads as its default. Any
+-/// other ttl value, and any other compat, passes through untouched.
++/// the `ttl` marker is omitted, which the API reads as its default. When
++/// `supports_cache_control_on_tools == Some(false)`, tool declarations stay
++/// uncached and the system/message breakpoints remain. Any other ttl value,
++/// and any other compat, passes through untouched.
+ pub fn apply_prompt_caching_with_compat(
+     body: &mut serde_json::Value,
+     caching: &LlmPromptCaching,
+@@ -26,60 +29,70 @@ pub fn apply_prompt_caching_with_compat(
+         (ttl, _) => ttl.clone(),
+     };
+     let effective = LlmPromptCaching { ttl: effective_ttl };
+-    apply_with_ttl(body, &effective);
++    apply_with_ttl(body, &effective, compat);
+ }
+ 
+-fn apply_with_ttl(body: &mut serde_json::Value, caching: &LlmPromptCaching) {
++fn apply_with_ttl(
++    body: &mut serde_json::Value,
++    caching: &LlmPromptCaching,
++    compat: Option<&ProviderCompat>,
++) {
+     let mut control = serde_json::json!({"type": "ephemeral"});
+     if let Some(ttl) = &caching.ttl {
+         control["ttl"] = serde_json::json!(ttl);
+     }
+ 
+-    // Last tool declaration.
+-    if let Some(tools) = body.get_mut("tools").and_then(|v| v.as_array_mut()) {
+-        if let Some(last) = tools.last_mut() {
+-            last["cache_control"] = control.clone();
++    // Last tool declaration. Endpoints that reject breakpoints on tools
++    // still get the system and last-message breakpoints.
++    let tools_cacheable = compat.and_then(|c| c.supports_cache_control_on_tools) != Some(false);
++    if tools_cacheable {
++        if let Some(tools) = body.get_mut("tools").and_then(|v| v.as_array_mut()) {
++            if let Some(last) = tools.last_mut() {
++                last["cache_control"] = control.clone();
++            }
+         }
+     }
+ 
+     // System block: sent as a plain string elsewhere; the block-array form
+-    // is required to carry `cache_control`.
+-    if let Some(system) = body.get("system").and_then(|v| v.as_str()) {
+-        body["system"] = serde_json::json!([{
+-            "type": "text",
+-            "text": system,
+-            "cache_control": control.clone(),
+-        }]);
++    // is required to carry `cache_control`. A custom body may already have
++    // converted it to blocks, in which case the last non-thinking block is
++    // marked instead of replacing the array.
++    if let Some(system) = body.get_mut("system") {
++        if let Some(text) = system.as_str() {
++            *system = serde_json::json!([{
++                "type": "text",
++                "text": text,
++                "cache_control": control.clone(),
++            }]);
++        } else if let Some(blocks) = system.as_array_mut() {
++            if let Some(block) = blocks
++                .iter_mut()
++                .rev()
++                .find(|block| !is_thinking_block(block))
++            {
++                block["cache_control"] = control.clone();
++            }
++        }
+     }
+ 
+-    // First and last message: the stable prefix and the current turn.
+-    let message_count = body
+-        .get("messages")
+-        .and_then(|v| v.as_array())
+-        .map(|messages| messages.len())
+-        .unwrap_or(0);
+-    for index in [0, message_count.saturating_sub(1)] {
+-        if message_count == 0 {
+-            break;
+-        }
+-        let Some(blocks) = body
+-            .get_mut("messages")
+-            .and_then(|v| v.as_array_mut())
+-            .and_then(|m| m.get_mut(index))
+-            .and_then(|m| m.get_mut("content"))
+-            .and_then(|v| v.as_array_mut())
+-        else {
+-            continue;
+-        };
+-        // The thinking blocks carry no `cache_control`; the breakpoint goes
+-        // on the last block that accepts one.
+-        if let Some(block) = blocks
+-            .iter_mut()
+-            .rev()
+-            .find(|block| !is_thinking_block(block))
+-        {
+-            block["cache_control"] = control.clone();
+-        }
++    // Last message: the current turn, whose prefix already covers every
++    // earlier message. The thinking blocks carry no `cache_control`; the
++    // breakpoint goes on the last block that accepts one.
++    let Some(blocks) = body
++        .get_mut("messages")
++        .and_then(|v| v.as_array_mut())
++        .and_then(|messages| messages.last_mut())
++        .and_then(|message| message.get_mut("content"))
++        .and_then(|v| v.as_array_mut())
++    else {
++        return;
++    };
++    if let Some(block) = blocks
++        .iter_mut()
++        .rev()
++        .find(|block| !is_thinking_block(block))
++    {
++        block["cache_control"] = control.clone();
+     }
+ }
+ 
+diff --git a/crates/llm-suite-codec/src/codecs/anthropic/request.rs b/crates/llm-suite-codec/src/codecs/anthropic/request.rs
+index 87b42ae..f402cce 100644
+--- a/crates/llm-suite-codec/src/codecs/anthropic/request.rs
++++ b/crates/llm-suite-codec/src/codecs/anthropic/request.rs
+@@ -54,10 +54,14 @@ pub fn build_body(request: &LlmRequest, profile: &LlmProfile) -> LlmResult<serde
+ 
+     // Per-request override wins over the profile-level decision,
+     // including explicitly disabling caching for a caching profile.
+-    let request_caching = request
+-        .prompt_caching
+-        .as_ref()
+-        .map(|c| LlmPromptCaching { ttl: c.ttl.clone() });
++    // An override that only carries an OpenAI key/retention hint keeps the
++    // profile TTL: `ttl: None` means "not set", not "reset to default".
++    let request_caching = request.prompt_caching.as_ref().map(|c| LlmPromptCaching {
++        ttl: c
++            .ttl
++            .clone()
++            .or_else(|| profile.prompt_caching.as_ref().and_then(|p| p.ttl.clone())),
++    });
+     let caching_config: Option<&LlmPromptCaching> = match &request.prompt_caching {
+         Some(req) if !req.enabled => None,
+         Some(_) => request_caching.as_ref(),
+@@ -275,14 +279,13 @@ mod tests {
+             }])
+         );
+ 
+-        // The first and the last message are marked: the stable prefix and
+-        // the current turn. The API allows four breakpoints.
++        // Only the last message is marked: its breakpoint already covers the
++        // whole prefix, so a first-message breakpoint would be redundant.
+         let messages = body["messages"].as_array().unwrap();
+         assert_eq!(messages.len(), 3);
+         let last_blocks = messages.last().unwrap()["content"].as_array().unwrap();
+         assert_eq!(last_blocks.last().unwrap()["cache_control"], control);
+-        let first_blocks = messages[0]["content"].as_array().unwrap();
+-        assert_eq!(first_blocks.last().unwrap()["cache_control"], control);
++        assert_eq!(messages[0]["content"][0].get("cache_control"), None);
+         assert_eq!(messages[1]["content"][0].get("cache_control"), None);
+     }
+ 
+@@ -336,6 +339,8 @@ mod tests {
+         req.prompt_caching = Some(LlmRequestCaching {
+             enabled: true,
+             ttl: Some("1h".to_string()),
++            key: None,
++            retention: None,
+         });
+         let body = build_body(&req, &profile()).expect("must build");
+         let control = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+@@ -358,6 +363,8 @@ mod tests {
+         req.prompt_caching = Some(LlmRequestCaching {
+             enabled: false,
+             ttl: None,
++            key: None,
++            retention: None,
+         });
+         let mut caching_profile = profile();
+         caching_profile.prompt_caching = Some(LlmPromptCaching { ttl: None });
+@@ -381,6 +388,8 @@ mod tests {
+         req.prompt_caching = Some(LlmRequestCaching {
+             enabled: true,
+             ttl: Some("5m".to_string()),
++            key: None,
++            retention: None,
+         });
+         let mut caching_profile = profile();
+         caching_profile.prompt_caching = Some(LlmPromptCaching {
+@@ -391,6 +400,84 @@ mod tests {
+         assert_eq!(body["system"][0]["cache_control"], control);
+     }
+ 
++    #[test]
++    fn request_override_without_ttl_inherits_profile_ttl() {
++        let mut req = request(
++            vec![
++                msg(MessageRole::System, "You are a helper"),
++                msg(MessageRole::User, "Hi"),
++            ],
++            None,
++        );
++        // A key-only override (typical for OpenAI) must not reset the
++        // Anthropic profile TTL.
++        req.prompt_caching = Some(LlmRequestCaching {
++            enabled: true,
++            ttl: None,
++            key: Some("conv-42".to_string()),
++            retention: None,
++        });
++        let mut caching_profile = profile();
++        caching_profile.prompt_caching = Some(LlmPromptCaching {
++            ttl: Some("1h".to_string()),
++        });
++        let body = build_body(&req, &caching_profile).expect("must build");
++        assert_eq!(
++            body["system"][0]["cache_control"],
++            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
++        );
++    }
++
++    #[test]
++    fn tool_breakpoint_can_be_disabled_by_compat() {
++        let mut req = request(
++            vec![
++                msg(MessageRole::System, "You are a helper"),
++                msg(MessageRole::User, "Hi"),
++            ],
++            None,
++        );
++        req.tools = Some(vec![llm_suite_types::tool::Tool {
++            name: "get_weather".to_string(),
++            description: "weather lookup".to_string(),
++            parameters: None,
++        }]);
++        let mut caching_profile = profile();
++        caching_profile.prompt_caching = Some(LlmPromptCaching { ttl: None });
++        caching_profile.compat = Some(llm_suite_types::llm::ProviderCompat {
++            supports_cache_control_on_tools: Some(false),
++            ..Default::default()
++        });
++        let body = build_body(&req, &caching_profile).expect("must build");
++        assert!(body["tools"][0].get("cache_control").is_none());
++        assert_eq!(
++            body["system"][0]["cache_control"],
++            serde_json::json!({"type": "ephemeral"})
++        );
++        assert_eq!(
++            body["messages"].as_array().unwrap().last().unwrap()["content"][0]["cache_control"],
++            serde_json::json!({"type": "ephemeral"})
++        );
++    }
++
++    #[test]
++    fn system_block_array_gets_the_breakpoint() {
++        let mut req = request(vec![msg(MessageRole::User, "Hi")], None);
++        req.parameters = Some(serde_json::json!({
++            "system": [
++                {"type": "text", "text": "You are a helper"},
++                {"type": "text", "text": "Extra rules"}
++            ]
++        }));
++        let mut caching_profile = profile();
++        caching_profile.prompt_caching = Some(LlmPromptCaching { ttl: None });
++        let body = build_body(&req, &caching_profile).expect("must build");
++        assert_eq!(
++            body["system"].as_array().unwrap().last().unwrap()["cache_control"],
++            serde_json::json!({"type": "ephemeral"})
++        );
++    }
++
+     #[test]
+     fn the_cache_breakpoint_skips_a_thinking_block() {
+         // The thinking blocks carry no `cache_control`; the breakpoint goes
+diff --git a/crates/llm-suite-codec/src/codecs/anthropic/response.rs b/crates/llm-suite-codec/src/codecs/anthropic/response.rs
+index 8d65b30..3d3bf10 100644
+--- a/crates/llm-suite-codec/src/codecs/anthropic/response.rs
++++ b/crates/llm-suite-codec/src/codecs/anthropic/response.rs
+@@ -169,6 +169,7 @@ pub fn parse_anthropic_response(body: &str) -> LlmResult<LlmResponseType> {
+             .and_then(|v| v.as_u64())
+             .unwrap_or(0) as u32;
+         let cache_write = cache_write_tokens(u).unwrap_or(0);
++        let (cache_write_5m_tokens, cache_write_1h_tokens) = super::usage::cache_write_split(u);
+         llm_suite_types::llm::TokenUsageStats {
+             // Anthropic reports the cached input tokens next to the
+             // uncached ones; `prompt_tokens` stays the uncached count so
+@@ -190,6 +191,8 @@ pub fn parse_anthropic_response(body: &str) -> LlmResult<LlmResponseType> {
+                 .and_then(|v| v.as_u64())
+                 .map(|r| r as u32),
+             cache_write_tokens: cache_write_tokens(u),
++            cache_write_5m_tokens,
++            cache_write_1h_tokens,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/anthropic/usage.rs b/crates/llm-suite-codec/src/codecs/anthropic/usage.rs
+index 5f94f23..f899126 100644
+--- a/crates/llm-suite-codec/src/codecs/anthropic/usage.rs
++++ b/crates/llm-suite-codec/src/codecs/anthropic/usage.rs
+@@ -25,6 +25,24 @@ pub fn cache_write_tokens(usage: &serde_json::Value) -> Option<u32> {
+     (sum > 0).then_some(sum as u32)
+ }
+ 
++/// TTL breakdown of the cache-write counters. Returns `(5m, 1h)` with
++/// `None` for buckets the provider did not report.
++pub fn cache_write_split(usage: &serde_json::Value) -> (Option<u32>, Option<u32>) {
++    let Some(creation) = usage.get("cache_creation") else {
++        return (None, None);
++    };
++    let read = |key: &str| {
++        creation
++            .get(key)
++            .and_then(|v| v.as_u64())
++            .map(|value| value as u32)
++    };
++    (
++        read("ephemeral_5m_input_tokens"),
++        read("ephemeral_1h_input_tokens"),
++    )
++}
++
+ /// Build a usage event from an Anthropic usage object. Returns `None`
+ /// when the object carries no counters at all, so zero-usage events never
+ /// clobber accumulated values.
+@@ -47,6 +65,7 @@ pub fn stream_usage(usage: &serde_json::Value) -> Option<MessageStreamUsage> {
+         .and_then(|v| v.as_u64())
+         .map(|r| r as u32);
+     let cache_write_tokens = cache_write_tokens(usage);
++    let (cache_write_5m_tokens, cache_write_1h_tokens) = cache_write_split(usage);
+ 
+     if prompt_tokens == 0
+         && completion_tokens == 0
+@@ -67,6 +86,8 @@ pub fn stream_usage(usage: &serde_json::Value) -> Option<MessageStreamUsage> {
+             reasoning_tokens,
+             cache_read_tokens,
+             cache_write_tokens,
++            cache_write_5m_tokens,
++            cache_write_1h_tokens,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/gemini_native/usage.rs b/crates/llm-suite-codec/src/codecs/gemini_native/usage.rs
+index 2c4fe34..090de11 100644
+--- a/crates/llm-suite-codec/src/codecs/gemini_native/usage.rs
++++ b/crates/llm-suite-codec/src/codecs/gemini_native/usage.rs
+@@ -48,6 +48,9 @@ pub fn parse_usage_metadata(u: &serde_json::Value) -> llm_suite_types::llm::Toke
+         reasoning_tokens,
+         cache_read_tokens,
+         cache_write_tokens: None,
++        // Gemini reports cache hits only; it has no cache-write TTL split.
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         prompt_tokens_cost: None,
+         completion_tokens_cost: None,
+         total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat.rs b/crates/llm-suite-codec/src/codecs/openai_chat.rs
+index 0f91b8c..3b28804 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat.rs
+@@ -124,6 +124,7 @@ impl OpenaiChatCodec {
+         crate::generation::apply_openai_chat(&mut body, &generation)?;
+         crate::generation::apply_compat_strict(&mut body, profile.compat.as_ref());
+         shared::merge_and_apply_params(&mut body, profile, &request.parameters);
++        shared::apply_openai_prompt_cache(&mut body, request);
+ 
+         if !use_text_mode {
+             // `tool` role messages must carry `tool_call_id` for OpenAI Chat.
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs b/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
+index e842289..e048025 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat/test_support.rs
+@@ -6,7 +6,10 @@
+ 
+ use super::OpenaiChatCodec;
+ use crate::codecs::LlmCodec;
+-use llm_suite_types::llm::{LlmProfile, LlmRequest, LlmStreamOptions, ToolCallProtocol};
++use llm_suite_types::llm::{
++    LlmProfile, LlmRequest, LlmRequestCaching, LlmStreamOptions, PromptCacheRetention,
++    ToolCallProtocol,
++};
+ use llm_suite_types::message::{Message, MessageContent, MessageContentValue, MessageRole};
+ 
+ pub(crate) fn text_msg(role: MessageRole, text: &str) -> Message {
+@@ -230,9 +233,8 @@ mod tests {
+ 
+     #[test]
+     fn prompt_cache_key_passthrough_via_request_parameters() {
+-        // OpenAI prompt caching is automatic; `prompt_cache_key` (cache
+-        // routing hint) reaches the wire through the generic request
+-        // `parameters` passthrough — no dedicated field needed.
++        // The untyped passthrough remains an escape hatch for callers that
++        // do not use the typed request fields.
+         let mut req = request_with_format(ToolCallProtocol::Native);
+         req.parameters = Some(serde_json::json!({"prompt_cache_key": "conv-42"}));
+         let codec = OpenaiChatCodec::new();
+@@ -240,6 +242,25 @@ mod tests {
+         assert_eq!(body["prompt_cache_key"], serde_json::json!("conv-42"));
+     }
+ 
++    #[test]
++    fn typed_prompt_cache_fields_win_over_parameters() {
++        let mut req = request_with_format(ToolCallProtocol::Native);
++        req.parameters = Some(serde_json::json!({
++            "prompt_cache_key": "from-params",
++            "prompt_cache_retention": "in_memory",
++        }));
++        req.prompt_caching = Some(LlmRequestCaching {
++            enabled: true,
++            ttl: None,
++            key: Some("conv-42".to_string()),
++            retention: Some(PromptCacheRetention::TwentyFourHours),
++        });
++        let codec = OpenaiChatCodec::new();
++        let body = codec.build_body(&req, &profile()).unwrap();
++        assert_eq!(body["prompt_cache_key"], serde_json::json!("conv-42"));
++        assert_eq!(body["prompt_cache_retention"], serde_json::json!("24h"));
++    }
++
+     #[test]
+     fn text_mode_converts_tool_call_history_to_blocks() {
+         let mut req = request_with_format(ToolCallProtocol::Xml);
+diff --git a/crates/llm-suite-codec/src/codecs/openai_chat/usage.rs b/crates/llm-suite-codec/src/codecs/openai_chat/usage.rs
+index fc98046..3ca6a62 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_chat/usage.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_chat/usage.rs
+@@ -40,6 +40,9 @@ pub fn parse_openai_usage(u: &serde_json::Value) -> llm_suite_types::llm::TokenU
+         reasoning_tokens,
+         cache_read_tokens,
+         cache_write_tokens,
++        // OpenAI's automatic cache has no TTL split.
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         prompt_tokens_cost: None,
+         completion_tokens_cost: None,
+         total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/openai_response/request.rs b/crates/llm-suite-codec/src/codecs/openai_response/request.rs
+index f0752dd..3469be3 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_response/request.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_response/request.rs
+@@ -46,6 +46,7 @@ pub fn build_body(request: &LlmRequest, profile: &LlmProfile) -> LlmResult<serde
+     crate::generation::apply_openai_responses(&mut body, &generation)?;
+     crate::generation::apply_compat_strict(&mut body, profile.compat.as_ref());
+     super::super::shared::merge_and_apply_params(&mut body, profile, &request.parameters);
++    super::super::shared::apply_openai_prompt_cache(&mut body, request);
+ 
+     if !use_text_mode {
+         if let Some(tools) = &request.tools {
+@@ -122,6 +123,29 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn typed_prompt_cache_fields_reach_the_wire() {
++        use llm_suite_types::llm::{LlmRequestCaching, PromptCacheRetention};
++
++        let codec = OpenaiResponseCodec::new();
++        let mut request = count_request();
++        request.prompt_caching = Some(LlmRequestCaching {
++            enabled: true,
++            ttl: None,
++            key: Some("conv-42".to_string()),
++            retention: Some(PromptCacheRetention::InMemory),
++        });
++        let built = codec
++            .build_request(&request, &count_profile())
++            .expect("must build");
++        let body = request_body(&built);
++        assert_eq!(body["prompt_cache_key"], serde_json::json!("conv-42"));
++        assert_eq!(
++            body["prompt_cache_retention"],
++            serde_json::json!("in_memory")
++        );
++    }
++
+     #[test]
+     fn the_request_carries_no_parameter_the_api_does_not_know() {
+         // The Responses API has no `seed`; only Chat Completions does.
+diff --git a/crates/llm-suite-codec/src/codecs/openai_response/usage.rs b/crates/llm-suite-codec/src/codecs/openai_response/usage.rs
+index 8ee6786..d69f860 100644
+--- a/crates/llm-suite-codec/src/codecs/openai_response/usage.rs
++++ b/crates/llm-suite-codec/src/codecs/openai_response/usage.rs
+@@ -35,6 +35,9 @@ pub fn parse_responses_usage(u: &serde_json::Value) -> TokenUsageStats {
+             .and_then(|d| d.get("cache_write_tokens"))
+             .and_then(|v| v.as_u64())
+             .map(|r| r as u32),
++        // OpenAI's automatic cache has no TTL split.
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         prompt_tokens_cost: None,
+         completion_tokens_cost: None,
+         total_cost: None,
+diff --git a/crates/llm-suite-codec/src/codecs/shared.rs b/crates/llm-suite-codec/src/codecs/shared.rs
+index 99032e9..5ad9686 100644
+--- a/crates/llm-suite-codec/src/codecs/shared.rs
++++ b/crates/llm-suite-codec/src/codecs/shared.rs
+@@ -16,3 +16,27 @@ pub(crate) use text_mode::{
+     convert_history_for_text_mode, history_with_system_text, is_text_mode, parse_text_tool_calls,
+     system_content, text_mode_system_content,
+ };
++
++use llm_suite_types::llm::LlmRequest;
++
++/// Apply the typed OpenAI prompt-cache hints to a request body.
++///
++/// `prompt_cache_key` stabilizes the cache routing bucket for a conversation
++/// or session; `prompt_cache_retention` opts into the extended retention.
++/// Both are skipped when the request-level shorthand disables caching.
++/// `parameters` remains a passthrough escape hatch and is applied first, so
++/// the typed fields win over a profile/request parameter of the same name.
++pub(crate) fn apply_openai_prompt_cache(body: &mut serde_json::Value, request: &LlmRequest) {
++    let Some(caching) = request.prompt_caching.as_ref() else {
++        return;
++    };
++    if !caching.enabled {
++        return;
++    }
++    if let Some(key) = caching.key.as_deref().filter(|key| !key.trim().is_empty()) {
++        body["prompt_cache_key"] = serde_json::json!(key);
++    }
++    if let Some(retention) = caching.retention {
++        body["prompt_cache_retention"] = serde_json::json!(retention.as_str());
++    }
++}
+diff --git a/crates/llm-suite-gateway/src/gateway/metrics.rs b/crates/llm-suite-gateway/src/gateway/metrics.rs
+index 5c20224..06eb177 100644
+--- a/crates/llm-suite-gateway/src/gateway/metrics.rs
++++ b/crates/llm-suite-gateway/src/gateway/metrics.rs
+@@ -43,6 +43,8 @@ impl LlmGateway {
+             reasoning_tokens: None,
+             cache_read_tokens: None,
+             cache_write_tokens: None,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/llm-suite-token/src/pricing.rs b/crates/llm-suite-token/src/pricing.rs
+index b192f88..2ad000c 100644
+--- a/crates/llm-suite-token/src/pricing.rs
++++ b/crates/llm-suite-token/src/pricing.rs
+@@ -36,9 +36,8 @@ pub struct TokenPricing {
+     /// falls back to the full input price.
+     pub cache_write_5m_per_mtok: Option<f64>,
+     /// Price per million cache-write input tokens at the 1-hour TTL.
+-    /// Note: `TokenUsageStats.cache_write_tokens` merges both TTL buckets
+-    /// (the Anthropic codec sums the breakdown), so this rate is only used
+-    /// by callers that track the TTL split themselves.
++    /// Used when `TokenUsageStats.cache_write_1h_tokens` carries the split;
++    /// absent split or rate falls back to the 5-minute write rate.
+     pub cache_write_1h_per_mtok: Option<f64>,
+     /// Optional input-volume tiers. `None`/empty means flat pricing.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -58,7 +57,7 @@ impl TokenPricing {
+             output_per_mtok: cost.output_per_mtok,
+             cache_read_per_mtok: cost.cache_read_per_mtok,
+             cache_write_5m_per_mtok: cost.cache_write_per_mtok,
+-            cache_write_1h_per_mtok: None,
++            cache_write_1h_per_mtok: cost.cache_write_1h_per_mtok,
+             tiers: cost.tiers.as_ref().map(|tiers| {
+                 tiers
+                     .iter()
+@@ -148,9 +147,10 @@ fn input_volume(usage: &TokenUsageStats, scope: CacheTokenScope) -> u64 {
+ /// Under [`CacheTokenScope::SeparateFromPrompt`] the full `prompt_tokens` is
+ /// billed at the base input rate and cache tokens are billed additionally.
+ ///
+-/// Cache writes are billed at the 5-minute rate because the unified usage
+-/// model does not carry the TTL split; callers tracking the split themselves
+-/// should compute the write term manually.
++/// Cache writes are billed per TTL bucket when the provider reported the
++/// split (`cache_write_5m_tokens` / `cache_write_1h_tokens`). Without a
++/// split, the merged `cache_write_tokens` is billed at the 5-minute rate.
++/// A missing 1-hour rate falls back to the 5-minute write rate.
+ pub fn compute_cost(
+     usage: &TokenUsageStats,
+     pricing: &TokenPricing,
+@@ -158,6 +158,7 @@ pub fn compute_cost(
+ ) -> TokenCost {
+     let cache_read = usage.cache_read_tokens.unwrap_or(0) as f64;
+     let cache_write = usage.cache_write_tokens.unwrap_or(0) as f64;
++    let (cache_write_5m, cache_write_1h) = cache_write_split(usage);
+ 
+     let non_cached_input = match scope {
+         CacheTokenScope::IncludedInPrompt => {
+@@ -169,12 +170,14 @@ pub fn compute_cost(
+     let (input_rate, output_rate) = pricing.rates_for(input_volume(usage, scope));
+ 
+     let read_rate = pricing.cache_read_per_mtok.unwrap_or(input_rate);
+-    let write_rate = pricing.cache_write_5m_per_mtok.unwrap_or(input_rate);
++    let write_5m_rate = pricing.cache_write_5m_per_mtok.unwrap_or(input_rate);
++    let write_1h_rate = pricing.cache_write_1h_per_mtok.unwrap_or(write_5m_rate);
+ 
+     let per_mtok = 1_000_000.0;
+     let prompt_tokens_cost = non_cached_input * input_rate / per_mtok
+         + cache_read * read_rate / per_mtok
+-        + cache_write * write_rate / per_mtok;
++        + cache_write_5m * write_5m_rate / per_mtok
++        + cache_write_1h * write_1h_rate / per_mtok;
+     let completion_tokens_cost = usage.completion_tokens as f64 * output_rate / per_mtok;
+ 
+     TokenCost {
+@@ -184,6 +187,21 @@ pub fn compute_cost(
+     }
+ }
+ 
++/// Split the merged cache-write total into 5-minute and 1-hour buckets.
++///
++/// Both split fields present: each is billed at its own rate. One present:
++/// the remainder of the merged total fills the other bucket. Neither:
++/// the whole total is treated as 5-minute writes.
++fn cache_write_split(usage: &TokenUsageStats) -> (f64, f64) {
++    let total = usage.cache_write_tokens.unwrap_or(0) as f64;
++    match (usage.cache_write_5m_tokens, usage.cache_write_1h_tokens) {
++        (Some(five), Some(one)) => (five as f64, one as f64),
++        (Some(five), None) => (five as f64, (total - five as f64).max(0.0)),
++        (None, Some(one)) => ((total - one as f64).max(0.0), one as f64),
++        (None, None) => (total, 0.0),
++    }
++}
++
+ /// Cost the request would have carried if every input token were billed at
+ /// the base input rate.
+ ///
+@@ -240,6 +258,8 @@ mod tests {
+             reasoning_tokens: None,
+             cache_read_tokens: cache_read,
+             cache_write_tokens: cache_write,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+@@ -295,6 +315,42 @@ mod tests {
+         assert!((cost.total_cost - (expected_prompt + 300.0 / 1e6)).abs() < 1e-12);
+     }
+ 
++    #[test]
++    fn cache_write_ttl_split_uses_each_rate() {
++        let pricing = TokenPricing {
++            input_per_mtok: 3.0,
++            output_per_mtok: 15.0,
++            cache_read_per_mtok: Some(0.3),
++            cache_write_5m_per_mtok: Some(3.75),
++            cache_write_1h_per_mtok: Some(6.0),
++            tiers: None,
++        };
++        let mut stats = usage(0, 0, None, Some(100));
++        stats.cache_write_5m_tokens = Some(40);
++        stats.cache_write_1h_tokens = Some(60);
++        let cost = compute_cost(&stats, &pricing, CacheTokenScope::SeparateFromPrompt);
++        let expected = (40.0 * 3.75 + 60.0 * 6.0) / 1e6;
++        assert!((cost.prompt_tokens_cost - expected).abs() < 1e-12);
++    }
++
++    #[test]
++    fn cache_write_without_ttl_split_uses_the_5m_rate() {
++        let pricing = TokenPricing {
++            input_per_mtok: 3.0,
++            output_per_mtok: 15.0,
++            cache_read_per_mtok: Some(0.3),
++            cache_write_5m_per_mtok: Some(3.75),
++            cache_write_1h_per_mtok: Some(6.0),
++            tiers: None,
++        };
++        let cost = compute_cost(
++            &usage(0, 0, None, Some(100)),
++            &pricing,
++            CacheTokenScope::SeparateFromPrompt,
++        );
++        assert!((cost.prompt_tokens_cost - 100.0 * 3.75 / 1e6).abs() < 1e-12);
++    }
++
+     #[test]
+     fn malformed_usage_clamps_at_zero_non_cached_input() {
+         let pricing = TokenPricing {
+@@ -410,6 +466,7 @@ mod tests {
+             output_per_mtok: 15.0,
+             cache_read_per_mtok: Some(0.3),
+             cache_write_per_mtok: Some(3.75),
++            cache_write_1h_per_mtok: Some(6.0),
+             tiers: Some(vec![
+                 ModelCostTier {
+                     up_to_tokens: Some(200_000),
+@@ -426,7 +483,7 @@ mod tests {
+         let pricing = TokenPricing::from_model_cost(&cost);
+         assert_eq!(pricing.input_per_mtok, 3.0);
+         assert_eq!(pricing.cache_write_5m_per_mtok, Some(3.75));
+-        assert_eq!(pricing.cache_write_1h_per_mtok, None);
++        assert_eq!(pricing.cache_write_1h_per_mtok, Some(6.0));
+         assert_eq!(pricing.rates_for(100), (3.0, 15.0));
+         assert_eq!(pricing.rates_for(500_000), (6.0, 22.5));
+     }
+diff --git a/crates/llm-suite-token/src/usage.rs b/crates/llm-suite-token/src/usage.rs
+index 4069fcb..f45080e 100644
+--- a/crates/llm-suite-token/src/usage.rs
++++ b/crates/llm-suite-token/src/usage.rs
+@@ -227,6 +227,8 @@ mod tests {
+             reasoning_tokens: reasoning,
+             cache_read_tokens: cache_read,
+             cache_write_tokens: cache_write,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/llm-suite-types/src/llm/model_metadata.rs b/crates/llm-suite-types/src/llm/model_metadata.rs
+index 9dbcf68..4f192b9 100644
+--- a/crates/llm-suite-types/src/llm/model_metadata.rs
++++ b/crates/llm-suite-types/src/llm/model_metadata.rs
+@@ -48,6 +48,10 @@ pub struct ModelCost {
+     pub cache_read_per_mtok: Option<f64>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub cache_write_per_mtok: Option<f64>,
++    /// Price per million cache-write input tokens at the 1-hour retention.
++    /// `None` falls back to `cache_write_per_mtok`.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_1h_per_mtok: Option<f64>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub tiers: Option<Vec<ModelCostTier>>,
+ }
+diff --git a/crates/llm-suite-types/src/llm/profile.rs b/crates/llm-suite-types/src/llm/profile.rs
+index 5382925..49d4e62 100644
+--- a/crates/llm-suite-types/src/llm/profile.rs
++++ b/crates/llm-suite-types/src/llm/profile.rs
+@@ -12,7 +12,8 @@ pub struct LlmStreamOptions {
+ ///
+ /// Presence of this field enables caching. Breakpoints are placed on the last
+ /// tool declaration, the system block and the last message content block
+-/// (at most 3 of the 4 API-allowed breakpoints).
++/// (3 of the 4 API-allowed breakpoints; the last message already covers the
++/// prefix cached by a first-message breakpoint).
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+ pub struct LlmPromptCaching {
+     /// Cache entry time-to-live: `"5m"` (provider default) or `"1h"`.
+@@ -20,18 +21,45 @@ pub struct LlmPromptCaching {
+     pub ttl: Option<String>,
+ }
+ 
++/// OpenAI prompt-cache retention hint (`prompt_cache_retention`).
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++pub enum PromptCacheRetention {
++    #[serde(rename = "in_memory")]
++    InMemory,
++    #[serde(rename = "24h")]
++    TwentyFourHours,
++}
++
++impl PromptCacheRetention {
++    /// Wire value expected by the OpenAI API.
++    pub fn as_str(self) -> &'static str {
++        match self {
++            Self::InMemory => "in_memory",
++            Self::TwentyFourHours => "24h",
++        }
++    }
++}
++
+ /// Per-request prompt-caching override carried on `LlmRequest`.
+ ///
+ /// When present it replaces the profile-level `prompt_caching` decision for
+ /// that single request — including explicitly disabling caching for a profile
+-/// that enables it. Currently honored by the Anthropic codec.
++/// that enables it. Honored by the Anthropic and OpenAI codecs.
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+ pub struct LlmRequestCaching {
+     /// Enable or disable prompt caching for this request.
+     pub enabled: bool,
+-    /// Cache entry time-to-live: `"5m"` (provider default) or `"1h"`.
+-    #[serde(skip_serializing_if = "Option::is_none")]
++    /// Anthropic cache entry time-to-live: `"5m"` (provider default) or `"1h"`.
++    /// `None` inherits the profile TTL when the profile enables caching.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub ttl: Option<String>,
++    /// OpenAI `prompt_cache_key` routing hint. Use a stable conversation or
++    /// session identifier so related requests share a cache bucket.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub key: Option<String>,
++    /// OpenAI `prompt_cache_retention` hint. `None` leaves the provider default.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub retention: Option<PromptCacheRetention>,
+ }
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+diff --git a/crates/llm-suite-types/src/llm/provider_compat.rs b/crates/llm-suite-types/src/llm/provider_compat.rs
+index da807c6..c1f62b0 100644
+--- a/crates/llm-suite-types/src/llm/provider_compat.rs
++++ b/crates/llm-suite-types/src/llm/provider_compat.rs
+@@ -12,6 +12,7 @@ use super::generation::LlmMaxTokenField;
+ /// message roles), `supports_strict_mode` (OpenAI Chat/Responses strict
+ /// markers), `supports_mid_convo_system_messages` (OpenAI Chat system
+ /// placement), `supports_long_cache_retention` (Anthropic cache ttl),
++/// `supports_cache_control_on_tools` (Anthropic tool breakpoints),
+ /// `max_tokens_field` (OpenAI Chat output-limit field via generation).
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+ pub struct ProviderCompat {
+@@ -31,6 +32,11 @@ pub struct ProviderCompat {
+     /// Whether a long (1h) prompt-cache TTL is accepted.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub supports_long_cache_retention: Option<bool>,
++    /// Whether `cache_control` is accepted on tool declarations. Some
++    /// Anthropic-compatible gateways only accept breakpoints on system and
++    /// message content; `Some(false)` keeps tools uncached.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub supports_cache_control_on_tools: Option<bool>,
+     /// Wire field used for the OpenAI Chat output limit. Falls back to
+     /// the per-request `max_token_field` in `LlmGenerationParams` when
+     /// set; compat only supplies the profile-wide default.
+@@ -53,6 +59,9 @@ impl ProviderCompat {
+         if over.supports_long_cache_retention.is_some() {
+             self.supports_long_cache_retention = over.supports_long_cache_retention;
+         }
++        if over.supports_cache_control_on_tools.is_some() {
++            self.supports_cache_control_on_tools = over.supports_cache_control_on_tools;
++        }
+         if over.max_tokens_field.is_some() {
+             self.max_tokens_field = over.max_tokens_field;
+         }
+@@ -64,6 +73,7 @@ impl ProviderCompat {
+             && self.supports_strict_mode.is_none()
+             && self.supports_mid_convo_system_messages.is_none()
+             && self.supports_long_cache_retention.is_none()
++            && self.supports_cache_control_on_tools.is_none()
+             && self.max_tokens_field.is_none()
+     }
+ 
+diff --git a/crates/llm-suite-types/src/llm/usage.rs b/crates/llm-suite-types/src/llm/usage.rs
+index 10aaa48..cf43dbc 100644
+--- a/crates/llm-suite-types/src/llm/usage.rs
++++ b/crates/llm-suite-types/src/llm/usage.rs
+@@ -28,6 +28,15 @@ pub struct TokenUsageStats {
+     /// `None` (Gemini does not report cache-write counts).
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cache_write_tokens: Option<u32>,
++    /// Cache-write tokens at the 5-minute retention when the provider
++    /// reports the TTL breakdown (Anthropic `cache_creation`). `None`
++    /// when only the merged total is available.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_5m_tokens: Option<u32>,
++    /// Cache-write tokens at the 1-hour retention. `None` when the provider
++    /// does not report the TTL breakdown.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_1h_tokens: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub prompt_tokens_cost: Option<f64>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+@@ -60,6 +69,10 @@ pub struct TokenUsageHistory {
+     pub cache_read_tokens: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cache_write_tokens: Option<u32>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_5m_tokens: Option<u32>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_1h_tokens: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cost: Option<f64>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+@@ -96,6 +109,8 @@ impl TokenUsageHistory {
+             reasoning_tokens: usage.reasoning_tokens,
+             cache_read_tokens: usage.cache_read_tokens,
+             cache_write_tokens: usage.cache_write_tokens,
++            cache_write_5m_tokens: usage.cache_write_5m_tokens,
++            cache_write_1h_tokens: usage.cache_write_1h_tokens,
+             cost: usage.total_cost,
+             model,
+             profile,
+@@ -134,6 +149,8 @@ mod tests {
+             reasoning_tokens: Some(6),
+             cache_read_tokens: Some(80),
+             cache_write_tokens: Some(15),
++            cache_write_5m_tokens: Some(10),
++            cache_write_1h_tokens: Some(5),
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: Some(0.42),
+@@ -154,6 +171,8 @@ mod tests {
+         assert_eq!(history.reasoning_tokens, Some(6));
+         assert_eq!(history.cache_read_tokens, Some(80));
+         assert_eq!(history.cache_write_tokens, Some(15));
++        assert_eq!(history.cache_write_5m_tokens, Some(10));
++        assert_eq!(history.cache_write_1h_tokens, Some(5));
+         assert_eq!(history.cost, Some(0.42));
+         assert_eq!(history.model.as_deref(), Some("claude-sonnet"));
+         assert_eq!(history.profile.as_deref(), Some("p1"));

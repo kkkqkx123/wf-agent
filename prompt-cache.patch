@@ -1,857 +1,270 @@
-diff --git a/.wf-user/llm-profiles/anthropic/claude-haiku-4-5.profile.example.toml b/.wf-user/llm-profiles/anthropic/claude-haiku-4-5.profile.example.toml
-index bdb33b4..4673ddf 100644
---- a/.wf-user/llm-profiles/anthropic/claude-haiku-4-5.profile.example.toml
-+++ b/.wf-user/llm-profiles/anthropic/claude-haiku-4-5.profile.example.toml
-@@ -10,14 +10,20 @@ model = "claude-haiku-4-5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 30000
- max_retries = 2
- retry_delay = 1000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.3
- max_tokens = 8192
-diff --git a/.wf-user/llm-profiles/anthropic/claude-haiku-4.5.profile.example.toml b/.wf-user/llm-profiles/anthropic/claude-haiku-4.5.profile.example.toml
-index 3179e5c..7d01b9a 100644
---- a/.wf-user/llm-profiles/anthropic/claude-haiku-4.5.profile.example.toml
-+++ b/.wf-user/llm-profiles/anthropic/claude-haiku-4.5.profile.example.toml
-@@ -10,14 +10,20 @@ model = "claude-haiku-4.5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 30000
- max_retries = 2
- retry_delay = 1000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.3
- max_tokens = 8192
-diff --git a/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml b/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
-index 802b97c..4aebaef 100644
---- a/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
-+++ b/.wf-user/llm-profiles/anthropic/claude-sonnet-4-5.profile.example.toml
-@@ -17,14 +17,20 @@ model = "claude-sonnet-4-5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 120000
- max_retries = 3
- retry_delay = 2000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/.wf-user/llm-profiles/anthropic/claude-sonnet-4.5.profile.example.toml b/.wf-user/llm-profiles/anthropic/claude-sonnet-4.5.profile.example.toml
-index cb5d4c4..3ba011e 100644
---- a/.wf-user/llm-profiles/anthropic/claude-sonnet-4.5.profile.example.toml
-+++ b/.wf-user/llm-profiles/anthropic/claude-sonnet-4.5.profile.example.toml
-@@ -17,14 +17,20 @@ model = "claude-sonnet-4.5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 120000
- max_retries = 3
- retry_delay = 2000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/.wf-user/llm-profiles/openai/gpt-4o.profile.example.toml b/.wf-user/llm-profiles/openai/gpt-4o.profile.example.toml
-index e5a32a8..22e42ec 100644
---- a/.wf-user/llm-profiles/openai/gpt-4o.profile.example.toml
-+++ b/.wf-user/llm-profiles/openai/gpt-4o.profile.example.toml
-@@ -20,11 +20,6 @@ base_url = "https://api.openai.com/v1"
- # Options: "native" (provider-specific), "bearer", "basic", "header", "custom"
- auth_type = "native"
- 
--# Format to use for tool call serialization.
--# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
--[tool_call_protocol]
--format = "native"
--
- # Model's maximum input context window (tokens).
- context_window_size = 128000
- 
-@@ -32,6 +27,11 @@ timeout = 30000
- max_retries = 2
- retry_delay = 5000
- 
-+# Format to use for tool call serialization.
-+# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/config-examples/llm-profiles/default.profile.example.toml b/config-examples/llm-profiles/default.profile.example.toml
-index 45cadb1..cab2075 100644
---- a/config-examples/llm-profiles/default.profile.example.toml
-+++ b/config-examples/llm-profiles/default.profile.example.toml
-@@ -21,3 +21,11 @@ model = "gpt-4o-mini"
- # Static key is the simplest option; prefer `auth` or `${VAR}` for shared hosts.
- # api_key = "${OPENAI_API_KEY}"
- # base_url = "https://api.openai.com/v1"
-+
-+# Prompt caching is explicit today: it applies to Anthropic-format profiles.
-+# Leave the table absent to disable it. Omitting `ttl` keeps the default
-+# 5-minute tier; `ttl = "1h"` requests the extended tier and requires the
-+# endpoint to accept it. One-shot side calls (titles, recaps, summaries and
-+# approval verdicts) opt out automatically.
-+# [prompt_caching]
-+# ttl = "5m"
-diff --git a/crates/app/wf-api/src/checkpoint/approval.rs b/crates/app/wf-api/src/checkpoint/approval.rs
-index bff1ff7..cd59343 100644
---- a/crates/app/wf-api/src/checkpoint/approval.rs
-+++ b/crates/app/wf-api/src/checkpoint/approval.rs
-@@ -234,6 +234,7 @@ pub async fn review_pending_approval(
-     let request = LlmRequest {
-         tools: Some(vec![tool.wire_declaration()]),
-         execution_id: Some(review_execution_id.clone()),
-+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
-         ..wf_types::llm::new_llm_request(profile_id.to_string(), messages)
+diff --git a/crates/engine/wf-chat/src/turn_accumulator.rs b/crates/engine/wf-chat/src/turn_accumulator.rs
+index c011368..91f06b6 100644
+--- a/crates/engine/wf-chat/src/turn_accumulator.rs
++++ b/crates/engine/wf-chat/src/turn_accumulator.rs
+@@ -110,6 +110,8 @@ mod tests {
+             reasoning_tokens: None,
+             cache_read_tokens: None,
+             cache_write_tokens: None,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/engine/wf-execution-shared/src/conversation_session/tests.rs b/crates/engine/wf-execution-shared/src/conversation_session/tests.rs
+index 45dfeca..7845a3f 100644
+--- a/crates/engine/wf-execution-shared/src/conversation_session/tests.rs
++++ b/crates/engine/wf-execution-shared/src/conversation_session/tests.rs
+@@ -185,6 +185,8 @@ fn cost_track_merges_stream_usage_and_finalizes() {
+         reasoning_tokens: None,
+         cache_read_tokens: None,
+         cache_write_tokens: None,
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         total_cost: Some(0.01),
+         model: Some("gpt-4o".to_string()),
      };
- 
-diff --git a/crates/app/wf-api/src/llm/llm_profile.rs b/crates/app/wf-api/src/llm/llm_profile.rs
-index fd2cf3a..59a240f 100644
---- a/crates/app/wf-api/src/llm/llm_profile.rs
-+++ b/crates/app/wf-api/src/llm/llm_profile.rs
-@@ -8,7 +8,7 @@ use serde_json::{json, Value};
- 
- use wf_llm::profile::validate_profile;
- use wf_types::llm::generation::LlmMaxTokenField;
--use wf_types::llm::{LlmFormat, LlmProfile};
-+use wf_types::llm::{LlmFormat, LlmProfile, LlmPromptCaching};
- 
- use crate::infra::context::ApiContext;
- use crate::infra::error::{not_found, ApiError, ApiResult};
-@@ -45,6 +45,7 @@ pub async fn create(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
-         return Err(ApiError::already_exists("profile", &profile.id));
-     }
-     validate_profile(profile)?;
-+    crate::infra::config::validate_llm_profile(profile)?;
-     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
-     ctx.llm_gateway.register_profile(assembled)?;
-     Ok(())
-@@ -58,6 +59,7 @@ pub async fn update(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
-         return Err(not_found("profile", &profile.id));
-     }
-     validate_profile(profile)?;
-+    crate::infra::config::validate_llm_profile(profile)?;
-     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
-     ctx.llm_gateway.register_profile(assembled)?;
-     Ok(())
-@@ -208,15 +210,19 @@ pub async fn import_all_json(ctx: &ApiContext, json: &str) -> ApiResult<Vec<Stri
- 
- /// Validate a profile without registering or persisting it.
- ///
--/// Delegates to the shared `wf_llm::config::profile::validate_profile` so
--/// the verdict always agrees with `create` / `update` (which route through
--/// the same check). `api_key` is intentionally not required — it may be
--/// injected per request (see `wf-llm`).
-+/// Runs the shared `wf_llm::config::profile::validate_profile` check plus the
-+/// config-layer profile checks (request limits, prompt-caching TTL) so the
-+/// verdict always agrees with `create` / `update`. `api_key` is intentionally
-+/// not required — it may be injected per request (see `wf-llm`).
- pub fn validate(_ctx: &ApiContext, profile: &LlmProfile) -> (bool, Vec<String>) {
--    match validate_profile(profile) {
--        Ok(()) => (true, Vec::new()),
--        Err(err) => (false, vec![err.to_string()]),
-+    let mut errors = Vec::new();
-+    if let Err(err) = validate_profile(profile) {
-+        errors.push(err.to_string());
-     }
-+    if let Err(err) = crate::infra::config::validate_llm_profile(profile) {
-+        errors.push(err.to_string());
-+    }
-+    (errors.is_empty(), errors)
- }
- 
- // ── templates ───────────────────────────────────────────────────
-@@ -408,15 +414,22 @@ fn builtin_templates() -> Vec<LlmProfileTemplate> {
-         LlmProfileTemplate {
-             name: "anthropic".into(),
-             description: "Anthropic Claude configuration template".into(),
--            profile: template_profile(
--                LlmFormat::Anthropic,
--                "claude-4.5-opus",
--                LlmGenerationParams {
--                    temperature: Some(0.7),
--                    max_tokens: Some(8192),
--                    ..Default::default()
--                },
--            ),
-+            profile: {
-+                let mut profile = template_profile(
-+                    LlmFormat::Anthropic,
-+                    "claude-4.5-opus",
-+                    LlmGenerationParams {
-+                        temperature: Some(0.7),
-+                        max_tokens: Some(8192),
-+                        ..Default::default()
-+                    },
-+                );
-+                // Anthropic charges a write premium but discounts later reads;
-+                // enable the default 5-minute tier so a new profile keeps the
-+                // stable system/tools/history prefix warm across agent turns.
-+                profile.prompt_caching = Some(LlmPromptCaching { ttl: None });
-+                profile
-+            },
-         },
-         LlmProfileTemplate {
-             name: "gemini".into(),
-@@ -550,6 +563,11 @@ mod tests {
- 
-         let templates = list_templates(&ctx).await.unwrap();
-         assert_eq!(templates.len(), 3);
-+        let anthropic = templates
-+            .iter()
-+            .find(|template| template.name == "anthropic")
-+            .expect("anthropic template is built in");
-+        assert!(anthropic.profile.prompt_caching.is_some());
- 
-         let id = create_from_template(
-             &ctx,
-diff --git a/crates/app/wf-api/src/rag_completion.rs b/crates/app/wf-api/src/rag_completion.rs
-index d074231..b58accf 100644
---- a/crates/app/wf-api/src/rag_completion.rs
-+++ b/crates/app/wf-api/src/rag_completion.rs
-@@ -45,7 +45,10 @@ impl CompletionLlm for GatewayCompletionLlm {
-             messages.push(wf_llm::message_builder::system_text(system.to_string()));
+@@ -211,6 +213,8 @@ fn cost_and_decision_tracks_stay_separate() {
+         reasoning_tokens: None,
+         cache_read_tokens: None,
+         cache_write_tokens: None,
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         prompt_tokens_cost: None,
+         completion_tokens_cost: None,
+         total_cost: Some(0.005),
+@@ -380,6 +384,8 @@ fn message_stream_usage_converts_to_request_usage() {
+             reasoning_tokens: Some(1),
+             cache_read_tokens: Some(4),
+             cache_write_tokens: Some(5),
++            cache_write_5m_tokens: Some(3),
++            cache_write_1h_tokens: Some(2),
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: Some(0.002),
+diff --git a/crates/engine/wf-execution-shared/src/conversation_session/usage.rs b/crates/engine/wf-execution-shared/src/conversation_session/usage.rs
+index 349f508..3ab92dc 100644
+--- a/crates/engine/wf-execution-shared/src/conversation_session/usage.rs
++++ b/crates/engine/wf-execution-shared/src/conversation_session/usage.rs
+@@ -235,6 +235,8 @@ impl From<MessageStreamUsage> for RequestUsage {
+             reasoning_tokens: usage.usage.reasoning_tokens,
+             cache_read_tokens: usage.usage.cache_read_tokens,
+             cache_write_tokens: usage.usage.cache_write_tokens,
++            cache_write_5m_tokens: usage.usage.cache_write_5m_tokens,
++            cache_write_1h_tokens: usage.usage.cache_write_1h_tokens,
+             total_cost: usage.usage.total_cost,
+             model: None,
          }
-         messages.push(wf_llm::message_builder::user_text(request.user.clone()));
--        let llm_request = wf_types::llm::new_llm_request(&self.profile_id, messages);
-+        let llm_request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
-+            &self.profile_id,
-+            messages,
-+        ));
-         let result = self
-             .gateway
-             .generate(&llm_request, None)
-diff --git a/crates/app/wf-runtime/src/tool_approval.rs b/crates/app/wf-runtime/src/tool_approval.rs
-index 839b44b..5d36c71 100644
---- a/crates/app/wf-runtime/src/tool_approval.rs
-+++ b/crates/app/wf-runtime/src/tool_approval.rs
-@@ -242,7 +242,7 @@ impl LlmApprovalHandler {
-     }
- 
-     async fn decide(&self, request: &ToolApprovalRequest) -> Result<bool, String> {
--        let llm_request = wf_types::llm::new_llm_request(
-+        let llm_request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
-             self.profile_id.clone(),
-             vec![
-                 Message::system_text(
-@@ -253,7 +253,7 @@ impl LlmApprovalHandler {
-                     request.tool_name, request.arguments
-                 )),
-             ],
--        );
-+        ));
-         let result = wf_execution_shared::generate_text_once(&self.gateway, &llm_request, None)
-             .await
-             .map_err(|e| e.to_string())?;
-diff --git a/crates/engine/wf-agent/src/coordinator/iteration/handoff.rs b/crates/engine/wf-agent/src/coordinator/iteration/handoff.rs
-index 5810503..6ef6c48 100644
---- a/crates/engine/wf-agent/src/coordinator/iteration/handoff.rs
-+++ b/crates/engine/wf-agent/src/coordinator/iteration/handoff.rs
-@@ -131,13 +131,13 @@ impl AgentIterationCoordinator {
-         );
-         let handoff_prompt_version =
-             wf_resource::predefined::agent_prompts::handoff_prompt_version();
--        let request = wf_types::llm::new_llm_request(
-+        let request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
-             wf_resource::predefined::agent_prompts::COMPRESSION_DEFAULT_PROFILE.to_string(),
-             vec![
-                 Message::system_text(handoff_prompt.to_string()),
-                 Message::user_text(handoff_user_text(&summaries, reason)),
-             ],
--        );
-+        ));
-         let first = wf_execution_shared::generate_text_once(&self.gateway, &request, None).await;
-         let mut document = match first {
-             Ok(result) => result.content.unwrap_or_default(),
-@@ -154,7 +154,7 @@ impl AgentIterationCoordinator {
-         let mut validation_note: Option<String> = None;
-         let mut missing = keep_fact_gaps(&sources, &document);
-         if !missing.is_empty() {
--            let retry = wf_types::llm::new_llm_request(
-+            let retry = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
-                 wf_resource::predefined::agent_prompts::COMPRESSION_DEFAULT_PROFILE.to_string(),
-                 vec![
-                     Message::system_text(handoff_prompt.to_string()),
-@@ -164,7 +164,7 @@ impl AgentIterationCoordinator {
-                         missing.join("\n")
-                     )),
-                 ],
--            );
-+            ));
-             if let Ok(result) =
-                 wf_execution_shared::generate_text_once(&self.gateway, &retry, None).await
-             {
-diff --git a/crates/engine/wf-execution-shared/src/recap.rs b/crates/engine/wf-execution-shared/src/recap.rs
-index f0bd640..ba67a78 100644
---- a/crates/engine/wf-execution-shared/src/recap.rs
-+++ b/crates/engine/wf-execution-shared/src/recap.rs
-@@ -387,6 +387,7 @@ pub fn build_recap_request(profile_id: &str, transcript: &str) -> LlmRequest {
-         }),
-         execution_id: Some("recap".to_string()),
-         timeout_ms: Some(RECAP_TIMEOUT_MS),
-+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
-         ..wf_types::llm::new_llm_request(profile_id, vec![system, user])
-     }
- }
-diff --git a/crates/engine/wf-execution-shared/src/single_shot.rs b/crates/engine/wf-execution-shared/src/single_shot.rs
-index bfc9598..b5daefe 100644
---- a/crates/engine/wf-execution-shared/src/single_shot.rs
-+++ b/crates/engine/wf-execution-shared/src/single_shot.rs
-@@ -218,7 +218,10 @@ pub async fn summarize_once(
-     let mut request_messages = Vec::with_capacity(messages.len() + 1);
-     request_messages.push(system_text(SUMMARY_INSTRUCTION));
-     request_messages.extend(messages.iter().cloned());
--    let request = wf_types::llm::new_llm_request(profile_id.to_string(), request_messages);
-+    let request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
-+        profile_id.to_string(),
-+        request_messages,
-+    ));
-     let result = generate_text_once(gateway, &request, cancel).await?;
-     Ok(result.message)
- }
-diff --git a/crates/engine/wf-execution-shared/src/title.rs b/crates/engine/wf-execution-shared/src/title.rs
-index 55cb540..77726c9 100644
---- a/crates/engine/wf-execution-shared/src/title.rs
-+++ b/crates/engine/wf-execution-shared/src/title.rs
-@@ -104,6 +104,7 @@ pub fn build_title_request(profile_id: &str, context: &str) -> LlmRequest {
-         }),
-         execution_id: Some("title".to_string()),
-         timeout_ms: Some(TITLE_TIMEOUT_MS),
-+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
-         ..wf_types::llm::new_llm_request(profile_id, vec![system, user])
-     }
- }
-diff --git a/crates/foundation/wf-types/src/llm.rs b/crates/foundation/wf-types/src/llm.rs
-index e27dabd..069c60a 100644
---- a/crates/foundation/wf-types/src/llm.rs
-+++ b/crates/foundation/wf-types/src/llm.rs
-@@ -13,7 +13,10 @@ pub mod usage_merge;
- 
- pub use execution_config::*;
- pub use ledger::*;
--pub use request_builder::new_llm_request;
-+pub use request_builder::{
-+    new_llm_request, prompt_caching_disabled, without_prompt_caching, PROMPT_CACHE_TTL_LONG,
-+    PROMPT_CACHE_TTL_SHORT,
-+};
- pub use usage_merge::merge_usage_non_zero;
- 
- pub use llm_types::llm::*;
+diff --git a/crates/engine/wf-execution-shared/src/token_tracker.rs b/crates/engine/wf-execution-shared/src/token_tracker.rs
+index 1a137c0..74fa570 100644
+--- a/crates/engine/wf-execution-shared/src/token_tracker.rs
++++ b/crates/engine/wf-execution-shared/src/token_tracker.rs
+@@ -26,6 +26,10 @@ pub struct RequestUsage {
+     pub cache_read_tokens: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cache_write_tokens: Option<u32>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_5m_tokens: Option<u32>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub cache_write_1h_tokens: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub total_cost: Option<f64>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+@@ -41,6 +45,8 @@ impl From<&TokenUsageStats> for RequestUsage {
+             reasoning_tokens: usage.reasoning_tokens,
+             cache_read_tokens: usage.cache_read_tokens,
+             cache_write_tokens: usage.cache_write_tokens,
++            cache_write_5m_tokens: usage.cache_write_5m_tokens,
++            cache_write_1h_tokens: usage.cache_write_1h_tokens,
+             total_cost: usage.total_cost,
+             model: None,
+         }
+@@ -56,6 +62,8 @@ impl From<&RequestUsage> for TokenUsageStats {
+             reasoning_tokens: usage.reasoning_tokens,
+             cache_read_tokens: usage.cache_read_tokens,
+             cache_write_tokens: usage.cache_write_tokens,
++            cache_write_5m_tokens: usage.cache_write_5m_tokens,
++            cache_write_1h_tokens: usage.cache_write_1h_tokens,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: usage.total_cost,
+@@ -86,6 +94,12 @@ impl RequestUsage {
+         if other.cache_write_tokens.is_some() {
+             self.cache_write_tokens = other.cache_write_tokens;
+         }
++        if other.cache_write_5m_tokens.is_some() {
++            self.cache_write_5m_tokens = other.cache_write_5m_tokens;
++        }
++        if other.cache_write_1h_tokens.is_some() {
++            self.cache_write_1h_tokens = other.cache_write_1h_tokens;
++        }
+         if other.total_cost.is_some() {
+             self.total_cost = other.total_cost;
+         }
+@@ -377,6 +391,8 @@ impl TokenUsageTracker {
+                 reasoning_tokens: self.current_request.reasoning_tokens,
+                 cache_read_tokens: self.current_request.cache_read_tokens,
+                 cache_write_tokens: self.current_request.cache_write_tokens,
++                cache_write_5m_tokens: self.current_request.cache_write_5m_tokens,
++                cache_write_1h_tokens: self.current_request.cache_write_1h_tokens,
+                 cost: self.current_request.total_cost,
+                 model: self.current_request.model.clone(),
+                 profile: None,
+diff --git a/crates/engine/wf-execution-shared/src/token_tracker/tests.rs b/crates/engine/wf-execution-shared/src/token_tracker/tests.rs
+index 2529ef4..70c63ab 100644
+--- a/crates/engine/wf-execution-shared/src/token_tracker/tests.rs
++++ b/crates/engine/wf-execution-shared/src/token_tracker/tests.rs
+@@ -9,6 +9,8 @@ fn usage(prompt: u32, completion: u32) -> TokenUsageStats {
+         reasoning_tokens: None,
+         cache_read_tokens: None,
+         cache_write_tokens: None,
++        cache_write_5m_tokens: None,
++        cache_write_1h_tokens: None,
+         prompt_tokens_cost: None,
+         completion_tokens_cost: None,
+         total_cost: Some(0.01),
+diff --git a/crates/engine/wf-workflow/tests/llm_mock_e2e.rs b/crates/engine/wf-workflow/tests/llm_mock_e2e.rs
+index 3f0b3d9..03dfaa1 100644
+--- a/crates/engine/wf-workflow/tests/llm_mock_e2e.rs
++++ b/crates/engine/wf-workflow/tests/llm_mock_e2e.rs
+@@ -154,6 +154,8 @@ async fn stream_emits_chunks_and_aggregates_output() {
+                 reasoning_tokens: None,
+                 cache_read_tokens: None,
+                 cache_write_tokens: None,
++                cache_write_5m_tokens: None,
++                cache_write_1h_tokens: None,
+                 prompt_tokens_cost: None,
+                 completion_tokens_cost: None,
+                 total_cost: None,
 diff --git a/crates/foundation/wf-types/src/llm/request_builder.rs b/crates/foundation/wf-types/src/llm/request_builder.rs
-index 8baf773..5f2f1c2 100644
+index 5f2f1c2..2e6ecd9 100644
 --- a/crates/foundation/wf-types/src/llm/request_builder.rs
 +++ b/crates/foundation/wf-types/src/llm/request_builder.rs
-@@ -7,9 +7,15 @@
- //! default-carrying entry point; callers override the few fields their path
- //! actually needs.
- 
--use llm_types::llm::LlmRequest;
-+use llm_types::llm::{LlmRequest, LlmRequestCaching};
- use llm_types::message::Message;
- 
-+/// Provider retention value for the default short prompt-cache tier.
-+pub const PROMPT_CACHE_TTL_SHORT: &str = "5m";
-+
-+/// Provider retention value for the extended prompt-cache tier.
-+pub const PROMPT_CACHE_TTL_LONG: &str = "1h";
-+
- /// Build a request with `profile_id` and `messages` set and every optional
- /// field left at its neutral value.
- ///
-@@ -40,6 +46,25 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
+@@ -56,6 +56,8 @@ pub fn prompt_caching_disabled() -> LlmRequestCaching {
+     LlmRequestCaching {
+         enabled: false,
+         ttl: None,
++        key: None,
++        retention: None,
      }
  }
  
-+/// Explicit per-request opt-out of prompt caching.
-+///
-+/// Profile-level `prompt_caching` is the default for interactive chat, agent
-+/// loops and workflow nodes. One-shot side calls (titles, recaps, summaries,
-+/// approval verdicts, RAG synthesis) must not inherit it: their prefix is not
-+/// reused, so a cache write is pure cost.
-+pub fn prompt_caching_disabled() -> LlmRequestCaching {
-+    LlmRequestCaching {
-+        enabled: false,
-+        ttl: None,
-+    }
-+}
-+
-+/// Replace any inherited profile-level prompt caching with an explicit opt-out.
-+pub fn without_prompt_caching(mut request: LlmRequest) -> LlmRequest {
-+    request.prompt_caching = Some(prompt_caching_disabled());
-+    request
-+}
-+
- #[cfg(test)]
- mod tests {
-     use super::*;
-@@ -52,5 +77,15 @@ mod tests {
-         assert!(request.tools.is_none());
-         assert!(request.execution_id.is_none());
-         assert!(request.timeout_ms.is_none());
-+        assert!(request.prompt_caching.is_none());
-+    }
-+
-+    #[test]
-+    fn prompt_caching_opt_out_is_explicit() {
-+        let request = new_llm_request("p1", vec![Message::user_text("hi".to_string())]);
-+        let request = without_prompt_caching(request);
-+        let caching = request.prompt_caching.expect("opt-out must be explicit");
-+        assert!(!caching.enabled);
-+        assert!(caching.ttl.is_none());
+diff --git a/crates/foundation/wf-types/src/llm/usage_merge.rs b/crates/foundation/wf-types/src/llm/usage_merge.rs
+index 8cecb65..ee69171 100644
+--- a/crates/foundation/wf-types/src/llm/usage_merge.rs
++++ b/crates/foundation/wf-types/src/llm/usage_merge.rs
+@@ -32,6 +32,12 @@ pub fn merge_usage_non_zero(total: &mut Option<TokenUsageStats>, reported: &Toke
+             current.reasoning_tokens = reported.reasoning_tokens.or(current.reasoning_tokens);
+             current.cache_read_tokens = reported.cache_read_tokens.or(current.cache_read_tokens);
+             current.cache_write_tokens = reported.cache_write_tokens.or(current.cache_write_tokens);
++            current.cache_write_5m_tokens = reported
++                .cache_write_5m_tokens
++                .or(current.cache_write_5m_tokens);
++            current.cache_write_1h_tokens = reported
++                .cache_write_1h_tokens
++                .or(current.cache_write_1h_tokens);
+             current.prompt_tokens_cost = reported.prompt_tokens_cost.or(current.prompt_tokens_cost);
+             current.completion_tokens_cost = reported
+                 .completion_tokens_cost
+@@ -53,6 +59,8 @@ mod tests {
+             reasoning_tokens: None,
+             cache_read_tokens: None,
+             cache_write_tokens: None,
++            cache_write_5m_tokens: None,
++            cache_write_1h_tokens: None,
+             prompt_tokens_cost: None,
+             completion_tokens_cost: None,
+             total_cost: None,
+diff --git a/crates/infra/wf-pricing/src/static_table.rs b/crates/infra/wf-pricing/src/static_table.rs
+index fe6c70b..b40b367 100644
+--- a/crates/infra/wf-pricing/src/static_table.rs
++++ b/crates/infra/wf-pricing/src/static_table.rs
+@@ -26,6 +26,10 @@ struct LiteLlmModel {
+     cache_creation_input_token_cost: Option<f64>,
+     #[serde(default)]
+     cache_creation_input_token_cost_5m: Option<f64>,
++    /// Anthropic 1-hour cache-write cost. LiteLLM names this field
++    /// `cache_creation_input_token_cost_above_1hr`.
++    #[serde(default)]
++    cache_creation_input_token_cost_above_1hr: Option<f64>,
+     #[serde(default)]
+     tiered_pricing: Option<Vec<TieredPricingEntry>>,
+ }
+@@ -87,10 +91,16 @@ impl LiteLlmModel {
+             .cache_creation_input_token_cost_5m
+             .or(self.cache_creation_input_token_cost)
+             .map(|v| v * 1_000_000.0);
++        // Keep the 1h rate optional: `compute_cost` falls back to the 5m
++        // write rate when the table has no distinct extended-retention price.
++        let cache_write_1h_per_mtok = self
++            .cache_creation_input_token_cost_above_1hr
++            .map(|v| v * 1_000_000.0);
+         // Presence of a cache-creation cost implies Anthropic-style accounting
+         // where prompt_tokens excludes cache tokens.
+         let scope = if self.cache_creation_input_token_cost.is_some()
+             || self.cache_creation_input_token_cost_5m.is_some()
++            || self.cache_creation_input_token_cost_above_1hr.is_some()
+         {
+             CacheTokenScope::SeparateFromPrompt
+         } else {
+@@ -102,7 +112,7 @@ impl LiteLlmModel {
+                 output_per_mtok,
+                 cache_read_per_mtok,
+                 cache_write_5m_per_mtok,
+-                cache_write_1h_per_mtok: cache_write_5m_per_mtok,
++                cache_write_1h_per_mtok,
+                 tiers,
+             },
+             scope,
+@@ -110,6 +120,28 @@ impl LiteLlmModel {
      }
  }
-diff --git a/crates/infra/wf-config/src/processor/llm_profile.rs b/crates/infra/wf-config/src/processor/llm_profile.rs
-index 37206d1..f88590d 100644
---- a/crates/infra/wf-config/src/processor/llm_profile.rs
-+++ b/crates/infra/wf-config/src/processor/llm_profile.rs
-@@ -6,6 +6,7 @@ use crate::validator::validate_not_empty;
  
- use wf_types::llm::profile::LlmProfile;
- use wf_types::llm::provider_definition::LlmProviderDefinition;
-+use wf_types::llm::{PROMPT_CACHE_TTL_LONG, PROMPT_CACHE_TTL_SHORT};
- 
- pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
-     validate_not_empty(&profile.id, "id")?;
-@@ -27,6 +28,38 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
-             "invalid request limits: {reason}"
-         )));
-     }
-+    validate_prompt_caching(profile)?;
-+    Ok(())
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn maps_distinct_1h_cache_write_rate() {
++        let model = LiteLlmModel {
++            input_cost_per_token: 0.000003,
++            output_cost_per_token: 0.000015,
++            cache_read_input_token_cost: Some(0.0000003),
++            cache_creation_input_token_cost: Some(0.00000375),
++            cache_creation_input_token_cost_5m: Some(0.00000375),
++            cache_creation_input_token_cost_above_1hr: Some(0.000006),
++            tiered_pricing: None,
++        };
++        let resolved = model.to_resolved();
++        assert_eq!(resolved.pricing.cache_write_5m_per_mtok, Some(3.75));
++        assert_eq!(resolved.pricing.cache_write_1h_per_mtok, Some(6.0));
++        assert_eq!(resolved.scope, CacheTokenScope::SeparateFromPrompt);
++    }
 +}
 +
-+/// Prompt-caching TTLs are forwarded verbatim to the provider. Reject values
-+/// the Anthropic codec cannot express instead of letting the first request
-+/// fail with an opaque provider error.
-+fn validate_prompt_caching(profile: &LlmProfile) -> ConfigResult<()> {
-+    let Some(caching) = profile.prompt_caching.as_ref() else {
-+        return Ok(());
-+    };
-+    let Some(ttl) = caching.ttl.as_deref() else {
-+        return Ok(());
-+    };
-+    if ttl != PROMPT_CACHE_TTL_SHORT && ttl != PROMPT_CACHE_TTL_LONG {
-+        return Err(crate::error::ConfigError::Validation(format!(
-+            "prompt_caching.ttl must be \"{PROMPT_CACHE_TTL_SHORT}\" or \
-+             \"{PROMPT_CACHE_TTL_LONG}\", got \"{ttl}\""
-+        )));
-+    }
-+    if ttl == PROMPT_CACHE_TTL_LONG
-+        && profile
-+            .compat
-+            .as_ref()
-+            .and_then(|compat| compat.supports_long_cache_retention)
-+            == Some(false)
-+    {
-+        return Err(crate::error::ConfigError::Validation(format!(
-+            "prompt_caching.ttl = \"{PROMPT_CACHE_TTL_LONG}\" conflicts with \
-+             compat.supports_long_cache_retention = false"
-+        )));
-+    }
-     Ok(())
- }
- 
-@@ -147,6 +180,41 @@ mod tests {
-         assert!(validate_llm_profile(&profile).is_ok());
-     }
- 
-+    #[test]
-+    fn test_prompt_caching_ttl_accepts_short_and_long() {
-+        for ttl in [PROMPT_CACHE_TTL_SHORT, PROMPT_CACHE_TTL_LONG] {
-+            let mut profile = make_profile();
-+            profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
-+                ttl: Some(ttl.to_string()),
-+            });
-+            assert!(validate_llm_profile(&profile).is_ok());
-+        }
-+    }
-+
-+    #[test]
-+    fn test_prompt_caching_ttl_rejects_unknown_value() {
-+        let mut profile = make_profile();
-+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
-+            ttl: Some("30m".to_string()),
-+        });
-+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
-+        assert!(error.contains("prompt_caching.ttl"));
-+    }
-+
-+    #[test]
-+    fn test_prompt_caching_long_conflicts_with_disabled_compat() {
-+        let mut profile = make_profile();
-+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
-+            ttl: Some(PROMPT_CACHE_TTL_LONG.to_string()),
-+        });
-+        profile.compat = Some(wf_types::llm::ProviderCompat {
-+            supports_long_cache_retention: Some(false),
-+            ..Default::default()
-+        });
-+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
-+        assert!(error.contains("supports_long_cache_retention"));
-+    }
-+
-     #[test]
-     fn test_empty_id() {
-         let mut profile = make_profile();
-diff --git a/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4-5.profile.toml b/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4-5.profile.toml
-index bdb33b4..4673ddf 100644
---- a/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4-5.profile.toml
-+++ b/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4-5.profile.toml
-@@ -10,14 +10,20 @@ model = "claude-haiku-4-5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 30000
- max_retries = 2
- retry_delay = 1000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.3
- max_tokens = 8192
-diff --git a/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4.5.profile.toml b/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4.5.profile.toml
-index 3179e5c..7d01b9a 100644
---- a/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4.5.profile.toml
-+++ b/deploy/templates/settings/llm-profiles/anthropic/claude-haiku-4.5.profile.toml
-@@ -10,14 +10,20 @@ model = "claude-haiku-4.5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 30000
- max_retries = 2
- retry_delay = 1000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.3
- max_tokens = 8192
-diff --git a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
-index 802b97c..4aebaef 100644
---- a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
-+++ b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4-5.profile.toml
-@@ -17,14 +17,20 @@ model = "claude-sonnet-4-5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 120000
- max_retries = 3
- retry_delay = 2000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4.5.profile.toml b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4.5.profile.toml
-index cb5d4c4..3ba011e 100644
---- a/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4.5.profile.toml
-+++ b/deploy/templates/settings/llm-profiles/anthropic/claude-sonnet-4.5.profile.toml
-@@ -17,14 +17,20 @@ model = "claude-sonnet-4.5"
- api_key = "${ANTHROPIC_API_KEY}"
- base_url = "https://api.anthropic.com/v1"
- auth_type = "native"
--[tool_call_protocol]
--format = "native"
--context_window_size = 200000
- 
-+context_window_size = 200000
- timeout = 120000
- max_retries = 3
- retry_delay = 2000
- 
-+# Anthropic prompt caching: emit cache_control breakpoints on system text,
-+# tools and the last message. Omit `ttl` for the default 5-minute retention;
-+# set `ttl = "1h"` only when the endpoint supports the extended tier.
-+[prompt_caching]
-+
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/deploy/templates/settings/llm-profiles/openai/gpt-4o.profile.toml b/deploy/templates/settings/llm-profiles/openai/gpt-4o.profile.toml
-index e5a32a8..22e42ec 100644
---- a/deploy/templates/settings/llm-profiles/openai/gpt-4o.profile.toml
-+++ b/deploy/templates/settings/llm-profiles/openai/gpt-4o.profile.toml
-@@ -20,11 +20,6 @@ base_url = "https://api.openai.com/v1"
- # Options: "native" (provider-specific), "bearer", "basic", "header", "custom"
- auth_type = "native"
- 
--# Format to use for tool call serialization.
--# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
--[tool_call_protocol]
--format = "native"
--
- # Model's maximum input context window (tokens).
- context_window_size = 128000
- 
-@@ -32,6 +27,11 @@ timeout = 30000
- max_retries = 2
- retry_delay = 5000
- 
-+# Format to use for tool call serialization.
-+# Options: "native" (default) | "json_wrapped" | "json_unwrapped" | "json_schema" | "strict_json_schema"
-+[tool_call_protocol]
-+format = "native"
-+
- [generation]
- temperature = 0.5
- max_tokens = 12800
-diff --git a/docs/config/llm.md b/docs/config/llm.md
-index f654833..5e38176 100644
---- a/docs/config/llm.md
-+++ b/docs/config/llm.md
-@@ -43,6 +43,23 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
- - `prompt_caching`
- - `[metadata]`：`tags`、`context_budget_percent`
- 
-+### 提示词缓存（prompt_caching）
-+
-+`prompt_caching` 是 profile 级默认值，当前仅 Anthropic 格式的请求会把它转换为 `cache_control` 断点（system、工具声明、最后一条消息）。其他格式忽略该字段，由 provider 自行处理隐式缓存。
-+
-+```toml
-+[prompt_caching]
-+# 省略 ttl：使用 provider 默认的 5 分钟档位
-+# ttl = "5m"
-+# ttl = "1h"   # 扩展档位，需要端点支持
-+```
-+
-+- 不写 `[prompt_caching]` 即关闭显式缓存。
-+- `ttl` 只接受 `"5m"` 与 `"1h"`；其他值在配置加载或 profile 校验时直接失败。
-+- `ttl = "1h"` 与 `compat.supports_long_cache_retention = false` 冲突时校验失败，避免配置意图被静默忽略。
-+- 交互式 chat、agent loop 与 workflow 节点继承 profile 配置；标题、摘要、回顾、审批与 RAG 合成等一次性侧调用会在请求级显式关闭缓存，避免写入不会被复用的前缀。
-+- 缓存命中与写入 token 会进入用量统计；Anthropic 的 `cache_read` / `cache_write` 会分别计费。
-+
- ## llm-auth/
- 
- 声明式认证（不含密钥）：端点、client id、环境变量名。驱动内置认证表面；插件可注册更丰富实现。
+ /// Resolver backed by the embedded LiteLLM public pricing table.
+ pub struct StaticPricingResolver {
+     table: HashMap<ModelKey, ResolvedPricing>,
 diff --git a/docs/plan/prompt-cache-configuration-design.md b/docs/plan/prompt-cache-configuration-design.md
-new file mode 100644
-index 0000000..a4dfa2a
---- /dev/null
+index a4dfa2a..bb49b75 100644
+--- a/docs/plan/prompt-cache-configuration-design.md
 +++ b/docs/plan/prompt-cache-configuration-design.md
-@@ -0,0 +1,127 @@
-+# 提示词缓存配置与请求级策略设计
-+
-+本文参考 pi（`packages/ai` 与 `packages/coding-agent`）对提示词缓存的处理，梳理当前项目在 Anthropic 显式缓存上的配置、默认值与一次性侧调用策略问题，并给出按阶段落地的修改方案。本文不包含缓存保温（cache warming），该能力单独评估。
-+
-+## 一、pi 的做法摘要
-+
-+pi 把提示词缓存拆成三层：
-+
-+- 协议层：Anthropic 请求在 system、最后一个工具声明、最后一条消息上写入 `cache_control`；`cacheRetention` 支持 `short` / `long` / `none`，`long` 映射为 `ttl: "1h"`。
-+- 配置层：模型目录用 `promptCache: { short, long }` 声明缓存寿命；`compat.supportsLongCacheRetention` 控制是否接受 1h 档位；自定义 provider 可覆盖。
-+- 请求层：会话请求继承缓存配置；压缩、摘要等一次性请求显式传 `cacheRetention: "none"`，避免写入不会被复用的前缀。
-+
-+pi 的默认策略是“默认开启短期缓存，只有明确的一次性调用才关闭”，而不是“默认关闭、每个调用点自行开启”。
-+
-+## 二、当前项目问题清单
-+
-+| 编号 | 问题 | 位置 | 影响 |
-+|---|---|---|---|
-+| 1 | Anthropic 官方 profile 样例与内置模板都没有启用 `prompt_caching` | `.wf-user/llm-profiles/anthropic/*.toml`、`crates/app/wf-api/src/llm/llm_profile.rs` | 开箱即用时 Anthropic 请求完全不发送 `cache_control`，缓存能力等于没有 |
-+| 2 | `prompt_caching.ttl` 没有校验，任意字符串都会透传到 provider | `crates/infra/wf-config/src/processor/llm_profile.rs` | 拼错 `"1h"` / `"5m"` 时首个真实请求才报错，错误发现晚且信息不明确 |
-+| 3 | profile 创建、更新与校验接口只走 LLM 运行时的基础校验，不走配置层校验 | `crates/app/wf-api/src/llm/llm_profile.rs` | 新增的 TTL 校验无法通过 API 生效，文件加载与 API 写入行为不一致 |
-+| 4 | 一次性侧调用没有关闭缓存的统一入口 | `title`、`recap`、`single_shot`、`handoff`、`rag_completion`、审批 | profile 一旦开启缓存，标题、摘要、审批、RAG 合成都会写缓存；这些前缀不会被复用，属于纯成本 |
-+| 5 | 配置样例中的顶层字段被错误嵌套在 `[tool_call_protocol]` 下 | `.wf-user/llm-profiles/anthropic/*.toml`、`openai/gpt-4o.profile.example.toml` | `context_window_size`、`timeout`、`max_retries` 被静默忽略；新增 `[prompt_caching]` 也无法可靠表达 |
-+| 6 | 文档只列出 `prompt_caching` 字段名，没有语义、档位和请求分类说明 | `docs/config/llm.md` | 使用者无法判断何时开启、1h 档位的前置条件以及哪些调用不会缓存 |
-+| 7 | 1h 写入成本按 5m 费率估算，用量模型没有 1h 写入拆分 | `llm-suite` codec 与 `wf-pricing` | 使用 1h 档位时成本报表偏低；属于共享子模块的后续修复 |
-+| 8 | Anthropic 断点包含冗余的“首条消息”断点 | `llm-suite` 的 Anthropic caching | 4 个断点中有一个被最后一条消息断点完全覆盖；属于共享子模块的后续修复 |
-+| 9 | OpenAI 没有会话级 `prompt_cache_key` 与长保留配置 | `llm-suite` 的 OpenAI codec | 自动缓存命中率依赖前缀哈希；属于共享子模块的后续修复 |
-+
-+## 三、目标与非目标
-+
-+目标：
-+
-+- 官方 Anthropic profile 默认启用短期提示词缓存。
-+- 配置层对 `prompt_caching` 做 fail-fast 校验，并与 API 写入路径一致。
-+- 一次性侧调用统一在请求级关闭缓存，交互式会话与 agent/workflow 继承 profile 配置。
-+- 文档与样例准确描述语义。
-+
-+非目标：
-+
-+- 不引入缓存保温。
-+- 不修改 `llm-suite` 子模块；断点位置、1h 用量拆分与 OpenAI 缓存键作为后续独立任务。
-+- 不新增 TUI/Web 的 profile 编辑表单；当前 profile 通过 TOML 与 API 管理。
-+
-+## 四、配置语义
-+
-+`LlmProfile.prompt_caching` 是可选的 profile 级默认值：
-+
-+```toml
-+[prompt_caching]
-+# ttl 省略：provider 默认 5 分钟档位
-+# ttl = "5m"
-+# ttl = "1h"   # 需要端点支持扩展档位
-+```
-+
-+- 表不存在：关闭显式缓存。
-+- 表存在且 `ttl` 省略：发送 `cache_control`，不指定 `ttl`，由 provider 使用默认 5 分钟。
-+- `ttl = "5m"`：显式短期档位。
-+- `ttl = "1h"`：显式长期档位；若 `compat.supports_long_cache_retention = false`，配置校验失败。
-+- 其他值：配置加载与 API 校验失败。
-+
-+请求级 `LlmRequest.prompt_caching` 覆盖 profile 默认值。当前只在 Anthropic codec 生效。
-+
-+## 五、请求分类策略
-+
-+继承 profile 配置：
-+
-+- 交互式 chat 与工具轮次。
-+- agent loop 的模型调用。
-+- workflow 的 LLM 节点。
-+- 交互式脚本会话。
-+
-+显式关闭：
-+
-+- 标题生成。
-+- 会话回顾。
-+- 同步摘要 `summarize_once`。
-+- handoff 文档生成与重试。
-+- checkpoint 审批复核。
-+- 工具审批裁决。
-+- RAG 合成与查询改写等一次性 completion。
-+
-+压缩/摘要工作流目前通过 workflow LLM 节点执行，无法在请求级区分；后续可给 workflow LLM 节点增加缓存开关，或要求压缩使用独立的不启用缓存的 profile。本期在文档中说明该边界。
-+
-+## 六、阶段任务
-+
-+### 阶段一：请求级 opt-out 基础设施
-+
-+- 在 `wf-types` 的请求构造模块新增 `prompt_caching_disabled()` 与 `without_prompt_caching()`，并导出 `PROMPT_CACHE_TTL_SHORT` / `PROMPT_CACHE_TTL_LONG`。
-+- 保持 `new_llm_request()` 的中性默认值不变：是否缓存仍由 profile 与具体调用点决定。
-+
-+### 阶段二：配置校验与 API 一致性
-+
-+- 在 `wf-config` 的 profile 校验中增加 TTL 白名单校验，以及 `1h` 与 `supports_long_cache_retention = false` 的冲突校验。
-+- profile 创建、更新与校验接口在 LLM 运行时基础校验之后，再执行配置层校验，保证 TOML 加载与 API 写入行为一致。
-+
-+### 阶段三：默认值与一次性调用
-+
-+- Anthropic 内置模板设置 `prompt_caching: Some(LlmPromptCaching { ttl: None })`。
-+- 四个 Anthropic 官方 profile 样例增加 `[prompt_caching]`，并修正顶层字段被嵌套在 `[tool_call_protocol]` 下的问题；顺带修正 `openai/gpt-4o` 样例的同类布局问题。
-+- 标题、回顾、摘要、handoff、RAG 合成、checkpoint 审批与工具审批统一使用请求级 opt-out。
-+
-+### 阶段四：文档与部署模板
-+
-+- `docs/config/llm.md` 增加提示词缓存章节。
-+- `config-examples/llm-profiles/default.profile.example.toml` 增加注释示例。
-+- 运行 `scripts/sync-deploy.sh` 同步 `deploy/templates`，只保留与本次相关的 profile 变更。
-+
-+## 七、验证
-+
-+- `cargo fmt --all`。
-+- `cargo test -p wf-types llm::request_builder`。
-+- `cargo test -p wf-config processor::llm_profile`。
-+- `cargo check -p wf-api -p wf-execution-shared -p wf-agent -p wf-runtime`。
-+- 确认 `deploy/templates` 与 `.wf-user/llm-profiles/anthropic` 内容一致。
-+
-+## 八、后续任务（llm-suite 子模块）
-+
-+- 移除 Anthropic 首条消息的冗余断点，保持 system、最后一个工具、最后一条消息。
-+- 在用量模型中加入 1h 写入 token 拆分，并按 1h 费率计费。
-+- 为 OpenAI 增加会话级 `prompt_cache_key` 与 `prompt_cache_retention` 的类型化支持，替代仅靠 `parameters` 透传。
-+- 视需要增加 `compat.supports_cache_control_on_tools`，避免不支持工具断点的兼容端点报错。
-+
-+## 九、风险
-+
-+- 官方 Anthropic profile 默认启用缓存会改变成本结构：长前缀首次请求产生写入溢价，后续命中才节省。一次性调用已显式关闭，交互式场景应整体为正收益。
-+- 第三方 Anthropic 兼容端点若不接受 `cache_control`，需要删除该 profile 的 `[prompt_caching]` 表；当前没有 provider 级全局关闭开关。
-+- 压缩工作流仍可能继承缓存配置；在 workflow 节点级开关落地前，建议压缩任务使用独立的、不启用缓存的 profile。
+@@ -113,12 +113,14 @@ pi 的默认策略是“默认开启短期缓存，只有明确的一次性调
+ - `cargo check -p wf-api -p wf-execution-shared -p wf-agent -p wf-runtime`。
+ - 确认 `deploy/templates` 与 `.wf-user/llm-profiles/anthropic` 内容一致。
+ 
+-## 八、后续任务（llm-suite 子模块）
++## 八、llm-suite 子模块修复（已落地）
+ 
+ - 移除 Anthropic 首条消息的冗余断点，保持 system、最后一个工具、最后一条消息。
+-- 在用量模型中加入 1h 写入 token 拆分，并按 1h 费率计费。
+-- 为 OpenAI 增加会话级 `prompt_cache_key` 与 `prompt_cache_retention` 的类型化支持，替代仅靠 `parameters` 透传。
+-- 视需要增加 `compat.supports_cache_control_on_tools`，避免不支持工具断点的兼容端点报错。
++- 在用量模型中加入 1h 写入 token 拆分，并按 1h 费率计费；`wf-pricing` 同步映射 LiteLLM 的 `cache_creation_input_token_cost_above_1hr`。
++- 为 OpenAI 增加 `prompt_cache_key` 与 `prompt_cache_retention` 的类型化请求字段，替代仅靠 `parameters` 透传；类型化字段优先于透传参数。
++- 增加 `compat.supports_cache_control_on_tools`，不支持工具断点的兼容端点只保留 system 与最后一条消息断点。
++- 请求级缓存覆盖在只设置 OpenAI 字段时继承 profile 的 Anthropic TTL，避免把 `ttl: None` 误当作重置。
++- 补丁文件：`llm-suite-prompt-cache.patch`（需在 `crates/infra/llm-suite` 子模块内应用）。
+ 
+ ## 九、风险
+ 

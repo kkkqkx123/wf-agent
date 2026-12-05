@@ -56,6 +56,8 @@ pub fn prompt_caching_disabled() -> LlmRequestCaching {
     LlmRequestCaching {
         enabled: false,
         ttl: None,
+        key: None,
+        retention: None,
     }
 }
 

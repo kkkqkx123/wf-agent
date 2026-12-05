@@ -235,6 +235,8 @@ impl From<MessageStreamUsage> for RequestUsage {
             reasoning_tokens: usage.usage.reasoning_tokens,
             cache_read_tokens: usage.usage.cache_read_tokens,
             cache_write_tokens: usage.usage.cache_write_tokens,
+            cache_write_5m_tokens: usage.usage.cache_write_5m_tokens,
+            cache_write_1h_tokens: usage.usage.cache_write_1h_tokens,
             total_cost: usage.usage.total_cost,
             model: None,
         }

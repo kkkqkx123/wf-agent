@@ -26,8 +26,10 @@ import { makeRouter, missingRoute, okEnvelope, queryOf } from './mock/router';
 import { registerAllRoutes } from './mock/registry';
 import './mock/event-stream';
 import { installMockPtySocket } from './mock/pty-socket';
+import { installMockStreamFetch } from './mock/stream';
 
 installMockPtySocket();
+installMockStreamFetch();
 
 // ---------------------------------------------------------------------------
 // openapi-fetch type — preview never runs typecheck against the schema
@@ -170,9 +172,13 @@ export async function request(
 	opts?: any,
 ): Promise<{ data?: unknown; error?: unknown; status: number }> {
 	await delay(30);
-	const query = queryOf(opts?.params);
+	const [urlPath, queryString] = substitutePath(path, opts?.params).split('?');
+	const query = { ...queryOf(opts?.params) };
+	if (queryString) {
+		for (const [key, value] of new URLSearchParams(queryString)) query[key] = value;
+	}
 	const body = opts?.body;
-	return dispatchEnvelope(method, substitutePath(path, opts?.params), query, body);
+	return dispatchEnvelope(method, urlPath, query, body);
 }
 
 export async function downloadFile(

@@ -22,6 +22,7 @@ export function registerAgentLoops(router: MockRouter): void {
 			end_time: Date.parse(loop.updatedAt),
 			execution_time: null,
 			profile_id: null,
+			session_shape: loop.shape ?? null,
 		};
 	}
 

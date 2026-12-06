@@ -6,8 +6,8 @@
 use crate::overlay::OverlayMode;
 use crate::session_tabs::SessionTab;
 
-use super::data_cache::DataResult;
 use super::TuiApp;
+use super::data_cache::DataResult;
 
 impl TuiApp {
     /// Open the session tree browser for the active session and fetch its
@@ -227,9 +227,11 @@ impl TuiApp {
         None
     }
 
-    /// Load the tree model for the open tree overlay on a background task:
-    /// conversation records plus the checkpoint chain, assembled into
-    /// display nodes. The newest messages win under the node cap.
+    /// Load the tree model for the open tree overlay on a background task.
+    ///
+    /// Tree sessions are read from the conversation-tree snapshot plus its
+    /// active path; linear sessions fall back to conversation records and the
+    /// checkpoint chain. The newest messages win under the node cap.
     pub(crate) fn request_session_tree(&mut self) {
         let Some(session_id) = self.session_tree.session_id().map(str::to_owned) else {
             return;
@@ -237,6 +239,52 @@ impl TuiApp {
         let client = self.client.clone();
         let tx = self.data_tx.clone();
         self.tasks.push(tokio::spawn(async move {
+            let snapshot_url = format!("/api/v1/chat/sessions/{session_id}");
+            if let Ok(snapshot) = client.get_json::<serde_json::Value>(&snapshot_url).await {
+                if snapshot
+                    .get("nodes")
+                    .and_then(|value| value.as_array())
+                    .is_some()
+                {
+                    let leaf = snapshot
+                        .get("active_leaf")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned);
+                    let path_url = match leaf.as_deref() {
+                        Some(leaf) => {
+                            format!("/api/v1/chat/sessions/{session_id}/path?leaf={leaf}")
+                        }
+                        None => format!("/api/v1/chat/sessions/{session_id}/path"),
+                    };
+                    let path = client
+                        .get_json::<serde_json::Value>(&path_url)
+                        .await
+                        .unwrap_or(serde_json::Value::Array(Vec::new()));
+                    if let Some(tree) =
+                        crate::session_tree::conversation_tree_from_snapshot(&snapshot)
+                    {
+                        let messages = crate::session_tree::messages_from_path(&path);
+                        let dirty = crate::session_tree::dirty_nodes_from_snapshot(&snapshot);
+                        let total_messages = tree.nodes.len();
+                        let (nodes, truncated) = crate::session_tree::assemble_conversation_tree(
+                            &tree,
+                            &messages,
+                            tree.active_leaf.as_deref(),
+                            &dirty,
+                        );
+                        let _ = tx.send(DataResult::SessionTree {
+                            session_id,
+                            result: Ok(crate::session_tree::AssembledTree {
+                                nodes,
+                                truncated,
+                                total_messages,
+                            }),
+                        });
+                        return;
+                    }
+                }
+            }
+
             let records = crate::replay::conversation_records(&client, &session_id).await;
             let total_messages = records.len();
             let chain = if let Ok(view) = client.agent_loop_checkpoints_chain(&session_id).await {

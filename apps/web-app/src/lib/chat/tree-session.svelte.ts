@@ -8,7 +8,9 @@ import {
 	cancelTreeTurn,
 	decodeTreeEvent,
 	deleteTreeNode,
+	deleteTreeSession,
 	detachTreeSubtree,
+	discardTreeNodeReply,
 	editTreeNodeBranch,
 	fetchTreeDirty,
 	fetchTreePath,
@@ -16,6 +18,7 @@ import {
 	insertTreeNodeBefore,
 	listTreeGrafts,
 	reparentTreeNode,
+	restoreTreeNodeReply,
 	setTreeLeaf,
 	spliceTreeNode,
 	stepTreeSession,
@@ -490,6 +493,27 @@ export class TreeSessionStore {
 
 	async deleteNode(nodeId: string): Promise<void> {
 		await this.mutate((id, version) => deleteTreeNode(id, nodeId, version));
+	}
+
+	async discardReply(nodeId: string): Promise<void> {
+		await this.mutate((id, version) => discardTreeNodeReply(id, nodeId, version));
+	}
+
+	async restoreReply(nodeId: string): Promise<void> {
+		await this.mutate((id, version) => restoreTreeNodeReply(id, nodeId, version));
+	}
+
+	async deleteSession(): Promise<boolean> {
+		const sessionId = this.sessionId;
+		if (!sessionId) return false;
+		try {
+			await deleteTreeSession(sessionId);
+			this.close();
+			return true;
+		} catch (cause) {
+			this.error = errorText(cause);
+			return false;
+		}
 	}
 
 	async insertBefore(nodeId: string, text: string, premise = false): Promise<void> {

@@ -10,7 +10,7 @@
 //! All assembly, filtering, searching, folding and selection-keep rules are
 //! pure functions over plain data so they unit-test without a client.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wf_types::message::{Message, MessageContent, MessageContentValue, MessageRole};
 
@@ -478,12 +478,13 @@ pub enum RestoreScope {
 /// Read-only assembly of a persisted conversation tree.
 ///
 /// One row per node, depth-first in sibling order. The active leaf gets a
-/// leading `*`; the remaining formatting rules match the linear view so the
-/// draw layer needs no second renderer.
+/// leading `*` and a stale node a leading `~`; the remaining formatting rules
+/// match the linear view so the draw layer needs no second renderer.
 pub fn assemble_conversation_tree(
     tree: &wf_types::ConversationTree,
     messages: &BTreeMap<String, Message>,
     active_leaf: Option<&str>,
+    dirty: &BTreeSet<String>,
 ) -> AssembledTree {
     let mut nodes = Vec::new();
     let mut stack = vec![tree.root.clone()];
@@ -507,10 +508,17 @@ pub fn assemble_conversation_tree(
                 tool_name: None,
                 success: None,
             };
-            let marker = if active_leaf == Some(child.id.as_str()) {
-                "* "
+            let mut marks = String::new();
+            if dirty.contains(&child.id) {
+                marks.push('~');
+            }
+            if active_leaf == Some(child.id.as_str()) {
+                marks.push('*');
+            }
+            let marker = if marks.is_empty() {
+                String::new()
             } else {
-                ""
+                format!("{marks} ")
             };
             row.text = format!("{marker}{}", summarize(&text, SESSION_TREE_ROW_CHARS));
             if nodes.len() < SESSION_TREE_NODE_CAP {
@@ -525,6 +533,130 @@ pub fn assemble_conversation_tree(
         truncated,
         total_messages,
     }
+}
+
+/// Rebuild the minimal tree shape a tree session exposes in its snapshot.
+///
+/// Bodies are not part of the snapshot, so node refs carry an empty hash; the
+/// assembly only needs identity, parent, sibling order, timestamps, deletion
+/// and the active leaf.
+pub fn conversation_tree_from_snapshot(
+    snapshot: &serde_json::Value,
+) -> Option<wf_types::ConversationTree> {
+    let session_id = snapshot.get("session_id")?.as_str()?.to_string();
+    let tree_id = snapshot
+        .get("tree_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or(&session_id)
+        .to_string();
+    let version = snapshot
+        .get("version")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1);
+    let profile_id = snapshot
+        .get("profile_id")
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+    let active_leaf = snapshot
+        .get("active_leaf")
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+
+    let mut nodes = BTreeMap::new();
+    let mut max_ordinal = 1u64;
+    for item in snapshot.get("nodes")?.as_array()? {
+        let id = item.get("id")?.as_str()?.to_string();
+        let parent = item
+            .get("parent")
+            .and_then(|value| value.as_str())
+            .unwrap_or(wf_types::CONVERSATION_ROOT)
+            .to_string();
+        let ordinal = item
+            .get("ordinal")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(1);
+        max_ordinal = max_ordinal.max(ordinal);
+        let created_at = item
+            .get("created_at")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        let updated_at = item
+            .get("updated_at")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(created_at);
+        let user_id = item
+            .get("user_message_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let user = wf_types::MessageRef::new(user_id, String::new());
+        let mut node = match item.get("kind").and_then(|value| value.as_str()) {
+            Some("premise") => {
+                wf_types::ConversationNode::premise(id, parent, ordinal, user, created_at)
+            }
+            _ => wf_types::ConversationNode::turn(id, parent, ordinal, user, created_at),
+        };
+        node.label = item
+            .get("label")
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        node.base_version = item
+            .get("base_version")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        node.deleted_at = item
+            .get("deleted")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+            .then_some(created_at);
+        node.updated_at = updated_at;
+        nodes.insert(node.id.clone(), node);
+    }
+
+    Some(wf_types::ConversationTree {
+        id: tree_id.into(),
+        session_id: session_id.into(),
+        kind: wf_types::TreeKind::Session,
+        root: wf_types::CONVERSATION_ROOT.to_string(),
+        nodes,
+        active_leaf,
+        next_ordinal: max_ordinal.saturating_add(1),
+        version,
+        origin: None,
+        pool: Vec::new(),
+        ops: Vec::new(),
+        profile_id,
+        schema_version: wf_types::CONVERSATION_TREE_SCHEMA_VERSION,
+        created_at: 0,
+        updated_at: 0,
+    })
+}
+
+/// Index the user/reply bodies a tree path projection carries.
+pub fn messages_from_path(entries: &serde_json::Value) -> BTreeMap<String, Message> {
+    let mut messages = BTreeMap::new();
+    for entry in entries.as_array().into_iter().flatten() {
+        let Some(value) = entry.get("message") else {
+            continue;
+        };
+        let Ok(message) = serde_json::from_value::<Message>(value.clone()) else {
+            continue;
+        };
+        messages.insert(message.id.clone(), message);
+    }
+    messages
+}
+
+/// Ids the snapshot marks stale; assembly renders them with a `~` prefix.
+pub fn dirty_nodes_from_snapshot(snapshot: &serde_json::Value) -> BTreeSet<String> {
+    snapshot
+        .get("nodes")
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|node| node.get("dirty").and_then(|value| value.as_bool()) == Some(true))
+        .filter_map(|node| node.get("id").and_then(|value| value.as_str()))
+        .map(str::to_string)
+        .collect()
 }
 
 fn summarize(text: &str, limit: usize) -> String {

@@ -103,6 +103,7 @@ export const agentLoops: AgentLoop[] = [
 		name: 'Investigate storage growth',
 		status: 'queued',
 		executionType: 'chat',
+		shape: 'tree',
 		iteration: 0,
 		maxIterations: 25,
 		model: 'claude-sonnet',

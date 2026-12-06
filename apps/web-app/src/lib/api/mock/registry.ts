@@ -25,6 +25,7 @@ import { registerStarters } from './routes/starters';
 import { registerSystem } from './routes/system';
 import { registerPreferences } from './routes/preferences';
 import { registerRag } from './routes/rag';
+import { registerConversationTree } from './routes/conversation-tree';
 
 export function registerAllRoutes(router: MockRouter): void {
 	// Definition routes come first: their literal paths (`/workflows/drafts`,
@@ -46,4 +47,5 @@ export function registerAllRoutes(router: MockRouter): void {
 	registerSystem(router);
 	registerPreferences(router);
 	registerRag(router);
+	registerConversationTree(router);
 }

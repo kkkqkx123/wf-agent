@@ -1,5 +1,5 @@
 # chat 域 HTTP 端点
-> 操作数：38
+> 操作数：39
 | Method | Path | Handler (operationId) | Parameters / Body |
 |--------|------|------------------------|-------------------|
 | POST | `/api/v1/chat/recap` | `handle_chat_recap` | body |
@@ -40,3 +40,4 @@
 | POST | `/api/v1/chat/sessions/{id}/nodes/{node_id}/reply/discard` | `handle_discard_reply` | id (p), node_id (p), body |
 | POST | `/api/v1/chat/sessions/{id}/nodes/{node_id}/reply/restore` | `handle_restore_reply` | id (p), node_id (p), body |
 | POST | `/api/v1/chat/sessions/{id}/nodes/{node_id}/acknowledge` | `handle_acknowledge` | id (p), node_id (p), body |
+| POST | `/api/v1/chat/sessions/{id}/undo` | `handle_undo` | id (p), body |

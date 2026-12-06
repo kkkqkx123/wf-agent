@@ -31,6 +31,48 @@ fn assistant_message(id: &str, text: &str, timestamp: i64) -> Message {
     }
 }
 
+#[test]
+fn conversation_tree_snapshot_assembles_branches_with_dirty_marker() {
+    let snapshot = serde_json::json!({
+        "session_id": "s1",
+        "tree_id": "t1",
+        "version": 4,
+        "active_leaf": "n2",
+        "nodes": [
+            {
+                "id": "n1", "parent": "root", "ordinal": 1, "kind": "turn",
+                "user_message_id": "u1", "created_at": 10, "updated_at": 11,
+                "base_version": 1, "deleted": false, "dirty": false
+            },
+            {
+                "id": "n2", "parent": "n1", "ordinal": 1, "kind": "turn",
+                "user_message_id": "u2", "created_at": 20, "updated_at": 21,
+                "base_version": 2, "deleted": false, "dirty": true
+            },
+            {
+                "id": "premise", "parent": "root", "ordinal": 2, "kind": "premise",
+                "user_message_id": "u3", "created_at": 30, "updated_at": 30,
+                "base_version": 1, "deleted": false, "dirty": false
+            }
+        ]
+    });
+    let tree = conversation_tree_from_snapshot(&snapshot).expect("snapshot parses");
+    assert_eq!(tree.nodes.len(), 3);
+    assert_eq!(tree.next_ordinal, 3);
+
+    let path = serde_json::json!([
+        { "message": serde_json::to_value(user_message("u1", "first", 10)).unwrap() },
+        { "message": serde_json::to_value(user_message("u2", "second", 20)).unwrap() }
+    ]);
+    let messages = messages_from_path(&path);
+    let dirty = dirty_nodes_from_snapshot(&snapshot);
+    let assembled = assemble_conversation_tree(&tree, &messages, Some("n2"), &dirty);
+    assert_eq!(assembled.nodes.len(), 3);
+    assert_eq!(assembled.nodes[0].text, "first");
+    assert_eq!(assembled.nodes[1].text, "~* second");
+    assert_eq!(assembled.nodes[2].text, "u3");
+}
+
 fn open_tree() -> SessionTree {
     let mut tree = SessionTree::new();
     tree.open("exec-1".to_string());

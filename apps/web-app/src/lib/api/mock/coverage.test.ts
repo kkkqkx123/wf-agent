@@ -1,9 +1,14 @@
 /**
  * Preview mock coverage guard.
  *
- * Every `/api/v1/...` path referenced by the services layer must have a
- * registered mock route. Without this guard a new service call silently 404s
+ * Every literal `/api/v1/...` path referenced by the services layer must have
+ * a registered mock route. Without this guard a new service call silently 404s
  * in preview mode and only surfaces as a broken page.
+ *
+ * Paths built through helpers (`request(...)`) or the fetch-based stream layer
+ * cannot be resolved statically. Those domains own an executable contract
+ * test instead; `conversationTree.test.ts` covers the tree service, and
+ * `stream.test.ts` covers the preview SSE frames.
  */
 
 import { readFileSync, readdirSync } from 'node:fs';

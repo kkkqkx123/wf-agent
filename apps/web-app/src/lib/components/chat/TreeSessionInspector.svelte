@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
@@ -14,7 +16,12 @@
 	const selected = $derived<TreeNodeView | null>(
 		tree.selectedNodeId ? (tree.nodeById.get(tree.selectedNodeId) ?? null) : null,
 	);
+	const reparentOptions = $derived(
+		tree.nodes.filter((node) => !node.deleted && node.id !== selected?.id),
+	);
 	let editText = $state('');
+	let replyText = $state('');
+	let reparentTarget = $state('root');
 	let grafts = $state<TreePoolView[]>([]);
 	let graftId = $state('');
 
@@ -35,10 +42,15 @@
 		const node = selected;
 		if (!node) {
 			editText = '';
+			replyText = '';
+			reparentTarget = 'root';
 			return;
 		}
-		const entry = tree.path.find((item) => item.node_id === node.id && item.role === 'user');
-		editText = entry ? flatten(entry.message.content) : (node.label ?? '');
+		const userEntry = tree.path.find((item) => item.node_id === node.id && item.role === 'user');
+		const replyEntry = tree.path.find((item) => item.node_id === node.id && item.role === 'reply');
+		editText = userEntry ? flatten(userEntry.message.content) : (node.label ?? '');
+		replyText = replyEntry ? flatten(replyEntry.message.content) : '';
+		reparentTarget = node.parent === 'root' ? 'root' : node.parent;
 	});
 
 	$effect(() => {
@@ -90,6 +102,17 @@
 				<Icon name="undo" size={12} />
 				Undo surgery
 			</Button>
+			<Button
+				size="sm"
+				variant="destructive"
+				disabled={tree.busy}
+				onclick={() =>
+					run(async () => {
+						if (await tree.deleteSession()) await goto(resolve('/chat'));
+					})}
+			>
+				Delete session
+			</Button>
 		</div>
 	</section>
 
@@ -124,7 +147,43 @@
 				aria-label="Node message text"
 				class="mb-2 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-caption focus:outline-none"
 			></textarea>
+			{#if selected.reply}
+				<textarea
+					bind:value={replyText}
+					rows="3"
+					aria-label="Node reply text"
+					class="mb-2 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-caption focus:outline-none"
+				></textarea>
+			{/if}
+			<div class="mb-2 flex items-center gap-2">
+				<select
+					bind:value={reparentTarget}
+					aria-label="New parent node"
+					class="min-w-0 flex-1 rounded-md border border-input bg-card px-2 py-1 text-caption"
+				>
+					<option value="root">root</option>
+					{#each reparentOptions as node (node.id)}
+						<option value={node.id}>{node.label ?? node.id}</option>
+					{/each}
+				</select>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={tree.busy || reparentTarget === selected.parent}
+					onclick={() => run(() => tree.reparentNode(selected.id, reparentTarget))}
+				>
+					Reparent
+				</Button>
+			</div>
 			<div class="flex flex-wrap gap-1.5">
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={!editText.trim() || tree.busy}
+					onclick={() => selected && run(() => tree.insertBefore(selected.id, editText.trim()))}
+				>
+					Insert before
+				</Button>
 				<Button
 					size="sm"
 					variant="outline"
@@ -141,6 +200,35 @@
 				>
 					Rewrite in place
 				</Button>
+				{#if selected.reply}
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={!replyText.trim() || tree.busy}
+						onclick={() => selected && run(() => tree.writeReply(selected.id, replyText.trim()))}
+					>
+						Write reply
+					</Button>
+					{#if selected.reply.state === 'discarded'}
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={tree.busy}
+							onclick={() => selected && run(() => tree.restoreReply(selected.id))}
+						>
+							Restore reply
+						</Button>
+					{:else}
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={tree.busy}
+							onclick={() => selected && run(() => tree.discardReply(selected.id))}
+						>
+							Discard reply
+						</Button>
+					{/if}
+				{/if}
 				<Button
 					size="sm"
 					variant="outline"
@@ -193,9 +281,7 @@
 				</Button>
 			</div>
 		{:else}
-			<p class="text-caption text-muted-foreground">
-				Select a node in the canvas to inspect it.
-			</p>
+			<p class="text-caption text-muted-foreground">Select a node in the canvas to inspect it.</p>
 		{/if}
 	</section>
 

@@ -319,6 +319,10 @@ export function registerAgentLoops(router: MockRouter): void {
 		result: 'Preview run accepted; connect a live backend to execute.',
 		iterations: 1,
 	}));
+	router.on('POST', '/api/v1/agent-loops/{id}/dispatch', (params) => ({
+		execution_id: `exec-dispatch-${params.id}`,
+		detached: true,
+	}));
 	router.on('POST', '/api/v1/agent-loops/{id}/fork', (params) => ({
 		agent_loop_id: `loop-preview-fork-${params.id}`,
 		result: 'Preview fork accepted; connect a live backend to branch.',

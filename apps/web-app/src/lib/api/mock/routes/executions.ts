@@ -9,10 +9,134 @@ import {
 	executionSubtree,
 	executionToolCalls,
 } from '#lib/fixtures/executions';
+import {
+	executionAnalysis,
+	executionGraph,
+	executionGraphEdges,
+	executionGraphNodes,
+	executionInputContext,
+	executionNeighbors,
+	executionNodeTraces,
+	executionPathStats,
+	executionReasoningSteps,
+} from '#lib/fixtures/executionDetail';
 import { executionTimeline } from '#lib/fixtures/triggers';
 import { camelToSnakeDeep, cursorPageView, type MockRouter } from '../router';
 
+interface LifecycleState {
+	state: 'active' | 'preserved' | 'archived';
+	archived_at_ms?: number;
+	preserved_at_ms?: number;
+	updated_at_ms?: number;
+}
+
 export function registerExecutions(router: MockRouter): void {
+	// Lifecycle and control actions only exist for known executions; unknown
+	// ids stay unrouted so services surface the same NotFound they would see
+	// against a real server.
+	const lifecycles = new Map<string, LifecycleState>();
+	const knownExecution = (id: string): boolean => executions.some((entry) => entry.id === id);
+	const lifecycleOf = (id: string): Record<string, unknown> => {
+		const current = lifecycles.get(id) ?? { state: 'active' as const };
+		return {
+			execution_id: id,
+			state: current.state,
+			archived_at_ms: current.archived_at_ms ?? null,
+			preserved_at_ms: current.preserved_at_ms ?? null,
+			updated_at_ms: current.updated_at_ms ?? Date.now(),
+		};
+	};
+	const setLifecycle = (id: string, state: LifecycleState['state']): Record<string, unknown> => {
+		const next: LifecycleState = {
+			state,
+			updated_at_ms: Date.now(),
+			...(state === 'archived' ? { archived_at_ms: Date.now() } : {}),
+			...(state === 'preserved' ? { preserved_at_ms: Date.now() } : {}),
+		};
+		lifecycles.set(id, next);
+		return lifecycleOf(id);
+	};
+
+	// ---------- execution graph / node traces / analysis ----------
+	router.on('GET', '/api/v1/executions/{id}/graph', (params) =>
+		camelToSnakeDeep(executionGraph(params.id)),
+	);
+	router.on('GET', '/api/v1/executions/{id}/graph/nodes', (params) =>
+		camelToSnakeDeep(executionGraphNodes(params.id)),
+	);
+	router.on('GET', '/api/v1/executions/{id}/graph/edges', (params) =>
+		camelToSnakeDeep(executionGraphEdges(params.id)),
+	);
+	router.on('GET', '/api/v1/executions/{id}/graph/neighbors/{nodeId}', (params) =>
+		executionNeighbors(params.id, params.nodeId),
+	);
+	router.on('GET', '/api/v1/executions/{id}/graph/path-stats', (params) =>
+		executionPathStats(params.id),
+	);
+	router.on('GET', '/api/v1/executions/{id}/nodes', (params) =>
+		executionNodeTraces(params.id),
+	);
+	router.on('GET', '/api/v1/executions/{id}/nodes/{nodeId}/input-context', (params) =>
+		executionInputContext(params.id, params.nodeId),
+	);
+	router.on('GET', '/api/v1/executions/{id}/llm-reasoning-path/{nodeId}', (params) =>
+		executionReasoningSteps(params.nodeId),
+	);
+	router.on('GET', '/api/v1/executions/{id}/failed-nodes', (params) =>
+		executionAnalysis(params.id).failed_nodes,
+	);
+	router.on('GET', '/api/v1/executions/{id}/analysis/slow-nodes', (params) =>
+		executionAnalysis(params.id).slow_nodes,
+	);
+	router.on('GET', '/api/v1/executions/{id}/analysis/decision-points', (params) =>
+		executionAnalysis(params.id).decision_points.map((nodeId) => ({ node_id: nodeId })),
+	);
+	router.on('GET', '/api/v1/executions/{id}/analysis/efficiency', (params) =>
+		executionAnalysis(params.id).efficiency,
+	);
+	router.on('GET', '/api/v1/executions/{id}/analysis/paths', (params) => ({
+		critical_path: executionAnalysis(params.id).critical_path,
+	}));
+
+	// ---------- lifecycle / retention ----------
+	router.on('GET', '/api/v1/executions/{id}/lifecycle', (params) =>
+		knownExecution(params.id) ? lifecycleOf(params.id) : undefined,
+	);
+	router.on('PUT', '/api/v1/executions/{id}/favorite', (params) =>
+		knownExecution(params.id) ? setLifecycle(params.id, 'preserved') : undefined,
+	);
+	router.on('DELETE', '/api/v1/executions/{id}/favorite', (params) =>
+		knownExecution(params.id) ? true : undefined,
+	);
+	router.on('POST', '/api/v1/executions/{id}/favorite/refresh', (params) =>
+		knownExecution(params.id) ? lifecycleOf(params.id) : undefined,
+	);
+	router.on('POST', '/api/v1/executions/{id}/archive', (params) =>
+		knownExecution(params.id) ? setLifecycle(params.id, 'archived') : undefined,
+	);
+	router.on('POST', '/api/v1/executions/{id}/preserved-bundle/restore', (params, _q, body) => {
+		if (!knownExecution(params.id)) return undefined;
+		const options = (body ?? {}) as { replace?: unknown; dry_run?: unknown };
+		return {
+			execution_id: params.id,
+			action: options.dry_run === true ? 'dry_run' : 'restore',
+			replace: options.replace === true,
+		};
+	});
+
+	// ---------- run control ----------
+	// Preview keeps the fixture status untouched: the actions acknowledge the
+	// request so the controls stay enabled without inventing a live engine.
+	router.on('POST', '/api/v1/executions/{id}/pause', (params) =>
+		knownExecution(params.id) ? { ok: true } : undefined,
+	);
+	router.on('POST', '/api/v1/executions/{id}/resume', (params) =>
+		knownExecution(params.id) ? { ok: true } : undefined,
+	);
+	router.on('POST', '/api/v1/executions/{id}/cancel', (params) =>
+		knownExecution(params.id) ? { ok: true } : undefined,
+	);
+
 	router.on('GET', '/api/v1/executions/{id}/audit/tool-calls', () => {
 		return camelToSnakeDeep(executionToolCalls);
 	});
@@ -155,7 +279,6 @@ export function registerExecutions(router: MockRouter): void {
 			policy: string;
 		}>
 	>();
-	const knownExecution = (id: string): boolean => executions.some((e) => e.id === id);
 	router.on('POST', '/api/v1/executions/{id}/variable-injections', (params, _q, body) => {
 		if (!knownExecution(params.id)) return undefined;
 		const record = {

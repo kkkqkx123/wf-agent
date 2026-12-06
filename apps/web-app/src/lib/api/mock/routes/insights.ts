@@ -11,6 +11,7 @@ import {
 } from '#lib/fixtures/insights';
 import { agentLoops } from '#lib/fixtures/agentLoops';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
+import { mentionCandidates, searchHits } from '#lib/fixtures/system';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 
 export function registerInsights(router: MockRouter): void {
@@ -90,4 +91,45 @@ export function registerInsights(router: MockRouter): void {
 		running: overviewMetrics.find((m) => m.label === 'Running')?.value ?? 0,
 		failed_24h: overviewMetrics.find((m) => m.label === 'Failed 24h')?.value ?? 0,
 	}));
+
+	// ---------- cross-source search + mentions ----------
+	router.on('GET', '/api/v1/search', (_p, query) => {
+		const q = String(query.q ?? '').trim().toLowerCase();
+		const types = String(query.types ?? '')
+			.split(',')
+			.map((entry) => entry.trim())
+			.filter(Boolean);
+		const items = searchHits.filter((hit) => {
+			if (types.length > 0 && !types.includes(hit.type)) return false;
+			if (!q) return true;
+			return (
+				hit.label.toLowerCase().includes(q) ||
+				hit.id.toLowerCase().includes(q) ||
+				(hit.description ?? '').toLowerCase().includes(q)
+			);
+		});
+		return {
+			query: String(query.q ?? ''),
+			items,
+			total: items.length,
+			truncated: false,
+			next_cursor: null,
+		};
+	});
+	router.on('GET', '/api/v1/mentions/search', (_p, query) => {
+		const q = String(query.q ?? '').trim().toLowerCase();
+		const kinds = String(query.kinds ?? '')
+			.split(',')
+			.map((entry) => entry.trim())
+			.filter(Boolean);
+		const items = mentionCandidates.filter((candidate) => {
+			if (kinds.length > 0 && !kinds.includes(candidate.kind)) return false;
+			if (!q) return true;
+			return (
+				candidate.label.toLowerCase().includes(q) ||
+				candidate.keywords.some((keyword) => keyword.includes(q))
+			);
+		});
+		return { items };
+	});
 }

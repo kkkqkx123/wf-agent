@@ -180,4 +180,118 @@ export function registerWorkflows(router: MockRouter): void {
 		expires_at: FIXTURE_EPOCH,
 	}));
 	router.on('POST', '/api/v1/workflows/{id}/lock/release', () => null);
+
+	// ---------- workflow CRUD / validation / run ----------
+	let workflowSeq = 0;
+	const layoutStore = new Map<string, Record<string, unknown>>();
+
+	router.on('POST', '/api/v1/workflows', (_p, _q, body) => {
+		const row = (body ?? {}) as Record<string, unknown>;
+		const definition = (row.definition ?? row) as Record<string, unknown>;
+		const id =
+			typeof definition.id === 'string' && definition.id
+				? definition.id
+				: `wf-preview-${(workflowSeq += 1)}`;
+		const name = typeof row.name === 'string' && row.name ? row.name : id;
+		const created: Workflow = {
+			id,
+			name,
+			description: typeof definition.description === 'string' ? definition.description : '',
+			category: typeof definition.category === 'string' ? definition.category : '',
+			tags: Array.isArray(definition.tags) ? (definition.tags as string[]) : [],
+			author: typeof definition.author === 'string' ? definition.author : 'preview',
+			version: 1,
+			status: 'active',
+			nodeCount: Array.isArray(definition.nodes) ? definition.nodes.length : 0,
+			edgeCount: Array.isArray(definition.edges) ? definition.edges.length : 0,
+			updatedAt: new Date(FIXTURE_EPOCH).toISOString(),
+			runs: 0,
+			successRate: null,
+			published: false,
+		};
+		workflows.push(created);
+		return camelToSnakeDeep(workflowDocument(created));
+	});
+	router.on('PUT', '/api/v1/workflows/{id}', (params) => params.id);
+	router.on('DELETE', '/api/v1/workflows/{id}', (params) => {
+		const index = workflows.findIndex((entry) => entry.id === params.id);
+		if (index >= 0) workflows.splice(index, 1);
+		return true;
+	});
+	router.on('PATCH', '/api/v1/workflows/{id}/metadata', (params, _q, body) => {
+		const target = workflows.find((entry) => entry.id === params.id);
+		const updates = (body ?? {}) as Record<string, unknown>;
+		if (target) {
+			if (typeof updates.name === 'string') target.name = updates.name;
+			if (typeof updates.description === 'string') target.description = updates.description;
+			if (typeof updates.category === 'string') target.category = updates.category;
+			if (Array.isArray(updates.tags)) target.tags = updates.tags as string[];
+			if (typeof updates.author === 'string') target.author = updates.author;
+			if (typeof updates.status === 'string') target.status = updates.status;
+			return camelToSnakeDeep(workflowDocument(target));
+		}
+		return camelToSnakeDeep(workflowDocument(workflows[0]));
+	});
+	router.on('POST', '/api/v1/workflows/import', () => `wf-import-${(workflowSeq += 1)}`);
+	router.on('POST', '/api/v1/workflows/validate', () => ({}));
+	router.on('POST', '/api/v1/workflows/{id}/execute', () => ({
+		execution_id: `exec-preview-${(workflowSeq += 1)}`,
+	}));
+	router.on('GET', '/api/v1/workflows/{id}/versions/{version}', (params) => ({
+		version: params.version,
+		name: workflowDetail.name,
+		created_at: FIXTURE_EPOCH,
+		metadata: { author: 'platform' },
+		definition: workflowDetail.definition,
+	}));
+
+	// ---------- graph analysis ----------
+	const ids = () => workflowDetail.graph.nodes.map((node) => node.id);
+	router.on('GET', '/api/v1/workflows/{id}/graph/analysis', () => {
+		const nodes = workflowDetail.graph.nodes;
+		const counts: Record<string, number> = {};
+		for (const node of nodes) counts[node.kind] = (counts[node.kind] ?? 0) + 1;
+		const nodeIds = ids();
+		return {
+			cycle_detection: { has_cycle: false, cycle_nodes: [], cycle_edges: [] },
+			topological_sort: { success: true, sorted_nodes: nodeIds, cycle_nodes: [] },
+			reachability: {
+				reachable_from_start: nodeIds,
+				reachable_to_end: nodeIds,
+				unreachable_nodes: [],
+				dead_end_nodes: [],
+			},
+			node_total: nodes.length,
+			edge_total: workflowDetail.graph.edges.length,
+			node_counts_by_type: counts,
+		};
+	});
+	router.on('GET', '/api/v1/workflows/{id}/graph/cycles', () => ({
+		has_cycle: false,
+		cycle_nodes: [],
+		cycle_edges: [],
+	}));
+	router.on('GET', '/api/v1/workflows/{id}/graph/topology', () => ({
+		success: true,
+		sorted_nodes: ids(),
+		cycle_nodes: [],
+	}));
+	router.on('GET', '/api/v1/workflows/{id}/graph/reachability', () => ({
+		reachable_from_start: ids(),
+		reachable_to_end: ids(),
+		unreachable_nodes: [],
+		dead_end_nodes: [],
+	}));
+
+	// ---------- canvas layout ----------
+	router.on('GET', '/api/v1/workflows/{id}/layout', (params) => layoutStore.get(params.id) ?? null);
+	router.on('PUT', '/api/v1/workflows/{id}/layout', (params, _q, body) => {
+		const layout = (body ?? {}) as Record<string, unknown>;
+		layoutStore.set(params.id, layout);
+		return layout;
+	});
+	router.on('DELETE', '/api/v1/workflows/{id}/layout', (params) => {
+		layoutStore.delete(params.id);
+		return null;
+	});
 }

@@ -6,7 +6,15 @@
  */
 
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
-import { camelToSnakeDeep, type MockRouter } from '../router';
+import {
+	nodeTemplateRecords,
+	templateDraftRecords,
+	templateVersionRecords,
+	triggerTemplateRecords,
+	type TemplateDraftRecord,
+	type TemplateRecord,
+} from '#lib/fixtures/definitions';
+import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 
 const WORKFLOW_DRAFT = {
 	id: 'wf-release-train',
@@ -66,6 +74,188 @@ function lockHolder(body: unknown): {
 }
 
 export function registerDefinitions(router: MockRouter): void {
+	// ---------- template definitions (node / trigger) ----------
+	// Both kinds share one endpoint shape; the store is keyed by kind so the
+	// preview keeps edits for the session without a second route tree.
+	const templateStore: Record<'node' | 'trigger', TemplateRecord[]> = {
+		node: structuredClone(nodeTemplateRecords),
+		trigger: structuredClone(triggerTemplateRecords),
+	};
+	const draftStore: Record<'node' | 'trigger', TemplateDraftRecord[]> = {
+		node: structuredClone(templateDraftRecords.node),
+		trigger: structuredClone(templateDraftRecords.trigger),
+	};
+	const versionStore: Record<'node' | 'trigger', Record<string, typeof templateVersionRecords.node>> =
+		{
+			node: {},
+			trigger: {},
+		};
+	const lockStore = new Map<
+		string,
+		{ owner_id: string; owner_name: string; expires_at: number }
+	>();
+	let templateSeq = 0;
+	let usageSeq = 0;
+
+	function listDrafts(kind: 'node' | 'trigger', definitionId?: string) {
+		const rows = draftStore[kind];
+		if (!definitionId) return rows;
+		return rows.filter((draft) => draft.definition_id === definitionId);
+	}
+
+	function findTemplate(kind: 'node' | 'trigger', id: string): TemplateRecord | undefined {
+		return templateStore[kind].find((entry) => entry.id === id);
+	}
+
+	// Drafts must register before the `{id}` detail patterns: `drafts` is a
+	// literal second segment and would otherwise be captured as an id.
+	for (const kind of ['node', 'trigger'] as const) {
+		router.on('GET', `/api/v1/templates/${kind}/drafts`, (_p, query) => {
+			const definitionId =
+				typeof query.definition_id === 'string' && query.definition_id
+					? query.definition_id
+					: undefined;
+			return listDrafts(kind, definitionId);
+		});
+		router.on('GET', `/api/v1/templates/${kind}/drafts/{id}`, (params) => {
+			return draftStore[kind].find((draft) => draft.id === params.id) ?? draftStore[kind][0];
+		});
+		router.on('GET', `/api/v1/templates/${kind}/drafts/{id}/validate`, (params) => {
+			const draft = draftStore[kind].find((entry) => entry.id === params.id);
+			return draft?.issues ?? [];
+		});
+		router.on('POST', `/api/v1/templates/${kind}/drafts`, (_p, _q, body) => {
+			const row = (body ?? {}) as Record<string, unknown>;
+			const id =
+				typeof row.id === 'string' && row.id
+					? row.id
+					: `draft-${kind}-${(templateSeq += 1)}`;
+			const next: TemplateDraftRecord = {
+				id,
+				name: typeof row.name === 'string' ? row.name : id,
+				definition_id: typeof row.definition_id === 'string' ? row.definition_id : '',
+				updated_at: FIXTURE_EPOCH,
+				definition: row,
+				issues: [],
+			};
+			const index = draftStore[kind].findIndex((draft) => draft.id === id);
+			if (index >= 0) draftStore[kind][index] = next;
+			else draftStore[kind].push(next);
+			return id;
+		});
+		router.on('POST', `/api/v1/templates/${kind}/drafts/{id}/promote`, (params) => {
+			const draft = draftStore[kind].find((entry) => entry.id === params.id);
+			if (draft) {
+				const existing = findTemplate(kind, draft.definition_id);
+				if (existing) existing.definition = draft.definition;
+			}
+			return [];
+		});
+		router.on('DELETE', `/api/v1/templates/${kind}/drafts/{id}`, (params) => {
+			const rows = draftStore[kind];
+			const index = rows.findIndex((draft) => draft.id === params.id);
+			if (index >= 0) rows.splice(index, 1);
+			return true;
+		});
+
+		router.on('GET', `/api/v1/templates/${kind}/{id}/versions`, (params) => {
+			return versionStore[kind][params.id] ?? templateVersionRecords[kind];
+		});
+		router.on('GET', `/api/v1/templates/${kind}/{id}/versions/{version}`, (params) => {
+			const rows = versionStore[kind][params.id] ?? templateVersionRecords[kind];
+			return rows.find((row) => row.version === params.version) ?? rows[0];
+		});
+		router.on('POST', `/api/v1/templates/${kind}/{id}/rollback`, () => ({}));
+
+		router.on('GET', `/api/v1/templates/${kind}/{id}/lock`, (params) => {
+			return lockStore.get(`${kind}:${params.id}`) ?? null;
+		});
+		router.on('POST', `/api/v1/templates/${kind}/{id}/lock/acquire`, (params, _q, body) => {
+			const holder = lockHolder(body);
+			lockStore.set(`${kind}:${params.id}`, holder);
+			return holder;
+		});
+		router.on('POST', `/api/v1/templates/${kind}/{id}/lock/heartbeat`, (_p, _q, body) =>
+			lockHolder(body),
+		);
+		router.on('POST', `/api/v1/templates/${kind}/{id}/lock/release`, (params) => {
+			lockStore.delete(`${kind}:${params.id}`);
+			return null;
+		});
+
+		router.on('GET', `/api/v1/templates/${kind}`, (_p, query) =>
+			pageView(templateStore[kind], +(query.limit ?? 50), +(query.offset ?? 0)),
+		);
+		router.on('GET', `/api/v1/templates/${kind}/{id}`, (params) => {
+			return (
+				findTemplate(kind, params.id) ??
+				camelToSnakeDeep(templateStore[kind][0])
+			);
+		});
+		router.on('POST', `/api/v1/templates/${kind}`, (_p, _q, body) => {
+			const row = (body ?? {}) as Record<string, unknown>;
+			const id =
+				typeof row.id === 'string' && row.id
+					? row.id
+					: `tpl-${kind}-${(templateSeq += 1)}`;
+			const next: TemplateRecord = {
+				id,
+				name: typeof row.name === 'string' ? row.name : id,
+				kind,
+				category: typeof row.category === 'string' ? row.category : '',
+				description: typeof row.description === 'string' ? row.description : '',
+				usage_count: 0,
+				tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+				enabled: row.enabled !== false,
+				is_public: row.is_public !== false,
+				is_system: row.is_system === true,
+				updated_at: FIXTURE_EPOCH,
+				definition: row,
+			};
+			const index = templateStore[kind].findIndex((entry) => entry.id === id);
+			if (index >= 0) templateStore[kind][index] = next;
+			else templateStore[kind].push(next);
+			versionStore[kind][id] = [
+				{
+					version: '1.0.0',
+					name: next.name,
+					created_at: FIXTURE_EPOCH,
+					metadata: { author: 'preview' },
+					definition: next.definition,
+				},
+				...(versionStore[kind][id] ?? []),
+			];
+			return id;
+		});
+		router.on('PUT', `/api/v1/templates/${kind}/{id}`, (params, _q, body) => {
+			const existing = findTemplate(kind, params.id);
+			if (existing) {
+				existing.definition = (body ?? {}) as Record<string, unknown>;
+			}
+			return params.id;
+		});
+		router.on('DELETE', `/api/v1/templates/${kind}/{id}`, (params) => {
+			const rows = templateStore[kind];
+			const index = rows.findIndex((entry) => entry.id === params.id);
+			if (index >= 0) rows.splice(index, 1);
+			return true;
+		});
+		router.on('POST', `/api/v1/templates/${kind}/validate`, () => ({}));
+	}
+
+	router.on('POST', '/api/v1/templates/library/{id}/usage', () => (usageSeq += 1));
+
+	// ---------- agent definitions (CRUD + dry-run validate) ----------
+	router.on('POST', '/api/v1/agent-definitions', (_p, _q, body) => {
+		const row = (body ?? {}) as { id?: unknown };
+		return typeof row.id === 'string' && row.id
+			? row.id
+			: `agent-${(templateSeq += 1)}`;
+	});
+	router.on('PUT', '/api/v1/agent-definitions/{id}', (params) => params.id);
+	router.on('DELETE', '/api/v1/agent-definitions/{id}', () => true);
+	router.on('POST', '/api/v1/agents/validate', () => ({}));
+
 	// ---------- workflow drafts ----------
 	// A definition id narrows the list to the drafts of that definition: the
 	// draft filed under the definition itself and the one the canvas editor

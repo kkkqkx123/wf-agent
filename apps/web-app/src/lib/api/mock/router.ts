@@ -68,7 +68,11 @@ export function queryOf(params?: Record<string, unknown>): Record<string, unknow
 /** Wrap a handler result the way the real backend envelope does, so the
  *  shared `envelope.ts` unwraps an identical shape in both projects. */
 export function okEnvelope(data: unknown) {
-	return { data: { success: true, data, error: null }, status: 200 };
+	return {
+		data: { success: true, data, error: null },
+		status: 200,
+		response: { status: 200, ok: true },
+	};
 }
 
 /** Unrouted path: surface a 404 the services layer turns into an
@@ -85,7 +89,7 @@ export function missingRoute(method: string, path: string): any {
 				message: `No mock route for ${method} ${path}`,
 			},
 		},
-		response: { status: 404 },
+		response: { status: 404, ok: false },
 		status: 404,
 	};
 }
@@ -141,7 +145,17 @@ export function makeRouter() {
 		return undefined;
 	}
 
-	return { on, dispatch };
+	/** Whether a method already has a registration for this template.
+	 *  Path parameter names are ignored so a service call using `{nodeId}`
+	 *  still matches a route registered with `{id}`. Used by the coverage
+	 *  guard to keep service calls and mock routes in sync. */
+	function has(method: string, pattern: string): boolean {
+		const canonical = (value: string) => value.replace(/\{[^}]+\}/g, '{}');
+		const target = canonical(pattern);
+		return (routes[method] ?? []).some(([registered]) => canonical(registered) === target);
+	}
+
+	return { on, dispatch, has };
 }
 
 /** A router instance handed to the per-domain `register` functions. */

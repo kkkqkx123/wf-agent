@@ -94,44 +94,6 @@ export function registerFileCheckpoint(router: MockRouter): void {
 			deletions: 3,
 		},
 	]);
-	router.on('GET', '/api/v1/file-checkpoint/diff/staged/{id}', () => [
-		{
-			path: 'crates/checkpoint/src/restore_coordinator.rs',
-			kind: 'Modified',
-			diff: [
-				'--- a/crates/checkpoint/src/restore_coordinator.rs',
-				'+++ b/crates/checkpoint/src/restore_coordinator.rs',
-				'@@ -12,7 +12,7 @@',
-				' pub fn restore(&self, target: &Branch) -> Result<Snapshot> {',
-				'-    if self.branch_exists(target)? {',
-				'-        return Err(Error::BranchConflict(target.clone()));',
-				'-    }',
-				'+    if let Some(existing) = self.find_snapshot(target)? {',
-				'+        return Ok(existing);',
-				'+    }',
-				'     self.write_snapshot(target)',
-				' }',
-			].join('\n'),
-			additions: 3,
-			deletions: 3,
-		},
-		{
-			path: 'crates/checkpoint/src/branch_probe.rs',
-			kind: 'Modified',
-			diff: [
-				'--- a/crates/checkpoint/src/branch_probe.rs',
-				'+++ b/crates/checkpoint/src/branch_probe.rs',
-				'@@ -4,6 +4,7 @@',
-				' pub fn probe(branch: &Branch) -> Probe {',
-				'     let mut probe = Probe::new(branch);',
-				'+    probe.with_cache(true);',
-				'     probe.run()',
-				' }',
-			].join('\n'),
-			additions: 1,
-			deletions: 0,
-		},
-	]);
 	router.on('GET', '/api/v1/file-checkpoint/tree/{id}', () => ({
 		entries: fileChanges.map((change) => ({
 			path: change.path,
@@ -324,6 +286,42 @@ export function registerFileCheckpoint(router: MockRouter): void {
 		'/api/v1/file-checkpoint/rename',
 		() => `preview-rename-${Date.now().toString(36)}`,
 	);
+	// ---------- workspace sync ----------
+	const syncReconcile = {
+		internal_main: 'preview-main-head',
+		external_commit: 'preview-external-head',
+		external_repo: '/workspace',
+		updated_at_ms: FIXTURE_EPOCH,
+	};
+	router.on('GET', '/api/v1/file-checkpoint/sync/config', () => ({
+		auto_commit: true,
+		auto_import: false,
+	}));
+	router.on('GET', '/api/v1/file-checkpoint/sync/hint', () => ({
+		external_head: 'preview-external-head',
+		file_count: 2,
+		external_commit: 'preview-external-head',
+		reconcile: syncReconcile,
+	}));
+	router.on('GET', '/api/v1/file-checkpoint/sync/reconcile', () => syncReconcile);
+	router.on('POST', '/api/v1/file-checkpoint/sync/export', (_p, _q, body) => ({
+		suggested_message: body?.message ?? 'Sync main tree to workspace',
+		external_commit: 'preview-external-head',
+		reconcile: syncReconcile,
+		idempotent: false,
+	}));
+	router.on('POST', '/api/v1/file-checkpoint/sync/import', () => ({
+		created: 'preview-internal-main',
+		advanced_to: 'preview-external-head',
+		file_count: 2,
+		had_conflicts: false,
+		idempotent: false,
+	}));
+	router.on('POST', '/api/v1/file-checkpoint/sync/rebase', () => ({
+		transplant_id: 'preview-transplant-1',
+		new_anchor: { id: 'preview-anchor-1' },
+	}));
+
 	router.on('GET', '/api/v1/file-checkpoint/partitions/{id}/history', (params, query) => {
 		const partition = partitions.find((p) => p.partition_id === params.id) ?? partitions[0];
 		const limit = Math.min(+(query.limit ?? 50), partition.history_len);

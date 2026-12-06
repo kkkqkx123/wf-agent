@@ -47,12 +47,6 @@ export function registerCheckpoints(router: MockRouter): void {
 		metadata: { preview: true, notes: 'Fixture metadata for the preview store' },
 	}));
 	router.on('PUT', '/api/v1/checkpoints/entity/{entityId}/metadata', () => ({ ok: true }));
-	router.on('GET', '/api/v1/checkpoints/stats', () => {
-		return {
-			total: checkpoints.length,
-			restorable: checkpoints.filter((c) => c.restorable).length,
-		};
-	});
 	router.on('GET', '/api/v1/agent-checkpoints/stats', () => {
 		const byType: Record<string, number> = {};
 		for (const c of checkpoints) byType[c.kind] = (byType[c.kind] ?? 0) + 1;

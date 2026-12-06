@@ -70,7 +70,7 @@ function wrapMockData(method: string, path: string, data: any): any {
 					message: candidate.message ?? 'Preview error',
 				},
 			},
-			response: { status: candidate.status ?? 400 },
+			response: { status: candidate.status ?? 400, ok: false },
 			status: candidate.status ?? 400,
 		};
 	}

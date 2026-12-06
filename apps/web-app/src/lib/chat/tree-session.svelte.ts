@@ -1,0 +1,587 @@
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import type { ImagePayload } from '#lib/services/streaming';
+import type { LoopMessage, MessageRole } from '#lib/types/models';
+import {
+	acknowledgeTreeNode,
+	attachTreeGraft,
+	cancelTreeStep,
+	cancelTreeTurn,
+	decodeTreeEvent,
+	deleteTreeNode,
+	detachTreeSubtree,
+	editTreeNodeBranch,
+	fetchTreeDirty,
+	fetchTreePath,
+	fetchTreeSnapshot,
+	insertTreeNodeBefore,
+	listTreeGrafts,
+	reparentTreeNode,
+	setTreeLeaf,
+	spliceTreeNode,
+	stepTreeSession,
+	submitTreeTurn,
+	subscribeTreeSession,
+	undoTreeSurgery,
+	writeTreeNodeContent,
+	writeTreeNodeReply,
+	type TreeDirtyList,
+	type TreeEvent,
+	type TreeNodeChange,
+	type TreeNodeView,
+	type TreePathEntry,
+	type TreePoolView,
+	type TreeSnapshot,
+	type TreeStepHandle,
+	type TreeTurnTool,
+} from '#lib/services/conversation-tree';
+
+export interface TreeStepState {
+	jobId: string;
+	mode: string;
+	plan: string[];
+	done: number;
+	total: number;
+}
+
+function errorText(cause: unknown): string {
+	return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Flatten the message body parts a transcript can render. */
+function flattenContent(content: unknown): string {
+	if (typeof content === 'string') return content;
+	if (!Array.isArray(content)) return '';
+	const parts: string[] = [];
+	for (const part of content) {
+		if (typeof part !== 'object' || part === null) continue;
+		const value = part as Record<string, unknown>;
+		if (value.type === 'text' && typeof value.text === 'string') parts.push(value.text);
+		if (value.type === 'thinking' && typeof value.thinking === 'string') parts.push(value.thinking);
+		if (value.type === 'image_url') parts.push('[image]');
+	}
+	return parts.join('\n');
+}
+
+/** Map one projected path entry onto the shared transcript bubble model. */
+function toBubble(entry: TreePathEntry): LoopMessage | null {
+	if (entry.role !== 'user' && entry.role !== 'reply') return null;
+	if (!entry.message || typeof entry.message !== 'object') return null;
+	const id = typeof entry.message.id === 'string' ? entry.message.id : '';
+	const role = typeof entry.message.role === 'string' ? entry.message.role : 'assistant';
+	return {
+		id: id || entry.node_id,
+		role: role as MessageRole,
+		content: flattenContent(entry.message.content),
+		createdAt:
+			typeof entry.message.timestamp === 'number'
+				? new Date(entry.message.timestamp).toISOString()
+				: '',
+		tokens: null,
+		toolName: null,
+		thinking: null,
+	} satisfies LoopMessage;
+}
+
+/**
+ * State of one tree-shaped chat session.
+ *
+ * The snapshot is the structural authority, `/path` is the transcript
+ * authority, and the session stream only carries live deltas for the in-flight
+ * turn. Nothing is merged from the linear message table.
+ */
+export class TreeSessionStore {
+	sessionId = $state<string | null>(null);
+	snapshot = $state<TreeSnapshot | null>(null);
+	path = $state<TreePathEntry[]>([]);
+	selectedNodeId = $state<string | null>(null);
+	inflight = $state<{ turnId: string; nodeId: string; text: string; reasoning: string } | null>(
+		null,
+	);
+	tools = $state<TreeTurnTool[]>([]);
+	error = $state('');
+	loading = $state(false);
+	step = $state<TreeStepState | null>(null);
+	streamState = $state<'closed' | 'connecting' | 'open' | 'reconnecting'>('closed');
+
+	private streamAbort: AbortController | null = null;
+	private pathAbort: AbortController | null = null;
+	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private opening: { sessionId: string; promise: Promise<void> } | null = null;
+	private pathToken = 0;
+	private loadToken = 0;
+	private refreshQueued = false;
+
+	version = $derived(this.snapshot?.version ?? 0);
+	activeLeaf = $derived(this.snapshot?.active_leaf ?? null);
+	busy = $derived(this.inflight !== null || this.step !== null);
+	nodes = $derived(this.snapshot?.nodes ?? []);
+	pool = $derived<TreePoolView[]>(this.snapshot?.pool ?? []);
+	dirtyCount = $derived(this.snapshot?.dirty.entries.length ?? 0);
+
+	/** Live nodes of the active path, excluding tool traces and context rows. */
+	bubbles = $derived.by(() =>
+		this.path.map(toBubble).filter((message): message is LoopMessage => message !== null),
+	);
+
+	/** Leaves of the tree, excluding deleted nodes and the virtual root. */
+	leaves = $derived.by(() => {
+		const live = this.nodes.filter((node) => !node.deleted);
+		const parents = new SvelteSet(live.map((node) => node.parent));
+		return live.filter((node) => !parents.has(node.id) && node.id !== 'root');
+	});
+
+	nodeById = $derived(new SvelteMap(this.nodes.map((node) => [node.id, node])));
+
+	/** Selected node drives the preview path and the parent of the next turn. */
+	selectNode(nodeId: string | null): void {
+		this.selectedNodeId = nodeId;
+		if (!this.sessionId) return;
+		if (nodeId === null) {
+			this.path = [];
+			return;
+		}
+		void this.loadPath(nodeId);
+	}
+
+	/** Open one tree session and start following its events. */
+	async open(sessionId: string): Promise<void> {
+		if (this.sessionId === sessionId && this.snapshot) return;
+		if (this.opening?.sessionId === sessionId) return this.opening.promise;
+		this.close();
+		this.sessionId = sessionId;
+		this.error = '';
+		this.inflight = null;
+		this.tools = [];
+		this.step = null;
+		this.selectedNodeId = null;
+		this.path = [];
+		const promise = this.load(sessionId).then(() => {
+			if (this.sessionId === sessionId) this.connect(sessionId);
+		});
+		this.opening = { sessionId, promise };
+		try {
+			await promise;
+		} finally {
+			if (this.opening?.promise === promise) this.opening = null;
+		}
+	}
+
+	/** Stop watching the current session and drop its state. */
+	close(): void {
+		this.streamAbort?.abort();
+		this.streamAbort = null;
+		this.pathAbort?.abort();
+		this.pathAbort = null;
+		if (this.reconnectTimer !== null) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
+		this.loadToken += 1;
+		this.pathToken += 1;
+		this.opening = null;
+		this.sessionId = null;
+		this.snapshot = null;
+		this.path = [];
+		this.selectedNodeId = null;
+		this.inflight = null;
+		this.tools = [];
+		this.step = null;
+		this.error = '';
+		this.loading = false;
+		this.streamState = 'closed';
+	}
+
+	/** Re-read the snapshot and the selected path. */
+	async refresh(): Promise<void> {
+		const id = this.sessionId;
+		if (!id) return;
+		await this.load(id);
+	}
+
+	private async load(sessionId: string): Promise<void> {
+		const token = ++this.loadToken;
+		this.loading = true;
+		try {
+			const snapshot = await fetchTreeSnapshot(sessionId);
+			if (token !== this.loadToken || this.sessionId !== sessionId) return;
+			this.snapshot = snapshot;
+			this.error = '';
+			const selected =
+				this.selectedNodeId && snapshot.nodes.some((node) => node.id === this.selectedNodeId)
+					? this.selectedNodeId
+					: (snapshot.active_leaf ?? null);
+			this.selectedNodeId = selected;
+			if (snapshot.inflight) {
+				this.inflight = {
+					turnId: snapshot.inflight.turn_id,
+					nodeId: snapshot.inflight.node_id,
+					text: snapshot.inflight.text,
+					reasoning: snapshot.inflight.reasoning,
+				};
+			}
+			if (selected) await this.loadPath(selected, true);
+			else this.path = [];
+		} catch (cause) {
+			if (token !== this.loadToken || this.sessionId !== sessionId) return;
+			this.error = errorText(cause);
+		} finally {
+			if (token === this.loadToken) this.loading = false;
+		}
+	}
+
+	private async loadPath(leaf: string, force = false): Promise<void> {
+		const id = this.sessionId;
+		if (!id) return;
+		const token = ++this.pathToken;
+		this.pathAbort?.abort();
+		const controller = new AbortController();
+		this.pathAbort = controller;
+		try {
+			const path = await fetchTreePath(id, leaf);
+			if (token !== this.pathToken || this.sessionId !== id || controller.signal.aborted) return;
+			this.path = path;
+			if (!force) this.selectedNodeId = leaf;
+		} catch (cause) {
+			if (token !== this.pathToken || controller.signal.aborted) return;
+			this.error = errorText(cause);
+		}
+	}
+
+	private connect(sessionId: string): void {
+		this.streamAbort?.abort();
+		const controller = new AbortController();
+		this.streamAbort = controller;
+		this.streamState = this.streamState === 'open' ? 'reconnecting' : 'connecting';
+		void subscribeTreeSession(
+			sessionId,
+			(event, data) => {
+				if (controller.signal.aborted || this.sessionId !== sessionId) return;
+				const decoded = decodeTreeEvent(event, data);
+				if (decoded) this.apply(decoded);
+			},
+			controller.signal,
+		).finally(() => {
+			if (controller.signal.aborted || this.sessionId !== sessionId) return;
+			this.streamState = 'reconnecting';
+			this.reconnectTimer = setTimeout(() => {
+				this.reconnectTimer = null;
+				if (this.sessionId === sessionId) this.connect(sessionId);
+			}, 2000);
+		});
+		this.streamState = 'open';
+	}
+
+	private apply(event: TreeEvent): void {
+		switch (event.kind) {
+			case 'snapshot':
+				this.snapshot = event.snapshot;
+				this.error = '';
+				this.tools = [];
+				if (event.snapshot.inflight) {
+					this.inflight = {
+						turnId: event.snapshot.inflight.turn_id,
+						nodeId: event.snapshot.inflight.node_id,
+						text: event.snapshot.inflight.text,
+						reasoning: event.snapshot.inflight.reasoning,
+					};
+				}
+				if (!this.selectedNodeId) {
+					this.selectedNodeId = event.snapshot.active_leaf ?? null;
+				}
+				break;
+			case 'turn.started':
+				this.inflight = {
+					turnId: event.turnId,
+					nodeId: event.nodeId,
+					text: '',
+					reasoning: '',
+				};
+				this.tools = [];
+				break;
+			case 'turn.delta':
+				if (this.inflight?.turnId === event.turnId) {
+					this.inflight = { ...this.inflight, text: this.inflight.text + event.content };
+				}
+				break;
+			case 'turn.reasoning':
+				if (this.inflight?.turnId === event.turnId) {
+					this.inflight = {
+						...this.inflight,
+						reasoning: this.inflight.reasoning + event.content,
+					};
+				}
+				break;
+			case 'turn.tool': {
+				const key = `${event.tool.callId}:${event.tool.turnId}`;
+				this.tools = [
+					...this.tools.filter((tool) => `${tool.callId}:${tool.turnId}` !== key),
+					event.tool,
+				].slice(-50);
+				break;
+			}
+			case 'turn.completed':
+			case 'turn.failed':
+			case 'turn.cancelled':
+				if (event.kind === 'turn.failed') this.error = event.error;
+				this.inflight = null;
+				this.selectedNodeId = event.nodeId;
+				this.scheduleRefresh();
+				break;
+			case 'tree.changed':
+				if (event.version > this.version) this.scheduleRefresh();
+				break;
+			case 'dirty.changed':
+				this.scheduleRefresh();
+				break;
+			case 'step.started':
+				this.step = {
+					jobId: event.jobId,
+					mode: event.mode,
+					plan: event.plan,
+					done: 0,
+					total: event.plan.length,
+				};
+				break;
+			case 'step.progress':
+				if (this.step?.jobId === event.jobId) {
+					this.step = { ...this.step, done: event.done, total: event.total };
+				}
+				break;
+			case 'step.completed':
+				this.step = null;
+				this.scheduleRefresh();
+				break;
+			case 'error':
+				this.error = event.message;
+				break;
+		}
+	}
+
+	private scheduleRefresh(): void {
+		if (this.refreshQueued) return;
+		this.refreshQueued = true;
+		queueMicrotask(() => {
+			this.refreshQueued = false;
+			void this.refresh();
+		});
+	}
+
+	/** Submit a turn under the selected node (or the active leaf). */
+	async send(body: {
+		profileId: string;
+		message: string;
+		images?: ImagePayload[];
+		parent?: string;
+	}): Promise<boolean> {
+		const id = this.sessionId;
+		if (!id || this.busy) return false;
+		this.error = '';
+		try {
+			const parent = body.parent ?? this.selectedNodeId ?? undefined;
+			const handle = await submitTreeTurn(id, {
+				profileId: body.profileId,
+				message: body.message,
+				...(parent ? { parent } : {}),
+				...(body.images && body.images.length > 0 ? { images: body.images } : {}),
+				...(this.version > 0 ? { ifVersion: this.version } : {}),
+			});
+			this.inflight = {
+				turnId: handle.turn_id,
+				nodeId: handle.node_id,
+				text: '',
+				reasoning: '',
+			};
+			this.selectedNodeId = handle.node_id;
+			this.tools = [];
+			return true;
+		} catch (cause) {
+			this.error = errorText(cause);
+			return false;
+		}
+	}
+
+	async stop(): Promise<void> {
+		const id = this.sessionId;
+		if (!id) return;
+		try {
+			if (this.step) {
+				await cancelTreeStep(id, this.step.jobId);
+				this.step = null;
+			}
+			if (this.inflight) {
+				await cancelTreeTurn(id, this.inflight.turnId);
+				this.inflight = null;
+			}
+			await this.refresh();
+		} catch (cause) {
+			this.error = errorText(cause);
+		}
+	}
+
+	async setActiveLeaf(nodeId: string): Promise<void> {
+		const id = this.sessionId;
+		if (!id || this.busy) return;
+		try {
+			this.snapshot = this.snapshot ? { ...this.snapshot, active_leaf: nodeId } : this.snapshot;
+			this.selectedNodeId = nodeId;
+			await setTreeLeaf(id, nodeId, this.version);
+			await this.refresh();
+		} catch (cause) {
+			this.error = errorText(cause);
+			await this.refresh();
+		}
+	}
+
+	async stepNode(nodeId: string): Promise<void> {
+		await this.runStep({ mode: 'single', nodeId });
+	}
+
+	async stepForward(): Promise<void> {
+		await this.runStep({ mode: 'forward', leaf: this.selectedNodeId ?? undefined });
+	}
+
+	private async runStep(body: {
+		mode: 'single' | 'forward';
+		nodeId?: string;
+		leaf?: string;
+	}): Promise<void> {
+		const id = this.sessionId;
+		if (!id || this.busy) return;
+		try {
+			const handle: TreeStepHandle = await stepTreeSession(id, {
+				...body,
+				...(this.snapshot?.profile_id ? { profileId: this.snapshot.profile_id } : {}),
+				ifVersion: this.version,
+			});
+			this.step = {
+				jobId: handle.job_id,
+				mode: body.mode,
+				plan: handle.plan,
+				done: 0,
+				total: handle.plan.length,
+			};
+			await this.refresh();
+		} catch (cause) {
+			this.error = errorText(cause);
+		}
+	}
+
+	async editNode(nodeId: string, text: string): Promise<void> {
+		await this.mutate((id, version) =>
+			editTreeNodeBranch(id, nodeId, { text, ifVersion: version }).then((result) => ({
+				version: result.version,
+				dirty: 0,
+				restale: [],
+			})),
+		);
+	}
+
+	async rewriteNode(nodeId: string, text: string): Promise<void> {
+		await this.mutate((id, version) =>
+			writeTreeNodeContent(id, nodeId, { text, ifVersion: version }),
+		);
+	}
+
+	async writeReply(nodeId: string, text: string): Promise<void> {
+		await this.mutate((id, version) =>
+			writeTreeNodeReply(id, nodeId, { text, ifVersion: version }),
+		);
+	}
+
+	async deleteNode(nodeId: string): Promise<void> {
+		await this.mutate((id, version) => deleteTreeNode(id, nodeId, version));
+	}
+
+	async insertBefore(nodeId: string, text: string, premise = false): Promise<void> {
+		await this.mutate((id, version) =>
+			insertTreeNodeBefore(id, nodeId, { text, premise, ifVersion: version }).then((result) => ({
+				version: result.version,
+				dirty: 0,
+				restale: [],
+			})),
+		);
+	}
+
+	async spliceNode(nodeId: string): Promise<void> {
+		await this.mutate((id, version) => spliceTreeNode(id, nodeId, version));
+	}
+
+	async reparentNode(nodeId: string, newParent: string): Promise<void> {
+		await this.mutate((id, version) =>
+			reparentTreeNode(id, nodeId, { newParent, ifVersion: version }),
+		);
+	}
+
+	async detachNode(nodeId: string, label?: string): Promise<void> {
+		await this.mutate((id, version) =>
+			detachTreeSubtree(id, { nodeId, label, ifVersion: version }).then((result) => ({
+				version: result.version,
+				dirty: 0,
+				restale: [],
+			})),
+		);
+	}
+
+	async attachGraft(graftId: string, parent: string): Promise<void> {
+		await this.mutate((id, version) =>
+			attachTreeGraft(id, { graftId, parent, ifVersion: version }).then((result) => ({
+				version: result.version,
+				dirty: 0,
+				restale: [],
+			})),
+		);
+	}
+
+	async acknowledgeNode(nodeId: string): Promise<void> {
+		await this.mutate((id, version) => acknowledgeTreeNode(id, nodeId, version));
+	}
+
+	async undo(): Promise<void> {
+		await this.mutate((id, version) => undoTreeSurgery(id, version));
+	}
+
+	async refreshGrafts(): Promise<TreePoolView[]> {
+		const id = this.sessionId;
+		if (!id) return [];
+		try {
+			return await listTreeGrafts(id);
+		} catch (cause) {
+			this.error = errorText(cause);
+			return [];
+		}
+	}
+
+	async refreshDirty(): Promise<TreeDirtyList | null> {
+		const id = this.sessionId;
+		if (!id) return null;
+		try {
+			return await fetchTreeDirty(id, this.selectedNodeId ?? undefined);
+		} catch (cause) {
+			this.error = errorText(cause);
+			return null;
+		}
+	}
+
+	private async mutate(
+		operation: (sessionId: string, version: number) => Promise<TreeNodeChange>,
+	): Promise<void> {
+		const id = this.sessionId;
+		if (!id) return;
+		if (this.busy) return;
+		try {
+			const change = await operation(id, this.version);
+			if (this.snapshot && change.version > this.snapshot.version) {
+				this.snapshot = { ...this.snapshot, version: change.version };
+			}
+			await this.refresh();
+		} catch (cause) {
+			this.error = errorText(cause);
+			await this.refresh();
+		}
+	}
+
+	/** Whether the node can be removed: root and premise rules live here. */
+	canDelete(node: TreeNodeView): boolean {
+		return node.id !== 'root' && !node.deleted;
+	}
+}

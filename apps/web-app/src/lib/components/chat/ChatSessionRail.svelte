@@ -180,12 +180,17 @@
 						onclick={() => void sessions.open(item.id)}
 						class={cn(
 							'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors',
-							selectedId === item.id ? 'bg-[hsl(var(--state-selected))] font-medium' : 'hover:bg-[hsl(var(--state-hover))]',
+							selectedId === item.id
+								? 'bg-[hsl(var(--state-selected))] font-medium'
+								: 'hover:bg-[hsl(var(--state-hover))]',
 						)}
 					>
 						<span class="min-w-0 flex-1 truncate">
 							{sessions.label(item.id)}
 						</span>
+						{#if item.shape === 'tree'}
+							<Icon name="git-branch" size={12} class="shrink-0 text-info" />
+						{/if}
 						{#if showStar}
 							<Icon name="star" size={12} class="shrink-0 text-warning" />
 						{/if}

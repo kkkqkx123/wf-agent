@@ -1,9 +1,11 @@
+import { goto } from '$app/navigation';
 import { tick } from 'svelte';
 import { page } from '$app/state';
 import { groupToolCalls } from '#lib/utils/tool-output';
 import { preferences } from '#lib/stores/preferences.svelte';
 import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
+	getAgentLoop,
 	getLoopGraph,
 	listLoopMessages,
 	renameAgentLoop,
@@ -23,6 +25,9 @@ import {
 	type AttachmentPayload,
 	type ImagePayload,
 } from '#lib/services/streaming';
+import { createTreeSession } from '#lib/services/conversation-tree';
+import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
+import { conversationViewKind } from '#lib/chat/view-kind';
 
 /** Wire form of a staged text attachment: truncated content plus marker. */
 function toAttachmentPayload(file: MessageAttachment): AttachmentPayload {
@@ -150,10 +155,13 @@ import {
 } from '#lib/services/interactions';
 import type { CommandAction } from '#lib/config/commands';
 import type {
+	ConversationViewKind,
 	ImageAttachment,
 	LoopMessage,
 	MessageAttachment,
 	OutgoingMessage,
+	SessionExecutorType,
+	SessionShape,
 	ToolCallEntry,
 } from '#lib/types/models';
 import { splitAttachments, withAttachments } from '#lib/utils/attachments';
@@ -163,7 +171,7 @@ import { NEW_SESSION, sessions } from '#lib/stores/sessions.svelte';
 import { toasts } from '#lib/stores/toast.svelte';
 import { isInteractionEventType, watchExecutionActivity } from '#lib/services/inspector-activity';
 import type { StreamState } from '#lib/api/sse';
-import { gotoWithParams } from '#lib/utils/route';
+import { gotoWithParams, appPath } from '#lib/utils/route';
 import { t } from '#lib/i18n';
 import { isSessionTab, type SessionTab } from '#lib/config/session-tabs';
 import {
@@ -180,7 +188,7 @@ import {
 const INTERACTION_POLL_MS = 600;
 
 /** The executors the composer can hand a message to. */
-export type ChatExecutionType = 'agent' | 'workflow' | 'chat';
+export type ChatExecutionType = 'agent' | 'workflow' | 'chat' | 'tree';
 
 /**
  * Per-page chat controller: owns selection, the transcript resource, the
@@ -209,8 +217,16 @@ export class ChatSessionController {
 	workflowVariablesLoading = $state(false);
 	/** Execution type for this composer turn. Starts from the saved chat default. */
 	executionType = $state<ChatExecutionType>(preferences.chatExecutionType);
+	/** Tree session state; idle unless the opened session is tree-shaped. */
+	tree = new TreeSessionStore();
+	/** Shape resolved for the opened chat session, including a probe fallback. */
+	resolvedShape = $state<SessionShape | null>(null);
+	/** Executor resolved for a deep-linked session missing from the list. */
+	probedType = $state<SessionExecutorType | null>(null);
 	/** Active agent loop id for the running turn, when known. */
 	activeAgentLoopId = $state<string | null>(null);
+	/** Execution id announced by a workflow stream handshake. */
+	workflowExecutionId = $state<string | null>(null);
 	/** Fenced scope for the next agent turn only. Null runs full. Never
 	 * marks the session and never follows it across sessions: the send
 	 * path consumes and clears it, and a session switch clears it too. */
@@ -255,7 +271,7 @@ export class ChatSessionController {
 		});
 
 		$effect(() => {
-			if (!this.selectedId) {
+			if (!this.selectedId || this.viewKind === 'tree') {
 				this.mapOpen = false;
 				this.miniSelected = null;
 				this.focusedToolId = null;
@@ -360,45 +376,131 @@ export class ChatSessionController {
 				return;
 			}
 			sessions.touch(id);
+			if (this.viewKind === 'tree') {
+				this.transcript.data = [];
+				return;
+			}
 			void this.transcript.reload();
 			this.refreshInteractions();
 		});
+
+		// Resolve a chat session's shape once. The list carries it for persisted
+		// records; a deep link or a legacy row falls back to the summary probe.
+		$effect(() => {
+			const id = this.selectedId;
+			this.resolvedShape = null;
+			this.probedType = null;
+			if (!id) return;
+			const row = this.session;
+			if (row) {
+				this.probedType = row.executionType;
+				if (row.executionType !== 'chat' || row.shape) {
+					this.resolvedShape = row.shape ?? null;
+					return;
+				}
+			}
+			let cancelled = false;
+			void getAgentLoop(id)
+				.then((loop) => {
+					if (cancelled || this.selectedId !== id) return;
+					this.probedType = loop.executionType;
+					this.resolvedShape = row?.shape ?? loop.shape ?? 'linear';
+				})
+				.catch(() => {
+					// An execution-only id is resolved by the detail route; on the
+					// conversation workbench it stays on the linear default.
+				});
+			return () => {
+				cancelled = true;
+			};
+		});
+
+		// Opening an existing instance adopts its executor; switching executor is
+		// a creation decision, not an edit of the open session.
+		$effect(() => {
+			if (!this.selectedId) return;
+			this.executionType = this.viewKind;
+		});
+
+		// A tree session owns its own stream, transcript projection and controls.
+		// Other kinds must never open that stream or render tree chrome.
+		$effect(() => {
+			const id = this.selectedId;
+			if (!id || this.viewKind !== 'tree') {
+				this.tree.close();
+				return;
+			}
+			void this.tree.open(id);
+			return () => this.tree.close();
+		});
 	}
+
+	session = $derived(
+		this.selectedId
+			? (sessions.list.items.find((item) => item.id === this.selectedId) ?? null)
+			: null,
+	);
+
+	/** Executor of the opened instance, falling back to the draft picker. */
+	sessionExecutor = $derived<SessionExecutorType>(
+		this.session?.executionType ??
+			this.probedType ??
+			(this.executionType === 'workflow' ? 'workflow' : 'agent'),
+	);
+
+	sessionShape = $derived<SessionShape | null>(this.session?.shape ?? this.resolvedShape);
+
+	/** UI-facing kind; tree is a chat session with the tree shape. */
+	viewKind = $derived<ConversationViewKind>(
+		this.selectedId
+			? conversationViewKind(this.sessionExecutor, this.sessionShape)
+			: this.executionType,
+	);
+
+	busy = $derived(chatStream.active || (this.viewKind === 'tree' && this.tree.busy));
 
 	transcript = createResource<LoopMessage[]>(async () => {
 		if (!this.selectedId) return [];
 		return (await listLoopMessages(this.selectedId)).items;
 	});
 
-	bubbles = $derived(this.transcript.data ?? []);
+	bubbles = $derived(this.viewKind === 'tree' ? this.tree.bubbles : (this.transcript.data ?? []));
 
 	/** Content counter the transcript viewport follows while pinned to the tail. */
 	activity = $derived(
-		this.bubbles.length +
-			chatStream.answer.length +
-			chatStream.reasoning.length +
-			chatStream.tools.length +
-			chatStream.subAgents.length,
+		this.viewKind === 'tree'
+			? this.tree.path.length +
+					(this.tree.inflight?.text.length ?? 0) +
+					(this.tree.inflight?.reasoning.length ?? 0)
+			: this.bubbles.length +
+					chatStream.answer.length +
+					chatStream.reasoning.length +
+					chatStream.tools.length +
+					chatStream.subAgents.length,
 	);
 
 	showLive = $derived(
-		chatStream.sessionKey === (this.selectedId ?? NEW_SESSION) &&
-			(chatStream.active ||
-				chatStream.done ||
-				chatStream.cancelled ||
-				chatStream.error !== null ||
-				chatStream.answer !== ''),
+		this.viewKind === 'tree'
+			? this.tree.inflight !== null
+			: chatStream.sessionKey === (this.selectedId ?? NEW_SESSION) &&
+					(chatStream.active ||
+						chatStream.done ||
+						chatStream.cancelled ||
+						chatStream.error !== null ||
+						chatStream.answer !== ''),
 	);
 
-	showTranscript = $derived(this.bubbles.length > 0 || this.showLive);
+	showTranscript = $derived(
+		this.viewKind === 'tree'
+			? this.tree.bubbles.length > 0 || this.tree.inflight !== null
+			: this.bubbles.length > 0 || this.showLive,
+	);
 
 	/** Empty-state gate for starter chips: hidden while history loads and while a live tail exists. */
-	showStarters = $derived(!this.showTranscript && !this.transcript.loading);
-
-	session = $derived(
-		this.selectedId
-			? (sessions.list.items.find((item) => item.id === this.selectedId) ?? null)
-			: null,
+	showStarters = $derived(
+		this.viewKind === 'tree'
+			? !this.showTranscript && !this.tree.loading
+			: !this.showTranscript && !this.transcript.loading,
 	);
 
 	toLiveEntry(tool: LiveToolCall): ToolCallEntry {
@@ -556,6 +658,10 @@ export class ChatSessionController {
 	sendText(message: OutgoingMessage): boolean {
 		const text = message.text.trim();
 		if (!text && message.attachments.length === 0 && message.images.length === 0) return false;
+		if (this.viewKind === 'tree' && this.tree.busy) {
+			toasts.info('The tree turn is still running; wait for it to finish');
+			return false;
+		}
 		if (chatStream.active) {
 			// Runtime append to a running agent loop instead of starting a
 			// new turn; defaults to follow-up semantics. Structured payloads
@@ -591,10 +697,16 @@ export class ChatSessionController {
 			);
 			return false;
 		}
+		if (this.executionType === 'tree' && message.attachments.length > 0) {
+			toasts.error('Tree turns accept text and images only; remove staged files first');
+			return false;
+		}
 		// The fenced scope only fences agent turns; any other executor drops
 		// it so a later agent turn never inherits a stale scope.
 		if (this.executionType !== 'agent') this.fencedScope = null;
-		if (this.executionType === 'chat') {
+		if (this.executionType === 'tree') {
+			void this.runTree(text, message.images);
+		} else if (this.executionType === 'chat') {
 			void this.runChat(text, message.attachments, message.images);
 		} else if (this.executionType === 'workflow') {
 			void this.runWorkflow(text, message.attachments, message.images);
@@ -602,6 +714,15 @@ export class ChatSessionController {
 			void this.runAgent(text, message.attachments, message.images);
 		}
 		return true;
+	}
+
+	/** Stop the active turn, whichever executor owns it. */
+	stop(): void {
+		if (this.viewKind === 'tree') {
+			void this.tree.stop();
+			return;
+		}
+		chatStream.stop();
 	}
 
 	sendPrompt(text: string): boolean {
@@ -910,6 +1031,7 @@ export class ChatSessionController {
 			onReasoning: (delta: string) => chatStream.appendReasoning(delta),
 			onExecution: (id: string) => {
 				if (this.executionType === 'agent') this.activeAgentLoopId = id;
+				if (this.executionType === 'workflow') this.workflowExecutionId = id;
 			},
 			onUsage: (usage: UsageSnapshot) => {
 				chatStream.usage = usage;
@@ -1024,6 +1146,43 @@ export class ChatSessionController {
 		await this.settleRun(false, new SvelteSet<string>(), '', content);
 	}
 
+	/**
+	 * Run a tree turn. A new tree session is created explicitly before the
+	 * first send because the tree endpoints are addressed by session id and
+	 * the session stream is the only live channel.
+	 */
+	async runTree(content: string, images: ImageAttachment[] = []): Promise<void> {
+		const model = this.model.trim();
+		if (!model) {
+			toasts.error('Choose a model before sending');
+			return;
+		}
+		let sessionId = this.selectedId;
+		if (!sessionId) {
+			try {
+				const created = await createTreeSession({ profileId: model });
+				sessionId = created.session_id;
+				await sessions.open(sessionId);
+				await tick();
+				await sessions.refresh();
+			} catch (cause) {
+				toasts.error(cause instanceof Error ? cause.message : String(cause));
+				return;
+			}
+		}
+		if (!sessionId) return;
+		if (this.tree.sessionId !== sessionId) await this.tree.open(sessionId);
+		pickerState.recordUsed('model', model);
+		rememberImageNames(images);
+		if (!sessions.hasTitle(sessionId)) sessions.recordTitle(sessionId, content);
+		const sent = await this.tree.send({
+			profileId: model,
+			message: content,
+			...(images.length > 0 ? { images: images.map(toImagePayload) } : {}),
+		});
+		if (!sent) toasts.error(this.tree.error || 'Tree turn could not be started');
+	}
+
 	/** Load the declared input variables for one workflow and prefill
 	 * defaults into the form. Switching workflows clears stale inputs;
 	 * fetch failures clear the declaration so the next send refetches
@@ -1127,8 +1286,13 @@ export class ChatSessionController {
 		pickerState.recordUsed('workflow', workflowId);
 		pickerState.recordUsed('model', this.model.trim());
 		this.beginRecapTurn();
+		this.workflowExecutionId = null;
 		await streamWorkflowExecution(workflowId, { input: merged }, this.streamCallbacks(), signal);
 		await this.settleRun(false, new SvelteSet<string>(), '', content);
+		if (this.workflowExecutionId) {
+			const executionId = this.workflowExecutionId;
+			void goto(appPath(`/executions/${encodeURIComponent(executionId)}`));
+		}
 	}
 
 	/**
@@ -1182,6 +1346,10 @@ export class ChatSessionController {
 
 	refresh(): void {
 		this.revision += 1;
+		if (this.viewKind === 'tree') {
+			void this.tree.refresh();
+			return;
+		}
 		void this.transcript.reload();
 	}
 

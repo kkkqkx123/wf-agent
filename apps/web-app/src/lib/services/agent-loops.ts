@@ -31,6 +31,7 @@ import {
 	parseToolExitCode,
 } from '#lib/utils/toolcalls';
 import { inferDisplayKind } from '#lib/utils/tool-output';
+import { toSessionShape } from '#lib/chat/view-kind';
 
 interface SummaryDto {
 	id?: string;
@@ -43,6 +44,7 @@ interface SummaryDto {
 	end_time?: number | null;
 	execution_time?: number | null;
 	profile_id?: string | null;
+	session_shape?: string | null;
 }
 
 interface MessageContentPartDto {
@@ -112,6 +114,7 @@ function toLoop(d: SummaryDto): AgentLoop {
 		name: title || id,
 		status: d.status ?? '',
 		executionType: toSessionExecutorType(d.execution_type),
+		shape: toSessionShape(d.session_shape),
 		iteration: d.current_iteration ?? 0,
 		maxIterations: d.current_iteration ?? 0,
 		model: '',

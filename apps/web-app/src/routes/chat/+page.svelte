@@ -4,9 +4,10 @@
 	import SplitView from '#lib/components/layout/SplitView.svelte';
 	import ChatSessionHeader from '#lib/components/chat/ChatSessionHeader.svelte';
 	import ChatTranscript from '#lib/components/chat/ChatTranscript.svelte';
+	import TreeTranscript from '#lib/components/chat/TreeTranscript.svelte';
+	import TreeCanvas from '#lib/components/chat/TreeCanvas.svelte';
 	import ChatComposerBar from '#lib/components/chat/ChatComposerBar.svelte';
 	import ChatSessionRail from '#lib/components/chat/ChatSessionRail.svelte';
-	import ChatTreeRail from '#lib/components/chat/ChatTreeRail.svelte';
 	import ChatInspectorPanel from '#lib/components/chat/ChatInspectorPanel.svelte';
 	import { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import { parseListParams } from '#lib/utils/route';
@@ -35,13 +36,19 @@
 	oninspectorclose={() => (panelOpen = false)}
 	class="h-full"
 >
-	<div class="flex h-full min-h-0">
+	<div class="relative flex h-full min-h-0">
 		<ChatSessionRail {controller} />
-		<ChatTreeRail {controller} />
 		<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 			<ChatSessionHeader {controller} />
+			{#if controller.viewKind === 'tree' && selectedId}
+				<TreeCanvas {controller} />
+			{/if}
 			{#if !composerExpanded}
-				<ChatTranscript {controller} />
+				{#if controller.viewKind === 'tree'}
+					<TreeTranscript {controller} />
+				{:else}
+					<ChatTranscript {controller} />
+				{/if}
 			{/if}
 			<ChatComposerBar
 				{controller}

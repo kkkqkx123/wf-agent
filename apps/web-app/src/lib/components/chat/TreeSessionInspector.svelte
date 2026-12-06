@@ -1,0 +1,271 @@
+<script lang="ts">
+	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
+	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
+	import type { TreeNodeView, TreePoolView } from '#lib/services/conversation-tree';
+
+	interface Props {
+		controller: ChatSessionController;
+	}
+
+	let { controller }: Props = $props();
+
+	const tree = $derived(controller.tree);
+	const selected = $derived<TreeNodeView | null>(
+		tree.selectedNodeId ? (tree.nodeById.get(tree.selectedNodeId) ?? null) : null,
+	);
+	let editText = $state('');
+	let grafts = $state<TreePoolView[]>([]);
+	let graftId = $state('');
+
+	function flatten(content: unknown): string {
+		if (typeof content === 'string') return content;
+		if (!Array.isArray(content)) return '';
+		return content
+			.map((part) => {
+				if (typeof part !== 'object' || part === null) return '';
+				const value = part as Record<string, unknown>;
+				return typeof value.text === 'string' ? value.text : '';
+			})
+			.filter(Boolean)
+			.join('\n');
+	}
+
+	$effect(() => {
+		const node = selected;
+		if (!node) {
+			editText = '';
+			return;
+		}
+		const entry = tree.path.find((item) => item.node_id === node.id && item.role === 'user');
+		editText = entry ? flatten(entry.message.content) : (node.label ?? '');
+	});
+
+	$effect(() => {
+		if (controller.viewKind !== 'tree' || !tree.sessionId) return;
+		void tree.refreshGrafts().then((items) => {
+			grafts = items;
+			if (!items.some((item) => item.graft_id === graftId)) {
+				graftId = items[0]?.graft_id ?? '';
+			}
+		});
+	});
+
+	function run(action: () => Promise<void>): void {
+		void action();
+	}
+</script>
+
+<div class="flex h-full min-h-0 flex-col overflow-y-auto p-3">
+	<section class="mb-4">
+		<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+			Tree session
+		</h3>
+		<dl class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-caption">
+			<dt class="text-muted-foreground">Session</dt>
+			<dd class="truncate font-mono">{tree.sessionId ?? '-'}</dd>
+			<dt class="text-muted-foreground">Version</dt>
+			<dd>{tree.version}</dd>
+			<dt class="text-muted-foreground">Nodes</dt>
+			<dd>{tree.nodes.filter((node) => !node.deleted).length}</dd>
+			<dt class="text-muted-foreground">Branches</dt>
+			<dd>{tree.leaves.length}</dd>
+			<dt class="text-muted-foreground">Active leaf</dt>
+			<dd class="truncate font-mono">{tree.activeLeaf ?? '-'}</dd>
+			<dt class="text-muted-foreground">Stale</dt>
+			<dd>{tree.dirtyCount}</dd>
+			<dt class="text-muted-foreground">Grafts</dt>
+			<dd>{tree.pool.length}</dd>
+			<dt class="text-muted-foreground">Stream</dt>
+			<dd>{tree.streamState}</dd>
+		</dl>
+		<div class="mt-2 flex flex-wrap gap-1.5">
+			<Button size="sm" variant="outline" onclick={() => controller.refresh()}>Refresh</Button>
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={tree.busy}
+				onclick={() => run(() => tree.undo())}
+			>
+				<Icon name="undo" size={12} />
+				Undo surgery
+			</Button>
+		</div>
+	</section>
+
+	<section class="mb-4">
+		<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+			Selected node
+		</h3>
+		{#if selected}
+			<div class="mb-2 rounded-md border border-border bg-muted/20 p-2 text-caption">
+				<div class="flex items-center gap-2">
+					<span class="font-mono text-micro text-muted-foreground">{selected.id}</span>
+					<span class="rounded-full bg-muted px-1.5 py-0.5 text-micro">{selected.kind}</span>
+					{#if selected.dirty}
+						<span class="rounded-full bg-warning/15 px-1.5 py-0.5 text-micro text-warning"
+							>stale</span
+						>
+					{/if}
+					{#if selected.id === tree.activeLeaf}
+						<span class="rounded-full bg-primary/15 px-1.5 py-0.5 text-micro text-primary"
+							>active</span
+						>
+					{/if}
+				</div>
+				<p class="mt-1 text-micro text-muted-foreground">
+					{selected.reply ? `reply: ${selected.reply.state}` : 'no reply yet'}
+					{selected.reply?.model_drift ? ' · model drifted' : ''}
+				</p>
+			</div>
+			<textarea
+				bind:value={editText}
+				rows="4"
+				aria-label="Node message text"
+				class="mb-2 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-caption focus:outline-none"
+			></textarea>
+			<div class="flex flex-wrap gap-1.5">
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={!editText.trim() || tree.busy}
+					onclick={() => selected && run(() => tree.editNode(selected.id, editText.trim()))}
+				>
+					Edit as branch
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={!editText.trim() || tree.busy}
+					onclick={() => selected && run(() => tree.rewriteNode(selected.id, editText.trim()))}
+				>
+					Rewrite in place
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={tree.busy}
+					onclick={() => selected && run(() => tree.stepNode(selected.id))}
+				>
+					Regenerate
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={tree.busy}
+					onclick={() => run(() => tree.stepForward())}
+				>
+					Regenerate forward
+				</Button>
+				{#if selected.dirty}
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={tree.busy}
+						onclick={() => selected && run(() => tree.acknowledgeNode(selected.id))}
+					>
+						Acknowledge stale
+					</Button>
+				{/if}
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={tree.busy || selected.id === 'root'}
+					onclick={() => selected && run(() => tree.spliceNode(selected.id))}
+				>
+					Splice out
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={tree.busy || selected.id === 'root'}
+					onclick={() => selected && run(() => tree.detachNode(selected.id))}
+				>
+					Detach subtree
+				</Button>
+				<Button
+					size="sm"
+					variant="destructive"
+					disabled={tree.busy || selected.id === 'root'}
+					onclick={() => selected && run(() => tree.deleteNode(selected.id))}
+				>
+					Delete subtree
+				</Button>
+			</div>
+		{:else}
+			<p class="text-caption text-muted-foreground">
+				Select a node in the canvas to inspect it.
+			</p>
+		{/if}
+	</section>
+
+	<section class="mb-4">
+		<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+			Grafts
+		</h3>
+		{#if grafts.length === 0}
+			<p class="text-caption text-muted-foreground">No detached subtrees.</p>
+		{:else}
+			<div class="flex items-center gap-2">
+				<select
+					bind:value={graftId}
+					aria-label="Detached subtree"
+					class="min-w-0 flex-1 rounded-md border border-input bg-card px-2 py-1 text-caption"
+				>
+					{#each grafts as graft (graft.graft_id)}
+						<option value={graft.graft_id}>
+							{graft.label ?? graft.graft_id} ({graft.node_count} nodes)
+						</option>
+					{/each}
+				</select>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={!graftId || !selected || tree.busy}
+					onclick={() => selected && graftId && run(() => tree.attachGraft(graftId, selected.id))}
+				>
+					Attach here
+				</Button>
+			</div>
+		{/if}
+	</section>
+
+	<section class="mb-4">
+		<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+			Dirty branches
+		</h3>
+		{#if tree.snapshot?.dirty.entries.length}
+			<ul class="space-y-1 text-caption">
+				{#each tree.snapshot.dirty.entries as entry (entry.node_id)}
+					<li class="flex items-center gap-2">
+						<span class="font-mono text-micro text-muted-foreground">{entry.node_id}</span>
+						<span class="text-warning">stale reply</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="text-caption text-muted-foreground">All replies are current.</p>
+		{/if}
+	</section>
+
+	<section>
+		<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+			Read-only tools
+		</h3>
+		{#if tree.tools.length === 0}
+			<p class="text-caption text-muted-foreground">No tool calls in this turn.</p>
+		{:else}
+			<ul class="space-y-1 text-caption">
+				{#each tree.tools as tool (tool.callId)}
+					<li class="flex items-center gap-2">
+						<Icon name="terminal" size={11} class="text-muted-foreground" />
+						<span class="truncate">{tool.toolName}</span>
+						<span class={tool.success ? 'text-success' : 'text-error'}>
+							{tool.success ? 'ok' : 'failed'}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+</div>

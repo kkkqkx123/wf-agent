@@ -477,6 +477,7 @@ pub async fn live_summary(entity: &wf_agent::entity::AgentLoopEntity) -> AgentLo
                 .and_then(|config| config.file_scope.as_ref())
                 .and_then(|scope| scope.workdir.clone())
         }),
+        session_shape: None,
     }
 }
 
@@ -508,6 +509,7 @@ fn persisted_summary(record: &wf_types::AgentExecution) -> AgentLoopSummary {
                 .and_then(|config| config.file_scope.as_ref())
                 .and_then(|scope| scope.workdir.clone())
         }),
+        session_shape: record.context.as_ref().and_then(|context| context.session_shape),
     }
 }
 
@@ -527,5 +529,6 @@ fn meta_summary(meta: &wf_types::AgentLoopStorageMetadata) -> Option<AgentLoopSu
         parent_execution_id: None,
         title: normalized_stored_title(meta.title.as_deref()),
         directory: None,
+        session_shape: None,
     })
 }

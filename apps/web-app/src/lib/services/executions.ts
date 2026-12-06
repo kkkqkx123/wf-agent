@@ -13,9 +13,11 @@ import type {
 	IterationRecord,
 	Metric,
 	NodeExecution,
+	SessionShape,
 	TimelineEntry,
 	ToolCallEntry,
 } from '#lib/types/models';
+import { toSessionShape } from '#lib/chat/view-kind';
 import {
 	inferToolKind,
 	parseApprovalId,
@@ -137,6 +139,7 @@ interface UnifiedExecutionDto {
 	rerun_of?: string | null;
 	debug?: boolean | null;
 	error?: string | null;
+	session_shape?: string | null;
 }
 
 function toUnifiedExecution(d: UnifiedExecutionDto): Execution {
@@ -164,6 +167,7 @@ function toUnifiedExecution(d: UnifiedExecutionDto): Execution {
 		rerunOf: d.rerun_of ?? null,
 		debug: typeof d.debug === 'boolean' ? d.debug : null,
 		kind,
+		shape: toSessionShape(d.session_shape),
 	};
 }
 
@@ -204,6 +208,7 @@ interface UnifiedExecutionDetailDto {
 	parent_execution_id?: string | null;
 	debug?: boolean | null;
 	error?: string | null;
+	session_shape?: string | null;
 	record?: unknown;
 }
 
@@ -225,6 +230,7 @@ export interface UnifiedExecutionDetail {
 	debug: boolean | null;
 	parentExecutionId: string | null;
 	error: string | null;
+	shape: SessionShape | null;
 	record: unknown;
 }
 
@@ -253,6 +259,7 @@ export async function getUnifiedExecutionDetail(
 		debug: typeof data.debug === 'boolean' ? data.debug : null,
 		parentExecutionId: data.parent_execution_id ?? null,
 		error: data.error ?? null,
+		shape: toSessionShape(data.session_shape),
 		record: data.record ?? null,
 	};
 }

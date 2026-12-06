@@ -13,6 +13,20 @@ use wf_types::{ConversationTree, ReplyState, TreeKind};
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
 
+/// Business directory stamped on one session record, if any.
+///
+/// Session routes use this to apply the same directory ownership rule as the
+/// agent loop and unified execution endpoints, instead of exposing every
+/// session to every directory scope.
+pub async fn session_directory(ctx: &ApiContext, session_id: &str) -> ApiResult<Option<String>> {
+    Ok(ctx
+        .storage
+        .agent_execution
+        .load(session_id)
+        .await?
+        .and_then(|record| record.directory))
+}
+
 /// The shape a session was created through, `None` when it has not been used
 /// yet.
 pub async fn session_shape(ctx: &ApiContext, session_id: &str) -> Option<SessionShape> {

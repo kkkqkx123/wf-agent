@@ -30,6 +30,9 @@
 
 	const session = $derived(controller.session);
 	const selectedId = $derived(controller.selectedId);
+	const kindLabel = $derived(
+		controller.viewKind === 'tree' ? 'Tree' : executionLabel(controller.sessionExecutor),
+	);
 </script>
 
 <div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
@@ -41,7 +44,7 @@
 				</h1>
 				<StatusBadge status={session.status} size="sm" />
 				<Badge variant="outline">
-					{executionLabel(session.executionType)}
+					{kindLabel}
 				</Badge>
 				{#if session.profileId}
 					<Badge variant="outline" class="font-mono">

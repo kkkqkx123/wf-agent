@@ -86,6 +86,8 @@
 		agent?: string;
 		workflow?: string;
 		executionType?: ExecutionType;
+		/** An opened session keeps its executor; only new drafts can switch. */
+		lockExecutionType?: boolean;
 		busy?: boolean;
 		draftKey?: string;
 		suggestions?: StarterSuggestion[];
@@ -106,6 +108,7 @@
 		agent = $bindable(''),
 		workflow = $bindable(''),
 		executionType = $bindable('agent'),
+		lockExecutionType = false,
 		busy = false,
 		draftKey = 'new',
 		suggestions = [],
@@ -1117,17 +1120,41 @@
 		role="toolbar"
 		aria-label={t('chat.composer.ariaLabel')}
 	>
-		<ExecutionTypePicker
-			bind:value={executionType}
-			class="shrink-0"
-			{activePicker}
-			pickerKey="execution"
-			onActivate={(key) => (activePicker = key)}
-			onClose={() => {
-				activePicker = null;
-				box?.focus();
-			}}
-		/>
+		{#if lockExecutionType}
+			<span
+				class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-caption font-medium text-foreground"
+			>
+				<Icon
+					name={executionType === 'tree'
+						? 'git-branch'
+						: executionType === 'workflow'
+							? 'workflow'
+							: executionType === 'chat'
+								? 'sparkles'
+								: 'cpu'}
+					class="size-4"
+				/>
+				{executionType === 'tree'
+					? 'Tree'
+					: executionType === 'workflow'
+						? 'Workflow'
+						: executionType === 'chat'
+							? 'Chat'
+							: 'Agent'}
+			</span>
+		{:else}
+			<ExecutionTypePicker
+				bind:value={executionType}
+				class="shrink-0"
+				{activePicker}
+				pickerKey="execution"
+				onActivate={(key) => (activePicker = key)}
+				onClose={() => {
+					activePicker = null;
+					box?.focus();
+				}}
+			/>
+		{/if}
 		{#if executionType === 'agent'}
 			<AgentPicker
 				bind:value={agent}
@@ -1169,6 +1196,7 @@
 			label={t('chat.composer.attachFiles')}
 			onclick={triggerAttachPicker}
 			compact
+			disabled={executionType === 'tree'}
 		/>
 		<IconButton
 			icon="image"

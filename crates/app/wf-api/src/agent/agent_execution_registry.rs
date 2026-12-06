@@ -53,6 +53,10 @@ pub struct AgentExecutionSummary {
     /// without consulting the live registry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition_id: Option<String>,
+    /// Conversation shape of a chat session, absent for agent runs and for
+    /// chat records that have not served a turn yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_shape: Option<wf_types::conversation::SessionShape>,
 }
 
 /// Execution summaries, optionally filtered.
@@ -109,6 +113,10 @@ pub async fn summaries(
             rerun_of: record.rerun_of.clone().map(|id| id.to_string()),
             definition_id,
             directory: record.directory.clone(),
+            session_shape: record
+                .context
+                .as_ref()
+                .and_then(|context| context.session_shape),
         });
     }
     records.sort_by_key(|r| std::cmp::Reverse(r.start_time));
@@ -251,6 +259,7 @@ async fn live_records(
                 rerun_of: None,
                 definition_id: Some(entity.definition_id().to_string()),
                 directory: entity.directory(),
+                session_shape: None,
             });
         }
     }

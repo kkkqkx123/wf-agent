@@ -5,7 +5,7 @@
 //! the answer; a client that reconnects gets a snapshot plus whatever it missed.
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -17,6 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use wf_types::events::{BaseEvent, EventType};
 
+use crate::directory::{check_owner, scope_dir, DirectoryScope};
 use crate::envelope::{error_response, ok};
 use crate::router::ApiState;
 use crate::sse::sse_response;
@@ -253,6 +254,31 @@ fn surgery(session_id: &str, if_version: Option<u64>) -> wf_api::conversation::S
     }
 }
 
+/// Reject a session owned by another business directory.
+///
+/// The session routes share the ownership rule of the agent loop and unified
+/// execution endpoints: an owned session is visible only to a request naming
+/// the same directory, and an unowned session only to directory-less requests.
+/// A mismatch reads as not-found so directories cannot be probed.
+async fn guard_session(
+    state: &ApiState,
+    scope: &Option<DirectoryScope>,
+    session_id: &str,
+) -> Option<Response> {
+    let directory = match wf_api::conversation::session_directory(&state.ctx, session_id).await {
+        Ok(directory) => directory,
+        Err(error) => return Some(error_response(error)),
+    };
+    if check_owner(scope, directory.as_deref()) {
+        None
+    } else {
+        Some(error_response(wf_api::ApiError::not_found(
+            "session",
+            session_id,
+        )))
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/chat/sessions",
@@ -263,12 +289,13 @@ fn surgery(session_id: &str, if_version: Option<u64>) -> wf_api::conversation::S
 )]
 async fn handle_create_session(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Json(body): Json<CreateBody>,
 ) -> Response {
     match wf_api::conversation::create_session(
         &state.ctx,
         body.profile_id,
-        None,
+        scope_dir(&scope).map(|dir| dir.to_string_lossy().into_owned()),
         body.allowed_tools,
     )
     .await
@@ -293,9 +320,13 @@ async fn handle_create_session(
 )]
 async fn handle_snapshot(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Query(query): Query<LeafQuery>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::snapshot(&state.ctx, &path.id, query.leaf.as_deref()).await {
         Ok(snapshot) => ok(snapshot).into_response(),
         Err(error) => error_response(error),
@@ -312,9 +343,13 @@ async fn handle_snapshot(
 )]
 async fn handle_path(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Query(query): Query<LeafQuery>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::path_messages(&state.ctx, &path.id, query.leaf.as_deref()).await {
         Ok(entries) => ok(entries).into_response(),
         Err(error) => error_response(error),
@@ -331,9 +366,13 @@ async fn handle_path(
 )]
 async fn handle_dirty(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Query(query): Query<LeafQuery>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::dirty_list(&state.ctx, &path.id, query.leaf.as_deref()).await {
         Ok(dirty) => ok(dirty).into_response(),
         Err(error) => error_response(error),
@@ -348,7 +387,14 @@ async fn handle_dirty(
     responses((status = 200, description = "Graft pool", body = serde_json::Value)),
     security(("api_key" = []))
 )]
-async fn handle_grafts(State(state): State<ApiState>, Path(path): Path<SessionPath>) -> Response {
+async fn handle_grafts(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<SessionPath>,
+) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::list_grafts(&state.ctx, &path.id).await {
         Ok(grafts) => ok(grafts).into_response(),
         Err(error) => error_response(error),
@@ -366,9 +412,13 @@ async fn handle_grafts(State(state): State<ApiState>, Path(path): Path<SessionPa
 )]
 async fn handle_submit_turn(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<TurnBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     let request = wf_api::conversation::TurnRequest {
         session_id: path.id,
         profile_id: body.profile_id,
@@ -393,9 +443,15 @@ async fn handle_submit_turn(
     responses((status = 200, description = "Cancellation result", body = serde_json::Value)),
     security(("api_key" = []))
 )]
-async fn handle_cancel_turn(State(state): State<ApiState>, Path(path): Path<TurnPath>) -> Response {
+async fn handle_cancel_turn(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<TurnPath>,
+) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     let cancelled = wf_api::conversation::cancel_turn(&path.id, Some(&path.turn_id)).await;
-    let _ = &state;
     ok(json!({ "cancelled": cancelled })).into_response()
 }
 
@@ -410,9 +466,13 @@ async fn handle_cancel_turn(State(state): State<ApiState>, Path(path): Path<Turn
 )]
 async fn handle_step(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<StepBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     let mode = match body.mode.as_deref() {
         None | Some("single") => wf_api::conversation::StepMode::Single,
         Some("forward") => wf_api::conversation::StepMode::Forward,
@@ -449,10 +509,13 @@ async fn handle_step(
 )]
 async fn handle_cancel_step(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<StepJobPath>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     let cancelled = wf_api::conversation::cancel_turn(&path.id, Some(&path.job_id)).await;
-    let _ = &state;
     ok(json!({ "cancelled": cancelled })).into_response()
 }
 
@@ -467,9 +530,13 @@ async fn handle_cancel_step(
 )]
 async fn handle_set_leaf(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<LeafBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::set_active_leaf(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -493,9 +560,13 @@ async fn handle_set_leaf(
 )]
 async fn handle_insert_before(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<InsertBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     let insert = wf_api::conversation::InsertRequest {
         text: body.text,
         premise: body.premise,
@@ -525,9 +596,13 @@ async fn handle_insert_before(
 )]
 async fn handle_splice(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::splice_out(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -551,9 +626,13 @@ async fn handle_splice(
 )]
 async fn handle_reparent(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<ReparentBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::reparent(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -578,9 +657,13 @@ async fn handle_reparent(
 )]
 async fn handle_write_content(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<ContentBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::write_user_content(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -605,9 +688,13 @@ async fn handle_write_content(
 )]
 async fn handle_edit_branch(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<ContentBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::edit_branch(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -632,9 +719,13 @@ async fn handle_edit_branch(
 )]
 async fn handle_write_reply(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<ContentBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::write_reply_body(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -659,9 +750,13 @@ async fn handle_write_reply(
 )]
 async fn handle_discard_reply(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::discard_reply(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -685,9 +780,13 @@ async fn handle_discard_reply(
 )]
 async fn handle_restore_reply(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::restore_reply(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -711,9 +810,13 @@ async fn handle_restore_reply(
 )]
 async fn handle_acknowledge(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::acknowledge_reply(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -740,9 +843,13 @@ async fn handle_acknowledge(
 )]
 async fn handle_undo(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<VersionBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::undo_last(&state.ctx, surgery(&path.id, body.if_version)).await {
         Ok(change) => ok(change).into_response(),
         Err(error) => error_response(error),
@@ -760,9 +867,13 @@ async fn handle_undo(
 )]
 async fn handle_detach(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<DetachBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::detach_subtree(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -788,9 +899,13 @@ async fn handle_detach(
 )]
 async fn handle_attach(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Json(body): Json<AttachBody>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::attach_graft(
         &state.ctx,
         surgery(&path.id, body.if_version),
@@ -815,9 +930,13 @@ async fn handle_attach(
 )]
 async fn handle_delete_node(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<NodePath>,
     Query(query): Query<VersionQuery>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::delete_node(
         &state.ctx,
         surgery(&path.id, query.if_version),
@@ -846,8 +965,12 @@ struct VersionQuery {
 )]
 async fn handle_delete_session(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     match wf_api::conversation::delete_session(&state.ctx, &path.id).await {
         Ok(()) => ok(json!({ "deleted": true })).into_response(),
         Err(error) => error_response(error),
@@ -864,9 +987,13 @@ async fn handle_delete_session(
 )]
 async fn handle_stream(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(path): Path<SessionPath>,
     Query(query): Query<StreamQuery>,
 ) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
     // The snapshot is the authority: a subscriber that missed events still sees
     // the tree as it is, so a lagging stream never leaves the client guessing.
     let snapshot = match wf_api::conversation::snapshot(&state.ctx, &path.id, None).await {

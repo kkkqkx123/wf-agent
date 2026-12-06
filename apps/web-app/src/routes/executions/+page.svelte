@@ -51,6 +51,8 @@
 	let query = $state('');
 	let status = $state('');
 	let engine = $state<'all' | 'workflow' | 'agent' | 'chat'>('all');
+	/** Chat-only narrowing; tree sessions are chat executions with a shape. */
+	let shape = $state<'all' | 'linear' | 'tree'>('all');
 	let versionFilter = $state('');
 	let timeRange = $state<'all' | 'today' | 'last7' | 'last30'>('all');
 	let lineage = $state<'all' | 'root' | 'child'>('all');
@@ -141,7 +143,7 @@
 				listUnifiedExecutions({
 					limit: EXECUTIONS_PAGE,
 					status: status || undefined,
-					executionType: engine === 'all' ? undefined : engine,
+					executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
 				}),
 				getUnifiedExecutionStats(),
 			]);
@@ -178,7 +180,7 @@
 				limit: EXECUTIONS_PAGE,
 				cursor: nextCursor ?? undefined,
 				status: status || undefined,
-				executionType: engine === 'all' ? undefined : engine,
+				executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
 			});
 			nextCursor = 'nextCursor' in page ? page.nextCursor : null;
 			allExecutions = {
@@ -199,7 +201,7 @@
 			const page = await listUnifiedExecutions({
 				limit: 50,
 				status: status || undefined,
-				executionType: engine === 'all' ? undefined : engine,
+				executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
 			});
 			const known = new Set(allExecutions.items.map((item) => item.id));
 			const fresh = page.items.filter((item) => !known.has(item.id));
@@ -280,7 +282,9 @@
 				lineage === 'all' ||
 				(lineage === 'root' && !execution.parentExecutionId) ||
 				(lineage === 'child' && !!execution.parentExecutionId);
-			return matchesQuery && matchesVersion && matchesTime && matchesLineage;
+			const matchesShape =
+				shape === 'all' || (execution.kind === 'chat' && execution.shape === shape);
+			return matchesQuery && matchesVersion && matchesTime && matchesLineage && matchesShape;
 		}),
 	);
 
@@ -289,6 +293,7 @@
 			(versionFilter.trim() ? 1 : 0) +
 			(timeRange !== 'all' ? 1 : 0) +
 			(engine !== 'all' ? 1 : 0) +
+			(shape !== 'all' ? 1 : 0) +
 			(lineage !== 'all' ? 1 : 0) +
 			(query.trim() ? 1 : 0),
 	);
@@ -563,6 +568,22 @@
 						onchange={(value) => {
 							engine =
 								value === 'agent' || value === 'workflow' || value === 'chat' ? value : 'all';
+							if (engine !== 'chat') shape = 'all';
+							selectedId = null;
+							void reload();
+						}}
+					/>
+					<Select
+						value={shape}
+						options={[
+							{ value: 'all', label: 'All chat' },
+							{ value: 'linear', label: 'Linear chat' },
+							{ value: 'tree', label: 'Tree chat' },
+						]}
+						size="sm"
+						class="w-32"
+						onchange={(value) => {
+							shape = value === 'linear' || value === 'tree' ? value : 'all';
 							selectedId = null;
 							void reload();
 						}}

@@ -11,7 +11,7 @@
 	import { t } from '#lib/i18n';
 
 	/** The executors the composer can hand a message to. */
-	export type ExecutionType = 'agent' | 'workflow' | 'chat';
+	export type ExecutionType = 'agent' | 'workflow' | 'chat' | 'tree';
 
 	interface Props {
 		value?: ExecutionType;
@@ -49,6 +49,12 @@
 			label: t('chat.executionTypePicker.labelChat'),
 			detail: t('chat.executionTypePicker.detailChat'),
 			icon: 'sparkles',
+		},
+		{
+			id: 'tree',
+			label: 'Tree',
+			detail: 'Branch a conversation and continue from any node',
+			icon: 'git-branch',
 		},
 	]);
 </script>

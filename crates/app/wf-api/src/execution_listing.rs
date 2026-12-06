@@ -68,6 +68,9 @@ pub struct UnifiedExecutionSummary {
     pub parent_execution_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Conversation shape of a chat session; absent for other executors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_shape: Option<wf_types::conversation::SessionShape>,
 }
 
 /// Merge workflow and agent listings newest-first, then slice one page.
@@ -118,6 +121,7 @@ pub async fn list_unified(
                     .and_then(|h| h.parent_execution_id())
                     .map(|p| p.to_string()),
                 error: record.error.clone(),
+                session_shape: None,
             });
         }
     }
@@ -148,6 +152,7 @@ pub async fn list_unified(
                 debug: None,
                 parent_execution_id: summary.parent_execution_id,
                 error: summary.error,
+                session_shape: summary.session_shape,
             });
         }
     }
@@ -282,6 +287,9 @@ pub struct UnifiedExecutionDetail {
     pub parent_execution_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Conversation shape of a chat session; absent for other executors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_shape: Option<wf_types::conversation::SessionShape>,
     /// The owning engine's raw record.
     pub record: serde_json::Value,
 }
@@ -311,6 +319,7 @@ pub async fn get_unified_detail(ctx: &ApiContext, id: &str) -> ApiResult<Unified
                     .and_then(|h| h.parent_execution_id())
                     .map(|p| p.to_string()),
                 error: record.error.clone(),
+                session_shape: None,
                 record: serde_json::to_value(&record)?,
             })
         }
@@ -332,6 +341,10 @@ pub async fn get_unified_detail(ctx: &ApiContext, id: &str) -> ApiResult<Unified
                     .and_then(|h| h.parent_execution_id())
                     .map(|p| p.to_string()),
                 error: record.error.clone(),
+                session_shape: record
+                    .context
+                    .as_ref()
+                    .and_then(|context| context.session_shape),
                 record: serde_json::to_value(&record)?,
             })
         }

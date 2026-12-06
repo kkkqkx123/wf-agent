@@ -1,0 +1,88 @@
+<script lang="ts">
+	import Icon from '#lib/ui/icons/Icon.svelte';
+	import { cn } from '#lib/ui/cn';
+	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
+	import type { TreeNodeView } from '#lib/services/conversation-tree';
+
+	interface Props {
+		controller: ChatSessionController;
+	}
+
+	let { controller }: Props = $props();
+
+	const tree = $derived(controller.tree);
+
+	function leafLabel(node: TreeNodeView, index: number): string {
+		if (node.label) return node.label;
+		return `Branch ${index + 1}`;
+	}
+
+	function isSelected(nodeId: string): boolean {
+		return (tree.selectedNodeId ?? tree.activeLeaf) === nodeId;
+	}
+</script>
+
+<div class="shrink-0 border-t border-border bg-muted/20 px-3 py-2">
+	<div class="mb-1.5 flex items-center gap-2 text-micro text-muted-foreground">
+		<Icon name="git-branch" size={12} />
+		<span class="font-semibold uppercase tracking-wide">Branches</span>
+		<span>{tree.nodes.filter((node) => !node.deleted).length} nodes</span>
+		{#if tree.dirtyCount > 0}
+			<span class="rounded-full bg-warning/15 px-1.5 py-0.5 text-warning">
+				{tree.dirtyCount} stale
+			</span>
+		{/if}
+		{#if tree.step}
+			<span class="rounded-full bg-info/15 px-1.5 py-0.5 text-info">
+				{tree.step.done}/{tree.step.total} stepped
+			</span>
+		{/if}
+		{#if tree.selectedNodeId && tree.selectedNodeId !== tree.activeLeaf}
+			<span class="truncate">
+				· replying under {tree.selectedNodeId.slice(0, 8)}
+			</span>
+		{/if}
+	</div>
+	<div class="flex gap-1.5 overflow-x-auto pb-0.5">
+		{#each tree.leaves as leaf, index (leaf.id)}
+			<button
+				type="button"
+				disabled={tree.busy}
+				onclick={() => void tree.setActiveLeaf(leaf.id)}
+				class={cn(
+					'flex max-w-48 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-caption transition-colors disabled:opacity-50',
+					isSelected(leaf.id)
+						? 'border-primary bg-primary/10 text-foreground'
+						: 'border-border bg-card text-muted-foreground hover:text-foreground',
+				)}
+				title={leaf.label ?? leaf.id}
+			>
+				{#if isSelected(leaf.id)}
+					<Icon name="check" size={11} class="shrink-0 text-primary" />
+				{/if}
+				<span class="truncate">{leafLabel(leaf, index)}</span>
+				{#if leaf.dirty}
+					<span class="size-1.5 shrink-0 rounded-full bg-warning" title="Contains stale replies"
+					></span>
+				{/if}
+			</button>
+		{:else}
+			<span class="text-caption text-muted-foreground">
+				No branches yet. Send a prompt to create the first one.
+			</span>
+		{/each}
+		{#if tree.pool.length > 0}
+			<span class="ml-1 flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
+				<Icon name="archive" size={11} />
+				{tree.pool.length} grafted
+			</span>
+		{/if}
+	</div>
+	{#if tree.error}
+		<p class="mt-1.5 flex items-center gap-1 text-micro text-error">
+			<Icon name="alert-triangle" size={11} />
+			<span class="truncate">{tree.error}</span>
+			<button type="button" class="underline" onclick={() => void tree.refresh()}>retry</button>
+		</p>
+	{/if}
+</div>

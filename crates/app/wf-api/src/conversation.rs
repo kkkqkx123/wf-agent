@@ -39,7 +39,7 @@ mod tests;
 
 pub use query::{dirty_list, path_messages, snapshot, PathEntry, SessionSnapshot};
 pub use step::{start_step, StepHandle, StepMode, StepRequest};
-pub use store::{create_session, load_or_adopt, require_tree, save_tree};
+pub use store::{create_session, load_or_adopt, require_tree, save_tree, session_directory};
 pub use stream::subscribe;
 pub use surgery::{
     acknowledge_reply, attach_graft, delete_node, delete_session, detach_subtree, discard_reply,

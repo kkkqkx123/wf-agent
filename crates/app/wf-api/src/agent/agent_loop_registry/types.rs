@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use wf_types::conversation::SessionShape;
 use wf_types::execution::ExecutionType;
 use wf_types::ExecutionStatus;
 
@@ -54,6 +55,11 @@ pub struct AgentLoopSummary {
     /// this so multi-directory servers never mix projects.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// Conversation shape of a chat session. Agent runs and chat records that
+    /// have not served a turn yet leave it absent; a chat record is pinned to
+    /// `linear` or `tree` on its first write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_shape: Option<SessionShape>,
 }
 
 /// Iteration detail for agent loop history.

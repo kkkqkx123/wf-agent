@@ -13,6 +13,7 @@
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import ExecutionInspector from '#lib/components/domain/ExecutionInspector.svelte';
 	import SessionInspector from '#lib/components/domain/SessionInspector.svelte';
+	import ConversationSessionDetail from '#lib/components/domain/ConversationSessionDetail.svelte';
 	import { isExecutionTab, type ExecutionTab } from '#lib/config/execution-tabs';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import {
@@ -592,8 +593,10 @@
 			class="h-full rounded-lg border border-border bg-card"
 		>
 			<div class="h-full overflow-hidden rounded-lg border border-border bg-card">
-				{#if unified && (unified.executionType === 'agent' || unified.executionType === 'chat')}
+				{#if unified && unified.executionType === 'agent'}
 					<SessionInspector sessionId={unified.executionId} />
+				{:else if unified && unified.executionType === 'chat'}
+					<ConversationSessionDetail sessionId={unified.executionId} shape={unified.shape} />
 				{:else if execution}
 					<ExecutionInspector
 						{execution}

@@ -38,6 +38,8 @@ export interface Execution {
 	rerunOf?: string | null;
 	/** Debug marker for direct subworkflow runs. Metadata only. */
 	debug?: boolean | null;
+	/** Chat entry a chat execution belongs to; absent for other engines. */
+	shape?: SessionShape | null;
 }
 
 /** Which engine owns an execution. */
@@ -45,6 +47,12 @@ export type ExecutionKind = 'workflow' | 'agent' | 'chat';
 
 /** Which executor ran a session. */
 export type SessionExecutorType = 'agent' | 'chat' | 'workflow';
+
+/** Which entry a chat session was created through. */
+export type SessionShape = 'linear' | 'tree';
+
+/** UI-facing instance kind: tree is a chat session with a tree shape. */
+export type ConversationViewKind = 'agent' | 'chat' | 'tree' | 'workflow';
 
 /** One execution as referenced from a hierarchy view. */
 export interface ExecutionRef {
@@ -481,6 +489,8 @@ export interface AgentLoop {
 	status: string;
 	/** Which executor ran the session. */
 	executionType: SessionExecutorType;
+	/** Chat entry the session was pinned to; absent for agent runs. */
+	shape?: SessionShape | null;
 	iteration: number;
 	maxIterations: number;
 	model: string;

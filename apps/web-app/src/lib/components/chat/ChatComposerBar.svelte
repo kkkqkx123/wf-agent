@@ -3,7 +3,7 @@
 	import WorkflowInputForm from '#lib/components/chat/WorkflowInputForm.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import DecisionMap from '#lib/components/chat/DecisionMap.svelte';
-	import { chatStream } from '#lib/stores/stream-run.svelte';
+	import TreeBranchBar from '#lib/components/chat/TreeBranchBar.svelte';
 	import { NEW_SESSION } from '#lib/stores/sessions.svelte';
 	import { getLocale, t, type MessageKey } from '#lib/i18n';
 	import {
@@ -191,7 +191,13 @@
 			: ''} {fullscreen ? 'flex h-full min-h-0 flex-col' : ''}"
 		style:height={composerHeight !== null && !fullscreen ? `${composerHeight}px` : undefined}
 	>
-		<DecisionMap {controller} />
+		{#if controller.viewKind === 'tree'}
+			{#if selectedId}
+				<TreeBranchBar {controller} />
+			{/if}
+		{:else}
+			<DecisionMap {controller} />
+		{/if}
 		<div
 			class="rounded-xl border border-border bg-muted/30 p-2.5 {composerHeight !== null &&
 			!fullscreen
@@ -204,7 +210,8 @@
 				bind:agent={controller.agentId}
 				bind:workflow={controller.workflowId}
 				bind:executionType={controller.executionType}
-				busy={chatStream.active}
+				lockExecutionType={selectedId !== null}
+				busy={controller.busy}
 				draftKey={selectedId ?? NEW_SESSION}
 				{suggestions}
 				showSuggestions={controller.showStarters}
@@ -213,7 +220,7 @@
 				onToggleFullscreen={toggleFullscreen}
 				onResetHeight={resetHeight}
 				onsend={handleSend}
-				onstop={() => chatStream.stop()}
+				onstop={() => controller.stop()}
 				oncommand={(action, arg) => controller.COMMANDS[action](arg)}
 				onSuggestionSelect={(suggestion) => {
 					pendingStarterId = suggestion.id ?? null;

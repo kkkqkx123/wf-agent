@@ -233,6 +233,14 @@ pub struct CodeContextConfigInput {
     pub transport_mode: Option<String>,
     pub base_url: Option<String>,
     pub managed_binary: Option<String>,
+    /// Component store id providing the managed binary.
+    pub component: Option<String>,
+    /// Version pinned for the managed binary; absent follows the store.
+    pub component_version: Option<String>,
+    /// Refuse the bare-name fallback.
+    pub require_component: Option<bool>,
+    /// Fetch the release at startup when the component is missing.
+    pub auto_install: Option<bool>,
     pub managed_port: Option<u16>,
     pub managed_startup_timeout_ms: Option<u64>,
     pub managed_max_restarts: Option<u32>,
@@ -284,10 +292,59 @@ fn parse_transport_mode(raw: Option<&str>) -> ConfigResult<wf_integration::Trans
     }
 }
 
+/// Component keys shared by both integrating sections. A blank component id
+/// disables the store, which is the documented way to keep resolving by bare
+/// name; every other component key then has nothing to attach to.
+fn validate_component_keys(
+    section: &str,
+    component: Option<&str>,
+    version: Option<&str>,
+    require: Option<bool>,
+    auto_install: Option<bool>,
+) -> ConfigResult<()> {
+    let declared = component.is_some();
+    let component = component.map(str::trim).unwrap_or("");
+    if !component.is_empty() {
+        wf_integration::component::validate_id(component)
+            .map_err(|error| ConfigError::Validation(format!("{section} {error}")))?;
+    }
+    if let Some(version) = version {
+        let trimmed = version.trim();
+        if trimmed.is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "{section} componentVersion must not be blank"
+            )));
+        }
+        wf_integration::component::validate_version(trimmed)
+            .map_err(|error| ConfigError::Validation(format!("{section} {error}")))?;
+    }
+    // An absent id keeps the section default; a declared blank id disables the
+    // store, and then the other component keys have nothing to attach to.
+    let disabled = declared && component.is_empty();
+    if disabled && (require == Some(true) || version.is_some() || auto_install == Some(true)) {
+        return Err(ConfigError::Validation(format!(
+            "{section} component keys need a component id; omit them to keep the bare-name fallback"
+        )));
+    }
+    if auto_install == Some(true) && version.is_none_or(|value| value.trim().is_empty()) {
+        return Err(ConfigError::Validation(format!(
+            "{section} autoInstall needs componentVersion: the release to fetch must be explicit"
+        )));
+    }
+    Ok(())
+}
+
 pub fn validate_code_context_config(input: &CodeContextConfigInput) -> ConfigResult<()> {
     use wf_integration::TransportMode;
     let enabled = input.enabled.unwrap_or(false);
     let mode = parse_transport_mode(input.transport_mode.as_deref())?;
+    validate_component_keys(
+        "code-context",
+        input.component.as_deref(),
+        input.component_version.as_deref(),
+        input.require_component,
+        input.auto_install,
+    )?;
     if enabled {
         match mode {
             TransportMode::External => {
@@ -400,6 +457,20 @@ pub fn transform_code_context_config(
                     (!trimmed.is_empty()).then(|| trimmed.to_string())
                 })
                 .unwrap_or(defaults.transport.managed_binary),
+            component: input
+                .component
+                .map(|id| id.trim().to_string())
+                .unwrap_or(defaults.transport.component),
+            component_version: input.component_version.and_then(|version| {
+                let trimmed = version.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            }),
+            require_component: input
+                .require_component
+                .unwrap_or(defaults.transport.require_component),
+            auto_install: input
+                .auto_install
+                .unwrap_or(defaults.transport.auto_install),
             managed_port: input
                 .managed_port
                 .unwrap_or(defaults.transport.managed_port),
@@ -456,6 +527,14 @@ pub fn transform_code_context_config(
 pub struct RemoteToolConfigInput {
     pub enabled: Option<bool>,
     pub binary: Option<String>,
+    /// Component store id providing the CLI.
+    pub component: Option<String>,
+    /// Version pinned for the CLI; absent follows the store.
+    pub component_version: Option<String>,
+    /// Refuse the bare-name fallback.
+    pub require_component: Option<bool>,
+    /// Fetch the release at startup when the component is missing.
+    pub auto_install: Option<bool>,
     pub default_connection: Option<String>,
     pub allowed_connections: Option<Vec<String>>,
     pub timeout_ms: Option<u64>,
@@ -469,6 +548,13 @@ pub struct RemoteToolConfigInput {
 }
 
 pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResult<()> {
+    validate_component_keys(
+        "remote-tool",
+        input.component.as_deref(),
+        input.component_version.as_deref(),
+        input.require_component,
+        input.auto_install,
+    )?;
     if let Some(binary) = input.binary.as_deref() {
         if binary.trim().is_empty() {
             return Err(ConfigError::Validation(
@@ -550,6 +636,15 @@ pub fn transform_remote_tool_config(
     let config = wf_integration::RemoteToolConfig {
         enabled: input.enabled.unwrap_or(false),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
+        component: input
+            .component
+            .map(|id| id.trim().to_string())
+            .unwrap_or(defaults.component),
+        component_version: blank_to_none(input.component_version),
+        require_component: input
+            .require_component
+            .unwrap_or(defaults.require_component),
+        auto_install: input.auto_install.unwrap_or(defaults.auto_install),
         default_connection: blank_to_none(input.default_connection),
         allowed_connections: input
             .allowed_connections
@@ -807,5 +902,65 @@ mod tests {
         );
         assert!(config.proxy_excluded("execute_in_session"));
         assert_eq!(config.refresh_interval_secs, Some(60));
+    }
+
+    #[test]
+    fn component_keys_are_validated_for_both_sections() {
+        let config = transform_code_context_config(CodeContextConfigInput::default()).unwrap();
+        assert_eq!(config.transport.component, "code-context");
+        assert_eq!(config.transport.managed_binary, "cce");
+        assert!(!config.transport.require_component);
+        assert!(!config.transport.auto_install);
+
+        let pinned = transform_code_context_config(CodeContextConfigInput {
+            enabled: Some(true),
+            transport_mode: Some("managed".into()),
+            component_version: Some("0.1.0".into()),
+            require_component: Some(true),
+            auto_install: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(pinned.transport.component_version.as_deref(), Some("0.1.0"));
+        assert!(pinned.transport.require_component);
+        assert!(pinned.transport.auto_install);
+        assert_eq!(
+            pinned.transport.component_request().version.as_deref(),
+            Some("0.1.0")
+        );
+
+        let cases = [
+            CodeContextConfigInput {
+                component: Some("  ".into()),
+                require_component: Some(true),
+                ..Default::default()
+            },
+            CodeContextConfigInput {
+                auto_install: Some(true),
+                ..Default::default()
+            },
+            CodeContextConfigInput {
+                component_version: Some("   ".into()),
+                ..Default::default()
+            },
+            CodeContextConfigInput {
+                component: Some("../escape".into()),
+                ..Default::default()
+            },
+        ];
+        for input in cases {
+            assert!(
+                transform_code_context_config(input).is_err(),
+                "component keys must not accept an unusable combination"
+            );
+        }
+
+        let remote = transform_remote_tool_config(RemoteToolConfigInput::default()).unwrap();
+        assert_eq!(remote.component, "ssh-wrapper");
+        assert!(transform_remote_tool_config(RemoteToolConfigInput {
+            auto_install: Some(true),
+            ..Default::default()
+        })
+        .is_err());
     }
 }

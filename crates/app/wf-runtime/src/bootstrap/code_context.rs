@@ -105,7 +105,7 @@ pub async fn start_managed_service(
     service: &CodeContextService,
     workspace_root: &Path,
 ) -> Result<RunningSidecar, String> {
-    let config = service.config();
+    let mut config = service.config();
     let endpoint = service
         .endpoint()
         .ok_or_else(|| "managed service address was not resolved".to_string())?;
@@ -114,6 +114,11 @@ pub async fn start_managed_service(
         .next()
         .and_then(|port| port.parse::<u16>().ok())
         .ok_or_else(|| format!("managed service address '{endpoint}' carries no port"))?;
+    // Resolve before preparing anything: a missing or wrong binary must be
+    // reported as a component problem, not as a service that failed to start.
+    let resolved = super::component::resolve_for(config.transport.component_request()).await?;
+    config.transport.managed_binary = resolved.path.to_string_lossy().into_owned();
+    service.attach_component(super::component::status_of(&resolved));
     let data_dir = wf_config::layout::ensure_project_code_context_dir(workspace_root)
         .map_err(|e| format!("code-context data directory not usable: {e}"))?;
     let spec = wf_integration::prepare_managed_service(&config, port, &data_dir)?;

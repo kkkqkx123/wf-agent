@@ -1,5 +1,6 @@
 mod api_context;
 mod code_context;
+mod component;
 mod config;
 #[cfg(feature = "file-checkpoint")]
 mod file_checkpoint;

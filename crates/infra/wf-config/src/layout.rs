@@ -65,6 +65,34 @@ pub const TMP_DIR: &str = "tmp";
 /// control.
 pub const CODE_CONTEXT_DIR: &str = "code-context";
 
+/// External component store: executables the integrations spawn (code-context
+/// server, ssh-wrapper CLI). One store per machine: the binary is shared,
+/// while each workspace keeps its own index data under `.wf/code-context`.
+pub const COMPONENTS_DIR: &str = "components";
+
+/// Default component store root, before `WF_COMPONENTS_ROOT`. Host-global on
+/// purpose: the same executable serves every workspace, so resolving a
+/// per-workspace copy would reintroduce the version drift this layer removes.
+/// Personal use lands under the XDG data directory; service deployments pin
+/// the path through the environment file.
+pub fn default_components_root() -> std::path::PathBuf {
+    if let Some(base) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
+        return std::path::PathBuf::from(base)
+            .join("wf")
+            .join(COMPONENTS_DIR);
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+        return std::path::PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("wf")
+            .join(COMPONENTS_DIR);
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(PROJECT_WF_DIR).join(COMPONENTS_DIR))
+        .unwrap_or_else(|_| std::path::PathBuf::from(COMPONENTS_DIR))
+}
+
 /// Content of the `.gitignore` maintained inside each volatile directory:
 /// ignore everything but keep the ignore file itself tracked-ignored.
 pub const VOLATILE_GITIGNORE_CONTENT: &str = "*\n!.gitignore\n";

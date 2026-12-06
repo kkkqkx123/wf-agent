@@ -88,6 +88,7 @@
 - `[list_files]`：`workspace_dir`、`max_results`、`enable_ignore`
 - `[shell]`：`workspace_dir`、`max_timeout_ms`、`allowed_commands`、`denied_commands`、`read_commands`、`write_commands`
 - `[code_context]`：代码上下文服务配置（文件折叠与检索工具）。主开关 `enabled`；传输 `transport_mode`（`external` 走 `base_url`，`managed` 拉起 `managed_binary` 并用 `managed_port`/`managed_startup_timeout_ms`/`managed_max_restarts`/`managed_log_level` 托管，最后一项只映射子进程 `RUST_LOG`）、`timeout_ms`、`auth_token_env`（承载 Bearer 令牌的环境变量名，声明不含密钥）；折叠 `fold_min_tokens`/`fold_max_tokens`/`fold_max_items`/`fold_max_retries`/`fold_total_budget_ms`；检索 `default_project_id`/`default_limit`/`max_results`；项目供给 `supply_mode`（`managed` 由运行时解析/创建 workspace 项目并触发首次索引，`external` 由部署方负责；未声明时按 `transport_mode` 派生）、`managed_watch`（托管供给下由服务侧 watch 维护增量索引）、`watch_timeout_ms`。
+  - 组件解析：`component`（默认 `code-context`，空串关闭仓储）、`component_version`（钉住版本，缺省跟随仓储指针）、`require_component`（禁止裸名回退）、`auto_install`（缺失时由服务进程下载该版本）。`managed_binary` 从此只表示"显式绝对路径覆盖"，裸名仅在未开启 `require_component` 时作为最后回退并留 warn。
   - 托管模式的数据目录固定为 `{project_root}/.wf/code-context`，由监督任务持有的单实例锁 `runtime.lock` 保护：锁在监督任务启动时抢占、彻底停止时释放，重试期间保持独占。
   - 子进程 stdout/stderr 由监督器通过管道并发读取：每行原样转发到宿主 stderr，由服务管理器的 stderr 捕获承担长期留存与轮转；同时写入监督器持有的有界内存尾部，启动失败、就绪超时和意外退出的告警附带最近若干行。数据目录不再产生子进程日志文件，旧版本遗留的日志文件不再读取或迁移；删除数据目录等于重建索引缓存。
   - 项目与索引状态（未解析 / 解析中 / 索引中 / 已就绪 / 失败）、健康结论、断路器与子进程相位都可通过 `GET /api/v1/system/code-context` 只读查看；该端点不触发探测、不改变断路器状态。
@@ -95,8 +96,9 @@
     `POST .../dead-letters/retry`（可为空 `files` 表示全部）、`POST .../dead-letters/acknowledge`（可限定 `module`）
     执行重试与确认，`POST /api/v1/system/code-context/reindex` 重新跑当前 workspace 的全量索引——索引失败不会自动重试，
     这个动作是唯一的人工恢复入口（外部供给模式下被拒绝，重索引归属在部署方）。
+- `[remote_tool]`：远端工具后端（ssh-wrapper CLI）配置。`enabled`、`binary`（绝对路径为显式覆盖，裸名仅作回退）、`component`（默认 `ssh-wrapper`）、`component_version`、`require_component`、`auto_install` 的语义与 `[code_context]` 一致；此外还有 `default_connection`、`allowed_connections`（连接白名单）、`timeout_ms`、`config_path`、`max_output_bytes`、`no_cache`、`proxy_enabled`（同名代理）、`proxy_remote_root`、`proxy_except`、`refresh_interval_secs`。组件解析失败或版本探测不符时不注册远端工具，本地工具保持可用。
 - `[network]`：network 工具组的搜索后端与抓取传输配置，见下文；未声明时使用内置 DuckDuckGo 搜索后端和默认抓取参数
-- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`network` 六个段，段名拼写错误不会被静默忽略
+- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`remote_tool`、`network` 七个段，段名拼写错误不会被静默忽略
 
 ### network 搜索后端
 

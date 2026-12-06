@@ -32,6 +32,10 @@ START_SERVICE="${START_SERVICE:-no}"     # yes|no: start after install
 FETCH="${FETCH:-no}"                     # yes: download via fetch-package.sh first
 PACKAGE_VERSION="${PACKAGE_VERSION:-}"   # default: workspace version
 PACKAGE_MODULE="${PACKAGE_MODULE:-server}"
+FETCH_COMPONENTS="${FETCH_COMPONENTS:-no}"       # yes: install runtime components too
+COMPONENTS_ROOT="${COMPONENTS_ROOT:-$DATA_DIR/components}"
+COMPONENT_VERSIONS="${COMPONENT_VERSIONS:-}"     # id=version[,id=version]
+COMPONENT_BASE_URL="${COMPONENT_BASE_URL:-}"     # release host override (default: GitHub)
 BIN_SRC_DIR="${BIN_SRC_DIR:-}"           # artifact dir (local build or fetched)
 STATIC_SRC="${STATIC_SRC:-}"             # web build dir; empty lets the script probe
 INSTALL_CLI="${INSTALL_CLI:-no}"        # yes: also install wf/wf-mini/wf-headless/wf-debug
@@ -195,8 +199,37 @@ if [[ "$SKIP_CONFIG" != "yes" ]]; then
     fi
     if [[ "$env_is_new" == "1" ]]; then
         sed -i "s|^WF_STORAGE_SQLITE_DB_PATH=$|WF_STORAGE_SQLITE_DB_PATH=$DATA_DIR/workflow.db|" "$CONFIG_DIR/wf-server.env"
+        sed -i "s|^WF_COMPONENTS_ROOT=$|WF_COMPONENTS_ROOT=$COMPONENTS_ROOT|" "$CONFIG_DIR/wf-server.env"
         echo "Pinned path anchors in $CONFIG_DIR/wf-server.env"
     fi
+fi
+
+# Optional component provisioning. The store lives under DATA_DIR, which the
+# service unit already owns, so no unit change is needed. Installing here is
+# a convenience: the same store can also be filled by the service itself when
+# a section enables automatic installation.
+if [[ "$FETCH_COMPONENTS" == "yes" ]]; then
+    [[ -n "$COMPONENT_VERSIONS" ]] || {
+        echo "ERROR: FETCH_COMPONENTS=yes needs COMPONENT_VERSIONS=id=version[,id=version]" >&2
+        exit 1
+    }
+    IFS=',' read -r -a component_pairs <<< "$COMPONENT_VERSIONS"
+    for pair in "${component_pairs[@]}"; do
+        component_id="${pair%%=*}"
+        component_version="${pair#*=}"
+        if [[ "$component_id" == "$pair" || -z "$component_version" ]]; then
+            echo "ERROR: COMPONENT_VERSIONS entries must look like id=version (got: $pair)" >&2
+            exit 1
+        fi
+        component_args=(--component "$component_id" --version "$component_version" --root "$COMPONENTS_ROOT")
+        if [[ -n "$COMPONENT_BASE_URL" ]]; then
+            component_args+=(--base-url "$COMPONENT_BASE_URL")
+        fi
+        "$SCRIPT_DIR/fetch-components.sh" "${component_args[@]}"
+    done
+    install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$COMPONENTS_ROOT"
+    chown -R "$SERVICE_USER:$SERVICE_GROUP" "$COMPONENTS_ROOT"
+    echo "Installed components under $COMPONENTS_ROOT"
 fi
 
 if [[ "$SKIP_UNIT" != "yes" ]]; then

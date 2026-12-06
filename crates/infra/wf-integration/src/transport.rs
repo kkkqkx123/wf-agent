@@ -11,6 +11,7 @@
 //! call. Failures are typed ([`ServiceError`]) so callers can tell an
 //! unreachable service from a rejected request.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -51,8 +52,19 @@ pub struct ServiceTransport {
     /// Service base URL. Required when enabled with external transport.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
-    /// Service binary launched in managed mode.
+    /// Service binary launched in managed mode. An absolute path pins the
+    /// binary and skips component resolution; a bare name is only a fallback.
     pub managed_binary: String,
+    /// Component store id providing the binary. Empty disables the store.
+    pub component: String,
+    /// Version pinned by configuration; absent follows the store pointer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component_version: Option<String>,
+    /// Refuse the bare-name fallback: the binary must come from the store or
+    /// an absolute configured path.
+    pub require_component: bool,
+    /// Fetch the release at startup when the component is not installed yet.
+    pub auto_install: bool,
     /// Loopback port for the managed process (`0` picks an ephemeral one).
     pub managed_port: u16,
     /// Bound for managed process startup including readiness probing.
@@ -75,7 +87,11 @@ impl Default for ServiceTransport {
             timeout_ms: 60_000,
             transport_mode: TransportMode::External,
             base_url: None,
-            managed_binary: "cce-server".to_string(),
+            managed_binary: "cce".to_string(),
+            component: crate::component::CODE_CONTEXT_COMPONENT.to_string(),
+            component_version: None,
+            require_component: false,
+            auto_install: false,
             managed_port: 0,
             managed_startup_timeout_ms: 15_000,
             managed_max_restarts: 3,
@@ -93,6 +109,30 @@ impl ServiceTransport {
             let trimmed = url.trim().trim_end_matches('/');
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         })
+    }
+
+    /// Component request describing this transport: which store entry to
+    /// resolve, which version is pinned, and whether the bare-name fallback
+    /// is allowed.
+    pub fn component_request(&self) -> crate::component::ComponentRequest {
+        let binary = self.managed_binary.trim();
+        let path_override = Path::new(binary)
+            .is_absolute()
+            .then(|| PathBuf::from(binary));
+        crate::component::ComponentRequest {
+            id: self.component.trim().to_string(),
+            version: self
+                .component_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+            path_override,
+            fallback_binary: binary.to_string(),
+            require_store: self.require_component,
+            auto_install: self.auto_install,
+            verify: crate::component::verify_from_env(),
+        }
     }
 
     /// Bearer token declared by this transport, read from the environment

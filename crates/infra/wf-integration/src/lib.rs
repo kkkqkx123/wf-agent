@@ -1,6 +1,12 @@
 pub mod code_context;
+pub mod component;
 pub mod remote_tool;
 pub mod transport;
+
+pub use component::{
+    resolve_component, ComponentError, ComponentInstaller, ComponentInventory, ComponentRequest,
+    ComponentSource, ComponentStatus, ComponentStore, InstallRecord, ResolvedComponent,
+};
 
 pub use code_context::fold::{
     apply_fold_results, build_fold_notice, file_base_name, infer_language_hint,

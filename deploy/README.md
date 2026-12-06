@@ -12,6 +12,7 @@ deploy/
 │   ├── render-config.sh      # 目标机按层渲染配置（managed/settings/project）
 │   ├── bootstrap-dev.sh      # 开发自举渲染
 │   ├── fetch-package.sh      # 下载版本化产物包（基地址为占位符，见下）
+│   ├── fetch-components.sh   # 安装可选运行时组件（code-context / ssh-wrapper）
 │   ├── install-server.sh     # 服务端一键安装（root：用户/目录/产物/配置/单元）
 │   ├── install-cli.sh        # CLI 安装（普通用户：仅二进制落位）
 │   ├── build-frontend.sh     # 构建前端静态包到 apps/web-app/build/
@@ -85,7 +86,7 @@ deploy/
 
 ## 服务端安装（install-server.sh，root 运行）
 
-流程：可选下载 → 产物移动 → 托管配置渲染 → 路径锚定 → 单元安装。
+流程：可选下载 → 产物移动 → 托管配置渲染 → 路径锚定 → 组件安装（可选）→ 单元安装。
 
 1. 建系统用户/组 `wf`（shell 为 nologin，家目录在数据目录）。
 2. 建目录 `/etc/wf`、`/var/lib/wf`，属主 `wf:wf`，`0750`；umask 027。
@@ -118,6 +119,7 @@ deploy/
 | `PROJECT_ROOT` | 空 | 项目层配置来源；为空则单元不带 `--config` |
 | `SERVICE_USER` / `SERVICE_GROUP` | `wf` | 服务运行账户 |
 | `FETCH` / `PACKAGE_VERSION` / `BIN_SRC_DIR` | `no` | `yes` 时先下载；版本默认读 workspace；或直接指定产物目录 |
+| `FETCH_COMPONENTS` / `COMPONENT_VERSIONS` / `COMPONENTS_ROOT` / `COMPONENT_BASE_URL` | `no` / 空 / `$DATA_DIR/components` / 空 | 是否顺带安装运行时组件；`id=version[,id=version]`；仓储根；发布主机 |
 | `INSTALL_CLI` / `INSTALL_WEB` | `no` / `yes` | 是否连带 CLI 二进制 / 前端静态目录 |
 | `WEB_MODE` | `single` | 部署模式：`single` 页面与接口同端口；`nginx` nginx 托管页面并反代 API（多租户可选） |
 | `NGINX_SITE` | `/etc/nginx/sites-available/wf-agent` | nginx 模式渲染的站点路径 |
@@ -141,6 +143,54 @@ deploy/
 配套同名 `.sha256` 校验文件。校验严格默认：有校验文件必须通过；
 缺校验文件直接失败，仅 `--allow-missing-checksum` 可显式绕过并告警。
 版本默认从根 `Cargo.toml` 的 workspace 版本读取。
+
+## 组件安装（fetch-components.sh）
+
+运行时会有两个外部可执行文件按需拉起：`code-context`（托管 CCE 服务）
+与 `ssh-wrapper`（远端工具 CLI）。它们不随 `wf-agent` 发行包捆绑，而是装进
+一个**组件仓储**，由运行时按绝对路径解析：
+
+```
+<root>/<component>/current.json                  {"version":"X"}
+<root>/<component>/<version>/bin/<exe>
+<root>/<component>/<version>/install.json        id/version/target/binary/sha256
+```
+
+默认根是 `$XDG_DATA_HOME/wf/components`（无该变量时
+`~/.local/share/wf/components`）；服务部署把它钉在 `$DATA_DIR/components`
+（单元已拥有该目录，无需改 systemd 单元）。**一台机器一个仓储**：多个工作区
+共享同一份可执行文件，索引数据仍在各自的 `{project_root}/.wf/code-context`。
+
+制品走项目 release 页的公开资产，无需鉴权：
+`<host>/<owner>/<repo>/releases/download/v<version>/<component>-<version>-<os>-<arch>.tar.gz`
+与同名 `.sha256`。`WF_COMPONENT_BASE_URL` 默认 `https://github.com`，镜像
+保持同样的路径布局即可。
+
+```shell
+# 在线安装（默认校验 .sha256，缺失即失败）
+sudo ./deploy/scripts/fetch-components.sh --component code-context --version 0.1.0 \
+    --root /var/lib/wf/components
+
+# 镜像或离线目录（file:// 与在线同布局；扁平制品目录用 --from-dir）
+sudo ./deploy/scripts/fetch-components.sh --component all --version 0.5.0 \
+    --root /var/lib/wf/components --from-dir ./dist/components
+
+# 查看、回退、清理
+./deploy/scripts/fetch-components.sh --list --root /var/lib/wf/components
+./deploy/scripts/fetch-components.sh --component code-context --gc --root /var/lib/wf/components
+```
+
+`install-server.sh` 可用 `FETCH_COMPONENTS=yes` 加
+`COMPONENT_VERSIONS=code-context=0.1.0,ssh-wrapper=0.5.0` 一次装好；不装也能
+启动，运行时按配置决定是否允许缺失时自行下载（`auto_install` +
+`component_version`）。
+
+升级与回退只动指针：新版本装进新目录后重写 `current.json`，运行中的旧进程
+不受影响（Unix 上旧 inode 仍然有效），下次启动生效；回退把指针指回上一版，
+无需重新下载。`--uninstall` 拒绝删除当前版本，`--gc` 保留当前版与上一版。
+
+注意：组件目录若挂在 `noexec` 的文件系统上则无法执行；这是部署约束，脚本
+不会替你改挂载选项。
 
 ## 单机包（package-single.sh，无需 root）
 

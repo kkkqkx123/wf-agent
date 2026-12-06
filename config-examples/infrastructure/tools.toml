@@ -46,7 +46,11 @@
 # transport_mode = "external"            # external | managed
 # base_url = "http://127.0.0.1:9000"     # required when enabled with external transport
 # timeout_ms = 60000                     # per-call timeout
-# managed_binary = "cce-server"          # PATH lookup when relative
+# managed_binary = "cce"                 # absolute path pins the binary; a bare name only falls back
+# component = "code-context"             # component store id; "" disables the store
+# component_version = "0.1.0"            # pin a version; omitted follows the store pointer
+# require_component = true               # refuse the bare-name fallback
+# auto_install = true                    # fetch the pinned release when it is missing (needs component_version)
 # managed_port = 0                       # 0 picks an ephemeral loopback port
 # managed_startup_timeout_ms = 15000
 # managed_max_restarts = 3               # restarts after unexpected exits
@@ -63,6 +67,28 @@
 # default_project_id = 1                 # explicit override, not the source of truth
 # default_limit = 10
 # max_results = 100
+
+# Remote tool backend (ssh-wrapper CLI). Every call runs one short-lived
+# process, so nothing is supervised here; the component keys behave exactly as
+# in [code_context]. A missing binary or a version that disagrees with the
+# pinned one keeps the local tool registry intact.
+[remote_tool]
+# enabled = false
+# binary = "ssh-wrapper"                 # absolute path pins the binary; a bare name only falls back
+# component = "ssh-wrapper"
+# component_version = "0.5.0"
+# require_component = true
+# auto_install = true                    # needs component_version
+# default_connection = "box"             # used when a call names none
+# allowed_connections = ["box"]          # model-selected connections must be listed
+# timeout_ms = 30000
+# config_path = "/etc/wf/ssh-wrapper.toml"
+# max_output_bytes = 1048576
+# no_cache = false                       # true forces --no-cache (skips the daemon)
+# proxy_enabled = false                  # same-name local tools delegate to the backend
+# proxy_remote_root = "/srv/app"         # required when proxy_enabled
+# proxy_except = ["execute_in_session"]
+# refresh_interval_secs = 60             # omitted keeps the startup catalogue
 
 # Web search backends. When this whole section is absent, one DuckDuckGo
 # HTML backend named "duckduckgo" is used with the aggregation mode "all".

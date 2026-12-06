@@ -121,6 +121,10 @@ pub struct CodeContextStatus {
     pub breaker: Option<BreakerSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidecar: Option<SidecarStatus>,
+    /// Which executable was resolved for the managed process. Absent for
+    /// external transport, where the binary belongs to the deployment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<crate::component::ComponentStatus>,
 }
 
 /// Failure of one operational (maintenance) call.
@@ -187,6 +191,7 @@ pub struct CodeContextService {
     project: RwLock<ProjectState>,
     project_gate: tokio::sync::Mutex<()>,
     sidecar: Mutex<Option<SidecarStatusHandle>>,
+    component: Mutex<Option<crate::component::ComponentStatus>>,
 }
 
 impl CodeContextService {
@@ -263,6 +268,7 @@ impl CodeContextService {
             }),
             project_gate: tokio::sync::Mutex::new(()),
             sidecar: Mutex::new(None),
+            component: Mutex::new(None),
         }
     }
 
@@ -293,6 +299,17 @@ impl CodeContextService {
     /// Attach the supervisor status handle for diagnostics.
     pub fn attach_sidecar(&self, handle: SidecarStatusHandle) {
         self.lock_sidecar().replace(handle);
+    }
+
+    /// Record where the managed executable came from. Kept apart from the
+    /// sidecar state on purpose: one answers "is the process up", the other
+    /// "is this the build we meant to run".
+    pub fn attach_component(&self, status: crate::component::ComponentStatus) {
+        let mut slot = match self.component.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *slot = Some(status);
     }
 
     /// Record why the managed process could not be started. The service
@@ -382,6 +399,7 @@ impl CodeContextService {
             project,
             availability,
             sidecar: self.sidecar_snapshot(),
+            component: self.component_snapshot(),
         }
     }
 
@@ -461,7 +479,8 @@ impl CodeContextService {
             ProjectState::Failed { reason, .. } => Err(format!(
                 "code-context project is unavailable: {reason}; the index is not retried automatically, use the reindex action"
             )),
-            ProjectState::NotSupplied | ProjectState::Unresolved { .. }
+            ProjectState::NotSupplied
+            | ProjectState::Unresolved { .. }
             | ProjectState::Resolving => {
                 if !config.enabled {
                     return Err("code-context service is disabled".to_string());
@@ -945,6 +964,13 @@ impl CodeContextService {
             Err(poisoned) => poisoned.into_inner().clone(),
         };
         Some(status)
+    }
+
+    fn component_snapshot(&self) -> Option<crate::component::ComponentStatus> {
+        match self.component.lock() {
+            Ok(slot) => slot.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 
     fn set_project(&self, state: ProjectState) {

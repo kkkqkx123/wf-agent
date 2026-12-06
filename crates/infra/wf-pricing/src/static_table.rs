@@ -120,28 +120,6 @@ impl LiteLlmModel {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn maps_distinct_1h_cache_write_rate() {
-        let model = LiteLlmModel {
-            input_cost_per_token: 0.000003,
-            output_cost_per_token: 0.000015,
-            cache_read_input_token_cost: Some(0.0000003),
-            cache_creation_input_token_cost: Some(0.00000375),
-            cache_creation_input_token_cost_5m: Some(0.00000375),
-            cache_creation_input_token_cost_above_1hr: Some(0.000006),
-            tiered_pricing: None,
-        };
-        let resolved = model.to_resolved();
-        assert_eq!(resolved.pricing.cache_write_5m_per_mtok, Some(3.75));
-        assert_eq!(resolved.pricing.cache_write_1h_per_mtok, Some(6.0));
-        assert_eq!(resolved.scope, CacheTokenScope::SeparateFromPrompt);
-    }
-}
-
 /// Resolver backed by the embedded LiteLLM public pricing table.
 pub struct StaticPricingResolver {
     table: HashMap<ModelKey, ResolvedPricing>,
@@ -183,5 +161,27 @@ impl PricingResolver for StaticPricingResolver {
             .get(&ModelKey::new(provider, model))
             .or_else(|| self.table.get(&ModelKey::new(None, model)))
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_distinct_1h_cache_write_rate() {
+        let model = LiteLlmModel {
+            input_cost_per_token: 0.000003,
+            output_cost_per_token: 0.000015,
+            cache_read_input_token_cost: Some(0.0000003),
+            cache_creation_input_token_cost: Some(0.00000375),
+            cache_creation_input_token_cost_5m: Some(0.00000375),
+            cache_creation_input_token_cost_above_1hr: Some(0.000006),
+            tiered_pricing: None,
+        };
+        let resolved = model.to_resolved();
+        assert_eq!(resolved.pricing.cache_write_5m_per_mtok, Some(3.75));
+        assert_eq!(resolved.pricing.cache_write_1h_per_mtok, Some(6.0));
+        assert_eq!(resolved.scope, CacheTokenScope::SeparateFromPrompt);
     }
 }

@@ -15,6 +15,10 @@
 # - Draft samples whose name contains ".example." copy with that segment
 #   removed so the output is a loadable filename (loaders skip ".example."
 #   names, so samples must be renamed before they can take effect).
+# - Schema-reference samples are never synced: they document a struct owned
+#   by host code and are not deployable configuration, so copying them in
+#   (with ".example" stripped) would put a file nobody loads into a
+#   production directory that render-config.sh copies verbatim.
 # - Markdown docs, the plugins/ contract tree (samples plus build output),
 #   credential stores and local state are never synced.
 
@@ -44,11 +48,34 @@ report() {
     fi
 }
 
+# Sources that are field references rather than loadable files. Paths are
+# relative to the repository root and compared exactly.
+SCHEMA_ONLY_SOURCES=(
+    "config-examples/infrastructure/rag-index.example.toml"
+    "config-examples/infrastructure/rag-query.example.toml"
+    "config-examples/infrastructure/rag-router.example.toml"
+    "config-examples/infrastructure/rag-synthesis.example.toml"
+)
+
+is_schema_only() {
+    local rel="${1#$REPO_ROOT/}"
+    local entry
+    for entry in "${SCHEMA_ONLY_SOURCES[@]}"; do
+        if [[ "$entry" == "$rel" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Sync one file. Strips a single ".example" segment from the destination
 # name when present (mcp-settings.example.json -> mcp-settings.json).
 sync_file() {
     local src="$1"
     local dst="$2"
+    if is_schema_only "$src"; then
+        return 0
+    fi
     echo "$dst" >> "$PRODUCED_LIST"
     if [[ "$CHECK" == "1" ]]; then
         if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then

@@ -432,10 +432,14 @@ impl WfClient {
     }
 
     /// Typed execution resume (`POST /api/v1/executions/{id}/resume`).
+    ///
+    /// The endpoint accepts an optional payload of variable overrides. This
+    /// helper resumes with the values already on the record; callers that
+    /// patch variables go through the generated client with a body.
     pub async fn resume_execution(&self, id: &str) -> ClientResult<serde_json::Value> {
         let envelope = self
             .generated
-            .handle_resume(id)
+            .handle_resume(id, None)
             .await
             .map_err(map_typed_error)?;
         unwrap_generated_envelope(envelope.into_inner())

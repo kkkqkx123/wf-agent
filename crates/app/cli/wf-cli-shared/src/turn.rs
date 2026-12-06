@@ -148,6 +148,9 @@ impl TurnParams {
             loop_max_iterations_cap: None,
             cycle_max_revisits_per_node: None,
             debug: None,
+            // The policy gate stays off unless a caller declares rules; the
+            // CLI never does, so the run behaves as before.
+            policy: None,
         }
     }
 

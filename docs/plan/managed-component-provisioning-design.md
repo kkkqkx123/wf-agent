@@ -274,6 +274,7 @@
 * `deploy/env/wf-server.env.template`：补 `WF_COMPONENTS_ROOT` / `WF_COMPONENT_BASE_URL` / `WF_COMPONENTS_VERIFY`。
 * `deploy/README.md`：新增"组件安装"一节，说明布局、在线/离线安装、升级回退、`noexec` 与"一个机器一个仓储"。
 * `config-examples/infrastructure/tools.toml`：两个段补新键的注释示例；`deploy/templates/` 由 `scripts/sync-deploy.sh` 生成，不手改。
+* `scripts/sync-deploy.sh`：显式排除 `rag-*.example.toml` 这类**字段参考**样例。它们描述的是宿主代码里的结构体而非 wf-config 文件域，去掉 `.example` 落到 `deploy/templates/` 后会被 `render-config.sh` 原样拷进生产配置目录，成为一个没人读的文件——同步规则堵住这条路径，`--check` 也随之从"报 4 个缺失"回到一致。
 
 ---
 
@@ -317,7 +318,7 @@
 * 配置：两个段的默认值、非法组合（空 id + 其他键、`auto_install` 无版本、非法 id/版本）、转换后请求字段。
 * 运行期安装判定：缺失与"指针落后于钉住版本"可触发安装；完整性失败、记录损坏不触发。
 * 部署脚本：`bash -n`；离线 `--from-dir` 安装；`file://` 镜像安装；`--list` / `--gc` / 拒绝卸载当前版本；校验和不符失败。
-* 编译：`cargo check -p wf-integration -p wf-config -p wf-runtime -p wf-api -p wf-server --all-targets`、`cargo clippy`（改动 crate）、`bash scripts/sync-deploy.sh --check`。
+* 编译：`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets`、`cargo fmt --all -- --check`、`bash scripts/sync-deploy.sh --check`。工作区级门禁顺带清掉了两处既有阻塞：`wf-client` 的 `resume` 调用未跟上服务端新增的可选 body（改为空 body 恢复，保留旧语义），以及 `wf-workflow` 一处冗余闭包。
 * 手工：本地构建 CCE 制品 → `fetch-components.sh --from-dir` 安装 → 托管启动确认日志中的绝对路径与来源 → 换版本重启确认指针生效 → 删二进制确认终态文案。
 
 ---

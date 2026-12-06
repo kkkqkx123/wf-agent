@@ -27,7 +27,7 @@
 		type="button"
 		onclick={ontoggle}
 		aria-expanded={open}
-		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
 		<Icon
 			name={group.kind === 'edit' ? 'file' : 'search'}

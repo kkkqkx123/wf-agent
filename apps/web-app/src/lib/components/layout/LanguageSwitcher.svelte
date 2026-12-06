@@ -24,7 +24,7 @@
 <DropdownMenu {items} label={t('common.language')}>
 	{#snippet trigger()}
 		<span
-			class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 		>
 			<span lang={current}>{LABELS[current]}</span>
 			<Icon name="chevron-down" size={13} />

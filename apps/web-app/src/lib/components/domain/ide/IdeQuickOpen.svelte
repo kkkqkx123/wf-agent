@@ -329,8 +329,8 @@
 							onmouseenter={() => (rawIndex = index)}
 							class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors {index ===
 							activeIndex
-								? 'bg-accent text-accent-foreground'
-								: 'hover:bg-accent/60'}"
+								? 'bg-[hsl(var(--state-selected))] text-foreground'
+								: 'hover:bg-[hsl(var(--state-hover))]'}"
 						>
 							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />
 							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>

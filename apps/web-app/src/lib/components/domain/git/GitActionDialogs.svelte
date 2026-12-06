@@ -101,7 +101,7 @@
 					workbench.helpOpen = false;
 					void workbench.runActionId(binding.id);
 				}}
-				class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-micro hover:bg-accent/50"
+				class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-micro hover:bg-[hsl(var(--state-hover))]"
 			>
 				<span
 					>{binding.name}

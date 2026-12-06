@@ -94,7 +94,7 @@ vi.mock('#lib/services/pty', () => ({
 	})),
 }));
 
-import { PtySessionStore, ptyStoreFor } from '#lib/stores/pty-session.svelte';
+import { ptyStoreFor } from '#lib/stores/pty-session.svelte';
 
 function installLocalStorage(): void {
 	const data = new Map<string, string>();

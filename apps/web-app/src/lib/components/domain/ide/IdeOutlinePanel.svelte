@@ -178,7 +178,7 @@
 				<button
 					type="button"
 					onclick={() => jump(symbol.line)}
-					class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent"
+					class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-[hsl(var(--state-hover))]"
 					style:padding-left={`${8 + symbol.depth * 12}px`}
 				>
 					<Icon name={iconFor(symbol.kind)} size={12} class="shrink-0 text-muted-foreground" />

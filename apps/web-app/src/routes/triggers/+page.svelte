@@ -237,7 +237,7 @@
 	];
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.triggers.title')} description={t('page.triggers.description')}>
 		{#snippet actions()}
 			{#if refreshing}
@@ -267,13 +267,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={tab} class="px-4" panelId="triggers-panel" />
+	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="triggers-panel" />
 
 	<div
 		id="triggers-panel"
 		role="tabpanel"
 		aria-label={t('page.triggers.sections')}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
 	>
 		{#if triggerUpdates && tab === 'records'}
 			<div
@@ -332,8 +332,8 @@
 										onclick={() => (hookName = hook.name)}
 										class="w-full rounded-md border px-2.5 py-2 text-left transition-colors {hookName ===
 										hook.name
-											? 'border-ring bg-accent'
-											: 'border-transparent hover:bg-accent/60'}"
+											? 'border-ring bg-[hsl(var(--state-selected))]'
+											: 'border-transparent hover:bg-[hsl(var(--state-hover))]'}"
 									>
 										<span class="block font-mono text-caption">{hook.name}</span>
 										<span class="block text-micro text-muted-foreground">{hook.description}</span>

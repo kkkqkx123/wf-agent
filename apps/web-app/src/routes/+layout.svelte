@@ -19,12 +19,13 @@
 	import { ui } from '#lib/stores/ui.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import {
-		applyDensityScale,
 		applyFontScale,
+		applySpaceScale,
 		applyTheme,
 		listenToSystemTheme,
 		resolvedTheme,
 	} from '#lib/stores/theme.svelte';
+	import { getLocale } from '#lib/i18n';
 
 	interface Props {
 		children: Snippet;
@@ -115,7 +116,12 @@
 	$effect(() => {
 		applyTheme(resolvedTheme());
 		applyFontScale(preferences.fontScale);
-		applyDensityScale(preferences.spacingScale);
+		applySpaceScale(preferences.spacingScale);
+	});
+
+	$effect(() => {
+		const locale = getLocale();
+		document.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale;
 	});
 
 	$effect(() => listenToSystemTheme());

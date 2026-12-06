@@ -23,6 +23,12 @@ export const NAV_GROUPS: NavGroup[] = [
 		label: message('config.navigation.run'),
 		items: [
 			{
+				href: '/start',
+				label: message('config.navigation.start'),
+				icon: 'home',
+				description: message('config.navigation.startDescription'),
+			},
+			{
 				href: '/chat',
 				label: message('config.navigation.chat'),
 				icon: 'sparkles',

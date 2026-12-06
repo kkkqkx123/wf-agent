@@ -196,8 +196,8 @@
 			role="tab"
 			aria-selected={ide.searchTab === 'files'}
 			class="flex-1 rounded-md px-2 py-1 text-caption {ide.searchTab === 'files'
-				? 'bg-accent text-accent-foreground'
-				: 'text-muted-foreground hover:bg-accent/60'}"
+				? 'bg-[hsl(var(--state-selected))] text-foreground'
+				: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			onclick={() => (ide.searchTab = 'files')}
 		>
 			{t('page.ide.searchFilesTab')}
@@ -207,8 +207,8 @@
 			role="tab"
 			aria-selected={ide.searchTab === 'content'}
 			class="flex-1 rounded-md px-2 py-1 text-caption {ide.searchTab === 'content'
-				? 'bg-accent text-accent-foreground'
-				: 'text-muted-foreground hover:bg-accent/60'}"
+				? 'bg-[hsl(var(--state-selected))] text-foreground'
+				: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			onclick={() => (ide.searchTab = 'content')}
 		>
 			{t('page.ide.searchContentTab')}
@@ -242,8 +242,8 @@
 							}}
 							class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left {index ===
 							fileSelected
-								? 'bg-accent text-accent-foreground'
-								: 'hover:bg-accent/60'}"
+								? 'bg-[hsl(var(--state-selected))] text-foreground'
+								: 'hover:bg-[hsl(var(--state-hover))]'}"
 						>
 							<span class="min-w-0 flex-1 truncate text-body">{name}</span>
 							<span class="shrink-0 truncate text-micro text-muted-foreground">{hit.path}</span>
@@ -311,7 +311,7 @@
 							<button
 								type="button"
 								onclick={() => toggleGroup(group.path)}
-								class="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-caption font-medium hover:bg-accent/60"
+								class="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-caption font-medium hover:bg-[hsl(var(--state-hover))]"
 								aria-expanded={!isCollapsed}
 							>
 								<span class="text-muted-foreground">{isCollapsed ? '▸' : '▾'}</span>
@@ -330,8 +330,8 @@
 										}}
 										class="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 pl-6 text-left {flatIndex ===
 										contentSelected
-											? 'bg-accent text-accent-foreground'
-											: 'hover:bg-accent/60'}"
+											? 'bg-[hsl(var(--state-selected))] text-foreground'
+											: 'hover:bg-[hsl(var(--state-hover))]'}"
 									>
 										<span class="flex w-full items-baseline gap-2">
 											<span class="shrink-0 font-mono text-micro text-muted-foreground">
@@ -350,7 +350,7 @@
 					<p class="px-2 py-1 text-micro text-muted-foreground">{t('page.ide.searchTruncated')}</p>
 					<button
 						type="button"
-						class="mx-2 my-1 rounded-md border border-border px-2 py-1 text-caption hover:bg-accent/60"
+						class="mx-2 my-1 rounded-md border border-border px-2 py-1 text-caption hover:bg-[hsl(var(--state-hover))]"
 						onclick={() => void runContentSearch(true)}
 						disabled={searching}
 					>

@@ -356,7 +356,7 @@
 					{/if}
 					{#if probe.checks.length > 0}
 						<ul class="space-y-1">
-							{#each probe.checks as check}
+							{#each probe.checks as check (check.id)}
 								<li class="flex gap-2">
 									<span class="font-mono" class:text-destructive={!check.ok}>
 										{check.ok ? 'ok' : 'fail'}
@@ -465,7 +465,7 @@
 					{#if plan.files.length > 0}
 						<p class="text-small text-muted-foreground">
 							{t('page.settings.remoteFilesToTransfer')}:
-							{#each plan.files as file}
+							{#each plan.files as file (file.path)}
 								<span class="ml-1 font-mono">{file.path} ({file.bytes}B, {file.mode})</span>
 							{/each}
 						</p>
@@ -475,11 +475,11 @@
 							{t('page.settings.remoteBlocked')}: {plan.blocked}
 						</p>
 					{/if}
-					{#each plan.warnings as warning}
+					{#each plan.warnings as warning, index (index)}
 						<p class="text-small text-muted-foreground">! {warning}</p>
 					{/each}
 					<ol class="space-y-2">
-						{#each plan.steps as step}
+						{#each plan.steps as step, index (index)}
 							<li class="text-small">
 								<p class="font-medium">{step.description}</p>
 								<pre class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.command}</pre>
@@ -526,7 +526,7 @@
 					{#if plan && plan.planId !== activeJob.finalPlan.planId}
 						<p class="text-small text-destructive">{t('page.settings.remotePlanChanged')}</p>
 						<ol class="space-y-1">
-							{#each activeJob.finalPlan.steps as step}
+							{#each activeJob.finalPlan.steps as step, index (index)}
 								<li class="text-micro font-mono break-all">{step.command}</li>
 							{/each}
 						</ol>
@@ -576,7 +576,7 @@
 						<p class="text-small text-destructive">{outcome.error}</p>
 					{/if}
 					<ul class="space-y-1">
-						{#each outcome.steps as step}
+						{#each outcome.steps as step (step.id)}
 							<li class="text-small">
 								<span class="font-mono">{step.ok ? 'ok' : 'fail'}</span>
 								<span class="ml-2">{step.id}</span>

@@ -58,11 +58,10 @@
 	--radius-xl: calc(var(--radius) + 6px);
 
 	--font-sans:
-		'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
 		'Microsoft YaHei', sans-serif;
 	--font-mono:
-		'JetBrains Mono', 'Fira Code', 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono',
-		monospace;
+		ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 	--font-serif: ui-serif, Georgia, 'Songti SC', 'SimSun', serif;
 
 	--text-heading: var(--text-heading);
@@ -162,6 +161,15 @@
 	width: 100%;
 	max-width: var(--content-max-width);
 	margin-inline: auto;
+}
+
+/* Shared horizontal rhythm for page headers and list/form content. */
+@utility page-content {
+	padding-inline: var(--page-pad);
+}
+
+@utility status-bar {
+	height: var(--status-bar-h);
 }
 
 /* Newly inserted rows flash once, then settle to the card surface. */

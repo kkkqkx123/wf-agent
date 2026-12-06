@@ -32,6 +32,15 @@
 	let hasError = $state(false);
 
 	const fileName = $derived(fileNameOf(path));
+
+	function download(): void {
+		if (!objectUrl) return;
+		const link = document.createElement('a');
+		link.href = objectUrl;
+		link.download = fileName;
+		link.rel = 'noopener';
+		link.click();
+	}
 	const dimensions = $derived(
 		naturalWidth > 0 && naturalHeight > 0 ? `${naturalWidth} × ${naturalHeight}` : null,
 	);
@@ -145,15 +154,15 @@
 			{fit ? t('page.ide.actualSize') : t('domain.graph.fitToView')}
 		</Button>
 		{#if objectUrl && !loading && !error && !hasError}
-			<a
-				href={objectUrl}
-				download={fileName}
-				class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-small font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			<button
+				type="button"
+				onclick={download}
+				class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-small font-medium text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				title={t('page.ide.download')}
 			>
 				<Icon name="download" size={13} />
 				{t('page.ide.download')}
-			</a>
+			</button>
 		{/if}
 	</div>
 

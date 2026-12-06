@@ -58,7 +58,7 @@
 					onclick={download}
 					title={t('page.ide.download')}
 					aria-label={t('page.ide.download')}
-					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
 					<Icon name="download" size={14} />
 				</button>
@@ -67,7 +67,7 @@
 					onclick={onclose}
 					title={t('common.close')}
 					aria-label={t('common.close')}
-					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
 					<Icon name="x" size={14} />
 				</button>

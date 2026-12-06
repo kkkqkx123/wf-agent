@@ -33,10 +33,10 @@
 	});
 </script>
 
-<div class="h-full overflow-y-auto">
+<div class="page-container h-full overflow-y-auto">
 	<PageHeader title={t('page.dashboard.title')} description={t('page.dashboard.description')} />
 
-	<div class="p-4 pt-0">
+	<div class="page-content pb-4">
 		{#if error}
 			<ErrorState title={t('page.dashboard.loadFailed')} description={error} />
 		{:else if !stats}
@@ -72,7 +72,7 @@
 							<li>
 								<button
 									type="button"
-									class="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/60"
+									class="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 									onclick={() => goto(resolve('/executions/[id]', { id: execution.id }))}
 								>
 									<Icon name="activity" size={15} class="shrink-0 text-muted-foreground" />

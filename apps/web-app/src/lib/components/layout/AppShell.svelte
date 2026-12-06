@@ -3,7 +3,9 @@
 	import { browser } from '$app/env';
 	import Sidebar from './Sidebar.svelte';
 	import TopBar from './TopBar.svelte';
+	import StatusBar from './StatusBar.svelte';
 	import HelpModal from './HelpModal.svelte';
+	import QuickSettings from './QuickSettings.svelte';
 	import Sheet from '#lib/ui/components/Sheet.svelte';
 	import { NAV_FOOTER, NAV_GROUPS, navItemFor } from '#lib/config/navigation';
 	import { resolveAppPath } from '#lib/utils/route';
@@ -91,6 +93,15 @@
 		},
 		{ enabled: !isShortcutDisabled('app.commandPalette') },
 	);
+	createHotkey(
+		effectiveHotkey('app.quickSettings'),
+		(event) => {
+			if (isTerminalTarget(event.target)) return;
+			event.preventDefault();
+			ui.toggleQuickSettings();
+		},
+		{ enabled: !isShortcutDisabled('app.quickSettings') },
+	);
 	createHotkey('?', (event) => {
 		if (isTerminalTarget(event.target)) return;
 		if (isTypingTarget(event.target)) return;
@@ -109,50 +120,56 @@
 	);
 </script>
 
-<div class="flex h-screen w-full overflow-hidden bg-background text-foreground">
-	{#if sidebar}
-		{@render sidebar()}
-	{:else}
-		<div class="hidden lg:flex">
-			<Sidebar />
-		</div>
-	{/if}
-
-	<div class="flex min-w-0 flex-1 flex-col">
-		{#if banners}
-			<div role="region" aria-label={t('common.banners')}>
-				{@render banners()}
+<div class="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
+	<div class="flex min-h-0 flex-1">
+		{#if sidebar}
+			{@render sidebar()}
+		{:else}
+			<div class="hidden lg:flex">
+				<Sidebar />
 			</div>
 		{/if}
-		{#if header}
-			{@render header()}
-		{:else}
-			<TopBar />
-		{/if}
-		<div class="flex min-h-0 flex-1">
-			<main class="min-h-0 min-w-0 flex-1 overflow-hidden">
-				{@render children()}
-			</main>
-			{#if aside}
-				<aside
-					class="hidden w-80 shrink-0 flex-col overflow-hidden border-l border-border bg-card lg:flex xl:w-96"
+
+		<div class="flex min-w-0 flex-1 flex-col">
+			{#if banners}
+				<div role="region" aria-label={t('common.banners')}>
+					{@render banners()}
+				</div>
+			{/if}
+			{#if header}
+				{@render header()}
+			{:else}
+				<TopBar />
+			{/if}
+			<div class="flex min-h-0 flex-1">
+				<main class="min-h-0 min-w-0 flex-1 overflow-hidden">
+					{@render children()}
+				</main>
+				{#if aside}
+					<aside
+						class="hidden w-80 shrink-0 flex-col overflow-hidden border-l border-border bg-card lg:flex xl:w-96"
+					>
+						<div class="min-h-0 flex-1 overflow-y-auto">
+							{@render aside()}
+						</div>
+					</aside>
+				{/if}
+			</div>
+			{#if footer}
+				<footer
+					class="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-card"
 				>
-					<div class="min-h-0 flex-1 overflow-y-auto">
-						{@render aside()}
-					</div>
-				</aside>
+					{@render footer()}
+				</footer>
 			{/if}
 		</div>
-		{#if footer}
-			<footer class="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-card">
-				{@render footer()}
-			</footer>
-		{/if}
 	</div>
+	<StatusBar />
 </div>
 
 <!-- Narrow viewports swap the rail for a drawer. -->
 <HelpModal />
+<QuickSettings />
 {#if overlays}
 	{@render overlays()}
 {/if}
@@ -175,10 +192,10 @@
 							onclick={() => ui.closeMobileNav()}
 							aria-current={isActive(item.href) ? 'page' : undefined}
 							class={cn(
-								'flex items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+								'flex h-[var(--nav-row-h)] items-center gap-2 rounded-md px-2 text-body transition-colors',
 								isActive(item.href)
-									? 'bg-accent font-medium text-accent-foreground'
-									: 'text-foreground hover:bg-accent',
+									? 'bg-[hsl(var(--state-selected))] font-medium text-foreground'
+									: 'text-foreground hover:bg-[hsl(var(--state-hover))]',
 							)}
 						>
 							<Icon name={item.icon} size={15} />
@@ -195,10 +212,10 @@
 					onclick={() => ui.closeMobileNav()}
 					aria-current={isActive(item.href) ? 'page' : undefined}
 					class={cn(
-						'flex items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+						'flex h-[var(--nav-row-h)] items-center gap-2 rounded-md px-2 text-body transition-colors',
 						isActive(item.href)
-							? 'bg-accent font-medium text-accent-foreground'
-							: 'text-foreground hover:bg-accent',
+							? 'bg-[hsl(var(--state-selected))] font-medium text-foreground'
+							: 'text-foreground hover:bg-[hsl(var(--state-hover))]',
 					)}
 				>
 					<Icon name={item.icon} size={15} />

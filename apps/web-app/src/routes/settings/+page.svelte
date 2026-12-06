@@ -15,11 +15,15 @@
 	import UnsavedChangesDialog from '#lib/ui/components/UnsavedChangesDialog.svelte';
 	import {
 		preferences,
+		type AccentColor,
 		type AutoTitleMode,
 		type ChatExecutionPreference,
 		type Density,
+		type FontSize,
 		type ThemeMode,
+		type ThemePreset,
 	} from '#lib/stores/preferences.svelte';
+	import { parseCustomTheme } from '#lib/theme/custom-theme';
 	import { EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX } from '#lib/stores/preferences.svelte';
 	import {
 		describeToolOutputBudgets,
@@ -117,8 +121,23 @@
 		},
 		{
 			section: 'appearance',
-			label: 'page.settings.typeDensity',
-			keywords: ['density', 'compact', 'comfortable', '密度', '紧凑'],
+			label: 'page.settings.themePreset',
+			keywords: ['preset', 'paper', 'slate', '主题', '预设'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.accent',
+			keywords: ['accent', 'color', '强调色', '颜色'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.interfaceFontSize',
+			keywords: ['font size', 'text', 'type', '字号', '字体', '文字'],
+		},
+		{
+			section: 'appearance',
+			label: 'page.settings.interfaceDensity',
+			keywords: ['density', 'spacing', 'compact', 'comfortable', '密度', '间距', '紧凑'],
 		},
 		{
 			section: 'appearance',
@@ -216,6 +235,35 @@
 		{ value: 'system', label: message('page.settings.themeSystem') },
 	];
 
+	const PRESET_OPTIONS = [
+		{ value: 'default', label: message('page.settings.presetDefault') },
+		{ value: 'paper', label: message('page.settings.presetPaper') },
+		{ value: 'slate', label: message('page.settings.presetSlate') },
+	];
+
+	const ACCENT_OPTIONS: Array<{ value: AccentColor; label: () => string; swatch: string }> = [
+		{
+			value: 'orange',
+			label: message('page.settings.accentOrange'),
+			swatch: 'hsl(24 88% 40%)',
+		},
+		{
+			value: 'blue',
+			label: message('page.settings.accentBlue'),
+			swatch: 'hsl(217 91% 40%)',
+		},
+		{
+			value: 'violet',
+			label: message('page.settings.accentViolet'),
+			swatch: 'hsl(262 83% 45%)',
+		},
+		{
+			value: 'green',
+			label: message('page.settings.accentGreen'),
+			swatch: 'hsl(152 65% 30%)',
+		},
+	];
+
 	const DENSITY_OPTIONS = [
 		{ value: 'compact', label: message('page.settings.densityCompact') },
 		{ value: 'default', label: message('page.settings.densityDefault') },
@@ -223,6 +271,12 @@
 			value: 'comfortable',
 			label: message('page.settings.densityComfortable'),
 		},
+	];
+
+	const FONT_SIZE_OPTIONS = [
+		{ value: 'small', label: message('page.settings.fontSizeSmall') },
+		{ value: 'default', label: message('page.settings.fontSizeDefault') },
+		{ value: 'large', label: message('page.settings.fontSizeLarge') },
 	];
 
 	const TOOL_DETAIL_OPTIONS = [
@@ -265,6 +319,36 @@
 	let unsavedOpen = $state(false);
 	let unsavedBusy = $state(false);
 	let pendingNavUrl = $state<string | null>(null);
+	let themeFileInput = $state<HTMLInputElement | null>(null);
+
+	const PRESET_SELECT_OPTIONS = $derived([
+		...PRESET_OPTIONS,
+		...(preferences.customTheme
+			? [{ value: 'custom', label: preferences.customTheme.name || 'Custom' }]
+			: []),
+	]);
+
+	function importThemeFile(event: Event): void {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		const reader = new FileReader();
+		reader.onload = () => {
+			const result = parseCustomTheme(String(reader.result ?? ''));
+			if (!result.theme) {
+				toasts.error(t('page.settings.importThemeFailed'), result.error);
+				return;
+			}
+			preferences.setCustomTheme(result.theme);
+			toasts.success(t('page.settings.importThemeApplied'), result.theme.name);
+			input.value = '';
+		};
+		reader.readAsText(file);
+	}
+
+	function clearCustomTheme(): void {
+		preferences.setCustomTheme(null);
+	}
 
 	let dirInput = $state('');
 	let dirError = $state<string | null>(null);
@@ -489,6 +573,7 @@
 			preferences: {
 				theme: preferences.theme,
 				density: preferences.density,
+				fontSize: preferences.fontSize,
 				sidebarCollapsed: preferences.sidebarCollapsed,
 				sidebarWidth: preferences.sidebarWidth,
 				inspectorWidth: preferences.inspectorWidth,
@@ -572,7 +657,7 @@
 	}
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.settings.title')} description={t('page.settings.description')}>
 		{#snippet actions()}
 			{#if serverSection}
@@ -608,7 +693,7 @@
 	</PageHeader>
 
 	<div
-		class="grid min-h-0 flex-1 gap-3 overflow-hidden px-4 pb-4 lg:grid-cols-[14rem_minmax(0,1fr)]"
+		class="grid min-h-0 flex-1 gap-3 overflow-hidden page-content pb-4 lg:grid-cols-[14rem_minmax(0,1fr)]"
 	>
 		<div class="space-y-2">
 			<div class="relative">
@@ -652,7 +737,7 @@
 									section = result.section;
 									settingsQuery = '';
 								}}
-								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent/60"
+								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-[hsl(var(--state-hover))]"
 							>
 								<Icon
 									name={SECTIONS.find((item) => item.id === result.section)?.icon ?? 'sliders'}
@@ -674,8 +759,8 @@
 							class={cn(
 								'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
 								section === item.id
-									? 'bg-accent font-medium text-accent-foreground'
-									: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+									? 'bg-[hsl(var(--state-selected))] font-medium text-foreground'
+									: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 							)}
 						>
 							<Icon name={item.icon} size={15} />
@@ -719,8 +804,82 @@
 					</Card>
 
 					<Card
-						title={t('page.settings.typeDensity')}
-						description={t('page.settings.typeDensityDesc')}
+						title={t('page.settings.themePreset')}
+						description={t('page.settings.themePresetDesc')}
+					>
+						<div class="flex flex-wrap items-center gap-4">
+							<Select
+								value={preferences.themePreset}
+								options={PRESET_SELECT_OPTIONS}
+								placeholder={t('page.settings.themePreset')}
+								class="w-56"
+								onchange={(value) => preferences.setThemePreset(value as ThemePreset)}
+							/>
+							<div
+								class="flex items-center gap-2"
+								role="group"
+								aria-label={t('page.settings.accent')}
+							>
+								{#each ACCENT_OPTIONS as option (option.value)}
+									<button
+										type="button"
+										aria-label={option.label()}
+										aria-pressed={preferences.accent === option.value}
+										title={option.label()}
+										class="h-6 w-6 rounded-full border-2 transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+										class:border-foreground={preferences.accent === option.value}
+										class:border-transparent={preferences.accent !== option.value}
+										style:background-color={option.swatch}
+										onclick={() => preferences.setAccent(option.value)}
+									></button>
+								{/each}
+							</div>
+						</div>
+
+						<div class="mt-3 border-t border-border pt-3">
+							<div class="flex flex-wrap items-center gap-2">
+								<input
+									bind:this={themeFileInput}
+									type="file"
+									accept="application/json,.json"
+									class="sr-only"
+									onchange={importThemeFile}
+								/>
+								<Button variant="outline" size="sm" onclick={() => themeFileInput?.click()}>
+									<Icon name="file" size={13} />
+									{t('page.settings.importTheme')}
+								</Button>
+								{#if preferences.customTheme}
+									<span class="text-micro text-muted-foreground">
+										{t('page.settings.customThemeActive')} · {preferences.customTheme.name}
+									</span>
+									<Button variant="ghost" size="sm" onclick={clearCustomTheme}>
+										{t('page.settings.clearTheme')}
+									</Button>
+								{/if}
+							</div>
+							<p class="mt-2 text-caption text-muted-foreground">
+								{t('page.settings.importThemeDesc')}
+							</p>
+						</div>
+					</Card>
+
+					<Card
+						title={t('page.settings.interfaceFontSize')}
+						description={t('page.settings.interfaceFontSizeDesc')}
+					>
+						<Select
+							value={preferences.fontSize}
+							options={FONT_SIZE_OPTIONS}
+							placeholder={t('page.settings.interfaceFontSize')}
+							class="w-56"
+							onchange={(value) => preferences.setFontSize(value as FontSize)}
+						/>
+					</Card>
+
+					<Card
+						title={t('page.settings.interfaceDensity')}
+						description={t('page.settings.interfaceDensityDesc')}
 					>
 						<Select
 							value={preferences.density}
@@ -729,10 +888,6 @@
 							class="w-56"
 							onchange={(value) => preferences.setDensity(value as Density)}
 						/>
-						<p class="mt-2 text-caption text-muted-foreground">
-							Type {preferences.fontScale.toFixed(2)}× · corners
-							{preferences.spacingScale.toFixed(2)}×
-						</p>
 					</Card>
 
 					<Card
@@ -1130,7 +1285,7 @@
 										type="button"
 										disabled={dirPinned !== undefined}
 										onclick={() => switchRecent(recent.directory)}
-										class="truncate rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-left text-body text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+										class="truncate rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-left text-body text-foreground transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
 									>
 										{recent.directory}
 									</button>

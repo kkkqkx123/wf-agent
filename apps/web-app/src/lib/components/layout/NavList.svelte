@@ -26,8 +26,8 @@
 			idle: 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-foreground',
 		},
 		popover: {
-			active: 'bg-accent font-medium text-accent-foreground',
-			idle: 'text-foreground hover:bg-accent hover:text-accent-foreground',
+			active: 'bg-[hsl(var(--state-selected))] font-medium text-foreground',
+			idle: 'text-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 		},
 	} as const;
 

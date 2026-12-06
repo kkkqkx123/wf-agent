@@ -78,9 +78,9 @@
 					data-board-id={row.id}
 					onclick={() => void workbench.selectRow(panel, row.id)}
 					aria-pressed={selectedId === row.id}
-					class="flex w-full items-center gap-1.5 px-1 py-0.5 text-left font-mono text-micro hover:bg-accent/50 {selectedId ===
+					class="flex w-full items-center gap-1.5 px-1 py-0.5 text-left font-mono text-micro hover:bg-[hsl(var(--state-hover))] {selectedId ===
 					row.id
-						? 'bg-accent/70'
+						? 'bg-[hsl(var(--state-selected))]'
 						: ''}"
 				>
 					{#if leading}{@render leading(row)}{/if}

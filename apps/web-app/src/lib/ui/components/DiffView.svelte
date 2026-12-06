@@ -129,8 +129,8 @@
 				type="button"
 				title={copied ? t('common.copied') : t('common.copy')}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-accent',
-					copied ? 'bg-accent text-foreground' : 'text-muted-foreground',
+					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					copied ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => void copyFileText()}
 			>
@@ -141,8 +141,8 @@
 				aria-pressed={sideBySide}
 				title={sideBySide ? 'Unified view' : 'Side-by-side view'}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-accent',
-					sideBySide ? 'bg-accent text-foreground' : 'text-muted-foreground',
+					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					sideBySide ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => (sideBySide = !sideBySide)}
 			>
@@ -153,8 +153,8 @@
 				aria-pressed={showWhitespace}
 				title={showWhitespace ? 'Hide whitespace' : 'Show whitespace'}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-accent',
-					showWhitespace ? 'bg-accent text-foreground' : 'text-muted-foreground',
+					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					showWhitespace ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => (showWhitespace = !showWhitespace)}
 			>

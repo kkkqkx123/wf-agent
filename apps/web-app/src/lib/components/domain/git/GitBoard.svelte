@@ -221,8 +221,8 @@
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
 				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
-					? 'bg-accent font-semibold text-foreground'
-					: 'text-muted-foreground hover:bg-accent/50'}"
+					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
+					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
 				{panelLabel(id)}
 			</button>
@@ -302,8 +302,8 @@
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
 				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
-					? 'bg-accent font-semibold text-foreground'
-					: 'text-muted-foreground hover:bg-accent/50'}"
+					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
+					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
 				{panelLabel(id)}
 			</button>
@@ -356,8 +356,8 @@
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
 				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
-					? 'bg-accent font-semibold text-foreground'
-					: 'text-muted-foreground hover:bg-accent/50'}"
+					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
+					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
 				{panelLabel(id)}
 			</button>

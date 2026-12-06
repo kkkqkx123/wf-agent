@@ -64,10 +64,10 @@
 	class={cn(
 		'group rounded-lg border px-3 py-2.5 transition-colors duration-150',
 		selected
-			? 'border-ring bg-accent'
+			? 'border-ring bg-[hsl(var(--state-selected))]'
 			: rowError
 				? 'border-destructive/40 bg-destructive/[0.04] hover:border-destructive/60 hover:bg-destructive/[0.07]'
-				: 'border-border bg-card hover:border-ring/40 hover:bg-accent/40',
+				: 'border-border bg-card hover:border-[hsl(var(--border-strong))] hover:bg-[hsl(var(--state-hover))]',
 		className,
 	)}
 >

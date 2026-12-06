@@ -95,8 +95,8 @@
 						onclick={() => onselect(change)}
 						aria-pressed={selectedId === change.id}
 						class={cn(
-							'flex w-full items-start justify-between gap-3 rounded-md px-2 py-1 text-left transition-colors hover:bg-accent/50',
-							selectedId === change.id && 'bg-accent/70',
+							'flex w-full items-start justify-between gap-3 rounded-md px-2 py-1 text-left transition-colors hover:bg-[hsl(var(--state-hover))]',
+							selectedId === change.id && 'bg-[hsl(var(--state-selected))]',
 						)}
 					>
 						<div class="min-w-0">

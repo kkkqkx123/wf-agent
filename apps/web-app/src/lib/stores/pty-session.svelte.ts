@@ -253,7 +253,7 @@ export class PtySessionStore {
 	private persistTimer: ReturnType<typeof setTimeout> | undefined;
 	private lastViewport: { rows: number; cols: number } | undefined;
 	private spawnQueue: Promise<void> = Promise.resolve();
-	private cloneInFlight = new Set<string>();
+	private cloneInFlight = new SvelteSet<string>();
 	private connections = new SvelteMap<string, PtyConnectionState>();
 	/**
 	 * Hidden tab ids. Kept beside the session records instead of on them so
@@ -833,11 +833,11 @@ export class PtySessionStore {
 	/** Reconcile local sessions against the server list. */
 	async reconcile(): Promise<void> {
 		if (!this.repo || this.sessions.length === 0) return;
-		const startingIds = new Set(this.sessions.map((s) => s.id));
+		const startingIds = new SvelteSet(this.sessions.map((s) => s.id));
 		let serverById: Map<string, PtySession>;
 		try {
 			const list = await listPtys();
-			serverById = new Map(list.map((s) => [s.id, s]));
+			serverById = new SvelteMap(list.map((s) => [s.id, s]));
 		} catch {
 			return;
 		}
@@ -958,8 +958,10 @@ export class PtySessionStore {
 			// Transient activity clocks never hit storage; the server clock
 			// is refreshed by reconcile on the next open.
 			const versioned = this.sessions.map((s) => {
-				const { lastInputAt: _input, lastOutputAt: _output, updatedAt: _updated, ...rest } =
-					s;
+				const rest = { ...s };
+				delete rest.lastInputAt;
+				delete rest.lastOutputAt;
+				delete rest.updatedAt;
 				return { ...rest, v: PERSIST_SCHEMA_VERSION };
 			});
 			const payload = {

@@ -270,7 +270,7 @@
 						onclick={() => (expandedIndex = expandedIndex === index ? null : index)}
 						class={cn(
 							TAG,
-							'flex items-center gap-1 font-mono transition-colors hover:bg-accent hover:text-foreground',
+							'flex items-center gap-1 font-mono transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 							expandedIndex === index && 'border-info/60 text-info',
 						)}
 					>

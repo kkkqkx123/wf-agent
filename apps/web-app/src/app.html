@@ -18,13 +18,47 @@
 						(theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 					root.classList.toggle('dark', dark);
 					root.style.colorScheme = dark ? 'dark' : 'light';
-					var scale = { compact: 0.94, default: 1, comfortable: 1.06 }[prefs.density] || 1;
+					var preset =
+						prefs.themePreset === 'paper' ||
+						prefs.themePreset === 'slate' ||
+						prefs.themePreset === 'custom'
+							? prefs.themePreset
+							: 'default';
+					root.dataset.preset = preset;
+					var accent =
+						prefs.accent === 'blue' || prefs.accent === 'violet' || prefs.accent === 'green'
+							? prefs.accent
+							: 'orange';
+					root.dataset.accent = accent;
+					var custom = prefs.customTheme;
+					if (
+						preset === 'custom' &&
+						custom &&
+						custom.tokens &&
+						custom.mode === (dark ? 'dark' : 'light')
+					) {
+						var channels = /^\d{1,3}(\.\d+)?\s+\d{1,3}(\.\d+)?%\s+\d{1,3}(\.\d+)?%$/;
+						Object.keys(custom.tokens).forEach(function (key) {
+							var value = custom.tokens[key];
+							if (typeof value === 'string' && channels.test(value)) {
+								root.style.setProperty('--' + key, value);
+							}
+						});
+					}
+					var fontSize =
+						prefs.fontSize ||
+						(prefs.density === 'compact'
+							? 'small'
+							: prefs.density === 'comfortable'
+								? 'large'
+								: 'default');
+					var scale = { small: 0.94, default: 1, large: 1.06 }[fontSize] || 1;
 					root.style.setProperty('--font-scale', String(scale));
-					var densityScale = { compact: 0.92, default: 1, comfortable: 1.08 }[prefs.density] || 1;
-					root.style.setProperty('--density-scale', String(densityScale));
+					var spaceScale = { compact: 0.92, default: 1, comfortable: 1.08 }[prefs.density] || 1;
+					root.style.setProperty('--space-scale', String(spaceScale));
 					var meta = document.createElement('meta');
 					meta.name = 'theme-color';
-					meta.content = dark ? '#16181d' : '#ffffff';
+					meta.content = dark ? '#111418' : '#f5f6f9';
 					document.head.appendChild(meta);
 				} catch (error) {
 					// Preferences are best effort; the defaults already render a valid theme.

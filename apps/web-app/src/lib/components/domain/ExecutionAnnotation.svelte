@@ -93,7 +93,7 @@
 					'rounded-md border p-1.5 transition-colors',
 					vote === 'up'
 						? 'border-success/50 bg-success/10 text-success'
-						: 'border-border text-muted-foreground hover:bg-accent',
+						: 'border-border text-muted-foreground hover:bg-[hsl(var(--state-hover))]',
 				)}
 			>
 				<Icon name="check" size={13} />
@@ -107,7 +107,7 @@
 					'rounded-md border p-1.5 transition-colors',
 					vote === 'down'
 						? 'border-destructive/50 bg-destructive/10 text-destructive'
-						: 'border-border text-muted-foreground hover:bg-accent',
+						: 'border-border text-muted-foreground hover:bg-[hsl(var(--state-hover))]',
 				)}
 			>
 				<Icon name="x" size={13} />

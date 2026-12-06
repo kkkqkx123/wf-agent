@@ -1,5 +1,3 @@
-import type { DiffFile } from '#lib/types/diff';
-
 /** Comparison base for an IDE diff tab. Only the working-tree side is
  * ever editable; staged snapshots and commit ranges stay read-only. */
 export type DiffBase =

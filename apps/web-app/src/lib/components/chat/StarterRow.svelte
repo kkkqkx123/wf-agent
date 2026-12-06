@@ -33,7 +33,7 @@
 				<button
 					type="button"
 					onclick={() => onSelect?.(suggestion)}
-					class="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					class="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-caption text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
 					{suggestion.title}
 				</button>

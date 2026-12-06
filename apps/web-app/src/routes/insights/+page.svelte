@@ -285,7 +285,7 @@
 	const segmentCopy = $derived(emptyCopyFor(tab));
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.insights.title')} description={t('page.insights.description')}>
 		{#snippet actions()}
 			{#if refreshing}
@@ -301,13 +301,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={tab} class="px-4" panelId="insights-panel" />
+	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="insights-panel" />
 
 	<div
 		id="insights-panel"
 		role="tabpanel"
 		aria-label={t('page.insights.sections')}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
 	>
 		{#if tab === 'query'}
 			<div class="space-y-3">

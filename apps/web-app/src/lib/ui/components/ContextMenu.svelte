@@ -94,7 +94,7 @@
 			class={cn(
 				'flex w-full flex-col rounded-md px-2 py-1.5 text-left text-caption',
 				item.danger ? 'text-destructive' : 'text-foreground',
-				!item.disabled && focused === index && 'bg-accent',
+				!item.disabled && focused === index && 'bg-[hsl(var(--state-selected))]',
 				item.disabled && 'cursor-not-allowed opacity-40',
 			)}
 			onmouseenter={() => {

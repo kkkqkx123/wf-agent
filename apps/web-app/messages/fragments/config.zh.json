@@ -1,4 +1,6 @@
 {
+	"config.navigation.start": "开始",
+	"config.navigation.startDescription": "最近工作区与首次使用设置。",
 	"config.navigation.run": "运行",
 	"config.navigation.build": "构建",
 	"config.navigation.develop": "开发",

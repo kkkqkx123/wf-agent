@@ -391,7 +391,7 @@
 					type="button"
 					onclick={toTop}
 					aria-label={t('chat.transcriptScroller.backToTop')}
-					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-sm transition-colors hover:bg-accent"
+					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-sm transition-colors hover:bg-[hsl(var(--state-hover))]"
 				>
 					<Icon name="chevron-up" size={13} />
 					<span class="hidden sm:inline">{t('chat.transcriptScroller.backToTop')}</span>
@@ -404,7 +404,7 @@
 					aria-label={increments > 0
 						? t('chat.transcriptScroller.backToTailNew', { count: increments })
 						: t('chat.transcriptScroller.backToTail')}
-					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-sm transition-colors hover:bg-accent"
+					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-sm transition-colors hover:bg-[hsl(var(--state-hover))]"
 				>
 					<Icon name="chevron-down" size={13} />
 					<span class="hidden sm:inline">{t('chat.transcriptScroller.backToTail')}</span>

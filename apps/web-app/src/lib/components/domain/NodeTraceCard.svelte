@@ -57,14 +57,14 @@
 <article
 	class={cn(
 		'overflow-hidden rounded-lg border bg-card transition-colors',
-		highlighted ? 'border-ring/60' : 'border-border',
+		highlighted ? 'border-[hsl(var(--border-strong))]' : 'border-border',
 	)}
 >
 	<button
 		type="button"
 		onclick={() => ontoggle?.()}
 		aria-expanded={expanded}
-		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
 		<Icon name="git-commit" size={14} class={cn('shrink-0', tone)} />
 		<span class="min-w-0 flex-1">

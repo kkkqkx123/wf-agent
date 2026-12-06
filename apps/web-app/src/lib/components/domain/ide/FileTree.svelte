@@ -705,11 +705,11 @@
 			}}
 		>
 			<div
-				class="group flex w-full items-center gap-1 rounded-md px-1 py-1 text-body hover:bg-accent/60 {ide.activePath ===
+				class="group flex w-full items-center gap-1 rounded-md px-1 py-1 text-body hover:bg-[hsl(var(--state-hover))] {ide.activePath ===
 				entry.path
-					? 'bg-accent text-accent-foreground'
+					? 'bg-[hsl(var(--state-selected))] text-foreground'
 					: selected
-						? 'bg-accent/40'
+						? 'bg-[hsl(var(--state-selected))]'
 						: ''} {cut ? 'opacity-50' : ''} {isDrop ? 'ring-2 ring-primary' : ''}"
 			>
 				{#if entry.is_dir}

@@ -236,7 +236,7 @@
 	);
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.checkpoints.title')} description={t('page.checkpoints.description')}>
 		{#snippet actions()}
 			<Badge variant={checkpointStore.liveState === 'open' ? 'success' : 'neutral'}>
@@ -262,13 +262,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={tab} class="px-4" panelId="checkpoints-panel" />
+	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="checkpoints-panel" />
 
 	<div
 		id="checkpoints-panel"
 		role="tabpanel"
 		aria-label={t('page.checkpoints.sections')}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
 	>
 		<PageState
 			{loading}

@@ -125,7 +125,7 @@
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.git.title')} description={t('page.git.description')}>
 		{#snippet actions()}
 			{#if workbench.meta}
@@ -158,7 +158,7 @@
 		role="tabpanel"
 		aria-label={t('page.git.sections')}
 		data-layout-focus={workbench.layoutFocus}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3 xl:overflow-hidden"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3 xl:overflow-hidden"
 	>
 		<PageState
 			loading={workbench.loading}

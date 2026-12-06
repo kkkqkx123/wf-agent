@@ -3,6 +3,7 @@
 	import EmptyState from './EmptyState.svelte';
 	import { DEFAULT_VIRTUALIZE_THRESHOLD } from './table';
 	import { cn } from '../cn';
+	import { preferences } from '#lib/stores/preferences.svelte';
 
 	interface Props {
 		columns: Column<T>[];
@@ -41,7 +42,17 @@
 	const OVERSCAN = 8;
 
 	const active = $derived(virtualize ?? rows.length > DEFAULT_VIRTUALIZE_THRESHOLD);
-	const height = $derived(rowHeight ?? (dense ? 36 : 44));
+	const densityHeight = $derived(
+		preferences.density === 'compact' ? 32 : preferences.density === 'comfortable' ? 48 : 40,
+	);
+	const height = $derived(rowHeight ?? (dense ? 32 : densityHeight));
+	const cellPad = $derived(
+		dense || preferences.density === 'compact'
+			? 'px-3 py-1'
+			: preferences.density === 'comfortable'
+				? 'px-3 py-3'
+				: 'px-3 py-2',
+	);
 
 	let viewport: HTMLDivElement | null = $state(null);
 	let scrollTop = $state(0);
@@ -117,7 +128,9 @@
 						class={cn(
 							'border-b border-border/60 transition-colors last:border-0',
 							onrowclick && 'cursor-pointer',
-							selectedKey === rowKey(row) ? 'bg-accent/70' : 'hover:bg-accent/40',
+							selectedKey === rowKey(row)
+								? 'bg-[hsl(var(--state-selected))]'
+								: 'hover:bg-[hsl(var(--state-hover))]',
 						)}
 						tabindex={onrowclick ? 0 : undefined}
 						aria-selected={onrowclick && selectedKey !== null
@@ -127,13 +140,7 @@
 						onkeydown={(event) => rowKeyDown(event, row)}
 					>
 						{#each columns as column (column.key)}
-							<td
-								class={cn(
-									dense ? 'px-3 py-1.5' : 'px-3 py-2.5',
-									ALIGN[column.align ?? 'left'],
-									column.cellClass,
-								)}
-							>
+							<td class={cn(cellPad, ALIGN[column.align ?? 'left'], column.cellClass)}>
 								{@render cellContent(column, row)}
 							</td>
 						{/each}
@@ -164,9 +171,11 @@
 					aria-pressed={selectedKey !== null ? isSelected : undefined}
 					class={cn(
 						'rounded-lg border border-border bg-card',
-						dense ? 'px-3 py-1.5' : 'px-3 py-2.5',
+						cellPad,
 						'cursor-pointer',
-						isSelected ? 'border-ring/50 bg-accent/70' : 'hover:bg-accent/40',
+						isSelected
+							? 'border-[hsl(var(--border-strong))] bg-[hsl(var(--state-selected))]'
+							: 'hover:bg-[hsl(var(--state-hover))]',
 					)}
 					onclick={() => selectRow(row)}
 					onkeydown={(event) => rowKeyDown(event, row)}
@@ -177,8 +186,10 @@
 				<div
 					class={cn(
 						'rounded-lg border border-border bg-card',
-						dense ? 'px-3 py-1.5' : 'px-3 py-2.5',
-						isSelected ? 'border-ring/50 bg-accent/70' : 'hover:bg-accent/40',
+						cellPad,
+						isSelected
+							? 'border-[hsl(var(--border-strong))] bg-[hsl(var(--state-selected))]'
+							: 'hover:bg-[hsl(var(--state-hover))]',
 					)}
 				>
 					{@render cardBody(row)}

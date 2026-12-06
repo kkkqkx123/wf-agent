@@ -235,7 +235,7 @@
 									question.index,
 								) === option.value
 									? 'border-info bg-info/10 text-foreground'
-									: 'border-border bg-card text-muted-foreground hover:bg-accent'}"
+									: 'border-border bg-card text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 							>
 								<span class="font-mono text-micro">{index + 1}</span>
 								<span class="min-w-0 flex-1 truncate">{option.label}</span>

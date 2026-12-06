@@ -2,6 +2,7 @@ import { browser } from '$app/env';
 import { parseToolOutputDetail } from '#lib/config/tool-output';
 import type { ToolOutputDetail } from '#lib/config/tool-output';
 import type { LocalPreferencesBackup } from '#lib/services/portability';
+import { validateCustomTheme } from '#lib/theme/custom-theme';
 
 /**
  * Local first-paint appearance track: theme, density, and shell geometry
@@ -11,7 +12,17 @@ import type { LocalPreferencesBackup } from '#lib/services/portability';
  */
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type ThemePreset = 'default' | 'paper' | 'slate' | 'custom';
+export type AccentColor = 'orange' | 'blue' | 'violet' | 'green';
 export type Density = 'compact' | 'default' | 'comfortable';
+export type FontSize = 'small' | 'default' | 'large';
+
+/** User-imported palette. Tokens are CSS custom properties without the `--` prefix. */
+export interface CustomTheme {
+	name: string;
+	mode: 'light' | 'dark';
+	tokens: Record<string, string>;
+}
 export type MinimapMode = 'auto' | 'on' | 'off';
 /** Floating execution graph size in the inspector. */
 export type ExecutionFloatSize = 'compact' | 'standard';
@@ -38,7 +49,11 @@ const STORAGE_KEY = 'wf-ui-preferences';
 
 interface PersistedPreferences {
 	theme?: ThemeMode;
+	themePreset?: ThemePreset;
+	accent?: AccentColor;
+	customTheme?: CustomTheme | null;
 	density?: Density;
+	fontSize?: FontSize;
 	sidebarCollapsed?: boolean;
 	sidebarWidth?: number;
 	inspectorWidth?: number;
@@ -63,14 +78,14 @@ export const EDITOR_FONT_SIZE_MIN = 10;
 export const EDITOR_FONT_SIZE_MAX = 24;
 export const EDITOR_FONT_SIZE_DEFAULT = 13;
 
-const DENSITY_SCALE: Record<Density, number> = {
-	compact: 0.94,
+const FONT_SIZE_SCALE: Record<FontSize, number> = {
+	small: 0.94,
 	default: 1,
-	comfortable: 1.06,
+	large: 1.06,
 };
 
-/** Corner-radius scale per density; type keeps its own `--font-scale`. */
-const DENSITY_SPACING_SCALE: Record<Density, number> = {
+/** Spacing scale per density; type size is controlled separately. */
+const DENSITY_SCALE: Record<Density, number> = {
 	compact: 0.92,
 	default: 1,
 	comfortable: 1.08,
@@ -88,7 +103,11 @@ function read(): PersistedPreferences {
 
 class PreferencesStore {
 	theme = $state<ThemeMode>('system');
+	themePreset = $state<ThemePreset>('default');
+	accent = $state<AccentColor>('orange');
+	customTheme = $state<CustomTheme | null>(null);
 	density = $state<Density>('default');
+	fontSize = $state<FontSize>('default');
 	sidebarCollapsed = $state(false);
 	sidebarWidth = $state(212);
 	inspectorWidth = $state(INSPECTOR_WIDTH_DEFAULT);
@@ -114,11 +133,41 @@ class PreferencesStore {
 			this.theme = stored.theme;
 		}
 		if (
+			stored.themePreset === 'default' ||
+			stored.themePreset === 'paper' ||
+			stored.themePreset === 'slate' ||
+			stored.themePreset === 'custom'
+		) {
+			this.themePreset = stored.themePreset;
+		}
+		if (
+			stored.accent === 'orange' ||
+			stored.accent === 'blue' ||
+			stored.accent === 'violet' ||
+			stored.accent === 'green'
+		) {
+			this.accent = stored.accent;
+		}
+		if (stored.customTheme && validateCustomTheme(stored.customTheme)) {
+			this.customTheme = stored.customTheme;
+		}
+		if (
 			stored.density === 'compact' ||
 			stored.density === 'default' ||
 			stored.density === 'comfortable'
 		) {
 			this.density = stored.density;
+		}
+		if (
+			stored.fontSize === 'small' ||
+			stored.fontSize === 'default' ||
+			stored.fontSize === 'large'
+		) {
+			this.fontSize = stored.fontSize;
+		} else if (stored.density === 'compact') {
+			this.fontSize = 'small';
+		} else if (stored.density === 'comfortable') {
+			this.fontSize = 'large';
 		}
 		if (typeof stored.sidebarCollapsed === 'boolean') {
 			this.sidebarCollapsed = stored.sidebarCollapsed;
@@ -189,15 +238,36 @@ class PreferencesStore {
 	}
 
 	get fontScale(): number {
-		return DENSITY_SCALE[this.density];
+		return FONT_SIZE_SCALE[this.fontSize];
 	}
 
 	get spacingScale(): number {
-		return DENSITY_SPACING_SCALE[this.density];
+		return DENSITY_SCALE[this.density];
 	}
 
 	setTheme(mode: ThemeMode): void {
 		this.theme = mode;
+		this.persist();
+	}
+
+	setThemePreset(preset: ThemePreset): void {
+		this.themePreset = preset;
+		this.persist();
+	}
+
+	setAccent(accent: AccentColor): void {
+		this.accent = accent;
+		this.persist();
+	}
+
+	setCustomTheme(theme: CustomTheme | null): void {
+		this.customTheme = theme;
+		this.themePreset = theme ? 'custom' : 'default';
+		this.persist();
+	}
+
+	setFontSize(fontSize: FontSize): void {
+		this.fontSize = fontSize;
 		this.persist();
 	}
 
@@ -324,6 +394,7 @@ class PreferencesStore {
 	applyBackup(backup: LocalPreferencesBackup): void {
 		this.theme = backup.theme;
 		this.density = backup.density;
+		this.fontSize = backup.fontSize ?? 'default';
 		this.sidebarCollapsed = backup.sidebarCollapsed;
 		this.sidebarWidth = clampSidebarWidth(backup.sidebarWidth);
 		this.inspectorWidth = clampInspectorWidth(backup.inspectorWidth);
@@ -347,7 +418,11 @@ class PreferencesStore {
 				STORAGE_KEY,
 				JSON.stringify({
 					theme: this.theme,
+					themePreset: this.themePreset,
+					accent: this.accent,
+					customTheme: this.customTheme,
 					density: this.density,
+					fontSize: this.fontSize,
 					sidebarCollapsed: this.sidebarCollapsed,
 					sidebarWidth: this.sidebarWidth,
 					inspectorWidth: this.inspectorWidth,

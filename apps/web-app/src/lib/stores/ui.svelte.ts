@@ -15,6 +15,7 @@ class UiStore {
 	inspectorOpen = $state(false);
 	inspectorTitle = $state('');
 	commandOpen = $state(false);
+	quickSettingsOpen = $state(false);
 	helpOpen = $state(false);
 
 	get viewport(): ViewportKind {
@@ -58,6 +59,14 @@ class UiStore {
 
 	setCommandOpen(open: boolean): void {
 		this.commandOpen = open;
+	}
+
+	toggleQuickSettings(): void {
+		this.quickSettingsOpen = !this.quickSettingsOpen;
+	}
+
+	setQuickSettingsOpen(open: boolean): void {
+		this.quickSettingsOpen = open;
 	}
 
 	toggleHelp(): void {

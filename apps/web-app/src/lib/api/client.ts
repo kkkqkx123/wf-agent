@@ -161,7 +161,7 @@ export async function request(
 		},
 		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
 	});
-	let body: unknown = null;
+	let body: unknown;
 	try {
 		body = await response.json();
 	} catch {

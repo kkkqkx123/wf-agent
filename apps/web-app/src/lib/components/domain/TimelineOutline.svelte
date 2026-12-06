@@ -53,7 +53,7 @@
 						type="button"
 						onclick={() => jump(group.firstId)}
 						title={group.kind}
-						class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+						class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-caption text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 					>
 						<span class="min-w-0 truncate">{group.title || t('domain.timelineOutline.event')}</span>
 						<span class="shrink-0 tabular-nums text-micro">{group.count}</span>

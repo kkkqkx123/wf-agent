@@ -79,8 +79,8 @@
 								class={cn(
 									'flex h-8 w-full items-center justify-center rounded-md transition-colors',
 									isActive(item.href)
-										? 'bg-sidebar-accent text-foreground'
-										: 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-foreground',
+										? 'bg-[hsl(var(--state-selected))] text-foreground'
+										: 'text-sidebar-foreground/70 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 								)}
 							>
 								<Icon name={item.icon} size={17} />
@@ -100,8 +100,8 @@
 							class={cn(
 								'flex h-8 w-full items-center justify-center rounded-md transition-colors',
 								isActive(item.href)
-									? 'bg-sidebar-accent text-foreground'
-									: 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-foreground',
+									? 'bg-[hsl(var(--state-selected))] text-foreground'
+									: 'text-sidebar-foreground/70 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 							)}
 						>
 							<Icon name={item.icon} size={17} />
@@ -166,10 +166,10 @@
 								onclick={navigate}
 								aria-current={isActive(item.href) ? 'page' : undefined}
 								class={cn(
-									'flex items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+									'flex h-[var(--nav-row-h)] items-center gap-2 rounded-md px-2 text-body transition-colors',
 									isActive(item.href)
-										? 'bg-sidebar-accent font-medium text-foreground'
-										: 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-foreground',
+										? 'bg-[hsl(var(--state-selected))] font-medium text-foreground'
+										: 'text-sidebar-foreground/80 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 								)}
 							>
 								<Icon name={item.icon} size={15} class="shrink-0" />
@@ -186,10 +186,10 @@
 						onclick={navigate}
 						aria-current={isActive(item.href) ? 'page' : undefined}
 						class={cn(
-							'flex items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors',
+							'flex h-[var(--nav-row-h)] items-center gap-2 rounded-md px-2 text-body transition-colors',
 							isActive(item.href)
-								? 'bg-sidebar-accent font-medium text-foreground'
-								: 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-foreground',
+								? 'bg-[hsl(var(--state-selected))] font-medium text-foreground'
+								: 'text-sidebar-foreground/80 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 						)}
 					>
 						<Icon name={item.icon} size={15} class="shrink-0" />
@@ -198,12 +198,5 @@
 				</div>
 			{/each}
 		</nav>
-
-		<div class="border-t border-sidebar-border px-3 py-2">
-			<div class="flex items-center gap-2 text-micro text-muted-foreground">
-				<span class="h-1.5 w-1.5 rounded-full bg-success"></span>
-				<span>{t('layout.sidebar.apiReachable')}</span>
-			</div>
-		</div>
 	</aside>
 {/if}

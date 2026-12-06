@@ -1,11 +1,12 @@
 import { browser } from '$app/env';
+import { CUSTOM_THEME_TOKENS } from '#lib/theme/custom-theme';
 import { preferences, type ThemeMode } from './preferences.svelte';
 
 export const systemPreference = $state({ dark: false });
 
-const DARK_META: Record<'light' | 'dark', string> = {
-	light: '#ffffff',
-	dark: '#16181d',
+const FALLBACK_META: Record<'light' | 'dark', string> = {
+	light: '#f5f6f9',
+	dark: '#111418',
 };
 
 export function resolvedTheme(): 'light' | 'dark' {
@@ -19,7 +20,22 @@ export function applyTheme(theme: 'light' | 'dark'): void {
 	const root = document.documentElement;
 	root.classList.toggle('dark', theme === 'dark');
 	root.style.colorScheme = theme;
-	document.querySelector('meta[name="theme-color"]')?.setAttribute('content', DARK_META[theme]);
+	root.dataset.preset = preferences.themePreset;
+	root.dataset.accent = preferences.accent;
+
+	for (const token of CUSTOM_THEME_TOKENS) {
+		root.style.removeProperty(`--${token}`);
+	}
+	const custom = preferences.customTheme;
+	if (preferences.themePreset === 'custom' && custom && custom.mode === theme) {
+		for (const [token, value] of Object.entries(custom.tokens)) {
+			root.style.setProperty(`--${token}`, value);
+		}
+	}
+
+	const channels = getComputedStyle(root).getPropertyValue('--background').trim();
+	const meta = document.querySelector('meta[name="theme-color"]');
+	if (meta) meta.setAttribute('content', channels ? `hsl(${channels})` : FALLBACK_META[theme]);
 }
 
 export function applyFontScale(scale: number): void {
@@ -27,9 +43,9 @@ export function applyFontScale(scale: number): void {
 	document.documentElement.style.setProperty('--font-scale', String(scale));
 }
 
-export function applyDensityScale(scale: number): void {
+export function applySpaceScale(scale: number): void {
 	if (!browser) return;
-	document.documentElement.style.setProperty('--density-scale', String(scale));
+	document.documentElement.style.setProperty('--space-scale', String(scale));
 }
 
 /** Subscribes to OS color-scheme changes; returns the unsubscribe hook. */

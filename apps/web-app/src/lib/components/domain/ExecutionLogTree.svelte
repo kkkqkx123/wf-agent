@@ -218,7 +218,7 @@
 					onfocus={() => (focusId = row.id)}
 					class={cn(
 						'overflow-hidden rounded-lg border bg-card transition-colors',
-						selectedNodeId === row.nodeId ? 'border-ring/60' : 'border-border',
+						selectedNodeId === row.nodeId ? 'border-[hsl(var(--border-strong))]' : 'border-border',
 						tone === 'danger' && 'border-destructive/40 bg-destructive/[0.04]',
 					)}
 				>
@@ -229,7 +229,7 @@
 							toggle(row.id);
 						}}
 						aria-expanded={expanded.has(row.id)}
-						class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+						class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 					>
 						<span aria-hidden="true" class="font-mono text-micro text-muted-foreground">
 							{expanded.has(row.id) ? '└─' : '├─'}

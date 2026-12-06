@@ -388,7 +388,7 @@
 					<div class="group relative flex items-center gap-1 px-2 py-0.5">
 						<button
 							type="button"
-							class="min-w-0 flex-1 cursor-pointer truncate rounded px-1 py-0.5 text-left text-caption hover:bg-accent/60 {fileRowClass(
+							class="min-w-0 flex-1 cursor-pointer truncate rounded px-1 py-0.5 text-left text-caption hover:bg-[hsl(var(--state-hover))] {fileRowClass(
 								file,
 							)}"
 							title={file.path}
@@ -464,7 +464,7 @@
 				<div class="flex items-center gap-1 px-2 pt-1">
 					<button
 						type="button"
-						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-accent/60"
+						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-[hsl(var(--state-hover))]"
 						aria-expanded={open}
 						aria-label={open
 							? t('page.ide.collapseSection', { section })
@@ -504,7 +504,7 @@
 					<div class="flex items-center gap-1 px-2 pt-2 pb-1">
 						<button
 							type="button"
-							class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-accent/60"
+							class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-[hsl(var(--state-hover))]"
 							aria-expanded={changesOpen}
 							aria-label={changesOpen
 								? t('page.ide.collapseSection', { section: t('page.ide.historyChanges') })
@@ -604,7 +604,7 @@
 					<div class="flex items-center gap-1 px-2 pt-2 pb-1">
 						<button
 							type="button"
-							class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-accent/60"
+							class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-[hsl(var(--state-hover))]"
 							aria-expanded={commitsOpen}
 							aria-label={commitsOpen
 								? t('page.ide.collapseSection', { section: t('page.ide.historyCommits') })
@@ -628,7 +628,7 @@
 									<div class="mx-1 rounded-md {isHead ? 'bg-primary/10' : ''}">
 										<button
 											type="button"
-											class="flex w-full items-baseline gap-1.5 rounded-md px-2 py-1 text-left hover:bg-accent/60"
+											class="flex w-full items-baseline gap-1.5 rounded-md px-2 py-1 text-left hover:bg-[hsl(var(--state-hover))]"
 											aria-expanded={isOpen}
 											onclick={() => void toggleCommit(commit)}
 										>
@@ -651,7 +651,7 @@
 															<div class="flex items-center gap-1">
 																<button
 																	type="button"
-																	class="min-w-0 flex-1 cursor-pointer truncate rounded px-1 py-0.5 text-left text-micro hover:bg-accent/60"
+																	class="min-w-0 flex-1 cursor-pointer truncate rounded px-1 py-0.5 text-left text-micro hover:bg-[hsl(var(--state-hover))]"
 																	title={file.path}
 																	onclick={() => openCommitDiff(commit, file)}
 																>
@@ -725,7 +725,7 @@
 		{#each branches as branch (branch.name)}
 			<button
 				type="button"
-				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body hover:bg-accent/60"
+				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body hover:bg-[hsl(var(--state-hover))]"
 				onclick={() => void switchBranch(branch.name)}
 			>
 				<span class="min-w-0 flex-1 truncate">{branch.name}</span>

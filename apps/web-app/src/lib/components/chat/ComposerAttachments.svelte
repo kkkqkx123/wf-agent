@@ -40,7 +40,7 @@
 				<Icon name="file" size={12} />
 				{file.name}
 				{#if file.truncated}
-					<span class="rounded bg-accent px-1" title={t('chat.composer.truncatedHint')}>
+					<span class="rounded bg-muted px-1" title={t('chat.composer.truncatedHint')}>
 						{t('chat.composer.truncated')}
 					</span>
 				{/if}

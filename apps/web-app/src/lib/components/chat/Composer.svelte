@@ -953,8 +953,8 @@
 						type="button"
 						onclick={() => (mentionMode = mode.value as typeof mentionMode)}
 						class={cn(
-							'rounded-full border border-border bg-card px-2 py-0.5 text-micro transition-colors hover:bg-accent',
-							mentionMode === mode.value && 'bg-accent',
+							'rounded-full border border-border bg-card px-2 py-0.5 text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+							mentionMode === mode.value && 'bg-[hsl(var(--state-selected))]',
 						)}
 					>
 						{mode.label}
@@ -972,8 +972,8 @@
 							aria-current={hit === filteredCandidates[mentionSelectedIndex] ? 'true' : undefined}
 							onclick={() => selectMention(hit)}
 							class={cn(
-								'flex flex-col items-start gap-0.5 rounded-md border border-border bg-card px-2 py-1 text-left text-caption transition-colors hover:bg-accent',
-								hit === candidates[mentionSelectedIndex] && 'bg-accent',
+								'flex flex-col items-start gap-0.5 rounded-md border border-border bg-card px-2 py-1 text-left text-caption transition-colors hover:bg-[hsl(var(--state-hover))]',
+								hit === candidates[mentionSelectedIndex] && 'bg-[hsl(var(--state-selected))]',
 							)}
 						>
 							<span class="flex w-full items-center gap-2">
@@ -1023,7 +1023,7 @@
 							type="button"
 							onclick={() => insertReference(`@${kind}:`)}
 							class={cn(
-								'rounded-full border border-border bg-card px-2.5 py-1 font-mono text-micro transition-colors hover:bg-accent',
+								'rounded-full border border-border bg-card px-2.5 py-1 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
 								mentionClass(kind),
 							)}
 						>
@@ -1059,7 +1059,7 @@
 						draft = `/${command.name}${command.arg ? ' ' : ''}`;
 						box?.focus();
 					}}
-					class="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-left text-caption transition-colors hover:bg-accent"
+					class="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-left text-caption transition-colors hover:bg-[hsl(var(--state-hover))]"
 				>
 					<span class="font-mono text-micro text-info">
 						{commandLabel(command)}

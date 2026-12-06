@@ -28,6 +28,12 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
 		scope: 'global',
 	},
 	{
+		id: 'app.quickSettings',
+		label: 'Quick settings',
+		defaultKeys: 'Mod+,',
+		scope: 'global',
+	},
+	{
 		id: 'transcript.toTop',
 		label: 'Scroll transcript to top',
 		defaultKeys: 'Mod+Home',

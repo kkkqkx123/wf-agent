@@ -458,7 +458,7 @@
 	secondaryOpen={compareMode && compareId !== null}
 	class="h-full"
 >
-	<div class="flex h-full min-h-0 flex-col">
+	<div class="page-container flex h-full min-h-0 flex-col">
 		<PageHeader title={t('page.executions.title')} description={t('page.executions.description')}>
 			{#snippet actions()}
 				{#if refreshing}
@@ -490,7 +490,7 @@
 			{/snippet}
 		</PageHeader>
 
-		<div class="page-container min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+		<div class="page-content min-h-0 flex-1 overflow-y-auto pb-4">
 			{#if hasUpdates}
 				<div
 					class="mb-3 flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"

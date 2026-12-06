@@ -232,7 +232,7 @@
 	}
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.resources.title')} description={t('page.resources.description')}>
 		{#snippet actions()}
 			{#if refreshing}
@@ -248,13 +248,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={tab} class="px-4" panelId="resources-panel" />
+	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="resources-panel" />
 
 	<div
 		id="resources-panel"
 		role="tabpanel"
 		aria-label={t('page.resources.sections')}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
 	>
 		{#if tabLoading}
 			<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />

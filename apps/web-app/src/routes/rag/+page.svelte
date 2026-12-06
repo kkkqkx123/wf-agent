@@ -166,7 +166,7 @@
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.rag.title')} description={t('page.rag.description')}>
 		{#snippet actions()}
 			<Button variant="outline" size="sm" onclick={() => void load()}>
@@ -175,7 +175,7 @@
 		{/snippet}
 	</PageHeader>
 
-	<div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-6">
+	<div class="min-h-0 flex-1 space-y-4 overflow-y-auto page-content pb-6">
 		{#if unavailable}
 			<p
 				class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption text-warning"
@@ -354,7 +354,7 @@
 					<p class="text-caption text-muted-foreground">{t('page.rag.likelyCauses')}</p>
 				{:else}
 					<ul class="list-disc space-y-1 pl-4 text-caption">
-						{#each causes as cause}
+						{#each causes as cause, index (index)}
 							<li>{cause}</li>
 						{/each}
 					</ul>

@@ -239,7 +239,7 @@
 								type="button"
 								onclick={() => void workbench.selectFile(conflict.path, false)}
 								title={conflict.path}
-								class="min-w-0 flex-1 truncate px-1 py-0.5 text-left font-mono text-micro font-semibold text-destructive hover:bg-accent/50"
+								class="min-w-0 flex-1 truncate px-1 py-0.5 text-left font-mono text-micro font-semibold text-destructive hover:bg-[hsl(var(--state-hover))]"
 							>
 								{conflict.path}
 							</button>
@@ -674,7 +674,7 @@
 								type="button"
 								onclick={() =>
 									selectedCommit && void workbench.showCommitFileDiff(selectedCommit, file.path)}
-								class="flex w-full items-center justify-between gap-2 px-1 py-1 text-left hover:bg-accent/50"
+								class="flex w-full items-center justify-between gap-2 px-1 py-1 text-left hover:bg-[hsl(var(--state-hover))]"
 							>
 								<span class="truncate font-mono text-micro">{file.path}</span>
 								<span class="font-mono text-micro text-muted-foreground">{file.status}</span>

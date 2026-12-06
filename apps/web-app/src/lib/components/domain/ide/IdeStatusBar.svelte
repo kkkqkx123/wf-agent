@@ -71,7 +71,7 @@
 	{#if branch}
 		<button
 			type="button"
-			class="flex h-full max-w-56 items-center gap-1 rounded px-1.5 hover:bg-accent hover:text-foreground"
+			class="flex h-full max-w-56 items-center gap-1 rounded px-1.5 hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 			title={t('page.ide.statusBranch', { branch })}
 			onclick={openGit}
 		>
@@ -89,7 +89,7 @@
 	{#if changes > 0}
 		<button
 			type="button"
-			class="flex h-full items-center gap-1 rounded px-1.5 hover:bg-accent hover:text-foreground"
+			class="flex h-full items-center gap-1 rounded px-1.5 hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 			title={t('page.ide.statusOpenGit')}
 			onclick={openGit}
 		>
@@ -139,7 +139,7 @@
 
 	<button
 		type="button"
-		class="flex h-full items-center rounded px-1.5 hover:bg-accent hover:text-foreground {ide.terminalOpen
+		class="flex h-full items-center rounded px-1.5 hover:bg-[hsl(var(--state-hover))] hover:text-foreground {ide.terminalOpen
 			? 'text-foreground'
 			: ''}"
 		title={t('page.ide.statusToggleTerminal')}

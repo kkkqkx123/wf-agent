@@ -167,7 +167,7 @@
 	const emptyCopy = $derived(emptyCopyFor(tab));
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.events.title')} description={t('page.events.description')}>
 		{#snippet meta()}
 			<span class="flex items-center gap-1.5 text-caption text-muted-foreground">
@@ -190,13 +190,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={tab} class="px-4" panelId="events-panel" />
+	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="events-panel" />
 
 	<div
 		id="events-panel"
 		role="tabpanel"
 		aria-label={t('page.events.sections')}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
 	>
 		{#if tab === 'stream'}
 			<div class="mb-3 flex items-center gap-2">
@@ -228,7 +228,7 @@
 								<button
 									type="button"
 									onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
-									class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-accent/40"
+									class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 								>
 									<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
 									<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">

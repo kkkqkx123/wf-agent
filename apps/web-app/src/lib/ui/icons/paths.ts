@@ -4,6 +4,7 @@
  */
 export const ICON_PATHS = {
 	plus: ['M12 5v14', 'M5 12h14'],
+	home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V21h14V9.5', 'M9 21v-6h6v6'],
 	minus: ['M5 12h14'],
 	x: ['M18 6 6 18', 'M6 6l12 12'],
 	check: ['M20 6 9 17l-5-5'],

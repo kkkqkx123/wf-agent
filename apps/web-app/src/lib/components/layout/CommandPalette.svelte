@@ -207,6 +207,17 @@
 			},
 		},
 		{
+			id: 'cmd:quickSettings',
+			label: t('layout.topbar.quickSettings'),
+			group: 'Commands',
+			icon: 'sliders',
+			hint: 'Mod+,',
+			run: () => {
+				dismiss();
+				ui.setQuickSettingsOpen(true);
+			},
+		},
+		{
 			id: 'cmd:help',
 			label: t('layout.commandPalette.commandHelp'),
 			group: 'Commands',
@@ -528,7 +539,9 @@
 							onmouseenter={() => (rawIndex = index)}
 							class={cn(
 								'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-								index === activeIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60',
+								index === activeIndex
+									? 'bg-[hsl(var(--state-selected))] text-foreground'
+									: 'hover:bg-[hsl(var(--state-hover))]',
 							)}
 						>
 							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />

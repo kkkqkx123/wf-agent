@@ -4,7 +4,9 @@
  * ------------------------------------------------------------------------- */
 
 :root {
-	--background: 0 0% 100%;
+	/* The canvas sits one step behind cards so panels keep a visible edge
+	 * even when no shadow is drawn. */
+	--background: 214 20% 96.5%;
 	--foreground: 220 20% 12%;
 
 	--card: 0 0% 100%;
@@ -40,17 +42,24 @@
 	--running: 252 56% 54%;
 	--running-foreground: 0 0% 100%;
 
-	--brand: 24 95% 53%;
+	/* Deep enough for white text at 4.5:1 on the brand surface. */
+	--brand: 24 88% 40%;
 	--brand-foreground: 0 0% 100%;
 
-	--border: 214 16% 91%;
-	--input: 214 16% 88%;
+	--border: 214 16% 89%;
+	--border-strong: 214 16% 84%;
+	--input: 214 16% 84%;
 	--ring: 220 20% 40%;
 
-	--sidebar: 214 20% 97%;
+	--sidebar: 0 0% 100%;
 	--sidebar-foreground: 220 20% 14%;
 	--sidebar-accent: 214 20% 92%;
-	--sidebar-border: 214 16% 90%;
+	--sidebar-border: 214 16% 89%;
+
+	/* Interaction layers are semantic and shared by shell, lists and forms. */
+	--state-hover: 214 20% 94%;
+	--state-selected: 24 80% 94%;
+	--state-current: 214 20% 92%;
 
 	--chart-1: 220 62% 52%;
 	--chart-2: 152 52% 42%;
@@ -85,9 +94,19 @@
 	--code-function: 215 75% 46%;
 	--code-type: 32 82% 40%;
 
-	--radius: calc(0.5rem * var(--density-scale));
+	/* Type size and spacing density are independent preferences. */
+	--radius: 0.5rem;
 	--font-scale: 1;
-	--density-scale: 1;
+	--space-scale: 1;
+
+	/* Spacing tokens consumed by shared shell and control components. */
+	--page-pad: calc(1rem * var(--space-scale));
+	--card-pad: calc(1rem * var(--space-scale));
+	--control-h-sm: calc(1.75rem * var(--space-scale));
+	--control-h-md: calc(2rem * var(--space-scale));
+	--control-h-lg: calc(2.25rem * var(--space-scale));
+	--nav-row-h: calc(1.875rem * var(--space-scale));
+	--status-bar-h: 1.5rem;
 
 	--shadow-frost: 0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 8px 28px -18px hsl(220 20% 10% / 0.18);
 	--shadow-popover: 0 12px 32px -12px hsl(220 20% 12% / 0.24);
@@ -110,7 +129,7 @@
 }
 
 .dark {
-	--background: 220 16% 10%;
+	--background: 220 16% 8%;
 	--foreground: 210 12% 90%;
 
 	--card: 220 15% 12%;
@@ -150,13 +169,18 @@
 	--brand-foreground: 220 20% 10%;
 
 	--border: 217 13% 22%;
-	--input: 217 13% 26%;
+	--border-strong: 217 13% 30%;
+	--input: 217 13% 30%;
 	--ring: 213 18% 62%;
 
-	--sidebar: 220 17% 12%;
+	--sidebar: 220 15% 12%;
 	--sidebar-foreground: 210 12% 88%;
 	--sidebar-accent: 217 14% 20%;
 	--sidebar-border: 217 13% 21%;
+
+	--state-hover: 217 14% 18%;
+	--state-selected: 24 45% 19%;
+	--state-current: 217 14% 16%;
 
 	--chart-1: 213 74% 66%;
 	--chart-2: 152 46% 56%;
@@ -212,7 +236,8 @@
 	--text-body: calc(0.875rem * var(--font-scale));
 	--text-caption: calc(0.8125rem * var(--font-scale));
 	--text-small: calc(0.75rem * var(--font-scale));
-	--text-micro: calc(0.6875rem * var(--font-scale));
+	/* Compact type must not push metadata below a readable floor. */
+	--text-micro: max(0.6875rem, calc(0.6875rem * var(--font-scale)));
 }
 
 /* Workbench overlays enter with a short, low-amplitude motion so the focus
@@ -236,4 +261,100 @@
 	.animate-ide-pop {
 		animation: none;
 	}
+}
+
+/* -------------------------------------------------------------------------
+ * Surface presets and accent colors
+ * ------------------------------------------------------------------------- */
+
+:root[data-preset='paper'] {
+	--background: 38 30% 96%;
+	--card: 42 40% 99%;
+	--popover: 42 40% 99%;
+	--sidebar: 42 40% 99%;
+	--muted: 38 25% 92%;
+	--border: 35 18% 88%;
+	--border-strong: 35 18% 82%;
+	--state-hover: 38 25% 92%;
+}
+
+.dark[data-preset='paper'] {
+	--background: 30 12% 8%;
+	--card: 30 10% 12%;
+	--popover: 30 10% 13%;
+	--sidebar: 30 10% 12%;
+	--muted: 30 8% 16%;
+	--border: 30 8% 22%;
+	--border-strong: 30 8% 30%;
+	--state-hover: 30 8% 18%;
+}
+
+:root[data-preset='slate'] {
+	--background: 220 22% 95%;
+	--card: 220 25% 99%;
+	--popover: 220 25% 99%;
+	--sidebar: 220 25% 99%;
+	--muted: 220 20% 92%;
+	--border: 220 16% 87%;
+	--border-strong: 220 16% 80%;
+	--state-hover: 220 20% 92%;
+}
+
+.dark[data-preset='slate'] {
+	--background: 225 20% 6%;
+	--card: 225 17% 10%;
+	--popover: 225 17% 11%;
+	--sidebar: 225 17% 10%;
+	--muted: 225 12% 15%;
+	--border: 225 10% 21%;
+	--border-strong: 225 10% 29%;
+	--state-hover: 225 12% 17%;
+}
+
+:root[data-accent='orange'] {
+	--brand: 24 88% 40%;
+	--ring: 24 70% 40%;
+	--state-selected: 24 80% 94%;
+}
+
+.dark[data-accent='orange'] {
+	--brand: 24 90% 62%;
+	--ring: 24 90% 62%;
+	--state-selected: 24 45% 19%;
+}
+
+:root[data-accent='blue'] {
+	--brand: 217 91% 40%;
+	--ring: 217 80% 42%;
+	--state-selected: 217 90% 94%;
+}
+
+.dark[data-accent='blue'] {
+	--brand: 213 90% 65%;
+	--ring: 213 90% 65%;
+	--state-selected: 217 50% 20%;
+}
+
+:root[data-accent='violet'] {
+	--brand: 262 83% 45%;
+	--ring: 262 75% 46%;
+	--state-selected: 262 85% 95%;
+}
+
+.dark[data-accent='violet'] {
+	--brand: 263 90% 70%;
+	--ring: 263 90% 70%;
+	--state-selected: 262 45% 22%;
+}
+
+:root[data-accent='green'] {
+	--brand: 152 65% 30%;
+	--ring: 152 55% 32%;
+	--state-selected: 152 60% 93%;
+}
+
+.dark[data-accent='green'] {
+	--brand: 152 60% 55%;
+	--ring: 152 60% 55%;
+	--state-selected: 152 35% 17%;
 }

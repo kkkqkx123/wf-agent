@@ -11,18 +11,18 @@ const BUTTON_VARIANT = {
 	brand: 'bg-brand text-brand-foreground hover:bg-brand/90',
 	secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
 	outline:
-		'border border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground',
-	ghost: 'text-foreground hover:bg-accent hover:text-accent-foreground',
+		'border border-border bg-card text-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
+	ghost: 'text-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 	destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
 	link: 'text-info underline-offset-4 hover:underline',
 } as const;
 
 const BUTTON_SIZE = {
-	sm: 'h-7 px-2.5 text-small',
-	md: 'h-8.5 px-3 text-body',
-	lg: 'h-10 px-4 text-title',
-	icon: 'h-8 w-8',
-	'icon-sm': 'h-7 w-7',
+	sm: 'h-[var(--control-h-sm)] px-2.5 text-small',
+	md: 'h-[var(--control-h-md)] px-3 text-body',
+	lg: 'h-[var(--control-h-lg)] px-4 text-title',
+	icon: 'h-[var(--control-h-md)] w-[var(--control-h-md)]',
+	'icon-sm': 'h-[var(--control-h-sm)] w-[var(--control-h-sm)]',
 } as const;
 
 export type ButtonVariant = keyof typeof BUTTON_VARIANT;

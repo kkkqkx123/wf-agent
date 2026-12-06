@@ -71,10 +71,12 @@
 				onkeydown={onKeyDown}
 				class={cn(
 					'relative inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors duration-150',
-					size === 'sm' ? 'h-7 text-small' : 'h-8.5 text-body',
+					size === 'sm'
+						? 'h-[var(--control-h-sm)] text-small'
+						: 'h-[var(--control-h-md)] text-body',
 					value === item.id
-						? 'bg-accent text-accent-foreground'
-						: 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+						? 'bg-[hsl(var(--state-selected))] text-foreground'
+						: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 				)}
 			>
 				<span>{typeof item.label === 'function' ? item.label() : item.label}</span>

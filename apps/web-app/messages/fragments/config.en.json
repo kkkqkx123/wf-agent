@@ -1,4 +1,6 @@
 {
+	"config.navigation.start": "Start",
+	"config.navigation.startDescription": "Recent workspaces and first-run setup.",
 	"config.navigation.run": "Run",
 	"config.navigation.build": "Build",
 	"config.navigation.develop": "Develop",

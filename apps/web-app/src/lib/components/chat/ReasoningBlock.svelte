@@ -19,7 +19,7 @@
 		type="button"
 		onclick={() => (open = !open)}
 		aria-expanded={open}
-		class="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-accent/50"
+		class="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
 		<Icon
 			name="sparkles"

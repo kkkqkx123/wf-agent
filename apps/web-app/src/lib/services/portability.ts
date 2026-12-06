@@ -12,12 +12,14 @@ export const BACKUP_VERSION = 1;
 
 export type BackupTheme = 'light' | 'dark' | 'system';
 export type BackupDensity = 'compact' | 'default' | 'comfortable';
+export type BackupFontSize = 'small' | 'default' | 'large';
 export type BackupMinimap = 'auto' | 'on' | 'off';
 export type BackupToolDetail = 'compact' | 'balanced' | 'verbose';
 export type BackupChatExecution = 'agent' | 'workflow' | 'chat';
 export interface LocalPreferencesBackup {
 	theme: BackupTheme;
 	density: BackupDensity;
+	fontSize?: BackupFontSize;
 	sidebarCollapsed: boolean;
 	sidebarWidth: number;
 	inspectorWidth: number;
@@ -49,6 +51,7 @@ const KNOWN_ACTION_IDS = new Set(SHORTCUT_ACTIONS.map((action) => action.id));
 const PREFERENCE_KEYS: ReadonlyArray<keyof LocalPreferencesBackup> = [
 	'theme',
 	'density',
+	'fontSize',
 	'sidebarCollapsed',
 	'sidebarWidth',
 	'inspectorWidth',
@@ -101,6 +104,10 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	if (density !== 'compact' && density !== 'default' && density !== 'comfortable') {
 		reject('Invalid preferences.density');
 	}
+	const fontSize = raw.fontSize ?? 'default';
+	if (fontSize !== 'small' && fontSize !== 'default' && fontSize !== 'large') {
+		reject('Invalid preferences.fontSize');
+	}
 	if (minimapMode !== 'auto' && minimapMode !== 'on' && minimapMode !== 'off') {
 		reject('Invalid preferences.minimapMode');
 	}
@@ -140,6 +147,7 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	return {
 		theme: theme as BackupTheme,
 		density: density as BackupDensity,
+		fontSize: fontSize as BackupFontSize,
 		sidebarCollapsed: checkBoolean(raw.sidebarCollapsed, 'preferences.sidebarCollapsed'),
 		sidebarWidth: sidebarWidth as number,
 		inspectorWidth: inspectorWidth as number,

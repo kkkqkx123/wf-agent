@@ -14,6 +14,7 @@ function validBackup(): SettingsBackup {
 		preferences: {
 			theme: 'dark',
 			density: 'default',
+			fontSize: 'default',
 			sidebarCollapsed: false,
 			sidebarWidth: 240,
 			inspectorWidth: 360,
@@ -87,7 +88,8 @@ describe('settings backup rejection', () => {
 
 	it('defaults missing reasoning visibility to shown for old backups', () => {
 		const backup = validBackup();
-		const { reasoningVisible: _dropped, ...rest } = backup.preferences;
+		const { reasoningVisible, ...rest } = backup.preferences;
+		void reasoningVisible;
 		const parsed = validateBackupDocument({ ...backup, preferences: rest });
 		expect(parsed.preferences.reasoningVisible).toBe(true);
 	});

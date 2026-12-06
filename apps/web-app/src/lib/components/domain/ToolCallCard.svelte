@@ -209,7 +209,7 @@
 		type="button"
 		onclick={() => (open = !open)}
 		aria-expanded={open}
-		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
 		<Icon name={icon} size={14} class={cn('shrink-0', tone)} />
 		<span class="min-w-0 flex-1 truncate font-mono text-caption text-foreground">{entry.name}</span>
@@ -289,7 +289,7 @@
 						{t('domain.toolCall.citations')}
 					</p>
 					<ul class="space-y-1">
-						{#each citations.slice(0, 5) as citation}
+						{#each citations.slice(0, 5) as citation, index (citation.chunkId || citation.source || index)}
 							<li class="rounded-md bg-muted px-2 py-1.5 text-micro">
 								<div class="flex items-center justify-between gap-2 font-mono">
 									<span class="truncate text-foreground">{citation.chunkId || citation.source}</span

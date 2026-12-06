@@ -174,7 +174,7 @@
 	};
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
+<div class="page-container flex h-full min-h-0 flex-col">
 	<PageHeader title={t('page.templates.title')} description={t('page.templates.description')}>
 		{#snippet actions()}
 			{#if !isStarterTab}
@@ -196,7 +196,7 @@
 		{/snippet}
 	</PageHeader>
 
-	<Segmented items={TABS} bind:value={kind} class="px-4">
+	<Segmented items={TABS} bind:value={kind} class="page-content">
 		{#snippet trailing()}
 			{#if !isStarterTab}
 				<Button
@@ -214,7 +214,7 @@
 	{#if isStarterTab}
 		<StarterPanel />
 	{:else}
-		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+		<div class="min-h-0 flex-1 overflow-y-auto page-content py-3">
 			{#if listLoading}
 				<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
 			{:else if listError}

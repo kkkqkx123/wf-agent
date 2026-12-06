@@ -29,7 +29,11 @@
 		{id}
 		bind:value
 		placeholder={typeof placeholder === 'function' ? placeholder() : placeholder}
-		class={cn(INPUT_BASE, size === 'sm' ? 'h-7 text-small' : 'h-8.5', className)}
+		class={cn(
+			INPUT_BASE,
+			size === 'sm' ? 'h-[var(--control-h-sm)] text-small' : 'h-[var(--control-h-md)]',
+			className,
+		)}
 		{...rest}
 	/>
 {/snippet}

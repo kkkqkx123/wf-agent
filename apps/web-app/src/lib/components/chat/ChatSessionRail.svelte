@@ -125,7 +125,7 @@
 			<button
 				type="button"
 				onclick={() => sessions.startDraft()}
-				class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-body font-medium transition-colors hover:bg-accent"
+				class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-body font-medium transition-colors hover:bg-[hsl(var(--state-hover))]"
 			>
 				<Icon name="plus" size={14} class="shrink-0" />
 				<span class="truncate">{t('chat.sessionRail.newSession')}</span>
@@ -180,7 +180,7 @@
 						onclick={() => void sessions.open(item.id)}
 						class={cn(
 							'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors',
-							selectedId === item.id ? 'bg-accent font-medium' : 'hover:bg-accent/60',
+							selectedId === item.id ? 'bg-[hsl(var(--state-selected))] font-medium' : 'hover:bg-[hsl(var(--state-hover))]',
 						)}
 					>
 						<span class="min-w-0 flex-1 truncate">

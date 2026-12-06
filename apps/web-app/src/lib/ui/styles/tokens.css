@@ -59,6 +59,7 @@
 	/* Interaction layers are semantic and shared by shell, lists and forms. */
 	--state-hover: 214 20% 94%;
 	--state-selected: 24 80% 94%;
+	--state-selected-inactive: 28 20% 92%;
 	--state-current: 214 20% 92%;
 
 	--chart-1: 220 62% 52%;
@@ -110,6 +111,8 @@
 
 	--shadow-frost: 0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 8px 28px -18px hsl(220 20% 10% / 0.18);
 	--shadow-popover: 0 12px 32px -12px hsl(220 20% 12% / 0.24);
+	/* Permanent workbench panels sit one step above the canvas; lighter than a popover. */
+	--shadow-island: 0 1px 0 hsl(0 0% 100% / 0.7) inset, 0 2px 10px -6px hsl(220 20% 12% / 0.16);
 
 	--overlay: 220 20% 10% / 0.55;
 
@@ -180,6 +183,7 @@
 
 	--state-hover: 217 14% 18%;
 	--state-selected: 24 45% 19%;
+	--state-selected-inactive: 220 10% 20%;
 	--state-current: 217 14% 16%;
 
 	--chart-1: 213 74% 66%;
@@ -216,6 +220,7 @@
 
 	--shadow-frost: 0 1px 0 hsl(0 0% 100% / 0.05) inset, 0 8px 28px -18px hsl(0 0% 0% / 0.6);
 	--shadow-popover: 0 12px 32px -12px hsl(0 0% 0% / 0.6);
+	--shadow-island: 0 1px 0 hsl(0 0% 100% / 0.04) inset, 0 2px 10px -6px hsl(0 0% 0% / 0.5);
 
 	--overlay: 0 0% 0% / 0.68;
 
@@ -240,6 +245,13 @@
 	--text-micro: max(0.6875rem, calc(0.6875rem * var(--font-scale)));
 }
 
+/* Shared motion durations so overlays and panels enter at a consistent pace. */
+:root {
+	--motion-pop: 140ms;
+	--motion-panel: 250ms;
+	--motion-toast: 300ms;
+}
+
 /* Workbench overlays enter with a short, low-amplitude motion so the focus
  * shift is legible without adding visual noise. */
 @keyframes ide-pop-in {
@@ -254,7 +266,7 @@
 }
 
 .animate-ide-pop {
-	animation: ide-pop-in 140ms ease-out;
+	animation: ide-pop-in var(--motion-pop) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {

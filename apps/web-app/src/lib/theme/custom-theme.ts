@@ -27,6 +27,7 @@ export const CUSTOM_THEME_TOKENS = [
 	'brand-foreground',
 	'state-hover',
 	'state-selected',
+	'state-selected-inactive',
 	'state-current',
 ] as const;
 

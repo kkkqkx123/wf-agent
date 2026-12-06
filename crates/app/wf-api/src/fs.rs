@@ -933,6 +933,27 @@ pub struct FsSearchResult {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsReplaceFile {
+    pub path: String,
+    pub replacements: usize,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsReplaceSkipped {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsReplaceResult {
+    pub files: Vec<FsReplaceFile>,
+    pub skipped: Vec<FsReplaceSkipped>,
+    /// Total number of individual substitutions across all files.
+    pub total: usize,
+}
+
 fn match_include(path: &str, patterns: &[glob::Pattern]) -> bool {
     if patterns.is_empty() {
         return true;
@@ -973,6 +994,42 @@ pub struct FsSearchOptions<'a> {
     pub max_results: Option<usize>,
 }
 
+/// Build the matching regex shared by search and replace so both interpret
+/// literal / regex / whole-word / case flags identically.
+fn compile_search_regex(
+    query: &str,
+    case_sensitive: bool,
+    is_regex: bool,
+    whole_word: bool,
+) -> FsResult<regex::Regex> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return Err(FsError::Validation(
+            "search query must not be empty".to_string(),
+        ));
+    }
+    if needle.len() > 512 {
+        return Err(FsError::Validation(
+            "search query exceeds 512 bytes".to_string(),
+        ));
+    }
+    let mut pattern = if is_regex {
+        needle.to_string()
+    } else {
+        regex::escape(needle)
+    };
+    if whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    let pattern = if case_sensitive {
+        pattern
+    } else {
+        format!("(?i){pattern}")
+    };
+    regex::Regex::new(&pattern)
+        .map_err(|e| FsError::Validation(format!("invalid search pattern: {e}")))
+}
+
 /// Read-only content search over the workspace. Never reads file contents
 /// into the response beyond truncated preview lines.
 pub fn search_files(
@@ -991,34 +1048,10 @@ pub fn search_files(
         max_results,
     } = options;
     let needle = query.trim();
-    if needle.is_empty() {
-        return Err(FsError::Validation(
-            "search query must not be empty".to_string(),
-        ));
-    }
-    if needle.len() > 512 {
-        return Err(FsError::Validation(
-            "search query exceeds 512 bytes".to_string(),
-        ));
-    }
+    let regex = compile_search_regex(needle, case_sensitive, is_regex, whole_word)?;
     let limit = max_results
         .unwrap_or(FS_SEARCH_DEFAULT_LIMIT)
         .clamp(1, FS_SEARCH_MAX_LIMIT);
-    let mut pattern = if is_regex {
-        needle.to_string()
-    } else {
-        regex::escape(needle)
-    };
-    if whole_word {
-        pattern = format!(r"\b(?:{pattern})\b");
-    }
-    let pattern = if case_sensitive {
-        pattern
-    } else {
-        format!("(?i){pattern}")
-    };
-    let regex = regex::Regex::new(&pattern)
-        .map_err(|e| FsError::Validation(format!("invalid search pattern: {e}")))?;
     let includes = compile_search_patterns(include)?;
     let root = workspace_root_for(ctx, dir)?;
     let base_absolute = validate_fs_path(&root, base)?;
@@ -1105,6 +1138,222 @@ pub fn search_files(
         }
     }
     Ok(FsSearchResult { matches, truncated })
+}
+
+/// Replacement knobs for [`replace_files`]. Mirrors search matching flags and
+/// adds the replacement text plus a dry-run switch.
+#[derive(Debug, Clone, Copy)]
+pub struct FsReplaceOptions<'a> {
+    pub query: &'a str,
+    pub replacement: &'a str,
+    pub base: &'a str,
+    pub include: Option<&'a str>,
+    pub case_sensitive: bool,
+    pub is_regex: bool,
+    pub whole_word: bool,
+    pub dry_run: bool,
+    /// 1-based line and column of a single match to replace. When both are
+    /// set, only that occurrence is replaced and `base` must be one file.
+    pub target_line: Option<usize>,
+    pub target_column: Option<usize>,
+}
+
+/// Replace matched text across the files covered by `base`. `base` may be a
+/// directory (whole workspace subtree) or a single file (one match row).
+///
+/// Matching reuses [`compile_search_regex`] so replace and search agree on
+/// what constitutes a hit. Each file is rewritten atomically through
+/// [`write_file`] with the hash read moments earlier, so a concurrent edit
+/// surfaces as a conflict entry instead of a lost update. In literal mode the
+/// replacement is escaped to avoid `$` being read as a capture reference;
+/// regex mode keeps `$1`-style captures.
+pub fn replace_files(
+    ctx: &ApiContext,
+    dir: Option<&Path>,
+    options: FsReplaceOptions<'_>,
+) -> FsResult<FsReplaceResult> {
+    let FsReplaceOptions {
+        query,
+        replacement,
+        base,
+        include,
+        case_sensitive,
+        is_regex,
+        whole_word,
+        dry_run,
+        target_line,
+        target_column,
+    } = options;
+    if replacement.len() > MAX_READ_BYTES {
+        return Err(FsError::Validation(
+            "replacement exceeds maximum size".to_string(),
+        ));
+    }
+    let regex = compile_search_regex(query, case_sensitive, is_regex, whole_word)?;
+    let replacement = if is_regex {
+        replacement.to_string()
+    } else {
+        replacement.replace('$', "$$")
+    };
+    let includes = compile_search_patterns(include)?;
+    let root = workspace_root_for(ctx, dir)?;
+    let base_absolute = validate_fs_path(&root, base)?;
+    let metadata = std::fs::symlink_metadata(&base_absolute)
+        .map_err(|_| FsError::NotFound(base.to_string()))?;
+
+    let files: Vec<(String, PathBuf)> = if metadata.file_type().is_dir() {
+        let canonical = canonical_root(&root);
+        let mut out = Vec::new();
+        let mut stack = vec![base_absolute];
+        while let Some(dir) = stack.pop() {
+            let read_dir =
+                std::fs::read_dir(&dir).map_err(|e| FsError::Io(format!("replace directory: {e}")))?;
+            let mut children: Vec<PathBuf> = Vec::new();
+            for child in read_dir {
+                children.push(child.map_err(|e| FsError::Io(format!("replace directory: {e}")))?.path());
+            }
+            children.sort();
+            for child_path in children {
+                if let Ok(resolved) = child_path.canonicalize() {
+                    if !resolved.starts_with(&canonical) {
+                        continue;
+                    }
+                }
+                let Ok(entry) = entry_of(&root, &child_path) else {
+                    continue;
+                };
+                if entry.is_dir {
+                    if tree_skip_dir(&entry.name) {
+                        continue;
+                    }
+                    stack.push(child_path);
+                    continue;
+                }
+                if entry.size > FS_SEARCH_MAX_FILE_BYTES {
+                    continue;
+                }
+                if !match_include(&entry.path, &includes) {
+                    continue;
+                }
+                out.push((entry.path, child_path));
+            }
+        }
+        out
+    } else {
+        let entry = entry_of(&root, &base_absolute)?;
+        if !match_include(&entry.path, &includes) {
+            Vec::new()
+        } else {
+            vec![(entry.path, base_absolute)]
+        }
+    };
+
+    let mut result = FsReplaceResult {
+        files: Vec::new(),
+        skipped: Vec::new(),
+        total: 0,
+    };
+    for (path, absolute) in files {
+        let probe = match read_probe(&absolute) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                result.skipped.push(FsReplaceSkipped {
+                    path,
+                    reason: "unreadable".to_string(),
+                });
+                continue;
+            }
+        };
+        if is_binary_bytes(&probe) {
+            result.skipped.push(FsReplaceSkipped {
+                path,
+                reason: "binary".to_string(),
+            });
+            continue;
+        }
+        let bytes = match std::fs::read(&absolute) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                result.skipped.push(FsReplaceSkipped {
+                    path,
+                    reason: "unreadable".to_string(),
+                });
+                continue;
+            }
+        };
+        let hash = file_hash(&bytes);
+        let content = match String::from_utf8(bytes) {
+            Ok(content) => content,
+            Err(_) => {
+                result.skipped.push(FsReplaceSkipped {
+                    path,
+                    reason: "not-utf8".to_string(),
+                });
+                continue;
+            }
+        };
+        let (count, updated) = match (target_line, target_column) {
+            (Some(line_no), Some(col)) if line_no >= 1 && col >= 1 => {
+                // Single-occurrence mode: replace the match beginning at the
+                // reported 1-based line/column, leaving all others intact.
+                let mut rebuilt = String::with_capacity(content.len());
+                let mut replaced = 0usize;
+                for (idx, line) in content.split_inclusive('\n').enumerate() {
+                    if idx + 1 == line_no && replaced == 0 {
+                        let mut start = (col - 1).min(line.len());
+                        // find_at requires a char boundary; walk back if the
+                        // reported column landed mid-codepoint.
+                        while start > 0 && !line.is_char_boundary(start) {
+                            start -= 1;
+                        }
+                        if let Some(found) = regex.find_at(line, start) {
+                            let expanded = regex.replace_at(line, found.start()..found.end(), replacement.as_str());
+                            rebuilt.push_str(&line[..found.start()]);
+                            rebuilt.push_str(expanded.as_ref());
+                            rebuilt.push_str(&line[found.end()..]);
+                            replaced = 1;
+                            continue;
+                        }
+                    }
+                    rebuilt.push_str(line);
+                }
+                (replaced, rebuilt)
+            }
+            _ => {
+                let count = regex.find_iter(&content).count();
+                (count, regex.replace_all(&content, replacement.as_str()).into_owned())
+            }
+        };
+        if count == 0 {
+            continue;
+        }
+        if dry_run {
+            result.total += count;
+            result.files.push(FsReplaceFile {
+                path,
+                replacements: count,
+                hash,
+            });
+            continue;
+        }
+        match write_file(ctx, dir, &path, &updated, Some(&hash)) {
+            Ok(saved) => {
+                result.total += count;
+                result.files.push(FsReplaceFile {
+                    path,
+                    replacements: count,
+                    hash: saved.hash,
+                });
+            }
+            Err(err) => {
+                result.skipped.push(FsReplaceSkipped {
+                    path,
+                    reason: err.to_string(),
+                });
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

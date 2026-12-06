@@ -14,6 +14,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/fs/list", get(handle_fs_list))
         .route("/fs/tree", get(handle_fs_tree))
         .route("/fs/search", get(handle_fs_search))
+        .route("/fs/replace", post(handle_fs_replace))
         .route("/fs/content", get(handle_fs_content).put(handle_fs_write))
         .route("/fs/stat", get(handle_fs_stat))
         .route("/fs/raw", get(handle_fs_raw))
@@ -44,6 +45,28 @@ pub(crate) struct FsWriteBody {
     content: String,
     #[serde(default)]
     expected_hash: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct FsReplaceBody {
+    query: String,
+    replacement: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    include: Option<String>,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    whole_word: bool,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    target_line: Option<usize>,
+    #[serde(default)]
+    target_column: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -123,6 +146,26 @@ pub(crate) struct FsSearchMatchView {
 pub(crate) struct FsSearchView {
     pub matches: Vec<FsSearchMatchView>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct FsReplaceFileView {
+    pub path: String,
+    pub replacements: usize,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct FsReplaceSkippedView {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct FsReplaceView {
+    pub files: Vec<FsReplaceFileView>,
+    pub skipped: Vec<FsReplaceSkippedView>,
+    pub total: usize,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -304,6 +347,57 @@ pub(crate) async fn handle_fs_search(
                 })
                 .collect(),
             truncated: result.truncated,
+        })
+        .into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(post, path = "/api/v1/fs/replace", operation_id = "post_fs_replace", tag = "fs", request_body = FsReplaceBody, responses((status = 200, description = "Replace result", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "No workspace or no such path", body = crate::envelope::ErrorResponse)), security(("api_key" = [])))]
+pub(crate) async fn handle_fs_replace(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    axum::Json(body): axum::Json<FsReplaceBody>,
+) -> impl IntoResponse {
+    let base = body.path.as_deref().unwrap_or("");
+    if let Some(res) = check_owned(&scope, base) {
+        return res.into_response();
+    }
+    match wf_api::fs::replace_files(
+        &state.ctx,
+        scope_dir(&scope),
+        wf_api::fs::FsReplaceOptions {
+            query: &body.query,
+            replacement: &body.replacement,
+            base,
+            include: body.include.as_deref(),
+            case_sensitive: body.case_sensitive,
+            is_regex: body.regex,
+            whole_word: body.whole_word,
+            dry_run: body.dry_run,
+            target_line: body.target_line,
+            target_column: body.target_column,
+        },
+    ) {
+        Ok(result) => ok(FsReplaceView {
+            files: result
+                .files
+                .into_iter()
+                .map(|f| FsReplaceFileView {
+                    path: f.path,
+                    replacements: f.replacements,
+                    hash: f.hash,
+                })
+                .collect(),
+            skipped: result
+                .skipped
+                .into_iter()
+                .map(|s| FsReplaceSkippedView {
+                    path: s.path,
+                    reason: s.reason,
+                })
+                .collect(),
+            total: result.total,
         })
         .into_response(),
         Err(err) => error_response(err.into()),

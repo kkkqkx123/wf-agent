@@ -228,6 +228,76 @@ export async function searchFsContent(
 	return { matches, truncated: Boolean(value.truncated) };
 }
 
+export interface FsReplaceOptions {
+	path?: string;
+	include?: string;
+	caseSensitive?: boolean;
+	regex?: boolean;
+	wholeWord?: boolean;
+	dryRun?: boolean;
+	targetLine?: number;
+	targetColumn?: number;
+}
+
+export interface FsReplaceFile {
+	path: string;
+	replacements: number;
+	hash: string;
+}
+
+export interface FsReplaceSkipped {
+	path: string;
+	reason: string;
+}
+
+export interface FsReplaceResult {
+	files: FsReplaceFile[];
+	skipped: FsReplaceSkipped[];
+	total: number;
+}
+
+/** Replace matched text across workspace files (or a single file via `path`).
+ * Matching mirrors search flags. Set `dryRun` to preview counts without writing. */
+export async function replaceFsContent(
+	query: string,
+	replacement: string,
+	options?: FsReplaceOptions,
+): Promise<FsReplaceResult> {
+	const data = await call<unknown>(
+		client.POST('/api/v1/fs/replace', {
+			body: {
+				query,
+				replacement,
+				path: options?.path ?? '',
+				include: options?.include,
+				case_sensitive: options?.caseSensitive ?? false,
+				regex: options?.regex ?? false,
+				whole_word: options?.wholeWord ?? false,
+				dry_run: options?.dryRun ?? false,
+				target_line: options?.targetLine ?? null,
+				target_column: options?.targetColumn ?? null,
+			},
+		}),
+	);
+	const value = requireData(data, 'FS replace') as {
+		files?: Array<Record<string, unknown>>;
+		skipped?: Array<Record<string, unknown>>;
+		total?: number;
+	};
+	return {
+		files: (Array.isArray(value.files) ? value.files : []).map((f) => ({
+			path: String(f.path ?? ''),
+			replacements: Number(f.replacements ?? 0),
+			hash: String(f.hash ?? ''),
+		})),
+		skipped: (Array.isArray(value.skipped) ? value.skipped : []).map((s) => ({
+			path: String(s.path ?? ''),
+			reason: String(s.reason ?? ''),
+		})),
+		total: Number(value.total ?? 0),
+	};
+}
+
 export function languageForPath(path: string): string {
 	const lower = path.toLowerCase();
 	const dot = lower.lastIndexOf('.');

@@ -33,6 +33,9 @@ export interface IdeShortcutHandlers {
 	nextChange(): void;
 	prevChange(): void;
 	viewDiff(): void;
+	splitEditorRight(): void;
+	splitEditorDown(): void;
+	closeEditorGroup(): void;
 }
 
 /**
@@ -93,6 +96,9 @@ export function registerIdeShortcuts(
 	bind('ide.nextChange', (h) => h.nextChange());
 	bind('ide.prevChange', (h) => h.prevChange());
 	bind('ide.viewDiff', (h) => h.viewDiff());
+	bind('ide.splitEditorRight', (h) => h.splitEditorRight());
+	bind('ide.splitEditorDown', (h) => h.splitEditorDown());
+	bind('ide.closeEditorGroup', (h) => h.closeEditorGroup());
 
 	return () => {
 		for (const handle of handles) handle.unregister();

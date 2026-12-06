@@ -23,6 +23,8 @@
 	import { t } from '#lib/i18n';
 
 	interface Props {
+		/** Pane rendered by this editor instance. Defaults to the focused pane. */
+		paneId?: number;
 		onRequestClose?: (path: string) => void;
 		gutterMarks?: GutterMark[];
 		diffOverflow?: boolean;
@@ -32,6 +34,7 @@
 	}
 
 	let {
+		paneId,
 		onRequestClose,
 		gutterMarks = [],
 		diffOverflow = false,
@@ -39,6 +42,22 @@
 		onOpenInGit,
 		onCursorChange,
 	}: Props = $props();
+
+	/** The pane this instance shows. Falls back to the focused pane so the
+	 * component keeps working in single-pane contexts. */
+	const pane = $derived(ide.panes.find((p) => p.id === paneId) ?? ide.focusedPane());
+	const paneTabs = $derived(
+		pane.tabPaths
+			.map((path) => ide.tabs.find((tab) => tab.path === path))
+			.filter((tab): tab is NonNullable<typeof tab> => Boolean(tab)),
+	);
+	const paneDiffs = $derived(
+		pane.diffKeys
+			.map((key) => ide.diffs.find((diff) => diff.key === key))
+			.filter((diff): diff is NonNullable<typeof diff> => Boolean(diff)),
+	);
+	const activePath = $derived(pane.activePath);
+	const activeDiffKey = $derived(pane.activeDiffKey);
 
 	function diffTitle(path: string, kind: string, commit?: string): string {
 		const file = fileNameOf(path);
@@ -62,21 +81,20 @@
 		diffKey?: string;
 	} | null>(null);
 
-	const totalTabs = $derived(ide.tabs.length + ide.diffs.length);
+	const totalTabs = $derived(paneTabs.length + paneDiffs.length);
 
 	const overflowItems = $derived.by(() => [
-		...ide.tabs.map((tab) => ({
+		...paneTabs.map((tab) => ({
 			id: `file:${tab.path}`,
 			label: fileName(tab.path),
 			icon: iconForFile(tab.path),
-			selected: tab.path === ide.activePath && ide.activeDiffKey === null,
+			selected: tab.path === activePath && activeDiffKey === null,
 			onselect: () => {
-				ide.activePath = tab.path;
-				ide.activeDiffKey = null;
+				ide.setPaneActive(pane.id, tab.path);
 				cursor = null;
 			},
 		})),
-		...ide.diffs.map((diff) => ({
+		...paneDiffs.map((diff) => ({
 			id: `diff:${diff.key}`,
 			label: diffTitle(
 				diff.path,
@@ -84,9 +102,9 @@
 				diff.base.kind === 'commit' ? diff.base.commit : undefined,
 			),
 			icon: iconForFile(diff.path),
-			selected: diff.key === ide.activeDiffKey,
+			selected: diff.key === activeDiffKey,
 			onselect: () => {
-				ide.activeDiffKey = diff.key;
+				ide.setPaneActiveDiff(pane.id, diff.key);
 				cursor = null;
 			},
 		})),
@@ -136,6 +154,7 @@
 		const menu = tabMenu;
 		tabMenu = null;
 		if (!menu) return;
+		ide.focusPane(pane.id);
 		if (id === 'close') {
 			if (menu.kind === 'diff' && menu.diffKey) ide.closeDiff(menu.diffKey);
 			else if (menu.kind === 'file') onRequestClose?.(menu.path);
@@ -166,9 +185,10 @@
 	}
 
 	$effect(() => {
-		void ide.activePath;
+		void activePath;
+		void activeDiffKey;
 		cursor = null;
-		onCursorChange?.(null);
+		if (pane.id === ide.focusedPaneId) onCursorChange?.(null);
 		svgMode = 'preview';
 		markdownMode = 'preview';
 		splitPct = 50;
@@ -248,13 +268,14 @@
 			})();
 		dragPath = null;
 		if (!from || from === path) return;
+		ide.focusPane(pane.id);
 		ide.moveTab(from, path);
 		void tick();
 	}
 </script>
 
 <div class="flex h-full min-h-0 flex-col" role="presentation">
-	{#if ide.tabs.length === 0 && ide.diffs.length === 0}
+	{#if paneTabs.length === 0 && paneDiffs.length === 0}
 		<div class="flex flex-1 items-center justify-center px-6 text-center">
 			<div class="max-w-sm space-y-2">
 				<p class="text-body font-medium">{t('page.ide.noFileOpen')}</p>
@@ -266,7 +287,7 @@
 			class="flex items-center gap-1 overflow-x-auto border-b border-border px-2 py-1"
 			role="tablist"
 		>
-			{#each ide.tabs as tab (tab.path)}
+			{#each paneTabs as tab (tab.path)}
 				{@const dirty = tab.content !== tab.original}
 				{@const decoration = ide.fileDecoration(tab.path)}
 				{@const tooltip = tab.preview
@@ -275,14 +296,14 @@
 				<div
 					role="tab"
 					tabindex={0}
-					aria-selected={ide.activePath === tab.path}
+					aria-selected={activePath === tab.path && activeDiffKey === null}
 					draggable="true"
 					ondragstart={(e) => onDragStart(tab.path, e)}
 					ondragover={(e) => e.preventDefault()}
 					ondrop={(e) => onTabDrop(tab.path, e)}
 					oncontextmenu={(e) => openTabMenu(e, tab.path, 'file')}
-					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activePath ===
-					tab.path
+					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {activePath ===
+						tab.path && activeDiffKey === null
 						? 'border-primary bg-primary/10'
 						: 'border-border bg-muted/40'}"
 				>
@@ -295,8 +316,8 @@
 						title={tooltip}
 						aria-label={tooltip}
 						onclick={() => {
-							ide.activePath = tab.path;
-							ide.activeDiffKey = null;
+							ide.focusPane(pane.id);
+							ide.setPaneActive(pane.id, tab.path);
 							cursor = null;
 						}}
 						ondblclick={() => {
@@ -319,15 +340,15 @@
 					/>
 				</div>
 			{/each}
-			{#each ide.diffs as diff (diff.key)}
+			{#each paneDiffs as diff (diff.key)}
 				{@const dirty = diff.base.kind === 'unstaged' && ide.isDirty(diff.path)}
 				{@const diffDecoration = ide.fileDecoration(diff.path)}
 				<div
 					role="tab"
 					tabindex={0}
-					aria-selected={ide.activeDiffKey === diff.key}
+					aria-selected={activeDiffKey === diff.key}
 					oncontextmenu={(e) => openTabMenu(e, diff.path, 'diff', diff.key)}
-					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {ide.activeDiffKey ===
+					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {activeDiffKey ===
 					diff.key
 						? 'border-primary bg-primary/10'
 						: 'border-dashed border-border bg-muted/40'}"
@@ -339,7 +360,8 @@
 							''}"
 						title={tabTooltip(diff.path, diffDecoration, dirty)}
 						onclick={() => {
-							ide.activeDiffKey = diff.key;
+							ide.focusPane(pane.id);
+							ide.setPaneActiveDiff(pane.id, diff.key);
 							cursor = null;
 						}}
 					>
@@ -368,9 +390,34 @@
 				variant="ghost"
 				disabled={ide.recentlyClosed.length === 0}
 				onclick={() => {
+					ide.focusPane(pane.id);
 					if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
 				}}
 			/>
+			<span class="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden="true"></span>
+			<IconButton
+				icon="split-right"
+				label={t('page.ide.splitEditorRight')}
+				compact
+				variant="ghost"
+				onclick={() => ide.splitPane('x')}
+			/>
+			<IconButton
+				icon="split-down"
+				label={t('page.ide.splitEditorDown')}
+				compact
+				variant="ghost"
+				onclick={() => ide.splitPane('y')}
+			/>
+			{#if ide.panes.length > 1}
+				<IconButton
+					icon="unsplit"
+					label={t('page.ide.closeEditorGroup')}
+					compact
+					variant="ghost"
+					onclick={() => ide.closePane(pane.id)}
+				/>
+			{/if}
 			{#if totalTabs > 6}
 				<DropdownMenu items={overflowItems} label={t('page.ide.moreTabs')} width="16rem">
 					{#snippet trigger()}
@@ -385,13 +432,21 @@
 			{/if}
 		</div>
 
-		{@const diff = ide.activeDiff()}
+		{@const diff = activeDiffKey ? (paneDiffs.find((d) => d.key === activeDiffKey) ?? null) : null}
 		{#if diff}
 			<div class="min-h-0 flex-1">
-				<FileDiffTab diffKey={diff.key} path={diff.path} base={diff.base} {onOpenInGit} />
+				<FileDiffTab
+					diffKey={diff.key}
+					paneId={pane.id}
+					path={diff.path}
+					base={diff.base}
+					{onOpenInGit}
+				/>
 			</div>
 		{:else}
-			{@const active = ide.active()}
+			{@const active = activePath
+				? (paneTabs.find((tab) => tab.path === activePath) ?? null)
+				: null}
 			{#if active}
 				<div class="flex min-h-0 flex-1 flex-col">
 					{#if active.loading}
@@ -497,6 +552,7 @@
 						{#snippet editorPane()}
 							<MonacoEditor
 								filePath={active.path}
+								paneId={pane.id}
 								value={active.content}
 								language={active.language}
 								readOnly={active.truncated}
@@ -513,7 +569,7 @@
 									if (!active.isBinary && !active.saving) void ide.saveFile(active.path);
 								}}
 								onCursor={(line, col) => {
-									if (ide.activePath === active.path) {
+									if (pane.id === ide.focusedPaneId && activePath === active.path) {
 										cursor = { line, col };
 										onCursorChange?.(cursor);
 									}
@@ -565,7 +621,7 @@
 						>
 							<span class="min-w-0 flex-1 truncate">{active.path} · {active.language}</span>
 							<span class="shrink-0 tabular-nums">
-								{cursor && ide.activePath === active.path ? `${cursor.line}:${cursor.col} · ` : ''}
+								{cursor && activePath === active.path ? `${cursor.line}:${cursor.col} · ` : ''}
 								{#if active.saving}
 									{t('page.ide.saving')}
 								{:else if active.content !== active.original}

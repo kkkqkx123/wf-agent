@@ -28,6 +28,41 @@ export function modelKeyFor(path: string): string {
 	return `ide:${path}`;
 }
 
+/**
+ * View state is per editor instance, not per document: two panes showing the
+ * same file keep independent cursor and scroll positions. The pane id is part
+ * of the key, while content models stay shared by path.
+ */
+export function viewStateKeyFor(path: string, paneId: number): string {
+	return `${modelKeyFor(path)}::pane:${paneId}`;
+}
+
+/** Drop every pane's view state for a path (used on file close and rename). */
+function dropViewStatesForPath(path: string): void {
+	const key = modelKeyFor(path);
+	for (const entry of viewStates.keys()) {
+		if (entry === key || entry.startsWith(`${key}::pane:`)) viewStates.delete(entry);
+	}
+}
+
+/** Remap every pane's view state from one path to another on rename. */
+function retargetViewStates(from: string, to: string): void {
+	const fromPrefix = `${modelKeyFor(from)}::pane:`;
+	const toPrefix = `${modelKeyFor(to)}::pane:`;
+	const moved: Array<[string, MonacoViewState]> = [];
+	for (const [key, state] of viewStates) {
+		if (key.startsWith(fromPrefix)) {
+			moved.push([`${toPrefix}${key.slice(fromPrefix.length)}`, state]);
+		}
+	}
+	if (moved.length === 0) return;
+	// Drop the old keys first so an overlapping target does not read stale state.
+	for (const key of [...viewStates.keys()]) {
+		if (key.startsWith(fromPrefix)) viewStates.delete(key);
+	}
+	for (const [key, state] of moved) viewStates.set(key, state);
+}
+
 function uriForPath(monaco: Monaco, path: string): ReturnType<Monaco['Uri']['parse']> {
 	const encoded = path
 		.split('/')
@@ -59,10 +94,10 @@ export function getOrCreateFileModel(
 	return model;
 }
 
-/** Dispose the model and drop its view state once no tab references `path`. */
+/** Dispose the model and drop every pane's view state once no tab references `path`. */
 export function releaseFileModel(path: string): void {
 	const key = modelKeyFor(path);
-	viewStates.delete(key);
+	dropViewStatesForPath(path);
 	const model = models.get(key);
 	if (!model) return;
 	models.delete(key);
@@ -82,10 +117,8 @@ export function retargetFileModel(from: string, to: string): void {
 	const fromKey = modelKeyFor(from);
 	const toKey = modelKeyFor(to);
 	if (fromKey === toKey) return;
-	viewStates.delete(toKey);
-	const remembered = viewStates.get(fromKey);
-	viewStates.delete(fromKey);
-	if (remembered) viewStates.set(toKey, remembered);
+	dropViewStatesForPath(to);
+	retargetViewStates(from, to);
 	const shadowed = models.get(toKey);
 	const moved = models.get(fromKey);
 	models.delete(fromKey);
@@ -146,9 +179,9 @@ export function releaseDiffOriginalModel(diffKey: string): void {
 	}
 }
 
-/** Remember the view state (cursor, scroll) of `path` when leaving it. */
-export function stashViewState(path: string, state: MonacoViewState | null): void {
-	const key = modelKeyFor(path);
+/** Remember the view state (cursor, scroll) of `path` in one pane. */
+export function stashViewState(path: string, paneId: number, state: MonacoViewState | null): void {
+	const key = viewStateKeyFor(path, paneId);
 	if (!state) {
 		viewStates.delete(key);
 		return;
@@ -156,26 +189,38 @@ export function stashViewState(path: string, state: MonacoViewState | null): voi
 	viewStates.set(key, state);
 }
 
-/** Recall the stored view state of `path` without consuming it. */
-export function recallViewState(path: string): MonacoViewState | undefined {
-	return viewStates.get(modelKeyFor(path));
+/** Recall the stored view state of `path` in one pane without consuming it. */
+export function recallViewState(path: string, paneId: number): MonacoViewState | undefined {
+	return viewStates.get(viewStateKeyFor(path, paneId));
 }
 
 const diffViewStates = new Map<string, MonacoDiffViewState>();
 
-/** Remember a diff editor view state under its diff key. Kept apart from
- * file view states: diff and file editors persist different shapes. */
-export function stashDiffViewState(diffKey: string, state: MonacoDiffViewState | null): void {
-	if (!state) {
-		diffViewStates.delete(diffKey);
-		return;
-	}
-	diffViewStates.set(diffKey, state);
+function diffViewStateKeyFor(diffKey: string, paneId: number): string {
+	return `${diffKey}::pane:${paneId}`;
 }
 
-/** Recall the stored diff editor view state without consuming it. */
-export function recallDiffViewState(diffKey: string): MonacoDiffViewState | undefined {
-	return diffViewStates.get(diffKey);
+/** Remember a diff editor view state in one pane. Kept apart from file view
+ * states: diff and file editors persist different shapes. */
+export function stashDiffViewState(
+	diffKey: string,
+	paneId: number,
+	state: MonacoDiffViewState | null,
+): void {
+	const key = diffViewStateKeyFor(diffKey, paneId);
+	if (!state) {
+		diffViewStates.delete(key);
+		return;
+	}
+	diffViewStates.set(key, state);
+}
+
+/** Recall the stored diff editor view state of one pane without consuming it. */
+export function recallDiffViewState(
+	diffKey: string,
+	paneId: number,
+): MonacoDiffViewState | undefined {
+	return diffViewStates.get(diffViewStateKeyFor(diffKey, paneId));
 }
 
 let workersReady = false;

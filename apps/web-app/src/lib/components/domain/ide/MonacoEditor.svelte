@@ -17,12 +17,15 @@
 		recallViewState,
 		stashViewState,
 	} from '#lib/ide/editor-models';
+	import { syncIdeTheme } from '#lib/ide/monaco-theme';
 	import { ide } from '#lib/stores/ide.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import { t } from '#lib/i18n';
 
 	interface Props {
 		filePath: string;
+		/** Editor group id; scopes cursor/scroll state so panes stay independent. */
+		paneId?: number;
 		value: string;
 		language?: string;
 		readOnly?: boolean;
@@ -37,6 +40,7 @@
 
 	let {
 		filePath,
+		paneId = 0,
 		value,
 		language = 'plaintext',
 		readOnly = false,
@@ -86,6 +90,7 @@
 	/** Create the single editor instance once the runtime and container exist. */
 	function createEditor(): void {
 		if (!monacoNs || !container) return;
+		const themeName = syncIdeTheme(monacoNs, resolvedTheme());
 		const instance = monacoNs.editor.create(container, {
 			readOnly,
 			automaticLayout: true,
@@ -94,7 +99,7 @@
 			wordWrap: preferences.editorWordWrap ? 'on' : 'off',
 			fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
 			scrollBeyondLastLine: false,
-			theme: resolvedTheme() === 'dark' ? 'vs-dark' : 'vs',
+			theme: themeName,
 		});
 		editor = instance;
 		changeDisposable = instance.onDidChangeModelContent(() => {
@@ -135,7 +140,7 @@
 		try {
 			if (attachedPath && attachedPath !== targetPath) {
 				try {
-					stashViewState(attachedPath, editor.saveViewState());
+					stashViewState(attachedPath, paneId, editor.saveViewState());
 				} catch {
 					// View-state capture is best-effort.
 				}
@@ -145,7 +150,7 @@
 			const currentValue = untrack(() => value);
 			const model = getOrCreateFileModel(monacoNs, targetPath, currentValue, language);
 			editor.setModel(model);
-			const recalled = recallViewState(targetPath);
+			const recalled = recallViewState(targetPath, paneId);
 			if (recalled) {
 				try {
 					editor.restoreViewState(recalled);
@@ -177,8 +182,14 @@
 
 	$effect(() => {
 		const theme = resolvedTheme();
+		// Track preset, accent and custom theme so a token change re-syncs the
+		// generated Monaco theme instead of keeping stale computed colors.
+		void preferences.themePreset;
+		void preferences.accent;
+		void preferences.customTheme;
 		if (editor && monacoNs) {
-			monacoNs.editor.setTheme(theme === 'dark' ? 'vs-dark' : 'vs');
+			const name = syncIdeTheme(monacoNs, theme);
+			monacoNs.editor.setTheme(name);
 		}
 	});
 
@@ -357,7 +368,7 @@
 		// only the transient view state is stashed here.
 		if (editor && attachedPath) {
 			try {
-				stashViewState(attachedPath, editor.saveViewState());
+				stashViewState(attachedPath, paneId, editor.saveViewState());
 			} catch {
 				// View-state capture is best-effort.
 			}

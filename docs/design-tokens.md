@@ -11,6 +11,7 @@
 - 品牌色：`brand` 仅用于品牌锚点，例如主 Run 按钮、空状态图标与关键入口，不用于大面积背景。
 - 边界与输入：`border`、`input`、`ring` 用于分割线、输入边框与焦点环。
 - 侧栏：`sidebar` 系列用于导航底色与激活态。
+- 交互选中：`state-hover`、`state-selected`、`state-selected-inactive`、`state-current` 分别用于悬停、激活选中、失焦选中与当前项；`state-selected-inactive` 由自定义主题令牌白名单覆盖。IDE 的 Monaco 主题由这些令牌实时换算，语法色沿用 `code-*` 系列，编辑器与全局主题保持一致。
 - 图表：`chart-1` 至 `chart-5` 用于指标与分析图表。
 - 终端：`ansi-*` 系列用于渲染 shell 输出，亮色与暗色两套。
 - 代码：`code-keyword`、`code-string`、`code-comment`、`code-number`、`code-function`、`code-type` 用于语法高亮。
@@ -27,7 +28,8 @@
 ## 圆角与阴影
 
 - 圆角：`radius-sm`、`radius-md`、`radius-lg`、`radius-xl` 由基础 `radius` 与密度派生。
-- 阴影：`shadow-frost` 用于固定铬与毛玻璃，`shadow-popover` 用于浮层，`surface-float` 组合了浮层背景、边框与阴影。
+- 阴影：`shadow-frost` 用于固定铬与毛玻璃，`shadow-island` 用于常驻工作台面板（侧栏、编辑区、终端），`shadow-popover` 用于瞬时浮层，`surface-float` 组合了浮层背景、边框与阴影。
+- 动效时长：`motion-pop`、`motion-panel`、`motion-toast` 分别统一浮层弹出、面板进入与提示进入的时长；减少动效偏好下全部降级为瞬时。
 
 ## 使用原则
 

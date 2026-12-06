@@ -329,6 +329,9 @@
 				const path = ide.diffTargetPath() ?? ide.active()?.path;
 				if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
 			},
+			splitEditorRight: () => ide.splitPane('x'),
+			splitEditorDown: () => ide.splitPane('y'),
+			closeEditorGroup: () => ide.closePane(ide.focusedPaneId),
 		}));
 	});
 
@@ -588,11 +591,11 @@
 			emptyDescription={t('page.ide.noRepoDesc')}
 			onretry={() => void reload()}
 		>
-			<div class="relative flex h-full min-h-0 flex-col bg-card">
-				<div class="flex min-h-0 flex-1">
+			<div class="relative flex h-full min-h-0 flex-col bg-background">
+				<div class="flex min-h-0 flex-1 p-1.5">
 					{#if ide.sidebarOpen}
 						<aside
-							class="flex shrink-0 flex-col border-r border-border bg-muted/20 max-md:hidden"
+							class="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island max-md:hidden"
 							style="width: {ide.sidebarWidth}px"
 						>
 							{@render sidebar()}
@@ -607,7 +610,7 @@
 						/>
 					{/if}
 					<section
-						class="flex min-w-0 flex-1 flex-col"
+						class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island"
 						role="presentation"
 						ondragover={onEditorDragOver}
 						ondrop={(e) => void onEditorDrop(e)}
@@ -626,17 +629,40 @@
 								</button>
 							</div>
 						{/if}
-						<FileEditor
-							onRequestClose={requestClose}
-							{gutterMarks}
-							{diffOverflow}
-							onCursorChange={(next) => (editorCursor = next)}
-							onOpenFullDiff={() => {
-								const path = ide.diffTargetPath() ?? ide.active()?.path;
-								if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
-							}}
-							onOpenInGit={() => void goto(resolve('/git'))}
-						/>
+						<div class="flex min-h-0 flex-1 {ide.splitAxis === 'x' ? 'flex-row' : 'flex-col'}">
+							{#each ide.panes as pane, paneIndex (pane.id)}
+								{#if paneIndex > 0}
+									<ResizeHandle
+										label={t('page.ide.splitView')}
+										axis={ide.splitAxis}
+										class="{ide.splitAxis === 'x'
+											? 'w-2 shrink-0'
+											: 'h-2 shrink-0'} text-muted-foreground hover:text-foreground"
+										pillClass={ide.splitAxis === 'x' ? 'h-16 w-1 bg-border' : 'w-16 h-1 bg-border'}
+										onResize={(delta) => ide.resizePane(pane.id, -delta)}
+										onReset={() => ide.resetPaneSizes()}
+									/>
+								{/if}
+								<div
+									class="flex min-h-0 min-w-0 flex-col"
+									style="flex: {pane.size} 1 0%"
+									onfocusin={() => ide.focusPane(pane.id)}
+								>
+									<FileEditor
+										paneId={pane.id}
+										onRequestClose={requestClose}
+										gutterMarks={pane.id === ide.focusedPaneId ? gutterMarks : []}
+										diffOverflow={pane.id === ide.focusedPaneId ? diffOverflow : false}
+										onCursorChange={(next) => (editorCursor = next)}
+										onOpenFullDiff={() => {
+											const path = ide.diffTargetPath() ?? ide.active()?.path;
+											if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
+										}}
+										onOpenInGit={() => void goto(resolve('/git'))}
+									/>
+								</div>
+							{/each}
+						</div>
 					</section>
 					{#if ide.historyOpen}
 						<ResizeHandle
@@ -649,7 +675,7 @@
 							onReset={() => ide.resetHistoryWidth()}
 						/>
 						<aside
-							class="flex shrink-0 flex-col border-l border-border bg-muted/20 max-md:hidden"
+							class="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island max-md:hidden"
 							style="width: {ide.historyWidth}px"
 						>
 							<IdeHistoryPanel
@@ -660,7 +686,11 @@
 					{/if}
 				</div>
 				<!-- Keep the terminal mounted while hidden so open sessions and sockets survive toggling. -->
-				<div class="shrink-0 border-t border-border {ide.terminalOpen ? '' : 'hidden'}">
+				<div
+					class="mx-1.5 mb-1.5 shrink-0 overflow-hidden rounded-lg border border-border bg-card shadow-island {ide.terminalOpen
+						? ''
+						: 'hidden'}"
+				>
 					<IdeTerminalPanel repo={ide.root} />
 				</div>
 				<IdeStatusBar cursor={editorCursor} />

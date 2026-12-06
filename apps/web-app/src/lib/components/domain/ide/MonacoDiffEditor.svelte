@@ -16,10 +16,13 @@
 		releaseDiffOriginalModel,
 		stashDiffViewState,
 	} from '#lib/ide/editor-models';
+	import { syncIdeTheme } from '#lib/ide/monaco-theme';
 	import { t } from '#lib/i18n';
 
 	interface Props {
 		diffKey: string;
+		/** Editor group id; scopes scroll state so panes stay independent. */
+		paneId?: number;
 		/** Null for transient read-only modified sides (staged/commit). */
 		filePath: string | null;
 		originalText: string;
@@ -32,6 +35,7 @@
 
 	let {
 		diffKey,
+		paneId = 0,
 		filePath,
 		originalText,
 		modifiedText,
@@ -73,6 +77,7 @@
 
 	function createEditor(): void {
 		if (!monacoNs || !container) return;
+		const themeName = syncIdeTheme(monacoNs, resolvedTheme());
 		const instance = monacoNs.editor.createDiffEditor(container, {
 			readOnly: readOnly(),
 			originalEditable: false,
@@ -83,7 +88,7 @@
 			wordWrap: preferences.editorWordWrap ? 'on' : 'off',
 			fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
 			scrollBeyondLastLine: false,
-			theme: resolvedTheme() === 'dark' ? 'vs-dark' : 'vs',
+			theme: themeName,
 		});
 		editor = instance;
 		attachModels();
@@ -125,7 +130,7 @@
 			}
 			editor.setModel({ original, modified });
 			lastEmitted = modified.getValue();
-			const recalled = recallDiffViewState(diffKey);
+			const recalled = recallDiffViewState(diffKey, paneId);
 			if (recalled) {
 				try {
 					editor.restoreViewState(recalled);
@@ -165,8 +170,12 @@
 
 	$effect(() => {
 		const theme = resolvedTheme();
+		void preferences.themePreset;
+		void preferences.accent;
+		void preferences.customTheme;
 		if (editor && monacoNs) {
-			monacoNs.editor.setTheme(theme === 'dark' ? 'vs-dark' : 'vs');
+			const name = syncIdeTheme(monacoNs, theme);
+			monacoNs.editor.setTheme(name);
 		}
 	});
 
@@ -209,7 +218,7 @@
 		disposed = true;
 		if (editor) {
 			try {
-				stashDiffViewState(diffKey, editor.saveViewState());
+				stashDiffViewState(diffKey, paneId, editor.saveViewState());
 			} catch {
 				// View-state capture is best-effort.
 			}

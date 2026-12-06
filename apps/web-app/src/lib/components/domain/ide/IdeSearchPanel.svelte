@@ -2,7 +2,12 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { filterFsTree, getFsTreeIndex } from '#lib/utils/fs-tree-index';
-	import { searchFsContent, type FsContentMatch } from '#lib/services/fs';
+	import {
+		searchFsContent,
+		replaceFsContent,
+		readFsFile,
+		type FsContentMatch,
+	} from '#lib/services/fs';
 	import { t } from '#lib/i18n';
 
 	let fileQuery = $state('');
@@ -24,6 +29,10 @@
 	let collapsed = new SvelteSet<string>();
 	let fileSelected = $state(0);
 	let contentSelected = $state(0);
+	let showReplace = $state(false);
+	let replaceValue = $state('');
+	let replacing = $state(false);
+	let replaceNotice = $state<string | null>(null);
 
 	$effect(() => {
 		const needle = fileQuery.trim();
@@ -136,6 +145,58 @@
 			await ide.openFile(path, true, line ?? null, col ?? 1);
 		} catch {
 			// Preview is best-effort; explicit open surfaces errors.
+		}
+	}
+
+	/** Adopt freshly written disk content into open, unmodified tabs. */
+	async function syncChangedTabs(paths: string[]): Promise<string[]> {
+		const dirty: string[] = [];
+		for (const path of paths) {
+			if (!ide.tabs.some((tab) => tab.path === path)) continue;
+			try {
+				const file = await readFsFile(path);
+				const applied = ide.applyExternalWrite(path, file.content, file.hash ?? '');
+				if (!applied) dirty.push(path);
+			} catch {
+				dirty.push(path);
+			}
+		}
+		return dirty;
+	}
+
+	async function runReplace(one?: FsContentMatch): Promise<void> {
+		const needle = contentQuery.trim();
+		if (needle.length < 2 || replacing) return;
+		replacing = true;
+		replaceNotice = null;
+		try {
+			const result = await replaceFsContent(needle, replaceValue, {
+				path: one ? one.path : scope.trim(),
+				include: one ? undefined : include.trim() || undefined,
+				caseSensitive,
+				regex: useRegex,
+				wholeWord,
+				targetLine: one?.line,
+				targetColumn: one?.column ?? undefined,
+			});
+			const changed = result.files.map((file) => file.path);
+			const dirty = await syncChangedTabs(changed);
+			const skipped = [...result.skipped.map((s) => s.path), ...dirty];
+			if (result.total === 0) {
+				replaceNotice = t('page.ide.replaceNoMatch');
+			} else if (skipped.length > 0) {
+				replaceNotice = t('page.ide.replacePartial', {
+					count: result.total,
+					files: skipped.length,
+				});
+			} else {
+				replaceNotice = t('page.ide.replaceDone', { count: result.total });
+			}
+			await runContentSearch(false);
+		} catch (e) {
+			replaceNotice = e instanceof Error ? e.message : String(e);
+		} finally {
+			replacing = false;
 		}
 	}
 
@@ -292,6 +353,37 @@
 						{t('page.ide.searchRegex')}
 					</label>
 				</div>
+				<div class="flex items-center gap-1">
+					<button
+						type="button"
+						class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+						aria-label={t('page.ide.toggleReplace')}
+						title={t('page.ide.toggleReplace')}
+						aria-expanded={showReplace}
+						onclick={() => (showReplace = !showReplace)}
+					>
+						<span class="text-caption font-mono">{showReplace ? '−' : '+'}</span>
+					</button>
+					{#if showReplace}
+						<input
+							bind:value={replaceValue}
+							placeholder={t('page.ide.replacePlaceholder')}
+							aria-label={t('page.ide.replacePlaceholder')}
+							class="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-caption focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+						/>
+						<button
+							type="button"
+							class="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 text-caption hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-50"
+							onclick={() => void runReplace()}
+							disabled={replacing || contentQuery.trim().length < 2}
+						>
+							{replacing ? t('common.loading') : t('page.ide.replaceAll')}
+						</button>
+					{/if}
+				</div>
+				{#if replaceNotice}
+					<p class="text-micro text-muted-foreground">{replaceNotice}</p>
+				{/if}
 			</div>
 			<div class="min-h-0 flex-1 overflow-y-auto p-1">
 				{#if contentError}
@@ -321,26 +413,43 @@
 							{#if !isCollapsed}
 								{#each group.hits as hit (hit.path + ':' + hit.line + ':' + hit.column)}
 									{@const flatIndex = flatContent.indexOf(hit)}
-									<button
-										type="button"
-										onclick={() => void openFile(hit.path, hit.line, hit.column)}
-										onmouseenter={() => {
-											contentSelected = flatIndex;
-											void previewFile(hit.path, hit.line, hit.column);
-										}}
-										class="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 pl-6 text-left {flatIndex ===
+									<div
+										class="group flex w-full items-center gap-1 rounded-md pl-6 pr-1 text-left {flatIndex ===
 										contentSelected
 											? 'bg-[hsl(var(--state-selected))] text-foreground'
 											: 'hover:bg-[hsl(var(--state-hover))]'}"
 									>
-										<span class="flex w-full items-baseline gap-2">
-											<span class="shrink-0 font-mono text-micro text-muted-foreground">
-												{hit.line}{hit.column ? `:${hit.column}` : ''}
+										<button
+											type="button"
+											class="flex min-w-0 flex-1 flex-col gap-0.5 py-1 text-left"
+											onclick={() => void openFile(hit.path, hit.line, hit.column)}
+											onmouseenter={() => {
+												contentSelected = flatIndex;
+												void previewFile(hit.path, hit.line, hit.column);
+											}}
+										>
+											<span class="flex w-full items-baseline gap-2">
+												<span class="shrink-0 font-mono text-micro text-muted-foreground">
+													{hit.line}{hit.column ? `:${hit.column}` : ''}
+												</span>
+												<span class="min-w-0 flex-1 truncate font-mono text-micro"
+													>{hit.preview}</span
+												>
 											</span>
-											<span class="min-w-0 flex-1 truncate font-mono text-micro">{hit.preview}</span
+										</button>
+										{#if showReplace}
+											<button
+												type="button"
+												class="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground disabled:opacity-50"
+												title={t('page.ide.replaceOne')}
+												aria-label={t('page.ide.replaceOne')}
+												disabled={replacing}
+												onclick={() => void runReplace(hit)}
 											>
-										</span>
-									</button>
+												{t('page.ide.replaceOne')}
+											</button>
+										{/if}
+									</div>
 								{/each}
 							{/if}
 						</div>

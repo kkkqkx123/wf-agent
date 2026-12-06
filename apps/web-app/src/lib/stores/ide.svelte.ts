@@ -36,6 +36,21 @@ export interface IdeDiffTab {
 	base: DiffBase;
 }
 
+/** A view over the shared document pool. Tabs are referenced by path so the
+ * same file open in two panes shares one model, one content and one dirty
+ * state, matching the document/pane split of the reference editor. */
+export interface IdePane {
+	id: number;
+	tabPaths: string[];
+	activePath: string | null;
+	diffKeys: string[];
+	activeDiffKey: string | null;
+	/** Relative flex weight used to size this pane inside the editor area. */
+	size: number;
+}
+
+export type IdeSplitAxis = 'x' | 'y';
+
 export interface IdeDirState {
 	entries: FsEntry[] | null;
 	loading: boolean;
@@ -95,6 +110,7 @@ function writeSession(key: string, value: unknown): void {
 
 const MAX_OPEN_TABS = 20;
 const MAX_DIFF_TABS = 10;
+const MAX_PANES = 4;
 
 const TERMINAL_HEIGHT_DEFAULT = 192;
 const TERMINAL_HEIGHT_MIN = 120;
@@ -148,11 +164,166 @@ export type IdeSidebarView = 'tree' | 'search' | 'outline';
 
 export class IdeStore {
 	dirs = $state<SvelteMap<string, IdeDirState>>(new SvelteMap());
+	/** Shared document pool. Panes reference these tabs by path. */
 	tabs = $state<IdeFileTab[]>([]);
-	activePath = $state<string | null>(null);
 	/** Virtual diff tabs. Never persisted: bases go stale with the repo. */
 	diffs = $state<IdeDiffTab[]>([]);
-	activeDiffKey = $state<string | null>(null);
+	/** Editor panes. The first pane is always present and holds the primary view. */
+	panes = $state<IdePane[]>([
+		{ id: 1, tabPaths: [], activePath: null, diffKeys: [], activeDiffKey: null, size: 1 },
+	]);
+	focusedPaneId = $state(1);
+	splitAxis = $state<IdeSplitAxis>('x');
+	private nextPaneId = 2;
+
+	/** The pane the user is currently editing. Global file-level actions
+	 * (status bar, outline, shortcuts) operate on this pane's selection. */
+	focusedPane(): IdePane {
+		return this.panes.find((p) => p.id === this.focusedPaneId) ?? this.panes[0]!;
+	}
+
+	/** Active file of the focused pane. Kept as a getter so every existing
+	 * reader of `ide.activePath` transparently follows pane focus. */
+	get activePath(): string | null {
+		return this.focusedPane().activePath;
+	}
+	set activePath(path: string | null) {
+		this.focusedPane().activePath = path;
+	}
+
+	get activeDiffKey(): string | null {
+		return this.focusedPane().activeDiffKey;
+	}
+	set activeDiffKey(key: string | null) {
+		this.focusedPane().activeDiffKey = key;
+	}
+
+	/** Focus a pane. File-level actions follow the focused pane. */
+	focusPane(id: number): void {
+		if (this.panes.some((p) => p.id === id)) this.focusedPaneId = id;
+	}
+
+	/** Split the focused pane along `axis`, opening a copy of its active file
+	 * in the new pane. The document model is shared, so edits stay in sync. */
+	splitPane(axis: IdeSplitAxis = this.splitAxis): void {
+		if (this.panes.length >= MAX_PANES) return;
+		const source = this.focusedPane();
+		const id = this.nextPaneId;
+		this.nextPaneId += 1;
+		const pane: IdePane = {
+			id,
+			tabPaths: source.activePath ? [source.activePath] : [],
+			activePath: source.activePath,
+			diffKeys: source.activeDiffKey ? [source.activeDiffKey] : [],
+			activeDiffKey: source.activeDiffKey,
+			size: 1,
+		};
+		source.size = Math.max(0.5, source.size / 2);
+		const index = this.panes.findIndex((p) => p.id === source.id);
+		this.panes = [...this.panes.slice(0, index + 1), pane, ...this.panes.slice(index + 1)];
+		this.focusedPaneId = id;
+		this.splitAxis = axis;
+	}
+
+	/** Close a pane and move focus to a neighbour. The last pane cannot close. */
+	closePane(id: number): void {
+		if (this.panes.length <= 1) return;
+		const index = this.panes.findIndex((p) => p.id === id);
+		if (index < 0) return;
+		const next = this.panes.filter((p) => p.id !== id);
+		this.panes = next;
+		if (this.focusedPaneId === id) {
+			const neighbour = next[Math.min(index, next.length - 1)] ?? next[0]!;
+			this.focusedPaneId = neighbour.id;
+		}
+	}
+
+	/** Close every tab of a pane without touching documents open elsewhere. */
+	closePaneTabs(): void {
+		const pane = this.focusedPane();
+		const paths = new SvelteSet(pane.tabPaths);
+		for (const path of paths) this.forceClose(path);
+	}
+
+	/** Adjust the weight of a pane against its previous sibling by `delta`.
+	 * Positive delta grows the pane; both weights stay within a sane range. */
+	resizePane(id: number, delta: number): void {
+		const index = this.panes.findIndex((p) => p.id === id);
+		if (index <= 0) return;
+		const pane = this.panes[index]!;
+		const sibling = this.panes[index - 1]!;
+		const total = pane.size + sibling.size;
+		const next = Math.min(total - 0.25, Math.max(0.25, pane.size + delta));
+		pane.size = next;
+		sibling.size = total - next;
+	}
+
+	/** Evenly redistribute all pane weights. */
+	resetPaneSizes(): void {
+		for (const pane of this.panes) pane.size = 1;
+	}
+
+	/** Add a file tab to a pane and make it that pane's active file. */
+	setPaneActive(paneId: number, path: string): void {
+		const pane = this.panes.find((p) => p.id === paneId);
+		if (!pane || !this.tabs.some((t) => t.path === path)) return;
+		if (!pane.tabPaths.includes(path)) pane.tabPaths.push(path);
+		pane.activePath = path;
+		pane.activeDiffKey = null;
+	}
+
+	/** Add a diff tab to a pane and focus it there. */
+	setPaneActiveDiff(paneId: number, key: string): void {
+		const pane = this.panes.find((p) => p.id === paneId);
+		if (!pane || !this.diffs.some((d) => d.key === key)) return;
+		if (!pane.diffKeys.includes(key)) pane.diffKeys.push(key);
+		pane.activeDiffKey = key;
+		pane.activePath = null;
+	}
+
+	/** Drop paths from every pane, repairing any active pointer that referenced them. */
+	private dropPathsFromPanes(removed: ReadonlySet<string>): void {
+		for (const pane of this.panes) {
+			pane.tabPaths = pane.tabPaths.filter((p) => !removed.has(p));
+			if (pane.activePath && removed.has(pane.activePath)) {
+				pane.activePath = pane.tabPaths[0] ?? null;
+			}
+		}
+	}
+
+	/** Drop diff keys from every pane, repairing active pointers. */
+	private dropDiffsFromPanes(removed: ReadonlySet<string>): void {
+		for (const pane of this.panes) {
+			pane.diffKeys = pane.diffKeys.filter((k) => !removed.has(k));
+			if (pane.activeDiffKey && removed.has(pane.activeDiffKey)) {
+				pane.activeDiffKey = pane.diffKeys[0] ?? null;
+			}
+		}
+	}
+
+	/** Rewrite pane references in place after a rename. */
+	private retargetPanes(pairs: Array<{ from: string; to: string }>): void {
+		if (pairs.length === 0) return;
+		const map: Record<string, string> = Object.create(null);
+		for (const pair of pairs) map[pair.from] = pair.to;
+		for (const pane of this.panes) {
+			pane.tabPaths = pane.tabPaths.map((p) => map[p] ?? p);
+			if (pane.activePath) pane.activePath = map[pane.activePath] ?? pane.activePath;
+		}
+	}
+
+	/** Rewrite diff-key references in place after a rename. */
+	private retargetDiffPanes(pairs: Array<{ from: string; to: string }>): void {
+		if (pairs.length === 0) return;
+		const map: Record<string, string> = Object.create(null);
+		for (const pair of pairs) map[pair.from] = pair.to;
+		for (const pane of this.panes) {
+			pane.diffKeys = pane.diffKeys.map((k) => map[k] ?? k);
+			if (pane.activeDiffKey) {
+				pane.activeDiffKey = map[pane.activeDiffKey] ?? pane.activeDiffKey;
+			}
+		}
+	}
 	root = $state<string>('');
 	terminalOpen = $state(false);
 	terminalHeight = $state(TERMINAL_HEIGHT_DEFAULT);
@@ -248,9 +419,12 @@ export class IdeStore {
 		for (const tab of this.tabs) releaseFileModel(tab.path);
 		this.dirs = new SvelteMap();
 		this.tabs = [];
-		this.activePath = null;
 		this.diffs = [];
-		this.activeDiffKey = null;
+		this.panes = [
+			{ id: 1, tabPaths: [], activePath: null, diffKeys: [], activeDiffKey: null, size: 1 },
+		];
+		this.focusedPaneId = 1;
+		this.nextPaneId = 2;
 		this.pendingReveal = null;
 		this.gitBadges = new SvelteMap();
 		this.problems = new SvelteMap();
@@ -297,8 +471,11 @@ export class IdeStore {
 				preview: false,
 			}));
 			const savedActive = typeof saved?.active === 'string' ? saved.active : null;
-			this.activePath =
+			const active =
 				savedActive && seenPaths.has(savedActive) ? savedActive : (restoredPaths[0] ?? null);
+			const primary = this.focusedPane();
+			primary.tabPaths = [...restoredPaths];
+			primary.activePath = active;
 		}
 	}
 
@@ -437,7 +614,7 @@ export class IdeStore {
 		const key = diffKeyFor(target);
 		const hit = this.diffs.find((d) => d.key === key);
 		if (hit) {
-			this.activeDiffKey = key;
+			this.setPaneActiveDiff(this.focusedPaneId, key);
 			return;
 		}
 		this.diffs.push({ key, path: target.path, base: { ...target.base } });
@@ -445,16 +622,14 @@ export class IdeStore {
 			const victim = this.diffs.find((d) => d.key !== key);
 			if (!victim) break;
 			this.diffs = this.diffs.filter((d) => d !== victim);
+			this.dropDiffsFromPanes(new SvelteSet([victim.key]));
 		}
-		if (this.activeDiffKey && !this.diffs.some((d) => d.key === this.activeDiffKey)) {
-			this.activeDiffKey = null;
-		}
-		this.activeDiffKey = key;
+		this.setPaneActiveDiff(this.focusedPaneId, key);
 	}
 
 	closeDiff(key: string): void {
 		this.diffs = this.diffs.filter((d) => d.key !== key);
-		if (this.activeDiffKey === key) this.activeDiffKey = null;
+		this.dropDiffsFromPanes(new SvelteSet([key]));
 	}
 
 	activeDiff(): IdeDiffTab | null {
@@ -473,7 +648,7 @@ export class IdeStore {
 		if (doomed.length === 0) return;
 		const keys = new SvelteSet(doomed.map((d) => d.key));
 		this.diffs = this.diffs.filter((d) => !keys.has(d.key));
-		if (this.activeDiffKey && keys.has(this.activeDiffKey)) this.activeDiffKey = null;
+		this.dropDiffsFromPanes(keys);
 	}
 
 	async openFile(
@@ -491,7 +666,7 @@ export class IdeStore {
 		}
 		const existing = this.tabs.find((t) => t.path === path);
 		if (existing) {
-			this.activePath = path;
+			this.setPaneActive(this.focusedPaneId, path);
 			if (!preview) existing.preview = false;
 			if (existing.loading) await this.loadFile(path);
 			this.persistTabs();
@@ -514,14 +689,16 @@ export class IdeStore {
 			const previewIndex = this.tabs.findIndex((t) => t.preview);
 			if (previewIndex >= 0) {
 				const [replaced] = this.tabs.splice(previewIndex, 1, tab);
-				if (replaced && replaced.path !== tab.path) releaseFileModel(replaced.path);
+				if (replaced && replaced.path !== tab.path) {
+					releaseFileModel(replaced.path);
+					this.dropPathsFromPanes(new SvelteSet([replaced.path]));
+				}
 			} else this.tabs.push(tab);
 		} else {
 			this.tabs.push(tab);
 		}
 		this.evictExcessTabs(path);
-		this.activePath = path;
-		this.activeDiffKey = null;
+		this.setPaneActive(this.focusedPaneId, path);
 		this.persistTabs();
 		await this.loadFile(path);
 	}
@@ -562,6 +739,7 @@ export class IdeStore {
 			);
 			if (!victim) return;
 			this.tabs = this.tabs.filter((t) => t !== victim);
+			this.dropPathsFromPanes(new SvelteSet([victim.path]));
 			releaseFileModel(victim.path);
 			this.problems.delete(victim.path);
 			evicted += 1;
@@ -616,6 +794,22 @@ export class IdeStore {
 		}
 	}
 
+	/**
+	 * Reflect a write performed outside the editor (e.g. search replace) onto
+	 * an open tab. Clean tabs adopt the new disk content directly; dirty tabs
+	 * are left untouched so a local draft is never silently discarded. Returns
+	 * false when the tab is dirty or absent, letting the caller warn the user.
+	 */
+	applyExternalWrite(path: string, content: string, hash: string): boolean {
+		const tab = this.tabs.find((t) => t.path === path);
+		if (!tab || tab.content !== tab.original) return false;
+		tab.content = content;
+		tab.original = content;
+		tab.hash = hash || null;
+		this.clearDraft(path);
+		return true;
+	}
+
 	moveTab(from: string, to: string): void {
 		if (from === to) return;
 		const entries = [...this.tabs];
@@ -627,6 +821,15 @@ export class IdeStore {
 		const target = fromIndex < toIndex ? toIndex - 1 : toIndex;
 		entries.splice(target, 0, moved);
 		this.tabs = entries;
+		const pane = this.focusedPane();
+		const paneFrom = pane.tabPaths.indexOf(from);
+		const paneTo = pane.tabPaths.indexOf(to);
+		if (paneFrom >= 0 && paneTo >= 0) {
+			const order = [...pane.tabPaths];
+			const [movedPath] = order.splice(paneFrom, 1);
+			if (movedPath) order.splice(paneFrom < paneTo ? paneTo - 1 : paneTo, 0, movedPath);
+			pane.tabPaths = order;
+		}
 		this.persistTabs();
 	}
 
@@ -741,12 +944,10 @@ export class IdeStore {
 		if (!tab) return true;
 		if (tab.content !== tab.original) return false;
 		this.tabs = this.tabs.filter((t) => t.path !== path);
+		this.dropPathsFromPanes(new SvelteSet([path]));
 		this.rememberClosed(path);
 		releaseFileModel(path);
 		this.problems.delete(path);
-		if (this.activePath === path) {
-			this.activePath = this.tabs[0]?.path ?? null;
-		}
 		this.persistTabs();
 		return true;
 	}
@@ -754,13 +955,11 @@ export class IdeStore {
 	forceClose(path: string): void {
 		const existed = this.tabs.some((t) => t.path === path);
 		this.tabs = this.tabs.filter((t) => t.path !== path);
+		this.dropPathsFromPanes(new SvelteSet([path]));
 		if (existed) this.rememberClosed(path);
 		this.dropDiffsForPath(path);
 		releaseFileModel(path);
 		this.problems.delete(path);
-		if (this.activePath === path) {
-			this.activePath = this.tabs[0]?.path ?? null;
-		}
 		this.clearDraft(path);
 		this.persistTabs();
 	}
@@ -769,7 +968,7 @@ export class IdeStore {
 	closeOtherTabs(path: string): { closed: number; kept: number } {
 		const targets = this.tabs.filter((t) => t.path !== path && t.content === t.original);
 		for (const tab of targets) this.forceClose(tab.path);
-		this.activePath = path;
+		this.setPaneActive(this.focusedPaneId, path);
 		this.persistTabs();
 		return {
 			closed: targets.length,
@@ -791,7 +990,7 @@ export class IdeStore {
 			if (!path) continue;
 			this.recentlyClosed = this.recentlyClosed.filter((item) => item !== path);
 			if (this.tabs.some((t) => t.path === path)) {
-				this.activePath = path;
+				this.setPaneActive(this.focusedPaneId, path);
 				this.persistTabs();
 				return path;
 			}
@@ -929,15 +1128,19 @@ export class IdeStore {
 			}
 		}
 		for (const pair of moved) retargetFileModel(pair.from, pair.to);
+		this.retargetPanes(moved);
 		this.retargetProblems(from, to);
-		const liveDiff = this.activeDiff();
+		const diffKeyPairs: Array<{ from: string; to: string }> = [];
 		for (const tab of this.diffs) {
+			const oldKey = tab.key;
 			if (tab.path === from) tab.path = to;
 			else if (tab.path.startsWith(prefix)) {
 				tab.path = `${to}${tab.path.slice(from.length)}`;
 			}
 			tab.key = diffKeyFor({ path: tab.path, base: tab.base });
+			if (oldKey !== tab.key) diffKeyPairs.push({ from: oldKey, to: tab.key });
 		}
+		this.retargetDiffPanes(diffKeyPairs);
 		// A rename onto an already-open diff key drops the shadowed tab.
 		const seenDiffs = new SvelteSet<string>();
 		this.diffs = this.diffs.filter((tab) => {
@@ -945,7 +1148,14 @@ export class IdeStore {
 			seenDiffs.add(tab.key);
 			return true;
 		});
-		this.activeDiffKey = liveDiff && this.diffs.includes(liveDiff) ? liveDiff.key : null;
+		const liveDiffKeys = new SvelteSet(this.diffs.map((d) => d.key));
+		this.dropDiffsFromPanes(
+			new SvelteSet(
+				this.panes
+					.flatMap((p) => [...p.diffKeys, ...(p.activeDiffKey ? [p.activeDiffKey] : [])])
+					.filter((k) => !liveDiffKeys.has(k)),
+			),
+		);
 		// A rename onto an already-open path would duplicate a keyed-each key;
 		// keep the first tab and drop the shadowed ones.
 		const seenPaths = new SvelteSet<string>();
@@ -993,6 +1203,7 @@ export class IdeStore {
 			releaseFileModel(path);
 			this.problems.delete(path);
 		}
+		if (removed.length > 0) this.dropPathsFromPanes(new SvelteSet(removed));
 		for (const path of paths) this.dropProblemsForPath(path);
 		if (this.activePath && !this.tabs.some((t) => t.path === this.activePath)) {
 			this.activePath = this.tabs[0]?.path ?? null;

@@ -277,6 +277,24 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
 		defaultKeys: 'Shift+Mod+g',
 		scope: 'ide',
 	},
+	{
+		id: 'ide.splitEditorRight',
+		label: 'Split editor to the right',
+		defaultKeys: 'Mod+\\',
+		scope: 'ide',
+	},
+	{
+		id: 'ide.splitEditorDown',
+		label: 'Split editor downward',
+		defaultKeys: 'Mod+Alt+\\',
+		scope: 'ide',
+	},
+	{
+		id: 'ide.closeEditorGroup',
+		label: 'Close current editor group',
+		defaultKeys: 'Shift+Mod+w',
+		scope: 'ide',
+	},
 ];
 
 export function shortcutActionById(id: string): ShortcutAction | undefined {

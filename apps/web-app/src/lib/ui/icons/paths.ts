@@ -161,6 +161,9 @@ export const ICON_PATHS = {
 	history: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5', 'M12 8v4l3 2'],
 	shield: ['M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3Z'],
 	gauge: ['M12 20a8 8 0 1 1 8-8', 'm12 12 4-4', 'M12 20a8 8 0 0 1-8-8'],
+	'split-right': ['M4 4h16v16H4z', 'M12 4v16', 'm9 10-2 2 2 2', 'm15 10 2 2-2 2'],
+	'split-down': ['M4 4h16v16H4z', 'M4 12h16', 'm10 9 2-2 2 2', 'm10 15 2 2 2-2'],
+	unsplit: ['M4 4h16v16H4z', 'M12 4v16', 'm10 10 2 2 2-2', 'm10 14 2-2 2 2'],
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

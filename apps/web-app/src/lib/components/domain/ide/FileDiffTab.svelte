@@ -16,12 +16,14 @@
 
 	interface Props {
 		diffKey: string;
+		/** Editor group id; scopes diff view state so panes stay independent. */
+		paneId?: number;
 		path: string;
 		base: DiffBase;
 		onOpenInGit?: () => void;
 	}
 
-	let { diffKey, path, base, onOpenInGit }: Props = $props();
+	let { diffKey, paneId = 0, path, base, onOpenInGit }: Props = $props();
 
 	let loading = $state(true);
 	let error = $state<string | null>(null);
@@ -196,6 +198,7 @@
 		{:else if fullText}
 			<MonacoDiffEditor
 				{diffKey}
+				{paneId}
 				filePath={editable ? path : null}
 				{originalText}
 				modifiedText={editable

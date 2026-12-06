@@ -73,6 +73,7 @@
 
 	--shadow-frost: var(--shadow-frost);
 	--shadow-popover: var(--shadow-popover);
+	--shadow-island: var(--shadow-island);
 
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 	--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
@@ -174,7 +175,7 @@
 
 /* Newly inserted rows flash once, then settle to the card surface. */
 @utility animate-row-in {
-	animation: panel-enter 300ms var(--ease-out-expo) both;
+	animation: panel-enter var(--motion-panel) var(--ease-out-expo) both;
 }
 
 /* Low-intensity frosted glass. Reserved for fixed chrome and overlays only. */
@@ -252,7 +253,7 @@
 }
 
 @utility animate-panel-in {
-	animation: panel-enter 250ms var(--ease-out-expo) both;
+	animation: panel-enter var(--motion-panel) var(--ease-out-expo) both;
 }
 
 @utility animate-overlay-in {
@@ -260,7 +261,7 @@
 }
 
 @utility animate-toast-in {
-	animation: toast-enter 300ms var(--ease-out-expo) both;
+	animation: toast-enter var(--motion-toast) var(--ease-out-expo) both;
 }
 
 @utility animate-pulse-dot {

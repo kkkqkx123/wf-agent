@@ -543,14 +543,14 @@ async fn request_logging(req: Request<Body>, next: Next) -> Response {
 
 /// Whether a request origin is permitted by the CORS policy. A missing
 /// origin is never allowed; `*` permits any present origin. Trusted
-/// built-ins cover local loopback, desktop protocols and the hosted
-/// frontend so ticket and socket upgrades behave without custom config.
+/// built-ins cover local loopback and the hosted frontend so ticket and
+/// socket upgrades behave without custom config.
 pub(crate) fn origin_allowed(origin: Option<&str>, cors: &CorsConfig) -> bool {
     is_allowed_cors_origin(origin, cors)
 }
 
-/// Reference-compatible origin allowlist: loopback, desktop and hosted
-/// origins are trusted in addition to the configured list.
+/// Reference-compatible origin allowlist: loopback and hosted origins are
+/// trusted in addition to the configured list.
 pub fn is_allowed_cors_origin(origin: Option<&str>, cors: &CorsConfig) -> bool {
     let Some(origin) = origin else {
         return false;
@@ -564,11 +564,7 @@ pub fn is_allowed_cors_origin(origin: Option<&str>, cors: &CorsConfig) -> bool {
     {
         return true;
     }
-    if origin.starts_with("oc://renderer")
-        || origin == "tauri://localhost"
-        || origin == "http://tauri.localhost"
-        || origin == "https://tauri.localhost"
-    {
+    if origin.starts_with("oc://renderer") {
         return true;
     }
     if let Some(host) = origin_host(origin) {

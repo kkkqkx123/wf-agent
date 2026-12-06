@@ -74,6 +74,7 @@ pub async fn build_agent_request(
             locked_tool_call_protocol: entity.tool_call_protocol().cloned(),
             execution_id: Some(entity.id().to_string()),
             stream: Some(stream),
+            token_estimation: entity.token_estimation().cloned(),
             ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
         });
     }
@@ -190,6 +191,7 @@ pub async fn build_agent_request(
         locked_tool_call_protocol: entity.tool_call_protocol().cloned(),
         execution_id: Some(entity.id().to_string()),
         stream: Some(stream),
+        token_estimation: entity.token_estimation().cloned(),
         ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
     })
 }

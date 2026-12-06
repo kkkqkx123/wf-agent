@@ -6,6 +6,7 @@ use crate::validator::validate_not_empty;
 
 use wf_types::llm::profile::LlmProfile;
 use wf_types::llm::provider_definition::LlmProviderDefinition;
+use wf_types::llm::{PROMPT_CACHE_TTL_LONG, PROMPT_CACHE_TTL_SHORT};
 
 pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
     validate_not_empty(&profile.id, "id")?;
@@ -25,6 +26,43 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
     if let Err(reason) = wf_types::llm::parse_request_limits(&profile.parameters) {
         return Err(crate::error::ConfigError::Validation(format!(
             "invalid request limits: {reason}"
+        )));
+    }
+    validate_prompt_caching(profile)?;
+    if let Some(estimation) = &profile.token_estimation {
+        estimation.validate().map_err(|reason| {
+            crate::error::ConfigError::Validation(format!("token_estimation: {reason}"))
+        })?;
+    }
+    Ok(())
+}
+
+/// Prompt-caching TTLs are forwarded verbatim to the provider. Reject values
+/// the Anthropic codec cannot express instead of letting the first request
+/// fail with an opaque provider error.
+fn validate_prompt_caching(profile: &LlmProfile) -> ConfigResult<()> {
+    let Some(caching) = profile.prompt_caching.as_ref() else {
+        return Ok(());
+    };
+    let Some(ttl) = caching.ttl.as_deref() else {
+        return Ok(());
+    };
+    if ttl != PROMPT_CACHE_TTL_SHORT && ttl != PROMPT_CACHE_TTL_LONG {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "prompt_caching.ttl must be \"{PROMPT_CACHE_TTL_SHORT}\" or \
+             \"{PROMPT_CACHE_TTL_LONG}\", got \"{ttl}\""
+        )));
+    }
+    if ttl == PROMPT_CACHE_TTL_LONG
+        && profile
+            .compat
+            .as_ref()
+            .and_then(|compat| compat.supports_long_cache_retention)
+            == Some(false)
+    {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "prompt_caching.ttl = \"{PROMPT_CACHE_TTL_LONG}\" conflicts with \
+             compat.supports_long_cache_retention = false"
         )));
     }
     Ok(())
@@ -133,6 +171,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,
@@ -144,6 +183,68 @@ mod tests {
     #[test]
     fn test_valid_profile() {
         let profile = make_profile();
+        assert!(validate_llm_profile(&profile).is_ok());
+    }
+
+    #[test]
+    fn test_prompt_caching_ttl_accepts_short_and_long() {
+        for ttl in [PROMPT_CACHE_TTL_SHORT, PROMPT_CACHE_TTL_LONG] {
+            let mut profile = make_profile();
+            profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+                ttl: Some(ttl.to_string()),
+            });
+            assert!(validate_llm_profile(&profile).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_prompt_caching_ttl_rejects_unknown_value() {
+        let mut profile = make_profile();
+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+            ttl: Some("30m".to_string()),
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("prompt_caching.ttl"));
+    }
+
+    #[test]
+    fn test_prompt_caching_long_conflicts_with_disabled_compat() {
+        let mut profile = make_profile();
+        profile.prompt_caching = Some(wf_types::llm::LlmPromptCaching {
+            ttl: Some(PROMPT_CACHE_TTL_LONG.to_string()),
+        });
+        profile.compat = Some(wf_types::llm::ProviderCompat {
+            supports_long_cache_retention: Some(false),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("supports_long_cache_retention"));
+    }
+
+    #[test]
+    fn test_token_estimation_rejects_invalid_coefficients() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            latin_factor: Some(-0.1),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("token_estimation"));
+        assert!(error.contains("latin_factor"));
+    }
+
+    #[test]
+    fn test_token_estimation_accepts_calibrated_values() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            cjk_factor: Some(1.2),
+            latin_factor: Some(0.28),
+            symbol_factor: Some(0.9),
+            whitespace_factor: Some(0.1),
+            message_overhead: Some(6),
+            image_pixels_per_token: Some(600.0),
+            ..Default::default()
+        });
         assert!(validate_llm_profile(&profile).is_ok());
     }
 

@@ -218,7 +218,10 @@ pub async fn summarize_once(
     let mut request_messages = Vec::with_capacity(messages.len() + 1);
     request_messages.push(system_text(SUMMARY_INSTRUCTION));
     request_messages.extend(messages.iter().cloned());
-    let request = wf_types::llm::new_llm_request(profile_id.to_string(), request_messages);
+    let request = wf_types::llm::without_prompt_caching(wf_types::llm::new_llm_request(
+        profile_id.to_string(),
+        request_messages,
+    ));
     let result = generate_text_once(gateway, &request, cancel).await?;
     Ok(result.message)
 }
@@ -298,6 +301,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,
@@ -352,6 +356,7 @@ mod tests {
             protocol_auto_converted: None,
             timeout_ms: None,
             prompt_caching: None,
+            token_estimation: None,
             cached_content: None,
             max_retries: None,
             retry_delay_ms: None,

@@ -32,6 +32,12 @@ pub fn merge_usage_non_zero(total: &mut Option<TokenUsageStats>, reported: &Toke
             current.reasoning_tokens = reported.reasoning_tokens.or(current.reasoning_tokens);
             current.cache_read_tokens = reported.cache_read_tokens.or(current.cache_read_tokens);
             current.cache_write_tokens = reported.cache_write_tokens.or(current.cache_write_tokens);
+            current.cache_write_5m_tokens = reported
+                .cache_write_5m_tokens
+                .or(current.cache_write_5m_tokens);
+            current.cache_write_1h_tokens = reported
+                .cache_write_1h_tokens
+                .or(current.cache_write_1h_tokens);
             current.prompt_tokens_cost = reported.prompt_tokens_cost.or(current.prompt_tokens_cost);
             current.completion_tokens_cost = reported
                 .completion_tokens_cost
@@ -53,6 +59,8 @@ mod tests {
             reasoning_tokens: None,
             cache_read_tokens: None,
             cache_write_tokens: None,
+            cache_write_5m_tokens: None,
+            cache_write_1h_tokens: None,
             prompt_tokens_cost: None,
             completion_tokens_cost: None,
             total_cost: None,

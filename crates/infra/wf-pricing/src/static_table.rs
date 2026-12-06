@@ -26,6 +26,10 @@ struct LiteLlmModel {
     cache_creation_input_token_cost: Option<f64>,
     #[serde(default)]
     cache_creation_input_token_cost_5m: Option<f64>,
+    /// Anthropic 1-hour cache-write cost. LiteLLM names this field
+    /// `cache_creation_input_token_cost_above_1hr`.
+    #[serde(default)]
+    cache_creation_input_token_cost_above_1hr: Option<f64>,
     #[serde(default)]
     tiered_pricing: Option<Vec<TieredPricingEntry>>,
 }
@@ -87,10 +91,16 @@ impl LiteLlmModel {
             .cache_creation_input_token_cost_5m
             .or(self.cache_creation_input_token_cost)
             .map(|v| v * 1_000_000.0);
+        // Keep the 1h rate optional: `compute_cost` falls back to the 5m
+        // write rate when the table has no distinct extended-retention price.
+        let cache_write_1h_per_mtok = self
+            .cache_creation_input_token_cost_above_1hr
+            .map(|v| v * 1_000_000.0);
         // Presence of a cache-creation cost implies Anthropic-style accounting
         // where prompt_tokens excludes cache tokens.
         let scope = if self.cache_creation_input_token_cost.is_some()
             || self.cache_creation_input_token_cost_5m.is_some()
+            || self.cache_creation_input_token_cost_above_1hr.is_some()
         {
             CacheTokenScope::SeparateFromPrompt
         } else {
@@ -102,11 +112,33 @@ impl LiteLlmModel {
                 output_per_mtok,
                 cache_read_per_mtok,
                 cache_write_5m_per_mtok,
-                cache_write_1h_per_mtok: cache_write_5m_per_mtok,
+                cache_write_1h_per_mtok,
                 tiers,
             },
             scope,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_distinct_1h_cache_write_rate() {
+        let model = LiteLlmModel {
+            input_cost_per_token: 0.000003,
+            output_cost_per_token: 0.000015,
+            cache_read_input_token_cost: Some(0.0000003),
+            cache_creation_input_token_cost: Some(0.00000375),
+            cache_creation_input_token_cost_5m: Some(0.00000375),
+            cache_creation_input_token_cost_above_1hr: Some(0.000006),
+            tiered_pricing: None,
+        };
+        let resolved = model.to_resolved();
+        assert_eq!(resolved.pricing.cache_write_5m_per_mtok, Some(3.75));
+        assert_eq!(resolved.pricing.cache_write_1h_per_mtok, Some(6.0));
+        assert_eq!(resolved.scope, CacheTokenScope::SeparateFromPrompt);
     }
 }
 

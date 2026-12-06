@@ -387,6 +387,7 @@ pub fn build_recap_request(profile_id: &str, transcript: &str) -> LlmRequest {
         }),
         execution_id: Some("recap".to_string()),
         timeout_ms: Some(RECAP_TIMEOUT_MS),
+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
         ..wf_types::llm::new_llm_request(profile_id, vec![system, user])
     }
 }
@@ -508,6 +509,7 @@ mod tests {
             no_proxy: None,
             circuit_breaker: None,
             prompt_caching: None,
+            token_estimation: None,
             auth: None,
             compat: None,
             identity: None,

@@ -104,6 +104,7 @@ pub fn build_title_request(profile_id: &str, context: &str) -> LlmRequest {
         }),
         execution_id: Some("title".to_string()),
         timeout_ms: Some(TITLE_TIMEOUT_MS),
+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
         ..wf_types::llm::new_llm_request(profile_id, vec![system, user])
     }
 }

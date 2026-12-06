@@ -26,6 +26,10 @@ pub struct RequestUsage {
     pub cache_read_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_5m_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_1h_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_cost: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +45,8 @@ impl From<&TokenUsageStats> for RequestUsage {
             reasoning_tokens: usage.reasoning_tokens,
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
+            cache_write_5m_tokens: usage.cache_write_5m_tokens,
+            cache_write_1h_tokens: usage.cache_write_1h_tokens,
             total_cost: usage.total_cost,
             model: None,
         }
@@ -56,6 +62,8 @@ impl From<&RequestUsage> for TokenUsageStats {
             reasoning_tokens: usage.reasoning_tokens,
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
+            cache_write_5m_tokens: usage.cache_write_5m_tokens,
+            cache_write_1h_tokens: usage.cache_write_1h_tokens,
             prompt_tokens_cost: None,
             completion_tokens_cost: None,
             total_cost: usage.total_cost,
@@ -85,6 +93,12 @@ impl RequestUsage {
         }
         if other.cache_write_tokens.is_some() {
             self.cache_write_tokens = other.cache_write_tokens;
+        }
+        if other.cache_write_5m_tokens.is_some() {
+            self.cache_write_5m_tokens = other.cache_write_5m_tokens;
+        }
+        if other.cache_write_1h_tokens.is_some() {
+            self.cache_write_1h_tokens = other.cache_write_1h_tokens;
         }
         if other.total_cost.is_some() {
             self.total_cost = other.total_cost;
@@ -377,6 +391,8 @@ impl TokenUsageTracker {
                 reasoning_tokens: self.current_request.reasoning_tokens,
                 cache_read_tokens: self.current_request.cache_read_tokens,
                 cache_write_tokens: self.current_request.cache_write_tokens,
+                cache_write_5m_tokens: self.current_request.cache_write_5m_tokens,
+                cache_write_1h_tokens: self.current_request.cache_write_1h_tokens,
                 cost: self.current_request.total_cost,
                 model: self.current_request.model.clone(),
                 profile: None,

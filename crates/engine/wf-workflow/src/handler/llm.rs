@@ -176,7 +176,10 @@ impl LlmHandler {
                 await_compression_settle(ctx).await?;
                 check_still_over_budget_escalation(ctx).await?;
             }
-            let request = self.build_request(ctx, &cfg, &node_config, &messages, &tools);
+            let mut request = self.build_request(ctx, &cfg, &node_config, &messages, &tools);
+            request.token_estimation = profile
+                .as_ref()
+                .and_then(|profile| profile.token_estimation.clone());
 
             check_preflight_budget(ctx, &self.gateway, &request, cfg.token_tracking_enabled).await;
 

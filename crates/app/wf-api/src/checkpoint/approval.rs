@@ -234,6 +234,7 @@ pub async fn review_pending_approval(
     let request = LlmRequest {
         tools: Some(vec![tool.wire_declaration()]),
         execution_id: Some(review_execution_id.clone()),
+        prompt_caching: Some(wf_types::llm::prompt_caching_disabled()),
         ..wf_types::llm::new_llm_request(profile_id.to_string(), messages)
     };
 
@@ -366,6 +367,7 @@ mod tests {
                 no_proxy: None,
                 circuit_breaker: None,
                 prompt_caching: None,
+                token_estimation: None,
                 auth: None,
                 compat: None,
                 identity: None,

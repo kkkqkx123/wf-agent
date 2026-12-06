@@ -157,11 +157,17 @@ impl AgentLoopCoordinator {
         let agent_loop_id = forced_id
             .or_else(|| self.agent_loop_id.clone())
             .unwrap_or_else(|| Id::from(wf_common::generate_id()));
+        let token_estimation = self
+            .gateway
+            .profile_registry()
+            .get(&config.model)
+            .and_then(|profile| profile.token_estimation.clone());
         let mut entity = AgentLoopEntity::new(agent_loop_id)
             .with_directory(self.directory.clone())
             .with_definition_id(config.agent_id.clone())
             .with_hooks(hooks)
-            .with_model(config.model.clone());
+            .with_model(config.model.clone())
+            .with_token_estimation(token_estimation);
 
         // Parent association: the coordinator's typed parent fields are the
         // sole channel. The parent hierarchy manager is the single source.

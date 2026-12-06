@@ -41,7 +41,57 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
 - `auth`：引用凭据库（`provider_id` + `method`）
 - `compat`、`identity`、`transport`、`env`
 - `prompt_caching`
+- `token_estimation`：按模型校准 token 估算系数
 - `[metadata]`：`tags`、`context_budget_percent`
+
+### 提示词缓存（prompt_caching）
+
+`prompt_caching` 是 profile 级默认值，当前仅 Anthropic 格式的请求会把它转换为 `cache_control` 断点（system、工具声明、最后一条消息）。其他格式忽略该字段，由 provider 自行处理隐式缓存。
+
+```toml
+[prompt_caching]
+# 省略 ttl：使用 provider 默认的 5 分钟档位
+# ttl = "5m"
+# ttl = "1h"   # 扩展档位，需要端点支持
+```
+
+- 不写 `[prompt_caching]` 即关闭显式缓存。
+- `ttl` 只接受 `"5m"` 与 `"1h"`；其他值在配置加载或 profile 校验时直接失败。
+- `ttl = "1h"` 与 `compat.supports_long_cache_retention = false` 冲突时校验失败，避免配置意图被静默忽略。
+- 交互式 chat、agent loop 与 workflow 节点继承 profile 配置；标题、摘要、回顾、审批与 RAG 合成等一次性侧调用会在请求级显式关闭缓存，避免写入不会被复用的前缀。
+- 缓存命中与写入 token 会进入用量统计；Anthropic 的 `cache_read` / `cache_write` 会分别计费。
+
+### Token 估算系数（token_estimation）
+
+不同模型的 tokenizer 对英文、CJK、代码符号、空白、图片的分段差异很大。`[token_estimation]` 允许按 profile 覆盖本地估算器，用于上下文预算、压缩触发、provider `count_tokens` 回退和 metrics；该配置不会发送给 provider。
+
+```toml
+[token_estimation]
+# 文本分类系数（token / 字符）
+# cjk_factor = 1.0
+# latin_factor = 0.25
+# symbol_factor = 1.0
+# whitespace_factor = 0.2
+# other_unicode_factor = 1.0
+
+# 结构开销（token / 项）
+# message_overhead = 4
+# tool_overhead = 0
+
+# 图片
+# image_pixels_per_token = 750.0
+# image_base_tokens = 200
+# remote_image_tokens = 170
+
+# 音频/文件附件
+# attachment_overhead = 200
+```
+
+- 未设置的字段沿用内置默认值；只覆盖实际校准过的维度。
+- 所有系数必须为有限非负数，`image_pixels_per_token` 必须大于 0，否则 profile 校验失败。
+- 解析顺序：请求级覆盖 > profile `[token_estimation]` > 内置默认值。
+- 校准方法：用代表性英文、中文、代码、JSON、工具声明和图片请求，对比 `estimated_tokens` 与 provider 返回的 `prompt_tokens`，每次只调整一个维度。
+- 估算用于预算与压缩决策，不用于最终计费；provider 提供精确 `count_tokens` 时应优先使用。
 
 ## llm-auth/
 

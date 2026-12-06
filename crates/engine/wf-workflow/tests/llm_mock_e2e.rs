@@ -154,6 +154,8 @@ async fn stream_emits_chunks_and_aggregates_output() {
                 reasoning_tokens: None,
                 cache_read_tokens: None,
                 cache_write_tokens: None,
+                cache_write_5m_tokens: None,
+                cache_write_1h_tokens: None,
                 prompt_tokens_cost: None,
                 completion_tokens_cost: None,
                 total_cost: None,

@@ -59,10 +59,23 @@ pub use llm_discovery::{
 };
 pub use llm_gateway::{LlmGateway, RequestProbe};
 pub use wf_llm_catalog::{
-    custom_litellm_of, litellm_provider_for, model_metadata, model_metadata_for,
-    model_metadata_for_namespace, model_metadata_for_namespaces, provider_mapping_for,
-    resolve_litellm_namespace, ModelMetadataResolver,
+    custom_litellm_of, default_tokenizer_for_model, litellm_provider_for, model_metadata,
+    model_metadata_for, model_metadata_for_namespace, model_metadata_for_namespaces,
+    provider_mapping_for, resolve_litellm_namespace, resolve_token_estimation,
+    ModelMetadataResolver,
 };
+
+/// Resolve a profile's token-estimation config, including the model default
+/// tokenizer for `auto`.
+///
+/// Request assembly uses this helper so every path (agent, workflow, chat,
+/// API) applies the same model-to-tokenizer mapping. Keeping the resolution
+/// here avoids duplicating model-name logic in each execution layer.
+pub fn resolve_profile_token_estimation(
+    profile: &llm_types::llm::LlmProfile,
+) -> Option<TokenEstimationConfig> {
+    resolve_token_estimation(&profile.model, profile.token_estimation.as_ref())
+}
 // Credential storage and provider-owned authentication: the gateway's
 // optional auth registry, the store contract and the OAuth/login
 // primitives hosts wire into it.
@@ -87,8 +100,8 @@ pub use llm_token::count;
 pub use llm_token::count::{
     estimate_image_tokens, estimate_image_tokens_with, estimate_message_tokens,
     estimate_message_tokens_with, estimate_messages, estimate_messages_with,
-    estimate_request_tokens, estimate_request_tokens_with, estimate_tool_declarations,
-    estimate_tool_declarations_with,
+    estimate_request_tokens, estimate_request_tokens_detailed, estimate_request_tokens_with,
+    estimate_tool_declarations, estimate_tool_declarations_with, EstimateSummary,
 };
 pub use llm_token::estimation;
 pub use llm_token::estimation::{estimate_tokens, TokenEstimator};
@@ -97,11 +110,16 @@ pub use llm_token::pricing::{
     compute_baseline_cost, compute_cache_savings, compute_cost, CacheTokenScope, TokenCost,
     TokenPricing, TokenPricingTier,
 };
+pub use llm_token::tokenizer;
+pub use llm_token::tokenizer::{
+    backend_available, resolve_tokenizer, resolve_tokenizer_checked, Tokenizer, TokenizerError,
+};
 pub use llm_token::usage;
 pub use llm_token::usage::{
     normalize_usage, token_accounting, LlmCallContext, LlmUsageReport, NormalizedUsage,
     ReasoningTokenScope, TokenAccounting,
 };
+pub use llm_types::llm::{TiktokenEncoding, TokenEstimationConfig, TokenizerKind, TokenizerSpec};
 // Image generation capability (provider trait + OpenAI-compatible HTTP +
 // mock), following the embedding/decision shape.
 pub use llm_images;

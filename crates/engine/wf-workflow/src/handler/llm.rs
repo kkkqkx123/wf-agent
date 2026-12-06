@@ -179,7 +179,7 @@ impl LlmHandler {
             let mut request = self.build_request(ctx, &cfg, &node_config, &messages, &tools);
             request.token_estimation = profile
                 .as_ref()
-                .and_then(|profile| profile.token_estimation.clone());
+                .and_then(|profile| wf_llm::resolve_profile_token_estimation(profile));
 
             check_preflight_budget(ctx, &self.gateway, &request, cfg.token_tracking_enabled).await;
 

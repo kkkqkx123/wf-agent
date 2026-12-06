@@ -16,6 +16,9 @@
 //! module there anymore.
 
 pub mod providers;
+pub mod tokenizer;
+
+pub use tokenizer::{default_tokenizer_for_model, resolve_token_estimation};
 
 pub use wf_pricing::ModelMetadataResolver;
 

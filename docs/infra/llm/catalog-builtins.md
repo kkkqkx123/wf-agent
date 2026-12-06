@@ -34,6 +34,15 @@ OpenCode 相关常量：`OPENCODE_CLIENT_HEADER`、`OPENCODE_CLIENT_NAME`、`OPE
 - 费用字段恒为 `None`（计价走 pricing 路径）。
 - 线格式推断：anthropic → Anthropic；gemini/vertex → GeminiNative；其余 → OpenaiChat。
 
+## 模型默认分词器
+
+`default_tokenizer_for_model` / `resolve_token_estimation` 提供模型名到本地分词器的默认映射：
+
+- 只覆盖有公开稳定词表的 OpenAI 系列，按模型家族映射到 `o200k_base`、`cl100k_base` 或 `r50k_base`。
+- 剥离 `openai/` 等命名空间前缀；`ft:` 微调模型与自定义别名不自动映射。
+- 未命中映射返回 `None`，估算保持系数启发式。
+- 显式 profile 配置优先于模型默认映射。
+
 ## 语义约定
 
 - **内嵌表**：模型元数据随内嵌价格表发版；运维即时覆盖走文件层自定义 provider 声明，不改代码。

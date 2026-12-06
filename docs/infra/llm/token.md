@@ -16,7 +16,19 @@
 ## estimation
 
 - `estimate_tokens`：便捷入口。
-- `TokenEstimator`：可插拔估算器。
+- `TokenEstimator`：可插拔估算器；配置了本地分词器时文本走分词器，否则走系数启发式。
+- `estimate_request_tokens_detailed`：返回 token 数与实际使用的分词器 id，供诊断与展示。
+
+## tokenizer
+
+- `Tokenizer`：同步文本分词器契约（`encode_len` / `id`）。
+- `TokenizerSpec` / `TokenizerKind` / `TiktokenEncoding`：profile/request 上的声明式配置。
+- `resolve_tokenizer`：热路径解析，失败时告警并回退系数。
+- `resolve_tokenizer_checked`：诊断与启动校验使用，返回具体错误。
+- `backend_available`：当前构建是否编译了指定后端。
+- 后端由 feature 控制：`tokenizer-tiktoken`（OpenAI BPE）、`tokenizer-hf`（本地 `tokenizer.json`）。
+- 解析结果按规范化 spec 进程内缓存；HF 缓存键包含路径、文件大小与修改时间。
+- 模型默认映射由 `wf-llm-catalog` 提供，当前只覆盖 OpenAI 系列；未知模型保持启发式。
 
 ## pricing（成本计算）
 

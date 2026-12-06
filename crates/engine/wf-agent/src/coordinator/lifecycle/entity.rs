@@ -161,7 +161,7 @@ impl AgentLoopCoordinator {
             .gateway
             .profile_registry()
             .get(&config.model)
-            .and_then(|profile| profile.token_estimation.clone());
+            .and_then(|profile| wf_llm::resolve_profile_token_estimation(&profile));
         let mut entity = AgentLoopEntity::new(agent_loop_id)
             .with_directory(self.directory.clone())
             .with_definition_id(config.agent_id.clone())

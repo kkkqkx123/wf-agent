@@ -93,6 +93,29 @@ LLM 相关配置均为"一记录一文件"家族，支持 `index.json` 清单或
 - 校准方法：用代表性英文、中文、代码、JSON、工具声明和图片请求，对比 `estimated_tokens` 与 provider 返回的 `prompt_tokens`，每次只调整一个维度。
 - 估算用于预算与压缩决策，不用于最终计费；provider 提供精确 `count_tokens` 时应优先使用。
 
+### 本地分词器（token_estimation.tokenizer）
+
+在系数之外可以按 profile 指定真实分词器。命中本地分词器时，文本计数使用它；消息封装、工具封装、图片与附件仍使用系数。
+
+```toml
+[token_estimation.tokenizer]
+# auto | heuristic | tiktoken | hf
+kind = "auto"
+# tiktoken 专用；显式指定时必须填写
+# encoding = "o200k_base"
+# hf 专用；必须是本地普通文件
+# path = "/opt/tokenizers/qwen2.5/tokenizer.json"
+# add_special_tokens = false
+```
+
+- `auto`：按模型名匹配内置映射。当前只覆盖有公开稳定词表的 OpenAI 系列；其他模型回退系数。
+- `heuristic`：强制使用系数估算，便于对比与排障。
+- `tiktoken`：`encoding` 必填，支持 `o200k_base`、`cl100k_base`、`p50k_base`、`p50k_edit`、`r50k_base`。
+- `hf`：`path` 必填，只接受本地普通文件，禁止 URL 与运行时下载；`add_special_tokens` 默认 `false`。
+- 后端未编译、文件不可读或解析失败时记录告警并回退系数，不阻断请求；应用启动时对显式指定但未编译的后端报错。
+- Anthropic Claude 与 Google Gemini 未公开分词器，本地无法精确，仍以 provider `count_tokens` 为准。
+- 解析顺序不变：请求级 > profile > 模型自动映射 > 系数默认值。
+
 ## llm-auth/
 
 声明式认证（不含密钥）：端点、client id、环境变量名。驱动内置认证表面；插件可注册更丰富实现。

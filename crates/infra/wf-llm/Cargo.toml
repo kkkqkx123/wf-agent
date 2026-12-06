@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+default = []
 mock = ["llm-decision/mock"]
+# Local tokenizer backends. Enabled by application binaries; library users
+# that only need the heuristic estimator can leave them off.
+tokenizer-tiktoken = ["llm-token/tokenizer-tiktoken"]
+tokenizer-hf = ["llm-token/tokenizer-hf"]
 
 [dependencies]
 wf-types = { path = "../../foundation/wf-types" }

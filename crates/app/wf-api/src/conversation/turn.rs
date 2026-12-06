@@ -800,7 +800,8 @@ async fn prepare_request(
         profile_id: profile_id.to_string(),
         parameters: None,
         generation: None,
-        token_estimation: profile.and_then(|profile| profile.token_estimation.clone()),
+        token_estimation: profile
+            .and_then(|profile| wf_llm::resolve_profile_token_estimation(&profile)),
     };
     let mut request = tool_free_request(&template, messages, Some(session_id));
 

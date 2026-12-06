@@ -274,9 +274,30 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
                 }
             }
         }
+        validate_profile_tokenizer(&with_catalog)?;
         gateway.register_profile(with_catalog).map_err(|e| {
             crate::error::RuntimeError::Config(format!("Failed to register LLM profile: {e}"))
         })?;
+    }
+    Ok(())
+}
+
+/// Fail startup when a profile requests a tokenizer backend that this build
+/// did not compile. `auto` and `heuristic` are always available.
+fn validate_profile_tokenizer(profile: &wf_types::llm::LlmProfile) -> RuntimeResult<()> {
+    let Some(spec) = profile
+        .token_estimation
+        .as_ref()
+        .and_then(|config| config.tokenizer.as_ref())
+    else {
+        return Ok(());
+    };
+    if !wf_llm::backend_available(spec) {
+        return Err(crate::error::RuntimeError::Config(format!(
+            "LLM profile '{}' requests tokenizer backend '{}' but this build does not enable it",
+            profile.id,
+            spec.kind.as_str()
+        )));
     }
     Ok(())
 }

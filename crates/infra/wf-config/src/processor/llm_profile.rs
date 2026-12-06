@@ -33,6 +33,44 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
         estimation.validate().map_err(|reason| {
             crate::error::ConfigError::Validation(format!("token_estimation: {reason}"))
         })?;
+        validate_tokenizer_file(estimation)?;
+    }
+    Ok(())
+}
+
+/// Reject tokenizer paths that cannot be loaded at request time.
+///
+/// The type-level validation already rejects URLs and field combinations.
+/// This check adds filesystem facts the config layer can verify before the
+/// gateway registers the profile.
+fn validate_tokenizer_file(estimation: &wf_types::llm::TokenEstimationConfig) -> ConfigResult<()> {
+    const MAX_TOKENIZER_FILE_BYTES: u64 = 256 * 1024 * 1024;
+    let Some(spec) = estimation.tokenizer.as_ref() else {
+        return Ok(());
+    };
+    if spec.kind != wf_types::llm::TokenizerKind::Hf {
+        return Ok(());
+    }
+    let Some(path) = spec.path.as_ref() else {
+        return Ok(());
+    };
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        crate::error::ConfigError::Validation(format!(
+            "token_estimation.tokenizer.path {} is not readable: {error}",
+            path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "token_estimation.tokenizer.path {} is not a regular file",
+            path.display()
+        )));
+    }
+    if metadata.len() > MAX_TOKENIZER_FILE_BYTES {
+        return Err(crate::error::ConfigError::Validation(format!(
+            "token_estimation.tokenizer.path {} is too large",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -246,6 +284,35 @@ mod tests {
             ..Default::default()
         });
         assert!(validate_llm_profile(&profile).is_ok());
+    }
+
+    #[test]
+    fn test_tokenizer_tiktoken_accepts_encoding() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            tokenizer: Some(wf_types::llm::TokenizerSpec {
+                kind: wf_types::llm::TokenizerKind::Tiktoken,
+                encoding: Some(wf_types::llm::TiktokenEncoding::O200kBase),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(validate_llm_profile(&profile).is_ok());
+    }
+
+    #[test]
+    fn test_tokenizer_hf_rejects_missing_file() {
+        let mut profile = make_profile();
+        profile.token_estimation = Some(wf_types::llm::TokenEstimationConfig {
+            tokenizer: Some(wf_types::llm::TokenizerSpec {
+                kind: wf_types::llm::TokenizerKind::Hf,
+                path: Some(std::path::PathBuf::from("/definitely/not/a/tokenizer.json")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let error = validate_llm_profile(&profile).unwrap_err().to_string();
+        assert!(error.contains("tokenizer.path"));
     }
 
     #[test]

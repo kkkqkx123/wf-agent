@@ -12,6 +12,7 @@
 	import ToolCallGroup from '#lib/components/domain/ToolCallGroup.svelte';
 	import TranscriptScroller from '#lib/components/chat/TranscriptScroller.svelte';
 	import InteractionPrompt from '#lib/components/chat/InteractionPrompt.svelte';
+	import ChatWelcome from '#lib/components/chat/ChatWelcome.svelte';
 	import { isTranscriptAnchor } from '#lib/chat/transcript-anchors';
 	import { chatStream } from '#lib/stores/stream-run.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
@@ -196,31 +197,31 @@
 		{/snippet}
 	</TranscriptScroller>
 {:else}
-	<div class="min-h-0 flex-1 overflow-y-auto">
-		<div class="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
-			{#if controller.transcript.loading && !controller.transcript.data && selectedId}
-				<Skeleton shape="block" height="72px" class="rounded-lg" />
-				<Skeleton shape="block" height="72px" class="rounded-lg" />
-				<Skeleton shape="block" height="72px" class="rounded-lg" />
-			{:else if controller.transcript.error}
-				<ErrorState
-					title={t('chat.chatTranscript.loadFailed')}
-					description={controller.transcript.error}
-					onretry={() => controller.transcript.reload()}
-					class="rounded-lg border border-border bg-card"
-				/>
-			{:else}
-				<EmptyState
-					icon="sparkles"
-					title={selectedId
-						? t('chat.chatTranscript.emptyTitle')
-						: t('chat.chatTranscript.startTitle')}
-					description={selectedId
-						? t('chat.chatTranscript.emptyDescription')
-						: t('chat.chatTranscript.startDescription')}
-					class="rounded-lg border border-border bg-card"
-				/>
-			{/if}
+	{#if !selectedId && !controller.transcript.error}
+		<ChatWelcome {controller} />
+	{:else}
+		<div class="min-h-0 flex-1 overflow-y-auto">
+			<div class="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
+				{#if controller.transcript.loading && !controller.transcript.data && selectedId}
+					<Skeleton shape="block" height="72px" class="rounded-lg" />
+					<Skeleton shape="block" height="72px" class="rounded-lg" />
+					<Skeleton shape="block" height="72px" class="rounded-lg" />
+				{:else if controller.transcript.error}
+					<ErrorState
+						title={t('chat.chatTranscript.loadFailed')}
+						description={controller.transcript.error}
+						onretry={() => controller.transcript.reload()}
+						class="rounded-lg border border-border bg-card"
+					/>
+				{:else}
+					<EmptyState
+						icon="sparkles"
+						title={t('chat.chatTranscript.emptyTitle')}
+						description={t('chat.chatTranscript.emptyDescription')}
+						class="rounded-lg border border-border bg-card"
+					/>
+				{/if}
+			</div>
 		</div>
-	</div>
+	{/if}
 {/if}

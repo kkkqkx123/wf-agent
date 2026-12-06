@@ -146,7 +146,7 @@
 	data-message-id={message.id}
 	data-role={message.role}
 	data-tool={message.toolName ?? ''}
-	class={cn('flex gap-2.5', isUser && 'flex-row-reverse', className)}
+	class={cn('group flex gap-2.5', isUser && 'flex-row-reverse', className)}
 >
 	<div
 		class={cn(
@@ -160,12 +160,12 @@
 	<div class={cn('min-w-0 max-w-[min(46rem,88%)]', isUser && 'text-right')}>
 		<div
 			class={cn(
-				'w-full rounded-lg border px-3 py-2 text-left text-body',
+				'w-full rounded-xl border text-left text-body',
 				isUser
-					? 'border-transparent bg-primary text-primary-foreground'
+					? 'border-transparent bg-primary px-3 py-2 text-primary-foreground'
 					: message.role === 'tool'
-						? 'border-border bg-muted font-mono text-caption'
-						: 'border-border bg-card text-card-foreground',
+						? 'border-border bg-muted px-3 py-2 font-mono text-caption'
+						: 'border-transparent bg-transparent py-1 text-card-foreground',
 			)}
 		>
 			{#if message.toolName}
@@ -284,11 +284,19 @@
 					data-scrollable="true"
 					class="mt-1 max-h-56 overflow-auto rounded-md border border-border bg-muted px-2 py-1.5 text-left font-mono text-micro text-foreground">{expanded.content}</pre>
 			{/if}
-			<ImageLightbox src={lightboxSrc} alt={t('domain.messageBubble.attachedImage')} onclose={() => (lightboxSrc = null)} />
+			<ImageLightbox
+				src={lightboxSrc}
+				alt={t('domain.messageBubble.attachedImage')}
+				onclose={() => (lightboxSrc = null)}
+			/>
 		{/if}
 
 		{#if showActions}
-			<div class="mt-1 flex items-center gap-0.5 {isUser ? 'justify-end' : ''}">
+			<div
+				class="mt-1 flex items-center gap-0.5 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 {isUser
+					? 'justify-end'
+					: ''}"
+			>
 				{#if onretry}
 					<IconButton
 						icon="refresh"

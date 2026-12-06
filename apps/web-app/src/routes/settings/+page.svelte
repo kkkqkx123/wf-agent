@@ -122,7 +122,7 @@
 		{
 			section: 'appearance',
 			label: 'page.settings.themePreset',
-			keywords: ['preset', 'paper', 'slate', '主题', '预设'],
+			keywords: ['preset', 'paper', 'slate', 'warm', '主题', '预设'],
 		},
 		{
 			section: 'appearance',
@@ -239,6 +239,7 @@
 		{ value: 'default', label: message('page.settings.presetDefault') },
 		{ value: 'paper', label: message('page.settings.presetPaper') },
 		{ value: 'slate', label: message('page.settings.presetSlate') },
+		{ value: 'warm', label: message('page.settings.presetWarm') },
 	];
 
 	const ACCENT_OPTIONS: Array<{ value: AccentColor; label: () => string; swatch: string }> = [

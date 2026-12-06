@@ -499,6 +499,7 @@
 	"page.settings.presetDefault": "Default",
 	"page.settings.presetPaper": "Paper",
 	"page.settings.presetSlate": "Slate",
+	"page.settings.presetWarm": "Warm",
 	"page.settings.accent": "Accent color",
 	"page.settings.accentDesc": "Used for selection, focus and brand marks.",
 	"page.settings.accentOrange": "Orange",

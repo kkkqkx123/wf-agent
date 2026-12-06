@@ -289,6 +289,29 @@
 	--state-hover: 30 8% 18%;
 }
 
+/* Warm surface preset: soft ivory canvas with amber-tinted edges. */
+:root[data-preset='warm'] {
+	--background: 36 32% 95%;
+	--card: 40 48% 99%;
+	--popover: 40 48% 99%;
+	--sidebar: 40 44% 98%;
+	--muted: 36 30% 91%;
+	--border: 32 24% 84%;
+	--border-strong: 32 24% 77%;
+	--state-hover: 36 32% 92%;
+}
+
+.dark[data-preset='warm'] {
+	--background: 24 12% 8%;
+	--card: 26 10% 12%;
+	--popover: 26 10% 13%;
+	--sidebar: 26 10% 12%;
+	--muted: 26 9% 16%;
+	--border: 24 9% 22%;
+	--border-strong: 24 9% 30%;
+	--state-hover: 26 9% 18%;
+}
+
 :root[data-preset='slate'] {
 	--background: 220 22% 95%;
 	--card: 220 25% 99%;

@@ -12,7 +12,7 @@ import { validateCustomTheme } from '#lib/theme/custom-theme';
  */
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type ThemePreset = 'default' | 'paper' | 'slate' | 'custom';
+export type ThemePreset = 'default' | 'paper' | 'slate' | 'warm' | 'custom';
 export type AccentColor = 'orange' | 'blue' | 'violet' | 'green';
 export type Density = 'compact' | 'default' | 'comfortable';
 export type FontSize = 'small' | 'default' | 'large';
@@ -138,6 +138,7 @@ class PreferencesStore {
 			stored.themePreset === 'default' ||
 			stored.themePreset === 'paper' ||
 			stored.themePreset === 'slate' ||
+			stored.themePreset === 'warm' ||
 			stored.themePreset === 'custom'
 		) {
 			this.themePreset = stored.themePreset;

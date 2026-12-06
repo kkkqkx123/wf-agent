@@ -142,6 +142,8 @@
 	"chat.transcriptScroller.backToTail": "回到底部",
 	"chat.transcriptScroller.backToTailNew": "回到底部，{count} 条新内容",
 	"chat.transcriptScroller.backToTop": "回到顶部",
+	"chat.welcome.subtitle": "从下方选择一个起点，或直接输入你的想法。每一轮对话都会作为可检查的智能体循环被记录。",
+	"chat.welcome.title": "从哪里开始？",
 	"chat.workflowInput.json": "工作流输入 JSON",
 	"chat.workflowPicker.ariaLabel": "工作流",
 	"chat.workflowPicker.emptyLabel": "没有可运行的工作流模板。",

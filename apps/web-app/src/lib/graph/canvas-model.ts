@@ -35,7 +35,7 @@ export interface MiniBounds {
 }
 
 export interface MiniOverview {
-	items: Array<{ id: string; x: number; y: number }>;
+	items: Array<{ id: string; x: number; y: number; label?: string }>;
 	boxes: Array<{
 		id: string;
 		x1: number;

@@ -67,6 +67,8 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { t } from '#lib/i18n';
 	import ExecutionGraphFloat from './ExecutionGraphFloat.svelte';
+	import ExecutionGraphFocus from './ExecutionGraphFocus.svelte';
+	import GraphOverview from './GraphOverview.svelte';
 
 	interface Props {
 		execution: Execution;
@@ -74,6 +76,9 @@
 		class?: string;
 		/** Reload the execution, typically after a terminal event. */
 		onrefresh?: () => void;
+		/** The sidebar renders a labelled overview; full-page details can
+		 * afford the interactive canvas directly. */
+		graphView?: 'inline' | 'overview';
 	}
 
 	let {
@@ -81,7 +86,10 @@
 		tab = $bindable('overview'),
 		class: className = '',
 		onrefresh,
+		graphView = 'inline',
 	}: Props = $props();
+
+	let graphFocusOpen = $state(false);
 
 	// Which engine owns this execution decides the tab strip and the extra
 	// loop-specific panels below.
@@ -875,6 +883,14 @@
 						View definition in the template library
 					</a>
 				{/if}
+				<span class="mx-1 h-4 w-px bg-border"></span>
+				<button
+					type="button"
+					class="text-micro font-medium text-foreground underline-offset-2 hover:underline"
+					onclick={() => (graphFocusOpen = true)}
+				>
+					{t('domain.graph.openFullGraph')}
+				</button>
 				{#if historyNodes.length > 0}
 					<span class="mx-1 h-4 w-px bg-border"></span>
 					{#if replayIndex === null}
@@ -965,6 +981,19 @@
 					{/if}
 				{/if}
 			</div>
+			{#if graphView === 'overview'}
+				<GraphOverview
+					nodes={overlayNodes}
+					edges={overlayEdges}
+					selectedId={graphNodeId}
+					failedIds={failedAll}
+					{pulseIds}
+					{criticalIds}
+					{decisionIds}
+					onselect={(id) => (graphNodeId = id)}
+					onopenfull={() => (graphFocusOpen = true)}
+				/>
+			{:else}
 			{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
 				<module.default
 					bind:this={explorer}
@@ -988,6 +1017,7 @@
 					{decisionIds}
 					{heatLabels}
 					{decisionLabels}
+					minimap="off"
 				>
 					{#snippet inspector()}
 						{#if graphNodeId}
@@ -1018,6 +1048,7 @@
 					{/snippet}
 				</module.default>
 			{/await}
+			{/if}
 		{:else if tab === 'trace'}
 			<NodeTracePanel
 				executionId={execution.id}
@@ -1332,7 +1363,7 @@
 											{node.nodeType} · {formatDuration(node.durationMs)}
 										</span>
 									</span>
-									<StatusBadge status={node.error ? 'failed' : 'completed'} size="sm" dot={false} />
+									<StatusBadge status={node.error ? 'failed' : 'completed'} size="sm" />
 								</li>
 							{:else}
 								<li class="text-caption text-muted-foreground">
@@ -1345,6 +1376,34 @@
 			{/if}
 		{/if}
 	</div>
+	<ExecutionGraphFocus
+		open={graphFocusOpen}
+		title={execution.workflowName}
+		status={execution.status}
+		nodes={overlayNodes}
+		edges={overlayEdges}
+		loading={graphLoading}
+		error={graphError}
+		onretry={() => void loadGraph(execution.id)}
+		{overlays}
+		{activeOverlay}
+		onoverlay={(id) => (activeOverlay = id)}
+		selectedId={graphNodeId}
+		onselect={(id) => (graphNodeId = id)}
+		onexpand={(id) => void expandNeighborhood(id)}
+		{pulseIds}
+		{criticalIds}
+		failedIds={failedAll}
+		{heatTierById}
+		{decisionIds}
+		{heatLabels}
+		{decisionLabels}
+		onshowtools={() => graphNodeId && filterToolsByGraph(graphNodeId)}
+		onshowtrace={() => graphNodeId && openNodeTrace(graphNodeId)}
+		onshowanalysis={() => selectedAnalysisKind && revealInAnalysis(selectedAnalysisKind)}
+		showanalysis={selectedAnalysisKind !== null}
+		onclose={() => (graphFocusOpen = false)}
+	/>
 	{#if kind === 'workflow'}
 		<ExecutionGraphFloat
 			execution={execution}

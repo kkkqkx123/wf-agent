@@ -6,12 +6,13 @@
 	interface Props {
 		variant?: BadgeVariant;
 		class?: string;
+		title?: string;
 		children: Snippet;
 	}
 
-	let { variant = 'neutral', class: className = '', children }: Props = $props();
+	let { variant = 'neutral', class: className = '', title, children }: Props = $props();
 </script>
 
-<span class={cn(badgeClass(variant), className)}>
+<span {title} class={cn(badgeClass(variant), className)}>
 	{@render children()}
 </span>

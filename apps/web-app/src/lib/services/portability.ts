@@ -140,7 +140,7 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 		typeof inspectorWidth !== 'number' ||
 		!Number.isFinite(inspectorWidth) ||
 		inspectorWidth < 240 ||
-		inspectorWidth > 640
+		inspectorWidth > 720
 	) {
 		reject('Invalid preferences.inspectorWidth');
 	}

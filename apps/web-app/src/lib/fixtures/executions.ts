@@ -4,6 +4,7 @@ import type {
 	ExecutionHistory,
 	ExecutionSubtree,
 	ToolCallEntry,
+	WorkflowGraph,
 } from '#lib/types/models';
 import { FIXTURE_EPOCH, durationOf, minutesAgo } from './clock';
 
@@ -267,4 +268,126 @@ export const executionHistory: ExecutionHistory = {
 		{ from: 'created', to: 'running', timestamp: FIXTURE_EPOCH - 14 * 60_000 },
 		{ from: 'running', to: 'completed', timestamp: FIXTURE_EPOCH - 1 * 60_000 },
 	],
+};
+
+/**
+ * Workflow topologies keyed by workflow id. Execution status is applied on
+ * top at read time so every run shows a coherent progress snapshot.
+ */
+export interface ExecutionGraphFixture {
+	graph: WorkflowGraph;
+	failedNodes: string[];
+	criticalPath: string[];
+}
+
+export const executionGraphs: Record<string, ExecutionGraphFixture> = {
+	'wf-release-train': {
+		graph: {
+			nodes: [
+				{ id: 'checkout', label: 'Checkout', kind: 'source' },
+				{ id: 'install', label: 'Install Dependencies', kind: 'task' },
+				{ id: 'build-bundle', label: 'Build Bundle', kind: 'task' },
+				{ id: 'unit-test', label: 'Unit Test', kind: 'task' },
+				{ id: 'integration-test', label: 'Integration Test', kind: 'task' },
+				{ id: 'coverage-gate', label: 'Coverage Gate', kind: 'decision' },
+				{ id: 'publish-artifact', label: 'Publish Artifact', kind: 'task' },
+				{ id: 'notify', label: 'Notify Release Channel', kind: 'sink' },
+			],
+			edges: [
+				{ id: 'e1', from: 'checkout', to: 'install' },
+				{ id: 'e2', from: 'install', to: 'build-bundle' },
+				{ id: 'e3', from: 'build-bundle', to: 'unit-test' },
+				{ id: 'e4', from: 'build-bundle', to: 'integration-test' },
+				{ id: 'e5', from: 'unit-test', to: 'coverage-gate' },
+				{ id: 'e6', from: 'integration-test', to: 'coverage-gate' },
+				{
+					id: 'e7',
+					from: 'coverage-gate',
+					to: 'publish-artifact',
+					label: 'passed',
+				},
+				{ id: 'e8', from: 'publish-artifact', to: 'notify' },
+			],
+		},
+		failedNodes: ['publish-artifact'],
+		criticalPath: [
+			'checkout',
+			'install',
+			'build-bundle',
+			'integration-test',
+			'coverage-gate',
+			'publish-artifact',
+			'notify',
+		],
+	},
+	'wf-incident-triage': {
+		graph: {
+			nodes: [
+				{ id: 'ingest-alert', label: 'Ingest Alert', kind: 'source' },
+				{ id: 'correlate', label: 'Correlate Signals', kind: 'task' },
+				{ id: 'classify', label: 'Classify Severity', kind: 'decision' },
+				{ id: 'page-oncall', label: 'Page On-call', kind: 'task' },
+				{ id: 'await-approval', label: 'Await Approval', kind: 'task' },
+				{ id: 'remediate', label: 'Run Remediation', kind: 'task' },
+				{ id: 'resolve', label: 'Resolve Incident', kind: 'sink' },
+			],
+			edges: [
+				{ id: 'i1', from: 'ingest-alert', to: 'correlate' },
+				{ id: 'i2', from: 'correlate', to: 'classify' },
+				{ id: 'i3', from: 'classify', to: 'page-oncall', label: 'high' },
+				{ id: 'i4', from: 'classify', to: 'remediate', label: 'low' },
+				{ id: 'i5', from: 'page-oncall', to: 'await-approval' },
+				{ id: 'i6', from: 'await-approval', to: 'remediate' },
+				{ id: 'i7', from: 'remediate', to: 'resolve' },
+			],
+		},
+		failedNodes: ['remediate'],
+		criticalPath: ['ingest-alert', 'correlate', 'classify', 'page-oncall', 'await-approval', 'remediate', 'resolve'],
+	},
+	'wf-data-sync': {
+		graph: {
+			nodes: [
+				{ id: 'kickoff', label: 'Kickoff Sync', kind: 'source' },
+				{ id: 'extract', label: 'Extract Upstream', kind: 'task' },
+				{ id: 'transform', label: 'Transform Rows', kind: 'task' },
+				{ id: 'load', label: 'Load Warehouse', kind: 'task' },
+				{ id: 'verify', label: 'Verify Row Counts', kind: 'decision' },
+				{ id: 'publish', label: 'Publish Dataset', kind: 'sink' },
+			],
+			edges: [
+				{ id: 'd1', from: 'kickoff', to: 'extract' },
+				{ id: 'd2', from: 'extract', to: 'transform' },
+				{ id: 'd3', from: 'transform', to: 'load' },
+				{ id: 'd4', from: 'load', to: 'verify' },
+				{ id: 'd5', from: 'verify', to: 'publish', label: 'matched' },
+				{ id: 'd6', from: 'verify', to: 'transform', label: 'retry' },
+			],
+		},
+		failedNodes: ['verify'],
+		criticalPath: ['kickoff', 'extract', 'transform', 'load', 'verify', 'publish'],
+	},
+	'wf-model-eval': {
+		graph: {
+			nodes: [
+				{ id: 'load-prompts', label: 'Load Prompt Set', kind: 'source' },
+				{ id: 'sweep', label: 'Sweep Candidates', kind: 'task' },
+				{ id: 'score', label: 'Score Responses', kind: 'task' },
+				{ id: 'gate', label: 'Quality Gate', kind: 'decision' },
+				{ id: 'compare', label: 'Compare Baselines', kind: 'task' },
+				{ id: 'report', label: 'Build Report', kind: 'task' },
+				{ id: 'notify', label: 'Notify Owners', kind: 'sink' },
+			],
+			edges: [
+				{ id: 'm1', from: 'load-prompts', to: 'sweep' },
+				{ id: 'm2', from: 'sweep', to: 'score' },
+				{ id: 'm3', from: 'score', to: 'gate' },
+				{ id: 'm4', from: 'gate', to: 'compare', label: 'accepted' },
+				{ id: 'm5', from: 'gate', to: 'sweep', label: 'retry' },
+				{ id: 'm6', from: 'compare', to: 'report' },
+				{ id: 'm7', from: 'report', to: 'notify' },
+			],
+		},
+		failedNodes: ['score'],
+		criticalPath: ['load-prompts', 'sweep', 'score', 'gate', 'compare', 'report', 'notify'],
+	},
 };

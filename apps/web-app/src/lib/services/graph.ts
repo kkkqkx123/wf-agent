@@ -515,6 +515,8 @@ export async function getExecutionGraphOverview(executionId: string): Promise<{
 				id: graphField(node, ['id', 'node_id'], `node-${index}`),
 				label: graphField(node, ['name', 'label', 'id', 'node_id'], `node-${index}`),
 				kind: graphField(node, ['node_type', 'kind', 'type'], 'unknown'),
+				status: typeof node.status === 'string' ? node.status : undefined,
+				iteration: typeof node.iteration === 'number' ? node.iteration : undefined,
 			})),
 			edges: asRecordList(graphValue.edges).map((edge, index) => ({
 				id: graphField(edge, ['id', 'edge_id'], `edge-${index}`),

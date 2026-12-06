@@ -1,7 +1,8 @@
 <script lang="ts">
-	import type { Execution } from '#lib/types/models';
+	import type { Execution, ExecutionKind } from '#lib/types/models';
 	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import type { IconName } from '#lib/ui/icons/paths';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Progress from '#lib/ui/components/Progress.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
@@ -32,6 +33,12 @@
 		onrerun,
 		rerunning = false,
 	}: Props = $props();
+
+	const KIND_ICON: Record<ExecutionKind, IconName> = {
+		workflow: 'workflow',
+		agent: 'cpu',
+		chat: 'sparkles',
+	};
 
 	const tone = $derived(statusTone(execution.status));
 	const progressTone = $derived(
@@ -78,15 +85,16 @@
 		aria-pressed={selected}
 	>
 		<div class="flex items-center justify-between gap-2">
-			<span class="truncate text-body font-medium text-foreground">{execution.workflowName}</span>
+			<span class="min-w-0 flex-1 truncate text-body font-medium text-foreground"
+				>{execution.workflowName}</span
+			>
 			<span class="flex shrink-0 items-center gap-1.5">
 				{#if execution.kind}
-					<span
-						class="rounded border border-border px-1 py-px font-mono text-micro text-muted-foreground"
-						>{execution.kind}</span
-					>
+					<span class="shrink-0" title={execution.kind} aria-label={execution.kind}>
+						<Icon name={KIND_ICON[execution.kind]} size={12} class="text-muted-foreground" />
+					</span>
 				{/if}
-				<StatusBadge status={execution.status} size="sm" />
+				<StatusBadge status={execution.status} size="sm" label={false} />
 			</span>
 		</div>
 

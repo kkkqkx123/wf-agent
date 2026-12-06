@@ -226,13 +226,15 @@
 			if (overview) overview = null;
 			return;
 		}
-		const items: Array<{ id: string; x: number; y: number }> = [];
+		const labelById = new Map(nodes.map((node) => [node.id, node.label]));
+		const items: Array<{ id: string; x: number; y: number; label?: string }> = [];
 		core
 			.nodes()
 			.filter((node) => !node.isParent())
 			.forEach((node) => {
 				const position = node.position();
-				items.push({ id: node.id(), x: position.x, y: position.y });
+				const id = node.id() as string;
+				items.push({ id, x: position.x, y: position.y, label: labelById.get(id) ?? id });
 			});
 		const boxes: Array<{
 			id: string;
@@ -297,6 +299,38 @@
 		if (!bounds) return { x: 0, y: 0 };
 		return projectToMini(x, y, bounds);
 	}
+
+	/** Greedy label placement for the minimap: important nodes first, then
+	 * the rest, skipping any label whose box would overlap an already placed one. */
+	const miniLabels = $derived.by(() => {
+		if (!overview) return [];
+		const priority = (id: string): number =>
+			id === selectedId ? 0 : failedIds.includes(id) ? 1 : pulseIds.includes(id) ? 2 : 3;
+		const items = [...overview.items].sort((a, b) => {
+			const rank = priority(a.id) - priority(b.id);
+			return rank !== 0 ? rank : a.id < b.id ? -1 : 1;
+		});
+		const boxes: Array<{ x: number; y: number; w: number; h: number; text: string }> = [];
+		for (const item of items) {
+			const label = (item.label ?? item.id).trim();
+			if (!label) continue;
+			const text = label.length > 14 ? `${label.slice(0, 13)}…` : label;
+			const point = miniXY(item.x, item.y);
+			const w = text.length * 3.4;
+			const h = 7;
+			const x = Math.max(1, Math.min(MINI_W - w - 1, point.x - w / 2));
+			const y = Math.max(1, Math.min(MINI_H - h - 1, point.y - h - 1));
+			if (
+				boxes.some(
+					(box) => x < box.x + box.w && x + w > box.x && y < box.y + box.h && y + h > box.y,
+				)
+			) {
+				continue;
+			}
+			boxes.push({ x, y, w, h, text });
+		}
+		return boxes;
+	});
 
 	function miniPoint(event: PointerEvent): { x: number; y: number } {
 		const svg = event.currentTarget as SVGSVGElement;
@@ -1221,6 +1255,17 @@
 						rx="0.75"
 						class="fill-muted-foreground"
 					/>
+				{/each}
+				{#each miniLabels as box (`${box.x}:${box.y}`)}
+					<text
+						x={box.x + box.w / 2}
+						y={box.y + box.h - 1}
+						text-anchor="middle"
+						font-size="5"
+						class="fill-muted-foreground"
+					>
+						{box.text}
+					</text>
 				{/each}
 				<rect
 					x={Math.min(topLeft.x, bottomRight.x)}

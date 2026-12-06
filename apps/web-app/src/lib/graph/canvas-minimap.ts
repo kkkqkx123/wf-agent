@@ -1,13 +1,15 @@
 import type { MiniBounds, MiniOverview } from './canvas-model';
 
 export const MINIMAP_AUTO_THRESHOLD = 100;
-export const MINI_W = 148;
-export const MINI_H = 104;
+export const MINI_W = 180;
+export const MINI_H = 124;
 
 export interface MiniItem {
 	id: string;
 	x: number;
 	y: number;
+	/** Node label; the minimap renders a truncated subset when it fits. */
+	label?: string;
 }
 
 export interface MiniBox {

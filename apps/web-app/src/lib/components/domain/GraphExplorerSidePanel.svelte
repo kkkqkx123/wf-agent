@@ -159,7 +159,7 @@
 								{t('domain.graph.status')}
 							</dt>
 							<dd>
-								<StatusBadge status={selected.status} size="sm" dot={false} />
+								<StatusBadge status={selected.status} size="sm" />
 							</dd>
 						</div>
 					{/if}

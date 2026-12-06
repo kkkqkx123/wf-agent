@@ -28,6 +28,8 @@
 		totalCount: number;
 		nodeCount: number;
 		edgeCount: number;
+		/** The minimap is offered only where the caller allows it. */
+		showMinimapControl?: boolean;
 		actions?: Snippet;
 		onzoom?: () => void;
 		onzoomout?: () => void;
@@ -69,6 +71,7 @@
 		totalCount,
 		nodeCount,
 		edgeCount,
+		showMinimapControl = true,
 		actions,
 		onzoom,
 		onzoomout,
@@ -146,15 +149,17 @@
 		label={showFilters ? t('domain.graph.hideFilters') : t('domain.graph.showFilters')}
 		onclick={() => ontogglefilters?.()}
 	/>
-	<Button
-		variant={preferences.minimapMode === 'off' ? 'outline' : 'default'}
-		size="sm"
-		onclick={cycleMinimap}
-		title={t('domain.graph.cycleMinimap')}
-	>
-		{t('domain.graph.minimap')}
-		{preferences.minimapMode}
-	</Button>
+	{#if showMinimapControl}
+		<Button
+			variant={preferences.minimapMode === 'off' ? 'outline' : 'default'}
+			size="sm"
+			onclick={cycleMinimap}
+			title={t('domain.graph.cycleMinimap')}
+		>
+			{t('domain.graph.minimap')}
+			{preferences.minimapMode}
+		</Button>
+	{/if}
 	<Button
 		variant="outline"
 		size="sm"

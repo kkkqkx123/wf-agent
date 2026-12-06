@@ -7,13 +7,15 @@
 
 	interface Props {
 		status: string | null | undefined;
-		dot?: boolean;
 		icon?: boolean;
+		/** When false the badge renders only the status icon; the label is
+		 * exposed to assistive tech and as a hover title. */
+		label?: boolean;
 		size?: 'sm' | 'md';
 		class?: string;
 	}
 
-	let { status, dot = true, icon = true, size = 'md', class: className = '' }: Props = $props();
+	let { status, icon = true, label = true, size = 'md', class: className = '' }: Props = $props();
 
 	const TONE_VARIANT: Record<StatusTone, BadgeVariant> = {
 		success: 'success',
@@ -27,20 +29,24 @@
 	const tone = $derived(statusTone(status));
 	const variant = $derived(TONE_VARIANT[tone]);
 	const iconName = $derived(statusIcon(status));
+	const text = $derived(statusLabel(status));
 </script>
 
-<Badge {variant} class={cn(size === 'sm' && 'px-1.5 py-0 text-micro', className)}>
+<Badge
+	{variant}
+	title={label ? undefined : text}
+	class={cn(size === 'sm' && 'px-1.5 py-0 text-micro', className)}
+>
 	{#if icon}
-		<Icon name={iconName} size={size === 'sm' ? 11 : 12} />
+		<Icon
+			name={iconName}
+			size={size === 'sm' ? 11 : 12}
+			class={tone === 'running' ? 'animate-spin' : ''}
+		/>
 	{/if}
-	{#if dot}
-		<span
-			aria-hidden="true"
-			class={cn(
-				'h-1.5 w-1.5 shrink-0 rounded-full bg-current',
-				tone === 'running' && 'animate-pulse-dot',
-			)}
-		></span>
+	{#if label}
+		{text}
+	{:else}
+		<span class="sr-only">{text}</span>
 	{/if}
-	{statusLabel(status)}
 </Badge>

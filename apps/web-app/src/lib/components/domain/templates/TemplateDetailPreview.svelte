@@ -21,7 +21,7 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-1.5 text-caption">
-	<StatusBadge status="active" size="sm" dot={false} />
+	<StatusBadge status="active" size="sm" />
 	<span class="text-muted-foreground">{detail.template.kind}</span>
 	<span class="text-muted-foreground">·</span>
 	<span class="text-muted-foreground">

@@ -39,10 +39,12 @@ export const INSPECTOR_WIDTH_STEPS = [
 	{ width: 280, label: 'narrow' },
 	{ width: 360, label: 'default' },
 	{ width: 460, label: 'wide' },
+	{ width: 720, label: 'extra wide' },
 ] as const;
 
 export const INSPECTOR_WIDTH_MIN = 240;
-export const INSPECTOR_WIDTH_MAX = 640;
+/** Wide enough to host the execution graph, while leaving the list usable. */
+export const INSPECTOR_WIDTH_MAX = 720;
 export const INSPECTOR_WIDTH_DEFAULT = 360;
 
 const STORAGE_KEY = 'wf-ui-preferences';

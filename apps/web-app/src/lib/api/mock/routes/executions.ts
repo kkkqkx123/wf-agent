@@ -2,6 +2,7 @@
 
 import { agentLoops } from '#lib/fixtures/agentLoops';
 import {
+	executionGraphs,
 	executions,
 	executionHierarchy,
 	executionHistory,
@@ -116,12 +117,29 @@ export function registerExecutions(router: MockRouter): void {
 	router.on('GET', '/api/v1/executions/{id}/history', () => {
 		return camelToSnakeDeep(executionHistory);
 	});
-	// Minimal execution overview; the canvas renders an empty graph.
-	router.on('GET', '/api/v1/executions/{id}/graph/overview', () => ({
-		graph: { nodes: [], edges: [] },
-		failed_nodes: [],
-		critical_path: [],
-	}));
+	router.on('GET', '/api/v1/executions/{id}/graph/overview', (params) => {
+		const execution = executions.find((entry) => entry.id === params.id);
+		const fixture = execution ? executionGraphs[execution.workflowId] : undefined;
+		if (!execution || !fixture) {
+			return { graph: { nodes: [], edges: [] }, failed_nodes: [], critical_path: [] };
+		}
+		const failed = execution.status === 'failed' ? fixture.failedNodes : [];
+		const order = fixture.graph.nodes.map((node) => node.id);
+		const currentIndex = execution.currentNode ? order.indexOf(execution.currentNode) : -1;
+		const done =
+			execution.status === 'completed' ? order.length : Math.max(0, currentIndex);
+		const nodes = fixture.graph.nodes.map((node, index) => {
+			if (execution.status === 'queued') return { ...node, status: 'pending' };
+			if (failed.includes(node.id)) return { ...node, status: 'failed' };
+			if (node.id === execution.currentNode) return { ...node, status: 'running' };
+			return { ...node, status: index < done ? 'completed' : 'pending' };
+		});
+		return {
+			graph: { nodes, edges: fixture.graph.edges },
+			failed_nodes: failed,
+			critical_path: fixture.criticalPath,
+		};
+	});
 	// Preview-only buffer for externally submitted variable injections.
 	// Unknown executions read as unrouted (404), mirroring the backend;
 	// validation parity (names, sources, policies) lives server-side only.

@@ -40,6 +40,8 @@
 	} from '#lib/config/session-tabs';
 	import { createResource } from '#lib/stores/collection.svelte';
 	import ToolCallGroup from '#lib/components/domain/ToolCallGroup.svelte';
+	import ExecutionGraphFocus from './ExecutionGraphFocus.svelte';
+	import GraphOverview from './GraphOverview.svelte';
 	import { groupToolCalls } from '#lib/utils/tool-output';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -75,6 +77,9 @@
 		onnodeselect?: (id: string | null) => void;
 		/** When absent the checkpoint list stays read-only. */
 		onrestore?: (checkpoint: Checkpoint) => void;
+		/** Sidebar inspectors get a labelled overview; full pages keep the
+		 * interactive decision canvas inline. */
+		graphView?: 'inline' | 'overview';
 		class?: string;
 	}
 
@@ -90,8 +95,11 @@
 		usage = null,
 		onnodeselect,
 		onrestore,
+		graphView = 'inline',
 		class: className = '',
 	}: Props = $props();
+
+	let graphFocusOpen = $state(false);
 
 	const summary = createResource(() => getAgentLoop(sessionId));
 	const graph = createResource(() => getLoopGraph(sessionId));
@@ -391,19 +399,40 @@
 				{/if}
 			{/if}
 		{:else if tab === 'graph'}
-			{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
-				<module.default
-					bind:this={graphExplorer}
+			<div class="mb-2 flex justify-end">
+				<button
+					type="button"
+					class="text-micro font-medium text-foreground underline-offset-2 hover:underline"
+					onclick={() => (graphFocusOpen = true)}
+				>
+					{t('domain.graph.openFullGraph')}
+				</button>
+			</div>
+			{#if graphView === 'overview'}
+				<GraphOverview
 					nodes={decisionOverlayNodes}
 					edges={decisionEdges}
-					preset="decision"
-					loading={graph.loading && graph.data === null}
-					error={graph.error}
-					onretry={() => void graph.reload()}
 					selectedId={selectedGraphNode}
 					onselect={handleGraphSelect}
+					layout="columns"
+					onopenfull={() => (graphFocusOpen = true)}
 				/>
-			{/await}
+			{:else}
+				{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
+					<module.default
+						bind:this={graphExplorer}
+						nodes={decisionOverlayNodes}
+						edges={decisionEdges}
+						preset="decision"
+						loading={graph.loading && graph.data === null}
+						error={graph.error}
+						onretry={() => void graph.reload()}
+						selectedId={selectedGraphNode}
+						onselect={handleGraphSelect}
+						minimap="off"
+					/>
+				{/await}
+			{/if}
 		{:else if tab === 'iterations'}
 			{#if selectedGraphNode !== null}
 				<div class="mb-2 flex items-center gap-2">
@@ -467,7 +496,7 @@
 					{#each checkpoints.data ?? [] as checkpoint (checkpoint.id)}
 						<Card title="{checkpoint.kind} · #{checkpoint.chainPosition ?? '—'}">
 							{#snippet actions()}
-								<StatusBadge status={checkpoint.status} size="sm" dot={false} />
+								<StatusBadge status={checkpoint.status} size="sm" />
 							{/snippet}
 							<p class="text-caption text-muted-foreground">
 								{formatBytes(checkpoint.sizeBytes)} ·
@@ -648,4 +677,14 @@
 			{/if}
 		{/if}
 	</div>
+	<ExecutionGraphFocus
+		open={graphFocusOpen}
+		title={loop?.id ?? sessionId}
+		nodes={decisionOverlayNodes}
+		edges={decisionEdges}
+		preset="decision"
+		selectedId={selectedGraphNode}
+		onselect={handleGraphSelect}
+		onclose={() => (graphFocusOpen = false)}
+	/>
 </div>

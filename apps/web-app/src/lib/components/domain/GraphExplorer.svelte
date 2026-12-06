@@ -47,6 +47,7 @@
 		type GraphOverlay,
 		type GraphPreset,
 	} from '#lib/graph/display-model';
+	import type { MinimapMode } from '#lib/stores/preferences.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { GraphFilterState } from '#lib/graph/use-graph-filter.svelte';
 	import { ExplorerLayoutState } from '#lib/graph/use-explorer-layout.svelte';
@@ -119,6 +120,11 @@
 		presence?: PresenceCursor[];
 		/** Local pointer position in canvas-wrapper coordinates. */
 		oncursormove?: (position: CanvasPosition) => void;
+		/** Minimap policy override. Inline instances pass `off`; the focus
+		 * window leaves it unset so the user preference applies. */
+		minimap?: MinimapMode;
+		/** Height class for the canvas, so the focus window can fill it. */
+		canvasHeightClass?: string;
 		class?: string;
 	}
 
@@ -172,6 +178,8 @@
 		ontogglelogs,
 		presence = [],
 		oncursormove,
+		minimap = undefined,
+		canvasHeightClass = 'h-96',
 		class: className = '',
 	}: Props = $props();
 
@@ -180,7 +188,11 @@
 	// Layout is chosen once at mount from the preset; users can change it
 	// afterwards via the toolbar, so live-reactivity would clobber that.
 	function initialLayout(): GraphLayoutKind {
-		return preset === 'decision' ? 'columns' : 'layered';
+		if (preset === 'decision') return 'columns';
+		// Execution graphs live in constrained panes; the grid packs more
+		// nodes into view than left-to-right ranks.
+		if (preset === 'execution') return 'compact';
+		return 'layered';
 	}
 	let layout = $state<GraphLayoutKind>(initialLayout());
 	let showFilters = $state(false);
@@ -751,7 +763,10 @@
 	}
 </script>
 
-<div bind:this={explorerRoot} class={cn('flex min-h-0 flex-col gap-2', className)}>
+<div
+	bind:this={explorerRoot}
+	class={cn('graph-explorer flex min-h-0 min-w-0 flex-col gap-2', className)}
+>
 	<GraphExplorerToolbar
 		bind:layout
 		{showFilters}
@@ -786,6 +801,7 @@
 		onexitedit={() => onexitedit?.()}
 		onundo={() => onundo?.()}
 		onredo={() => onredo?.()}
+		showMinimapControl={minimap === undefined}
 		onaddnode={() => openAddNode(null)}
 		ondeleteselected={handleDeleteSelected}
 		onsave={() => onsave?.()}
@@ -858,7 +874,7 @@
 			class="rounded-lg border border-border bg-card"
 		/>
 	{:else}
-		<div class="grid min-h-0 gap-2 xl:grid-cols-[1fr_16rem]">
+		<div class="graph-split grid min-h-0 gap-2">
 			<GraphCanvas
 				bind:this={canvas}
 				nodes={capped.nodes}
@@ -879,7 +895,8 @@
 					layoutState.handleViewMove(layoutId, editMode, layout, id, position)}
 				{editMode}
 				{edgeLabelLimit}
-				minimap={preferences.minimapMode}
+				minimap={minimap ?? preferences.minimapMode}
+				heightClass={canvasHeightClass}
 				{presence}
 				{oncursormove}
 				collapsedIds={[...folded.collapsed]}
@@ -957,3 +974,18 @@
 		}}
 	/>
 </div>
+
+<style>
+	/* The explorer also renders inside the execution inspector, where the
+	 * viewport is wide but the pane is not. Query the pane width so the
+	 * side panel only docks when the canvas keeps a usable width. */
+	.graph-explorer {
+		container-type: inline-size;
+	}
+
+	@container (min-width: 900px) {
+		.graph-split {
+			grid-template-columns: minmax(0, 1fr) 16rem;
+		}
+	}
+</style>

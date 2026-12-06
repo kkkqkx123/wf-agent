@@ -645,7 +645,7 @@
 				/>
 			{:else if view === 'list'}
 				<div
-					class="grid gap-2 md:grid-cols-2 xl:grid-cols-3"
+					class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-2"
 					onkeydown={handleListKeys}
 					role="presentation"
 				>
@@ -692,16 +692,24 @@
 	{#snippet inspector()}
 		{#if selectedKind === 'agent' || selectedKind === 'chat'}
 			{#if selectedId}
-				<SessionInspector sessionId={selectedId} />
+				<SessionInspector sessionId={selectedId} graphView="overview" />
 			{/if}
 		{:else if selected}
-			<ExecutionInspector execution={selected} onrefresh={() => void reload()} />
+			<ExecutionInspector
+				execution={selected}
+				graphView="overview"
+				onrefresh={() => void reload()}
+			/>
 		{/if}
 	{/snippet}
 
 	{#snippet secondary()}
 		{#if compared}
-			<ExecutionInspector execution={compared} onrefresh={() => void reload()} />
+			<ExecutionInspector
+				execution={compared}
+				graphView="overview"
+				onrefresh={() => void reload()}
+			/>
 		{:else}
 			<EmptyState
 				icon="copy"

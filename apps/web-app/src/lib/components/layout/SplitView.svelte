@@ -5,7 +5,7 @@
 	import Separator from '#lib/ui/components/Separator.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
-	import { preferences } from '#lib/stores/preferences.svelte';
+	import { INSPECTOR_WIDTH_MAX, preferences } from '#lib/stores/preferences.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
@@ -44,7 +44,11 @@
 	const resolvedInspectorTitle = $derived(inspectorTitle || t('layout.splitView.details'));
 	const resolvedSecondaryTitle = $derived(secondaryTitle || t('layout.splitView.compare'));
 
-	const widthCss = $derived(`${inspectorWidth ?? preferences.inspectorWidth}px`);
+	// Temporary override for the header expand toggle; dragging clears it and
+	// writes the size back to preferences instead.
+	let expandedWidth = $state<number | null>(null);
+
+	const widthCss = $derived(`${inspectorWidth ?? expandedWidth ?? preferences.inspectorWidth}px`);
 
 	let collapsed = $state(false);
 
@@ -52,9 +56,16 @@
 		if (!inspectorOpen) collapsed = false;
 	});
 
+	// Two panes side by side cannot both take the expanded width.
+	$effect(() => {
+		if (dual) expandedWidth = null;
+	});
+
 	function startResize(event: PointerEvent): void {
 		const handle = event.currentTarget as HTMLElement | null;
 		if (!handle) return;
+		// Dragging replaces the temporary expand override with a persisted size.
+		expandedWidth = null;
 		event.preventDefault();
 		handle.setPointerCapture(event.pointerId);
 		const onMove = (moveEvent: PointerEvent): void => {
@@ -130,11 +141,21 @@
 					<h2 class="truncate text-title font-semibold">
 						{resolvedInspectorTitle}
 					</h2>
-					<IconButton
-						icon="chevron-right"
-						label={t('layout.splitView.hideDetails')}
-						onclick={() => (collapsed = true)}
-					/>
+					<span class="flex shrink-0 items-center gap-1">
+						{#if inspectorWidth === undefined && !dual}
+							<IconButton
+								icon={expandedWidth === null ? 'maximize' : 'minimize'}
+								label={t('layout.splitView.resizeDetails')}
+								onclick={() =>
+									(expandedWidth = expandedWidth === null ? INSPECTOR_WIDTH_MAX : null)}
+							/>
+						{/if}
+						<IconButton
+							icon="chevron-right"
+							label={t('layout.splitView.hideDetails')}
+							onclick={() => (collapsed = true)}
+						/>
+					</span>
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto">
 					{@render inspector()}

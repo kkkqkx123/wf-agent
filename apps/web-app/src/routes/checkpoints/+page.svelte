@@ -237,7 +237,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.checkpoints.title')} description={t('page.checkpoints.description')}>
+	<PageHeader title={t('page.checkpoints.title')}>
 		{#snippet actions()}
 			<Badge variant={checkpointStore.liveState === 'open' ? 'success' : 'neutral'}>
 				{liveLabel}

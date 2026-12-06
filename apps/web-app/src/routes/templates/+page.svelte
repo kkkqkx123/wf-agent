@@ -175,7 +175,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.templates.title')} description={t('page.templates.description')}>
+	<PageHeader title={t('page.templates.title')}>
 		{#snippet actions()}
 			{#if !isStarterTab}
 				{#if refreshing}

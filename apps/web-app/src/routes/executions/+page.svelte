@@ -459,7 +459,7 @@
 	class="h-full"
 >
 	<div class="page-container flex h-full min-h-0 flex-col">
-		<PageHeader title={t('page.executions.title')} description={t('page.executions.description')}>
+		<PageHeader title={t('page.executions.title')}>
 			{#snippet actions()}
 				{#if refreshing}
 					<span class="flex items-center gap-1 text-muted-foreground" role="status">

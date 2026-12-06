@@ -286,7 +286,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.insights.title')} description={t('page.insights.description')}>
+	<PageHeader title={t('page.insights.title')}>
 		{#snippet actions()}
 			{#if refreshing}
 				<span class="flex items-center gap-1 text-muted-foreground" role="status">

@@ -167,7 +167,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.rag.title')} description={t('page.rag.description')}>
+	<PageHeader title={t('page.rag.title')}>
 		{#snippet actions()}
 			<Button variant="outline" size="sm" onclick={() => void load()}>
 				{t('page.rag.refresh')}

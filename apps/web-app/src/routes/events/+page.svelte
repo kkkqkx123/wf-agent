@@ -168,7 +168,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.events.title')} description={t('page.events.description')}>
+	<PageHeader title={t('page.events.title')}>
 		{#snippet meta()}
 			<span class="flex items-center gap-1.5 text-caption text-muted-foreground">
 				<span class="h-1.5 w-1.5 rounded-full bg-running animate-pulse-dot" aria-hidden="true"

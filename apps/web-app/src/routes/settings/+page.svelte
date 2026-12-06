@@ -658,7 +658,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.settings.title')} description={t('page.settings.description')}>
+	<PageHeader title={t('page.settings.title')}>
 		{#snippet actions()}
 			{#if serverSection}
 				{#if behavior.dirty}

@@ -24,7 +24,7 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.terminal.title')} description={t('page.terminal.description')} />
+	<PageHeader title={t('page.terminal.title')} />
 	<div class="min-h-0 flex-1 page-content py-3">
 		<PageState {loading}>
 			<div class="h-full min-h-0">

@@ -34,7 +34,7 @@
 </script>
 
 <div class="page-container h-full overflow-y-auto">
-	<PageHeader title={t('page.dashboard.title')} description={t('page.dashboard.description')} />
+	<PageHeader title={t('page.dashboard.title')} />
 
 	<div class="page-content pb-4">
 		{#if error}

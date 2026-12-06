@@ -118,7 +118,7 @@
 </script>
 
 <div class="page-container h-full overflow-y-auto">
-	<PageHeader title={t('page.start.title')} description={t('page.start.description')} />
+	<PageHeader title={t('page.start.title')} />
 
 	<div class="page-content space-y-4 pb-6">
 		<section class="surface relative overflow-hidden rounded-xl p-5">

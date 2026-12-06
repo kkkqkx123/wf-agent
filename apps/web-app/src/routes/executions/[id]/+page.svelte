@@ -351,10 +351,7 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
-	<PageHeader
-		title={execution?.workflowName ?? t('page.executionDetail.titleFallback')}
-		description={t('page.executionDetail.description')}
-	>
+	<PageHeader title={execution?.workflowName ?? t('page.executionDetail.titleFallback')}>
 		{#snippet meta()}
 			{#if execution && unified}
 				<StatusBadge status={execution.status} size="sm" />

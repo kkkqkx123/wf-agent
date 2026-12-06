@@ -233,7 +233,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.resources.title')} description={t('page.resources.description')}>
+	<PageHeader title={t('page.resources.title')}>
 		{#snippet actions()}
 			{#if refreshing}
 				<span

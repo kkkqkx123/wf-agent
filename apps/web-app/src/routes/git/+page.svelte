@@ -126,7 +126,7 @@
 </script>
 
 <div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.git.title')} description={t('page.git.description')}>
+	<PageHeader title={t('page.git.title')}>
 		{#snippet actions()}
 			{#if workbench.meta}
 				<Badge variant="neutral">{workbench.meta.branch || '(no branch)'}</Badge>

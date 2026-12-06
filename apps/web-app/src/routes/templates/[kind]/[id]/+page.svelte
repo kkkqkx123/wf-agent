@@ -227,11 +227,6 @@
 		title={isNew
 			? t('page.templates.newTemplate')
 			: (detail?.template.name ?? t('page.templateDetail.titleFallback'))}
-		description={isNew
-			? t('page.templates.createInLibrary')
-			: kind
-				? `${kind} template · ${routeIdParam}`
-				: t('page.templateDetail.titleFallback')}
 	>
 		{#snippet actions()}
 			{#if controller.insertNodeType !== null}

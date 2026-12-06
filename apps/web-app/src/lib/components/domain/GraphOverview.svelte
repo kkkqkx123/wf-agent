@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
-	import { columnPositions, compactPositions } from '#lib/graph/layout';
+	import { compactPositions } from '#lib/graph/layout';
 	import { statusTone, type StatusTone } from '#lib/ui/status';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
@@ -15,9 +15,6 @@
 		pulseIds?: string[];
 		criticalIds?: string[];
 		decisionIds?: string[];
-		/** Decision graphs keep their iteration columns; execution graphs
-		 * use the denser compact grid. */
-		layout?: 'compact' | 'columns';
 		onselect?: (id: string) => void;
 		onopenfull?: () => void;
 		class?: string;
@@ -31,7 +28,6 @@
 		pulseIds = [],
 		criticalIds = [],
 		decisionIds = [],
-		layout = 'compact',
 		onselect,
 		onopenfull,
 		class: className = '',
@@ -51,9 +47,7 @@
 		neutral: 'fill-card stroke-border',
 	};
 
-	const positions = $derived(
-		layout === 'columns' ? columnPositions(nodes, edges) : compactPositions(nodes, edges, 4),
-	);
+	const positions = $derived(compactPositions(nodes, edges, 4));
 
 	const bounds = $derived.by(() => {
 		if (nodes.length === 0) return { x: 0, y: 0, w: 1, h: 1 };

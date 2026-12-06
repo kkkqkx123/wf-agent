@@ -414,7 +414,6 @@
 					edges={decisionEdges}
 					selectedId={selectedGraphNode}
 					onselect={handleGraphSelect}
-					layout="columns"
 					onopenfull={() => (graphFocusOpen = true)}
 				/>
 			{:else}

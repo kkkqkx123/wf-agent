@@ -49,7 +49,7 @@
 						nodes={controller.miniNodes}
 						edges={controller.miniEdges}
 						preset="decision"
-						layout="columns"
+						layout="compact"
 						selectedId={controller.miniSelected}
 						onselect={(nodeId: string) => controller.focusToolFromNode(nodeId)}
 						heightClass="h-56"

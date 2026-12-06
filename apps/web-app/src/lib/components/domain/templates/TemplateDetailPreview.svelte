@@ -3,7 +3,11 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import KeyValueList from '#lib/components/domain/KeyValueList.svelte';
-	import { summarizeTemplate, type TemplateDetail } from '#lib/services/templates';
+	import {
+		parseTemplateTopology,
+		summarizeTemplate,
+		type TemplateDetail,
+	} from '#lib/services/templates';
 	import type { TemplateKind } from '#lib/types/models';
 	import type { TemplateEditController } from '#lib/templates/template-edit-session.svelte';
 	import { formatNumber } from '#lib/utils/format';
@@ -18,6 +22,15 @@
 	let { kind, detail, controller }: Props = $props();
 
 	const summary = $derived(summarizeTemplate(kind, detail.raw));
+
+	// Workflow templates store their topology in the definition; node,
+	// trigger and agent templates are configuration-only and have no graph.
+	const topology = $derived(
+		kind === 'workflow'
+			? parseTemplateTopology(detail.raw)
+			: { nodes: [], edges: [] },
+	);
+	let selectedNodeId = $state<string | null>(null);
 </script>
 
 <div class="flex flex-wrap items-center gap-1.5 text-caption">
@@ -41,6 +54,23 @@
 	<div>
 		<span class="text-caption font-medium">{t('domain.template.summary')}</span>
 		<KeyValueList items={summary} dense />
+	</div>
+{/if}
+{#if topology.nodes.length > 0}
+	<div>
+		<span class="text-caption font-medium">{t('domain.graph.overview')}</span>
+		{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
+			<module.default
+				nodes={topology.nodes}
+				edges={topology.edges}
+				preset="workflow"
+				minimap="off"
+				canvasHeightClass="h-80"
+				selectedId={selectedNodeId}
+				onselect={(id) => (selectedNodeId = id)}
+				class="mt-1"
+			/>
+		{/await}
 	</div>
 {/if}
 <div>

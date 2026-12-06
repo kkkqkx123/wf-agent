@@ -1,5 +1,6 @@
 /** Mock routes: workflows, their graphs and edit locks. */
 
+import { templates } from '#lib/fixtures/insights';
 import { workflows, workflowDetail } from '#lib/fixtures/workflows';
 import type { Workflow, WorkflowDetail } from '#lib/types/models';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
@@ -25,7 +26,12 @@ function workflowDocument(workflow: Workflow | WorkflowDetail): Record<string, u
 	const definition =
 		'definition' in workflow
 			? workflow.definition
-			: { id: workflow.id, name: workflow.name, description: workflow.description };
+			: {
+					...workflowDetail.definition,
+					id: workflow.id,
+					name: workflow.name,
+					description: workflow.description,
+				};
 	return {
 		...definition,
 		category: workflow.category,
@@ -50,7 +56,22 @@ export function registerWorkflows(router: MockRouter): void {
 			workflowDetail.id === params.id
 				? workflowDetail
 				: (workflows.find((w) => w.id === params.id) ?? workflows[0]);
-		return camelToSnakeDeep(workflowDocument(found));
+		const document = workflowDocument(found);
+		// Library workflow entries are addressed by template id, not workflow
+		// id; keep the template identity while reusing the demo topology.
+		const template = templates.find(
+			(entry) => entry.id === params.id && entry.kind === 'workflow',
+		);
+		return camelToSnakeDeep(
+			template
+				? {
+						...document,
+						id: template.id,
+						name: template.name,
+						description: template.description,
+					}
+				: document,
+		);
 	});
 	router.on('GET', '/api/v1/workflows/{id}/graph', (params) => {
 		const detail =

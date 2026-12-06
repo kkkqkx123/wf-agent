@@ -185,14 +185,11 @@
 
 	let canvas: GraphCanvas | null = $state(null);
 	let explorerRoot: HTMLDivElement | null = $state(null);
-	// Layout is chosen once at mount from the preset; users can change it
-	// afterwards via the toolbar, so live-reactivity would clobber that.
+	// Layout is chosen once at mount; users can change it afterwards via the
+	// toolbar, so live-reactivity would clobber that. Compact is the shared
+	// default because it packs the most structure into a single viewport.
 	function initialLayout(): GraphLayoutKind {
-		if (preset === 'decision') return 'columns';
-		// Execution graphs live in constrained panes; the grid packs more
-		// nodes into view than left-to-right ranks.
-		if (preset === 'execution') return 'compact';
-		return 'layered';
+		return 'compact';
 	}
 	let layout = $state<GraphLayoutKind>(initialLayout());
 	let showFilters = $state(false);

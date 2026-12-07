@@ -183,6 +183,7 @@ pub(crate) async fn handle_agent_executions(
         started_from: query.started_from,
         started_to: query.started_to,
         directory: scope_dir(&scope),
+        session_shape: None,
     };
     match wf_api::agent::agent_execution_registry::summaries(&state.ctx, Some(&filter)).await {
         Ok(mut summaries) => {
@@ -237,6 +238,7 @@ pub(crate) async fn handle_agent_executions_count(
         started_from: query.started_from,
         started_to: query.started_to,
         directory: scope_dir(&scope),
+        session_shape: None,
     };
     match wf_api::agent::agent_execution_registry::count_filtered(&state.ctx, Some(&filter)).await {
         Ok(count) => ok(AgentExecutionCountView { count }).into_response(),

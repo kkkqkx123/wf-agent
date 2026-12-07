@@ -48,6 +48,8 @@ pub(crate) struct UnifiedExecutionsQuery {
     status: Option<String>,
     /// Filter by executor (`workflow`, `agent` or `chat`)
     execution_type: Option<String>,
+    /// Filter by chat conversation shape (`linear` or `tree`); chat only
+    session_shape: Option<String>,
     /// Filter by definition (workflow id, or agent definition id)
     definition_id: Option<String>,
     /// Inclusive lower bound on start time (ms epoch)
@@ -63,6 +65,8 @@ pub(crate) struct UnifiedExecutionsCountQuery {
     status: Option<String>,
     /// Filter by executor (`workflow`, `agent` or `chat`)
     execution_type: Option<String>,
+    /// Filter by chat conversation shape (`linear` or `tree`); chat only
+    session_shape: Option<String>,
     /// Filter by definition (workflow id, or agent definition id)
     definition_id: Option<String>,
     /// Inclusive lower bound on start time (ms epoch)
@@ -94,6 +98,9 @@ pub(crate) struct UnifiedExecutionDoc {
     parent_execution_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    session_shape: Option<wf_types::conversation::SessionShape>,
 }
 
 impl From<UnifiedExecutionSummary> for UnifiedExecutionDoc {
@@ -110,6 +117,7 @@ impl From<UnifiedExecutionSummary> for UnifiedExecutionDoc {
             debug: summary.debug,
             parent_execution_id: summary.parent_execution_id,
             error: summary.error,
+            session_shape: summary.session_shape,
         }
     }
 }
@@ -117,6 +125,7 @@ impl From<UnifiedExecutionSummary> for UnifiedExecutionDoc {
 fn parse_filter(
     status: Option<&str>,
     execution_type: Option<&str>,
+    session_shape: Option<&str>,
     definition_id: Option<String>,
     started_from: Option<i64>,
     started_to: Option<i64>,
@@ -136,6 +145,23 @@ fn parse_filter(
                 .ok_or_else(|| format!("unknown execution_type: {raw}"))?,
         ),
     };
+    let session_shape = match session_shape {
+        None => None,
+        Some(raw) => Some(match raw.to_ascii_lowercase().as_str() {
+            "linear" => wf_types::conversation::SessionShape::Linear,
+            "tree" => wf_types::conversation::SessionShape::Tree,
+            _ => return Err(format!("unknown session_shape: {raw}")),
+        }),
+    };
+    if let (Some(shape), Some(executor)) = (session_shape, execution_type) {
+        if executor != wf_types::execution::ExecutionType::Chat {
+            let _ = shape;
+            return Err(format!(
+                "session_shape only applies to chat executions, not {}",
+                executor.as_str()
+            ));
+        }
+    }
     Ok(UnifiedExecutionFilter {
         status,
         execution_type,
@@ -143,6 +169,7 @@ fn parse_filter(
         started_from,
         started_to,
         directory,
+        session_shape,
     })
 }
 
@@ -171,6 +198,7 @@ pub(crate) async fn handle_unified_executions(
     let filter = match parse_filter(
         query.status.as_deref(),
         query.execution_type.as_deref(),
+        query.session_shape.as_deref(),
         query.definition_id.clone(),
         query.started_from,
         query.started_to,
@@ -214,6 +242,7 @@ pub(crate) async fn handle_unified_executions_count(
     let filter = match parse_filter(
         query.status.as_deref(),
         query.execution_type.as_deref(),
+        query.session_shape.as_deref(),
         query.definition_id.clone(),
         query.started_from,
         query.started_to,
@@ -254,6 +283,9 @@ pub(crate) struct UnifiedExecutionDetailDoc {
     parent_execution_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    session_shape: Option<wf_types::conversation::SessionShape>,
     record: serde_json::Value,
 }
 
@@ -270,6 +302,7 @@ impl From<wf_api::execution_listing::UnifiedExecutionDetail> for UnifiedExecutio
             rerun_of: detail.rerun_of,
             parent_execution_id: detail.parent_execution_id,
             error: detail.error,
+            session_shape: detail.session_shape,
             record: detail.record,
         }
     }
@@ -501,6 +534,7 @@ mod tests {
         let filter = parse_filter(
             Some("RUNNING"),
             Some("agent"),
+            None,
             Some("wf-1".to_string()),
             Some(10),
             Some(20),
@@ -517,15 +551,43 @@ mod tests {
         assert_eq!(filter.started_to, Some(20));
         assert_eq!(filter.directory.as_deref(), Some("/work"));
 
-        let empty = parse_filter(None, None, None, None, None, None).expect("empty filter");
+        let empty = parse_filter(None, None, None, None, None, None, None).expect("empty filter");
         assert!(empty.status.is_none());
         assert!(empty.execution_type.is_none());
     }
 
     #[test]
     fn execution_filter_rejects_unknown_enum_values() {
-        assert!(parse_filter(Some("nope"), None, None, None, None, None).is_err());
-        assert!(parse_filter(None, Some("nope"), None, None, None, None).is_err());
+        assert!(parse_filter(Some("nope"), None, None, None, None, None, None).is_err());
+        assert!(parse_filter(None, Some("nope"), None, None, None, None, None).is_err());
+        assert!(parse_filter(None, None, Some("nope"), None, None, None, None).is_err());
+    }
+
+    #[test]
+    fn session_shape_parses_for_chat_only() {
+        let filter = parse_filter(None, Some("chat"), Some("tree"), None, None, None, None)
+            .expect("chat with tree shape");
+        assert_eq!(
+            filter.session_shape,
+            Some(wf_types::conversation::SessionShape::Tree)
+        );
+        let filter = parse_filter(None, Some("chat"), Some("LINEAR"), None, None, None, None)
+            .expect("shape names ignore case");
+        assert_eq!(
+            filter.session_shape,
+            Some(wf_types::conversation::SessionShape::Linear)
+        );
+        assert!(parse_filter(None, Some("agent"), Some("tree"), None, None, None, None).is_err());
+        assert!(parse_filter(
+            None,
+            Some("workflow"),
+            Some("linear"),
+            None,
+            None,
+            None,
+            None
+        )
+        .is_err());
     }
 
     #[test]

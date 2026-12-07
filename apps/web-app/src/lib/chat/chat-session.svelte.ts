@@ -441,11 +441,15 @@ export class ChatSessionController {
 			: null,
 	);
 
-	/** Executor of the opened instance, falling back to the draft picker. */
+	/** Executor of the opened instance, falling back to the draft picker. Tree shares the chat executor. */
 	sessionExecutor = $derived<SessionExecutorType>(
 		this.session?.executionType ??
 			this.probedType ??
-			(this.executionType === 'workflow' ? 'workflow' : 'agent'),
+			(this.executionType === 'workflow'
+				? 'workflow'
+				: this.executionType === 'agent'
+					? 'agent'
+					: 'chat'),
 	);
 
 	sessionShape = $derived<SessionShape | null>(this.session?.shape ?? this.resolvedShape);

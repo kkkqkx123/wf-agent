@@ -15,7 +15,7 @@ export type BackupDensity = 'compact' | 'default' | 'comfortable';
 export type BackupFontSize = 'small' | 'default' | 'large';
 export type BackupMinimap = 'auto' | 'on' | 'off';
 export type BackupToolDetail = 'compact' | 'balanced' | 'verbose';
-export type BackupChatExecution = 'agent' | 'workflow' | 'chat';
+export type BackupChatExecution = 'agent' | 'workflow' | 'chat' | 'tree';
 export interface LocalPreferencesBackup {
 	theme: BackupTheme;
 	density: BackupDensity;
@@ -124,7 +124,8 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	if (
 		chatExecutionType !== 'agent' &&
 		chatExecutionType !== 'workflow' &&
-		chatExecutionType !== 'chat'
+		chatExecutionType !== 'chat' &&
+		chatExecutionType !== 'tree'
 	) {
 		reject('Invalid preferences.chatExecutionType');
 	}

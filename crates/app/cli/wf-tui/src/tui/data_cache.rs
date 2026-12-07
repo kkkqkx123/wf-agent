@@ -77,6 +77,12 @@ pub(super) enum DataResult {
         session_id: String,
         result: crate::error::CliResult<crate::session_tree::AssembledTree>,
     },
+    /// Conversation shape probe result for one session. Only tree hits
+    /// are applied; linear sessions keep the controller default.
+    TreeShape { session_id: String, tree: bool },
+    /// A tree step job settled. The handler announces it and refreshes
+    /// the browser when it still shows the same session.
+    TreeStepSettled { session_id: String, summary: String },
     /// Recent sessions for the session list recent pane.
     RecentSessions {
         result: crate::error::CliResult<Vec<crate::session_list::RecentSession>>,
@@ -370,6 +376,30 @@ impl TuiApp {
                             assembled.total_messages,
                         ),
                         Err(err) => self.session_tree.fail(format!("{err}")),
+                    }
+                    changed = true;
+                }
+                DataResult::TreeShape { session_id, tree } => {
+                    if tree {
+                        let mut hit = false;
+                        for tab in self.sessions.iter_mut() {
+                            if tab.execution_id().is_some_and(|id| id == session_id) {
+                                tab.controller.set_tree_mode(true);
+                                hit = true;
+                            }
+                        }
+                        if hit {
+                            changed = true;
+                        }
+                    }
+                }
+                DataResult::TreeStepSettled {
+                    session_id,
+                    summary,
+                } => {
+                    self.app.notice.set(summary);
+                    if self.session_tree.session_id() == Some(session_id.as_str()) {
+                        self.request_session_tree();
                     }
                     changed = true;
                 }

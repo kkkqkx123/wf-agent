@@ -538,6 +538,14 @@ pub async fn detach_subtree(
         },
     )
     .await?;
+    tracing::info!(
+        target: "wf_api::conversation",
+        session_id = request.session_id.as_str(),
+        node,
+        graft_id = graft_id.as_str(),
+        nodes,
+        "detached a subtree into the graft pool"
+    );
     Ok(DetachView {
         graft_id,
         nodes,
@@ -603,6 +611,15 @@ pub async fn attach_graft(
     if cross_session {
         store::remove_pool_entry(ctx, &graft_source_session, graft_id).await?;
     }
+    tracing::info!(
+        target: "wf_api::conversation",
+        session_id = request.session_id.as_str(),
+        graft_id,
+        parent,
+        moved,
+        cross_session,
+        "attached a graft into the session tree"
+    );
     Ok(AttachView {
         moved,
         replaced_graft_id,

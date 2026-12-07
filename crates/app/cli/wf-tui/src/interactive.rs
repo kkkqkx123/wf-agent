@@ -156,6 +156,19 @@ pub enum InteractiveEvent {
     },
     /// One execution stream event from the active turn.
     TurnEvent(ExecutionStreamEvent),
+    /// One text delta from the active tree turn. Rendered through the same
+    /// streaming tail as agent deltas; reasoning deltas never reach here.
+    TreeTurnDelta { session_id: String, text: String },
+    /// A tree turn claimed its server slot. Carries the id the cancel
+    /// call needs; terminal frames arrive separately.
+    TreeTurnStarted { session_id: String, turn_id: String },
+    /// A tree turn reached a terminal frame. The controller settles the
+    /// transcript from its own buffers; the tree browser refreshes lazily
+    /// the next time it opens.
+    TreeTurnSettled {
+        session_id: String,
+        outcome: TreeTurnOutcome,
+    },
     /// Panel candidates landed for a route.
     PanelCandidates {
         route: crate::footer::FooterRoute,
@@ -234,6 +247,14 @@ pub enum InteractiveAction {
     OpenScreen(crate::screens::ScreenKind),
 }
 
+/// Terminal outcome of one tree turn, as decoded from the session stream.
+#[derive(Debug, Clone)]
+pub enum TreeTurnOutcome {
+    Completed,
+    Failed(String),
+    Cancelled,
+}
+
 /// Transcript drag selection in logical coordinates: the anchor is the press
 /// cell and the head is the latest drag cell, both as source line plus
 /// display column over the rendered plain projection. Logical positions stay
@@ -286,6 +307,13 @@ pub struct InteractiveController {
     /// Interaction poll task watching pending server approvals/questions
     /// for the active turn; aborted with the turn.
     poll_task: Option<JoinHandle<()>>,
+    /// Whether the bound session is a conversation tree. Tree sessions
+    /// route composer input through the tree turn channel instead of the
+    /// agent loop; linear sessions keep the agent path untouched.
+    tree_mode: bool,
+    /// Tree turn id claimed by the in-flight tree turn, if any. Cleared
+    /// when the turn settles so a later turn cannot cancel its predecessor.
+    tree_turn_id: Option<String>,
     /// Interaction id behind the visible approval overlay, if any.
     pending_approval: Option<String>,
     /// Host-mediated plugin dialog behind the visible question overlay, if

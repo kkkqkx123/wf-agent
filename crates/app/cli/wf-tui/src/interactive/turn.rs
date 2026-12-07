@@ -118,6 +118,10 @@ impl InteractiveController {
                 .show_notice("loop not ready, staged locally (not server buffered)");
             return;
         }
+        if self.tree_mode {
+            self.start_tree_turn(prompt);
+            return;
+        }
         let model = self.model_override_name();
         self.start_turn(prompt, None, model);
     }
@@ -221,3 +225,4 @@ fn user_prompts_from_lines(lines: &[HistoryLine]) -> Vec<String> {
 mod nested;
 mod queue;
 mod stream;
+mod tree;

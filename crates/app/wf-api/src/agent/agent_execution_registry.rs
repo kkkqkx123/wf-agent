@@ -26,6 +26,9 @@ pub struct AgentExecutionFilter {
     /// only runs stamped with that directory; `None` (directory-less
     /// request) keeps only unowned runs.
     pub directory: Option<String>,
+    /// Conversation shape of a chat session. Live loops never carry a
+    /// shape, so a shape filter excludes every live record.
+    pub session_shape: Option<wf_types::conversation::SessionShape>,
 }
 
 /// Execution summary of an agent loop.
@@ -152,6 +155,11 @@ pub async fn summaries(
                     return false;
                 }
             }
+            if let Some(shape) = &filter.session_shape {
+                if r.session_shape.as_ref() != Some(shape) {
+                    return false;
+                }
+            }
             true
         });
     }
@@ -236,11 +244,15 @@ async fn live_records(
     filter: Option<&AgentExecutionFilter>,
 ) -> Vec<AgentExecutionSummary> {
     // Live loops always run the agent executor: an executor filter for
-    // anything else excludes every live record up front.
+    // anything else excludes every live record up front. Live loops never
+    // carry a session shape either, so a shape filter excludes them too.
     if let Some(execution_type) = filter.and_then(|f| f.execution_type.as_ref()) {
         if *execution_type != ExecutionType::Agent {
             return Vec::new();
         }
+    }
+    if filter.and_then(|f| f.session_shape.as_ref()).is_some() {
+        return Vec::new();
     }
     let mut records = Vec::new();
     for id in ctx.agent_loops.get_all_ids() {

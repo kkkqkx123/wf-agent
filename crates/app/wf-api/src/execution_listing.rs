@@ -41,6 +41,9 @@ pub struct UnifiedExecutionFilter {
     /// only runs stamped with that directory; `None` (directory-less
     /// request) keeps only unowned runs.
     pub directory: Option<String>,
+    /// Conversation shape of a chat session. Only meaningful together with
+    /// a chat executor; other executors never carry a shape.
+    pub session_shape: Option<wf_types::conversation::SessionShape>,
 }
 
 /// One run in the unified listing, regardless of owning engine.
@@ -137,6 +140,7 @@ pub async fn list_unified(
             started_from: f.started_from,
             started_to: f.started_to,
             directory: f.directory.clone(),
+            session_shape: f.session_shape,
         });
         let summaries = agent_execution_registry::summaries(ctx, agent_filter.as_ref()).await?;
         for summary in summaries {
@@ -182,6 +186,11 @@ pub async fn list_unified(
             }
             if let Some(to) = filter.started_to {
                 if r.start_time > to {
+                    return false;
+                }
+            }
+            if let Some(shape) = &filter.session_shape {
+                if r.session_shape.as_ref() != Some(shape) {
                     return false;
                 }
             }
@@ -252,6 +261,7 @@ pub async fn count_unified(
             started_from: f.started_from,
             started_to: f.started_to,
             directory: f.directory.clone(),
+            session_shape: f.session_shape,
         });
         total += agent_execution_registry::count_filtered(ctx, agent_filter.as_ref()).await?;
     }
@@ -402,6 +412,38 @@ mod tests {
             started_at,
         )
         .await;
+    }
+
+    async fn save_chat_with_shape(
+        ctx: &ApiContext,
+        id: &str,
+        shape: wf_types::conversation::SessionShape,
+        started_at: i64,
+    ) {
+        let record = wf_types::AgentExecution {
+            id: wf_types::Id::from(id.to_string()),
+            definition_id: wf_types::Id::from("agent-1".to_string()),
+            execution_type: wf_types::execution::ExecutionType::Chat,
+            status: ExecutionStatus::Running,
+            current_iteration: 0,
+            tool_call_count: 0,
+            iteration_history: None,
+            started_at,
+            completed_at: None,
+            error: None,
+            context: Some(wf_types::agent_execution::AgentRuntimeConfig {
+                session_shape: Some(shape),
+                ..Default::default()
+            }),
+            loop_config: None,
+            permanently_failed_tools: None,
+            hierarchy: None,
+
+            rerun_of: None,
+
+            directory: None,
+        };
+        ctx.storage.agent_execution.save(&record).await.unwrap();
     }
 
     async fn save_agent_as(
@@ -584,5 +626,44 @@ mod tests {
         assert_eq!(page[0].execution_id, "agent-run-1");
 
         assert_eq!(count_unified(&ctx, Some(&by_agent)).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn filters_by_session_shape() {
+        let ctx = make_ctx();
+        save_chat_with_shape(
+            &ctx,
+            "tree-session-1",
+            wf_types::conversation::SessionShape::Tree,
+            10,
+        )
+        .await;
+        save_chat_with_shape(
+            &ctx,
+            "linear-session-1",
+            wf_types::conversation::SessionShape::Linear,
+            20,
+        )
+        .await;
+        save_agent(&ctx, "agent-run-1", 30).await;
+
+        let tree_only = UnifiedExecutionFilter {
+            execution_type: Some(ExecutionType::Chat),
+            session_shape: Some(wf_types::conversation::SessionShape::Tree),
+            ..UnifiedExecutionFilter::default()
+        };
+        let (page, _) = list_unified(&ctx, Some(&tree_only), 10, 0).await.unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].execution_id, "tree-session-1");
+        assert_eq!(count_unified(&ctx, Some(&tree_only)).await.unwrap(), 1);
+
+        let linear_only = UnifiedExecutionFilter {
+            execution_type: Some(ExecutionType::Chat),
+            session_shape: Some(wf_types::conversation::SessionShape::Linear),
+            ..UnifiedExecutionFilter::default()
+        };
+        let (page, _) = list_unified(&ctx, Some(&linear_only), 10, 0).await.unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].execution_id, "linear-session-1");
     }
 }

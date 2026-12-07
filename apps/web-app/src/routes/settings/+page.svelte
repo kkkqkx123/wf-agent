@@ -296,6 +296,7 @@
 		{ value: 'agent', label: message('page.settings.chatExecutionAgent') },
 		{ value: 'workflow', label: message('page.settings.chatExecutionWorkflow') },
 		{ value: 'chat', label: message('page.settings.chatExecutionChat') },
+		{ value: 'tree', label: message('chat.executionTypePicker.labelTree') },
 	];
 
 	const toolBudgetsHint = $derived(

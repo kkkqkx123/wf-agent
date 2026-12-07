@@ -48,6 +48,8 @@ impl InteractiveController {
             streaming: None,
             turn_task: None,
             poll_task: None,
+            tree_mode: false,
+            tree_turn_id: None,
             pending_approval: None,
             plugin_dialog: None,
             remembered: ApprovalRemembered::default(),

@@ -156,8 +156,12 @@ impl TuiApp {
     /// Enter branches from the selected node, Ctrl+J jumps the tree head to
     /// the selection in place, Ctrl+Y copies its text,
     /// Ctrl+D/T/A/R select the four filters, Ctrl+O cycles them, Ctrl+B
-    /// toggles the bookmark, Left/Right folds sections. Esc clears an
-    /// active search first and closes the overlay otherwise.
+    /// toggles the bookmark, Left/Right folds sections. Tree sessions also
+    /// take Ctrl+U (undo surgery), Ctrl+N (acknowledge the selected stale
+    /// answer), Ctrl+S (regenerate the selected node), Ctrl+F (regenerate
+    /// forward to the end of the stale run) and Ctrl+X (cancel the running
+    /// tree turn). Esc clears an active search first and closes the
+    /// overlay otherwise.
     pub(crate) async fn handle_session_tree_key(&mut self, key: Key) -> LoopAction {
         let plain = !key.ctrl && !key.alt;
         let ctrl = key.ctrl && !key.alt;
@@ -290,6 +294,21 @@ impl TuiApp {
             }
             CKey::Char('b') | CKey::Char('B') if ctrl => {
                 self.toggle_tree_bookmark();
+            }
+            CKey::Char('u') | CKey::Char('U') if ctrl => {
+                self.undo_tree_surgery().await;
+            }
+            CKey::Char('n') | CKey::Char('N') if ctrl => {
+                self.acknowledge_tree_node().await;
+            }
+            CKey::Char('s') | CKey::Char('S') if ctrl => {
+                self.step_tree_single().await;
+            }
+            CKey::Char('f') | CKey::Char('F') if ctrl => {
+                self.step_tree_forward().await;
+            }
+            CKey::Char('x') | CKey::Char('X') if ctrl => {
+                self.cancel_active_tree_turn().await;
             }
             CKey::Backspace if plain => {
                 self.session_tree.search_backspace();

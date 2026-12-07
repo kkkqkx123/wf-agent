@@ -43,6 +43,35 @@ impl TuiApp {
         self.new_tab_with_parent(None).await;
     }
 
+    /// Probe one session for a conversation tree and mark every open tab
+    /// bound to it. The shape never flips, so a positive hit is cached by
+    /// the controller flag itself and never refetched. Linear sessions and
+    /// lookup failures keep the agent default silently.
+    pub(crate) fn probe_tree_shape(&mut self, session_id: &str) {
+        let session_id = session_id.to_string();
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let tx = self.data_tx.clone();
+        self.tasks.push(tokio::spawn(async move {
+            let snapshot: Result<serde_json::Value, _> = client
+                .get_json(&format!("/api/v1/chat/sessions/{session_id}"))
+                .await;
+            let tree = snapshot
+                .map(|value| {
+                    value
+                        .get("nodes")
+                        .and_then(|nodes| nodes.as_array())
+                        .is_some()
+                })
+                .unwrap_or(false);
+            if tree {
+                let _ = tx.send(crate::tui::data_cache::DataResult::TreeShape { session_id, tree });
+            }
+        }));
+    }
+
     /// Fresh controller for a tab id with the shell-wide policies applied.
     /// Replay and composer state stay with the caller: fresh tabs start
     /// empty while restored tabs replay their server history.
@@ -308,10 +337,11 @@ impl TuiApp {
         let workspace = std::env::current_dir()
             .ok()
             .and_then(|dir| dir.to_str().map(str::to_string));
-        let mut tab = SessionTab::new(session, id, self.now_ms());
+        let mut tab = SessionTab::new(session, id.clone(), self.now_ms());
         tab.parent_id = parent_id;
         tab.workspace = workspace;
         self.sessions.push(tab);
+        self.probe_tree_shape(&id);
         self.save_tabs();
     }
 
@@ -420,6 +450,7 @@ impl TuiApp {
             }
             let mut session = self.start_tab_controller(&entry.session_id).await;
             session.load_replay(&entry.session_id);
+            self.probe_tree_shape(&entry.session_id);
             let mut tab = SessionTab::new(session, entry.session_id.clone(), entry.last_active_ms);
             tab.title = entry.title;
             tab.title_is_default = entry.title_is_default;
@@ -523,9 +554,12 @@ impl TuiApp {
         if let Some(session) = self.sessions.active_mut() {
             // `load_replay` fetches asynchronously; the `ReplayLoaded` event
             // replaces the loading placeholder when the history lands.
+            // The controller may still carry the previous session's shape.
+            session.set_tree_mode(false);
             session.load_replay(&id);
             self.pending_scope.request(crate::redraw::RedrawScope::Full);
         }
+        self.probe_tree_shape(&id);
         Ok(())
     }
 }

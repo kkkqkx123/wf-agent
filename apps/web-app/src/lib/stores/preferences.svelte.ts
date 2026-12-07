@@ -28,8 +28,8 @@ export type MinimapMode = 'auto' | 'on' | 'off';
 export type ExecutionFloatSize = 'compact' | 'standard';
 /** Automatic session title mode: `truncate` is the default. */
 export type AutoTitleMode = 'off' | 'truncate' | 'llm';
-/** Default composer executor for new chat sessions. */
-export type ChatExecutionPreference = 'agent' | 'workflow' | 'chat';
+/** Default composer executor for new chat sessions. Tree shares the chat executor. */
+export type ChatExecutionPreference = 'agent' | 'workflow' | 'chat' | 'tree';
 
 export const SIDEBAR_WIDTH_MIN = 200;
 export const SIDEBAR_WIDTH_MAX = 360;
@@ -234,7 +234,8 @@ class PreferencesStore {
 		if (
 			stored.chatExecutionType === 'agent' ||
 			stored.chatExecutionType === 'workflow' ||
-			stored.chatExecutionType === 'chat'
+			stored.chatExecutionType === 'chat' ||
+			stored.chatExecutionType === 'tree'
 		) {
 			this.chatExecutionType = stored.chatExecutionType;
 		}

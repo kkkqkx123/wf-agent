@@ -254,6 +254,25 @@ impl InteractiveController {
                     self.footer.present(crate::footer::FooterView::Question);
                 }
                 InteractiveEvent::TurnEvent(event) => self.handle_turn_event(event),
+                InteractiveEvent::TreeTurnDelta { session_id, text } => {
+                    if self.session_id().is_some_and(|id| id != session_id) {
+                        continue;
+                    }
+                    self.turn_text.push_str(&text);
+                    self.pacer.push_text(&text);
+                }
+                InteractiveEvent::TreeTurnStarted {
+                    session_id,
+                    turn_id,
+                } => {
+                    if self.session_id().is_some_and(|id| id == session_id) {
+                        self.tree_turn_id = Some(turn_id);
+                    }
+                }
+                InteractiveEvent::TreeTurnSettled {
+                    session_id,
+                    outcome,
+                } => self.settle_tree_turn(&session_id, outcome),
                 InteractiveEvent::Notice(text) => self.footer.show_notice(text),
                 InteractiveEvent::QueuePrompt(prompt) => {
                     self.prompt_queue.push(prompt);

@@ -320,8 +320,12 @@ impl TuiApp {
                             &dirty,
                         );
                         let _ = tx.send(DataResult::SessionTree {
-                            session_id,
+                            session_id: session_id.clone(),
                             result: Ok(assembled),
+                        });
+                        let _ = tx.send(DataResult::TreeShape {
+                            session_id,
+                            tree: true,
                         });
                         return;
                     }
@@ -482,4 +486,215 @@ impl TuiApp {
         self.app.notice.set(notices.join("; "));
         self.pending_scope.request(crate::redraw::RedrawScope::Full);
     }
+}
+
+impl TuiApp {
+    /// Undo the most recent tree surgery in the open browser session, then
+    /// refresh the browser. Version conflicts surface as a notice; the
+    /// browser keeps its selection and the user retries explicitly.
+    pub(crate) async fn undo_tree_surgery(&mut self) {
+        let Some(session_id) = self.session_tree.session_id().map(str::to_owned) else {
+            self.app.notice.set("tree: no session for undo");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        let outcome: Result<serde_json::Value, String> = self
+            .client
+            .post_json(
+                &format!("/api/v1/chat/sessions/{session_id}/undo"),
+                &serde_json::json!({}),
+            )
+            .await
+            .map_err(|err| err.to_string());
+        match outcome {
+            Ok(_) => {
+                self.app.notice.set("tree: undid the last surgery");
+                self.request_session_tree();
+            }
+            Err(err) => {
+                self.app.notice.set(format!("tree undo failed: {err}"));
+            }
+        }
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+    }
+
+    /// Acknowledge the selected node's stale baseline: the answer stays as
+    /// is and stops counting as dirty. Human-written replies are never
+    /// overwritten by a later step, acknowledged or not.
+    pub(crate) async fn acknowledge_tree_node(&mut self) {
+        let Some(session_id) = self.session_tree.session_id().map(str::to_owned) else {
+            self.app.notice.set("tree: no session to acknowledge in");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        let Some(node) = self.session_tree.selected_node().cloned() else {
+            self.app.notice.set("tree: nothing selected");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        let node_id = node.id.clone();
+        let outcome: Result<serde_json::Value, String> = self
+            .client
+            .post_json(
+                &format!("/api/v1/chat/sessions/{session_id}/nodes/{node_id}/acknowledge"),
+                &serde_json::json!({}),
+            )
+            .await
+            .map_err(|err| err.to_string());
+        match outcome {
+            Ok(_) => {
+                self.app.notice.set(format!(
+                    "tree: acknowledged {} (stays, no longer dirty)",
+                    crate::screens::short_id(&node_id)
+                ));
+                self.request_session_tree();
+            }
+            Err(err) => {
+                self.app
+                    .notice
+                    .set(format!("tree acknowledge failed: {err}"));
+            }
+        }
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+    }
+
+    /// Regenerate the selected node only. Single is the only way to stop
+    /// halfway: forward always walks the whole stale run behind the node.
+    pub(crate) async fn step_tree_single(&mut self) {
+        let Some(node_id) = self
+            .session_tree
+            .selected_node()
+            .map(|node| node.id.clone())
+        else {
+            self.app.notice.set("tree: nothing selected");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        self.start_tree_step(serde_json::json!({ "mode": "single", "node_id": node_id }))
+            .await;
+    }
+
+    /// Regenerate from the first stale answer on the selected path down to
+    /// its end. Children stay stale after a parent regenerates even when
+    /// the new body matches, so forward runs to the end of the stale run.
+    pub(crate) async fn step_tree_forward(&mut self) {
+        let leaf = self
+            .session_tree
+            .selected_node()
+            .map(|node| node.id.clone());
+        let mut body = serde_json::json!({ "mode": "forward" });
+        if let Some(leaf) = leaf {
+            body["leaf"] = serde_json::Value::String(leaf);
+        }
+        self.start_tree_step(body).await;
+    }
+
+    /// Start one step job and follow its stream until it settles. Progress
+    /// lands in the notice line; the terminal frame refreshes the browser.
+    /// The job id filters the shared session stream so overlapping
+    /// activity on the session cannot complete a foreign job.
+    async fn start_tree_step(&mut self, body: serde_json::Value) {
+        let Some(session_id) = self.session_tree.session_id().map(str::to_owned) else {
+            self.app.notice.set("tree: no session to step");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        let handle: Result<serde_json::Value, String> = self
+            .client
+            .post_json(&format!("/api/v1/chat/sessions/{session_id}/step"), &body)
+            .await
+            .map_err(|err| err.to_string());
+        let job_id = handle
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("job_id"))
+            .and_then(|id| id.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let plan_len = handle
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("plan"))
+            .and_then(|plan| plan.as_array())
+            .map(|plan| plan.len())
+            .unwrap_or(0);
+        if handle.is_err() {
+            self.app.notice.set(format!(
+                "tree step failed: {}",
+                handle.err().unwrap_or_default()
+            ));
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        }
+        if job_id.is_empty() || plan_len == 0 {
+            self.app.notice.set("tree: nothing stale on this path");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        }
+        self.app.notice.set(format!(
+            "tree step running ({plan_len} stale) — progress lands here"
+        ));
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+        let client = self.client.clone();
+        let tx = self.data_tx.clone();
+        self.tasks.push(tokio::spawn(async move {
+            let summary = follow_tree_step(&client, &session_id, &job_id).await;
+            let _ = tx.send(crate::tui::data_cache::DataResult::TreeStepSettled {
+                session_id,
+                summary,
+            });
+        }));
+    }
+
+    /// Cancel the in-flight tree turn of the active tab, if any. Aborting
+    /// the follow task alone would leave the server generating; the cancel
+    /// call stops the driver.
+    pub(crate) async fn cancel_active_tree_turn(&mut self) {
+        let Some(controller) = self.sessions.active_mut() else {
+            self.app.notice.set("tree: no active session");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        controller.cancel_tree_turn().await;
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+    }
+}
+
+/// Follow one step job on the session stream until it settles. Returns the
+/// notice text for the terminal frame; progress frames stay silent here
+/// because the notice line already announced the run.
+async fn follow_tree_step(client: &wf_client::WfClient, session_id: &str, job_id: &str) -> String {
+    use futures::StreamExt;
+    let stream = match client
+        .get_stream(&wf_client::sse::endpoints::chat_session_stream(session_id))
+        .await
+    {
+        Ok(stream) => stream,
+        Err(error) => return format!("tree step follow failed: {error}"),
+    };
+    let mut stream = Box::pin(stream);
+    while let Some(frame) = stream.next().await {
+        let Ok(frame) = frame else {
+            break;
+        };
+        let data = &frame.data;
+        let frame_job = data
+            .get("job_id")
+            .and_then(|id| id.as_str())
+            .unwrap_or_default();
+        if frame_job != job_id {
+            continue;
+        }
+        match frame.event.as_str() {
+            "step.completed" | "step.stopped" => {
+                let reason = data
+                    .get("reason")
+                    .and_then(|reason| reason.as_str())
+                    .unwrap_or("done");
+                return format!("tree step finished ({reason})");
+            }
+            _ => {}
+        }
+    }
+    "tree step stream ended before the job settled".to_string()
 }

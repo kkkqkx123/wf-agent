@@ -6,8 +6,8 @@
 use crate::overlay::OverlayMode;
 use crate::session_tabs::SessionTab;
 
-use super::TuiApp;
 use super::data_cache::DataResult;
+use super::TuiApp;
 
 impl TuiApp {
     /// Open the session tree browser for the active session and fetch its

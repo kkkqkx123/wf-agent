@@ -140,10 +140,7 @@ pub async fn wire_remote_tools(
 
 /// Whether the MCP backend takes precedence over the CLI subprocess path.
 fn mcp_enabled(config: &RemoteToolConfig) -> bool {
-    config
-        .mcp
-        .as_ref()
-        .is_some_and(|mcp| mcp.enabled)
+    config.mcp.as_ref().is_some_and(|mcp| mcp.enabled)
 }
 
 /// MCP server configuration for the remote backend. Stdio reuses the
@@ -209,9 +206,13 @@ pub async fn wire_remote_tools_via_mcp(
         return Ok(None);
     }
     config.validate()?;
-    let mcp = config.mcp.clone().filter(|mcp| mcp.enabled).ok_or_else(|| {
-        "remote-tool mcp backend is not enabled; enable [remote_tool.mcp]".to_string()
-    })?;
+    let mcp = config
+        .mcp
+        .clone()
+        .filter(|mcp| mcp.enabled)
+        .ok_or_else(|| {
+            "remote-tool mcp backend is not enabled; enable [remote_tool.mcp]".to_string()
+        })?;
     mcp.validate()?;
     // Resolve the binary first so stdio inherits the component store path.
     let mut config = config;
@@ -227,8 +228,7 @@ pub async fn wire_remote_tools_via_mcp(
             return Ok(None);
         }
     }
-    let server_config =
-        mcp_server_config(&config.binary, &mcp, config.config_path.as_deref())?;
+    let server_config = mcp_server_config(&config.binary, &mcp, config.config_path.as_deref())?;
     let server_name = mcp.server_name.clone();
     let registry = Arc::new(wf_tools::mcp::connection::McpServerRegistry::new());
     let manager = Arc::new(wf_tools::mcp::connection::McpConnectionManager::new(
@@ -250,21 +250,18 @@ pub async fn wire_remote_tools_via_mcp(
     if specs.is_empty() {
         warn!("remote MCP backend returned no tools; continuing with local tools only");
     }
-    let registered =
-        wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
-            tool_registry,
-            &backend,
-            &specs,
-        );
+    let registered = wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
+        tool_registry,
+        &backend,
+        &specs,
+    );
     info!(
         server = %server_name,
         registered,
         "Remote tools registered over MCP: explicit tools from the backend catalogue"
     );
     if config.proxy_enabled {
-        warn!(
-            "remote proxy over MCP is not wired in this stage; CLI path still serves proxy mode"
-        );
+        warn!("remote proxy over MCP is not wired in this stage; CLI path still serves proxy mode");
     }
     if mcp_enabled(&config) {
         info!(

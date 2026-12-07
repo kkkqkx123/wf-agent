@@ -733,7 +733,7 @@ mod tests {
                 name: "one".into(),
                 description: None,
                 input_schema: None,
-                    annotations: None,
+                annotations: None,
             }],
         );
         registrar.refresh_server_tools(&registry, &manager, "db", None);

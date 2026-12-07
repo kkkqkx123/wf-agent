@@ -273,8 +273,7 @@ async fn guard_session(
         None
     } else {
         Some(error_response(wf_api::ApiError::not_found(
-            "session",
-            session_id,
+            "session", session_id,
         )))
     }
 }

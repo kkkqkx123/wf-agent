@@ -509,7 +509,10 @@ fn persisted_summary(record: &wf_types::AgentExecution) -> AgentLoopSummary {
                 .and_then(|config| config.file_scope.as_ref())
                 .and_then(|scope| scope.workdir.clone())
         }),
-        session_shape: record.context.as_ref().and_then(|context| context.session_shape),
+        session_shape: record
+            .context
+            .as_ref()
+            .and_then(|context| context.session_shape),
     }
 }
 

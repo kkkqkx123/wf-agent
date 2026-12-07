@@ -24,10 +24,7 @@ pub struct McpInternalizePolicy {
 }
 
 impl McpInternalizePolicy {
-    pub fn new(
-        server_name: impl Into<String>,
-        id_prefix: impl Into<String>,
-    ) -> Self {
+    pub fn new(server_name: impl Into<String>, id_prefix: impl Into<String>) -> Self {
         Self {
             server_name: server_name.into(),
             id_prefix: id_prefix.into(),
@@ -50,11 +47,7 @@ impl McpInternalizePolicy {
 
     /// Native tool id for one backend tool.
     pub fn tool_id(&self, tool: &str) -> String {
-        format!(
-            "{}{}",
-            self.id_prefix,
-            sanitize_id_component(tool)
-        )
+        format!("{}{}", self.id_prefix, sanitize_id_component(tool))
     }
 }
 
@@ -81,14 +74,12 @@ pub fn native_tool_for_mcp(
     Tool {
         id: tool_id.to_string(),
         name: tool_id.to_string(),
-        description: info.description.clone().unwrap_or_else(|| {
-            format!("MCP tool '{}' on server '{}'", info.name, server_name)
-        }),
+        description: info
+            .description
+            .clone()
+            .unwrap_or_else(|| format!("MCP tool '{}' on server '{}'", info.name, server_name)),
         tool_type: ToolType::Stateless,
-        parameters: info
-            .input_schema
-            .as_ref()
-            .map(convert_input_schema),
+        parameters: info.input_schema.as_ref().map(convert_input_schema),
         metadata: Some(ToolMetadata {
             category: Some(category.to_string()),
             tags: Some(vec![
@@ -103,9 +94,7 @@ pub fn native_tool_for_mcp(
             create_checkpoint: None,
             exposure: None,
         }),
-        config: Some(
-            serde_json::json!({ "server_name": server_name, "mcp_tool_name": info.name }),
-        ),
+        config: Some(serde_json::json!({ "server_name": server_name, "mcp_tool_name": info.name })),
         enabled: Some(true),
         strict: None,
         default_timeout_ms: None,
@@ -176,9 +165,7 @@ mod tests {
         assert_eq!(tool.id, "remote_exec");
         assert_eq!(tool.tool_type, ToolType::Stateless);
         assert_eq!(
-            tool.metadata
-                .as_ref()
-                .and_then(|m| m.risk_level.clone()),
+            tool.metadata.as_ref().and_then(|m| m.risk_level.clone()),
             Some(ToolRiskLevel::ReadOnly)
         );
         assert!(tool.parameters.is_some());

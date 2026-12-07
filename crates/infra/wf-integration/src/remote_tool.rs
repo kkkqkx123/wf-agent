@@ -12,11 +12,11 @@ pub mod path;
 pub mod types;
 
 pub use client::{SharedRemoteToolClient, SshWrapperClient};
-pub use mcp::{RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport};
 pub use config::{
     RemoteToolConfig, DEFAULT_REMOTE_TOOL_MAX_OUTPUT_BYTES, DEFAULT_REMOTE_TOOL_TIMEOUT_MS,
     REMOTE_TOOL_TIMEOUT_SLACK_MS,
 };
 pub use error::RemoteToolError;
+pub use mcp::{RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport};
 pub use path::resolve_remote_path;
 pub use types::{RemoteToolFailure, RemoteToolOutcome, RemoteToolSpec};

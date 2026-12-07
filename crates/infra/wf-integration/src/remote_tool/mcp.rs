@@ -101,36 +101,33 @@ impl RemoteToolMcpConfig {
                 return Err("remote-tool mcp allowTools must not contain blanks".to_string());
             }
         }
-        if matches!(
-            self.transport,
-            RemoteToolMcpTransport::StreamableHttp
-        ) && self
-            .url
-            .as_deref()
-            .is_none_or(|url| url.trim().is_empty())
+        if matches!(self.transport, RemoteToolMcpTransport::StreamableHttp)
+            && self.url.as_deref().is_none_or(|url| url.trim().is_empty())
         {
-            return Err("remote-tool mcp url is required for streamable-http transport".to_string());
+            return Err(
+                "remote-tool mcp url is required for streamable-http transport".to_string(),
+            );
         }
         Ok(())
     }
 
     /// Effective allowlist: trimmed, non-empty entries only.
     pub fn effective_allow_tools(&self) -> Option<Vec<String>> {
-        self.allow_tools.clone().map(|names| {
-            names
-                .into_iter()
-                .map(|name| name.trim().to_string())
-                .filter(|name| !name.is_empty())
-                .collect::<Vec<_>>()
-        }).filter(|names| !names.is_empty())
+        self.allow_tools
+            .clone()
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|names| !names.is_empty())
     }
 
     /// Arguments for `mcp-serve --transport stdio` after the binary.
     /// Scalar flags only; no tool arguments ever appear here.
-    pub fn stdio_args(
-        &self,
-        config_path: Option<&str>,
-    ) -> Vec<String> {
+    pub fn stdio_args(&self, config_path: Option<&str>) -> Vec<String> {
         let mut args = vec![
             "mcp-serve".to_string(),
             "--transport".to_string(),
@@ -322,9 +319,6 @@ mod tests {
         }));
         assert_eq!(connection.as_deref(), Some("box"));
         assert!(rest.get("connection").is_none());
-        assert_eq!(
-            rest.get("command").and_then(|v| v.as_str()),
-            Some("uptime")
-        );
+        assert_eq!(rest.get("command").and_then(|v| v.as_str()), Some("uptime"));
     }
 }

@@ -1206,11 +1206,15 @@ pub fn replace_files(
         let mut out = Vec::new();
         let mut stack = vec![base_absolute];
         while let Some(dir) = stack.pop() {
-            let read_dir =
-                std::fs::read_dir(&dir).map_err(|e| FsError::Io(format!("replace directory: {e}")))?;
+            let read_dir = std::fs::read_dir(&dir)
+                .map_err(|e| FsError::Io(format!("replace directory: {e}")))?;
             let mut children: Vec<PathBuf> = Vec::new();
             for child in read_dir {
-                children.push(child.map_err(|e| FsError::Io(format!("replace directory: {e}")))?.path());
+                children.push(
+                    child
+                        .map_err(|e| FsError::Io(format!("replace directory: {e}")))?
+                        .path(),
+                );
             }
             children.sort();
             for child_path in children {
@@ -1328,7 +1332,12 @@ pub fn replace_files(
             }
             _ => {
                 let count = regex.find_iter(&content).count();
-                (count, regex.replace_all(&content, replacement.as_str()).into_owned())
+                (
+                    count,
+                    regex
+                        .replace_all(&content, replacement.as_str())
+                        .into_owned(),
+                )
             }
         };
         if count == 0 {

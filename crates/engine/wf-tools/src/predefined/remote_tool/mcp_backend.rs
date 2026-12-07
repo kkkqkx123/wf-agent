@@ -77,10 +77,7 @@ impl McpRemoteBackend {
     }
 
     /// Resolve the effective connection under the configured allowlist.
-    pub fn select_connection(
-        &self,
-        requested: Option<&str>,
-    ) -> Result<String, RemoteToolError> {
+    pub fn select_connection(&self, requested: Option<&str>) -> Result<String, RemoteToolError> {
         let requested = requested.map(str::trim).filter(|name| !name.is_empty());
         let default = self
             .config
@@ -113,17 +110,11 @@ impl McpRemoteBackend {
         // The MCP backend requires `connection` per call; re-inject the
         // resolved value after allowlist enforcement.
         if let Some(object) = rest.as_object_mut() {
-            object.insert(
-                "connection".to_string(),
-                Value::String(connection.clone()),
-            );
+            object.insert("connection".to_string(), Value::String(connection.clone()));
         }
-        let call = self.manager.call_tool_on_server(
-            &self.server,
-            tool,
-            &rest,
-            inner,
-        );
+        let call = self
+            .manager
+            .call_tool_on_server(&self.server, tool, &rest, inner);
         let value = if let Some(token) = cancellation {
             if token.is_cancelled() {
                 return Err(RemoteToolError::Io(
@@ -146,12 +137,8 @@ impl McpRemoteBackend {
     }
 }
 
-fn split_for_backend(
-    args: &Value,
-    _connection: &str,
-) -> (Option<String>, Value) {
-    let (connection, mut rest) =
-        wf_integration::remote_tool::mcp::split_connection(args);
+fn split_for_backend(args: &Value, _connection: &str) -> (Option<String>, Value) {
+    let (connection, mut rest) = wf_integration::remote_tool::mcp::split_connection(args);
     if let Some(object) = rest.as_object_mut() {
         object.remove("connection");
     }

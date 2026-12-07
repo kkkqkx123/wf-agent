@@ -653,27 +653,22 @@ pub fn validate_remote_tool_mcp_config(input: &RemoteToolMcpConfigInput) -> Conf
             "remote-tool mcp startupTimeoutMs must be at least 1".into(),
         ));
     }
-    if input
-        .transport
-        .as_deref()
-        .is_some_and(|t| {
-            !matches!(
-                t.trim().to_ascii_lowercase().as_str(),
-                "stdio" | "streamable-http" | "http"
-            )
-        })
-    {
+    if input.transport.as_deref().is_some_and(|t| {
+        !matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "stdio" | "streamable-http" | "http"
+        )
+    }) {
         return Err(ConfigError::Validation(
             "remote-tool mcp transport must be stdio or streamable-http".into(),
         ));
     }
-    if input
-        .profile
-        .as_deref()
-        .is_some_and(|p| {
-            !matches!(p.trim().to_ascii_lowercase().as_str(), "full" | "readonly" | "read_only")
-        })
-    {
+    if input.profile.as_deref().is_some_and(|p| {
+        !matches!(
+            p.trim().to_ascii_lowercase().as_str(),
+            "full" | "readonly" | "read_only"
+        )
+    }) {
         return Err(ConfigError::Validation(
             "remote-tool mcp profile must be full or readonly".into(),
         ));
@@ -749,7 +744,10 @@ pub fn transform_remote_tool_config(
             .filter(|name| !name.is_empty())
             .collect(),
         refresh_interval_secs: input.refresh_interval_secs,
-        mcp: input.mcp.map(transform_remote_tool_mcp_config).transpose()?,
+        mcp: input
+            .mcp
+            .map(transform_remote_tool_mcp_config)
+            .transpose()?,
     };
     config.validate().map_err(ConfigError::Validation)?;
     Ok(config)
@@ -1115,10 +1113,7 @@ mod tests {
         .unwrap();
         let mcp = config.mcp.expect("mcp section kept");
         assert!(mcp.enabled);
-        assert_eq!(
-            mcp.profile,
-            wf_integration::RemoteToolMcpProfile::Full
-        );
+        assert_eq!(mcp.profile, wf_integration::RemoteToolMcpProfile::Full);
         assert!(mcp.validate().is_ok());
 
         assert!(transform_remote_tool_config(RemoteToolConfigInput {

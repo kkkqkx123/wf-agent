@@ -23,7 +23,7 @@
 	} from '#lib/services/insights';
 	import type { AuditReport, ErrorAnalysis, PerfNode, QueryResult } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { t } from '#lib/i18n';
+	import { message, t } from '#lib/i18n';
 	import {
 		formatDateTime,
 		formatDuration,
@@ -33,10 +33,10 @@
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 
 	const TABS = [
-		{ id: 'query', label: 'Query' },
-		{ id: 'audit', label: 'Audit' },
-		{ id: 'errors', label: 'Errors' },
-		{ id: 'performance', label: 'Performance' },
+		{ id: 'query', label: message('config.navigation.query') },
+		{ id: 'audit', label: message('config.navigation.audit') },
+		{ id: 'errors', label: message('config.navigation.errors') },
+		{ id: 'performance', label: message('config.navigation.performance') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;
@@ -411,12 +411,16 @@
 								<p class="text-caption">{error.rootCause}</p>
 								<div class="mt-2 flex flex-wrap items-center gap-1.5">
 									{#if error.similar.length > 0}
-										<span class="text-micro text-muted-foreground">similar:</span>
+										<span class="text-micro text-muted-foreground"
+											>{t('page.insights.similarLabel')}</span
+										>
 										{#each error.similar as id (id)}
 											<Badge variant="outline">{id}</Badge>
 										{/each}
 									{:else}
-										<span class="text-micro text-muted-foreground">no similar errors</span>
+										<span class="text-micro text-muted-foreground"
+											>{t('page.insights.noSimilarErrors')}</span
+										>
 									{/if}
 								</div>
 							</Card>

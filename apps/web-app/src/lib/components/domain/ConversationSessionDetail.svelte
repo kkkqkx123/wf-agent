@@ -4,6 +4,7 @@
 	import { getAgentLoop, listLoopMessages } from '#lib/services/agent-loops';
 	import type { LoopMessage, SessionShape } from '#lib/types/models';
 	import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
+	import { t } from '#lib/i18n';
 
 	interface Props {
 		sessionId: string;
@@ -82,7 +83,7 @@
 		{/if}
 		<span class="flex-1"></span>
 		{#if loading}
-			<span class="text-caption text-muted-foreground">Loading…</span>
+			<span class="text-caption text-muted-foreground">{t('common.loading')}</span>
 		{/if}
 	</div>
 
@@ -91,27 +92,31 @@
 			<p class="text-caption text-error">{error}</p>
 		{:else if tab === 'overview'}
 			<dl class="grid max-w-xl grid-cols-2 gap-x-4 gap-y-2 text-caption">
-				<dt class="text-muted-foreground">Session</dt>
+				<dt class="text-muted-foreground">{t('domain.sessionDetail.session')}</dt>
 				<dd class="truncate font-mono">{sessionId}</dd>
-				<dt class="text-muted-foreground">Executor</dt>
-				<dd>{isTree ? 'Chat · tree' : 'Chat · linear'}</dd>
-				<dt class="text-muted-foreground">Status</dt>
+				<dt class="text-muted-foreground">{t('domain.sessionDetail.executor')}</dt>
+				<dd>
+					{isTree
+						? t('domain.sessionDetail.executorTree')
+						: t('domain.sessionDetail.executorLinear')}
+				</dd>
+				<dt class="text-muted-foreground">{t('domain.sessionDetail.status')}</dt>
 				<dd>{loop?.status ?? '-'}</dd>
-				<dt class="text-muted-foreground">Profile</dt>
+				<dt class="text-muted-foreground">{t('domain.sessionDetail.profile')}</dt>
 				<dd class="truncate">{loop?.profileId ?? '-'}</dd>
-				<dt class="text-muted-foreground">Created</dt>
+				<dt class="text-muted-foreground">{t('domain.sessionDetail.created')}</dt>
 				<dd>{loop?.startedAt ?? '-'}</dd>
 				{#if isTree}
-					<dt class="text-muted-foreground">Tree version</dt>
+					<dt class="text-muted-foreground">{t('domain.sessionDetail.treeVersion')}</dt>
 					<dd>{tree.version}</dd>
-					<dt class="text-muted-foreground">Nodes</dt>
+					<dt class="text-muted-foreground">{t('domain.sessionDetail.nodes')}</dt>
 					<dd>{tree.nodes.filter((node) => !node.deleted).length}</dd>
-					<dt class="text-muted-foreground">Branches</dt>
+					<dt class="text-muted-foreground">{t('domain.sessionDetail.branches')}</dt>
 					<dd>{tree.leaves.length}</dd>
-					<dt class="text-muted-foreground">Active leaf</dt>
+					<dt class="text-muted-foreground">{t('domain.sessionDetail.activeLeaf')}</dt>
 					<dd class="truncate font-mono">{tree.activeLeaf ?? '-'}</dd>
 				{:else}
-					<dt class="text-muted-foreground">Messages</dt>
+					<dt class="text-muted-foreground">{t('domain.sessionDetail.messages')}</dt>
 					<dd>{messages.length}</dd>
 				{/if}
 			</dl>
@@ -120,7 +125,7 @@
 				{#each messages as message (message.id)}
 					<MessageBubble {message} />
 				{:else}
-					<p class="text-caption text-muted-foreground">No messages.</p>
+					<p class="text-caption text-muted-foreground">{t('domain.session.noMessages')}</p>
 				{/each}
 			</div>
 		{:else if tab === 'tree'}
@@ -129,12 +134,14 @@
 					{#each tree.bubbles as message (message.id)}
 						<MessageBubble {message} />
 					{:else}
-						<p class="text-caption text-muted-foreground">The selected branch is empty.</p>
+						<p class="text-caption text-muted-foreground">
+							{t('domain.sessionDetail.emptyBranch')}
+						</p>
 					{/each}
 				</div>
 				<div class="min-w-0">
 					<h3 class="mb-2 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-						Nodes
+						{t('domain.sessionDetail.nodes')}
 					</h3>
 					<ul class="space-y-1">
 						{#each tree.nodes.filter((node) => !node.deleted) as node (node.id)}
@@ -150,11 +157,11 @@
 									</span>
 									<span class="rounded-full bg-muted px-1.5 py-0.5 text-micro">{node.kind}</span>
 									{#if node.dirty}
-										<span class="text-warning">stale</span>
+										<span class="text-warning">{t('chat.treeInspector.staleBadge')}</span>
 									{/if}
 								</div>
 								<p class="truncate text-muted-foreground">
-									{node.label ?? node.reply?.state ?? 'no reply'}
+									{node.label ?? node.reply?.state ?? t('domain.sessionDetail.noReply')}
 								</p>
 							</li>
 						{/each}

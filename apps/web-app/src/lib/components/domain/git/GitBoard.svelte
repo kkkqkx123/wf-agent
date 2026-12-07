@@ -180,7 +180,7 @@
 
 <div id="git-board" tabindex="-1" class="flex flex-col gap-2">
 	<div class={boardVisibility('status')} onfocusin={() => (workbench.panel = 'status')}>
-		<TuiPanel title="Status" focused={workbench.panel === 'status'}>
+		<TuiPanel title={t('domain.git.panelStatus')} focused={workbench.panel === 'status'}>
 			{#if workbench.status}
 				<ul class="mt-1 font-mono text-micro">
 					<li class="flex justify-between px-1 py-0.5">
@@ -232,7 +232,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="files"
-			title="Files"
+			title={t('domain.git.panelFiles')}
 			rows={fileRows}
 			selectedId={workbench.selectedIdFor('files')}
 			emptyText={t('domain.git.noFilesMatch')}
@@ -255,7 +255,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="conflicts"
-			title="Conflicts"
+			title={t('domain.git.panelConflicts')}
 			rows={conflictRows}
 			selectedId={workbench.selectedIdFor('conflicts')}
 			emptyText={t('domain.git.noConflicted')}
@@ -268,7 +268,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="worktrees"
-			title="Worktrees"
+			title={t('domain.git.panelWorktrees')}
 			rows={worktreeRows}
 			selectedId={workbench.selectedIdFor('worktrees')}
 			emptyText={t('domain.git.noWorktreesMatch')}
@@ -281,7 +281,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="submodules"
-			title="Submodules"
+			title={t('domain.git.panelSubmodules')}
 			rows={submoduleRows}
 			selectedId={workbench.selectedIdFor('submodules')}
 			emptyText={t('domain.git.noSubmodulesMatch')}
@@ -313,7 +313,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="branches"
-			title="Branches"
+			title={t('domain.git.panelBranches')}
 			rows={branchRows}
 			selectedId={workbench.selectedIdFor('branches')}
 			emptyText={t('domain.git.noBranchesMatch')}
@@ -326,7 +326,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="remotes"
-			title="Remotes"
+			title={t('domain.git.remotes')}
 			rows={remoteRows}
 			selectedId={workbench.selectedIdFor('remotes')}
 			emptyText={t('domain.git.noRemotesMatch')}
@@ -339,7 +339,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="tags"
-			title="Tags"
+			title={t('domain.git.tags')}
 			rows={tagRows}
 			selectedId={workbench.selectedIdFor('tags')}
 			emptyText={t('domain.git.noTagsMatch')}
@@ -367,7 +367,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="commits"
-			title="Commits"
+			title={t('domain.git.panelCommits')}
 			rows={commitRows}
 			selectedId={workbench.selectedIdFor('commits')}
 			emptyText={t('domain.git.noCommitsMatch')}
@@ -424,7 +424,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="reflog"
-			title="Reflog"
+			title={t('domain.git.panelReflog')}
 			rows={reflogRows}
 			selectedId={workbench.selectedIdFor('reflog')}
 			emptyText={t('domain.git.noReflogsMatch')}
@@ -437,7 +437,7 @@
 		<BoardListPanel
 			{workbench}
 			panel="stash"
-			title="Stash"
+			title={t('domain.git.panelStash')}
 			rows={stashRows}
 			selectedId={workbench.selectedIdFor('stash')}
 			emptyText={t('domain.git.noStashMatch')}

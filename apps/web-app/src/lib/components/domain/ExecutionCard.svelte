@@ -107,7 +107,10 @@
 				<span class="tabular-nums">{formatDuration(execution.durationMs)}</span>
 			{/if}
 			{#if execution.version}
-				<span class="rounded border border-border px-1 font-mono" title="Pinned workflow version">
+				<span
+					class="rounded border border-border px-1 font-mono"
+					title={t('domain.executionCard.pinnedVersion')}
+				>
 					v{execution.version}
 				</span>
 			{/if}
@@ -115,24 +118,26 @@
 				<a
 					href={resolve('/executions/[id]', { id: execution.parentExecutionId })}
 					class="font-mono underline-offset-2 hover:underline"
-					title="Child of {execution.parentExecutionId}"
+					title={t('domain.executionCard.childOfTitle', { id: execution.parentExecutionId })}
 					onclick={(event) => event.stopPropagation()}
 				>
-					child of {shortId(execution.parentExecutionId, 8)}
+					{t('domain.executionCard.childOfLabel', { id: shortId(execution.parentExecutionId, 8) })}
 				</a>
 			{/if}
 			{#if execution.rerunOf}
 				<a
 					href={resolve('/executions/[id]', { id: execution.rerunOf })}
 					class="font-mono underline-offset-2 hover:underline"
-					title="Rerun of {execution.rerunOf}"
+					title={t('domain.executionCard.rerunOfTitle', { id: execution.rerunOf })}
 					onclick={(event) => event.stopPropagation()}
 				>
-					rerun of {shortId(execution.rerunOf, 8)}
+					{t('domain.executionCard.rerunOfLabel', { id: shortId(execution.rerunOf, 8) })}
 				</a>
 			{/if}
 			{#if execution.debug}
-				<span class="font-mono" title="Debug run">debug</span>
+				<span class="font-mono" title={t('domain.executionCard.debugTitle')}
+					>{t('domain.executionCard.debugLabel')}</span
+				>
 			{/if}
 		</div>
 

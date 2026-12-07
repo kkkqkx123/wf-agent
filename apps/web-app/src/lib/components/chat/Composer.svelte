@@ -1211,14 +1211,14 @@
 			onchange={(event) =>
 				setImageDetail((event.currentTarget.value || null) as ImageDetail | null)}
 			disabled={executionType === 'workflow'}
-			title="Render detail for newly staged images"
+			title={t('chat.composer.imageDetailTitle')}
 			class="shrink-0 rounded-md border border-input bg-card px-1.5 py-1 text-micro text-muted-foreground"
 		>
-			<option value="">Detail: default</option>
-			<option value="auto">Detail: auto</option>
-			<option value="low">Detail: low</option>
-			<option value="high">Detail: high</option>
-			<option value="original">Detail: original</option>
+			<option value="">{t('chat.composer.imageDetailDefault')}</option>
+			<option value="auto">{t('chat.composer.imageDetailAuto')}</option>
+			<option value="low">{t('chat.composer.imageDetailLow')}</option>
+			<option value="high">{t('chat.composer.imageDetailHigh')}</option>
+			<option value="original">{t('chat.composer.imageDetailOriginal')}</option>
 		</select>
 		<input bind:this={attachInput} type="file" multiple class="hidden" onchange={onAttachInput} />
 		<input

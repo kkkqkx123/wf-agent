@@ -170,14 +170,11 @@
 	});
 </script>
 
-<Card
-	title="Nested agent loops"
-	description="Target one agent loop inside this workflow. Pending counts are server-buffered; drafts below stay local until sent."
->
+<Card title={t('domain.agentLoops.title')} description={t('domain.agentLoops.description')}>
 	{#snippet actions()}
 		{#if live}
 			<span class="text-micro text-muted-foreground">
-				{streamState === 'open' ? 'live' : streamState}
+				{streamState === 'open' ? t('domain.agentLoops.liveState') : streamState}
 			</span>
 		{/if}
 		<IconButton
@@ -189,14 +186,16 @@
 	{/snippet}
 
 	{#if loading && loops.length === 0}
-		<p class="text-caption text-muted-foreground">Loading nested agent loops…</p>
+		<p class="text-caption text-muted-foreground">{t('domain.agentLoops.loadingText')}</p>
 	{:else if loadError && loops.length === 0}
 		<div class="flex flex-wrap items-center gap-2">
 			<p class="text-caption text-destructive">{loadError}</p>
-			<Button size="sm" variant="outline" onclick={() => void load(executionId)}>Retry</Button>
+			<Button size="sm" variant="outline" onclick={() => void load(executionId)}
+				>{t('common.retry')}</Button
+			>
 		</div>
 	{:else if loops.length === 0}
-		<p class="text-caption text-muted-foreground">No nested agent loops on this run.</p>
+		<p class="text-caption text-muted-foreground">{t('domain.agentLoops.emptyText')}</p>
 	{:else}
 		<ul class="space-y-3">
 			{#each loops as loop (loop.nodeId)}
@@ -209,13 +208,16 @@
 						<span class="font-mono text-caption text-foreground">{nodeId}</span>
 						<StatusBadge status={loop.status} size="sm" />
 						{#if loop.live}
-							<Badge variant="running">live</Badge>
+							<Badge variant="running">{t('domain.agentLoops.liveBadge')}</Badge>
 						{:else}
-							<Badge variant="neutral">idle</Badge>
+							<Badge variant="neutral">{t('domain.agentLoops.idleBadge')}</Badge>
 						{/if}
 						<Badge variant="outline">{modeOf(loop)}</Badge>
 						<span class="ml-auto text-micro tabular-nums text-muted-foreground">
-							server buffered · steering {loop.steeringPending} · followup {loop.followupPending}
+							{t('domain.agentLoops.bufferedLine', {
+								steering: loop.steeringPending,
+								followup: loop.followupPending,
+							})}
 						</span>
 					</div>
 					<div class="mt-2 flex flex-wrap items-center gap-2">
@@ -223,10 +225,10 @@
 							value={modeOf(loop)}
 							size="sm"
 							class="w-32"
-							aria-label={`Append mode for ${nodeId}`}
+							aria-label={t('domain.agentLoops.appendModeLabel', { node: nodeId })}
 							options={[
-								{ value: 'followup', label: 'followup' },
-								{ value: 'steering', label: 'steering' },
+								{ value: 'followup', label: t('domain.agentLoops.modeFollowup') },
+								{ value: 'steering', label: t('domain.agentLoops.modeSteering') },
 							]}
 							onchange={(next) => modes.set(nodeId, next as WorkflowNestedAppendMode)}
 						/>
@@ -236,18 +238,18 @@
 							disabled={rowBusy}
 							onclick={() => void runSetMode(loop)}
 						>
-							Set default
+							{t('domain.agentLoops.setDefault')}
 						</Button>
 						<Button
 							size="sm"
 							variant="outline"
 							disabled={rowBusy || loop.followupPending === 0}
 							title={loop.followupPending === 0
-								? 'No followup input pending'
-								: 'Convert followup input to steering'}
+								? t('domain.agentLoops.convertTitleEmpty')
+								: t('domain.agentLoops.convertTitleReady')}
 							onclick={() => void runConvert(loop)}
 						>
-							Convert pending
+							{t('domain.agentLoops.convertPending')}
 						</Button>
 					</div>
 					<div class="mt-2 flex items-center gap-2">
@@ -255,7 +257,7 @@
 							size="sm"
 							class="min-w-0 flex-1"
 							placeholder={t('common.appendInputForNode', { node: nodeId })}
-							aria-label={`Append input for ${nodeId}`}
+							aria-label={t('common.appendInputForNode', { node: nodeId })}
 							value={draft}
 							oninput={(event) => drafts.set(nodeId, event.currentTarget.value)}
 							onkeydown={(event) => {
@@ -270,12 +272,12 @@
 							disabled={rowBusy || !draft.trim()}
 							onclick={() => void runAppend(loop)}
 						>
-							{rowBusy ? 'Sending…' : 'Append'}
+							{rowBusy ? t('domain.agentLoops.sending') : t('domain.agentLoops.append')}
 						</Button>
 					</div>
 					{#if draft.trim()}
 						<p class="mt-1 text-micro text-muted-foreground">
-							Local draft, kept in this browser until sent.
+							{t('domain.agentLoops.draftHint')}
 						</p>
 					{/if}
 					{#if rowError}

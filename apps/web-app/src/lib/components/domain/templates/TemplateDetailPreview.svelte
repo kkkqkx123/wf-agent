@@ -26,9 +26,7 @@
 	// Workflow templates store their topology in the definition; node,
 	// trigger and agent templates are configuration-only and have no graph.
 	const topology = $derived(
-		kind === 'workflow'
-			? parseTemplateTopology(detail.raw)
-			: { nodes: [], edges: [] },
+		kind === 'workflow' ? parseTemplateTopology(detail.raw) : { nodes: [], edges: [] },
 	);
 	let selectedNodeId = $state<string | null>(null);
 </script>
@@ -84,7 +82,7 @@
 			variant="brand"
 			size="sm"
 			href={`/executions?definition=${encodeURIComponent(`workflow:${detail.template.id}`)}`}
-			title="Start a run of this definition in the execution domain"
+			title={t('page.templateDetail.startRun')}
 		>
 			<Icon name="play" size={13} />
 			Run

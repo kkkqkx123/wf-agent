@@ -91,14 +91,16 @@
 				size="sm"
 				class="w-full"
 			/>
-			<Button variant="outline" size="sm" onclick={() => void copySkillContent()}>Copy</Button>
+			<Button variant="outline" size="sm" onclick={() => void copySkillContent()}
+				>{t('common.copy')}</Button
+			>
 		</div>
 		<pre
 			class="max-h-96 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-small">{skillFilteredContent}</pre>
 	{/if}
 	{#snippet footer()}
 		<div class="flex items-center justify-end">
-			<Button variant="ghost" size="sm" onclick={() => (open = false)}>Close</Button>
+			<Button variant="ghost" size="sm" onclick={() => (open = false)}>{t('common.close')}</Button>
 		</div>
 	{/snippet}
 </Dialog>

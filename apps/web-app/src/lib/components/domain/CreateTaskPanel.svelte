@@ -88,8 +88,8 @@
 	let executionType = $state('workflow');
 
 	const executionTypeOptions = $derived([
-		{ value: 'workflow', label: 'Workflow' },
-		{ value: 'agent', label: 'Agent' },
+		{ value: 'workflow', label: t('page.executions.engineWorkflow') },
+		{ value: 'agent', label: t('page.executions.engineAgent') },
 	]);
 
 	const filteredDefinitions = $derived(
@@ -262,14 +262,16 @@
 		try {
 			const rows = await listDefinitionVersions('workflow', definitionId);
 			versions = [
-				{ value: '', label: 'Latest' },
+				{ value: '', label: t('page.executions.latestVersion') },
 				...rows.map((row) => ({
 					value: row.version,
-					label: row.current ? `${row.version} · latest` : row.version,
+					label: row.current
+						? t('page.executions.currentVersion', { version: row.version })
+						: row.version,
 				})),
 			];
 		} catch {
-			versions = [{ value: '', label: 'Latest' }];
+			versions = [{ value: '', label: t('page.executions.latestVersion') }];
 		} finally {
 			versionsLoading = false;
 		}
@@ -462,7 +464,9 @@
 			{:else if selectedDefinition?.kind === 'workflow'}
 				<Select
 					bind:value={version}
-					options={versions.length > 0 ? versions : [{ value: '', label: 'Latest' }]}
+					options={versions.length > 0
+						? versions
+						: [{ value: '', label: t('page.executions.latestVersion') }]}
 					label={t('page.executions.versionLabel')}
 					placeholder={versionsLoading
 						? t('page.executions.loadingVersions')
@@ -483,7 +487,9 @@
 						<p class="text-micro text-destructive">{parsedInputPreview.error}</p>
 					{:else}
 						<div class="rounded-md border border-border bg-muted/40 p-2">
-							<p class="mb-1 text-micro text-muted-foreground">Input preview</p>
+							<p class="mb-1 text-micro text-muted-foreground">
+								{t('page.executions.inputPreview')}
+							</p>
 							<JsonViewer value={parsedInputPreview.value} collapsed />
 						</div>
 					{/if}
@@ -507,7 +513,7 @@
 				{/if}
 				<details class="rounded-md border border-border p-2">
 					<summary class="cursor-pointer text-caption text-muted-foreground">
-						Runtime overrides (optional)
+						{t('page.executions.runtimeOverrides')}
 					</summary>
 					<div class="mt-2 grid grid-cols-2 gap-2">
 						<Input
@@ -528,9 +534,9 @@
 						<Select
 							bind:value={enableCheckpoints}
 							options={[
-								{ value: '', label: 'Checkpoints: default' },
-								{ value: 'true', label: 'Checkpoints: on' },
-								{ value: 'false', label: 'Checkpoints: off' },
+								{ value: '', label: t('page.executions.checkpointsDefault') },
+								{ value: 'true', label: t('page.executions.checkpointsOn') },
+								{ value: 'false', label: t('page.executions.checkpointsOff') },
 							]}
 							label={t('page.executions.checkpoints')}
 							onchange={() => undefined}

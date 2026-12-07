@@ -48,7 +48,9 @@
 				</div>
 				{#snippet footer()}
 					<div class="flex items-center gap-2">
-						<Button variant="ghost" size="sm" onclick={() => onrun(tool)}>Validate / Run</Button>
+						<Button variant="ghost" size="sm" onclick={() => onrun(tool)}
+							>{t('page.resources.tools.validateRun')}</Button
+						>
 					</div>
 				{/snippet}
 			</Card>

@@ -20,7 +20,9 @@
 	{#if workbench.selection}
 		<span class="max-w-64 truncate text-muted-foreground">{workbench.selection}</span>
 	{/if}
-	<span class="text-muted-foreground">{workbench.controls.length} actions</span>
+	<span class="text-muted-foreground"
+		>{t('domain.git.controlsCount', { count: workbench.controls.length })}</span
+	>
 	{#if workbench.refreshing}
 		<span
 			class="flex items-center gap-1 text-muted-foreground"
@@ -34,23 +36,31 @@
 		<Button
 			size="sm"
 			variant="ghost"
-			title="All actions"
+			title={t('domain.git.allActions')}
 			onclick={() => {
 				workbench.helpOpen = true;
 			}}
 		>
-			<span class="text-muted-foreground">?</span> help
-		</Button>
-		<Button size="sm" variant="ghost" title="Focus filter" onclick={() => workbench.focusFilter()}>
-			<span class="text-muted-foreground">/</span> filter
+			<span class="text-muted-foreground">?</span>
+			{t('domain.git.helpLabel')}
 		</Button>
 		<Button
 			size="sm"
 			variant="ghost"
-			title="Focus key input"
+			title={t('domain.git.focusFilter')}
+			onclick={() => workbench.focusFilter()}
+		>
+			<span class="text-muted-foreground">/</span>
+			{t('domain.git.filterLabel')}
+		</Button>
+		<Button
+			size="sm"
+			variant="ghost"
+			title={t('domain.git.focusKeyInput')}
 			onclick={() => workbench.focusKeyInput()}
 		>
-			<span class="text-muted-foreground">^/</span> keys
+			<span class="text-muted-foreground">^/</span>
+			{t('domain.git.keysLabel')}
 		</Button>
 	</span>
 </div>

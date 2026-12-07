@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import { t } from '#lib/i18n';
 	import { cn } from '#lib/ui/cn';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import type { TreeNodeView } from '#lib/services/conversation-tree';
@@ -14,7 +15,7 @@
 
 	function leafLabel(node: TreeNodeView, index: number): string {
 		if (node.label) return node.label;
-		return `Branch ${index + 1}`;
+		return t('chat.treeBranchBar.branchLabel', { index: index + 1 });
 	}
 
 	function isSelected(nodeId: string): boolean {
@@ -25,21 +26,25 @@
 <div class="shrink-0 border-t border-border bg-muted/20 px-3 py-2">
 	<div class="mb-1.5 flex items-center gap-2 text-micro text-muted-foreground">
 		<Icon name="git-branch" size={12} />
-		<span class="font-semibold uppercase tracking-wide">Branches</span>
-		<span>{tree.nodes.filter((node) => !node.deleted).length} nodes</span>
+		<span class="font-semibold uppercase tracking-wide">{t('chat.treeBranchBar.title')}</span>
+		<span
+			>{t('chat.treeBranchBar.nodesCount', {
+				count: tree.nodes.filter((node) => !node.deleted).length,
+			})}</span
+		>
 		{#if tree.dirtyCount > 0}
 			<span class="rounded-full bg-warning/15 px-1.5 py-0.5 text-warning">
-				{tree.dirtyCount} stale
+				{t('chat.treeBranchBar.staleCount', { count: tree.dirtyCount })}
 			</span>
 		{/if}
 		{#if tree.step}
 			<span class="rounded-full bg-info/15 px-1.5 py-0.5 text-info">
-				{tree.step.done}/{tree.step.total} stepped
+				{t('chat.treeBranchBar.stepped', { done: tree.step.done, total: tree.step.total })}
 			</span>
 		{/if}
 		{#if tree.selectedNodeId && tree.selectedNodeId !== tree.activeLeaf}
 			<span class="truncate">
-				· replying under {tree.selectedNodeId.slice(0, 8)}
+				· {t('chat.treeBranchBar.replyingUnder', { id: tree.selectedNodeId.slice(0, 8) })}
 			</span>
 		{/if}
 	</div>
@@ -62,19 +67,21 @@
 				{/if}
 				<span class="truncate">{leafLabel(leaf, index)}</span>
 				{#if leaf.dirty}
-					<span class="size-1.5 shrink-0 rounded-full bg-warning" title="Contains stale replies"
+					<span
+						class="size-1.5 shrink-0 rounded-full bg-warning"
+						title={t('chat.treeBranchBar.staleTitle')}
 					></span>
 				{/if}
 			</button>
 		{:else}
 			<span class="text-caption text-muted-foreground">
-				No branches yet. Send a prompt to create the first one.
+				{t('chat.treeBranchBar.empty')}
 			</span>
 		{/each}
 		{#if tree.pool.length > 0}
 			<span class="ml-1 flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
 				<Icon name="archive" size={11} />
-				{tree.pool.length} grafted
+				{t('chat.treeBranchBar.graftedCount', { count: tree.pool.length })}
 			</span>
 		{/if}
 	</div>
@@ -82,7 +89,9 @@
 		<p class="mt-1.5 flex items-center gap-1 text-micro text-error">
 			<Icon name="alert-triangle" size={11} />
 			<span class="truncate">{tree.error}</span>
-			<button type="button" class="underline" onclick={() => void tree.refresh()}>retry</button>
+			<button type="button" class="underline" onclick={() => void tree.refresh()}
+				>{t('common.retry')}</button
+			>
 		</p>
 	{/if}
 </div>

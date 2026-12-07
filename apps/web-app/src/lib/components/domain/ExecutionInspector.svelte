@@ -225,7 +225,9 @@
 	const floatExecutedCount = $derived.by(() => {
 		if (completedFrames.length > 0) return completedFrames.length;
 		return overlayNodes.filter((node) =>
-			['completed', 'complete', 'success', 'succeeded'].includes((node.status ?? '').trim().toLowerCase()),
+			['completed', 'complete', 'success', 'succeeded'].includes(
+				(node.status ?? '').trim().toLowerCase(),
+			),
 		).length;
 	});
 
@@ -994,60 +996,60 @@
 					onopenfull={() => (graphFocusOpen = true)}
 				/>
 			{:else}
-			{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
-				<module.default
-					bind:this={explorer}
-					nodes={overlayNodes}
-					edges={overlayEdges}
-					preset="execution"
-					loading={graphLoading}
-					error={graphError}
-					onretry={() => void loadGraph(execution.id)}
-					selectedId={graphNodeId}
-					onselect={(id) => (graphNodeId = id)}
-					onexpand={(id) => void expandNeighborhood(id)}
-					expandLabel={t('domain.inspector.revealNeighborhood')}
-					{overlays}
-					{activeOverlay}
-					onoverlay={(id) => (activeOverlay = id)}
-					{pulseIds}
-					{criticalIds}
-					failedIds={failedAll}
-					{heatTierById}
-					{decisionIds}
-					{heatLabels}
-					{decisionLabels}
-					minimap="off"
-				>
-					{#snippet inspector()}
-						{#if graphNodeId}
-							<button
-								type="button"
-								class="mt-1 text-micro text-foreground underline-offset-2 hover:underline"
-								onclick={() => graphNodeId && filterToolsByGraph(graphNodeId)}
-							>
-								{t('domain.inspector.showToolCalls')}
-							</button>
-							<button
-								type="button"
-								class="mt-1 text-micro text-foreground underline-offset-2 hover:underline"
-								onclick={() => graphNodeId && openNodeTrace(graphNodeId)}
-							>
-								{t('domain.inspector.showNodeTrace')}
-							</button>
-							{#if selectedAnalysisKind}
+				{#await import('#lib/components/domain/GraphExplorer.svelte') then module}
+					<module.default
+						bind:this={explorer}
+						nodes={overlayNodes}
+						edges={overlayEdges}
+						preset="execution"
+						loading={graphLoading}
+						error={graphError}
+						onretry={() => void loadGraph(execution.id)}
+						selectedId={graphNodeId}
+						onselect={(id) => (graphNodeId = id)}
+						onexpand={(id) => void expandNeighborhood(id)}
+						expandLabel={t('domain.inspector.revealNeighborhood')}
+						{overlays}
+						{activeOverlay}
+						onoverlay={(id) => (activeOverlay = id)}
+						{pulseIds}
+						{criticalIds}
+						failedIds={failedAll}
+						{heatTierById}
+						{decisionIds}
+						{heatLabels}
+						{decisionLabels}
+						minimap="off"
+					>
+						{#snippet inspector()}
+							{#if graphNodeId}
 								<button
 									type="button"
 									class="mt-1 text-micro text-foreground underline-offset-2 hover:underline"
-									onclick={() => selectedAnalysisKind && revealInAnalysis(selectedAnalysisKind)}
+									onclick={() => graphNodeId && filterToolsByGraph(graphNodeId)}
 								>
-									{t('domain.inspector.showInAnalysis')}
+									{t('domain.inspector.showToolCalls')}
 								</button>
+								<button
+									type="button"
+									class="mt-1 text-micro text-foreground underline-offset-2 hover:underline"
+									onclick={() => graphNodeId && openNodeTrace(graphNodeId)}
+								>
+									{t('domain.inspector.showNodeTrace')}
+								</button>
+								{#if selectedAnalysisKind}
+									<button
+										type="button"
+										class="mt-1 text-micro text-foreground underline-offset-2 hover:underline"
+										onclick={() => selectedAnalysisKind && revealInAnalysis(selectedAnalysisKind)}
+									>
+										{t('domain.inspector.showInAnalysis')}
+									</button>
+								{/if}
 							{/if}
-						{/if}
-					{/snippet}
-				</module.default>
-			{/await}
+						{/snippet}
+					</module.default>
+				{/await}
 			{/if}
 		{:else if tab === 'trace'}
 			<NodeTracePanel
@@ -1194,7 +1196,7 @@
 			{:else}
 				<div class="space-y-3">
 					{#if liveErrors.length > 0}
-						<Card title="Live error stream">
+						<Card title={t('domain.inspector.liveErrorTitle')}>
 							<ul class="space-y-1.5">
 								{#each liveErrors as record (record.id)}
 									<li class="text-caption">
@@ -1280,7 +1282,7 @@
 								<button
 									type="button"
 									class="rounded-full border border-border px-2 py-0.5 font-mono text-micro underline-offset-2 hover:underline"
-									title="Locate on graph"
+									title={t('domain.inspector.locateOnGraph')}
 									onclick={() => focusGraphNode(node)}
 								>
 									{node}
@@ -1351,7 +1353,7 @@
 					<Card title={t('domain.history.variables')}>
 						<KeyValueList items={variables} dense />
 					</Card>
-					<Card title="Nodes">
+					<Card title={t('domain.inspector.nodesTitle')}>
 						<ol class="space-y-2">
 							{#each historyNodes as node (node.nodeId)}
 								<li
@@ -1406,27 +1408,27 @@
 	/>
 	{#if kind === 'workflow'}
 		<ExecutionGraphFloat
-			execution={execution}
+			{execution}
 			nodes={overlayNodes}
 			edges={overlayEdges}
 			loading={graphLoading}
 			error={graphError}
 			onretry={() => void loadGraph(execution.id)}
-			pulseIds={pulseIds}
+			{pulseIds}
 			failedIds={failedAll}
-			criticalIds={criticalIds}
-			heatTierById={heatTierById}
-			decisionIds={decisionIds}
-			heatLabels={heatLabels}
-			decisionLabels={decisionLabels}
+			{criticalIds}
+			{heatTierById}
+			{decisionIds}
+			{heatLabels}
+			{decisionLabels}
 			selectedId={graphNodeId}
 			onselect={(id) => (graphNodeId = id)}
 			executedCount={floatExecutedCount}
 			slowCount={slowDisplay.length}
 			decisionCount={decisionAll.length}
 			liveCount={Object.keys(liveStatuses).length}
-			isLive={isLive}
-			streamState={streamState}
+			{isLive}
+			{streamState}
 			onGoGraph={() => (tab = 'graph')}
 			onFocusNode={(id) => focusGraphNode(id)}
 		/>

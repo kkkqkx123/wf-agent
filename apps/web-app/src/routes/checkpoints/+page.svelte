@@ -307,7 +307,9 @@
 		placeholder={t('common.manual')}
 	/>
 	{#snippet footer()}
-		<Button variant="ghost" size="sm" onclick={() => (createOpen = false)}>Cancel</Button>
+		<Button variant="ghost" size="sm" onclick={() => (createOpen = false)}
+			>{t('common.cancel')}</Button
+		>
 		<Button
 			size="sm"
 			disabled={checkpointStore.busy || !fileWorkspace.actor.trim()}

@@ -260,7 +260,7 @@
 	<span class="flex items-center gap-1.5">
 		<span class="truncate">{profile.name}</span>
 		{#if profile.isDefault}
-			<Badge variant="info">default</Badge>
+			<Badge variant="info">{t('chat.instancePicker.defaultBadge')}</Badge>
 		{/if}
 	</span>
 {/snippet}

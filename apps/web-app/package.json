@@ -21,7 +21,7 @@
 		"test:watch": "node scripts/merge-fragments.mjs && vitest",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
-		"lint:i18n": "node scripts/merge-fragments.mjs && node scripts/check-i18n.mjs",
+		"lint:i18n": "node scripts/merge-fragments.mjs && node scripts/check-i18n.mjs && node scripts/check-i18n-coverage.mjs",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"gen:aliases": "node scripts/generate-language-aliases.mjs"

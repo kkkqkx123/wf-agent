@@ -7,6 +7,7 @@
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { isTranscriptAnchor } from '#lib/chat/transcript-anchors';
+	import { t } from '#lib/i18n';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import type { LoopMessage } from '#lib/types/models';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
@@ -23,7 +24,7 @@
 {#if tree.error && tree.bubbles.length === 0 && !tree.inflight}
 	<div class="min-h-0 flex-1 p-4">
 		<ErrorState
-			title="Tree session unavailable"
+			title={t('chat.treeTranscript.unavailableTitle')}
 			description={tree.error}
 			onretry={() => void tree.refresh()}
 		/>
@@ -74,8 +75,8 @@
 	<div class="flex min-h-0 flex-1 items-center justify-center p-6">
 		<EmptyState
 			icon="git-branch"
-			title="Start a tree conversation"
-			description="Send a prompt to create the first branch, then continue from any node."
+			title={t('chat.treeTranscript.startTitle')}
+			description={t('chat.treeTranscript.startDescription')}
 		/>
 	</div>
 {/if}

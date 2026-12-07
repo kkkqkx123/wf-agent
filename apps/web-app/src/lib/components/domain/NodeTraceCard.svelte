@@ -130,7 +130,9 @@
 			{/if}
 
 			<div>
-				<p class="mb-1 text-micro uppercase tracking-wide text-muted-foreground">Process</p>
+				<p class="mb-1 text-micro uppercase tracking-wide text-muted-foreground">
+					{t('domain.nodeTrace.process')}
+				</p>
 				<KeyValueList items={processItems} dense />
 			</div>
 			<div>

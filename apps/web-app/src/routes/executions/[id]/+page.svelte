@@ -273,17 +273,22 @@
 		dispatchBusy = true;
 		try {
 			const result = await dispatchAgentLoop(loopId, {
-				model: unified?.record && typeof unified.record === 'object' && 'profile_id' in unified.record
-					? String((unified.record as { profile_id?: unknown }).profile_id ?? 'default')
-					: 'default',
+				model:
+					unified?.record && typeof unified.record === 'object' && 'profile_id' in unified.record
+						? String((unified.record as { profile_id?: unknown }).profile_id ?? 'default')
+						: 'default',
 				message: dispatchPrompt.trim(),
 			});
-			toasts.success(t('page.executionDetail.dispatchDone', { id: result.executionId.slice(0, 12) }));
+			toasts.success(
+				t('page.executionDetail.dispatchDone', { id: result.executionId.slice(0, 12) }),
+			);
 			dispatchPrompt = '';
 		} catch (e) {
-			toasts.error(t('page.executionDetail.dispatchFailed', {
-				message: e instanceof Error ? e.message : String(e),
-			}));
+			toasts.error(
+				t('page.executionDetail.dispatchFailed', {
+					message: e instanceof Error ? e.message : String(e),
+				}),
+			);
 		} finally {
 			dispatchBusy = false;
 		}
@@ -300,7 +305,9 @@
 			await attachAgentLoop(
 				executionId,
 				{
-					onFrame: () => { seen += 1; },
+					onFrame: () => {
+						seen += 1;
+					},
 					onTerminal: () => {
 						toasts.success(t('page.executionDetail.attachDone', { count: String(seen) }));
 						void load(executionId);
@@ -312,9 +319,11 @@
 				attachController.signal,
 			);
 		} catch (e) {
-			toasts.error(t('page.executionDetail.attachFailed', {
-				message: e instanceof Error ? e.message : String(e),
-			}));
+			toasts.error(
+				t('page.executionDetail.attachFailed', {
+					message: e instanceof Error ? e.message : String(e),
+				}),
+			);
 		} finally {
 			attachBusy = false;
 		}
@@ -365,21 +374,21 @@
 					<a
 						class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
 						href={resolve('/executions/[id]', { id: unified.rerunOf })}
-						title="Rerun source run"
+						title={t('page.executionDetail.rerunSourceTitle')}
 					>
-						rerun of {unified.rerunOf.slice(0, 8)}
+						{t('domain.executionCard.rerunOfLabel', { id: unified.rerunOf.slice(0, 8) })}
 					</a>
 				{/if}
 				{#if unified.debug}
-					<Badge variant="outline">debug</Badge>
+					<Badge variant="outline">{t('domain.executionCard.debugLabel')}</Badge>
 				{/if}
 				{#if unified.parentExecutionId}
 					<a
 						class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
 						href={resolve('/executions/[id]', { id: unified.parentExecutionId })}
-						title="Parent run"
+						title={t('page.executionDetail.parentRunTitle')}
 					>
-						child of {unified.parentExecutionId.slice(0, 8)}
+						{t('domain.executionCard.childOfLabel', { id: unified.parentExecutionId.slice(0, 8) })}
 					</a>
 				{/if}
 			{/if}
@@ -433,10 +442,10 @@
 						bind:value={appendMode}
 						size="sm"
 						class="w-32"
-						aria-label="Append mode"
+						aria-label={t('page.executionDetail.appendModeLabel')}
 						options={[
-							{ value: 'followup', label: 'followup' },
-							{ value: 'steering', label: 'steering' },
+							{ value: 'followup', label: t('domain.agentLoops.modeFollowup') },
+							{ value: 'steering', label: t('domain.agentLoops.modeSteering') },
 						]}
 					/>
 					<Input
@@ -518,7 +527,11 @@
 					disabled={lifecycleBusy}
 					onclick={() => void toggleFavorite(currentId)}
 				>
-					{t(lifecycle?.state === 'preserved' ? 'page.executionDetail.unfavorite' : 'page.executionDetail.favorite')}
+					{t(
+						lifecycle?.state === 'preserved'
+							? 'page.executionDetail.unfavorite'
+							: 'page.executionDetail.favorite',
+					)}
 				</Button>
 				{#if lifecycle?.state === 'preserved' || lifecycle?.state === 'archived'}
 					<Button
@@ -552,8 +565,8 @@
 						>
 							{t('page.executionDetail.archive')}
 						</Button>
-						{/if}
 					{/if}
+				{/if}
 				<IconButton
 					icon="copy"
 					label={t('common.copy')}
@@ -565,7 +578,7 @@
 					variant="outline"
 					size="sm"
 					href={`/templates/workflow/${encodeURIComponent(unified.definitionId.replace(/^workflow:/, ''))}?tab=graph`}
-					title="Open the definition graph in the template library"
+					title={t('page.executionDetail.openDefinitionGraph')}
 				>
 					<Icon name="workflow" size={13} />
 					{t('page.executionDetail.viewOnGraph')}

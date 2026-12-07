@@ -52,8 +52,8 @@
 		},
 		{
 			id: 'tree',
-			label: 'Tree',
-			detail: 'Branch a conversation and continue from any node',
+			label: t('chat.executionTypePicker.labelTree'),
+			detail: t('chat.executionTypePicker.detailTree'),
 			icon: 'git-branch',
 		},
 	]);

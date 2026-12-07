@@ -56,7 +56,7 @@
 				try {
 					const graph = await getWorkflowGraph(definitionId);
 					// The workflow service speaks graph nodes and edges;
-				// the diff view speaks display nodes and edges.
+					// the diff view speaks display nodes and edges.
 					nodes = graph.nodes.map((node) => ({
 						id: node.id,
 						label: node.label,
@@ -191,7 +191,7 @@
 			onchanged={() => void load()}
 		/>
 
-		<Card title="Runs in execution domain">
+		<Card title={t('domain.definition.runsInExecutionDomain')}>
 			<p class="text-caption text-muted-foreground">
 				Runs are read-only here. The execution domain is the single center for listing, filtering,
 				re-running and inspecting runs.

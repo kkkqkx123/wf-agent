@@ -176,7 +176,7 @@
 
 <TuiPanel
 	id="git-main"
-	title="Main"
+	title={t('domain.git.mainViewTitle')}
 	description={workbench.selection
 		? t('domain.git.selected', { selection: workbench.selection })
 		: t('domain.git.mainViewDescription')}

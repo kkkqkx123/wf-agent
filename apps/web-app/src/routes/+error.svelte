@@ -43,7 +43,9 @@
 			<p class="mt-2 text-caption text-muted-foreground">{errorMessage}</p>
 			{#if dev && stack}
 				<details class="mt-4 text-left">
-					<summary class="cursor-pointer text-micro text-muted-foreground">stack</summary>
+					<summary class="cursor-pointer text-micro text-muted-foreground"
+						>{t('page.error.stack')}</summary
+					>
 					<pre
 						class="mt-2 max-h-64 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-left font-mono text-micro text-muted-foreground">{String(
 							stack,

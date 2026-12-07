@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import { t } from '#lib/i18n';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -96,10 +97,10 @@
 		type="button"
 		class="pointer-events-auto flex items-center gap-2 rounded-lg border border-border bg-card/95 px-2 py-1.5 text-caption shadow-sm backdrop-blur transition-colors hover:bg-[hsl(var(--state-hover))]"
 		onclick={() => (expanded = !expanded)}
-		title={expanded ? 'Collapse tree canvas' : 'Expand tree canvas'}
+		title={expanded ? t('chat.treeCanvas.collapseTitle') : t('chat.treeCanvas.expandTitle')}
 	>
 		<Icon name="git-branch" size={13} class="text-muted-foreground" />
-		<span class="font-medium">Tree</span>
+		<span class="font-medium">{t('chat.treeCanvas.chipLabel')}</span>
 		<span class="text-muted-foreground">{nodes.length}</span>
 		<Icon name={expanded ? 'minimize' : 'maximize'} size={12} class="text-muted-foreground" />
 	</button>
@@ -108,13 +109,13 @@
 			type="button"
 			class="pointer-events-auto overflow-hidden rounded-lg border border-border bg-card/95 p-1 shadow-sm backdrop-blur"
 			onclick={() => (expanded = true)}
-			title="Open tree canvas"
+			title={t('chat.treeCanvas.openTitle')}
 		>
 			<svg
 				viewBox={`0 0 ${layout.width} ${layout.height}`}
 				class="h-24 w-44"
 				role="img"
-				aria-label="Conversation tree preview"
+				aria-label={t('chat.treeCanvas.previewLabel')}
 			>
 				{#each layout.placed as entry (entry.node.id)}
 					{#if layout.byId.has(entry.node.parent)}
@@ -159,14 +160,14 @@
 		>
 			<div class="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
 				<Icon name="git-branch" size={14} class="text-muted-foreground" />
-				<span class="text-body font-semibold">Conversation tree</span>
+				<span class="text-body font-semibold">{t('chat.treeCanvas.heading')}</span>
 				<span class="text-caption text-muted-foreground">
-					{nodes.length} nodes · {tree.leaves.length} branches
+					{t('chat.treeCanvas.summary', { nodes: nodes.length, branches: tree.leaves.length })}
 				</span>
 				<span class="flex-1"></span>
 				<IconButton
 					icon="minus"
-					label="Zoom out"
+					label={t('chat.treeCanvas.zoomOut')}
 					compact
 					onclick={() => (zoom = Math.max(0.5, zoom - 0.15))}
 				/>
@@ -179,11 +180,16 @@
 				</button>
 				<IconButton
 					icon="plus"
-					label="Zoom in"
+					label={t('chat.treeCanvas.zoomIn')}
 					compact
 					onclick={() => (zoom = Math.min(1.8, zoom + 0.15))}
 				/>
-				<IconButton icon="x" label="Close tree canvas" compact onclick={() => (expanded = false)} />
+				<IconButton
+					icon="x"
+					label={t('chat.treeCanvas.closeTitle')}
+					compact
+					onclick={() => (expanded = false)}
+				/>
 			</div>
 			<div class="min-h-0 flex-1 overflow-auto bg-muted/20 p-4">
 				<svg
@@ -191,7 +197,7 @@
 					width={layout.width * zoom}
 					height={layout.height * zoom}
 					role="img"
-					aria-label="Conversation tree"
+					aria-label={t('chat.treeCanvas.treeLabel')}
 				>
 					{#each layout.placed as entry (entry.node.id)}
 						{#if layout.byId.has(entry.node.parent)}
@@ -233,8 +239,8 @@
 							</text>
 							<text x={entry.x + 10} y={entry.y + 38} class="fill-muted-foreground" font-size="9">
 								{entry.node.kind}
-								{entry.node.dirty ? ' · stale' : ''}
-								{entry.node.id === tree.activeLeaf ? ' · active' : ''}
+								{entry.node.dirty ? ` · ${t('chat.treeCanvas.staleSuffix')}` : ''}
+								{entry.node.id === tree.activeLeaf ? ` · ${t('chat.treeCanvas.activeSuffix')}` : ''}
 							</text>
 						</g>
 					{/each}
@@ -243,7 +249,7 @@
 			<div
 				class="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-caption text-muted-foreground"
 			>
-				<span>Click a node to preview its path; send from the composer to branch there.</span>
+				<span>{t('chat.treeCanvas.hint')}</span>
 				<span class="flex-1"></span>
 				<button
 					type="button"
@@ -251,7 +257,7 @@
 					disabled={!tree.selectedNodeId || tree.busy}
 					onclick={() => tree.selectedNodeId && void tree.setActiveLeaf(tree.selectedNodeId)}
 				>
-					Make selected branch active
+					{t('chat.treeCanvas.makeActive')}
 				</button>
 			</div>
 		</div>

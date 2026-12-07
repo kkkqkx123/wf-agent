@@ -78,8 +78,8 @@
 </script>
 
 <Card
-	title="Annotation"
-	description="Local only; no backend field is read or written."
+	title={t('domain.executionAnnotation.title')}
+	description={t('domain.executionAnnotation.description')}
 	class={className}
 >
 	{#snippet actions()}
@@ -88,7 +88,7 @@
 				type="button"
 				onclick={() => setVote('up')}
 				aria-pressed={vote === 'up'}
-				title="Mark helpful"
+				title={t('domain.executionAnnotation.markHelpful')}
 				class={cn(
 					'rounded-md border p-1.5 transition-colors',
 					vote === 'up'
@@ -102,7 +102,7 @@
 				type="button"
 				onclick={() => setVote('down')}
 				aria-pressed={vote === 'down'}
-				title="Mark unhelpful"
+				title={t('domain.executionAnnotation.markUnhelpful')}
 				class={cn(
 					'rounded-md border p-1.5 transition-colors',
 					vote === 'down'
@@ -121,11 +121,11 @@
 	/>
 	<div class="mt-2 flex items-center justify-between gap-2">
 		<span class="text-micro text-muted-foreground">
-			{saved ? 'Saved in this browser' : 'Saving…'}
+			{saved ? t('domain.executionAnnotation.savedLocal') : t('domain.executionAnnotation.saving')}
 		</span>
 		<span class="flex items-center gap-1.5">
-			<Button variant="ghost" size="sm" onclick={clear}>Clear</Button>
-			<Button variant="outline" size="sm" onclick={saveNote}>Save</Button>
+			<Button variant="ghost" size="sm" onclick={clear}>{t('common.clear')}</Button>
+			<Button variant="outline" size="sm" onclick={saveNote}>{t('common.save')}</Button>
 		</span>
 	</div>
 </Card>

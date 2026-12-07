@@ -434,22 +434,26 @@
 		},
 		{
 			key: 'failed',
-			header: 'Failed',
+			header: t('page.executions.columnFailed'),
 			align: 'right',
 			text: (execution) => (execution.failedNodes > 0 ? `${execution.failedNodes}` : '—'),
 			cellClass: 'tabular-nums text-caption text-muted-foreground',
 		},
 		{
 			key: 'version',
-			header: 'Version',
+			header: t('common.version'),
 			text: (execution) => (execution.version ? `v${execution.version}` : '—'),
 			cellClass: 'font-mono text-caption text-muted-foreground',
 		},
 		{
 			key: 'lineage',
-			header: 'Lineage',
+			header: t('page.executions.columnLineage'),
 			text: (execution) =>
-				execution.parentExecutionId ? 'child' : execution.rerunOf ? 'rerun' : 'root',
+				execution.parentExecutionId
+					? t('page.executions.lineageChild')
+					: execution.rerunOf
+						? t('page.executions.lineageRerun')
+						: t('page.executions.lineageRoot'),
 			cellClass: 'text-caption text-muted-foreground',
 		},
 	];
@@ -510,9 +514,11 @@
 							class="flex cursor-pointer items-center gap-1.5 text-caption text-muted-foreground"
 						>
 							<input type="checkbox" bind:checked={autoInsert} class="h-3.5 w-3.5 accent-current" />
-							Auto-insert
+							{t('page.executions.autoInsert')}
 						</label>
-						<Button size="sm" variant="outline" onclick={() => void reload()}>Refresh</Button>
+						<Button size="sm" variant="outline" onclick={() => void reload()}
+							>{t('common.refresh')}</Button
+						>
 					</span>
 				</div>
 			{/if}
@@ -543,10 +549,10 @@
 					<Select
 						value={timeRange}
 						options={[
-							{ value: 'all', label: 'All time' },
-							{ value: 'today', label: 'Today' },
-							{ value: 'last7', label: 'Last 7 days' },
-							{ value: 'last30', label: 'Last 30 days' },
+							{ value: 'all', label: t('page.executions.timeAll') },
+							{ value: 'today', label: t('page.executions.timeToday') },
+							{ value: 'last7', label: t('page.executions.timeLast7') },
+							{ value: 'last30', label: t('page.executions.timeLast30') },
 						]}
 						size="sm"
 						class="w-36"
@@ -576,9 +582,9 @@
 					<Select
 						value={shape}
 						options={[
-							{ value: 'all', label: 'All chat' },
-							{ value: 'linear', label: 'Linear chat' },
-							{ value: 'tree', label: 'Tree chat' },
+							{ value: 'all', label: t('page.executions.shapeAll') },
+							{ value: 'linear', label: t('page.executions.shapeLinear') },
+							{ value: 'tree', label: t('page.executions.shapeTree') },
 						]}
 						size="sm"
 						class="w-32"
@@ -591,9 +597,9 @@
 					<Select
 						value={lineage}
 						options={[
-							{ value: 'all', label: 'All runs' },
-							{ value: 'root', label: 'Root runs' },
-							{ value: 'child', label: 'Child runs' },
+							{ value: 'all', label: t('page.executions.scopeAll') },
+							{ value: 'root', label: t('page.executions.scopeRoot') },
+							{ value: 'child', label: t('page.executions.scopeChild') },
 						]}
 						size="sm"
 						class="w-32"
@@ -603,15 +609,18 @@
 					/>
 					<span class="text-caption tabular-nums text-muted-foreground">
 						{activeFilterCount > 0
-							? `${activeFilterCount} filter${activeFilterCount > 1 ? 's' : ''} · ${filtered.length} shown`
-							: `${filtered.length} shown`}
+							? t('page.executions.filterSummary', {
+									count: activeFilterCount,
+									shown: filtered.length,
+								})
+							: t('page.executions.shownSummary', { count: filtered.length })}
 					</span>
 					<label
 						class="flex cursor-pointer items-center gap-1.5 text-caption text-muted-foreground"
-						title="Prepend new rows with a highlight instead of showing a refresh banner"
+						title={t('page.executions.autoInsertTitle')}
 					>
 						<input type="checkbox" bind:checked={autoInsert} class="h-3.5 w-3.5 accent-current" />
-						Auto-insert
+						{t('page.executions.autoInsert')}
 					</label>
 				{/snippet}
 			</FilterBar>

@@ -49,7 +49,9 @@
 						>
 							v{skill.version}
 						</span>
-						<Button variant="ghost" size="sm" onclick={() => onview(skill)}>View prompt</Button>
+						<Button variant="ghost" size="sm" onclick={() => onview(skill)}
+							>{t('page.resources.skills.viewPrompt')}</Button
+						>
 					</div>
 				{/snippet}
 			</Card>

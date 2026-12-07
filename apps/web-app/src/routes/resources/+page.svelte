@@ -26,15 +26,15 @@
 	import type { ModelProfile, Provider, Script, Skill, Tool } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
-	import { t } from '#lib/i18n';
+	import { message, t } from '#lib/i18n';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 
 	const TABS = [
-		{ id: 'models', label: 'Models' },
-		{ id: 'tools', label: 'Tools' },
-		{ id: 'scripts', label: 'Scripts' },
-		{ id: 'skills', label: 'Skills' },
+		{ id: 'models', label: message('config.navigation.models') },
+		{ id: 'tools', label: message('config.navigation.tools') },
+		{ id: 'scripts', label: message('config.navigation.scripts') },
+		{ id: 'skills', label: message('config.navigation.skills') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;

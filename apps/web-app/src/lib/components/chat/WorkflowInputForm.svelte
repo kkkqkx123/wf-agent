@@ -131,7 +131,7 @@
 
 {#if controller.executionType === 'workflow'}
 	{#if loading}
-		<p class="text-xs text-muted-foreground">Loading workflow variables…</p>
+		<p class="text-xs text-muted-foreground">{t('chat.workflowInput.loadingVariables')}</p>
 	{:else}
 		<Segmented
 			items={[

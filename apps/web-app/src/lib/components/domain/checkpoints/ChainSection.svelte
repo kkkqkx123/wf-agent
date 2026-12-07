@@ -475,8 +475,8 @@
 
 <Dialog
 	bind:open={undoOpen}
-	title="Undo last input"
-	description="Restore the workspace to the file state at the start of the last completed input."
+	title={t('domain.files.undoLastInputTitle')}
+	description={t('domain.files.undoRestoreDescription')}
 	onclose={() => {
 		undoPreview = null;
 	}}
@@ -486,12 +486,12 @@
 	{:else if undoPreview}
 		<div class="mt-2 space-y-1 rounded border border-border p-2 text-caption">
 			<p>
-				Input boundary:
+				{t('domain.files.undoInputBoundary')}
 				<span class="font-mono">{undoPreview.startCheckpointId.slice(0, 10)}</span>
 				→
 				<span class="font-mono">{undoPreview.endCheckpointId.slice(0, 10)}</span>
 			</p>
-			<p>{undoPreview.files.length} file(s) touched</p>
+			<p>{t('domain.files.undoFilesTouched', { count: undoPreview.files.length })}</p>
 			{#if undoPreview.files.length > 0}
 				<ul class="mt-1 space-y-1">
 					{#each undoPreview.files.slice(0, 20) as file (file)}
@@ -500,11 +500,11 @@
 				</ul>
 				{#if undoPreview.files.length > 20}
 					<p class="text-micro text-muted-foreground">
-						Showing 20 of {undoPreview.files.length}
+						{t('domain.files.undoShowingPartial', { count: undoPreview.files.length })}
 					</p>
 				{/if}
 			{:else}
-				<p class="text-muted-foreground">Nothing to undo for the last input.</p>
+				<p class="text-muted-foreground">{t('domain.files.undoNothingToUndo')}</p>
 			{/if}
 		</div>
 	{/if}
@@ -517,7 +517,7 @@
 			disabled={checkpointStore.busy || !undoPreview || undoPreview.files.length === 0}
 			onclick={() => void runUndoApply()}
 		>
-			Apply undo
+			{t('domain.files.undoApply')}
 		</Button>
 	{/snippet}
 </Dialog>

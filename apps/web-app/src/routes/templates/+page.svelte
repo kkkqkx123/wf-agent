@@ -30,12 +30,12 @@
 	import { t } from '#lib/i18n';
 
 	const TABS = [
-		{ id: 'all', label: 'All' },
-		{ id: 'node', label: 'Node' },
-		{ id: 'trigger', label: 'Trigger' },
-		{ id: 'agent', label: 'Agent' },
-		{ id: 'workflow', label: 'Workflow' },
-		{ id: 'starter', label: 'Starter' },
+		{ id: 'all', label: t('page.templates.tabAll') },
+		{ id: 'node', label: t('page.templates.tabNode') },
+		{ id: 'trigger', label: t('page.templates.tabTrigger') },
+		{ id: 'agent', label: t('page.templates.tabAgent') },
+		{ id: 'workflow', label: t('page.templates.tabWorkflow') },
+		{ id: 'starter', label: t('page.templates.tabStarter') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;

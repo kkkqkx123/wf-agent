@@ -9,9 +9,11 @@
 //! origin markers so audit and checkpoints can tell local from remote.
 
 pub mod explicit;
+pub mod mcp_backend;
 pub mod proxy;
 
 pub use explicit::{register_remote_tools, register_remote_tools_from_specs};
+pub use mcp_backend::{register_remote_tools_from_mcp_specs, McpRemoteBackend};
 pub use proxy::{register_remote_proxy, PROXY_TABLE};
 
 use wf_types::tool::ToolRiskLevel;

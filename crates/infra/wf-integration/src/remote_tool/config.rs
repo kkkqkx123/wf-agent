@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::mcp::RemoteToolMcpConfig;
 use crate::component::ComponentRequest;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,9 @@ pub struct RemoteToolConfig {
     /// refresh and keeps the startup snapshot for the process lifetime.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_interval_secs: Option<u64>,
+    /// Optional MCP backend. Absent keeps the CLI subprocess path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<RemoteToolMcpConfig>,
 }
 
 impl Default for RemoteToolConfig {
@@ -90,6 +94,7 @@ impl Default for RemoteToolConfig {
             proxy_remote_root: None,
             proxy_except: Vec::new(),
             refresh_interval_secs: None,
+            mcp: None,
         }
     }
 }
@@ -163,6 +168,9 @@ impl RemoteToolConfig {
         }
         if self.refresh_interval_secs.is_some_and(|secs| secs < 1) {
             return Err("remote-tool refreshIntervalSecs must be at least 1".to_string());
+        }
+        if let Some(mcp) = self.mcp.as_ref() {
+            mcp.validate()?;
         }
         Ok(())
     }

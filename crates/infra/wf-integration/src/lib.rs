@@ -33,8 +33,9 @@ pub use code_context::{
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
 };
 pub use remote_tool::{
-    resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure, RemoteToolOutcome,
-    RemoteToolSpec, SharedRemoteToolClient, SshWrapperClient,
+    resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure, RemoteToolMcpConfig,
+    RemoteToolMcpProfile, RemoteToolMcpTransport, RemoteToolOutcome, RemoteToolSpec,
+    SharedRemoteToolClient, SshWrapperClient,
 };
 pub use transport::{
     breaker_for, get_json, http_client, origin_of, parse_health, pick_loopback_port, post_json,

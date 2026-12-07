@@ -522,6 +522,18 @@ pub fn transform_code_context_config(
 
 // ── remote-tool ───────────────────────────────────────────────────
 
+/// Raw MCP section as loaded from `tools.toml` (`[remote_tool.mcp]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RemoteToolMcpConfigInput {
+    pub enabled: Option<bool>,
+    pub transport: Option<String>,
+    pub profile: Option<String>,
+    pub allow_tools: Option<Vec<String>>,
+    pub server_name: Option<String>,
+    pub url: Option<String>,
+    pub startup_timeout_ms: Option<u64>,
+}
+
 /// Raw remote-tool config as loaded from `tools.toml` (`[remote_tool]`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RemoteToolConfigInput {
@@ -545,6 +557,7 @@ pub struct RemoteToolConfigInput {
     pub proxy_remote_root: Option<String>,
     pub proxy_except: Option<Vec<String>>,
     pub refresh_interval_secs: Option<u64>,
+    pub mcp: Option<RemoteToolMcpConfigInput>,
 }
 
 pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResult<()> {
@@ -619,6 +632,72 @@ pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResul
             "remote-tool refreshIntervalSecs must be at least 1".into(),
         ));
     }
+    if let Some(mcp) = input.mcp.as_ref() {
+        validate_remote_tool_mcp_config(mcp)?;
+    }
+    Ok(())
+}
+
+pub fn validate_remote_tool_mcp_config(input: &RemoteToolMcpConfigInput) -> ConfigResult<()> {
+    if input
+        .server_name
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp serverName must not be blank".into(),
+        ));
+    }
+    if input.startup_timeout_ms.is_some_and(|ms| ms < 1) {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp startupTimeoutMs must be at least 1".into(),
+        ));
+    }
+    if input
+        .transport
+        .as_deref()
+        .is_some_and(|t| {
+            !matches!(
+                t.trim().to_ascii_lowercase().as_str(),
+                "stdio" | "streamable-http" | "http"
+            )
+        })
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp transport must be stdio or streamable-http".into(),
+        ));
+    }
+    if input
+        .profile
+        .as_deref()
+        .is_some_and(|p| {
+            !matches!(p.trim().to_ascii_lowercase().as_str(), "full" | "readonly" | "read_only")
+        })
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp profile must be full or readonly".into(),
+        ));
+    }
+    if input
+        .allow_tools
+        .as_deref()
+        .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp allowTools must not contain blanks".into(),
+        ));
+    }
+    if input.transport.as_deref().is_some_and(|t| {
+        matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "streamable-http" | "http"
+        )
+    }) && input.url.as_deref().is_none_or(|url| url.trim().is_empty())
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool mcp url is required for streamable-http transport".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -670,6 +749,62 @@ pub fn transform_remote_tool_config(
             .filter(|name| !name.is_empty())
             .collect(),
         refresh_interval_secs: input.refresh_interval_secs,
+        mcp: input.mcp.map(transform_remote_tool_mcp_config).transpose()?,
+    };
+    config.validate().map_err(ConfigError::Validation)?;
+    Ok(config)
+}
+
+pub fn transform_remote_tool_mcp_config(
+    input: RemoteToolMcpConfigInput,
+) -> ConfigResult<wf_integration::RemoteToolMcpConfig> {
+    validate_remote_tool_mcp_config(&input)?;
+    let defaults = wf_integration::RemoteToolMcpConfig::default();
+    let transport = match input
+        .transport
+        .as_deref()
+        .map(|t| t.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("streamable-http") | Some("http") => {
+            wf_integration::RemoteToolMcpTransport::StreamableHttp
+        }
+        _ => wf_integration::RemoteToolMcpTransport::Stdio,
+    };
+    let profile = match input
+        .profile
+        .as_deref()
+        .map(|p| p.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("full") => wf_integration::RemoteToolMcpProfile::Full,
+        _ => wf_integration::RemoteToolMcpProfile::ReadOnly,
+    };
+    let blank_to_none = |value: Option<String>| {
+        value.and_then(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })
+    };
+    let config = wf_integration::RemoteToolMcpConfig {
+        enabled: input.enabled.unwrap_or(false),
+        transport,
+        profile,
+        allow_tools: input
+            .allow_tools
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|names| !names.is_empty()),
+        server_name: blank_to_none(input.server_name).unwrap_or(defaults.server_name),
+        url: blank_to_none(input.url),
+        startup_timeout_ms: input
+            .startup_timeout_ms
+            .unwrap_or(defaults.startup_timeout_ms),
     };
     config.validate().map_err(ConfigError::Validation)?;
     Ok(config)
@@ -959,6 +1094,46 @@ mod tests {
         assert_eq!(remote.component, "ssh-wrapper");
         assert!(transform_remote_tool_config(RemoteToolConfigInput {
             auto_install: Some(true),
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn remote_tool_mcp_section_transforms_and_validates() {
+        let config = transform_remote_tool_config(RemoteToolConfigInput {
+            enabled: Some(true),
+            mcp: Some(RemoteToolMcpConfigInput {
+                enabled: Some(true),
+                transport: Some("stdio".into()),
+                profile: Some("full".into()),
+                allow_tools: Some(vec!["exec".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        let mcp = config.mcp.expect("mcp section kept");
+        assert!(mcp.enabled);
+        assert_eq!(
+            mcp.profile,
+            wf_integration::RemoteToolMcpProfile::Full
+        );
+        assert!(mcp.validate().is_ok());
+
+        assert!(transform_remote_tool_config(RemoteToolConfigInput {
+            mcp: Some(RemoteToolMcpConfigInput {
+                transport: Some("carrier-pigeon".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_remote_tool_config(RemoteToolConfigInput {
+            mcp: Some(RemoteToolMcpConfigInput {
+                transport: Some("streamable-http".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         })
         .is_err());

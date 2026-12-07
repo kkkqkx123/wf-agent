@@ -576,6 +576,7 @@ mod tests {
                 "type": "object",
                 "properties": {"sql": {"type": "string"}}
             })),
+            annotations: None,
         };
         let tool = mcp_tool_to_tool("db", &info);
         assert_eq!(tool.id, "mcp_db__query");
@@ -636,16 +637,19 @@ mod tests {
                     name: "one".into(),
                     description: None,
                     input_schema: None,
+                    annotations: None,
                 },
                 McpToolInfo {
                     name: "two".into(),
                     description: None,
                     input_schema: None,
+                    annotations: None,
                 },
                 McpToolInfo {
                     name: "three".into(),
                     description: None,
                     input_schema: None,
+                    annotations: None,
                 },
             ],
         );
@@ -705,11 +709,13 @@ mod tests {
                     name: "one".into(),
                     description: None,
                     input_schema: None,
+                    annotations: None,
                 },
                 McpToolInfo {
                     name: "two".into(),
                     description: None,
                     input_schema: None,
+                    annotations: None,
                 },
             ],
         );
@@ -727,6 +733,7 @@ mod tests {
                 name: "one".into(),
                 description: None,
                 input_schema: None,
+                    annotations: None,
             }],
         );
         registrar.refresh_server_tools(&registry, &manager, "db", None);

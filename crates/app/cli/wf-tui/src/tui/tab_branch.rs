@@ -265,8 +265,7 @@ impl TuiApp {
                     {
                         let messages = crate::session_tree::messages_from_path(&path);
                         let dirty = crate::session_tree::dirty_nodes_from_snapshot(&snapshot);
-                        let total_messages = tree.nodes.len();
-                        let (nodes, truncated) = crate::session_tree::assemble_conversation_tree(
+                        let assembled = crate::session_tree::assemble_conversation_tree(
                             &tree,
                             &messages,
                             tree.active_leaf.as_deref(),
@@ -274,11 +273,7 @@ impl TuiApp {
                         );
                         let _ = tx.send(DataResult::SessionTree {
                             session_id,
-                            result: Ok(crate::session_tree::AssembledTree {
-                                nodes,
-                                truncated,
-                                total_messages,
-                            }),
+                            result: Ok(assembled),
                         });
                         return;
                     }

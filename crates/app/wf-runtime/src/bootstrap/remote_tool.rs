@@ -12,7 +12,11 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use wf_integration::component::{probe_binary_version, version_matches};
-use wf_integration::remote_tool::{RemoteToolConfig, SharedRemoteToolClient, SshWrapperClient};
+use wf_integration::remote_tool::{
+    RemoteToolConfig, RemoteToolMcpConfig, RemoteToolMcpTransport, SharedRemoteToolClient,
+    SshWrapperClient,
+};
+use wf_types::tool::mcp_connection::{McpServerConfig, McpStdioConfig};
 
 /// Build the shared backend client and register explicit tools plus the
 /// optional same-name proxy. Returns the client when the backend is
@@ -132,4 +136,141 @@ pub async fn wire_remote_tools(
         });
     }
     Ok(Some(client))
+}
+
+/// Whether the MCP backend takes precedence over the CLI subprocess path.
+fn mcp_enabled(config: &RemoteToolConfig) -> bool {
+    config
+        .mcp
+        .as_ref()
+        .is_some_and(|mcp| mcp.enabled)
+}
+
+/// MCP server configuration for the remote backend. Stdio reuses the
+/// resolved CLI binary; streamable HTTP connects to the configured URL.
+fn mcp_server_config(
+    binary: &str,
+    mcp: &RemoteToolMcpConfig,
+    config_path: Option<&str>,
+) -> Result<McpServerConfig, String> {
+    // Disabled-by-default base: the remote backend is allowlisted by the
+    // parent connection policy, not by per-server disabled flags.
+    let base = || wf_types::tool::mcp_connection::McpServerConfigBase {
+        disabled: None,
+        timeout: None,
+        always_allow: None,
+        disabled_tools: None,
+        lifecycle: None,
+        idle_timeout: None,
+        health_check_interval: None,
+    };
+    match mcp.transport {
+        RemoteToolMcpTransport::Stdio => {
+            let args = mcp.stdio_args(config_path);
+            Ok(McpServerConfig::Stdio(McpStdioConfig {
+                base: base(),
+                command: binary.to_string(),
+                args: Some(args),
+                cwd: None,
+                env: None,
+            }))
+        }
+        RemoteToolMcpTransport::StreamableHttp => {
+            let url = mcp
+                .url
+                .clone()
+                .filter(|url| !url.trim().is_empty())
+                .ok_or_else(|| {
+                    "remote-tool mcp url is required for streamable-http transport".to_string()
+                })?;
+            Ok(McpServerConfig::StreamableHttp(
+                wf_types::tool::mcp_connection::McpStreamableHttpConfig {
+                    base: base(),
+                    url,
+                    headers: None,
+                    proxy: None,
+                    no_proxy: None,
+                },
+            ))
+        }
+    }
+}
+
+/// Wire explicit `remote_*` tools over MCP instead of short subprocesses.
+/// Connection allowlist, proxy root and envelope semantics stay identical;
+/// only the transport differs. Returns the backend when connected so later
+/// reconfiguration can reuse it.
+#[allow(dead_code)]
+pub async fn wire_remote_tools_via_mcp(
+    tool_registry: &Arc<wf_tools::registry::ToolRegistry>,
+    config: RemoteToolConfig,
+) -> Result<Option<wf_tools::predefined::remote_tool::McpRemoteBackend>, String> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    config.validate()?;
+    let mcp = config.mcp.clone().filter(|mcp| mcp.enabled).ok_or_else(|| {
+        "remote-tool mcp backend is not enabled; enable [remote_tool.mcp]".to_string()
+    })?;
+    mcp.validate()?;
+    // Resolve the binary first so stdio inherits the component store path.
+    let mut config = config;
+    match super::component::resolve_for(config.component_request()).await {
+        Ok(resolved) => {
+            config.binary = resolved.path.to_string_lossy().into_owned();
+        }
+        Err(error) => {
+            warn!(
+                error = %error,
+                "Remote-tool component unavailable; continuing with local tools only"
+            );
+            return Ok(None);
+        }
+    }
+    let server_config =
+        mcp_server_config(&config.binary, &mcp, config.config_path.as_deref())?;
+    let server_name = mcp.server_name.clone();
+    let registry = Arc::new(wf_tools::mcp::connection::McpServerRegistry::new());
+    let manager = Arc::new(wf_tools::mcp::connection::McpConnectionManager::new(
+        registry,
+    ));
+    if let Err(error) = manager.connect_server(&server_name, server_config).await {
+        warn!(
+            error = %error,
+            "remote MCP backend unavailable; continuing with local tools only"
+        );
+        return Ok(None);
+    }
+    let backend = wf_tools::predefined::remote_tool::McpRemoteBackend::new(
+        Arc::clone(&manager),
+        server_name.clone(),
+        config.clone(),
+    );
+    let specs = backend.list_specs();
+    if specs.is_empty() {
+        warn!("remote MCP backend returned no tools; continuing with local tools only");
+    }
+    let registered =
+        wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
+            tool_registry,
+            &backend,
+            &specs,
+        );
+    info!(
+        server = %server_name,
+        registered,
+        "Remote tools registered over MCP: explicit tools from the backend catalogue"
+    );
+    if config.proxy_enabled {
+        warn!(
+            "remote proxy over MCP is not wired in this stage; CLI path still serves proxy mode"
+        );
+    }
+    if mcp_enabled(&config) {
+        info!(
+            server = %server_name,
+            "Remote MCP backend active; CLI subprocess path superseded for explicit tools"
+        );
+    }
+    Ok(Some(backend))
 }

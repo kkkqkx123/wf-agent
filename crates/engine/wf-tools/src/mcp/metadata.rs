@@ -394,6 +394,7 @@ mod tests {
                 name: n.into(),
                 description: Some(d.into()),
                 input_schema: None,
+                annotations: None,
             })
             .collect();
         registry.update_tools(name, infos);
@@ -407,6 +408,7 @@ mod tests {
             name: "query".into(),
             description: None,
             input_schema: None,
+            annotations: None,
         }];
         cache.set("db", info.clone(), vec![], vec![], None, None);
         assert!(cache.has("db"));

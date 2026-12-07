@@ -89,6 +89,15 @@
 # proxy_remote_root = "/srv/app"         # required when proxy_enabled
 # proxy_except = ["execute_in_session"]
 # refresh_interval_secs = 60             # omitted keeps the startup catalogue
+# MCP backend (ssh-wrapper mcp-serve). Disabled keeps the CLI path.
+# [remote_tool.mcp]
+# enabled = false                       # true prefers MCP for explicit tools
+# transport = "stdio"                    # stdio | streamable-http
+# profile = "readonly"                  # readonly | full (full needed for writes/proxy)
+# allow_tools = ["exec", "read_file"]  # omitted means the profile set
+# server_name = "ssh-wrapper-remote"     # logical MCP server name
+# url = "http://127.0.0.1:9100/mcp"     # required for streamable-http
+# startup_timeout_ms = 15000
 
 # Web search backends. When this whole section is absent, one DuckDuckGo
 # HTML backend named "duckduckgo" is used with the aggregation mode "all".

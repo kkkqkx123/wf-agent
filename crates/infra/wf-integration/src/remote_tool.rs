@@ -7,10 +7,12 @@
 pub mod client;
 pub mod config;
 pub mod error;
+pub mod mcp;
 pub mod path;
 pub mod types;
 
 pub use client::{SharedRemoteToolClient, SshWrapperClient};
+pub use mcp::{RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport};
 pub use config::{
     RemoteToolConfig, DEFAULT_REMOTE_TOOL_MAX_OUTPUT_BYTES, DEFAULT_REMOTE_TOOL_TIMEOUT_MS,
     REMOTE_TOOL_TIMEOUT_SLACK_MS,

@@ -45,11 +45,21 @@ type RmcpService = RunningService<RoleClient, WfClientHandler>;
 
 /// Framework-internal representation of a discovered tool, preserved from the
 /// previous client implementation so registration/metadata keep working.
+/// Annotations are hints only and never drive allow decisions by themselves;
+/// domain policy decides, annotations only inform risk mapping.
 #[derive(Debug, Clone)]
 pub struct McpToolInfo {
     pub name: String,
     pub description: Option<String>,
     pub input_schema: Option<Value>,
+    pub annotations: Option<McpToolAnnotations>,
+}
+
+/// Subset of MCP tool annotations relevant to risk mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct McpToolAnnotations {
+    pub read_only: Option<bool>,
+    pub destructive: Option<bool>,
 }
 
 /// Server-initiated notifications surfaced to the connection manager.
@@ -418,6 +428,10 @@ fn tool_to_info(tool: Tool) -> McpToolInfo {
         name: tool.name.to_string(),
         description: tool.description.map(|d| d.to_string()),
         input_schema: Some(Value::Object((*tool.input_schema).clone())),
+        annotations: tool.annotations.as_ref().map(|a| McpToolAnnotations {
+            read_only: a.read_only_hint,
+            destructive: a.destructive_hint,
+        }),
     }
 }
 

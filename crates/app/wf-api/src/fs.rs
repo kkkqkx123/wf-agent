@@ -1306,11 +1306,18 @@ pub fn replace_files(
                         while start > 0 && !line.is_char_boundary(start) {
                             start -= 1;
                         }
-                        if let Some(found) = regex.find_at(line, start) {
-                            let expanded = regex.replace_at(line, found.start()..found.end(), replacement.as_str());
-                            rebuilt.push_str(&line[..found.start()]);
-                            rebuilt.push_str(expanded.as_ref());
-                            rebuilt.push_str(&line[found.end()..]);
+                        if let Some(found) = regex.find(&line[start..]) {
+                            let match_start = found.start() + start;
+                            let match_end = found.end() + start;
+                            let matched = &line[match_start..match_end];
+                            let mut expanded = String::new();
+                            match regex.captures(matched) {
+                                Some(caps) => caps.expand(replacement.as_str(), &mut expanded),
+                                None => expanded.push_str(replacement.as_str()),
+                            }
+                            rebuilt.push_str(&line[..match_start]);
+                            rebuilt.push_str(&expanded);
+                            rebuilt.push_str(&line[match_end..]);
                             replaced = 1;
                             continue;
                         }

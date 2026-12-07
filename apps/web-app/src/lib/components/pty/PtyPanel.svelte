@@ -114,11 +114,11 @@
 		),
 	);
 	const hiddenRows = $derived(
-		store.sessions.filter(
-			(s) => store.isDetached(s.id) && s.status !== 'exited' && matchSearch(s),
-		),
+		store.sessions.filter((s) => store.isDetached(s.id) && s.status !== 'exited' && matchSearch(s)),
 	);
-	const exitedRows = $derived(store.sessions.filter((s) => s.status === 'exited' && matchSearch(s)));
+	const exitedRows = $derived(
+		store.sessions.filter((s) => s.status === 'exited' && matchSearch(s)),
+	);
 	const shownForeignGroups = $derived(
 		foreignGroups
 			.map((g) => ({ repo: g.repo, sessions: g.sessions.filter(matchSearch) }))
@@ -801,13 +801,28 @@
 					{t('pty.ptyPanel.selectedCount', { count: selectedLive.length })}
 				</span>
 				<span class="flex-1"></span>
-				<Button size="sm" variant="ghost" disabled={selectedLive.length === 0} onclick={() => showSelected()}>
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={selectedLive.length === 0}
+					onclick={() => showSelected()}
+				>
 					{t('pty.ptyPanel.showSelected')}
 				</Button>
-				<Button size="sm" variant="ghost" disabled={selectedLive.length === 0} onclick={() => hideSelected()}>
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={selectedLive.length === 0}
+					onclick={() => hideSelected()}
+				>
 					{t('pty.ptyPanel.hideSelected')}
 				</Button>
-				<Button size="sm" variant="outline" disabled={selectedLive.length === 0} onclick={() => closeSelected()}>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={selectedLive.length === 0}
+					onclick={() => closeSelected()}
+				>
 					{t('pty.ptyPanel.closeSelected')}
 				</Button>
 			</div>

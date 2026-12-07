@@ -149,7 +149,7 @@
 						<rect
 							x={point.x - width / 2}
 							y={point.y - NODE_H / 2}
-							width={width}
+							{width}
 							height={NODE_H}
 							rx="6"
 							class={cn(

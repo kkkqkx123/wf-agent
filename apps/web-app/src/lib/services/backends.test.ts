@@ -31,9 +31,7 @@ describe('deploy job client semantics', () => {
 
 	it('terminal status and outcome come from the server view', () => {
 		const outcome = { status: 'succeeded', ok: true };
-		const result = resolveDeployWait(
-			job({ status: 'succeeded', outcome, cancelRequested: true }),
-		);
+		const result = resolveDeployWait(job({ status: 'succeeded', outcome, cancelRequested: true }));
 		expect(result.kind).toBe('terminal');
 		expect(result.outcome).toEqual(outcome);
 		if (result.kind === 'terminal') expect(result.job.status).toBe('succeeded');

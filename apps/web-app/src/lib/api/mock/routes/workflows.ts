@@ -59,9 +59,7 @@ export function registerWorkflows(router: MockRouter): void {
 		const document = workflowDocument(found);
 		// Library workflow entries are addressed by template id, not workflow
 		// id; keep the template identity while reusing the demo topology.
-		const template = templates.find(
-			(entry) => entry.id === params.id && entry.kind === 'workflow',
-		);
+		const template = templates.find((entry) => entry.id === params.id && entry.kind === 'workflow');
 		return camelToSnakeDeep(
 			template
 				? {

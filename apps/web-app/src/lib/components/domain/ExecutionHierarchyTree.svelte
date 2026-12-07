@@ -97,7 +97,10 @@
 			{#each visible as row (row.node.executionId)}
 				{@const selected = row.node.executionId === currentId}
 				<li
-					class={cn('flex items-center gap-2 px-3 py-2', selected && 'bg-[hsl(var(--state-selected))]')}
+					class={cn(
+						'flex items-center gap-2 px-3 py-2',
+						selected && 'bg-[hsl(var(--state-selected))]',
+					)}
 					style={`padding-left: ${0.75 + row.node.depth * 1.1}rem`}
 				>
 					{#if row.hasChildren}

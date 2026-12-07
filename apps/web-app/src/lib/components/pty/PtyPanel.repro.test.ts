@@ -63,31 +63,38 @@ vi.mock('#lib/services/pty', () => ({
 		if (!session) throw new Error(`PTY session not found: ${id}`);
 		return { ...session };
 	}),
-	updatePty: vi.fn(async (
+	updatePty: vi.fn(
+		async (
 			id: string,
-			patch: { title?: string; title_source?: FakePty['title_source']; rows?: number; cols?: number },
+			patch: {
+				title?: string;
+				title_source?: FakePty['title_source'];
+				rows?: number;
+				cols?: number;
+			},
 		) => {
-		const session = server.get(id);
-		if (!session) throw new Error(`PTY session not found: ${id}`);
-		const next = {
-			...session,
-			title:
-								patch.title !== undefined &&
-								(patch.title_source !== 'auto' || session.title_source !== 'manual')
-									? patch.title
-									: session.title,
-			title_source:
-								patch.title !== undefined &&
-								(patch.title_source !== 'auto' || session.title_source !== 'manual')
-									? (patch.title_source ?? 'manual')
-									: session.title_source,
-			rows: patch.rows ?? session.rows,
-			cols: patch.cols ?? session.cols,
-			last_activity: Date.now(),
-		};
-		server.set(id, next);
-		return { ...next };
-	}),
+			const session = server.get(id);
+			if (!session) throw new Error(`PTY session not found: ${id}`);
+			const next = {
+				...session,
+				title:
+					patch.title !== undefined &&
+					(patch.title_source !== 'auto' || session.title_source !== 'manual')
+						? patch.title
+						: session.title,
+				title_source:
+					patch.title !== undefined &&
+					(patch.title_source !== 'auto' || session.title_source !== 'manual')
+						? (patch.title_source ?? 'manual')
+						: session.title_source,
+				rows: patch.rows ?? session.rows,
+				cols: patch.cols ?? session.cols,
+				last_activity: Date.now(),
+			};
+			server.set(id, next);
+			return { ...next };
+		},
+	),
 	closePty: vi.fn(async (id: string) => {
 		server.delete(id);
 	}),
@@ -751,7 +758,10 @@ describe('shared visibility, titles and activity', () => {
 			sessions: Array<Record<string, unknown>>;
 		};
 		raw.sessions[0]!['manualTitle'] = 'yes';
-		localStorage.setItem(`wf.pty.v1.${repo}`, JSON.stringify({ v: 1, sessions: raw.sessions, detachedIds: [] }));
+		localStorage.setItem(
+			`wf.pty.v1.${repo}`,
+			JSON.stringify({ v: 1, sessions: raw.sessions, detachedIds: [] }),
+		);
 		const reopened = new PtySessionStore();
 		reopened.open(repo);
 		expect(reopened.byId(session!.id)?.manualTitle).toBeUndefined();

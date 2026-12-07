@@ -58,7 +58,12 @@ vi.mock('#lib/services/pty', () => ({
 	updatePty: vi.fn(
 		async (
 			id: string,
-			patch: { title?: string; title_source?: FakePty['title_source']; rows?: number; cols?: number },
+			patch: {
+				title?: string;
+				title_source?: FakePty['title_source'];
+				rows?: number;
+				cols?: number;
+			},
 		) => {
 			await delay(30);
 			const session = server.get(id);
@@ -66,15 +71,15 @@ vi.mock('#lib/services/pty', () => ({
 			const next = {
 				...session,
 				title:
-									patch.title !== undefined &&
-									(patch.title_source !== 'auto' || session.title_source !== 'manual')
-										? patch.title
-										: session.title,
+					patch.title !== undefined &&
+					(patch.title_source !== 'auto' || session.title_source !== 'manual')
+						? patch.title
+						: session.title,
 				title_source:
-									patch.title !== undefined &&
-									(patch.title_source !== 'auto' || session.title_source !== 'manual')
-										? (patch.title_source ?? 'manual')
-										: session.title_source,
+					patch.title !== undefined &&
+					(patch.title_source !== 'auto' || session.title_source !== 'manual')
+						? (patch.title_source ?? 'manual')
+						: session.title_source,
 				rows: patch.rows ?? session.rows,
 				cols: patch.cols ?? session.cols,
 				last_activity: Date.now(),

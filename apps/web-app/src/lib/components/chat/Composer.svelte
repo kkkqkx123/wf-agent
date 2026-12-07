@@ -549,14 +549,14 @@
 		for (const file of Array.from(files)) {
 			if (file.type.startsWith('image/') || imageMimeAllowed(file)) {
 				if (executionType === 'workflow') {
-					toasts.error(
-						'Remove staged images before running a workflow; switch to an agent turn to send them',
-					);
+					toasts.error(t('chat.session.workflowImagesBlocked'));
 					continue;
 				}
 				if (!imageMimeAllowed(file)) {
 					toasts.error(
-						`Unsupported image type: ${file.name || 'pasted image'} (use png, jpg, gif, webp)`,
+						t('chat.composer.unsupportedImageType', {
+							name: file.name || t('chat.composer.pastedImage'),
+						}),
 					);
 					continue;
 				}
@@ -565,20 +565,22 @@
 			}
 			if (attachments.length >= mediaLimits.attachmentMaxCount) {
 				toasts.error(
-					`Too many attachments (max ${mediaLimits.attachmentMaxCount}); remove one first`,
+					t('chat.composer.tooManyAttachments', { max: mediaLimits.attachmentMaxCount }),
 				);
 				continue;
 			}
 			const stagedBytes = attachments.reduce((total, item) => total + item.content.length, 0);
 			if (stagedBytes >= mediaLimits.attachmentTotalLimit) {
-				toasts.error('Attachments exceed the per-turn budget; remove one first');
+				toasts.error(t('chat.composer.attachmentsOverBudget'));
 				continue;
 			}
 			try {
 				const text = await file.text();
 				if (text.includes('\0')) {
 					toasts.error(
-						`Binary file skipped: ${file.name || 'pasted text'} (send images via the image button)`,
+						t('chat.composer.binarySkipped', {
+							name: file.name || t('chat.composer.pastedText'),
+						}),
 					);
 					continue;
 				}
@@ -587,7 +589,7 @@
 				attachments = [
 					...attachments,
 					{
-						name: file.name || 'pasted-text',
+						name: file.name || t('chat.composer.pastedText'),
 						content: text.slice(0, mediaLimits.attachmentLimit),
 						...(truncated ? { truncated: true, originalChars } : {}),
 					},
@@ -618,12 +620,14 @@
 		);
 		if (rejection === 'unsupported-type') {
 			toasts.error(
-				`Unsupported image type: ${file.name || 'pasted image'} (use png, jpg, gif, webp)`,
+				t('chat.composer.unsupportedImageType', {
+					name: file.name || t('chat.composer.pastedImage'),
+				}),
 			);
 			return;
 		}
 		if (rejection === 'too-many') {
-			toasts.error(`Too many images (max ${mediaLimits.maxImagesPerTurn}); remove one first`);
+			toasts.error(t('chat.composer.tooManyImages', { max: mediaLimits.maxImagesPerTurn }));
 			return;
 		}
 		if (rejection === 'too-large') {
@@ -659,7 +663,7 @@
 			images = [
 				...images,
 				{
-					name: file.name || 'pasted-image',
+					name: file.name || t('chat.composer.pastedImage'),
 					dataUrl,
 					...(mime ? { mediaType: mime } : {}),
 					...(imageDetail ? { detail: imageDetail } : {}),

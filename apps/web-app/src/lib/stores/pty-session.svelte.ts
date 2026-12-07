@@ -760,12 +760,7 @@ export class PtySessionStore {
 	lastActiveAt(id: string): number {
 		const session = this.byId(id);
 		if (!session) return 0;
-		return Math.max(
-			session.lastInputAt ?? 0,
-			session.lastOutputAt ?? 0,
-			session.updatedAt ?? 0,
-			0,
-		);
+		return Math.max(session.lastInputAt ?? 0, session.lastOutputAt ?? 0, session.updatedAt ?? 0, 0);
 	}
 
 	/**

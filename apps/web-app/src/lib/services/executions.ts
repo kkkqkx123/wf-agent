@@ -1,4 +1,5 @@
 import { client } from '#lib/api/client';
+import { t } from '#lib/i18n';
 import type { components } from '#lib/api/schema';
 import { call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
 import type { CursorPageResult } from '#lib/api/envelope';
@@ -274,9 +275,9 @@ export async function getUnifiedExecutionStats(): Promise<Metric[]> {
 	const completed = page.items.filter((e) => e.status === 'completed').length;
 	const failed = page.items.filter((e) => e.status === 'failed').length;
 	return [
-		{ label: 'Running', value: String(running), tone: 'running' },
-		{ label: 'Completed', value: String(completed), tone: 'success' },
-		{ label: 'Failed', value: String(failed), tone: 'danger' },
+		{ label: t('domain.runs.statusRunning'), value: String(running), tone: 'running' },
+		{ label: t('domain.runs.statusCompleted'), value: String(completed), tone: 'success' },
+		{ label: t('domain.runs.statusFailed'), value: String(failed), tone: 'danger' },
 	];
 }
 

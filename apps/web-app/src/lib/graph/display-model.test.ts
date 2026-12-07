@@ -711,9 +711,7 @@ describe('cycle element styling', () => {
 			zoomedOut: false,
 			rankedEdgeIds: new Set(),
 		});
-		const classes = defs
-			.filter((d) => d.group === 'edges')
-			.map((d) => String(d.classes ?? ''));
+		const classes = defs.filter((d) => d.group === 'edges').map((d) => String(d.classes ?? ''));
 		const cycleCount = classes.filter((c) => c.includes('cycle')).length;
 		expect(cycleCount).toBe(1);
 	});

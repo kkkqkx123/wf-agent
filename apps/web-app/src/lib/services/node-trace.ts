@@ -1,4 +1,5 @@
 import { client } from '#lib/api/client';
+import { t } from '#lib/i18n';
 import { call, requireData } from '#lib/api/envelope';
 import type {
 	LlmReasoningStep,
@@ -183,11 +184,11 @@ export async function getNodeLlmReasoning(
 }
 
 export const NODE_TRACE_STATUS_FILTERS = [
-	{ value: 'all', label: 'All nodes' },
-	{ value: 'failed', label: 'Failed' },
-	{ value: 'completed', label: 'Completed' },
-	{ value: 'running', label: 'Running' },
-	{ value: 'skipped', label: 'Skipped' },
+	{ value: 'all', label: t('domain.nodeTrace.allNodes') },
+	{ value: 'failed', label: t('common.status.failed') },
+	{ value: 'completed', label: t('common.status.completed') },
+	{ value: 'running', label: t('common.status.running') },
+	{ value: 'skipped', label: t('common.status.skipped') },
 ] as const;
 
 export type NodeTraceStatusFilter = (typeof NODE_TRACE_STATUS_FILTERS)[number]['value'];

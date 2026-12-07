@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { t } from '#lib/i18n';
 	import Icon from '../icons/Icon.svelte';
 	import type { IconName } from '../icons/paths';
 	import IconButton from './IconButton.svelte';
@@ -29,7 +30,7 @@
 
 	let {
 		items,
-		label = 'Open menu',
+		label = t('common.openMenu'),
 		align = 'right',
 		width = '12rem',
 		class: className = '',

@@ -204,7 +204,8 @@ export function buildElementDefs(input: ElementBuildInput): ElementDefinition[] 
 	// position in agreement without extra caller state.
 	const positionById = new Map<string, { x: number; y: number }>();
 	for (const [id, position] of Object.entries(computed)) positionById.set(id, position);
-	if (positions) for (const [id, position] of Object.entries(positions)) positionById.set(id, position);
+	if (positions)
+		for (const [id, position] of Object.entries(positions)) positionById.set(id, position);
 	const isBackEdge = (edge: DisplayEdge): boolean => {
 		if (isCycleEdge(edge)) return true;
 		const source = positionById.get(edge.source);

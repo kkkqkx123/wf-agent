@@ -78,12 +78,8 @@
 	let watchingId: string | null = null;
 	let watchGeneration = 0;
 
-	const actionOptions = $derived(
-		ACTIONS.map((value) => ({ value, label: ACTION_LABEL[value] })),
-	);
-	const scopeOptions = $derived(
-		SCOPES.map((value) => ({ value, label: SCOPE_LABEL[value] })),
-	);
+	const actionOptions = $derived(ACTIONS.map((value) => ({ value, label: ACTION_LABEL[value] })));
+	const scopeOptions = $derived(SCOPES.map((value) => ({ value, label: SCOPE_LABEL[value] })));
 	const sourceOptions = $derived([
 		{ value: '', label: t('page.settings.remoteSourceRoot') },
 		...sources.map((item) => ({
@@ -281,10 +277,7 @@
 	});
 </script>
 
-<Card
-	title={t('page.settings.remoteServers')}
-	description={t('page.settings.remoteServersDesc')}
->
+<Card title={t('page.settings.remoteServers')} description={t('page.settings.remoteServersDesc')}>
 	<div class="space-y-4 px-4 py-3">
 		{#if loading}
 			<p class="text-body text-muted-foreground">{t('page.settings.remoteLoading')}</p>
@@ -335,8 +328,10 @@
 						</span>
 						{#if probe.target}
 							<span class="text-muted-foreground">
-								{t('page.settings.remotePlatform')}: <span class="font-mono">{probe.target.platform}</span>
-								· {t('page.settings.remoteHome')}: <span class="font-mono">{probe.target.home}</span>
+								{t('page.settings.remotePlatform')}:
+								<span class="font-mono">{probe.target.platform}</span>
+								· {t('page.settings.remoteHome')}:
+								<span class="font-mono">{probe.target.home}</span>
 							</span>
 						{/if}
 					</div>
@@ -449,10 +444,13 @@
 						{t('page.settings.remotePlanId')}: {plan.planId}
 					</p>
 					<p class="text-small text-muted-foreground">
-						{t('page.settings.remoteInstallRoot')}: <span class="font-mono">{plan.installRoot}</span>
-						· {t('page.settings.remoteServerPort')}: <span class="font-mono">{plan.serverPort}</span>
+						{t('page.settings.remoteInstallRoot')}:
+						<span class="font-mono">{plan.installRoot}</span>
+						· {t('page.settings.remoteServerPort')}:
+						<span class="font-mono">{plan.serverPort}</span>
 						· {t('page.settings.remoteScope')}: <span class="font-mono">{plan.scope}</span>
-						{#if plan.source} · {t('page.settings.remoteSource')}: <span class="font-mono">{plan.source}</span>{/if}
+						{#if plan.source}
+							· {t('page.settings.remoteSource')}: <span class="font-mono">{plan.source}</span>{/if}
 					</p>
 					{#if plan.artifact}
 						<p class="text-small text-muted-foreground">
@@ -482,7 +480,8 @@
 						{#each plan.steps as step, index (index)}
 							<li class="text-small">
 								<p class="font-medium">{step.description}</p>
-								<pre class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.command}</pre>
+								<pre
+									class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.command}</pre>
 							</li>
 						{/each}
 					</ol>
@@ -541,7 +540,9 @@
 						<div class="flex flex-wrap items-center gap-2 text-small">
 							<span class="font-mono">{job.jobId}</span>
 							<span>{job.action}</span>
-							<span class:text-destructive={job.status === 'failed' || job.status === 'interrupted'}>
+							<span
+								class:text-destructive={job.status === 'failed' || job.status === 'interrupted'}
+							>
 								{job.status}
 							</span>
 							{#if job.cancelRequested}
@@ -560,8 +561,8 @@
 								</Button>
 							{/if}
 						</div>
-						{/each}
-					</div>
+					{/each}
+				</div>
 			{:else}
 				<p class="text-small text-muted-foreground">{t('page.settings.remoteNoJobs')}</p>
 			{/if}
@@ -569,7 +570,9 @@
 			{#if outcome}
 				<div class="space-y-2 rounded-md border border-border p-3">
 					<p class="text-small font-medium" class:text-destructive={!outcome.ok}>
-						{outcome.ok ? t('page.settings.remoteOutcomeOk') : t('page.settings.remoteOutcomeFailed')}
+						{outcome.ok
+							? t('page.settings.remoteOutcomeOk')
+							: t('page.settings.remoteOutcomeFailed')}
 						{#if outcome.version}· <span class="font-mono">{outcome.version}</span>{/if}
 					</p>
 					{#if outcome.error}
@@ -581,7 +584,8 @@
 								<span class="font-mono">{step.ok ? 'ok' : 'fail'}</span>
 								<span class="ml-2">{step.id}</span>
 								{#if step.stderr}
-									<pre class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.stderr}</pre>
+									<pre
+										class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.stderr}</pre>
 								{/if}
 							</li>
 						{/each}

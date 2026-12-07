@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n';
 	import { cn } from '../cn';
 
 	interface Props {
@@ -14,7 +15,7 @@
 		value = $bindable(''),
 		errorLine = null,
 		placeholder = '',
-		label = 'JSON editor',
+		label = t('common.jsonEditor'),
 		class: className = '',
 		minHeight = '16rem',
 	}: Props = $props();

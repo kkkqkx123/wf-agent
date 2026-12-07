@@ -182,16 +182,14 @@
 		try {
 			parseWorkflowInputText(input);
 		} catch (e) {
-			inputError =
-				e instanceof Error ? e.message : 'Workflow input must be a JSON object or empty.';
+			inputError = e instanceof Error ? e.message : t('page.executions.inputMustBeJson');
 			valid = false;
 		}
 		if (fileScope.trim() !== '') {
 			try {
 				parseFileScopeText(fileScope);
 			} catch (e) {
-				fileScopeError =
-					e instanceof Error ? e.message : 'File scope must be a JSON object or empty.';
+				fileScopeError = e instanceof Error ? e.message : t('page.executions.fileScopeMustBeJson');
 				valid = false;
 			}
 		}
@@ -200,7 +198,7 @@
 				assertConversationSeed(JSON.parse(conversationSeed) as unknown);
 			} catch (e) {
 				conversationSeedError =
-					e instanceof Error ? e.message : 'Conversation seed must be a JSON array or empty.';
+					e instanceof Error ? e.message : t('page.executions.seedMustBeJsonArray');
 				valid = false;
 			}
 		}
@@ -368,7 +366,7 @@
 				(parsedMaxIterations !== null && !Number.isFinite(parsedMaxIterations)) ||
 				(parsedTokenLimit !== null && !Number.isFinite(parsedTokenLimit))
 			) {
-				toasts.error('Budget fields must be numbers or empty.');
+				toasts.error(t('page.executions.budgetInvalid'));
 				return;
 			}
 			const debugWorkflow = definition.kind === 'workflow' && debugRun;
@@ -377,8 +375,7 @@
 				try {
 					runtimeOptions = buildRuntimeOptions();
 				} catch (e) {
-					runtimeError =
-						e instanceof Error ? e.message : 'Runtime fields must be numbers or empty.';
+					runtimeError = e instanceof Error ? e.message : t('page.executions.runtimeMustBeNumbers');
 					toasts.error(runtimeError);
 					return;
 				}
@@ -402,7 +399,7 @@
 						});
 			toasts.success(
 				debugWorkflow
-					? `${t('page.executions.taskStarted')} (debug run)`
+					? t('page.executions.taskStartedDebug', { started: t('page.executions.taskStarted') })
 					: t('page.executions.taskStarted'),
 				executionId,
 			);

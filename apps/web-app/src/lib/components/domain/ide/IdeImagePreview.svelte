@@ -170,7 +170,9 @@
 		{#if loading}
 			<Skeleton shape="block" height="16rem" class="rounded-md" />
 		{:else if error}
-			<div class="mx-auto max-w-sm space-y-2 rounded-md border border-border bg-card p-4 text-center">
+			<div
+				class="mx-auto max-w-sm space-y-2 rounded-md border border-border bg-card p-4 text-center"
+			>
 				<p class="text-body font-medium text-destructive">{t('page.ide.imageLoadFailed')}</p>
 				<p class="text-caption break-words text-muted-foreground">{error}</p>
 				<Button
@@ -201,7 +203,9 @@
 				/>
 			</div>
 		{:else}
-			<div class="mx-auto max-w-sm space-y-2 rounded-md border border-border bg-card p-4 text-center">
+			<div
+				class="mx-auto max-w-sm space-y-2 rounded-md border border-border bg-card p-4 text-center"
+			>
 				<p class="text-body font-medium text-destructive">{t('page.ide.imageLoadFailed')}</p>
 				<Button
 					variant="outline"
@@ -225,6 +229,10 @@
 			linear-gradient(45deg, transparent 75%, var(--muted) 75%),
 			linear-gradient(-45deg, transparent 75%, var(--muted) 75%);
 		background-size: 16px 16px;
-		background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+		background-position:
+			0 0,
+			0 8px,
+			8px -8px,
+			-8px 0;
 	}
 </style>

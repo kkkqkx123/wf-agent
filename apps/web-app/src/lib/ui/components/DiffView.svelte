@@ -139,22 +139,24 @@
 			<button
 				type="button"
 				aria-pressed={sideBySide}
-				title={sideBySide ? 'Unified view' : 'Side-by-side view'}
+				title={sideBySide ? t('common.diffUnifiedView') : t('common.diffSplitView')}
 				class={cn(
 					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
 					sideBySide ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => (sideBySide = !sideBySide)}
 			>
-				{sideBySide ? 'unified' : 'split'}
+				{sideBySide ? t('common.diffUnified') : t('common.diffSplit')}
 			</button>
 			<button
 				type="button"
 				aria-pressed={showWhitespace}
-				title={showWhitespace ? 'Hide whitespace' : 'Show whitespace'}
+				title={showWhitespace ? t('common.diffHideWhitespace') : t('common.diffShowWhitespace')}
 				class={cn(
 					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
-					showWhitespace ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
+					showWhitespace
+						? 'bg-[hsl(var(--state-selected))] text-foreground'
+						: 'text-muted-foreground',
 				)}
 				onclick={() => (showWhitespace = !showWhitespace)}
 			>
@@ -167,9 +169,11 @@
 			<div
 				class="border-r border-border px-2 py-1 font-mono text-micro text-muted-foreground select-none"
 			>
-				old
+				{t('common.diffOld')}
 			</div>
-			<div class="px-2 py-1 font-mono text-micro text-muted-foreground select-none">new</div>
+			<div class="px-2 py-1 font-mono text-micro text-muted-foreground select-none">
+				{t('common.diffNew')}
+			</div>
 			{#each rows as row, index (index)}
 				{#if row.full}
 					<div class={cn('col-span-2 px-3 font-mono whitespace-pre', ROW_TONE[row.full.type])}>

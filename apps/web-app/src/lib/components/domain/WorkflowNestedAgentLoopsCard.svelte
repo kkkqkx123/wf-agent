@@ -96,14 +96,14 @@
 		try {
 			await appendWorkflowNestedAgentLoopInput(executionId, nodeId, text, modeOf(loop), 'web');
 			drafts.set(nodeId, '');
-			toasts.success('Input appended', nodeId);
+			toasts.success(t('domain.agentLoops.inputAppended'), nodeId);
 			await refresh(executionId);
 		} catch (e) {
-			const reason = e instanceof Error ? e.message : 'Append failed.';
+			const reason = e instanceof Error ? e.message : t('domain.agentLoops.appendFailed');
 			// Local-only mark: the draft stays, and nothing claims the
 			// server buffered it.
-			rowErrors.set(nodeId, `Send failed, local draft kept: ${reason}`);
-			toasts.error('Append failed', reason);
+			rowErrors.set(nodeId, t('domain.agentLoops.sendFailedDraftKept', { reason }));
+			toasts.error(t('domain.agentLoops.appendFailed'), reason);
 		} finally {
 			busy.set(nodeId, false);
 		}
@@ -116,12 +116,15 @@
 		rowErrors.set(nodeId, null);
 		try {
 			await setWorkflowNestedAgentLoopAppendMode(executionId, nodeId, modeOf(loop));
-			toasts.success('Append mode updated', `${nodeId} defaults to ${modeOf(loop)}`);
+			toasts.success(
+				t('domain.agentLoops.modeUpdated'),
+				t('domain.agentLoops.modeUpdatedDetail', { node: nodeId, mode: modeOf(loop) }),
+			);
 			await refresh(executionId);
 		} catch (e) {
-			const reason = e instanceof Error ? e.message : 'Update failed.';
-			rowErrors.set(nodeId, `Mode update failed, local selection kept: ${reason}`);
-			toasts.error('Append mode update failed', reason);
+			const reason = e instanceof Error ? e.message : t('domain.agentLoops.modeUpdateFailed');
+			rowErrors.set(nodeId, t('domain.agentLoops.modeUpdateFailedDetail', { reason }));
+			toasts.error(t('domain.agentLoops.modeUpdateFailed'), reason);
 		} finally {
 			busy.set(nodeId, false);
 		}
@@ -134,12 +137,12 @@
 		rowErrors.set(nodeId, null);
 		try {
 			await convertWorkflowNestedAgentLoopPending(executionId, nodeId);
-			toasts.success('Pending input converted', nodeId);
+			toasts.success(t('domain.agentLoops.pendingConverted'), nodeId);
 			await refresh(executionId);
 		} catch (e) {
-			const reason = e instanceof Error ? e.message : 'Convert failed.';
-			rowErrors.set(nodeId, `Convert failed: ${reason}`);
-			toasts.error('Convert failed', reason);
+			const reason = e instanceof Error ? e.message : t('domain.agentLoops.convertFailed');
+			rowErrors.set(nodeId, t('domain.agentLoops.convertFailedDetail', { reason }));
+			toasts.error(t('domain.agentLoops.convertFailed'), reason);
 		} finally {
 			busy.set(nodeId, false);
 		}

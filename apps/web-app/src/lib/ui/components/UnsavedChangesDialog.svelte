@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n';
 	import Button from './Button.svelte';
 	import Dialog from './Dialog.svelte';
 
@@ -16,9 +17,9 @@
 
 	let {
 		open = $bindable(false),
-		title = 'Unsaved changes',
+		title = t('common.unsavedChanges'),
 		description,
-		discardLabel = 'Discard changes',
+		discardLabel = t('common.discardChanges'),
 		saveLabel = null,
 		busy = false,
 		ondiscard,
@@ -36,10 +37,12 @@
 	<p class="text-caption text-muted-foreground">{description}</p>
 	{#snippet footer()}
 		<div class="flex items-center justify-end gap-2">
-			<Button variant="ghost" size="sm" disabled={busy} onclick={stay}>Keep editing</Button>
+			<Button variant="ghost" size="sm" disabled={busy} onclick={stay}
+				>{t('common.keepEditing')}</Button
+			>
 			{#if saveLabel}
 				<Button variant="outline" size="sm" disabled={busy} onclick={() => onsave?.()}>
-					{busy ? 'Saving…' : saveLabel}
+					{busy ? t('common.saving') : saveLabel}
 				</Button>
 			{/if}
 			<Button variant="destructive" size="sm" disabled={busy} onclick={() => ondiscard()}>

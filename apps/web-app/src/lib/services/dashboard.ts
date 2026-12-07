@@ -1,4 +1,5 @@
 import type { Execution, Metric } from '#lib/types/models';
+import { t } from '#lib/i18n';
 import { listCheckpoints } from '#lib/services/checkpoints';
 import { listUnifiedExecutions } from '#lib/services/executions';
 import { listWorkflows } from '#lib/services/workflows';
@@ -32,14 +33,14 @@ export async function loadDashboardStats(): Promise<DashboardStats> {
 	const recentExecutions = executions.items.slice(0, 8);
 
 	const metrics: Metric[] = [
-		{ label: 'Workflows', value: String(workflowCount) },
-		{ label: 'Executions', value: String(executionCount) },
+		{ label: t('page.dashboard.metricWorkflows'), value: String(workflowCount) },
+		{ label: t('page.dashboard.metricExecutions'), value: String(executionCount) },
 		{
-			label: 'Running',
+			label: t('common.status.running'),
 			value: String(runningCount),
 			tone: runningCount > 0 ? 'running' : 'neutral',
 		},
-		{ label: 'Checkpoints', value: String(checkpointCount) },
+		{ label: t('page.dashboard.metricCheckpoints'), value: String(checkpointCount) },
 	];
 
 	return {

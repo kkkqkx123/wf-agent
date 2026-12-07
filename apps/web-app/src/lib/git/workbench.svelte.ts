@@ -39,17 +39,17 @@ import type { DiffFile, DiffLine } from '#lib/types/diff';
 import { CLIENT_ONLY_ACTIONS, confirmTarget, parseToken } from '#lib/git/parse';
 
 export const PANELS = [
-	{ id: 'status', label: 'Status' },
-	{ id: 'files', label: 'Files' },
-	{ id: 'conflicts', label: 'Conflicts' },
-	{ id: 'worktrees', label: 'Worktrees' },
-	{ id: 'submodules', label: 'Submodules' },
-	{ id: 'branches', label: 'Branches' },
-	{ id: 'remotes', label: 'Remotes' },
-	{ id: 'tags', label: 'Tags' },
-	{ id: 'commits', label: 'Commits' },
-	{ id: 'reflog', label: 'Reflog' },
-	{ id: 'stash', label: 'Stash' },
+	{ id: 'status', label: t('domain.git.panelStatus') },
+	{ id: 'files', label: t('domain.git.panelFiles') },
+	{ id: 'conflicts', label: t('domain.git.panelConflicts') },
+	{ id: 'worktrees', label: t('domain.git.panelWorktrees') },
+	{ id: 'submodules', label: t('domain.git.panelSubmodules') },
+	{ id: 'branches', label: t('domain.git.panelBranches') },
+	{ id: 'remotes', label: t('domain.git.remotes') },
+	{ id: 'tags', label: t('domain.git.tags') },
+	{ id: 'commits', label: t('domain.git.panelCommits') },
+	{ id: 'reflog', label: t('domain.git.panelReflog') },
+	{ id: 'stash', label: t('domain.git.panelStash') },
 ] as const;
 
 export type PanelId = (typeof PANELS)[number]['id'];
@@ -528,10 +528,10 @@ export class GitWorkbench {
 					this.registry.filter((entry) => entry.available).map((entry) => entry.id),
 				);
 				if (drift.unknown.length > 0) {
-					toasts.warning('Git bindings drifted', drift.unknown.slice(0, 3).join(', '));
+					toasts.warning(t('domain.git.bindingsDrifted'), drift.unknown.slice(0, 3).join(', '));
 				}
 				if (drift.missing.length > 0) {
-					toasts.warning('Git bindings incomplete', drift.missing.slice(0, 3).join(', '));
+					toasts.warning(t('domain.git.bindingsIncomplete'), drift.missing.slice(0, 3).join(', '));
 				}
 			} catch {
 				// Registry drift is advisory only.
@@ -560,7 +560,7 @@ export class GitWorkbench {
 		} catch (e) {
 			const message = e instanceof Error ? e.message : 'Git request failed';
 			if (background) {
-				toasts.error('Git refresh failed', message);
+				toasts.error(t('domain.git.refreshFailed'), message);
 			} else {
 				this.loadError = message;
 			}
@@ -617,7 +617,7 @@ export class GitWorkbench {
 
 	async stageLines(path: string, hunkIndex: number, lines: number[]): Promise<void> {
 		if (lines.length === 0) {
-			toasts.error('Empty selection', 'Select at least one added or removed line');
+			toasts.error(t('domain.git.emptySelection'), t('domain.git.selectLinesHint'));
 			return;
 		}
 		await this.dispatchAction(
@@ -629,7 +629,7 @@ export class GitWorkbench {
 
 	async unstageLines(path: string, hunkIndex: number, lines: number[]): Promise<void> {
 		if (lines.length === 0) {
-			toasts.error('Empty selection', 'Select at least one added or removed line');
+			toasts.error(t('domain.git.emptySelection'), t('domain.git.selectLinesHint'));
 			return;
 		}
 		await this.dispatchAction(
@@ -647,7 +647,7 @@ export class GitWorkbench {
 
 	async discardLines(path: string, hunkIndex: number, lines: number[]): Promise<void> {
 		if (lines.length === 0) {
-			toasts.error('Empty selection', 'Select at least one added or removed line');
+			toasts.error(t('domain.git.emptySelection'), t('domain.git.selectLinesHint'));
 			return;
 		}
 		this.openParamDialog('discard.lines', ['path', 'hunkIndex', 'lines']);
@@ -823,7 +823,7 @@ export class GitWorkbench {
 			}
 		}
 		if (jobs.length === 0) {
-			toasts.error('Nothing to stage', 'Select added or removed lines in the unstaged view');
+			toasts.error(t('domain.git.nothingToStage'), t('domain.git.unstagedViewHint'));
 			return;
 		}
 		await Promise.all(jobs);
@@ -861,7 +861,7 @@ export class GitWorkbench {
 			}
 		}
 		if (jobs.length === 0) {
-			toasts.error('Nothing to unstage', 'Select added or removed lines in the staged view');
+			toasts.error(t('domain.git.nothingToUnstage'), t('domain.git.stagedViewHint'));
 			return;
 		}
 		await Promise.all(jobs);
@@ -894,7 +894,10 @@ export class GitWorkbench {
 			this.diff = diff;
 			this.commitFileDiffPath = null;
 		} catch (e) {
-			toasts.error('Commit diff unavailable', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.git.commitDiffUnavailable'),
+				e instanceof Error ? e.message : undefined,
+			);
 		}
 		if (focusInput) this.focusKeyInput();
 	}
@@ -907,7 +910,10 @@ export class GitWorkbench {
 			this.diff = diff;
 			this.commitFileDiffPath = path;
 		} catch (e) {
-			toasts.error('Commit diff unavailable', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.git.commitDiffUnavailable'),
+				e instanceof Error ? e.message : undefined,
+			);
 		}
 	}
 
@@ -922,8 +928,8 @@ export class GitWorkbench {
 			this.terminalOpen = true;
 			this.layoutFocus = 'terminal';
 			toasts.info(
-				'Terminal opened',
-				`Run "${result.preview ?? ''}" directly in the repository terminal below.`,
+				t('domain.git.terminalOpened'),
+				t('domain.git.terminalOpenedDetail', { command: result.preview ?? '' }),
 			);
 			return;
 		}
@@ -935,7 +941,7 @@ export class GitWorkbench {
 	async runActionId(action: string): Promise<void> {
 		const spec = this.specFor(action);
 		if (spec && !spec.available) {
-			toasts.error('Action unavailable', spec.reason ?? action);
+			toasts.error(t('domain.git.actionUnavailable'), spec.reason ?? action);
 			return;
 		}
 		if (CLIENT_ONLY_ACTIONS.has(action)) {
@@ -1030,7 +1036,7 @@ export class GitWorkbench {
 	): Promise<void> {
 		const spec = this.specFor(action);
 		if (spec && !spec.available) {
-			toasts.error('Action unavailable', spec.reason ?? action);
+			toasts.error(t('domain.git.actionUnavailable'), spec.reason ?? action);
 			return;
 		}
 		if (spec?.params.includes('path') && !params.path) {
@@ -1041,7 +1047,7 @@ export class GitWorkbench {
 						? gitStore.selectedWorktree
 						: gitStore.selectedFile;
 			if (!selected) {
-				toasts.error('No file selected', 'Select a file in the Files panel first');
+				toasts.error(t('domain.git.noFileSelected'), t('domain.git.filesPanelHint'));
 				return;
 			}
 			params = { ...params, path: selected };
@@ -1069,12 +1075,12 @@ export class GitWorkbench {
 			this.pushActionLog(action, params, `failed: ${message}`);
 			gitStore.endAction(message);
 			toasts.push({
-				title: 'Git action failed',
+				title: t('domain.git.actionFailedTitle'),
 				description: message,
 				tone: 'danger',
 				timeout: 8000,
 				action: {
-					label: 'Open terminal',
+					label: t('domain.git.openTerminal'),
 					run: () => {
 						this.terminalOpen = true;
 						this.layoutFocus = 'terminal';
@@ -1108,7 +1114,7 @@ export class GitWorkbench {
 				tone: 'success',
 				timeout: 8000,
 				action: {
-					label: 'Redo',
+					label: t('domain.git.actionRedo'),
 					run: () => {
 						void this.runActionId('redo');
 					},
@@ -1129,7 +1135,7 @@ export class GitWorkbench {
 				tone: 'success',
 				timeout: 8000,
 				action: {
-					label: 'Reverse',
+					label: t('domain.git.actionReverse'),
 					run: () => {
 						void this.dispatchAction(reverse, reverseParams, undefined);
 					},
@@ -1144,7 +1150,7 @@ export class GitWorkbench {
 				tone: 'success',
 				timeout: 8000,
 				action: {
-					label: 'Undo',
+					label: t('domain.git.actionUndo'),
 					run: () => {
 						void this.runActionId('undo');
 					},
@@ -1183,7 +1189,10 @@ export class GitWorkbench {
 			this.commitsOffset += more.length;
 			this.commitsHasMore = more.length >= 50;
 		} catch (e) {
-			toasts.error('More commits unavailable', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.git.moreCommitsUnavailable'),
+				e instanceof Error ? e.message : undefined,
+			);
 		} finally {
 			this.commitsLoading = false;
 		}

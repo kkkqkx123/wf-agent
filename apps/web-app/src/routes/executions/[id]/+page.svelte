@@ -228,12 +228,12 @@
 		appendBusy = true;
 		try {
 			await appendAgentLoopInput(id, appendText.trim(), appendMode);
-			toasts.success(t('page.executionDetail.done', { label: 'append' }));
+			toasts.success(t('page.executionDetail.done', { label: t('page.executions.labelAppend') }));
 			appendText = '';
 			await load(id);
 		} catch (e) {
 			toasts.error(
-				t('page.executionDetail.failed', { label: 'append' }),
+				t('page.executionDetail.failed', { label: t('page.executions.labelAppend') }),
 				e instanceof Error ? e.message : undefined,
 			);
 		} finally {
@@ -247,11 +247,11 @@
 		controlBusy = true;
 		try {
 			await convertPendingToSteering(id);
-			toasts.success(t('page.executionDetail.done', { label: 'convert' }));
+			toasts.success(t('page.executionDetail.done', { label: t('page.executions.labelConvert') }));
 			await load(id);
 		} catch (e) {
 			toasts.error(
-				t('page.executionDetail.failed', { label: 'convert' }),
+				t('page.executionDetail.failed', { label: t('page.executions.labelConvert') }),
 				e instanceof Error ? e.message : undefined,
 			);
 		} finally {

@@ -177,9 +177,7 @@ export async function getTemplateDetail(id: string, kind: TemplateKind): Promise
 			}),
 		);
 	} else {
-		raw = await call<unknown>(
-			client.GET('/api/v1/workflows/{id}', { params: { path: { id } } }),
-		);
+		raw = await call<unknown>(client.GET('/api/v1/workflows/{id}', { params: { path: { id } } }));
 	}
 	requireData(raw, `Template ${describeCoordinate({ kind, id })}`);
 	if (kind === 'workflow') {
@@ -243,8 +241,7 @@ function workflowDefinitionDetail(id: string, raw: unknown): TemplateDetail {
 		template,
 		raw,
 		definitionJson: JSON.stringify(raw ?? null, null, 2),
-		version:
-			typeof record.version === 'string' && record.version ? record.version : null,
+		version: typeof record.version === 'string' && record.version ? record.version : null,
 	};
 }
 
@@ -318,13 +315,13 @@ async function registerLibraryTemplate(
 		kind === 'agent'
 			? await call<string>(client.POST('/api/v1/agent-definitions', { body }))
 			: await call<string>(
-				client.POST('/api/v1/workflows', {
-					body: { ...(body.definition ?? body), id: body.id ?? undefined } as Record<
-						string,
-						unknown
-					>,
-				}),
-			);
+					client.POST('/api/v1/workflows', {
+						body: { ...(body.definition ?? body), id: body.id ?? undefined } as Record<
+							string,
+							unknown
+						>,
+					}),
+				);
 	if (!saved) throw new Error(`Template registration returned no id for ${kind}`);
 	return saved;
 }

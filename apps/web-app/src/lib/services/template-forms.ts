@@ -1,4 +1,5 @@
 import type { TemplateKind } from '#lib/types/models';
+import { t } from '#lib/i18n';
 
 export interface TemplateFormField {
 	key: string;
@@ -9,31 +10,31 @@ export interface TemplateFormField {
 
 const NAME_FIELD: TemplateFormField = {
 	key: 'name',
-	label: 'Name',
+	label: t('domain.templateForm.name'),
 	required: true,
 	multiline: false,
 };
 const DESCRIPTION_FIELD: TemplateFormField = {
 	key: 'description',
-	label: 'Description',
+	label: t('domain.templateForm.description'),
 	required: false,
 	multiline: true,
 };
 const CATEGORY_FIELD: TemplateFormField = {
 	key: 'category',
-	label: 'Category',
+	label: t('domain.templateForm.category'),
 	required: false,
 	multiline: false,
 };
 const TAGS_FIELD: TemplateFormField = {
 	key: 'tags',
-	label: 'Tags (comma separated)',
+	label: t('domain.templateForm.tags'),
 	required: false,
 	multiline: false,
 };
 const VERSION_FIELD: TemplateFormField = {
 	key: 'version',
-	label: 'Version',
+	label: t('domain.templateForm.version'),
 	required: false,
 	multiline: false,
 };
@@ -52,7 +53,7 @@ export function templateFormFields(kind: TemplateKind): TemplateFormField[] {
 			NAME_FIELD,
 			{
 				key: 'node_type',
-				label: 'Node type',
+				label: t('domain.templateForm.nodeType'),
 				required: true,
 				multiline: false,
 			},
@@ -64,7 +65,7 @@ export function templateFormFields(kind: TemplateKind): TemplateFormField[] {
 			NAME_FIELD,
 			{
 				key: 'trigger_type',
-				label: 'Trigger type',
+				label: t('domain.templateForm.triggerType'),
 				required: true,
 				multiline: false,
 			},

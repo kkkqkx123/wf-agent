@@ -85,15 +85,14 @@ export function registerDefinitions(router: MockRouter): void {
 		node: structuredClone(templateDraftRecords.node),
 		trigger: structuredClone(templateDraftRecords.trigger),
 	};
-	const versionStore: Record<'node' | 'trigger', Record<string, typeof templateVersionRecords.node>> =
-		{
-			node: {},
-			trigger: {},
-		};
-	const lockStore = new Map<
-		string,
-		{ owner_id: string; owner_name: string; expires_at: number }
-	>();
+	const versionStore: Record<
+		'node' | 'trigger',
+		Record<string, typeof templateVersionRecords.node>
+	> = {
+		node: {},
+		trigger: {},
+	};
+	const lockStore = new Map<string, { owner_id: string; owner_name: string; expires_at: number }>();
 	let templateSeq = 0;
 	let usageSeq = 0;
 
@@ -127,9 +126,7 @@ export function registerDefinitions(router: MockRouter): void {
 		router.on('POST', `/api/v1/templates/${kind}/drafts`, (_p, _q, body) => {
 			const row = (body ?? {}) as Record<string, unknown>;
 			const id =
-				typeof row.id === 'string' && row.id
-					? row.id
-					: `draft-${kind}-${(templateSeq += 1)}`;
+				typeof row.id === 'string' && row.id ? row.id : `draft-${kind}-${(templateSeq += 1)}`;
 			const next: TemplateDraftRecord = {
 				id,
 				name: typeof row.name === 'string' ? row.name : id,
@@ -187,17 +184,12 @@ export function registerDefinitions(router: MockRouter): void {
 			pageView(templateStore[kind], +(query.limit ?? 50), +(query.offset ?? 0)),
 		);
 		router.on('GET', `/api/v1/templates/${kind}/{id}`, (params) => {
-			return (
-				findTemplate(kind, params.id) ??
-				camelToSnakeDeep(templateStore[kind][0])
-			);
+			return findTemplate(kind, params.id) ?? camelToSnakeDeep(templateStore[kind][0]);
 		});
 		router.on('POST', `/api/v1/templates/${kind}`, (_p, _q, body) => {
 			const row = (body ?? {}) as Record<string, unknown>;
 			const id =
-				typeof row.id === 'string' && row.id
-					? row.id
-					: `tpl-${kind}-${(templateSeq += 1)}`;
+				typeof row.id === 'string' && row.id ? row.id : `tpl-${kind}-${(templateSeq += 1)}`;
 			const next: TemplateRecord = {
 				id,
 				name: typeof row.name === 'string' ? row.name : id,
@@ -248,9 +240,7 @@ export function registerDefinitions(router: MockRouter): void {
 	// ---------- agent definitions (CRUD + dry-run validate) ----------
 	router.on('POST', '/api/v1/agent-definitions', (_p, _q, body) => {
 		const row = (body ?? {}) as { id?: unknown };
-		return typeof row.id === 'string' && row.id
-			? row.id
-			: `agent-${(templateSeq += 1)}`;
+		return typeof row.id === 'string' && row.id ? row.id : `agent-${(templateSeq += 1)}`;
 	});
 	router.on('PUT', '/api/v1/agent-definitions/{id}', (params) => params.id);
 	router.on('DELETE', '/api/v1/agent-definitions/{id}', () => true);

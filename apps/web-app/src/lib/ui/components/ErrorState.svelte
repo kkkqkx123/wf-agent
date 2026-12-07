@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { t } from '#lib/i18n';
 	import Button from './Button.svelte';
 	import EmptyState from './EmptyState.svelte';
 
@@ -17,7 +18,7 @@
 <EmptyState icon="alert-triangle" {title} {description} class={className}>
 	{#snippet actions()}
 		{#if onretry}
-			<Button variant="link" size="sm" onclick={onretry}>Retry</Button>
+			<Button variant="link" size="sm" onclick={onretry}>{t('common.retry')}</Button>
 		{/if}
 		{#if extra}
 			{@render extra()}

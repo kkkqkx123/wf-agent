@@ -58,8 +58,7 @@ function nodeStatus(execution: Execution, nodeId: string, index: number, order: 
 	if (execution.status === 'failed' && fixture.failedNodes.includes(nodeId)) return 'failed';
 	if (execution.currentNode === nodeId) return 'running';
 	const currentIndex = execution.currentNode ? order.indexOf(execution.currentNode) : -1;
-	const done =
-		execution.status === 'completed' ? order.length : Math.max(0, currentIndex);
+	const done = execution.status === 'completed' ? order.length : Math.max(0, currentIndex);
 	return index < done ? 'completed' : 'pending';
 }
 
@@ -99,8 +98,12 @@ export function executionNeighbors(
 ): { predecessors: string[]; successors: string[] } {
 	const edges = executionGraphEdges(id);
 	return {
-		predecessors: edges.filter((edge) => edge.target_node_id === nodeId).map((edge) => edge.source_node_id),
-		successors: edges.filter((edge) => edge.source_node_id === nodeId).map((edge) => edge.target_node_id),
+		predecessors: edges
+			.filter((edge) => edge.target_node_id === nodeId)
+			.map((edge) => edge.source_node_id),
+		successors: edges
+			.filter((edge) => edge.source_node_id === nodeId)
+			.map((edge) => edge.target_node_id),
 	};
 }
 
@@ -194,13 +197,11 @@ export function executionAnalysis(id: string): ExecutionAnalysis {
 	const critical = fixture?.criticalPath ?? nodes.map((node) => node.id);
 	const executed = nodes.filter((node) => node.status !== 'pending').length;
 	return {
-		slow_nodes: nodes
-			.slice(0, 3)
-			.map((node, index) => ({
-				node_id: node.id,
-				duration_ms: 45_000 + index * 12_000,
-				success: node.status !== 'failed',
-			})),
+		slow_nodes: nodes.slice(0, 3).map((node, index) => ({
+			node_id: node.id,
+			duration_ms: 45_000 + index * 12_000,
+			success: node.status !== 'failed',
+		})),
 		decision_points: nodes.filter((node) => node.node_type === 'decision').map((node) => node.id),
 		failed_nodes: failed,
 		critical_path: { nodes: critical, length: critical.length },

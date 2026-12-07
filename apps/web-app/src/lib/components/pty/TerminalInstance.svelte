@@ -35,15 +35,8 @@
 		refit: () => void;
 	}
 
-	let {
-		session,
-		store,
-		onConnect,
-		onSessionExited,
-		onConnectFailed,
-		register,
-		unregister,
-	}: Props = $props();
+	let { session, store, onConnect, onSessionExited, onConnectFailed, register, unregister }: Props =
+		$props();
 
 	// Snapshot the mount identity: live props can read null during teardown,
 	// and teardown must act on the session this instance was created with.

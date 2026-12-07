@@ -25,7 +25,11 @@ import {
 	getExecutionSlowNodes,
 } from '#lib/services/graph';
 import { getExecutionNodeTraces as nodeTracePage } from '#lib/services/node-trace';
-import { getExecutionLifecycle, loadRetentionSettings, scanRetention } from '#lib/services/retention';
+import {
+	getExecutionLifecycle,
+	loadRetentionSettings,
+	scanRetention,
+} from '#lib/services/retention';
 import { listAuthProviders } from '#lib/services/auth';
 import { getSkillContent, getToolDetail, executeTool } from '#lib/services/resources';
 import { getBackendDeployJob, listBackends, planBackendDeploy } from '#lib/services/backends';

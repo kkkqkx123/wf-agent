@@ -54,7 +54,10 @@
 			workspace.workspaceFiles = await getActorWorkspace(workspace.actor.trim());
 		} catch (e) {
 			console.error('Failed to load actor workspace:', e);
-			toasts.error('Workspace unavailable', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.files.workspaceUnavailable'),
+				e instanceof Error ? e.message : undefined,
+			);
 		}
 	}
 
@@ -107,10 +110,16 @@
 		try {
 			const { indexedCommits } = await rebuildIndex();
 			workspace.indexStatus = await getIndexStatus().catch(() => null);
-			toasts.success('Source index rebuilt', `${indexedCommits} commits indexed`);
+			toasts.success(
+				t('domain.files.indexRebuilt'),
+				t('domain.files.indexRebuiltDetail', { count: indexedCommits }),
+			);
 		} catch (e) {
 			console.error('Index rebuild failed:', e);
-			toasts.error('Index rebuild failed', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.files.indexRebuildFailed'),
+				e instanceof Error ? e.message : undefined,
+			);
 		} finally {
 			workspace.endAction();
 		}

@@ -342,7 +342,15 @@ export const executionGraphs: Record<string, ExecutionGraphFixture> = {
 			],
 		},
 		failedNodes: ['remediate'],
-		criticalPath: ['ingest-alert', 'correlate', 'classify', 'page-oncall', 'await-approval', 'remediate', 'resolve'],
+		criticalPath: [
+			'ingest-alert',
+			'correlate',
+			'classify',
+			'page-oncall',
+			'await-approval',
+			'remediate',
+			'resolve',
+		],
 	},
 	'wf-data-sync': {
 		graph: {

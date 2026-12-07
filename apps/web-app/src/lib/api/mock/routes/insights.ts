@@ -73,9 +73,7 @@ export function registerInsights(router: MockRouter): void {
 		return { ok: true };
 	});
 	router.on('GET', '/api/v1/storage/diagnose', () => camelToSnakeDeep(diagnostics));
-	router.on('GET', '/api/v1/system/code-context', () =>
-		camelToSnakeDeep(codeContextDiagnostic),
-	);
+	router.on('GET', '/api/v1/system/code-context', () => camelToSnakeDeep(codeContextDiagnostic));
 	router.on('GET', '/api/v1/storage/stats', () => ({
 		files: 128,
 		total_bytes: 4_120_000,
@@ -94,7 +92,9 @@ export function registerInsights(router: MockRouter): void {
 
 	// ---------- cross-source search + mentions ----------
 	router.on('GET', '/api/v1/search', (_p, query) => {
-		const q = String(query.q ?? '').trim().toLowerCase();
+		const q = String(query.q ?? '')
+			.trim()
+			.toLowerCase();
 		const types = String(query.types ?? '')
 			.split(',')
 			.map((entry) => entry.trim())
@@ -117,7 +117,9 @@ export function registerInsights(router: MockRouter): void {
 		};
 	});
 	router.on('GET', '/api/v1/mentions/search', (_p, query) => {
-		const q = String(query.q ?? '').trim().toLowerCase();
+		const q = String(query.q ?? '')
+			.trim()
+			.toLowerCase();
 		const kinds = String(query.kinds ?? '')
 			.split(',')
 			.map((entry) => entry.trim())

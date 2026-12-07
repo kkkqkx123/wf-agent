@@ -135,7 +135,10 @@
 			undoOpen = true;
 		} catch (e) {
 			console.error('Undo preview failed:', e);
-			toasts.error('Undo preview failed', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('domain.checkpoint.undoPreviewFailed'),
+				e instanceof Error ? e.message : undefined,
+			);
 		} finally {
 			undoPreviewLoading = false;
 			checkpointStore.endAction();
@@ -150,11 +153,14 @@
 			const restored = await applyUndoLastInput(preview.executionId);
 			undoOpen = false;
 			undoPreview = null;
-			toasts.success('Undone last input', `${restored} file(s) restored`);
+			toasts.success(
+				t('domain.checkpoint.undoneLastInput'),
+				t('domain.checkpoint.undoneDetail', { count: restored }),
+			);
 			checkpointStore.bump('chain');
 		} catch (e) {
 			console.error('Undo failed:', e);
-			toasts.error('Undo failed', e instanceof Error ? e.message : undefined);
+			toasts.error(t('domain.checkpoint.undoFailed'), e instanceof Error ? e.message : undefined);
 		} finally {
 			checkpointStore.endAction();
 		}

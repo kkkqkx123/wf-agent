@@ -32,7 +32,11 @@
 	type="button"
 	aria-label={label}
 	title={label}
-	class={cn(buttonClass(variant, compact ? 'icon-sm' : 'icon'), active && 'bg-[hsl(var(--state-selected))]', className)}
+	class={cn(
+		buttonClass(variant, compact ? 'icon-sm' : 'icon'),
+		active && 'bg-[hsl(var(--state-selected))]',
+		className,
+	)}
 	{...rest}
 >
 	<Icon name={icon} size={iconSize} />

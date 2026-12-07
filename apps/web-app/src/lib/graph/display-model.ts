@@ -6,6 +6,7 @@
  */
 
 import { browser } from '$app/env';
+import { t } from '#lib/i18n';
 import { nodePorts, parseStaticNodeType, type StaticNodeType } from './node-kind';
 
 export type GraphPreset = 'workflow' | 'decision' | 'execution';
@@ -86,7 +87,8 @@ export function renderKind(kind: string): NodeRenderKind {
 
 export type LegendEntry = {
 	label: string;
-	shape: 'ellipse' | 'diamond' | 'rounded' | 'hexagon' | 'line-solid' | 'line-dashed' | 'line-cycle';
+	shape:
+		'ellipse' | 'diamond' | 'rounded' | 'hexagon' | 'line-solid' | 'line-dashed' | 'line-cycle';
 	color: string;
 };
 
@@ -238,43 +240,67 @@ export function legendFor(preset: GraphPreset): LegendEntry[] {
 	};
 	const neutral = tone('--muted-foreground', TONE_FALLBACK.neutral);
 	const base: LegendEntry[] = [
-		{ label: 'Terminal', shape: 'ellipse', color: neutral },
-		{ label: 'Step', shape: 'rounded', color: neutral },
+		{ label: t('domain.graph.legendTerminal'), shape: 'ellipse', color: neutral },
+		{ label: t('domain.graph.legendStep'), shape: 'rounded', color: neutral },
 		{
-			label: 'Tool / LLM',
+			label: t('domain.graph.legendToolLlm'),
 			shape: 'hexagon',
 			color: tone('--info', TONE_FALLBACK.info),
 		},
-		{ label: 'Flow', shape: 'line-solid', color: neutral },
+		{ label: t('domain.graph.legendFlow'), shape: 'line-solid', color: neutral },
 		{
-			label: 'Conditional',
+			label: t('domain.graph.legendConditional'),
 			shape: 'line-dashed',
 			color: tone('--warning', TONE_FALLBACK.warning),
 		},
 		{
-			label: 'Cycle / back edge',
+			label: t('domain.graph.legendCycle'),
 			shape: 'line-cycle',
 			color: tone('--brand', TONE_FALLBACK.warning),
 		},
 	];
 	if (preset === 'decision') {
 		base.push({
-			label: 'Error',
+			label: t('domain.graph.legendError'),
 			shape: 'diamond',
 			color: tone('--destructive', TONE_FALLBACK.danger),
 		});
 	}
 	if (preset === 'execution') {
 		base.push(
-			{ label: 'Running', shape: 'rounded', color: tone('--running', TONE_FALLBACK.running) },
-			{ label: 'Failed', shape: 'rounded', color: tone('--destructive', TONE_FALLBACK.danger) },
-			{ label: 'Executed', shape: 'rounded', color: tone('--success', TONE_FALLBACK.success) },
-			{ label: 'Critical path', shape: 'rounded', color: tone('--warning', TONE_FALLBACK.warning) },
-			{ label: 'Slow', shape: 'rounded', color: tone('--warning', TONE_FALLBACK.warning) },
-			{ label: 'Decision', shape: 'diamond', color: tone('--info', TONE_FALLBACK.info) },
-			{ label: 'Pending', shape: 'rounded', color: neutral },
 			{
-				label: 'Failed branch',
+				label: t('domain.graph.legendRunning'),
+				shape: 'rounded',
+				color: tone('--running', TONE_FALLBACK.running),
+			},
+			{
+				label: t('domain.graph.legendFailed'),
+				shape: 'rounded',
+				color: tone('--destructive', TONE_FALLBACK.danger),
+			},
+			{
+				label: t('domain.graph.legendExecuted'),
+				shape: 'rounded',
+				color: tone('--success', TONE_FALLBACK.success),
+			},
+			{
+				label: t('domain.graph.legendCriticalPath'),
+				shape: 'rounded',
+				color: tone('--warning', TONE_FALLBACK.warning),
+			},
+			{
+				label: t('domain.graph.legendSlow'),
+				shape: 'rounded',
+				color: tone('--warning', TONE_FALLBACK.warning),
+			},
+			{
+				label: t('domain.graph.legendDecision'),
+				shape: 'diamond',
+				color: tone('--info', TONE_FALLBACK.info),
+			},
+			{ label: t('domain.graph.legendPending'), shape: 'rounded', color: neutral },
+			{
+				label: t('domain.graph.legendFailedBranch'),
 				shape: 'line-dashed',
 				color: tone('--destructive', TONE_FALLBACK.danger),
 			},

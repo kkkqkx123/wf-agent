@@ -6,6 +6,17 @@
 // below (brand name, format/boolean literals, language endonyms).
 // Unreferenced keys are warnings (exit 0); pass --strict to fail on them,
 // since a key added ahead of its call site is a normal intermediate state.
+//
+// Scope: every .svelte/.svelte.ts/.ts file under src except the generated
+// paraglide output, preview fixtures, API mocks and tests. Markup rules
+// (text nodes, attributes) apply to .svelte files only; code rules (object
+// literal labels, prop defaults, toast titles) apply to all three.
+//
+// Known boundary (kept out deliberately, review by hand): string literals
+// inside template expressions (e.g. ternary branches), dynamic toast/detail
+// arguments that pass backend or validator messages through (e.message,
+// describeFailure(), problems.join()), and interpolated filename/count
+// fragments. The toast rule only inspects the first argument.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -18,38 +29,60 @@ const strict = process.argv.includes('--strict');
 // language by convention).
 const VALUE_ALLOWLIST = new Set(['wf-agent', 'JSON', 'true', 'false', 'English', '中文']);
 
+// Preview fixtures and API mocks carry deliberately untranslated sample
+// content; tests assert on literal strings by design.
+function skipped(full) {
+	const rel = path.relative(root, full);
+	const segments = rel.split(path.sep);
+	if (segments.includes('paraglide')) return true;
+	if (segments.includes('fixtures') || segments.includes('mock')) return true;
+	if (full.endsWith('.test.ts') || full.endsWith('.test.svelte')) return true;
+	return false;
+}
+
 function walk(dir, out = []) {
 	for (const entry of readdirSync(dir)) {
 		const full = path.join(dir, entry);
 		if (statSync(full).isDirectory()) {
-			if (entry === 'paraglide') continue;
 			walk(full, out);
-		} else if (full.endsWith('.svelte')) {
-			const rel = path.relative(root, full);
-			if (rel.startsWith(`src${path.sep}routes`) || rel.startsWith(`src${path.sep}lib${path.sep}components`)) {
-				out.push(full);
-			}
+		} else if (
+			(full.endsWith('.svelte') || full.endsWith('.svelte.ts') || full.endsWith('.ts')) &&
+			!skipped(full)
+		) {
+			out.push(full);
 		}
 	}
 	return out;
 }
 
 const TEXT_NODE = />([A-Za-z][^<>{}]{2,})</g;
-const ATTR_LITERAL = /(?:aria-label|title|placeholder)="([A-Z][^"]*)"/g;
-const PROP_LITERAL = /(?:label|header):\s*['"]([A-Z][^'"]*)['"]/g;
+const ATTR_LITERAL = /(?:aria-label|aria-description|title|placeholder|alt|value)="([A-Z][^"]*)"/g;
+const PROP_LITERAL = /(?:label|header|title|description):\s*['"]([A-Z][^'"]*)['"]/g;
+const PROP_DEFAULT =
+	/(?:title|label|ariaLabel|description|discardLabel|saveLabel|cancelLabel|confirmLabel|emptyLabel|placeholderText|message)\s*=\s*['"]([A-Z][^'"]*)['"]/g;
+const TOAST_LITERAL = /toasts\.(?:success|error|info|warning)\(\s*(['"])([A-Za-z])/g;
+
+function report(rel, index, value) {
+	if (!VALUE_ALLOWLIST.has(value)) {
+		console.error(`${rel}:${index + 1}: hardcoded UI string "${value}"`);
+		return 1;
+	}
+	return 0;
+}
 
 let errors = 0;
 for (const file of walk(srcDir)) {
 	const rel = path.relative(root, file);
+	const isMarkup = file.endsWith('.svelte');
 	const lines = readFileSync(file, 'utf8').split('\n');
 	lines.forEach((line, index) => {
-		for (const pattern of [TEXT_NODE, ATTR_LITERAL, PROP_LITERAL]) {
+		const patterns = isMarkup
+			? [TEXT_NODE, ATTR_LITERAL, PROP_LITERAL, PROP_DEFAULT, TOAST_LITERAL]
+			: [PROP_LITERAL, PROP_DEFAULT, TOAST_LITERAL];
+		for (const pattern of patterns) {
 			pattern.lastIndex = 0;
 			for (const match of line.matchAll(pattern)) {
-				if (!VALUE_ALLOWLIST.has(match[1])) {
-					console.error(`${rel}:${index + 1}: hardcoded UI string "${match[1]}"`);
-					errors += 1;
-				}
+				errors += report(rel, index, match[match.length - 1]);
 			}
 		}
 	});
@@ -69,7 +102,7 @@ const sources = [];
 	for (const entry of readdirSync(dir)) {
 		const full = path.join(dir, entry);
 		if (statSync(full).isDirectory()) {
-			if (entry === 'paraglide') continue;
+			if (path.basename(full) === 'paraglide') continue;
 			collect(full);
 		} else if (full.endsWith('.svelte') || full.endsWith('.ts')) {
 			sources.push(readFileSync(full, 'utf8'));

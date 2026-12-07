@@ -43,7 +43,7 @@ function codeSpans(text: string): Array<{ start: number; end: number }> {
 				inFence = false;
 				fenceStart = -1;
 			}
-		i += 3;
+			i += 3;
 			continue;
 		}
 		if (!inFence && text[i] === '`' && !isEscaped(i)) {
@@ -55,7 +55,7 @@ function codeSpans(text: string): Array<{ start: number; end: number }> {
 				inInline = false;
 				inlineStart = -1;
 			}
-		i += 1;
+			i += 1;
 			continue;
 		}
 		i += 1;

@@ -659,7 +659,7 @@ export class ChatSessionController {
 		const text = message.text.trim();
 		if (!text && message.attachments.length === 0 && message.images.length === 0) return false;
 		if (this.viewKind === 'tree' && this.tree.busy) {
-			toasts.info('The tree turn is still running; wait for it to finish');
+			toasts.info(t('chat.session.treeTurnRunning'));
 			return false;
 		}
 		if (chatStream.active) {
@@ -674,31 +674,34 @@ export class ChatSessionController {
 			) {
 				const loopId = this.activeAgentLoopId;
 				void appendAgentLoopInput(loopId, text, 'followup')
-					.then(() => toasts.success('input appended to the running agent'))
-					.catch((e) => toasts.error('append failed', e instanceof Error ? e.message : undefined));
+					.then(() => toasts.success(t('chat.session.inputAppended')))
+					.catch((e) =>
+						toasts.error(
+							t('chat.session.appendFailed'),
+							e instanceof Error ? e.message : undefined,
+						),
+					);
 				return true;
 			}
 			if (message.attachments.length > 0 || message.images.length > 0) {
-				toasts.info('The turn is still running; files wait for it to finish');
+				toasts.info(t('chat.session.turnRunningFilesWait'));
 			}
 			return false;
 		}
 		if (!this.model.trim()) {
-			toasts.error('Choose a model before sending');
+			toasts.error(t('chat.session.chooseModel'));
 			return false;
 		}
 		if (this.executionType === 'workflow' && !this.workflowId.trim()) {
-			toasts.error('Choose a workflow before sending');
+			toasts.error(t('chat.session.chooseWorkflow'));
 			return false;
 		}
 		if (this.executionType === 'workflow' && message.images.length > 0) {
-			toasts.error(
-				'Remove staged images before running a workflow; switch to an agent turn to send them',
-			);
+			toasts.error(t('chat.session.workflowImagesBlocked'));
 			return false;
 		}
 		if (this.executionType === 'tree' && message.attachments.length > 0) {
-			toasts.error('Tree turns accept text and images only; remove staged files first');
+			toasts.error(t('chat.session.treeFilesBlocked'));
 			return false;
 		}
 		// The fenced scope only fences agent turns; any other executor drops
@@ -771,12 +774,12 @@ export class ChatSessionController {
 				return;
 			}
 		}
-		toasts.error('No user message to retry');
+		toasts.error(t('chat.session.noMessageRetry'));
 	}
 
 	recordFeedback(kind: 'up' | 'down'): void {
-		if (kind === 'up') toasts.success('Thanks for the feedback');
-		else toasts.info('Feedback recorded, will improve');
+		if (kind === 'up') toasts.success(t('chat.session.feedbackThanks'));
+		else toasts.info(t('chat.session.feedbackNoted'));
 	}
 
 	/**
@@ -823,7 +826,7 @@ export class ChatSessionController {
 		try {
 			await respondToolApproval(interaction.id, approved, reason);
 		} catch {
-			toasts.error('Could not submit the approval');
+			toasts.error(t('chat.session.approvalFailed'));
 			return false;
 		}
 		this.refreshInteractions(true);
@@ -838,7 +841,7 @@ export class ChatSessionController {
 		try {
 			await respondToQuestions(interaction.id, answers);
 		} catch {
-			toasts.error('Could not submit the answer');
+			toasts.error(t('chat.session.answerFailed'));
 			return false;
 		}
 		this.refreshInteractions(true);
@@ -850,7 +853,7 @@ export class ChatSessionController {
 		try {
 			await cancelInteractionRequest(interaction.id);
 		} catch {
-			toasts.error('Could not cancel the interaction');
+			toasts.error(t('chat.session.cancelFailed'));
 			return false;
 		}
 		this.refreshInteractions(true);
@@ -1154,7 +1157,7 @@ export class ChatSessionController {
 	async runTree(content: string, images: ImageAttachment[] = []): Promise<void> {
 		const model = this.model.trim();
 		if (!model) {
-			toasts.error('Choose a model before sending');
+			toasts.error(t('chat.session.chooseModel'));
 			return;
 		}
 		let sessionId = this.selectedId;
@@ -1180,7 +1183,7 @@ export class ChatSessionController {
 			message: content,
 			...(images.length > 0 ? { images: images.map(toImagePayload) } : {}),
 		});
-		if (!sent) toasts.error(this.tree.error || 'Tree turn could not be started');
+		if (!sent) toasts.error(this.tree.error || t('chat.session.treeStartFailed'));
 	}
 
 	/** Load the declared input variables for one workflow and prefill
@@ -1241,9 +1244,7 @@ export class ChatSessionController {
 	): Promise<void> {
 		const workflowId = this.workflowId.trim();
 		if (images.length > 0) {
-			toasts.error(
-				'Remove staged images before running a workflow; switch to an agent turn to send them',
-			);
+			toasts.error(t('chat.session.workflowImagesBlocked'));
 			return;
 		}
 		const signal = chatStream.start(this.selectedId ?? NEW_SESSION, {
@@ -1251,7 +1252,7 @@ export class ChatSessionController {
 			model: this.model.trim(),
 		});
 		if (!workflowId) {
-			toasts.error('Choose a workflow before sending');
+			toasts.error(t('chat.session.chooseWorkflow'));
 			return;
 		}
 		if (this.workflowLoadedId !== workflowId) {

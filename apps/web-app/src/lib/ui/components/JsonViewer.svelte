@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n';
 	import Icon from '../icons/Icon.svelte';
 	import { cn } from '../cn';
 
@@ -48,7 +49,7 @@
 				size={12}
 				class={cn('transition-transform duration-150', open && 'rotate-180')}
 			/>
-			{open ? 'Collapse' : 'Expand'}
+			{open ? t('common.collapse') : t('common.expand')}
 			{#if truncated}
 				<span class="font-mono tabular-nums">
 					{shown.length}/{text.length}
@@ -58,10 +59,10 @@
 		{#if open}
 			<pre
 				class="max-h-48 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-micro break-words whitespace-pre-wrap text-foreground">{shown}{#if truncated}<span
-						class="text-muted-foreground">… truncated</span
+						class="text-muted-foreground">… {t('common.truncated')}</span
 					>{/if}</pre>
 		{/if}
 	</div>
 {:else}
-	<p class="font-mono text-micro text-muted-foreground">No content recorded</p>
+	<p class="font-mono text-micro text-muted-foreground">{t('common.noContentRecorded')}</p>
 {/if}

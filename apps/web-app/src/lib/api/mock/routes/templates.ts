@@ -50,9 +50,7 @@ export function registerTemplates(router: MockRouter): void {
 	// for every kind, matching the backend envelope shape.
 	router.on('POST', '/api/v1/templates/library/{id}/clone', (params, _query, body) => {
 		const kind =
-			body && typeof body === 'object' && typeof body.kind === 'string'
-				? body.kind
-				: 'workflow';
+			body && typeof body === 'object' && typeof body.kind === 'string' ? body.kind : 'workflow';
 		return { id: `${params.id}-clone`, kind };
 	});
 }

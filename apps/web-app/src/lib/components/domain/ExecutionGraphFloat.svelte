@@ -178,9 +178,13 @@
 				<Progress value={execution.progress} tone={progressTone} />
 			</div>
 			<div class="mt-1.5 flex items-center justify-between gap-2">
-				<p class="min-w-0 truncate font-mono text-micro text-muted-foreground" title={execution.currentNode ?? ''}>
+				<p
+					class="min-w-0 truncate font-mono text-micro text-muted-foreground"
+					title={execution.currentNode ?? ''}
+				>
 					{#if isLive}
-						<span class="mr-1 inline-block h-1.5 w-1.5 animate-pulse-dot rounded-full bg-running"></span>
+						<span class="mr-1 inline-block h-1.5 w-1.5 animate-pulse-dot rounded-full bg-running"
+						></span>
 					{/if}
 					{execution.currentNode ?? t('domain.inspector.noActiveNode')}
 				</p>
@@ -221,9 +225,7 @@
 					{#if isLive}
 						<span class="flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
 							<span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-running"></span>
-							{liveCount > 0
-								? t('domain.inspector.liveNodes', { count: liveCount })
-								: streamState}
+							{liveCount > 0 ? t('domain.inspector.liveNodes', { count: liveCount }) : streamState}
 						</span>
 					{/if}
 				</div>
@@ -269,7 +271,10 @@
 					</button>
 				</div>
 				{#if definitionLabel}
-					<p class="mt-0.5 truncate font-mono text-micro text-muted-foreground" title={definitionLabel}>
+					<p
+						class="mt-0.5 truncate font-mono text-micro text-muted-foreground"
+						title={definitionLabel}
+					>
 						{t('domain.float.templateLabel', { label: definitionLabel })}
 					</p>
 				{/if}
@@ -311,16 +316,16 @@
 				{:else}
 					<GraphCanvas
 						bind:this={canvas}
-						nodes={nodes}
-						edges={edges}
+						{nodes}
+						{edges}
 						preset="execution"
-						selectedId={selectedId}
-						pulseIds={pulseIds}
-						failedIds={failedIds}
-						criticalIds={criticalIds}
-						heatTierById={heatTierById}
-						decisionIds={decisionIds}
-						tooltipLabels={tooltipLabels}
+						{selectedId}
+						{pulseIds}
+						{failedIds}
+						{criticalIds}
+						{heatTierById}
+						{decisionIds}
+						{tooltipLabels}
 						minimap="off"
 						heightClass={compact ? 'h-40' : 'h-56'}
 						onselect={handleSelect}
@@ -328,7 +333,9 @@
 					/>
 				{/if}
 			</div>
-			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2.5 py-2 text-micro text-muted-foreground">
+			<div
+				class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2.5 py-2 text-micro text-muted-foreground"
+			>
 				<span class="tabular-nums" title={t('domain.float.executedHint')}>
 					{t('domain.float.executedCount', { count: executedCount })}
 				</span>

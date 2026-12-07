@@ -63,14 +63,16 @@ export interface RetentionReport {
 export interface RestorePlan {
 	execution_id: string;
 	action: string;
-	[ key: string ]: unknown;
+	[key: string]: unknown;
 }
 
 export async function loadRetentionSettings(): Promise<RetentionSettings> {
 	return call<RetentionSettings>(client.GET('/api/v1/system/retention'));
 }
 
-export async function saveRetentionSettings(settings: RetentionSettings): Promise<RetentionSettings> {
+export async function saveRetentionSettings(
+	settings: RetentionSettings,
+): Promise<RetentionSettings> {
 	return call<RetentionSettings>(
 		client.PUT('/api/v1/system/retention', { body: settings as unknown }),
 	);

@@ -27,7 +27,11 @@
 </script>
 
 <section
-	class={cn(SURFACE_PANEL, interactive && 'transition-colors hover:border-[hsl(var(--border-strong))]', className)}
+	class={cn(
+		SURFACE_PANEL,
+		interactive && 'transition-colors hover:border-[hsl(var(--border-strong))]',
+		className,
+	)}
 >
 	{#if title || actions}
 		<header

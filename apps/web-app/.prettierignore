@@ -6,4 +6,9 @@ coverage
 src/lib/api/schema.d.ts
 src/lib/utils/language-aliases.generated.ts
 project.inlang/cache
+# Inlang toolchain scaffolding (generated, git-ignored, hand-editing fights
+# the tool): kept out of formatting. settings.json stays checked.
+project.inlang/.lix
+project.inlang/.meta.json
+project.inlang/README.md
 pnpm-lock.yaml

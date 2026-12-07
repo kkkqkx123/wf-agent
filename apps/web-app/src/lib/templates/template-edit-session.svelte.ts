@@ -33,6 +33,7 @@ import {
 import type { TemplateEditTab, TemplateKind } from '#lib/types/models';
 import { DEFAULT_NODE_TYPE, normalizeNodeType } from '#lib/graph/node-kind';
 import { nodeInsertStore } from '#lib/stores/node-insert.svelte';
+import { t } from '#lib/i18n';
 import { toasts } from '#lib/stores/toast.svelte';
 import { slugify } from '#lib/utils/format';
 
@@ -40,10 +41,10 @@ export const VIEWS = ['preview', 'edit', 'graph'] as const;
 export type DetailView = (typeof VIEWS)[number];
 
 const KIND_OPTIONS = [
-	{ value: 'node', label: 'Node' },
-	{ value: 'trigger', label: 'Trigger' },
-	{ value: 'agent', label: 'Agent' },
-	{ value: 'workflow', label: 'Workflow' },
+	{ value: 'node', label: t('page.templates.tabNode') },
+	{ value: 'trigger', label: t('page.templates.tabTrigger') },
+	{ value: 'agent', label: t('page.templates.tabAgent') },
+	{ value: 'workflow', label: t('page.templates.tabWorkflow') },
 ];
 
 /**
@@ -155,13 +156,13 @@ export class TemplateEditController {
 	viewItems = $derived(
 		this.kind === 'workflow'
 			? [
-					{ id: 'preview', label: 'Preview' },
-					{ id: 'edit', label: 'Edit' },
-					{ id: 'graph', label: 'Graph' },
+					{ id: 'preview', label: t('domain.templateEdit.viewPreview') },
+					{ id: 'edit', label: t('domain.templateEdit.viewEdit') },
+					{ id: 'graph', label: t('domain.templateEdit.graph') },
 				]
 			: [
-					{ id: 'preview', label: 'Preview' },
-					{ id: 'edit', label: 'Edit' },
+					{ id: 'preview', label: t('domain.templateEdit.viewPreview') },
+					{ id: 'edit', label: t('domain.templateEdit.viewEdit') },
 				],
 	);
 
@@ -240,8 +241,8 @@ export class TemplateEditController {
 		const ok = await store.acquire();
 		if (!ok) {
 			toasts.warning(
-				'Template is being edited',
-				`Held by ${store.displayHolder}. Canvas is read-only until the lock is free.`,
+				t('page.templates.editLockedTitle'),
+				t('page.templates.editLockedDetail', { holder: store.displayHolder }),
 			);
 		}
 	}
@@ -324,7 +325,7 @@ export class TemplateEditController {
 		}
 		const reason = store.connect(source, target);
 		if (reason) {
-			toasts.info('Cannot connect', reason);
+			toasts.info(t('page.templates.cannotConnect'), reason);
 			return;
 		}
 		store.selectedId = target;
@@ -337,7 +338,10 @@ export class TemplateEditController {
 	handleTemplateDeleteGroups(ids: string[]): void {
 		const store = this.templateEditStore;
 		for (const id of ids) store.removeGroup(id);
-		toasts.info('Groups deleted', `${ids.length} group(s) removed from the canvas.`);
+		toasts.info(
+			t('page.templates.groupsDeleted'),
+			t('page.templates.groupsDeletedDetail', { count: ids.length }),
+		);
 	}
 
 	editedPayload(parsed: unknown): unknown {
@@ -373,7 +377,7 @@ export class TemplateEditController {
 		const error = this.session.syntaxError;
 		if (error || value === undefined) {
 			this.syntaxError = error;
-			toasts.error('Template invalid', 'Fix the JSON syntax first.');
+			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixJsonSyntax'));
 			return false;
 		}
 		let definition: Record<string, unknown>;
@@ -384,7 +388,7 @@ export class TemplateEditController {
 					: Date.now().toString(36);
 			definition = this.buildBackendDefinition(value, `template-check-${suffix}`);
 		} catch (e) {
-			toasts.error('Template invalid', e instanceof Error ? e.message : undefined);
+			toasts.error(t('page.templates.invalidTitle'), e instanceof Error ? e.message : undefined);
 			return false;
 		}
 		this.draftBusy = true;
@@ -395,13 +399,16 @@ export class TemplateEditController {
 			this.serverIssues = serverTemplateIssues(issues, this.session.topology().nodes);
 			this.validatedText = this.editText;
 			if (issues.length > 0) {
-				toasts.warning(`Server reports ${issues.length} issue(s)`);
+				toasts.warning(t('page.templates.serverIssues', { count: issues.length }));
 				return false;
 			}
-			if (!options?.quiet) toasts.success('Server validation passed');
+			if (!options?.quiet) toasts.success(t('page.templates.validationPassed'));
 			return true;
 		} catch (e) {
-			toasts.error('Server validation failed', e instanceof Error ? e.message : undefined);
+			toasts.error(
+				t('page.templates.validationFailed'),
+				e instanceof Error ? e.message : undefined,
+			);
 			return false;
 		} finally {
 			if (draftId !== null) {
@@ -437,12 +444,15 @@ export class TemplateEditController {
 		const kind = this.kind;
 		if (!kind) return;
 		if (this.lockStore && !this.lockStore.canWrite) {
-			toasts.warning('Save blocked', `Held by ${this.lockStore.displayHolder}.`);
+			toasts.warning(
+				t('page.templates.saveBlocked'),
+				t('page.templates.saveBlockedDetail', { holder: this.lockStore.displayHolder }),
+			);
 			return;
 		}
 		const valid = await this.runValidate();
 		if (!valid) {
-			toasts.error('Template invalid', 'Fix the reported issues first.');
+			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixIssuesFirst'));
 			return;
 		}
 		// The dry-run gate already ran inside runValidate for every kind.
@@ -476,7 +486,7 @@ export class TemplateEditController {
 					});
 					if (!savedId) savedId = id;
 				}
-				toasts.success('Template created');
+				toasts.success(t('page.templates.created'));
 				await goto(
 					resolve('/templates/[kind]/[id]', {
 						kind: this.createKind,
@@ -492,21 +502,24 @@ export class TemplateEditController {
 				);
 				await replaceWorkflow(this.routeIdParam, { ...definition, id: this.routeIdParam });
 				await this.saveTemplateLayout().catch((e) => {
-					toasts.warning('Layout save failed', e instanceof Error ? e.message : undefined);
+					toasts.warning(
+						t('page.templates.layoutSaveFailed'),
+						e instanceof Error ? e.message : undefined,
+					);
 				});
-				toasts.success('Template saved');
+				toasts.success(t('page.templates.saved'));
 				this.session.markClean();
 				this.exitEdit();
 				await this.context.loadDetail(kind, this.routeIdParam, 'preview');
 			} else {
 				await saveTemplate(kind, this.routeIdParam, this.editedPayload(value));
-				toasts.success('Template saved');
+				toasts.success(t('page.templates.saved'));
 				this.session.markClean();
 				this.exitEdit();
 				await this.context.loadDetail(kind, this.routeIdParam, 'preview');
 			}
 		} catch (e) {
-			toasts.error('Save failed', e instanceof Error ? e.message : undefined);
+			toasts.error(t('common.saveFailed'), e instanceof Error ? e.message : undefined);
 		} finally {
 			this.saveBusy = false;
 		}
@@ -521,10 +534,10 @@ export class TemplateEditController {
 			// answers the new entry id; no per-kind branching is needed.
 			const newId = await cloneTemplate(detail.template.id, kind, `${detail.template.name} (copy)`);
 			void recordTemplateUsage(detail.template.id).catch(() => undefined);
-			toasts.success('Template cloned');
+			toasts.success(t('page.templates.cloned'));
 			await goto(resolve('/templates/[kind]/[id]', { kind, id: newId }));
 		} catch (e) {
-			toasts.error('Clone failed', e instanceof Error ? e.message : undefined);
+			toasts.error(t('page.templates.cloneFailed'), e instanceof Error ? e.message : undefined);
 		}
 	}
 
@@ -534,9 +547,9 @@ export class TemplateEditController {
 		try {
 			await exportTemplate(kind, this.routeIdParam);
 			void recordTemplateUsage(this.routeIdParam).catch(() => undefined);
-			toasts.success('Template exported');
+			toasts.success(t('page.templates.exported'));
 		} catch (e) {
-			toasts.error('Export failed', e instanceof Error ? e.message : undefined);
+			toasts.error(t('page.templates.exportFailed'), e instanceof Error ? e.message : undefined);
 		}
 	}
 
@@ -553,10 +566,10 @@ export class TemplateEditController {
 			} else {
 				await deleteTemplate(kind, this.routeIdParam);
 			}
-			toasts.success('Template deleted');
+			toasts.success(t('page.templates.deleted'));
 			await this.backToLibrary();
 		} catch (e) {
-			toasts.error('Delete failed', e instanceof Error ? e.message : undefined);
+			toasts.error(t('page.templates.deleteFailed'), e instanceof Error ? e.message : undefined);
 		} finally {
 			this.deleteArmed = false;
 		}
@@ -608,7 +621,7 @@ export class TemplateEditController {
 		if (issues.length > 0) {
 			this.serverIssues = issues;
 			this.validationState = 'invalid';
-			toasts.error('Template invalid', 'Fix the reported issues before inserting it.');
+			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixInsertIssues'));
 			return;
 		}
 		const target = targetWorkflowId?.trim() || null;
@@ -619,10 +632,8 @@ export class TemplateEditController {
 			sourceTemplateId: this.routeIdParam,
 		});
 		toasts.success(
-			`${detail.template.name} queued`,
-			target
-				? 'Opening the target definition in graph mode.'
-				: 'Open a workflow definition and enter graph mode to place it.',
+			t('page.templates.nodeQueuedTitle', { name: detail.template.name }),
+			target ? t('page.templates.openingTargetGraph') : t('page.templates.openWorkflowGraph'),
 		);
 		if (target) {
 			void goto(
@@ -645,15 +656,15 @@ export class TemplateEditController {
 		if (!pendingInsert) return;
 		if (this.lockStore && !this.lockStore.canWrite) {
 			toasts.warning(
-				'Insert deferred',
-				`Held by ${this.lockStore.displayHolder}. The queued node stays available.`,
+				t('page.templates.insertDeferred'),
+				t('page.templates.insertDeferredDetail', { holder: this.lockStore.displayHolder }),
 			);
 			return;
 		}
 		if (pendingInsert.targetWorkflowId && pendingInsert.targetWorkflowId !== this.routeIdParam) {
 			toasts.info(
-				`Node queued for ${pendingInsert.targetWorkflowId}`,
-				'Open the target definition to place it.',
+				t('page.templates.nodeQueuedFor', { target: pendingInsert.targetWorkflowId }),
+				t('page.templates.placeTargetDetail'),
 			);
 			return;
 		}

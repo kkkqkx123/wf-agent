@@ -73,26 +73,30 @@ export function registerExecutions(router: MockRouter): void {
 	router.on('GET', '/api/v1/executions/{id}/graph/path-stats', (params) =>
 		executionPathStats(params.id),
 	);
-	router.on('GET', '/api/v1/executions/{id}/nodes', (params) =>
-		executionNodeTraces(params.id),
-	);
+	router.on('GET', '/api/v1/executions/{id}/nodes', (params) => executionNodeTraces(params.id));
 	router.on('GET', '/api/v1/executions/{id}/nodes/{nodeId}/input-context', (params) =>
 		executionInputContext(params.id, params.nodeId),
 	);
 	router.on('GET', '/api/v1/executions/{id}/llm-reasoning-path/{nodeId}', (params) =>
 		executionReasoningSteps(params.nodeId),
 	);
-	router.on('GET', '/api/v1/executions/{id}/failed-nodes', (params) =>
-		executionAnalysis(params.id).failed_nodes,
+	router.on(
+		'GET',
+		'/api/v1/executions/{id}/failed-nodes',
+		(params) => executionAnalysis(params.id).failed_nodes,
 	);
-	router.on('GET', '/api/v1/executions/{id}/analysis/slow-nodes', (params) =>
-		executionAnalysis(params.id).slow_nodes,
+	router.on(
+		'GET',
+		'/api/v1/executions/{id}/analysis/slow-nodes',
+		(params) => executionAnalysis(params.id).slow_nodes,
 	);
 	router.on('GET', '/api/v1/executions/{id}/analysis/decision-points', (params) =>
 		executionAnalysis(params.id).decision_points.map((nodeId) => ({ node_id: nodeId })),
 	);
-	router.on('GET', '/api/v1/executions/{id}/analysis/efficiency', (params) =>
-		executionAnalysis(params.id).efficiency,
+	router.on(
+		'GET',
+		'/api/v1/executions/{id}/analysis/efficiency',
+		(params) => executionAnalysis(params.id).efficiency,
 	);
 	router.on('GET', '/api/v1/executions/{id}/analysis/paths', (params) => ({
 		critical_path: executionAnalysis(params.id).critical_path,
@@ -250,8 +254,7 @@ export function registerExecutions(router: MockRouter): void {
 		const failed = execution.status === 'failed' ? fixture.failedNodes : [];
 		const order = fixture.graph.nodes.map((node) => node.id);
 		const currentIndex = execution.currentNode ? order.indexOf(execution.currentNode) : -1;
-		const done =
-			execution.status === 'completed' ? order.length : Math.max(0, currentIndex);
+		const done = execution.status === 'completed' ? order.length : Math.max(0, currentIndex);
 		const nodes = fixture.graph.nodes.map((node, index) => {
 			if (execution.status === 'queued') return { ...node, status: 'pending' };
 			if (failed.includes(node.id)) return { ...node, status: 'failed' };

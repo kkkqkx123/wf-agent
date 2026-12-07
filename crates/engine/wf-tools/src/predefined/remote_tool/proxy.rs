@@ -418,12 +418,7 @@ fn grep_search_handler(
             for (file, matches) in &grouped {
                 out.push_str(&format!("# {}\n", file));
                 for (num, text) in matches {
-                    let line = if text.len() > 500 {
-                        format!("{} [truncated...]", &text[..500])
-                    } else {
-                        text.clone()
-                    };
-                    out.push_str(&format!("   {} | {}\n", num, line));
+                    out.push_str(&format!("   {} | {}\n", num, text));
                 }
                 out.push_str("----\n");
             }

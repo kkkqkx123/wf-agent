@@ -460,12 +460,8 @@ pub async fn execute_tool_call(
 
     let (message, ok) = match result {
         Ok(exec_result) if exec_result.success => {
-            let content = exec_result
-                .result
-                .as_ref()
-                .map(|v| v.to_string())
-                .unwrap_or_default();
-            let mut message = tool_result_message(&call.id, &tool_name, content, false);
+            let mut message =
+                wf_tools::tool_output::message_from_execution(&call.id, &tool_name, &exec_result);
             wf_tools::tool_output::apply_overflow_message_metadata(
                 &mut message.metadata,
                 &exec_result,
@@ -499,17 +495,22 @@ pub async fn execute_tool_call(
     if !shaped_result {
         return message;
     }
-    let mut message = message;
-    message.content = wf_types::message::MessageContentValue::Text(shaped_text);
+    // Shaping rewrites text only. A rich tool result keeps its blocks; turning
+    // it into text here would drop the images and files the model needs.
+    if matches!(
+        &message.content,
+        wf_types::message::MessageContentValue::Text(_)
+    ) {
+        let mut message = message;
+        message.content = wf_types::message::MessageContentValue::Text(shaped_text);
+        return message;
+    }
     message
 }
 
-/// Plain-text view of a tool message (rich content is left to the caller).
+/// Plain-text view of a tool message, including placeholders for rich blocks.
 fn message_text(message: &Message) -> String {
-    match &message.content {
-        wf_types::message::MessageContentValue::Text(text) => text.clone(),
-        wf_types::message::MessageContentValue::Rich(_) => String::new(),
-    }
+    wf_types::message::text_of_content(&message.content)
 }
 
 /// Render one failure into the single tool message shape used by this

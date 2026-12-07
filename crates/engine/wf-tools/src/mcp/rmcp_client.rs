@@ -171,9 +171,17 @@ impl RmcpClient {
         timeout_ms: u64,
     ) -> ToolResult<Value> {
         let service = self.require_connected()?;
-        let params = CallToolRequestParams::new(tool_name.to_string()).with_arguments(
-            serde_json::from_value::<JsonObject>(arguments.clone()).unwrap_or_default(),
-        );
+        let arguments = match arguments {
+            Value::Null => JsonObject::new(),
+            Value::Object(map) => map.clone(),
+            other => {
+                return Err(ToolError::ValidationFailed(format!(
+                    "MCP tool arguments must be a JSON object, got {}",
+                    json_type_name(other)
+                )));
+            }
+        };
+        let params = CallToolRequestParams::new(tool_name.to_string()).with_arguments(arguments);
 
         match tokio::time::timeout(Duration::from_millis(timeout_ms), service.call_tool(params))
             .await
@@ -471,6 +479,7 @@ fn read_result_to_result(
                     mime_type,
                     text: Some(text),
                     blob: None,
+                    raw: None,
                 }),
                 ResourceContents::BlobResourceContents {
                     uri,
@@ -482,10 +491,38 @@ fn read_result_to_result(
                     mime_type,
                     text: None,
                     blob: Some(blob),
+                    raw: None,
                 }),
-                _ => None,
+                other => {
+                    let raw = serde_json::to_value(&other).ok()?;
+                    Some(wf_types::tool::McpResourceContent {
+                        uri: raw
+                            .get("uri")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        mime_type: raw
+                            .get("mimeType")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        text: None,
+                        blob: None,
+                        raw: Some(raw),
+                    })
+                }
             })
             .collect(),
+    }
+}
+
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 

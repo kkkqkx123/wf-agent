@@ -109,15 +109,10 @@ pub async fn generate_readonly_turn(
     let mut trace = vec![generation.message.clone()];
     let mut executions = Vec::with_capacity(shared.len());
     for execution in shared {
-        let content = match &execution.result.result {
-            Some(value) => value.to_string(),
-            None => execution.result.error.clone().unwrap_or_default(),
-        };
-        trace.push(Message::tool_result(
-            execution.tool_call_id.clone(),
-            Some(execution.tool_name.clone()),
-            content,
-            !execution.result.success,
+        trace.push(wf_tools::tool_output::message_from_execution(
+            &execution.tool_call_id,
+            &execution.tool_name,
+            &execution.result,
         ));
         executions.push(ReadonlyToolExecution {
             tool_call_id: execution.tool_call_id,

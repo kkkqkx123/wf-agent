@@ -54,7 +54,7 @@ pub fn text_message(role: MessageRole, content: String) -> Message {
 }
 
 pub fn message_to_text(message: &Message) -> String {
-    message.text_content()
+    wf_types::message::text_of_content(&message.content)
 }
 
 pub fn tool_result_message(

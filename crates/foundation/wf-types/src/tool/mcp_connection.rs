@@ -119,6 +119,10 @@ pub struct McpResourceContent {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blob: Option<String>,
+    /// Original payload for resource variants this build does not model.
+    /// Preserved instead of dropped so newer protocol shapes stay visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

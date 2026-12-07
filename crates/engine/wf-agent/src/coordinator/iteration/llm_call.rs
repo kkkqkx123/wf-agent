@@ -208,10 +208,7 @@ impl AgentIterationCoordinator {
 }
 
 pub(super) fn text_of(content: &MessageContentValue) -> String {
-    match content {
-        MessageContentValue::Text(t) => t.clone(),
-        MessageContentValue::Rich(_) => String::new(),
-    }
+    wf_types::message::text_of_content(content)
 }
 
 fn role_str(role: &MessageRole) -> &'static str {

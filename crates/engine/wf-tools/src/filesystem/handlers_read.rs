@@ -285,12 +285,7 @@ impl FsToolHandlers {
             let mut matches: Vec<(usize, String)> = Vec::new();
             for (idx, line) in content.lines().enumerate() {
                 if regex.is_match(line) {
-                    let line = if line.len() > 500 {
-                        format!("{} [truncated...]", &line[..500])
-                    } else {
-                        line.to_string()
-                    };
-                    matches.push((idx + 1, line));
+                    matches.push((idx + 1, line.to_string()));
                 }
             }
 

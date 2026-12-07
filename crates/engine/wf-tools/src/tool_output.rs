@@ -13,6 +13,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::Value;
+use wf_types::message::{
+    FileContent, FileSource, ImageUrlContent, InputAudioContent, Message, MessageContent,
+    MessageContentValue, MessageRole, ToolResultContent,
+};
+use wf_types::tool::ToolExecutionResult;
+
 /// Maximum inline lines kept from an overflowing output.
 pub const MAX_OUTPUT_LINES: usize = 2000;
 /// Maximum inline bytes kept from an overflowing output.
@@ -189,6 +196,319 @@ pub fn apply_overflow_message_metadata(
     }
 }
 
+/// Build the tool message for an execution result.
+///
+/// Text-only results stay plain text; results carrying images, audio, files,
+/// resources or structured data become a rich tool result so the blocks reach
+/// the model instead of being flattened or dropped.
+pub fn message_from_execution(
+    tool_call_id: &str,
+    tool_name: &str,
+    result: &ToolExecutionResult,
+) -> Message {
+    message_from_result_value(
+        tool_call_id,
+        tool_name,
+        result.result.as_ref(),
+        result.success,
+        result.error.as_deref(),
+    )
+}
+
+/// Build a tool message from a raw result payload. Used by replay paths that
+/// store only the value, so cached rich results keep their blocks too.
+pub fn message_from_result_value(
+    tool_call_id: &str,
+    tool_name: &str,
+    result: Option<&Value>,
+    success: bool,
+    error: Option<&str>,
+) -> Message {
+    let (mut blocks, mut text) = match result {
+        Some(value) => content_blocks(value),
+        None => (Vec::new(), String::new()),
+    };
+    if text.trim().is_empty() {
+        if let Some(error) = error.filter(|error| !error.is_empty()) {
+            blocks.push(MessageContent::Text {
+                text: error.to_string(),
+            });
+            text = error.to_string();
+        }
+    }
+
+    let has_non_text = blocks
+        .iter()
+        .any(|block| !matches!(block, MessageContent::Text { .. }));
+    let content = if !has_non_text {
+        let joined = blocks
+            .iter()
+            .filter_map(|block| match block {
+                MessageContent::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        MessageContentValue::Text(if joined.is_empty() { text } else { joined })
+    } else {
+        let fallback = if text.is_empty() {
+            media_label(&blocks)
+        } else {
+            text
+        };
+        MessageContentValue::Rich(vec![MessageContent::ToolResult {
+            tool_result: ToolResultContent {
+                tool_use_id: tool_call_id.to_string(),
+                content: fallback,
+                blocks: Some(blocks),
+                is_error: Some(!success),
+            },
+        }])
+    };
+
+    let metadata = (!success)
+        .then(|| std::collections::HashMap::from([("is_error".to_string(), Value::Bool(true))]));
+
+    Message {
+        id: wf_types::Id::new(),
+        role: MessageRole::Tool,
+        content,
+        timestamp: wf_common::now(),
+        tool_call_id: Some(tool_call_id.to_string()),
+        tool_name: Some(tool_name.to_string()),
+        tool_calls: None,
+        thinking: None,
+        thinking_signature: None,
+        metadata,
+    }
+}
+
+fn content_blocks(value: &Value) -> (Vec<MessageContent>, String) {
+    match value {
+        Value::String(text) => (
+            vec![MessageContent::Text { text: text.clone() }],
+            text.clone(),
+        ),
+        Value::Object(map) => {
+            if let Some(items) = map.get("content").and_then(Value::as_array) {
+                let (mut blocks, mut texts) = mcp_content_blocks(items);
+                append_structured_content(map, &mut blocks, &mut texts);
+                return (blocks, texts.join("\n"));
+            }
+            if let Some(items) = map.get("contents").and_then(Value::as_array) {
+                return resource_content_blocks(items);
+            }
+            let text = pretty_json(value);
+            (vec![MessageContent::Text { text: text.clone() }], text)
+        }
+        Value::Null => (Vec::new(), String::new()),
+        other => {
+            let text = other.to_string();
+            (vec![MessageContent::Text { text: text.clone() }], text)
+        }
+    }
+}
+
+fn mcp_content_blocks(items: &[Value]) -> (Vec<MessageContent>, Vec<String>) {
+    let mut blocks = Vec::new();
+    let mut texts = Vec::new();
+    for item in items {
+        match item.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    push_text(&mut blocks, &mut texts, text.to_string());
+                } else {
+                    push_unknown(&mut blocks, &mut texts, item);
+                }
+            }
+            Some("image") => match (
+                item.get("mimeType").and_then(Value::as_str),
+                item.get("data").and_then(Value::as_str),
+            ) {
+                (Some(mime), Some(data)) => blocks.push(image_block(mime, data)),
+                _ => push_unknown(&mut blocks, &mut texts, item),
+            },
+            Some("audio") => match (
+                item.get("mimeType").and_then(Value::as_str),
+                item.get("data").and_then(Value::as_str),
+            ) {
+                (Some(mime), Some(data)) => blocks.push(audio_block(mime, data)),
+                _ => push_unknown(&mut blocks, &mut texts, item),
+            },
+            Some("resource") => {
+                let resource = item.get("resource").unwrap_or(item);
+                push_resource(resource, &mut blocks, &mut texts);
+            }
+            Some("resource_link") => {
+                let uri = item.get("uri").and_then(Value::as_str).unwrap_or("");
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("resource");
+                push_text(
+                    &mut blocks,
+                    &mut texts,
+                    format!("[resource link: {name} ({uri})]"),
+                );
+            }
+            _ => push_unknown(&mut blocks, &mut texts, item),
+        }
+    }
+    (blocks, texts)
+}
+
+fn resource_content_blocks(items: &[Value]) -> (Vec<MessageContent>, String) {
+    let mut blocks = Vec::new();
+    let mut texts = Vec::new();
+    for item in items {
+        push_resource(item, &mut blocks, &mut texts);
+    }
+    (blocks, texts.join("\n"))
+}
+
+fn push_resource(resource: &Value, blocks: &mut Vec<MessageContent>, texts: &mut Vec<String>) {
+    let uri = resource.get("uri").and_then(Value::as_str).unwrap_or("");
+    let mime = resource
+        .get("mimeType")
+        .or_else(|| resource.get("mime_type"))
+        .and_then(Value::as_str);
+    if let Some(text) = resource.get("text").and_then(Value::as_str) {
+        push_text(blocks, texts, text.to_string());
+        return;
+    }
+    if let Some(blob) = resource.get("blob").and_then(Value::as_str) {
+        match mime {
+            Some(mime) if mime.starts_with("image/") => blocks.push(image_block(mime, blob)),
+            Some(mime) if mime.starts_with("audio/") => blocks.push(audio_block(mime, blob)),
+            Some(mime) => blocks.push(file_block(mime, blob, resource_filename(uri))),
+            None => blocks.push(file_block(
+                "application/octet-stream",
+                blob,
+                resource_filename(uri),
+            )),
+        }
+        return;
+    }
+    if let Some(raw) = resource.get("raw") {
+        let text = pretty_json(raw);
+        push_text(blocks, texts, text);
+        return;
+    }
+    push_text(blocks, texts, format!("[resource: {uri}]"));
+}
+
+fn append_structured_content(
+    map: &serde_json::Map<String, Value>,
+    blocks: &mut Vec<MessageContent>,
+    texts: &mut Vec<String>,
+) {
+    if let Some(structured) = map.get("structuredContent") {
+        let text = format!("[structured content]\n{}", pretty_json(structured));
+        push_text(blocks, texts, text);
+    }
+}
+
+fn push_text(blocks: &mut Vec<MessageContent>, texts: &mut Vec<String>, text: String) {
+    texts.push(text.clone());
+    blocks.push(MessageContent::Text { text });
+}
+
+fn push_unknown(blocks: &mut Vec<MessageContent>, texts: &mut Vec<String>, value: &Value) {
+    let raw = pretty_json(value);
+    push_text(blocks, texts, format!("[unsupported MCP content]\n{raw}"));
+}
+
+fn image_block(mime: &str, data: &str) -> MessageContent {
+    let url = if data.starts_with("data:") {
+        data.to_string()
+    } else {
+        format!("data:{mime};base64,{data}")
+    };
+    MessageContent::ImageUrl {
+        image_url: ImageUrlContent {
+            url,
+            detail: None,
+            file_id: None,
+        },
+    }
+}
+
+fn audio_block(mime: &str, data: &str) -> MessageContent {
+    let normalized = mime.to_ascii_lowercase();
+    let format = if normalized.contains("wav") {
+        Some("wav")
+    } else if normalized.contains("mpeg") || normalized.contains("mp3") {
+        Some("mp3")
+    } else {
+        None
+    };
+    match format {
+        Some(format) => MessageContent::InputAudio {
+            input_audio: InputAudioContent {
+                data: data.to_string(),
+                format: format.to_string(),
+            },
+        },
+        None => file_block(mime, data, None),
+    }
+}
+
+fn file_block(mime: &str, data: &str, filename: Option<String>) -> MessageContent {
+    MessageContent::FileInput {
+        file: FileContent {
+            source: FileSource::Base64 {
+                media_type: mime.to_string(),
+                data: data.to_string(),
+            },
+            filename,
+            detail: None,
+            citations_enabled: None,
+            context: None,
+        },
+    }
+}
+
+fn resource_filename(uri: &str) -> Option<String> {
+    uri.rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+fn media_label(blocks: &[MessageContent]) -> String {
+    let images = blocks
+        .iter()
+        .filter(|block| matches!(block, MessageContent::ImageUrl { .. }))
+        .count();
+    let files = blocks
+        .iter()
+        .filter(|block| matches!(block, MessageContent::FileInput { .. }))
+        .count();
+    let audio = blocks
+        .iter()
+        .filter(|block| matches!(block, MessageContent::InputAudio { .. }))
+        .count();
+    let mut parts = Vec::new();
+    if images > 0 {
+        parts.push(format!("{images} image(s)"));
+    }
+    if audio > 0 {
+        parts.push(format!("{audio} audio block(s)"));
+    }
+    if files > 0 {
+        parts.push(format!("{files} file(s)"));
+    }
+    if parts.is_empty() {
+        "[tool returned no content]".to_string()
+    } else {
+        format!("[tool returned {}]", parts.join(", "))
+    }
+}
+
+fn pretty_json(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +533,74 @@ mod tests {
         assert!(outcome.kept_text.contains(&path.display().to_string()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn execution(result: Value) -> ToolExecutionResult {
+        ToolExecutionResult {
+            success: true,
+            result: Some(result),
+            error: None,
+            error_code: None,
+            execution_time: 0,
+            retry_count: 0,
+            retryable: None,
+            truncated: None,
+            output_path: None,
+        }
+    }
+
+    #[test]
+    fn text_results_stay_plain_text() {
+        let message = message_from_execution(
+            "call_1",
+            "mcp_demo__echo",
+            &execution(Value::String("hello".into())),
+        );
+        assert_eq!(
+            message.content,
+            MessageContentValue::Text("hello".to_string())
+        );
+    }
+
+    #[test]
+    fn image_results_become_rich_tool_messages() {
+        let message = message_from_execution(
+            "call_1",
+            "mcp_demo__screenshot",
+            &execution(serde_json::json!({
+                "content": [
+                    {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="}
+                ]
+            })),
+        );
+        let MessageContentValue::Rich(blocks) = message.content else {
+            panic!("an image result must stay rich");
+        };
+        let MessageContent::ToolResult { tool_result } = &blocks[0] else {
+            panic!("expected a tool result block");
+        };
+        assert_eq!(tool_result.tool_use_id, "call_1");
+        assert!(tool_result.content.contains("image"));
+        let rich = tool_result.blocks.as_ref().expect("rich blocks");
+        assert!(matches!(
+            &rich[0],
+            MessageContent::ImageUrl { image_url }
+                if image_url.url == "data:image/png;base64,aGVsbG8="
+        ));
+    }
+
+    #[test]
+    fn failed_text_results_keep_the_error_flag() {
+        let mut result = execution(Value::String("boom".into()));
+        result.success = false;
+        let message = message_from_execution("call_1", "mcp_demo__fail", &result);
+        assert_eq!(
+            message
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("is_error")),
+            Some(&Value::Bool(true))
+        );
     }
 
     #[test]

@@ -134,72 +134,100 @@ fn direct_mcp_tool_name(tool: &wf_types::tool::Tool) -> ToolResult<String> {
         })
 }
 
-fn process_tool_result(result: &Value) -> String {
-    let Some(content) = result.get("content").and_then(|v| v.as_array()) else {
-        return "(No output)".into();
+/// Preserve the MCP result shape instead of flattening it to text.
+///
+/// Text-only results keep the string form so the overflow policy still
+/// applies. Results carrying images, audio, resources or structured content
+/// stay structured so the message builder can emit rich content blocks.
+fn normalize_tool_result(result: &Value) -> Value {
+    let Some(map) = result.as_object() else {
+        return result.clone();
     };
-
-    let parts: Vec<String> = content
-        .iter()
-        .filter_map(|item| match item.get("type").and_then(|t| t.as_str()) {
-            Some("text") => item.get("text").and_then(|t| t.as_str()).map(String::from),
-            Some("image") => {
-                let mime = item.get("mimeType").and_then(|m| m.as_str());
-                let data = item.get("data").and_then(|d| d.as_str());
-                match (mime, data) {
-                    (Some(mime), Some(data)) => {
-                        let image_data = if data.starts_with("data:") {
-                            data.to_string()
-                        } else {
-                            format!("data:{};base64,{}", mime, data)
-                        };
-                        let preview = image_data.chars().take(50).collect::<String>();
-                        Some(format!("[Image: {}...]", preview))
-                    }
-                    _ => None,
-                }
-            }
-            Some("resource") => Some(serde_json::to_string_pretty(item).unwrap_or_default()),
-            _ => None,
-        })
-        .collect();
-
-    if parts.is_empty() {
-        "(No output)".into()
-    } else {
-        parts.join("\n\n")
+    let content = map
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let structured = map.get("structuredContent");
+    let is_error = map.get("isError");
+    if map.get("content").is_none() && structured.is_none() && is_error.is_none() {
+        return result.clone();
     }
+
+    let has_rich_content = structured.is_some()
+        || content
+            .iter()
+            .any(|item| item.get("type").and_then(Value::as_str) != Some("text"));
+    if !has_rich_content {
+        let text = content
+            .iter()
+            .filter_map(|item| item.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return Value::String(text);
+    }
+
+    let mut normalized = serde_json::Map::new();
+    normalized.insert("content".into(), Value::Array(content));
+    if let Some(structured) = structured {
+        normalized.insert("structuredContent".into(), structured.clone());
+    }
+    if let Some(is_error) = is_error {
+        normalized.insert("isError".into(), is_error.clone());
+    }
+    Value::Object(normalized)
 }
 
-fn process_resource_result(result: &wf_types::tool::McpResourceReadResult) -> String {
-    let parts: Vec<String> = result
+/// Resource reads keep text-only payloads as strings and preserve blobs or
+/// unknown variants as structured content.
+fn normalize_resource_result(result: &wf_types::tool::McpResourceReadResult) -> Value {
+    let has_structured = result
         .contents
         .iter()
-        .filter_map(|item| {
-            if let Some(text) = &item.text {
-                return Some(text.clone());
-            }
-            if let Some(blob) = &item.blob {
-                if let Some(mime) = &item.mime_type {
-                    if mime.starts_with("image") {
-                        let image_data = if blob.starts_with("data:") {
-                            blob.clone()
-                        } else {
-                            format!("data:{};base64,{}", mime, blob)
-                        };
-                        let preview = image_data.chars().take(50).collect::<String>();
-                        return Some(format!("[Image: {}...]", preview));
-                    }
+        .any(|item| item.blob.is_some() || item.raw.is_some());
+    if !has_structured {
+        let text = result
+            .contents
+            .iter()
+            .filter_map(|item| item.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return Value::String(text);
+    }
+    serde_json::to_value(result).unwrap_or_else(|_| Value::String(String::new()))
+}
+
+/// Text used for a server-reported error or a text preview.
+fn text_summary(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Object(map) => {
+            if let Some(content) = map.get("content").and_then(Value::as_array) {
+                let text = content
+                    .iter()
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if !text.is_empty() {
+                    return text;
                 }
             }
-            None
-        })
-        .collect();
-
-    if parts.is_empty() {
-        "(Empty response)".into()
-    } else {
-        parts.join("\n\n")
+            if let Some(contents) = map.get("contents").and_then(Value::as_array) {
+                let text = contents
+                    .iter()
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+            if map.contains_key("content") || map.contains_key("contents") {
+                return "[MCP tool reported an error without text content]".to_string();
+            }
+            serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+        }
+        _ => value.to_string(),
     }
 }
 
@@ -213,8 +241,9 @@ impl ToolExecutor for McpExecutor {
         context: &ToolExecutionContext,
     ) -> ToolResult<ToolExecutionResult> {
         let start = Instant::now();
-        BaseExecutor::validate_parameters(tool, parameters)?;
-
+        // MCP tools are validated by their server. The local schema is a
+        // prompt hint only; enforcing a lossy conversion here would reject
+        // arguments the server accepts.
         if let Some(uri) = parameters.get("uri").and_then(|v| v.as_str()) {
             ensure_mcp_uri_in_scope(&tool.name, uri, context)?;
         }
@@ -269,9 +298,7 @@ impl ToolExecutor for McpExecutor {
         let result = if let Some(manager) = &self.connection_manager {
             if let Some(uri) = uri {
                 match manager.read_resource(&server_name, uri, timeout_ms).await {
-                    Ok(resource_result) => {
-                        Ok(Value::String(process_resource_result(&resource_result)))
-                    }
+                    Ok(resource_result) => Ok(normalize_resource_result(&resource_result)),
                     Err(e) => Err(e),
                 }
             } else if is_generic {
@@ -280,22 +307,20 @@ impl ToolExecutor for McpExecutor {
                     .call_tool_on_server(&server_name, &resolved_tool_name, &args, timeout_ms)
                     .await
                     .map(|value| {
-                        let text = process_tool_result(&value);
                         if is_error_value(&value) {
-                            upstream_error = Some(text.clone());
+                            upstream_error = Some(text_summary(&value));
                         }
-                        Value::String(text)
+                        normalize_tool_result(&value)
                     })
             } else {
                 manager
                     .call_tool_on_server(&server_name, &resolved_tool_name, parameters, timeout_ms)
                     .await
                     .map(|value| {
-                        let text = process_tool_result(&value);
                         if is_error_value(&value) {
-                            upstream_error = Some(text.clone());
+                            upstream_error = Some(text_summary(&value));
                         }
-                        Value::String(text)
+                        normalize_tool_result(&value)
                     })
             }
         } else {
@@ -403,20 +428,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_process_tool_result_text() {
+    fn test_normalize_tool_result_text() {
         let result = serde_json::json!({
             "content": [
                 {"type": "text", "text": "Hello"},
                 {"type": "text", "text": "World"},
             ]
         });
-        assert_eq!(process_tool_result(&result), "Hello\n\nWorld");
+        assert_eq!(
+            normalize_tool_result(&result),
+            Value::String("Hello\n\nWorld".into())
+        );
     }
 
     #[test]
-    fn test_process_tool_result_empty() {
+    fn test_normalize_tool_result_empty() {
         let result = serde_json::json!({"content": []});
-        assert_eq!(process_tool_result(&result), "(No output)");
+        assert_eq!(normalize_tool_result(&result), Value::String(String::new()));
     }
 
     #[test]
@@ -429,7 +457,10 @@ mod tests {
                 {"type": "text", "text": long},
             ]
         });
-        let full = process_tool_result(&result);
+        let full = match normalize_tool_result(&result) {
+            Value::String(text) => text,
+            other => panic!("text-only MCP results stay strings, got {other}"),
+        };
         assert_eq!(full, long);
         let outcome = truncate_with_spill(&full, &dir);
         let path = outcome.spilled_path.expect("overflow must spill");
@@ -456,18 +487,31 @@ mod tests {
     }
 
     #[test]
-    fn test_process_tool_result_image() {
+    fn test_normalize_tool_result_image_is_preserved() {
         let result = serde_json::json!({
             "content": [
                 {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAA"}
             ]
         });
-        let text = process_tool_result(&result);
-        assert!(text.starts_with("[Image: data:image/png;base64,"));
+        let normalized = normalize_tool_result(&result);
+        assert_eq!(normalized["content"][0]["type"], "image");
+        assert_eq!(normalized["content"][0]["mimeType"], "image/png");
+        assert_eq!(normalized["content"][0]["data"], "iVBORw0KGgoAAAANSUhEUgAA");
     }
 
     #[test]
-    fn test_process_resource_result() {
+    fn test_normalize_tool_result_preserves_structured_content() {
+        let result = serde_json::json!({
+            "content": [{"type": "text", "text": "ok"}],
+            "structuredContent": {"rows": 3}
+        });
+        let normalized = normalize_tool_result(&result);
+        assert_eq!(normalized["content"][0]["text"], "ok");
+        assert_eq!(normalized["structuredContent"]["rows"], 3);
+    }
+
+    #[test]
+    fn test_normalize_resource_result_preserves_blob() {
         let result = wf_types::tool::McpResourceReadResult {
             contents: vec![
                 wf_types::tool::McpResourceContent {
@@ -475,24 +519,49 @@ mod tests {
                     mime_type: Some("text/plain".into()),
                     text: Some("127.0.0.1 localhost".into()),
                     blob: None,
+                    raw: None,
                 },
                 wf_types::tool::McpResourceContent {
                     uri: "img://logo".into(),
                     mime_type: Some("image/png".into()),
                     text: None,
                     blob: Some("iVBORw0KGgoAAAANSUhEUgAA".into()),
+                    raw: None,
                 },
             ],
         };
-        let text = process_resource_result(&result);
-        assert!(text.contains("127.0.0.1 localhost"));
-        assert!(text.contains("[Image: data:image/png;base64,"));
+        let normalized = normalize_resource_result(&result);
+        assert_eq!(normalized["contents"][0]["text"], "127.0.0.1 localhost");
+        assert_eq!(
+            normalized["contents"][1]["blob"],
+            "iVBORw0KGgoAAAANSUhEUgAA"
+        );
     }
 
     #[test]
-    fn test_process_resource_result_empty() {
+    fn test_normalize_resource_result_text_stays_string() {
+        let result = wf_types::tool::McpResourceReadResult {
+            contents: vec![wf_types::tool::McpResourceContent {
+                uri: "file:///etc/hosts".into(),
+                mime_type: Some("text/plain".into()),
+                text: Some("127.0.0.1 localhost".into()),
+                blob: None,
+                raw: None,
+            }],
+        };
+        assert_eq!(
+            normalize_resource_result(&result),
+            Value::String("127.0.0.1 localhost".into())
+        );
+    }
+
+    #[test]
+    fn test_normalize_resource_result_empty() {
         let result = wf_types::tool::McpResourceReadResult { contents: vec![] };
-        assert_eq!(process_resource_result(&result), "(Empty response)");
+        assert_eq!(
+            normalize_resource_result(&result),
+            Value::String(String::new())
+        );
     }
 
     #[test]

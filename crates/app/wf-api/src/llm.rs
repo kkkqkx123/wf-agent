@@ -59,10 +59,7 @@ pub async fn generate(ctx: &ApiContext, request: &LlmRequest) -> ApiResult<LlmRe
 /// Plain-text mirror of a message, matching what the gateway puts in
 /// `LlmResult::content`.
 fn raw_text_of(message: &wf_types::message::Message) -> String {
-    match &message.content {
-        wf_types::message::MessageContentValue::Text(text) => text.clone(),
-        wf_types::message::MessageContentValue::Rich(_) => String::new(),
-    }
+    wf_types::message::text_of_content(&message.content)
 }
 
 /// Run a single LLM generation followed by one bounded round of tool

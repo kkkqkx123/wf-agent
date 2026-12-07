@@ -42,19 +42,13 @@ pub(crate) async fn run_tool(
     {
         let state = entity_state.read().await;
         if let Some(cached) = state.completed_tool_result(&tc.id) {
-            let msg = Message {
-                id: wf_types::Id::new(),
-                role: MessageRole::Tool,
-                content: MessageContentValue::Text(cached.to_string()),
-                timestamp: wf_common::now(),
-                tool_call_id: Some(tc.id.clone()),
-                tool_name: Some(tool_name),
-                tool_calls: None,
-                thinking: None,
-                thinking_signature: None,
-                metadata: None,
-            };
-            return Ok(msg);
+            return Ok(wf_tools::tool_output::message_from_result_value(
+                &tc.id,
+                &tool_name,
+                Some(&cached),
+                true,
+                None,
+            ));
         }
     }
 
@@ -408,24 +402,11 @@ pub(crate) async fn run_tool(
                     }
                 }
             }
-            let mut msg = Message {
-                id: wf_types::Id::new(),
-                role: MessageRole::Tool,
-                content: MessageContentValue::Text(
-                    tool_result
-                        .result
-                        .as_ref()
-                        .map(|v| v.to_string())
-                        .unwrap_or_default(),
-                ),
-                timestamp: wf_common::now(),
-                tool_call_id: Some(tc.id.clone()),
-                tool_name: Some(tc.function.name.clone()),
-                tool_calls: None,
-                thinking: None,
-                thinking_signature: None,
-                metadata: None,
-            };
+            let mut msg = wf_tools::tool_output::message_from_execution(
+                &tc.id,
+                &tc.function.name,
+                &tool_result,
+            );
             wf_tools::tool_output::apply_overflow_message_metadata(&mut msg.metadata, &tool_result);
             emit_progress(
                 &ctx.progress_tx,

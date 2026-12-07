@@ -34,9 +34,10 @@ pub fn register_use_mcp(registry: &ToolRegistry) -> ToolResult<()> {
     Ok(())
 }
 
-/// Convert an MCP `inputSchema` (JSON Schema subset) into the framework's
-/// strongly-typed [`ToolParameterSchema`]. Unrecognized schema shapes degrade
-/// to an empty object schema (all calls still pass through to the server).
+/// Convert an MCP `inputSchema` into the framework's prompt-facing schema.
+/// This is a hint, not an execution contract: MCP servers validate their own
+/// arguments, so shapes this model cannot represent are kept permissive
+/// instead of being narrowed into a type the server may reject.
 pub fn convert_input_schema(input_schema: &Value) -> ToolParameterSchema {
     let required: Vec<String> = input_schema
         .get("required")
@@ -77,20 +78,7 @@ const VALID_PROPERTY_TYPES: &[&str] = &[
 /// schema. Recognized keywords: type, description, enum, default, items,
 /// pattern, min/max bounds and min/max items/properties.
 fn convert_json_property(json: &Value, _required: bool) -> ToolPropertySchema {
-    let raw_type = json
-        .get("type")
-        .and_then(|t| t.as_str())
-        .unwrap_or("string");
-
-    let property_type = if VALID_PROPERTY_TYPES.contains(&raw_type) {
-        raw_type.to_string()
-    } else {
-        tracing::warn!(
-            "MCP property schema has unrecognized type '{}'; defaulting to 'string'",
-            raw_type
-        );
-        "string".into()
-    };
+    let property_type = schema_type_hint(json);
 
     let items = json
         .get("items")
@@ -108,7 +96,7 @@ fn convert_json_property(json: &Value, _required: bool) -> ToolPropertySchema {
         });
 
     ToolPropertySchema {
-        r#ref: None,
+        r#ref: json.get("$ref").and_then(Value::as_str).map(String::from),
         property_type,
         description: json
             .get("description")
@@ -141,6 +129,43 @@ fn convert_json_property(json: &Value, _required: bool) -> ToolPropertySchema {
             .get("format")
             .and_then(|v| v.as_str())
             .map(String::from),
+    }
+}
+
+fn schema_type_hint(json: &Value) -> String {
+    match json.get("type") {
+        Some(Value::String(name)) if VALID_PROPERTY_TYPES.contains(&name.as_str()) => name.clone(),
+        Some(Value::Array(types)) => union_type_hint(types),
+        Some(_) => shape_type_hint(json),
+        None => shape_type_hint(json),
+    }
+}
+
+fn union_type_hint(types: &[Value]) -> String {
+    let names: Vec<&str> = types.iter().filter_map(Value::as_str).collect();
+    for preferred in ["object", "array", "string", "number", "integer", "boolean"] {
+        if names.contains(&preferred) {
+            return preferred.to_string();
+        }
+    }
+    if names.contains(&"null") {
+        "null".to_string()
+    } else {
+        "string".to_string()
+    }
+}
+
+fn shape_type_hint(json: &Value) -> String {
+    let object_like = json.get("properties").is_some_and(Value::is_object)
+        || json
+            .get("additionalProperties")
+            .is_some_and(Value::is_object);
+    if object_like {
+        "object".to_string()
+    } else if json.get("items").is_some() {
+        "array".to_string()
+    } else {
+        "string".to_string()
     }
 }
 
@@ -201,7 +226,8 @@ pub struct McpToolRegistrationOptions {
     /// Register only hot tools (by call count). Requires an analytics source
     /// to be wired via [`McpToolsRegistrar`]; falls back to no-op otherwise.
     pub only_hot_tools: bool,
-    /// Maximum number of tools to register.
+    /// Maximum number of tools to register. Defaults to unlimited; a limit
+    /// must be an explicit caller decision.
     pub max_tools: usize,
     /// Id prefix for registered tools (default: `mcp_`).
     pub tool_name_prefix: String,
@@ -213,7 +239,7 @@ impl Default for McpToolRegistrationOptions {
     fn default() -> Self {
         Self {
             only_hot_tools: false,
-            max_tools: 20,
+            max_tools: usize::MAX,
             tool_name_prefix: "mcp_".into(),
             track_registrations: true,
         }
@@ -246,6 +272,34 @@ pub fn sanitized_mcp_tool_id(prefix: &str, server_name: &str, tool_name: &str) -
         sanitize_id_component(server_name),
         sanitize_id_component(tool_name)
     )
+}
+
+/// Resolve a registration id without letting a sanitized-name collision
+/// overwrite an unrelated tool. The same server/tool pair keeps its stable
+/// id; a collision gets a deterministic suffix.
+fn mcp_tool_id_for(
+    registry: &ToolRegistry,
+    prefix: &str,
+    server_name: &str,
+    tool_name: &str,
+) -> Option<String> {
+    let base = sanitized_mcp_tool_id(prefix, server_name, tool_name);
+    let Some(existing) = registry.get_tool(&base) else {
+        return Some(base);
+    };
+    let same_tool = existing.config.as_ref().is_some_and(|config| {
+        config.get("server_name").and_then(Value::as_str) == Some(server_name)
+            && config.get("mcp_tool_name").and_then(Value::as_str) == Some(tool_name)
+    });
+    if same_tool {
+        return Some(base);
+    }
+
+    let digest = blake3::hash(format!("{server_name}\0{tool_name}").as_bytes())
+        .to_hex()
+        .to_string();
+    let candidate = format!("{base}__{}", &digest[..8]);
+    registry.get_tool(&candidate).is_none().then_some(candidate)
 }
 
 /// Tracks dynamic MCP tool registrations and supports unregistering them.
@@ -322,8 +376,16 @@ impl McpToolsRegistrar {
                     break 'outer;
                 }
 
-                let tool_id =
-                    sanitized_mcp_tool_id(&self.options.tool_name_prefix, server, &info.name);
+                let Some(tool_id) =
+                    mcp_tool_id_for(registry, &self.options.tool_name_prefix, server, &info.name)
+                else {
+                    tracing::warn!(
+                        server = %server,
+                        tool = %info.name,
+                        "MCP tool id collision could not be resolved; skipping registration"
+                    );
+                    continue;
+                };
                 if wf_common::lock::lock_ok(self.registered_tool_ids.lock()).contains(&tool_id) {
                     continue;
                 }
@@ -430,8 +492,19 @@ impl McpToolsRegistrar {
             if remaining == 0 {
                 break;
             }
-            let tool_id =
-                sanitized_mcp_tool_id(&self.options.tool_name_prefix, server_name, &info.name);
+            let Some(tool_id) = mcp_tool_id_for(
+                registry,
+                &self.options.tool_name_prefix,
+                server_name,
+                &info.name,
+            ) else {
+                tracing::warn!(
+                    server = %server_name,
+                    tool = %info.name,
+                    "MCP tool id collision could not be resolved; skipping registration"
+                );
+                continue;
+            };
             if wf_common::lock::lock_ok(self.registered_tool_ids.lock()).contains(&tool_id) {
                 continue;
             }
@@ -476,7 +549,20 @@ pub fn register_connected_tools(registry: &ToolRegistry, manager: &McpConnection
     for server in manager.connected_servers() {
         if let Some(entry) = manager.registry().get(&server) {
             for info in &entry.tools {
-                registry.register_tool(mcp_tool_to_tool(&server, info));
+                let Some(tool_id) =
+                    mcp_tool_id_for(registry, MCP_TOOL_ID_PREFIX, &server, &info.name)
+                else {
+                    tracing::warn!(
+                        server = %server,
+                        tool = %info.name,
+                        "MCP tool id collision could not be resolved; skipping registration"
+                    );
+                    continue;
+                };
+                let mut tool = mcp_tool_to_tool(&server, info);
+                tool.id = tool_id.clone();
+                tool.name = tool_id;
+                registry.register_tool(tool);
             }
         }
     }

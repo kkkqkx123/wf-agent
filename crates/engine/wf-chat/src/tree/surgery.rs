@@ -210,6 +210,14 @@ impl<'a> TreeEditor<'a> {
         if new_parent != self.tree.root && self.tree.node(new_parent).is_none() {
             return Err(TreeError::MissingNode(new_parent.to_string()));
         }
+        if new_parent != self.tree.root
+            && self
+                .tree
+                .node(new_parent)
+                .is_some_and(|parent| parent.is_deleted())
+        {
+            return Err(TreeError::MissingNode(new_parent.to_string()));
+        }
         if invariants::would_cycle(self.tree, node, new_parent) {
             return Err(TreeError::Cycle(node.to_string()));
         }
@@ -344,6 +352,14 @@ impl<'a> TreeEditor<'a> {
         replace: Option<&str>,
     ) -> Result<AttachOutcome, TreeError> {
         if new_parent != self.tree.root && self.tree.node(new_parent).is_none() {
+            return Err(TreeError::MissingNode(new_parent.to_string()));
+        }
+        if new_parent != self.tree.root
+            && self
+                .tree
+                .node(new_parent)
+                .is_some_and(|parent| parent.is_deleted())
+        {
             return Err(TreeError::MissingNode(new_parent.to_string()));
         }
 
@@ -614,6 +630,10 @@ impl<'a> TreeEditor<'a> {
         if parent != self.tree.root && self.tree.node(parent).is_none() {
             return Err(TreeError::MissingNode(parent.to_string()));
         }
+        if parent != self.tree.root && self.tree.node(parent).is_some_and(|node| node.is_deleted())
+        {
+            return Err(TreeError::MissingNode(parent.to_string()));
+        }
         if self.tree.nodes.len() + 1 > MAX_TREE_NODES {
             return Err(TreeError::TooManyNodes {
                 count: self.tree.nodes.len() + 1,
@@ -676,6 +696,14 @@ impl<'a> TreeEditor<'a> {
     pub fn set_active_leaf(&mut self, node: &str) -> Result<u64, TreeError> {
         if node != self.tree.root && self.tree.node(node).is_none() {
             return Err(TreeError::MissingNode(node.to_string()));
+        }
+        if node != self.tree.root
+            && self
+                .tree
+                .node(node)
+                .is_some_and(|target| target.is_deleted())
+        {
+            return Err(TreeError::BadActiveLeaf(node.to_string()));
         }
         self.tree.active_leaf = Some(node.to_string());
         Ok(self.bump())

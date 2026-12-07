@@ -1,7 +1,10 @@
 //! Branch and session-tree tabs for the TUI shell.
 //!
-//! Branches restore checkpoints into new tabs so the source tab keeps
-//! running untouched; the tree browser only reads history and bookmarks.
+//! Two branch kinds coexist: checkpoint branches restore state into new tabs
+//! so the source keeps running untouched, while in-tree jumps move the
+//! conversation-tree head inside the same session with no new execution.
+//! The tree browser only reads history and bookmarks; writes go through the
+//! conversation-tree endpoints.
 
 use crate::overlay::OverlayMode;
 use crate::session_tabs::SessionTab;
@@ -77,10 +80,55 @@ impl TuiApp {
         self.pending_scope.request(crate::redraw::RedrawScope::Full);
     }
 
+    /// Move the conversation-tree head to the selected node inside the same
+    /// session. Linear and checkpoint-only sessions have no tree head, so
+    /// the endpoint rejection surfaces as a notice instead of a new tab.
+    pub(crate) async fn jump_tree_to_selected(&mut self) {
+        let Some(session_id) = self.session_tree.session_id().map(str::to_owned) else {
+            self.app.notice.set("tree: no session for in-tree jump");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        let Some(node) = self.session_tree.selected_node().cloned() else {
+            self.app.notice.set("tree: nothing selected");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        };
+        if node.kind == crate::session_tree::TreeNodeKind::Checkpoint {
+            self.app
+                .notice
+                .set("tree: checkpoints cannot be a head; pick a message row");
+            self.pending_scope.request(crate::redraw::RedrawScope::Full);
+            return;
+        }
+        let node_id = node.id.clone();
+        let short = crate::screens::short_id(&node_id);
+        let outcome: Result<serde_json::Value, String> = self
+            .client
+            .post_json(
+                &format!("/api/v1/chat/sessions/{session_id}/leaf"),
+                &serde_json::json!({ "node_id": node_id }),
+            )
+            .await
+            .map_err(|err| err.to_string());
+        match outcome {
+            Ok(_) => {
+                self.app.notice.set(format!(
+                    "tree head moved to {short} (in-tree; next turn continues here)"
+                ));
+                self.request_session_tree();
+            }
+            Err(err) => {
+                self.app.notice.set(format!("tree jump failed: {err}"));
+            }
+        }
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+    }
+
     /// Branch the active session from its latest checkpoint into a new tab.
     /// Restore lands as a new commit under a fresh execution id; the source
-    /// tab keeps running untouched. This is a branch, never an in-place
-    /// switch, and the notice says so explicitly.
+    /// tab keeps running untouched. This is a checkpoint branch, never an
+    /// in-place tree jump, and the notice says so explicitly.
     pub(crate) async fn branch_latest(&mut self) {
         let Some(source) = self
             .sessions
@@ -113,7 +161,7 @@ impl TuiApp {
                     .await;
                 Self::mark_branch_title(self.sessions.active_tab_mut(), &new_id, &short_source);
                 self.app.notice.set(format!(
-                    "branched {short_source} at {short_cp} into new tab {short_new} (history preserved; branch, not in-place)"
+                    "checkpoint-branched {short_source} at {short_cp} into new tab {short_new} (new execution; use in-tree jump to stay in place)"
                 ));
             }
             Err(err) => {
@@ -311,7 +359,7 @@ impl TuiApp {
         }));
     }
 
-    /// Branch the tree selection into a new tab: restore the nearest
+    /// Checkpoint-branch the tree selection into a new tab: restore the nearest
     /// checkpoint at-or-before the selected node, open the new execution as
     /// a child tab of the source session, and prefill user-message text so
     /// it can be edited and resent. Failures keep the tree open with its
@@ -363,11 +411,13 @@ impl TuiApp {
                 Ok(id) => {
                     new_id = Some(id);
                     notices.push(format!(
-                        "history branched {short_source} at {short_cp} into a new tab"
+                        "checkpoint-branched {short_source} at {short_cp} into a new tab (new execution)"
                     ));
                 }
                 Err(err) => {
-                    self.app.notice.set(format!("branch failed: {err}"));
+                    self.app
+                        .notice
+                        .set(format!("checkpoint branch failed: {err}"));
                     self.pending_scope.request(crate::redraw::RedrawScope::Full);
                     return;
                 }

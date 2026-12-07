@@ -340,8 +340,8 @@ pub struct PoolEntry {
 /// a tree snapshot needs no content rebuild. It is a `serde_json::Value`
 /// rather than a `ConversationTree` to avoid an infinitely recursive type
 /// (`ConversationTree` owns `Vec<OpRecord>`). `params` is a human-readable
-/// summary of the surgery's arguments, for display only. Both are optional so
-/// v1 documents keep deserializing.
+/// summary of the surgery's arguments, for display only. Old schema versions
+/// are rejected at load, so every recorded surgery carries both fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpRecord {
     pub op: String,

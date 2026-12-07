@@ -3,8 +3,9 @@
 //! Legacy sessions expose a linear trunk: conversation messages oldest-first
 //! with checkpoint section markers interleaved by timestamp. Tree sessions
 //! additionally carry parent edges and an active leaf, so the same browser can
-//! show a real branch tree. Checkpoint headers own foldable sections on the
-//! linear view; the nearest checkpoint at-or-before each node is recorded for
+//! show a real branch tree. In-tree jumps move the head via the tree leaf
+//! endpoint; checkpoint headers own foldable sections on the linear view.
+//! The nearest checkpoint at-or-before each node is recorded for
 //! checkpoint-based branching in legacy sessions.
 //!
 //! All assembly, filtering, searching, folding and selection-keep rules are
@@ -539,20 +540,15 @@ pub fn assemble_conversation_tree(
 ///
 /// Bodies are not part of the snapshot, so node refs carry an empty hash; the
 /// assembly only needs identity, parent, sibling order, timestamps, deletion
-/// and the active leaf.
+/// and the active leaf. Structural fields are required: a snapshot missing
+/// them is rejected instead of guessed, so a corrupt or outdated payload
+/// surfaces as an error rather than a misrendered tree.
 pub fn conversation_tree_from_snapshot(
     snapshot: &serde_json::Value,
 ) -> Option<wf_types::ConversationTree> {
     let session_id = snapshot.get("session_id")?.as_str()?.to_string();
-    let tree_id = snapshot
-        .get("tree_id")
-        .and_then(|value| value.as_str())
-        .unwrap_or(&session_id)
-        .to_string();
-    let version = snapshot
-        .get("version")
-        .and_then(|value| value.as_u64())
-        .unwrap_or(1);
+    let tree_id = snapshot.get("tree_id")?.as_str()?.to_string();
+    let version = snapshot.get("version")?.as_u64()?;
     let profile_id = snapshot
         .get("profile_id")
         .and_then(|value| value.as_str())
@@ -566,34 +562,19 @@ pub fn conversation_tree_from_snapshot(
     let mut max_ordinal = 1u64;
     for item in snapshot.get("nodes")?.as_array()? {
         let id = item.get("id")?.as_str()?.to_string();
-        let parent = item
-            .get("parent")
-            .and_then(|value| value.as_str())
-            .unwrap_or(wf_types::CONVERSATION_ROOT)
-            .to_string();
-        let ordinal = item
-            .get("ordinal")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(1);
+        let parent = item.get("parent")?.as_str()?.to_string();
+        let ordinal = item.get("ordinal")?.as_u64()?;
         max_ordinal = max_ordinal.max(ordinal);
-        let created_at = item
-            .get("created_at")
-            .and_then(|value| value.as_i64())
-            .unwrap_or(0);
-        let updated_at = item
-            .get("updated_at")
-            .and_then(|value| value.as_i64())
-            .unwrap_or(created_at);
-        let user_id = item
-            .get("user_message_id")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default();
+        let created_at = item.get("created_at")?.as_i64()?;
+        let updated_at = item.get("updated_at")?.as_i64()?;
+        let user_id = item.get("user_message_id")?.as_str()?;
         let user = wf_types::MessageRef::new(user_id, String::new());
         let mut node = match item.get("kind").and_then(|value| value.as_str()) {
             Some("premise") => {
                 wf_types::ConversationNode::premise(id, parent, ordinal, user, created_at)
             }
-            _ => wf_types::ConversationNode::turn(id, parent, ordinal, user, created_at),
+            Some("turn") => wf_types::ConversationNode::turn(id, parent, ordinal, user, created_at),
+            _ => return None,
         };
         node.label = item
             .get("label")

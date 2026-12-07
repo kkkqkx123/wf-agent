@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use wf_types::{ConversationTree, NodeId};
+use wf_types::{ConversationTree, NodeId, CONVERSATION_TREE_SCHEMA_VERSION};
 
 /// Hard ceiling on one tree document. Keeps the single-document write bounded
 /// and the tree panel renderable.
@@ -43,6 +43,12 @@ pub enum TreeError {
 
 /// Validate the whole document.
 pub fn validate(tree: &ConversationTree) -> Result<(), TreeError> {
+    if tree.schema_version != CONVERSATION_TREE_SCHEMA_VERSION {
+        return Err(TreeError::BadSnapshot(format!(
+            "unsupported conversation tree schema v{}, expected v{}",
+            tree.schema_version, CONVERSATION_TREE_SCHEMA_VERSION,
+        )));
+    }
     if tree.nodes.len() > MAX_TREE_NODES {
         return Err(TreeError::TooManyNodes {
             count: tree.nodes.len(),

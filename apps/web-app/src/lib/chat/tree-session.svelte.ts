@@ -536,9 +536,9 @@ export class TreeSessionStore {
 		);
 	}
 
-	async detachNode(nodeId: string, label?: string): Promise<void> {
+	async detachNode(nodeId: string, label?: string, carryPrefix = true): Promise<void> {
 		await this.mutate((id, version) =>
-			detachTreeSubtree(id, { nodeId, label, ifVersion: version }).then((result) => ({
+			detachTreeSubtree(id, { nodeId, label, carryPrefix, ifVersion: version }).then((result) => ({
 				version: result.version,
 				dirty: 0,
 				restale: [],

@@ -18,8 +18,12 @@
 		return t('chat.treeBranchBar.branchLabel', { index: index + 1 });
 	}
 
-	function isSelected(nodeId: string): boolean {
-		return (tree.selectedNodeId ?? tree.activeLeaf) === nodeId;
+	function isActive(nodeId: string): boolean {
+		return tree.activeLeaf === nodeId;
+	}
+
+	function isPreview(nodeId: string): boolean {
+		return tree.selectedNodeId === nodeId;
 	}
 </script>
 
@@ -56,13 +60,15 @@
 				onclick={() => void tree.setActiveLeaf(leaf.id)}
 				class={cn(
 					'flex max-w-48 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-caption transition-colors disabled:opacity-50',
-					isSelected(leaf.id)
+					isActive(leaf.id)
 						? 'border-primary bg-primary/10 text-foreground'
-						: 'border-border bg-card text-muted-foreground hover:text-foreground',
+						: isPreview(leaf.id)
+							? 'border-primary/60 bg-primary/5 text-foreground'
+							: 'border-border bg-card text-muted-foreground hover:text-foreground',
 				)}
 				title={leaf.label ?? leaf.id}
 			>
-				{#if isSelected(leaf.id)}
+				{#if isActive(leaf.id)}
 					<Icon name="check" size={11} class="shrink-0 text-primary" />
 				{/if}
 				<span class="truncate">{leafLabel(leaf, index)}</span>

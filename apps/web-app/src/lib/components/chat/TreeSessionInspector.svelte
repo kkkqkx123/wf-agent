@@ -65,7 +65,15 @@
 	});
 
 	function run(action: () => Promise<void>): void {
-		void action();
+		void action().finally(() => {
+			if (controller.viewKind !== 'tree' || !tree.sessionId) return;
+			void tree.refreshGrafts().then((items) => {
+				grafts = items;
+				if (!items.some((item) => item.graft_id === graftId)) {
+					graftId = items[0]?.graft_id ?? '';
+				}
+			});
+		});
 	}
 </script>
 

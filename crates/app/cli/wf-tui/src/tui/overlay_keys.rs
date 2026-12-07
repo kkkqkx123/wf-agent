@@ -153,7 +153,8 @@ impl TuiApp {
 
     /// Session tree browser keys. Arrows move (every printable character
     /// types into the search, so there are no plain-letter bindings here):
-    /// Enter branches from the selected node, Ctrl+Y copies its text,
+    /// Enter branches from the selected node, Ctrl+J jumps the tree head to
+    /// the selection in place, Ctrl+Y copies its text,
     /// Ctrl+D/T/A/R select the four filters, Ctrl+O cycles them, Ctrl+B
     /// toggles the bookmark, Left/Right folds sections. Esc clears an
     /// active search first and closes the overlay otherwise.
@@ -250,6 +251,9 @@ impl TuiApp {
                     self.session_tree.open_restore_prompt();
                     self.pending_scope.request(crate::redraw::RedrawScope::Full);
                 }
+            }
+            CKey::Char('j') | CKey::Char('J') if ctrl => {
+                self.jump_tree_to_selected().await;
             }
             CKey::Char('y') | CKey::Char('Y') if ctrl => {
                 match self.session_tree.selected_copy_text() {

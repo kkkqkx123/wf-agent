@@ -14021,6 +14021,32 @@ export interface components {
             from: string;
             to: string;
         };
+        FsReplaceBody: {
+            case_sensitive?: boolean;
+            dry_run?: boolean;
+            include?: string | null;
+            path?: string | null;
+            query: string;
+            regex?: boolean;
+            replacement: string;
+            target_column?: number | null;
+            target_line?: number | null;
+            whole_word?: boolean;
+        };
+        FsReplaceFileView: {
+            hash: string;
+            path: string;
+            replacements: number;
+        };
+        FsReplaceSkippedView: {
+            path: string;
+            reason: string;
+        };
+        FsReplaceView: {
+            files: components["schemas"]["FsReplaceFileView"][];
+            skipped: components["schemas"]["FsReplaceSkippedView"][];
+            total: number;
+        };
         FsSearchMatchView: {
             column?: number | null;
             line: number;
@@ -14059,37 +14085,6 @@ export interface components {
         FsWriteBody: {
             content: string;
             expected_hash?: string | null;
-        };
-        FsReplaceBody: {
-            query: string;
-            replacement: string;
-            path?: string | null;
-            include?: string | null;
-            /** @default false */
-            case_sensitive?: boolean;
-            /** @default false */
-            regex?: boolean;
-            /** @default false */
-            whole_word?: boolean;
-            /** @default false */
-            dry_run?: boolean;
-            target_line?: number | null;
-            target_column?: number | null;
-        };
-        FsReplaceFileView: {
-            path: string;
-            replacements: number;
-            hash: string;
-        };
-        FsReplaceSkippedView: {
-            path: string;
-            reason: string;
-        };
-        FsReplaceView: {
-            files: components["schemas"]["FsReplaceFileView"][];
-            skipped: components["schemas"]["FsReplaceSkippedView"][];
-            /** Total number of individual substitutions across all files. */
-            total: number;
         };
         /**
          * @description Statistics of one object-store cleanup run
@@ -42922,67 +42917,6 @@ export interface operations {
             };
         };
     };
-    post_fs_replace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FsReplaceBody"];
-            };
-        };
-        responses: {
-            /** @description Replace result */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
-                };
-            };
-            /** @description Unauthorized: missing or invalid API key */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Forbidden: API key lacks access */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No workspace or no such path */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Too many requests: rate limit exceeded */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Service unavailable: resource limit reached */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     put_fs_content: {
         parameters: {
             query?: {
@@ -43386,6 +43320,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_fs_replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FsReplaceBody"];
+            };
+        };
+        responses: {
+            /** @description Replace result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No workspace or no such path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Too many requests: rate limit exceeded (see Retry-After) */
             429: {

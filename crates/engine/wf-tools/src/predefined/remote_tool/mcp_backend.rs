@@ -16,8 +16,8 @@ use wf_integration::remote_tool::{
 };
 
 use super::{
-    classify_outcome_failure, explicit_tool_id, invocation_error, parse_risk_level,
-    RemoteOutcomeFailure, CONNECTION_PARAM,
+    CONNECTION_PARAM, RemoteOutcomeFailure, classify_outcome_failure, explicit_tool_id,
+    invocation_error, parse_risk_level,
 };
 use crate::executor::StatelessAsyncHandler;
 use crate::mcp::connection::McpConnectionManager;
@@ -333,6 +333,7 @@ fn explicit_handler(
 }
 
 /// Register explicit tools from an already fetched catalogue over MCP.
+/// Stale explicit ids absent from the catalogue are pruned like the CLI path.
 pub fn register_remote_tools_from_mcp_specs(
     registry: &ToolRegistry,
     backend: &McpRemoteBackend,
@@ -347,6 +348,7 @@ pub fn register_remote_tools_from_mcp_specs(
         registry.register_stateless_async_handler(&explicit_tool_id(&spec.name), handler);
         registered += 1;
     }
+    super::prune_stale_remote_tools(registry, specs);
     registered
 }
 

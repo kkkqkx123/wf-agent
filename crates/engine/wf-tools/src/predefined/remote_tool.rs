@@ -13,8 +13,8 @@ pub mod mcp_backend;
 pub mod proxy;
 
 pub use explicit::{register_remote_tools, register_remote_tools_from_specs};
-pub use mcp_backend::{register_remote_tools_from_mcp_specs, McpRemoteBackend};
-pub use proxy::{register_remote_proxy, PROXY_TABLE};
+pub use mcp_backend::{McpRemoteBackend, register_remote_tools_from_mcp_specs};
+pub use proxy::{PROXY_TABLE, register_remote_proxy};
 
 use wf_types::tool::ToolRiskLevel;
 
@@ -29,6 +29,30 @@ pub const CONNECTION_PARAM: &str = "connection";
 /// Explicit tool id for one backend tool name.
 pub fn explicit_tool_id(name: &str) -> String {
     format!("{REMOTE_TOOL_PREFIX}{name}")
+}
+
+/// Remove explicit tools whose backend entries vanished from the latest
+/// catalogue. Only the namespaced explicit ids are touched; same-name
+/// proxy overrides and local tools are never pruned.
+pub fn prune_stale_remote_tools(
+    registry: &crate::registry::ToolRegistry,
+    specs: &[wf_integration::remote_tool::RemoteToolSpec],
+) {
+    use std::collections::HashSet;
+    let live: HashSet<String> = specs
+        .iter()
+        .map(|spec| explicit_tool_id(&spec.name))
+        .collect();
+    for tool in registry.list_tools() {
+        if !tool.id.starts_with(REMOTE_TOOL_PREFIX) {
+            continue;
+        }
+        if live.contains(&tool.id) {
+            continue;
+        }
+        registry.remove_tool(&tool.id);
+        registry.unregister_stateless_handler(&tool.id);
+    }
 }
 
 /// Mirror a backend risk string onto the local risk level. Unknown levels
@@ -274,5 +298,46 @@ mod tests {
             }
             RemoteOutcomeFailure::Typed(_) => panic!("domain failure must stay a payload"),
         }
+    }
+
+    #[test]
+    fn prune_keeps_local_and_proxy_names() {
+        use wf_integration::remote_tool::RemoteToolSpec;
+        let registry = crate::registry::ToolRegistry::new();
+        registry.register_tool(wf_types::tool::Tool {
+            id: "read_file".into(),
+            name: "read_file".into(),
+            description: "local".into(),
+            tool_type: wf_types::tool::ToolType::Stateless,
+            parameters: None,
+            metadata: None,
+            config: None,
+            enabled: Some(true),
+            strict: None,
+            default_timeout_ms: None,
+        });
+        registry.register_tool(wf_types::tool::Tool {
+            id: "remote_gone".into(),
+            name: "remote_gone".into(),
+            description: "stale".into(),
+            tool_type: wf_types::tool::ToolType::Stateless,
+            parameters: None,
+            metadata: None,
+            config: None,
+            enabled: Some(true),
+            strict: None,
+            default_timeout_ms: None,
+        });
+        prune_stale_remote_tools(
+            &registry,
+            &[RemoteToolSpec {
+                name: "kept".to_string(),
+                description: "kept".to_string(),
+                input_schema: serde_json::json!({"type": "object"}),
+                risk_level: "execute".to_string(),
+            }],
+        );
+        assert!(registry.get_tool("read_file").is_some());
+        assert!(registry.get_tool("remote_gone").is_none());
     }
 }

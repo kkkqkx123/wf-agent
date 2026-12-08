@@ -12,8 +12,8 @@ use serde_json::Value;
 use wf_types::tool::{Tool, ToolMetadata, ToolType};
 
 use super::{
-    classify_outcome_failure, explicit_tool_id, invocation_error, parse_risk_level,
-    RemoteOutcomeFailure, CONNECTION_PARAM,
+    CONNECTION_PARAM, RemoteOutcomeFailure, classify_outcome_failure, explicit_tool_id,
+    invocation_error, parse_risk_level,
 };
 use crate::executor::StatelessAsyncHandler;
 use crate::registry::ToolRegistry;
@@ -148,7 +148,8 @@ fn explicit_handler(
 }
 
 /// Register explicit tools from an already fetched catalogue. Returns the
-/// number of tools registered.
+/// number of tools registered. Stale explicit ids absent from the catalogue
+/// are pruned so the registry mirrors the backend instead of only growing.
 pub fn register_remote_tools_from_specs(
     registry: &ToolRegistry,
     client: &SharedRemoteToolClient,
@@ -163,6 +164,7 @@ pub fn register_remote_tools_from_specs(
         registry.register_stateless_async_handler(&explicit_tool_id(&spec.name), handler);
         registered += 1;
     }
+    super::prune_stale_remote_tools(registry, specs);
     registered
 }
 
@@ -313,5 +315,28 @@ mod tests {
             !stdin_recorded.contains("connection"),
             "connection must be stripped: {stdin_recorded}"
         );
+    }
+
+    #[test]
+    fn resync_prunes_stale_explicit_tools() {
+        let registry = ToolRegistry::new();
+        let client = test_client();
+        register_remote_tools_from_specs(
+            &registry,
+            &client,
+            &[
+                exec_spec(),
+                RemoteToolSpec {
+                    name: "old_tool".to_string(),
+                    description: "Old".to_string(),
+                    input_schema: serde_json::json!({"type": "object"}),
+                    risk_level: "execute".to_string(),
+                },
+            ],
+        );
+        assert!(registry.get_tool("remote_old_tool").is_some());
+        register_remote_tools_from_specs(&registry, &client, &[exec_spec()]);
+        assert!(registry.get_tool("remote_exec").is_some());
+        assert!(registry.get_tool("remote_old_tool").is_none());
     }
 }

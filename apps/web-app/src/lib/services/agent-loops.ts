@@ -54,6 +54,10 @@ interface MessageContentPartDto {
 	tool_result?: { content?: string };
 	tool_use?: { name?: string; input?: unknown };
 	image_url?: { url?: string };
+	input_audio?: unknown;
+	file?: { filename?: string };
+	redacted_thinking?: unknown;
+	native?: { provider?: string; kind?: string };
 }
 
 interface MessageDto {
@@ -72,6 +76,7 @@ interface ToolCallDto {
 	arguments?: unknown;
 	result?: unknown;
 	error?: string | null;
+	truncated?: boolean | null;
 	tool_call_id?: string | null;
 	duration_ms?: number;
 	success?: boolean;
@@ -133,7 +138,10 @@ function toLoop(d: SummaryDto): AgentLoop {
 }
 
 /** Rich content parts collapse to the text the transcript can show. Image
- * blocks collapse to a placeholder where no image renderer exists. */
+ * blocks collapse to a placeholder where no image renderer exists; audio,
+ * file, redacted-thinking and provider-native blocks collapse to the same
+ * placeholder text the backend text projection uses so the transcript never
+ * goes blank where the model saw content. */
 function flattenContent(content: string | MessageContentPartDto[] | undefined): string {
 	if (typeof content === 'string') return content;
 	if (!Array.isArray(content)) return '';
@@ -144,6 +152,18 @@ function flattenContent(content: string | MessageContentPartDto[] | undefined): 
 			if (part.type === 'tool_use') return part.tool_use?.name ?? '';
 			if (part.type === 'image_url' && part.image_url?.url)
 				return imagePlaceholder(part.image_url.url);
+			if (part.type === 'input_audio') return '[audio]';
+			if (part.type === 'file') {
+				const name = part.file?.filename;
+				return name ? `[file: ${name}]` : '[file]';
+			}
+			if (part.type === 'redacted_thinking') return '[redacted thinking]';
+			if (part.type === 'native') {
+				const provider = part.native?.provider ?? '';
+				const kind = part.native?.kind ?? '';
+				const label = [provider, kind].filter(Boolean).join('/');
+				return label ? `[native block: ${label}]` : '[native block]';
+			}
 			return '';
 		})
 		.filter(Boolean)
@@ -221,6 +241,7 @@ function toToolCall(d: ToolCallDto, iteration: IterationDto): ToolCallEntry {
 		input,
 		output,
 		error: d.error ?? undefined,
+		truncated: d.truncated ?? undefined,
 		displayKind: inferDisplayKind(name),
 		endpoint: parseToolEndpoint(input) || undefined,
 		exitCode: parseToolExitCode(output),

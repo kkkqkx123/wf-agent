@@ -125,6 +125,10 @@ pub(crate) struct ToolCallDoc {
     tool_call_id: Option<String>,
     duration_ms: i64,
     success: bool,
+    /// Whether the result payload was truncated by the overflow policy.
+    /// Absent on records written before the marker existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
 }
 
 /// One agent loop iteration.
@@ -160,6 +164,7 @@ impl From<wf_api::IterationDetail> for IterationDoc {
                     tool_call_id: call.tool_call_id,
                     duration_ms: call.duration_ms,
                     success: call.success,
+                    truncated: call.truncated,
                 })
                 .collect(),
             response_content: detail.response_content,

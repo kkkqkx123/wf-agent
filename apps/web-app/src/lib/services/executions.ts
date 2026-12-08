@@ -89,6 +89,7 @@ interface ToolCallDto {
 	output?: unknown;
 	result?: unknown;
 	error?: string | null;
+	truncated?: boolean | null;
 }
 
 function toToolCall(d: ToolCallDto, index: number): ToolCallEntry {
@@ -109,6 +110,7 @@ function toToolCall(d: ToolCallDto, index: number): ToolCallEntry {
 		input,
 		output,
 		error: d.error ?? undefined,
+		truncated: d.truncated ?? undefined,
 		displayKind: inferDisplayKind(name),
 		endpoint: parseToolEndpoint(input) || undefined,
 		exitCode: parseToolExitCode(output),

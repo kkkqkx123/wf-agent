@@ -234,6 +234,14 @@
 		<span class="shrink-0 text-micro tabular-nums text-muted-foreground">
 			{formatDuration(entry.durationMs)}
 		</span>
+		{#if entry.truncated}
+			<span
+				class="shrink-0 rounded-full bg-warning/15 px-1.5 text-micro text-warning"
+				title={t('chat.composer.truncatedHint')}
+			>
+				{t('common.truncated')}
+			</span>
+		{/if}
 		<StatusBadge status={entry.status} size="sm" />
 		<Icon
 			name="chevron-down"

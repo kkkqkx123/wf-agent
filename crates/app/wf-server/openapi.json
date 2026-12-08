@@ -69503,6 +69503,13 @@
               "string",
               "null"
             ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the result payload was truncated by the overflow policy.\nAbsent on records written before the marker existed."
           }
         }
       },

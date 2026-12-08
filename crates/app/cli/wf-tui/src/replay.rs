@@ -437,11 +437,29 @@ fn message_text(message: &Message) -> String {
                 MessageContent::ImageUrl { image_url } => {
                     Some(wf_types::message::image_block_label(image_url))
                 }
-                MessageContent::ToolUse { .. }
-                | MessageContent::InputAudio { .. }
-                | MessageContent::FileInput { .. }
-                | MessageContent::RedactedThinking { .. }
-                | MessageContent::Native { .. } => None,
+                MessageContent::ToolUse { .. } => None,
+                MessageContent::InputAudio { .. } => Some("[audio]".to_string()),
+                MessageContent::FileInput { file } => Some(
+                    file.filename
+                        .as_deref()
+                        .map(|name| format!("[file: {name}]"))
+                        .unwrap_or_else(|| "[file]".to_string()),
+                ),
+                MessageContent::RedactedThinking { .. } => {
+                    Some("[redacted thinking]".to_string())
+                }
+                MessageContent::Native { provider, kind, .. } => {
+                    let label = [provider.as_str(), kind.as_str()]
+                        .into_iter()
+                        .filter(|segment| !segment.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    Some(if label.is_empty() {
+                        "[native block]".to_string()
+                    } else {
+                        format!("[native block: {label}]")
+                    })
+                }
             })
             .collect::<Vec<_>>()
             .join(" "),

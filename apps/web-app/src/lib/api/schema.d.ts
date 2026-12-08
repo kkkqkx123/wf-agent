@@ -15335,6 +15335,11 @@ export interface components {
             result?: unknown;
             success: boolean;
             tool_call_id?: string | null;
+            /**
+             * @description Whether the result payload was truncated by the overflow policy.
+             *     Absent on records written before the marker existed.
+             */
+            truncated?: boolean | null;
         };
         /** @description Topological sort result. */
         TopologicalSortDoc: {

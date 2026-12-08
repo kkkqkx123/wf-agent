@@ -61,6 +61,20 @@ function flattenContent(content: unknown): string {
 		if (value.type === 'text' && typeof value.text === 'string') parts.push(value.text);
 		if (value.type === 'thinking' && typeof value.thinking === 'string') parts.push(value.thinking);
 		if (value.type === 'image_url') parts.push('[image]');
+		if (value.type === 'input_audio') parts.push('[audio]');
+		if (value.type === 'file') {
+			const file = value.file as Record<string, unknown> | undefined;
+			const name = typeof file?.filename === 'string' ? file.filename : '';
+			parts.push(name ? `[file: ${name}]` : '[file]');
+		}
+		if (value.type === 'redacted_thinking') parts.push('[redacted thinking]');
+		if (value.type === 'native') {
+			const native = value.native as Record<string, unknown> | undefined;
+			const provider = typeof native?.provider === 'string' ? native.provider : '';
+			const kind = typeof native?.kind === 'string' ? native.kind : '';
+			const label = [provider, kind].filter(Boolean).join('/');
+			parts.push(label ? `[native block: ${label}]` : '[native block]');
+		}
 	}
 	return parts.join('\n');
 }

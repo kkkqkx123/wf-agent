@@ -795,6 +795,9 @@ export interface ToolCallEntry {
 	displayPreview?: string;
 	/** Whether the server truncated the preview by design. */
 	displayTruncated?: boolean;
+	/** Whether the stored result payload was truncated by the overflow
+	 * policy. Absent on records written before the marker existed. */
+	truncated?: boolean;
 	/** Owning loop's definition id: launching workflow node id for loops
 	 * started by a workflow node, else the agent definition id. Joins to
 	 * graph nodes by exact id equality only. */

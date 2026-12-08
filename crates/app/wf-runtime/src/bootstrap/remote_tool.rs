@@ -4,7 +4,9 @@
 //! tools register first against the live backend catalogue; same-name proxy
 //! overrides apply second so shadowing order is deterministic. Explicit
 //! tools follow the configured transport (short subprocess or resident MCP
-//! service); proxy stays on the short subprocess path and the split is
+//! service); the HTTP MCP transport connects by URL and needs no local
+//! binary, while subprocess paths resolve it once through the component
+//! store. Proxy stays on the short subprocess path and the split is
 //! reported in the startup logs when both are active. A disabled backend is
 //! a no-op; a failing backend warns and keeps the local registry intact.
 //! Proxy mode requires a remote root and honors the per-tool opt-out list;
@@ -43,10 +45,20 @@ pub async fn wire_remote_tools(
     }
     config.validate()?;
     let mut config = config;
-    config.binary = match resolve_binary(&config).await? {
-        Some(path) => path,
-        None => return Ok(None),
-    };
+    let http_mcp = is_streamable_http(&config);
+    if binary_required(&config) {
+        match resolve_binary(&config).await? {
+            Some(path) => config.binary = path,
+            None if http_mcp => {
+                warn!(
+                    "remote proxy needs the backend binary but the component is unavailable; \
+                     proxy stays local while explicit tools use the HTTP MCP transport"
+                );
+                config.proxy_enabled = false;
+            }
+            None => return Ok(None),
+        }
+    }
     let refresh_secs = config.refresh_interval_secs;
     let mcp_on = mcp_enabled(&config);
     let mut cli_client: Option<SharedRemoteToolClient> = None;
@@ -291,6 +303,22 @@ fn mcp_enabled(config: &RemoteToolConfig) -> bool {
     config.mcp.as_ref().is_some_and(|mcp| mcp.enabled)
 }
 
+/// Whether the enabled MCP backend reaches the server over HTTP instead of
+/// spawning a local subprocess.
+fn is_streamable_http(config: &RemoteToolConfig) -> bool {
+    config
+        .mcp
+        .as_ref()
+        .is_some_and(|mcp| mcp.enabled && mcp.transport == RemoteToolMcpTransport::StreamableHttp)
+}
+
+/// Binary resolution is only needed by paths that spawn ssh-wrapper: the
+/// short subprocess client, MCP stdio, and same-name proxy handlers. An
+/// enabled streamable-http backend without proxy connects by URL alone.
+fn binary_required(config: &RemoteToolConfig) -> bool {
+    !is_streamable_http(config) || config.proxy_enabled
+}
+
 /// MCP server configuration for the remote backend. Stdio reuses the
 /// resolved CLI binary; streamable HTTP connects to the configured URL.
 fn mcp_server_config(
@@ -338,5 +366,57 @@ fn mcp_server_config(
                 },
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_with(mcp: Option<RemoteToolMcpConfig>, proxy_enabled: bool) -> RemoteToolConfig {
+        RemoteToolConfig {
+            enabled: true,
+            mcp,
+            proxy_enabled,
+            ..RemoteToolConfig::default()
+        }
+    }
+
+    fn http_mcp(enabled: bool) -> RemoteToolMcpConfig {
+        RemoteToolMcpConfig {
+            enabled,
+            transport: RemoteToolMcpTransport::StreamableHttp,
+            url: Some("http://127.0.0.1:9100/mcp".to_string()),
+            ..RemoteToolMcpConfig::default()
+        }
+    }
+
+    #[test]
+    fn cli_path_requires_binary() {
+        assert!(binary_required(&config_with(None, false)));
+    }
+
+    #[test]
+    fn mcp_stdio_requires_binary() {
+        let mcp = RemoteToolMcpConfig {
+            enabled: true,
+            ..RemoteToolMcpConfig::default()
+        };
+        assert!(binary_required(&config_with(Some(mcp), false)));
+    }
+
+    #[test]
+    fn mcp_http_skips_binary_unless_proxy_enabled() {
+        let config = config_with(Some(http_mcp(true)), false);
+        assert!(is_streamable_http(&config));
+        assert!(!binary_required(&config));
+        assert!(binary_required(&config_with(Some(http_mcp(true)), true)));
+    }
+
+    #[test]
+    fn disabled_mcp_http_config_still_uses_cli_binary() {
+        let config = config_with(Some(http_mcp(false)), false);
+        assert!(!is_streamable_http(&config));
+        assert!(binary_required(&config));
     }
 }

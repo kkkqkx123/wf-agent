@@ -387,6 +387,11 @@ impl Runtime {
         )
         .await?;
 
+        // Persisted tool definitions are restored before remote wiring so the
+        // remote catalogue prune also removes stale `remote_*` snapshots. A
+        // later restore would write those entries back after the prune.
+        hydrate_tool_registry_from_storage(&tool_registry, &storage_manager).await;
+
         // Remote tools assemble after the local registry: explicit `remote_*`
         // tools register first, same-name proxy overrides second. A missing
         // or unreachable backend warns and continues with local tools only.
@@ -667,8 +672,6 @@ impl Runtime {
             ))
         })?;
         tool_registry.set_builtin_callback(composite);
-
-        hydrate_tool_registry_from_storage(&tool_registry, &storage_manager).await;
 
         // Stage 6: event-driven trigger subsystem (context compression chain
         // plus user trigger templates) over the shared write-back registries.

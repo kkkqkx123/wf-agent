@@ -18,6 +18,20 @@ pub use mcp::{check_mcp_approval, McpToolContext};
 
 use std::collections::HashMap;
 
+/// Metadata key a predefined tool sets to opt into the manual gate. A tool
+/// carrying this marker is escalated to a human on every call, regardless of
+/// the automatic policy outcome; policy denials still win and stay terminal.
+pub const MANUAL_GATE_METADATA_KEY: &str = "requires_manual_gate";
+
+/// Whether a registered tool is marked as requiring manual gating.
+pub fn requires_manual_gate(tool: Option<&Tool>) -> bool {
+    tool.and_then(|t| t.metadata.as_ref())
+        .and_then(|m| m.custom_fields.as_ref())
+        .and_then(|custom| custom.get(MANUAL_GATE_METADATA_KEY))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
 use wf_types::interaction::tool_approval::{ToolApprovalRequestData, ToolApprovalResponseData};
 use wf_types::tool::approval::{
     CommandApprovalSettings, SecurityPreset, ToolApprovalOptions, ToolApprovalResult,
@@ -159,6 +173,25 @@ impl ToolApprovalCoordinator {
     }
 
     fn check_approval(
+        &self,
+        tool: &ToolApprovalRequestData,
+        mcp_tool: Option<&Tool>,
+        mcp_registry: Option<&crate::mcp::connection::McpServerRegistry>,
+    ) -> ApprovalDecision {
+        let decision = self.check_approval_inner(tool, mcp_tool, mcp_registry);
+        // A manual-gate tool is always escalated to a human. Policy denials
+        // stay terminal so a gate can never widen the execution scope; every
+        // other outcome (including an automatic approval) is raised to Ask.
+        // The same wrapper covers rechecks, so edited arguments on a gated
+        // tool are rejected instead of silently re-approved.
+        if requires_manual_gate(mcp_tool) && !matches!(decision, ApprovalDecision::Deny(_)) {
+            ApprovalDecision::Ask
+        } else {
+            decision
+        }
+    }
+
+    fn check_approval_inner(
         &self,
         tool: &ToolApprovalRequestData,
         mcp_tool: Option<&Tool>,

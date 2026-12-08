@@ -37,6 +37,9 @@
 # denied_commands = ["sudo", "su"]
 # read_commands = ["ls", "cat", "git"]
 # write_commands = ["cargo", "npm", "python3"]
+# Register the manual-gate shell tool (execute_command_manual). Off by default;
+# when on, each call is escalated to a human and runs only after approval.
+# manual_gate_enabled = false
 # Code-context service (CCE server) backing the fold stage of context
 # compression and the code_search / code_keyword_search / code_symbols /
 # code_references / code_definition / read_file_folded tools.

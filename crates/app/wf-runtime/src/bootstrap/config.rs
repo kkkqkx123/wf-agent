@@ -271,6 +271,9 @@ fn apply_shell_tool_config(
     if shell.write_commands.is_none() {
         shell.write_commands = file.write_commands.clone();
     }
+    if !shell.manual_gate_enabled {
+        shell.manual_gate_enabled = file.manual_gate_enabled.unwrap_or(false);
+    }
 }
 
 /// Load the host dotfile layer once, before logging is installed. The caller

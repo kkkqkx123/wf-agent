@@ -74,6 +74,10 @@ pub struct ShellToolConfig {
     /// Live-tail size that opens the overflow file (`0` disables spilling
     /// and keeps the legacy memory-only behavior).
     pub output_spill_threshold_bytes: usize,
+    /// Whether to register the manual-gate shell tool (`execute_command_manual`).
+    /// Default off: the tool stays out of the registry, so the model cannot
+    /// see or call it. When on, calls are escalated to a human before running.
+    pub manual_gate_enabled: bool,
 }
 
 impl Default for ShellToolConfig {
@@ -103,6 +107,7 @@ impl Default for ShellToolConfig {
             sandbox_policy: None,
             output_spill_dir: None,
             output_spill_threshold_bytes: crate::spill::DEFAULT_SPILL_THRESHOLD_BYTES,
+            manual_gate_enabled: false,
         }
     }
 }
@@ -131,6 +136,7 @@ impl std::fmt::Debug for ShellToolConfig {
                 "output_spill_threshold_bytes",
                 &self.output_spill_threshold_bytes,
             )
+            .field("manual_gate_enabled", &self.manual_gate_enabled)
             .field(
                 "event_sink",
                 &self.event_sink.as_ref().map(|_| "<shell event sink>"),

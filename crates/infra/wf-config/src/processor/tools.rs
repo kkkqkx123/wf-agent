@@ -180,6 +180,7 @@ pub struct ShellToolConfigInput {
     pub denied_commands: Option<Vec<String>>,
     pub read_commands: Option<Vec<String>>,
     pub write_commands: Option<Vec<String>>,
+    pub manual_gate_enabled: Option<bool>,
 }
 
 /// Validated shell tool config with no applied defaults (inheritance is
@@ -198,6 +199,8 @@ pub struct ShellToolConfig {
     pub read_commands: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_commands: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_gate_enabled: Option<bool>,
 }
 
 pub fn validate_shell_tool_config(input: &ShellToolConfigInput) -> ConfigResult<()> {
@@ -220,6 +223,7 @@ pub fn transform_shell_tool_config(input: ShellToolConfigInput) -> ConfigResult<
         denied_commands: input.denied_commands,
         read_commands: input.read_commands,
         write_commands: input.write_commands,
+        manual_gate_enabled: input.manual_gate_enabled,
     })
 }
 

@@ -743,3 +743,65 @@ fn test_tool_name_whitelist_does_not_bypass_file_permissions() {
         ApprovalDecision::Ask
     );
 }
+
+#[test]
+fn test_manual_gate_tool_is_always_escalated_even_when_policy_allows() {
+    // The manual-gate marker on the registered tool must override an
+    // otherwise auto-approving policy so the call always reaches a human.
+    let gated = crate::predefined::shell::execute_command_manual::manual_gate_tool_def();
+    let coordinator = ToolApprovalCoordinator::new(execute_approval_options(None));
+    let mut request = make_execute_request("gate-1", "echo hi");
+    request.tool_name = gated.name.clone();
+    assert_eq!(
+        coordinator.check_approval(&request, Some(&gated), None),
+        ApprovalDecision::Ask,
+        "a gated tool must not be auto-approved even for an allow-listed command"
+    );
+}
+
+#[test]
+fn test_manual_gate_keeps_policy_denials_terminal() {
+    // A manual gate never widens the execution scope: a policy denial stays
+    // terminal instead of being downgraded to an approval request.
+    let gated = crate::predefined::shell::execute_command_manual::manual_gate_tool_def();
+    let shell = ShellToolConfig {
+        allowed_commands: vec![],
+        denied_commands: Some(vec!["rm".into()]),
+        ..Default::default()
+    };
+    let coordinator = ToolApprovalCoordinator::new(execute_approval_options(Some(
+        command_approval_settings_from_shell(&shell),
+    )));
+    let mut request = make_execute_request("gate-2", "rm -rf /");
+    request.tool_name = gated.name.clone();
+    assert!(
+        matches!(
+            coordinator.check_approval(&request, Some(&gated), None),
+            ApprovalDecision::Deny(_)
+        ),
+        "a policy denial must remain terminal for a gated tool"
+    );
+}
+
+#[test]
+fn test_manual_gate_recheck_rejects_edited_arguments() {
+    // Edited arguments on a gated tool must not be re-approved silently;
+    // they always require a fresh approval request.
+    let gated = crate::predefined::shell::execute_command_manual::manual_gate_tool_def();
+    let coordinator = ToolApprovalCoordinator::new(execute_approval_options(None));
+    let mut request = make_execute_request("gate-3", "echo hi");
+    request.tool_name = gated.name.clone();
+    let edited = json!({ "command": "echo bye" });
+    assert!(coordinator
+        .recheck_edited_parameters(&request, Some(&gated), None, Some(&edited))
+        .is_err());
+}
+
+#[test]
+fn test_non_gated_tool_unaffected_by_marker_helper() {
+    // A plain tool without the marker keeps its normal policy outcome.
+    let plain = crate::predefined::shell::EXECUTE_COMMAND.tool_def();
+    assert!(!super::requires_manual_gate(Some(&plain)));
+    let gated = crate::predefined::shell::execute_command_manual::manual_gate_tool_def();
+    assert!(super::requires_manual_gate(Some(&gated)));
+}

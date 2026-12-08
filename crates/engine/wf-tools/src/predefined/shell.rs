@@ -9,6 +9,7 @@
 pub mod backend_shell;
 pub mod checkpoint_handle;
 pub mod execute_command;
+pub mod execute_command_manual;
 pub mod execute_in_session;
 pub mod get_or_create_shell;
 pub mod release_sessions_for_task;
@@ -25,6 +26,7 @@ pub mod shell_wait;
 
 pub use backend_shell::BACKEND_SHELL;
 pub use execute_command::EXECUTE_COMMAND;
+pub use execute_command_manual::EXECUTE_COMMAND_MANUAL;
 pub use execute_in_session::EXECUTE_IN_SESSION;
 pub use get_or_create_shell::GET_OR_CREATE_SHELL;
 pub use release_sessions_for_task::RELEASE_SESSIONS_FOR_TASK;
@@ -45,6 +47,11 @@ use crate::error::ToolResult;
 use crate::registry::ToolRegistry;
 use wf_shell::config::ShellToolConfig;
 use wf_shell::engine::BackgroundShellStore;
+
+/// Manual-gate shell tool, registered only when the host enables the switch.
+/// Kept outside [`ALL`] so it never enters the default catalogue or model
+/// description when the feature is off.
+pub const MANUAL_GATE: &[&ToolDefinition] = &[&EXECUTE_COMMAND_MANUAL];
 
 /// All shell tool definitions in registration order.
 pub const ALL: &[&ToolDefinition] = &[
@@ -86,6 +93,9 @@ pub(crate) fn timeout_secs_to_ms(params: &serde_json::Value) -> Option<u64> {
 /// path; the forwarder is the safety net for natural exits.
 pub fn register(registry: &ToolRegistry, config: &ShellToolConfig) -> ToolResult<()> {
     execute_command::register(registry, config)?;
+    if config.manual_gate_enabled {
+        execute_command_manual::register(registry, config)?;
+    }
 
     let forwarder: session_observe::SharedSessionForwarder =
         Arc::new(session_observe::SessionLifecycleForwarder::new());

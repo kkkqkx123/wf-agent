@@ -166,7 +166,12 @@ import type {
 } from '#lib/types/models';
 import { splitAttachments, withAttachments } from '#lib/utils/attachments';
 import { createResource } from '#lib/stores/collection.svelte';
-import { chatStream, type LiveToolCall, type SubAgentNote } from '#lib/stores/stream-run.svelte';
+import {
+	chatStream,
+	type LiveToolCall,
+	type RunPhase,
+	type SubAgentNote,
+} from '#lib/stores/stream-run.svelte';
 import { NEW_SESSION, sessions } from '#lib/stores/sessions.svelte';
 import { toasts } from '#lib/stores/toast.svelte';
 import { isInteractionEventType, watchExecutionActivity } from '#lib/services/inspector-activity';
@@ -461,6 +466,19 @@ export class ChatSessionController {
 			: this.executionType,
 	);
 
+	/** Unified run stage across the linear stream and the tree session. A run
+	 * blocked on approvals or follow-ups reports the interaction stage even
+	 * while the transport is still open. */
+	runPhase = $derived<RunPhase>(
+		this.viewKind === 'tree'
+			? this.tree.busy
+				? 'streaming'
+				: 'idle'
+			: this.pendingInteractions.length > 0 && chatStream.active
+				? 'awaiting-interaction'
+				: chatStream.phase,
+	);
+
 	busy = $derived(chatStream.active || (this.viewKind === 'tree' && this.tree.busy));
 
 	transcript = createResource<LoopMessage[]>(async () => {
@@ -486,7 +504,7 @@ export class ChatSessionController {
 	showLive = $derived(
 		this.viewKind === 'tree'
 			? this.tree.inflight !== null
-			: chatStream.sessionKey === (this.selectedId ?? NEW_SESSION) &&
+			: chatStream.belongsTo(this.selectedId ?? NEW_SESSION) &&
 					(chatStream.active ||
 						chatStream.done ||
 						chatStream.cancelled ||

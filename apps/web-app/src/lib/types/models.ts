@@ -448,6 +448,24 @@ export interface LoopMessage {
 	/** Per-reference resolution receipts the server reports for this turn's
 	 * inline mentions (merged onto the owning user bubble for display). */
 	mentionReceipts?: MentionReceipt[];
+	/** Compaction metadata describing folded history, when the server reports it. */
+	compaction?: CompactionMeta | null;
+}
+
+/**
+ * Observability face for context compaction applied around one message.
+ * Purely descriptive: the server reports it so the UI can explain why early
+ * turns are no longer in the assembled context. Absent when compaction is off.
+ */
+export interface CompactionMeta {
+	/** True when this message is a persisted summary anchor rather than raw output. */
+	isSummaryAnchor?: boolean;
+	/** Number of earlier messages folded into the anchor or trimmed from the request. */
+	hiddenMessageCount?: number;
+	/** Prompt tokens occupied by the assembled request, when the server reports it. */
+	contextTokens?: number | null;
+	/** Configured request budget the assembled context was trimmed to, if any. */
+	contextBudget?: number | null;
 }
 
 /** Server-side resolution result of one `@`-reference in a user turn. */

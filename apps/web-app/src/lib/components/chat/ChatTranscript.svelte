@@ -35,6 +35,24 @@
 	const liveGroups = $derived(controller.liveGroups);
 	const groupTools = $derived(controller.groupTools);
 	const recapNote = $derived(controller.recapNote);
+	const runPhase = $derived(controller.runPhase);
+
+	/** Status label for the running turn, driven by the unified phase so the
+	 * connecting, tool, interaction and streaming states read differently. */
+	const runningLabel = $derived.by(() => {
+		switch (runPhase) {
+			case 'connecting':
+				return t('chat.chatTranscript.connecting');
+			case 'tool-running':
+				return t('chat.chatTranscript.runningTool');
+			case 'awaiting-interaction':
+				return t('chat.chatTranscript.awaitingInteraction');
+			default:
+				return chatStream.iteration !== null
+					? t('chat.chatTranscript.runningIteration', { count: chatStream.iteration })
+					: t('chat.chatTranscript.running');
+		}
+	});
 </script>
 
 {#if showTranscript}
@@ -176,11 +194,7 @@
 					<div class="flex items-center gap-2">
 						<p class="flex items-center gap-2 text-caption text-muted-foreground">
 							<Icon name="loader" size={13} class="animate-spin" />
-							{chatStream.iteration !== null
-								? t('chat.chatTranscript.runningIteration', {
-										count: chatStream.iteration,
-									})
-								: t('chat.chatTranscript.running')}
+							{runningLabel}
 						</p>
 						<Button variant="outline" size="sm" onclick={() => chatStream.stop()}>
 							<Icon name="square" size={12} />

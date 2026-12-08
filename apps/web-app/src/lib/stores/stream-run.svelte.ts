@@ -3,6 +3,43 @@ import type { SessionExecutorType } from '#lib/types/models';
 import type { DisplayPayload } from '#lib/utils/tool-output';
 import type { BackgroundMarker, ToolLifecycle } from '#lib/utils/stream-parser';
 
+/**
+ * Coarse stage of one streamed turn. UI state labels, disabled gates and
+ * dispatch decisions read this single value instead of scattered booleans.
+ */
+export type RunPhase =
+	| 'idle'
+	| 'connecting'
+	| 'streaming'
+	| 'tool-running'
+	| 'awaiting-interaction'
+	| 'done'
+	| 'failed'
+	| 'cancelled';
+
+/** Snapshot the phase derivation needs; kept plain so it can be tested. */
+export interface RunPhaseInput {
+	active: boolean;
+	done: boolean;
+	error: string | null;
+	cancelled: boolean;
+	answer: string;
+	reasoning: string;
+	tools: readonly { status: 'pending' | 'running' | 'completed' | 'failed' }[];
+}
+
+/** Derive one phase from a run snapshot. Terminal states win over active ones. */
+export function resolveRunPhase(input: RunPhaseInput): RunPhase {
+	if (input.error !== null) return 'failed';
+	if (input.cancelled) return 'cancelled';
+	if (!input.active) return input.done ? 'done' : 'idle';
+	if (input.answer !== '' || input.reasoning !== '') return 'streaming';
+	if (input.tools.some((tool) => tool.status === 'running' || tool.status === 'pending')) {
+		return 'tool-running';
+	}
+	return 'connecting';
+}
+
 /** Milliseconds between buffer flushes into the rendered answer. */
 export const STREAM_FLUSH_MS = 80;
 
@@ -58,7 +95,9 @@ export interface SubAgentNote {
 /**
  * One active streamed run: frames only append to pending buffers and a fixed
  * tick merges them into the rendered state, so high-frequency deltas never
- * trigger a parse per frame. Each surface keeps its own instance.
+ * trigger a parse per frame. A single instance serves the foreground turn;
+ * consumers must gate on `belongsTo` so a run owned by another session is
+ * never rendered as if it belonged to the open one.
  */
 export class StreamRunStore {
 	sessionKey = $state<string | null>(null);
@@ -87,6 +126,27 @@ export class StreamRunStore {
 
 	get signal(): AbortSignal | null {
 		return this.controller?.signal ?? null;
+	}
+
+	/**
+	 * Whether the current run belongs to the given session. A draft session has
+	 * no id yet, so callers pass their draft key explicitly for the comparison.
+	 */
+	belongsTo(sessionKey: string): boolean {
+		return this.sessionKey === sessionKey;
+	}
+
+	/** Coarse stage of this run, derived from the observable state fields. */
+	get phase(): RunPhase {
+		return resolveRunPhase({
+			active: this.active,
+			done: this.done,
+			error: this.error,
+			cancelled: this.cancelled,
+			answer: this.answer,
+			reasoning: this.reasoning,
+			tools: this.tools,
+		});
 	}
 
 	start(

@@ -7,6 +7,7 @@
 	import StreamMarkdown from '#lib/components/chat/LazyStreamMarkdown.svelte';
 	import ImageLightbox from '#lib/components/chat/ImageLightbox.svelte';
 	import MentionBadge from '#lib/components/chat/MentionBadge.svelte';
+	import CompactionNotice from '#lib/components/chat/CompactionNotice.svelte';
 	import { splitAttachments } from '#lib/utils/attachments';
 	import { resolveMentionFileTarget, textRuns } from '#lib/utils/mentions';
 	import { buildIdeUrl } from '#lib/utils/ide-url';
@@ -109,6 +110,12 @@
 		}
 	}
 	const expanded = $derived(expandedIndex === null ? null : body.attachments[expandedIndex]);
+
+	const compaction = $derived(message.compaction ?? null);
+	const hasCompaction = $derived(
+		compaction !== null &&
+			(Boolean(compaction.isSummaryAnchor) || (compaction.hiddenMessageCount ?? 0) > 0),
+	);
 
 	const isTool = $derived(message.role === 'tool');
 	const previews = $derived(preferences.toolOutputPreviews);
@@ -244,6 +251,12 @@
 				</p>
 			{/if}
 		</div>
+
+		{#if hasCompaction && compaction}
+			<div class="mt-1">
+				<CompactionNotice meta={compaction} />
+			</div>
+		{/if}
 
 		{#if body.attachments.length > 0 || (message.images?.length ?? 0) > 0}
 			<div class="mt-1 flex flex-wrap gap-1.5 {isUser ? 'justify-end' : ''}">

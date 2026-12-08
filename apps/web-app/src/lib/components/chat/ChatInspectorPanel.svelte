@@ -20,7 +20,7 @@
 		sessionId={selectedId ?? ''}
 		bind:tab={controller.tab}
 		revision={controller.revision}
-		busy={chatStream.active}
+		busy={controller.runPhase !== 'idle' && controller.runPhase !== 'done'}
 		liveStatuses={{
 			...Object.fromEntries(controller.projectedTools.map((tool) => [tool.name, tool.status])),
 			...Object.fromEntries(
@@ -32,7 +32,7 @@
 		}}
 		liveNode={controller.miniCurrentNode}
 		focusId={controller.miniSelected}
-		usage={chatStream.sessionKey === selectedId ? chatStream.usage : null}
+		usage={chatStream.belongsTo(selectedId ?? '') ? chatStream.usage : null}
 		onnodeselect={(id) => {
 			if (id) {
 				controller.focusToolFromNode(id);

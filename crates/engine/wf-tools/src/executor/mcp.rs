@@ -357,14 +357,20 @@ impl ToolExecutor for McpExecutor {
         // Overflow policy runs after shaping: the inline result keeps a
         // bounded prefix plus a spill pointer, the full text stays readable.
         let mut spill = None;
-        let result = result.map(|value| match value {
-            Value::String(text) => {
-                let outcome = truncate_with_spill(&text, &spill_dir);
-                let kept = outcome.kept_text.clone();
-                spill = Some(outcome);
-                Value::String(kept)
+        let mut rich_overflow = None;
+        let result = result.map(|mut value| {
+            match &mut value {
+                Value::String(text) => {
+                    let outcome = truncate_with_spill(text, &spill_dir);
+                    *text = outcome.kept_text.clone();
+                    spill = Some(outcome);
+                }
+                Value::Object(_) => {
+                    rich_overflow = Some(truncate_rich_text(&mut value, &spill_dir));
+                }
+                _ => {}
             }
-            other => other,
+            value
         });
 
         let execution_time = start.elapsed().as_millis() as i64;
@@ -397,6 +403,11 @@ impl ToolExecutor for McpExecutor {
                     BaseExecutor::build_result(true, Some(value), None, execution_time, 0);
                 if let Some(outcome) = &spill {
                     apply_overflow_metadata(&mut built, outcome);
+                } else if let Some((truncated, output_path)) = rich_overflow {
+                    if truncated {
+                        built.truncated = Some(true);
+                        built.output_path = output_path;
+                    }
                 }
                 Ok(built)
             }
@@ -413,6 +424,40 @@ impl ToolExecutor for McpExecutor {
     fn executor_type(&self) -> &str {
         "mcp"
     }
+}
+
+/// Apply the overflow policy to the text blocks of a rich MCP result while
+/// leaving media blocks untouched. Returns whether any block was truncated and
+/// the first spill path when the full text was written out.
+fn truncate_rich_text(value: &mut Value, spill_dir: &std::path::Path) -> (bool, Option<String>) {
+    let mut truncated = false;
+    let mut output_path = None;
+    let Some(map) = value.as_object_mut() else {
+        return (false, None);
+    };
+    for key in ["content", "contents"] {
+        let Some(items) = map.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for item in items {
+            let Some(object) = item.as_object_mut() else {
+                continue;
+            };
+            let Some(Value::String(text)) = object.get_mut("text") else {
+                continue;
+            };
+            let outcome = truncate_with_spill(text, spill_dir);
+            truncated |= outcome.truncated;
+            if output_path.is_none() {
+                output_path = outcome
+                    .spilled_path
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned());
+            }
+            *text = outcome.kept_text;
+        }
+    }
+    (truncated, output_path)
 }
 
 /// Whether the server flagged the tool result as an error.
@@ -439,6 +484,27 @@ mod tests {
             normalize_tool_result(&result),
             Value::String("Hello\n\nWorld".into())
         );
+    }
+
+    #[test]
+    fn test_rich_result_text_is_truncated_without_touching_media() {
+        let dir = std::env::temp_dir().join("wf-mcp-rich-overflow");
+        let _ = std::fs::remove_dir_all(&dir);
+        let long = "z\n".repeat(5_000);
+        let mut value = serde_json::json!({
+            "content": [
+                {"type": "text", "text": long},
+                {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="}
+            ]
+        });
+        let (truncated, output_path) = truncate_rich_text(&mut value, &dir);
+        assert!(truncated);
+        assert!(output_path.is_some());
+        let text = value["content"][0]["text"].as_str().expect("text block");
+        assert!(text.len() < 5_000 * 2);
+        assert!(text.contains("full output saved to"));
+        assert_eq!(value["content"][1]["data"], "aGVsbG8=");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

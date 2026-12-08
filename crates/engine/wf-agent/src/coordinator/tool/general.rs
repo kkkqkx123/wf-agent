@@ -222,15 +222,92 @@ impl GeneralToolContext {
 }
 
 /// Convert a tool result message body into a JSON value: JSON payloads keep
-/// their native shape, plain text stays a string, and rich (multi-modal)
-/// blocks serialize to their JSON form instead of being dropped.
+/// their native shape, plain text stays a string. Rich blocks keep their text
+/// and describe media by type/mime/size instead of embedding base64 payloads
+/// in the model-facing batch.
 fn content_to_value(content: &wf_types::message::MessageContentValue) -> serde_json::Value {
     match content {
         wf_types::message::MessageContentValue::Text(t) => {
             serde_json::from_str(t).unwrap_or(serde_json::Value::String(t.clone()))
         }
         wf_types::message::MessageContentValue::Rich(blocks) => {
-            serde_json::to_value(blocks).unwrap_or(serde_json::Value::Null)
+            let mut texts = Vec::new();
+            let mut attachments = Vec::new();
+            collect_rich_content(blocks, &mut texts, &mut attachments);
+            let text = texts.join("\n");
+            if attachments.is_empty() {
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text))
+            } else {
+                serde_json::json!({
+                    "content": text,
+                    "attachments": attachments,
+                })
+            }
+        }
+    }
+}
+
+fn collect_rich_content(
+    blocks: &[wf_types::message::MessageContent],
+    texts: &mut Vec<String>,
+    attachments: &mut Vec<serde_json::Value>,
+) {
+    use wf_types::message::{FileSource, MessageContent};
+    for block in blocks {
+        match block {
+            MessageContent::Text { text } => texts.push(text.clone()),
+            MessageContent::ToolResult { tool_result } => match &tool_result.blocks {
+                Some(inner) if !inner.is_empty() => {
+                    collect_rich_content(inner, texts, attachments);
+                }
+                _ => texts.push(tool_result.content.clone()),
+            },
+            MessageContent::ImageUrl { image_url } => {
+                let bytes =
+                    image_url.url.len() + image_url.file_id.as_deref().map(str::len).unwrap_or(0);
+                attachments.push(serde_json::json!({
+                    "type": "image",
+                    "file_id": image_url.file_id.clone(),
+                    "bytes": bytes,
+                }));
+            }
+            MessageContent::InputAudio { input_audio } => {
+                attachments.push(serde_json::json!({
+                    "type": "audio",
+                    "format": input_audio.format.clone(),
+                    "bytes": input_audio.data.len(),
+                }));
+            }
+            MessageContent::FileInput { file } => {
+                let (media_type, bytes) = match &file.source {
+                    FileSource::Base64 { media_type, data } => (media_type.clone(), data.len()),
+                    FileSource::Url { url } => ("url".to_string(), url.len()),
+                    FileSource::FileId { file_id } => ("file_id".to_string(), file_id.len()),
+                    FileSource::Content { blocks } => {
+                        collect_rich_content(blocks, texts, attachments);
+                        continue;
+                    }
+                };
+                let mut attachment = serde_json::json!({
+                    "type": "file",
+                    "media_type": media_type,
+                    "bytes": bytes,
+                });
+                if let Some(filename) = &file.filename {
+                    attachment["filename"] = serde_json::json!(filename);
+                }
+                attachments.push(attachment);
+            }
+            MessageContent::Thinking { thinking, .. } => texts.push(thinking.clone()),
+            MessageContent::RedactedThinking { .. } => {}
+            MessageContent::ToolUse { tool_use } => {
+                texts.push(serde_json::to_string(tool_use).unwrap_or_default());
+            }
+            MessageContent::Native { provider, kind, .. } => attachments.push(serde_json::json!({
+                "type": "native",
+                "provider": provider.clone(),
+                "kind": kind.clone(),
+            })),
         }
     }
 }

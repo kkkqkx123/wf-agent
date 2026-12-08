@@ -460,12 +460,8 @@ pub async fn execute_tool_call(
 
     let (message, ok) = match result {
         Ok(exec_result) if exec_result.success => {
-            let mut message =
+            let message =
                 wf_tools::tool_output::message_from_execution(&call.id, &tool_name, &exec_result);
-            wf_tools::tool_output::apply_overflow_message_metadata(
-                &mut message.metadata,
-                &exec_result,
-            );
             (message, true)
         }
         // A failed result carries its reason in `error`; dropping it left the

@@ -21,7 +21,7 @@ use wf_types::message::Message;
 use wf_types::Id;
 
 use crate::entity::AgentLoopEntity;
-use crate::state::{AgentLoopStateSnapshot, IterationRecord, ToolDiscoveryState};
+use crate::state::{AgentLoopStateSnapshot, CachedToolResult, IterationRecord, ToolDiscoveryState};
 
 /// Runtime reconstruction of a checkpointed agent loop, produced by
 /// [`AgentCheckpointIntegration::restore_entity`] and consumed by
@@ -620,7 +620,11 @@ impl AgentCheckpointIntegration {
                     if let Some(id) = &call.tool_call_id {
                         completed_tool_results.insert(
                             id.clone(),
-                            call.result.clone().unwrap_or(serde_json::Value::Null),
+                            CachedToolResult {
+                                result: call.result.clone().unwrap_or(serde_json::Value::Null),
+                                truncated: call.truncated,
+                                output_path: call.output_path.clone(),
+                            },
                         );
                     }
                 }

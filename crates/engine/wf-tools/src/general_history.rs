@@ -31,7 +31,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use wf_types::message::{LlmFunctionCall, LlmToolCall, Message, MessageContentValue, MessageRole};
+use wf_types::message::{
+    text_of_content, LlmFunctionCall, LlmToolCall, Message, MessageContent, MessageContentValue,
+    MessageRole, ToolResultContent,
+};
 
 use crate::general::GENERAL_TOOL_NAME;
 use crate::tool_exposure::ExposureResolution;
@@ -345,6 +348,33 @@ fn message_text(content: &MessageContentValue) -> String {
     }
 }
 
+/// Re-target rich tool result blocks at a remapped tool call id so provider
+/// codecs that read the block-level id stay paired with the assistant call.
+fn remap_rich_tool_use_id(content: &mut MessageContentValue, tool_call_id: &str) {
+    let MessageContentValue::Rich(blocks) = content else {
+        return;
+    };
+    for block in blocks {
+        if let MessageContent::ToolResult { tool_result } = block {
+            tool_result.tool_use_id = tool_call_id.to_string();
+            if let Some(inner) = &mut tool_result.blocks {
+                remap_rich_blocks(inner, tool_call_id);
+            }
+        }
+    }
+}
+
+fn remap_rich_blocks(blocks: &mut [MessageContent], tool_call_id: &str) {
+    for block in blocks {
+        if let MessageContent::ToolResult { tool_result } = block {
+            tool_result.tool_use_id = tool_call_id.to_string();
+            if let Some(inner) = &mut tool_result.blocks {
+                remap_rich_blocks(inner, tool_call_id);
+            }
+        }
+    }
+}
+
 fn tool_message(id: &wf_types::Id, tool_call_id: &str, tool_name: &str, output: &str) -> Message {
     Message {
         id: id.clone(),
@@ -544,6 +574,19 @@ pub fn normalize_history_for_exposure(
             continue;
         };
         if let Some(inners) = expand_index.get(call_id) {
+            // A rich result cannot be split by position without losing its
+            // non-text blocks. Duplicate it for each inner id instead of
+            // serializing it to text.
+            if matches!(msg.content, MessageContentValue::Rich(_)) {
+                for (inner_id, tool) in inners {
+                    let mut expanded = msg.clone();
+                    expanded.tool_call_id = Some(inner_id.clone());
+                    expanded.tool_name = Some(tool.clone());
+                    remap_rich_tool_use_id(&mut expanded.content, inner_id);
+                    out.push(expanded);
+                }
+                continue;
+            }
             let payload = message_text(&msg.content);
             let split: Option<Vec<String>> = serde_json::from_str::<Value>(&payload)
                 .ok()
@@ -570,24 +613,74 @@ pub fn normalize_history_for_exposure(
             if let Some(slots) = pending_wrap.get_mut(proxy_id) {
                 slots[*pos] = Some(msg.clone());
                 if slots.iter().all(|s| s.is_some()) && !emitted_wraps.contains(proxy_id) {
-                    let parts: Vec<Value> = slots
+                    let has_rich = slots
                         .iter()
-                        .map(|s| {
-                            let raw = s
-                                .as_ref()
-                                .map(|m| message_text(&m.content))
-                                .unwrap_or_default();
-                            serde_json::from_str::<Value>(&raw).unwrap_or(Value::String(raw))
-                        })
-                        .collect();
-                    // Emit the merged proxy result at the position of the
-                    // group's last result so earlier messages keep order.
-                    out.push(tool_message(
-                        &msg.id,
-                        proxy_id,
-                        GENERAL_TOOL_NAME,
-                        &Value::Array(parts).to_string(),
-                    ));
+                        .flatten()
+                        .any(|m| matches!(m.content, MessageContentValue::Rich(_)));
+                    if has_rich {
+                        // Preserve multi-modal blocks when merging. The proxy
+                        // result becomes a rich tool result whose blocks are
+                        // the concatenation of every member's content.
+                        let mut blocks = Vec::new();
+                        let mut texts = Vec::new();
+                        for member in slots.iter().flatten() {
+                            texts.push(text_of_content(&member.content));
+                            match &member.content {
+                                MessageContentValue::Text(text) => {
+                                    blocks.push(MessageContent::Text { text: text.clone() });
+                                }
+                                MessageContentValue::Rich(inner) => {
+                                    for block in inner {
+                                        match block {
+                                            MessageContent::ToolResult { tool_result } => {
+                                                match &tool_result.blocks {
+                                                    Some(inner_blocks)
+                                                        if !inner_blocks.is_empty() =>
+                                                    {
+                                                        blocks.extend(inner_blocks.iter().cloned());
+                                                    }
+                                                    _ => blocks.push(MessageContent::Text {
+                                                        text: tool_result.content.clone(),
+                                                    }),
+                                                }
+                                            }
+                                            other => blocks.push(other.clone()),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let mut merged = tool_message(&msg.id, proxy_id, GENERAL_TOOL_NAME, "");
+                        merged.content =
+                            MessageContentValue::Rich(vec![MessageContent::ToolResult {
+                                tool_result: ToolResultContent {
+                                    tool_use_id: proxy_id.clone(),
+                                    content: texts.join("\n"),
+                                    blocks: Some(blocks),
+                                    is_error: Some(false),
+                                },
+                            }]);
+                        out.push(merged);
+                    } else {
+                        let parts: Vec<Value> = slots
+                            .iter()
+                            .map(|s| {
+                                let raw = s
+                                    .as_ref()
+                                    .map(|m| message_text(&m.content))
+                                    .unwrap_or_default();
+                                serde_json::from_str::<Value>(&raw).unwrap_or(Value::String(raw))
+                            })
+                            .collect();
+                        // Emit the merged proxy result at the position of the
+                        // group's last result so earlier messages keep order.
+                        out.push(tool_message(
+                            &msg.id,
+                            proxy_id,
+                            GENERAL_TOOL_NAME,
+                            &Value::Array(parts).to_string(),
+                        ));
+                    }
                     emitted_wraps.insert(proxy_id.clone());
                 }
                 // Member results collapse into the merged message; while the
@@ -770,6 +863,78 @@ mod tests {
         // Idempotent under the same resolution.
         let again = normalize_history_for_exposure(&normalized, &resolution);
         assert_eq!(again, normalized);
+    }
+
+    fn rich_result(call_id: &str, tool: &str) -> Message {
+        Message {
+            id: wf_types::Id::new(),
+            role: MessageRole::Tool,
+            content: MessageContentValue::Rich(vec![MessageContent::ToolResult {
+                tool_result: ToolResultContent {
+                    tool_use_id: call_id.to_string(),
+                    content: "screenshot".to_string(),
+                    blocks: Some(vec![MessageContent::ImageUrl {
+                        image_url: wf_types::message::ImageUrlContent {
+                            url: "data:image/png;base64,AA==".to_string(),
+                            detail: None,
+                            file_id: None,
+                        },
+                    }]),
+                    is_error: Some(false),
+                },
+            }]),
+            timestamp: 0,
+            tool_call_id: Some(call_id.to_string()),
+            tool_name: Some(tool.to_string()),
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn normalize_expand_keeps_rich_results() {
+        let resolution = resolution_with(&["web_search", "general"], &[]);
+        let history = vec![
+            assistant(vec![general(
+                "outer-1",
+                r#"{"tool":"web_search","parameters":{"q":1}}"#,
+            )]),
+            rich_result("outer-1", "general"),
+        ];
+        let normalized = normalize_history_for_exposure(&history, &resolution);
+        assert_eq!(
+            normalized[1].tool_call_id.as_deref(),
+            Some("outer-1#0#web_search")
+        );
+        let MessageContentValue::Rich(blocks) = &normalized[1].content else {
+            panic!("rich result must stay rich after expand");
+        };
+        let MessageContent::ToolResult { tool_result } = &blocks[0] else {
+            panic!("expected tool result");
+        };
+        assert_eq!(tool_result.tool_use_id, "outer-1#0#web_search");
+    }
+
+    #[test]
+    fn normalize_wrap_merges_rich_results_without_flattening() {
+        let resolution = resolution_with(&["general"], &["web_search"]);
+        let history = vec![
+            assistant(vec![direct("c-1", "web_search")]),
+            rich_result("c-1", "web_search"),
+        ];
+        let normalized = normalize_history_for_exposure(&history, &resolution);
+        let MessageContentValue::Rich(blocks) = &normalized[1].content else {
+            panic!("rich member must stay rich after merge");
+        };
+        let MessageContent::ToolResult { tool_result } = &blocks[0] else {
+            panic!("expected tool result");
+        };
+        let rich = tool_result.blocks.as_ref().expect("merged blocks");
+        assert!(rich
+            .iter()
+            .any(|block| matches!(block, MessageContent::ImageUrl { .. })));
     }
 
     #[test]

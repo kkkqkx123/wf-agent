@@ -505,7 +505,6 @@ impl AgentIterationCoordinator {
             tool_messages.push(compact_background_history_message(
                 &effective_tc.function.name,
                 msg,
-                &result_text,
             ));
         }
         Ok(tool_messages)
@@ -516,14 +515,11 @@ impl AgentIterationCoordinator {
 /// while storing only the session linkage in LLM history, so background
 /// outputs never pollute the model context. Non-background results pass
 /// through unchanged.
-fn compact_background_history_message(
-    tool_name: &str,
-    mut msg: Message,
-    result_text: &str,
-) -> Message {
-    if let Some(compact) =
-        wf_tools::predefined::display::model_result_for(Some(tool_name), result_text)
-    {
+fn compact_background_history_message(tool_name: &str, mut msg: Message) -> Message {
+    let wf_types::message::MessageContentValue::Text(text) = &msg.content else {
+        return msg;
+    };
+    if let Some(compact) = wf_tools::predefined::display::model_result_for(Some(tool_name), text) {
         msg.content = wf_types::message::MessageContentValue::Text(compact);
     }
     msg

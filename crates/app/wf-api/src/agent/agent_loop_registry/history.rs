@@ -236,6 +236,8 @@ fn persisted_iteration_detail(
                 success: error.is_none(),
                 error,
                 tool_call_id: None,
+                truncated: call.truncated,
+                output_path: call.output_path,
                 duration_ms: call
                     .completed_at
                     .map(|end| end - call.started_at)

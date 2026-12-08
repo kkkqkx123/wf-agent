@@ -72,19 +72,7 @@ pub fn truncate_with_spill(text: &str, spill_dir: &Path) -> SpillOutcome {
         };
     }
 
-    let mut kept = String::new();
-    let mut kept_lines = 0usize;
-    for line in text.lines() {
-        if kept_lines >= MAX_OUTPUT_LINES || kept.len() + line.len() + 1 > MAX_OUTPUT_BYTES {
-            break;
-        }
-        if kept_lines > 0 {
-            kept.push('\n');
-        }
-        kept.push_str(line);
-        kept_lines += 1;
-    }
-
+    let (kept, kept_lines) = bounded_prefix(text);
     let spilled_path = spill_full_text(text, spill_dir);
     let kept_text = format!(
         "{kept}\n{}",
@@ -111,19 +99,57 @@ pub fn truncate_with_char_budget(
     if text.chars().count() <= limit {
         return truncate_with_spill(text, spill_dir);
     }
-    let mut outcome = truncate_with_spill(text, spill_dir);
-    if outcome.spilled_path.is_none() {
-        outcome.spilled_path = spill_full_text(text, spill_dir);
-    }
+    // Apply the character budget first, then the shared line/byte bounds so a
+    // generous character budget cannot bypass the unified overflow limits.
     let head: String = text.chars().take(limit).collect();
-    let marker = spill_marker(
-        1,
-        text.lines().count().max(1),
-        outcome.spilled_path.as_deref(),
+    let (kept, kept_lines) = bounded_prefix(&head);
+    let total_lines = text.lines().count().max(1);
+    let spilled_path = spill_full_text(text, spill_dir);
+    let kept_text = format!(
+        "{kept}\n{}",
+        spill_marker(kept_lines, total_lines, spilled_path.as_deref())
     );
-    outcome.kept_text = format!("{head}\n{marker}");
-    outcome.truncated = true;
-    outcome
+    SpillOutcome {
+        kept_text,
+        spilled_path,
+        total_lines,
+        truncated: true,
+    }
+}
+
+/// Bounded inline prefix shared by every overflow path. When the first line
+/// alone exceeds the byte budget, keep a char-boundary prefix instead of
+/// emitting an empty body.
+fn bounded_prefix(text: &str) -> (String, usize) {
+    let mut kept = String::new();
+    let mut kept_lines = 0usize;
+    for line in text.lines() {
+        let separator = usize::from(kept_lines > 0);
+        if kept_lines >= MAX_OUTPUT_LINES || kept.len() + separator + line.len() > MAX_OUTPUT_BYTES
+        {
+            break;
+        }
+        if kept_lines > 0 {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+        kept_lines += 1;
+    }
+    if kept.is_empty() {
+        if let Some(first) = text.lines().next() {
+            let budget = MAX_OUTPUT_BYTES.saturating_sub('…'.len_utf8());
+            let mut end = first.len().min(budget);
+            while end > 0 && !first.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end > 0 {
+                kept.push_str(&first[..end]);
+                kept.push('…');
+                kept_lines = 1;
+            }
+        }
+    }
+    (kept, kept_lines)
 }
 
 /// Pointer marker appended to a truncated prefix.
@@ -206,12 +232,14 @@ pub fn message_from_execution(
     tool_name: &str,
     result: &ToolExecutionResult,
 ) -> Message {
-    message_from_result_value(
+    message_from_result_value_with_overflow(
         tool_call_id,
         tool_name,
         result.result.as_ref(),
         result.success,
         result.error.as_deref(),
+        result.truncated,
+        result.output_path.as_deref(),
     )
 }
 
@@ -223,6 +251,27 @@ pub fn message_from_result_value(
     result: Option<&Value>,
     success: bool,
     error: Option<&str>,
+) -> Message {
+    message_from_result_value_with_overflow(
+        tool_call_id,
+        tool_name,
+        result,
+        success,
+        error,
+        None,
+        None,
+    )
+}
+
+/// Build a tool message while restoring cached overflow metadata.
+pub fn message_from_result_value_with_overflow(
+    tool_call_id: &str,
+    tool_name: &str,
+    result: Option<&Value>,
+    success: bool,
+    error: Option<&str>,
+    truncated: Option<bool>,
+    output_path: Option<&str>,
 ) -> Message {
     let (mut blocks, mut text) = match result {
         Some(value) => content_blocks(value),
@@ -266,8 +315,21 @@ pub fn message_from_result_value(
         }])
     };
 
-    let metadata = (!success)
+    let mut metadata = (!success)
         .then(|| std::collections::HashMap::from([("is_error".to_string(), Value::Bool(true))]));
+    if truncated == Some(true) {
+        let map = metadata.get_or_insert_with(Default::default);
+        map.insert(
+            TRUNCATED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        );
+        if let Some(path) = output_path {
+            map.insert(
+                OUTPUT_PATH_METADATA_KEY.to_string(),
+                serde_json::Value::String(path.to_string()),
+            );
+        }
+    }
 
     Message {
         id: wf_types::Id::new(),
@@ -612,5 +674,71 @@ mod tests {
         assert!(outcome.spilled_path.is_some());
         assert!(outcome.kept_text.len() < text.len());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_long_line_keeps_a_prefix_instead_of_nothing() {
+        let dir = std::env::temp_dir().join("wf-spill-test-single-line");
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = "x".repeat(MAX_OUTPUT_BYTES + 100);
+        let outcome = truncate_with_spill(&text, &dir);
+        assert!(outcome.kept_text.starts_with('x'));
+        assert!(outcome.kept_text.contains('…'));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn char_budget_still_respects_line_and_byte_limits() {
+        let dir = std::env::temp_dir().join("wf-spill-test-char-budget");
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = "line\n".repeat(MAX_OUTPUT_LINES * 2);
+        let outcome = truncate_with_char_budget(&text, Some(5_000), &dir);
+        let inline = outcome
+            .kept_text
+            .split("\n[showing")
+            .next()
+            .expect("inline prefix");
+        assert!(inline.lines().count() <= MAX_OUTPUT_LINES);
+        assert!(outcome.kept_text.len() <= MAX_OUTPUT_BYTES + 256);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn message_from_execution_carries_overflow_metadata() {
+        let mut result = execution(Value::String("truncated body".into()));
+        result.truncated = Some(true);
+        result.output_path = Some("/tmp/spill.txt".into());
+        let message = message_from_execution("call_1", "demo", &result);
+        let metadata = message.metadata.expect("overflow metadata");
+        assert_eq!(
+            metadata.get(TRUNCATED_METADATA_KEY),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            metadata.get(OUTPUT_PATH_METADATA_KEY),
+            Some(&Value::String("/tmp/spill.txt".into()))
+        );
+    }
+
+    #[test]
+    fn cached_overflow_metadata_round_trips_through_replay_message() {
+        let message = message_from_result_value_with_overflow(
+            "call_1",
+            "demo",
+            Some(&Value::String("body".into())),
+            true,
+            None,
+            Some(true),
+            Some("/tmp/spill.txt"),
+        );
+        let metadata = message.metadata.expect("overflow metadata");
+        assert_eq!(
+            metadata.get(TRUNCATED_METADATA_KEY),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            metadata.get(OUTPUT_PATH_METADATA_KEY),
+            Some(&Value::String("/tmp/spill.txt".into()))
+        );
     }
 }

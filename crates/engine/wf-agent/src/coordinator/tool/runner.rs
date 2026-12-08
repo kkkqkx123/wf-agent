@@ -41,14 +41,18 @@ pub(crate) async fn run_tool(
     // served from the cached result instead of executing the tool again.
     {
         let state = entity_state.read().await;
-        if let Some(cached) = state.completed_tool_result(&tc.id) {
-            return Ok(wf_tools::tool_output::message_from_result_value(
-                &tc.id,
-                &tool_name,
-                Some(&cached),
-                true,
-                None,
-            ));
+        if let Some(cached) = state.completed_tool_result_entry(&tc.id) {
+            return Ok(
+                wf_tools::tool_output::message_from_result_value_with_overflow(
+                    &tc.id,
+                    &tool_name,
+                    Some(&cached.result),
+                    true,
+                    None,
+                    cached.truncated,
+                    cached.output_path.as_deref(),
+                ),
+            );
         }
     }
 
@@ -278,10 +282,11 @@ pub(crate) async fn run_tool(
     };
 
     // Audit payload for the persisted tool-call record: arguments as passed,
-    // result payload on success, class plus message otherwise.
-    let call_result: Option<Value> = match &result {
-        Ok(Ok(r)) if r.success => r.result.clone(),
-        _ => None,
+    // the result payload whenever the executor produced one (including a
+    // failed result with partial detail), class plus message otherwise.
+    let (call_result, call_truncated, call_output_path) = match &result {
+        Ok(Ok(r)) => (r.result.clone(), r.truncated, r.output_path.clone()),
+        _ => (None, None, None),
     };
     let call_error: Option<String> = failure
         .as_ref()
@@ -293,6 +298,8 @@ pub(crate) async fn run_tool(
         result: call_result,
         error: call_error,
         tool_call_id: Some(tc.id.clone()),
+        truncated: call_truncated,
+        output_path: call_output_path,
         duration_ms: duration_ms as i64,
         success,
     };
@@ -378,10 +385,12 @@ pub(crate) async fn run_tool(
         Ok(Ok(tool_result)) if tool_result.success => {
             // cache the successful result as the replay idempotency
             // key before the marker is cleared.
-            entity_state
-                .write()
-                .await
-                .finish_tool_call(&tc.id, tool_result.result.clone());
+            entity_state.write().await.finish_tool_call_with_overflow(
+                &tc.id,
+                tool_result.result.clone(),
+                tool_result.truncated,
+                tool_result.output_path.clone(),
+            );
             if let Some(ref fp) = ctx.failure_protection {
                 fp.record_success(&tool_name);
             }
@@ -402,12 +411,11 @@ pub(crate) async fn run_tool(
                     }
                 }
             }
-            let mut msg = wf_tools::tool_output::message_from_execution(
+            let msg = wf_tools::tool_output::message_from_execution(
                 &tc.id,
                 &tc.function.name,
                 &tool_result,
             );
-            wf_tools::tool_output::apply_overflow_message_metadata(&mut msg.metadata, &tool_result);
             emit_progress(
                 &ctx.progress_tx,
                 &tc.id,

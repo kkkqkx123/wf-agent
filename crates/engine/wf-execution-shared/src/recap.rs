@@ -61,10 +61,7 @@ pub fn stable_transcript(messages: &[Message]) -> Option<String> {
             // The stable tail always survives: a single long line is
             // truncated to the budget instead of dropping the recap,
             // then earlier turns still fill any remaining budget.
-            let mut kept = line;
-            if kept.len() > budget {
-                kept.truncate(budget);
-            }
+            let kept = truncate_at_boundary(&line, budget).to_string();
             let used = kept.len().min(budget);
             budget = budget.saturating_sub(used);
             lines.push(kept);
@@ -127,6 +124,18 @@ fn is_stable_assistant(message: &Message) -> bool {
 /// the JSON string: it is data for the side call, never parsed structure.
 /// Returns `None` for content that carries no recap signal (system notes are
 /// skipped, empty texts are skipped).
+/// Truncate to a byte budget without splitting a UTF-8 code point.
+fn truncate_at_boundary(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 fn project_message(message: &Message) -> Option<String> {
     let role = match message.role {
         MessageRole::System => return None,
@@ -146,7 +155,7 @@ fn project_message(message: &Message) -> Option<String> {
         }
     }
     if text.len() > 2000 {
-        text.truncate(2000);
+        text = truncate_at_boundary(&text, 2000).to_string();
     }
     // Tool arguments travel redacted: secrets are masked, bulky payloads
     // are replaced by their byte size, paths stay for orientation.
@@ -250,10 +259,7 @@ pub fn redact_arguments(value: &serde_json::Value) -> serde_json::Value {
                 {
                     match val {
                         serde_json::Value::String(s) => {
-                            let mut kept = s.clone();
-                            if kept.len() > 180 {
-                                kept.truncate(180);
-                            }
+                            let kept = truncate_at_boundary(s, 180).to_string();
                             out.insert(key.clone(), serde_json::Value::String(kept));
                         }
                         _ => {
@@ -581,6 +587,14 @@ mod tests {
         let transcript = stable_transcript(&messages).expect("tail kept");
         assert!(transcript.len() <= MAX_CONTEXT_CHARS + 256);
         assert!(transcript.contains("final answer"));
+    }
+
+    #[test]
+    fn truncate_at_boundary_handles_multibyte_text() {
+        let text = "中".repeat(1_000);
+        let kept = truncate_at_boundary(&text, 2_000);
+        assert!(kept.len() <= 2_000);
+        assert_eq!(kept, "中".repeat(666));
     }
 
     #[test]

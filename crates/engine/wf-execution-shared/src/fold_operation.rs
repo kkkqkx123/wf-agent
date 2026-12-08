@@ -237,7 +237,10 @@ pub fn apply_local_fold(messages: &[Message]) -> (Vec<Message>, usize) {
         if message.role != wf_types::message::MessageRole::Tool {
             continue;
         }
-        let text = message.text_content();
+        let wf_types::message::MessageContentValue::Text(original) = &message.content else {
+            continue;
+        };
+        let text = original.clone();
         if text.trim().is_empty() {
             continue;
         }

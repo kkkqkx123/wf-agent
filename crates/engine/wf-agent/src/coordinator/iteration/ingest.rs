@@ -65,7 +65,10 @@ pub fn prepare_tool_messages(
                     );
                 }
             }
-            if distill && classify_tool(&tool_name) != ToolOutputKind::File {
+            if distill
+                && matches!(message.content, MessageContentValue::Text(_))
+                && classify_tool(&tool_name) != ToolOutputKind::File
+            {
                 let distilled = distill_tool_output(classify_tool(&tool_name), &text);
                 if distilled.len() < text.len() {
                     // A spilled result already has a recoverable home: keep

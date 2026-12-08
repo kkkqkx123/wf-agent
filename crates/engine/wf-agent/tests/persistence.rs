@@ -22,6 +22,8 @@ async fn completed_run_persists_iterations_and_tool_calls() {
             result: Some(serde_json::json!({"echoed": "hi"})),
             error: None,
             tool_call_id: Some("call_1".to_string()),
+            truncated: None,
+            output_path: None,
             duration_ms: 5,
             success: true,
         });
@@ -90,6 +92,8 @@ async fn tool_call_id_fallback_keeps_audit_stable() {
             result: None,
             error: Some("bad".to_string()),
             tool_call_id: None,
+            truncated: None,
+            output_path: None,
             duration_ms: 1,
             success: false,
         });

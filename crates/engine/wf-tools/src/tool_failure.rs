@@ -311,8 +311,40 @@ impl ToolFailure {
             .map(str::to_string)
             .filter(|detail| collapse_whitespace(detail) != collapse_whitespace(&failure.message));
         failure.detail = detail;
+        let mut context = Map::new();
         if let Some(indices) = payload.get("failed_indices").and_then(Value::as_array) {
-            failure.context = Some(serde_json::json!({ "failed_indices": indices }));
+            context.insert("failed_indices".to_string(), Value::Array(indices.clone()));
+        }
+        // Preserve partial-success and other producer fields that the failure
+        // envelope does not model explicitly. Very large payloads stay in the
+        // raw audit record and are replaced by their size here.
+        if let Some(object) = payload.as_object() {
+            let mut extra = Map::new();
+            for (key, value) in object {
+                if !matches!(
+                    key.as_str(),
+                    "success" | "error" | "error_code" | "detail" | "display" | "failed_indices"
+                ) {
+                    extra.insert(key.clone(), value.clone());
+                }
+            }
+            if !extra.is_empty() {
+                let extra = Value::Object(extra);
+                let serialized_len = serde_json::to_string(&extra)
+                    .map(|serialized| serialized.len())
+                    .unwrap_or(usize::MAX);
+                if serialized_len <= crate::tool_output::MAX_OUTPUT_BYTES {
+                    context.insert("payload".to_string(), extra);
+                } else {
+                    context.insert(
+                        "payload_omitted_bytes".to_string(),
+                        Value::from(serialized_len as u64),
+                    );
+                }
+            }
+        }
+        if !context.is_empty() {
+            failure.context = Some(Value::Object(context));
         }
         if let Some(tool) = tool {
             failure.tool = Some(tool.to_string());

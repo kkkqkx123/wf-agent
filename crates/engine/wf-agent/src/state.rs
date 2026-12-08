@@ -30,8 +30,26 @@ pub struct ToolCallRecord {
     /// served from `completed_tool_results` instead of re-executing.
     #[serde(default)]
     pub tool_call_id: Option<String>,
+    /// Whether the executor truncated the result payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    /// Spill file path when the full payload overflowed the inline budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
     pub duration_ms: i64,
     pub success: bool,
+}
+
+/// Cached replay entry for a completed tool call. The result payload and the
+/// overflow metadata are stored together so a restored execution rebuilds the
+/// same tool message as the original run.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CachedToolResult {
+    pub result: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -135,7 +153,7 @@ pub struct AgentLoopStateSnapshot {
     /// idempotency table: after a restore, a replayed tool call with a
     /// cached id returns the cached result without executing the tool again.
     #[serde(default)]
-    pub completed_tool_results: HashMap<String, Value>,
+    pub completed_tool_results: HashMap<String, CachedToolResult>,
     /// Locked tool call format once the first LLM request is assembled.
     /// Ensures checkpoint restore uses the same protocol format as the
     /// original run.
@@ -176,7 +194,7 @@ pub struct AgentLoopState {
     variable_history: HashMap<String, Vec<VariableHistoryEntry>>,
     tool_discovery: ToolDiscoveryState,
     pending_tool_calls: HashSet<String>,
-    completed_tool_results: HashMap<String, Value>,
+    completed_tool_results: HashMap<String, CachedToolResult>,
     locked_tool_call_protocol: Option<wf_types::llm::ToolCallProtocolConfig>,
     timeout_count: u32,
     /// Tool names whose calls failed permanently (non-retryable `ToolError`)
@@ -389,6 +407,8 @@ impl AgentLoopState {
             result: None,
             error: None,
             tool_call_id: None,
+            truncated: None,
+            output_path: None,
             duration_ms,
             success,
         });
@@ -438,10 +458,28 @@ impl AgentLoopState {
     /// idempotency. Successful results are cached; failed calls are not, so
     /// a retry after restore re-executes the tool.
     pub fn finish_tool_call(&mut self, tool_call_id: &str, result: Option<Value>) {
+        self.finish_tool_call_with_overflow(tool_call_id, result, None, None);
+    }
+
+    /// Cache a completed tool call together with its overflow metadata so
+    /// replay rebuilds the same truncated message and spill pointer.
+    pub fn finish_tool_call_with_overflow(
+        &mut self,
+        tool_call_id: &str,
+        result: Option<Value>,
+        truncated: Option<bool>,
+        output_path: Option<String>,
+    ) {
         self.pending_tool_calls.remove(tool_call_id);
         if let Some(result) = result {
-            self.completed_tool_results
-                .insert(tool_call_id.to_string(), result);
+            self.completed_tool_results.insert(
+                tool_call_id.to_string(),
+                CachedToolResult {
+                    result,
+                    truncated,
+                    output_path,
+                },
+            );
         }
     }
 
@@ -457,6 +495,12 @@ impl AgentLoopState {
 
     /// Cached result of a completed tool call id, if any.
     pub fn completed_tool_result(&self, tool_call_id: &str) -> Option<Value> {
+        self.completed_tool_result_entry(tool_call_id)
+            .map(|entry| entry.result)
+    }
+
+    /// Cached result plus overflow metadata of a completed tool call id.
+    pub fn completed_tool_result_entry(&self, tool_call_id: &str) -> Option<CachedToolResult> {
         self.completed_tool_results.get(tool_call_id).cloned()
     }
 
@@ -940,6 +984,29 @@ mod tests {
             "idempotency table restored"
         );
         assert!(restored.pending_tool_calls().contains("tc-2"));
+    }
+
+    #[tokio::test]
+    async fn overflow_metadata_survives_snapshot_roundtrip() {
+        let mut state = AgentLoopState::new();
+        state.start().unwrap();
+        state.start_iteration();
+        state.begin_tool_call("tc-1");
+        state.finish_tool_call_with_overflow(
+            "tc-1",
+            Some(serde_json::json!({"ok": true})),
+            Some(true),
+            Some("/tmp/spill.txt".to_string()),
+        );
+
+        let snapshot = state.create_snapshot().await.unwrap();
+        let mut restored = AgentLoopState::new();
+        restored.restore_from_snapshot(snapshot).await.unwrap();
+        let cached = restored
+            .completed_tool_result_entry("tc-1")
+            .expect("cached entry");
+        assert_eq!(cached.truncated, Some(true));
+        assert_eq!(cached.output_path.as_deref(), Some("/tmp/spill.txt"));
     }
 
     #[tokio::test]

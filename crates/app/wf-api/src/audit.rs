@@ -371,6 +371,8 @@ mod tests {
                     arguments: serde_json::json!({"path": "/tmp/x"}),
                     result: Some(serde_json::json!({"lines": 3})),
                     error: None,
+                    truncated: None,
+                    output_path: None,
                     started_at: 1100,
                     completed_at: Some(1200),
                 }]),

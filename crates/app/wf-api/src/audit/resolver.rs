@@ -231,21 +231,33 @@ pub(crate) fn live_iteration_view(
         tool_calls: record
             .tool_calls
             .iter()
-            .map(|call| crate::audit::views::ToolCallAuditView {
-                iteration: Some(record.iteration),
-                node_id: node_id.clone(),
-                name: call.name.clone(),
-                arguments: if call.arguments.is_null() {
-                    None
-                } else {
-                    Some(call.arguments.clone())
-                },
-                result: call.result.clone(),
-                error: call.error.clone(),
-                started_at: None,
-                completed_at: None,
-                duration_ms: Some(call.duration_ms),
-                success: call.success,
+            .map(|call| {
+                let mut result = call.result.clone();
+                if let Some(payload) = result.as_mut() {
+                    wf_tools::tool_output::strip_payload_spill_pointers(payload);
+                }
+                let truncated = call.spill.is_truncated()
+                    || call
+                        .result
+                        .as_ref()
+                        .is_some_and(|payload| wf_tools::tool_output::payload_spill_signal(payload).is_truncated());
+                crate::audit::views::ToolCallAuditView {
+                    iteration: Some(record.iteration),
+                    node_id: node_id.clone(),
+                    name: call.name.clone(),
+                    arguments: if call.arguments.is_null() {
+                        None
+                    } else {
+                        Some(call.arguments.clone())
+                    },
+                    result,
+                    error: call.error.clone(),
+                    started_at: None,
+                    completed_at: None,
+                    duration_ms: Some(call.duration_ms),
+                    success: call.success,
+                    truncated,
+                }
             })
             .collect(),
         llm_calls: record
@@ -284,21 +296,33 @@ pub(crate) fn persisted_iteration_view(
             .tool_calls
             .iter()
             .flatten()
-            .map(|call| crate::audit::views::ToolCallAuditView {
-                iteration: Some(record.iteration),
-                node_id: node_id.clone(),
-                name: call.name.clone(),
-                arguments: if call.arguments.is_null() {
-                    None
-                } else {
-                    Some(call.arguments.clone())
-                },
-                result: call.result.clone(),
-                error: call.error.clone(),
-                started_at: Some(call.started_at),
-                completed_at: call.completed_at,
-                duration_ms: call.completed_at.map(|end| end - call.started_at),
-                success: call.error.is_none(),
+            .map(|call| {
+                let mut result = call.result.clone();
+                if let Some(payload) = result.as_mut() {
+                    wf_tools::tool_output::strip_payload_spill_pointers(payload);
+                }
+                let truncated = call.spill.is_truncated()
+                    || call
+                        .result
+                        .as_ref()
+                        .is_some_and(|payload| wf_tools::tool_output::payload_spill_signal(payload).is_truncated());
+                crate::audit::views::ToolCallAuditView {
+                    iteration: Some(record.iteration),
+                    node_id: node_id.clone(),
+                    name: call.name.clone(),
+                    arguments: if call.arguments.is_null() {
+                        None
+                    } else {
+                        Some(call.arguments.clone())
+                    },
+                    result,
+                    error: call.error.clone(),
+                    started_at: Some(call.started_at),
+                    completed_at: call.completed_at,
+                    duration_ms: call.completed_at.map(|end| end - call.started_at),
+                    success: call.error.is_none(),
+                    truncated,
+                }
             })
             .collect(),
         llm_calls: record

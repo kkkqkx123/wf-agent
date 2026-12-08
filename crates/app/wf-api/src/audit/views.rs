@@ -63,6 +63,10 @@ pub struct ToolCallAuditView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     pub success: bool,
+    /// Whether the inline result was cut by the overflow policy. Mirrors
+    /// the iteration history marker so audit consumers render the same badge.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// One LLM call issued by an agent iteration, in audit form.

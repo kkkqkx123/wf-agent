@@ -212,7 +212,20 @@ pub fn apply_overflow_message_metadata(
     metadata: &mut Option<wf_types::Metadata>,
     result: &wf_types::tool::ToolExecutionResult,
 ) {
-    if !result.spill.is_truncated() {
+    let mut truncated = result.spill.is_truncated();
+    let mut owned_path = result.spill.output_path.clone();
+    if !truncated {
+        if let Some(payload) = result.result.as_ref() {
+            let lifted = payload_spill_signal(payload);
+            if lifted.is_truncated() {
+                truncated = true;
+                if owned_path.is_none() {
+                    owned_path = lifted.output_path;
+                }
+            }
+        }
+    }
+    if !truncated {
         return;
     }
     let map = metadata.get_or_insert_with(Default::default);
@@ -220,7 +233,7 @@ pub fn apply_overflow_message_metadata(
         TRUNCATED_METADATA_KEY.to_string(),
         serde_json::Value::Bool(true),
     );
-    if let Some(path) = result.spill.output_path.as_deref() {
+    if let Some(path) = owned_path.as_deref() {
         map.insert(
             OUTPUT_PATH_METADATA_KEY.to_string(),
             serde_json::Value::String(path.to_string()),
@@ -288,14 +301,27 @@ pub fn message_from_execution(
     tool_name: &str,
     result: &ToolExecutionResult,
 ) -> Message {
+    let mut truncated = result.spill.truncated;
+    let mut owned_path = result.spill.output_path.clone();
+    if truncated != Some(true) {
+        if let Some(payload) = result.result.as_ref() {
+            let lifted = payload_spill_signal(payload);
+            if lifted.is_truncated() {
+                truncated = lifted.truncated;
+                if owned_path.is_none() {
+                    owned_path = lifted.output_path;
+                }
+            }
+        }
+    }
     message_from_result_value_with_overflow(
         tool_call_id,
         tool_name,
         result.result.as_ref(),
         result.success,
         result.error.as_deref(),
-        result.spill.truncated,
-        result.spill.output_path.as_deref(),
+        truncated,
+        owned_path.as_deref(),
     )
 }
 

@@ -79,12 +79,12 @@ pub async fn read_tool_call_spill(
                 entity_type: "tool_call_spill".to_string(),
                 id: spill_id.clone(),
             })?;
-        let under_spill_dir = canonical
-            .parent()
-            .and_then(|parent| parent.file_name())
-            .is_some_and(
-                |name| name.to_string_lossy() == wf_tools::tool_output::SPILL_SUBDIR,
-            );
+        let under_spill_dir = canonical.parent().and_then(|parent| parent.file_name()).is_some_and(
+            |name| {
+                let dir = name.to_string_lossy();
+                dir == wf_tools::tool_output::SPILL_SUBDIR || dir == "wf-tool-output"
+            },
+        );
         if !under_spill_dir {
             return Err(ApiError::Validation(format!(
                 "spill path for [{spill_id}] escapes spill storage"

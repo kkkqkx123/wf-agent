@@ -284,9 +284,29 @@ pub(crate) async fn run_tool(
     // Audit payload for the persisted tool-call record: arguments as passed,
     // the result payload whenever the executor produced one (including a
     // failed result with partial detail), class plus message otherwise.
+    // Payload-embedded overflow signals are lifted so history badges stay
+    // consistent across transports; remote pointers stay in the payload for
+    // backend fetch and never become local paths. Typed failures render
+    // with the execution workdir so their spill joins the record instead
+    // of living only in the message metadata.
+    let workdir = workdir_of(&ctx.file_scope);
     let (call_result, call_spill) = match &result {
-        Ok(Ok(r)) => (r.result.clone(), r.spill.clone()),
-        _ => (None, Default::default()),
+        Ok(Ok(r)) => {
+            let mut spill = r.spill.clone();
+            if !spill.is_truncated() {
+                if let Some(payload) = r.result.as_ref() {
+                    spill = wf_tools::tool_output::payload_spill_signal(payload);
+                }
+            }
+            (r.result.clone(), spill)
+        }
+        _ => {
+            let spill = failure
+                .as_ref()
+                .map(|failure| failure.render(workdir).spill)
+                .unwrap_or_default();
+            (None, spill)
+        }
     };
     let call_error: Option<String> = failure
         .as_ref()
@@ -383,11 +403,18 @@ pub(crate) async fn run_tool(
     match result {
         Ok(Ok(tool_result)) if tool_result.success => {
             // cache the successful result as the replay idempotency
-            // key before the marker is cleared.
+            // key before the marker is cleared. The cached overflow
+            // mirrors the record so replay rebuilds the same message.
+            let mut cached_spill = tool_result.spill.clone();
+            if !cached_spill.is_truncated() {
+                if let Some(payload) = tool_result.result.as_ref() {
+                    cached_spill = wf_tools::tool_output::payload_spill_signal(payload);
+                }
+            }
             entity_state.write().await.finish_tool_call_with_overflow(
                 &tc.id,
                 tool_result.result.clone(),
-                tool_result.spill.clone(),
+                cached_spill,
             );
             if let Some(ref fp) = ctx.failure_protection {
                 fp.record_success(&tool_name);

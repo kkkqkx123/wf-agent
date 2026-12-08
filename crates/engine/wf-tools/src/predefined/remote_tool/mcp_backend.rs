@@ -277,7 +277,7 @@ fn success_value(
         "exitCode": outcome.exit_code,
         "data": outcome.data,
         "truncated": outcome.truncated,
-        "outputPath": outcome.output_path,
+        "output_path": outcome.output_path,
         "durationMs": outcome.duration_ms,
         "retryCount": outcome.retry_count,
     })

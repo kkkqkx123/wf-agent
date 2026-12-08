@@ -41,14 +41,15 @@ pub async fn iteration_history(
 }
 
 /// Full text of a spilled tool-call result, addressed by execution
-/// coordinates (iteration number plus tool-call position). Only files the
-/// spill mechanism wrote are served: the stored path is canonicalized and
-/// must sit directly under a `tool-output` spill directory, so the
-/// coordinates (which carry no path) can never steer reads outside spill
-/// storage. Workdir spills stay readable through the file tools; this
-/// endpoint exists for the process-temp orphans the file tools cannot
-/// reach. Returns `NotFound` when the coordinates are unknown, no spill
-/// was retained, or the file has since been cleaned.
+/// coordinates (iteration number plus tool-call position). Local spills are
+/// served from the files the spill mechanism wrote: the stored path is
+/// canonicalized and must sit directly under a `tool-output` spill
+/// directory, so the coordinates (which carry no path) can never steer
+/// reads outside spill storage. Remote spills keep their pointer inside the
+/// stored payload and are fetched through the registered remote tools, so a
+/// remote path never enters local file checks. Returns `NotFound` when the
+/// coordinates are unknown, no spill was retained, the file has since been
+/// cleaned, or the remote backend is unreachable.
 ///
 /// The truncation marker is independent of this endpoint: it reports that
 /// truncation happened, never that the full text is still fetchable.
@@ -72,29 +73,130 @@ pub async fn read_tool_call_spill(
             id: spill_id,
         });
     };
-    let Some(path) = call.spill.output_path.as_deref() else {
-        return Err(ApiError::NotFound {
+    if let Some(path) = call.spill.output_path.as_deref() {
+        let canonical =
+            std::fs::canonicalize(path).map_err(|_| ApiError::NotFound {
+                entity_type: "tool_call_spill".to_string(),
+                id: spill_id.clone(),
+            })?;
+        let under_spill_dir = canonical
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(
+                |name| name.to_string_lossy() == wf_tools::tool_output::SPILL_SUBDIR,
+            );
+        if !under_spill_dir {
+            return Err(ApiError::Validation(format!(
+                "spill path for [{spill_id}] escapes spill storage"
+            )));
+        }
+        let bytes = std::fs::read(&canonical).map_err(|_| ApiError::NotFound {
             entity_type: "tool_call_spill".to_string(),
             id: spill_id,
-        });
-    };
-    let canonical = std::fs::canonicalize(path).map_err(|_| ApiError::NotFound {
-        entity_type: "tool_call_spill".to_string(),
-        id: spill_id.clone(),
-    })?;
-    let under_spill_dir = canonical.parent().and_then(|parent| parent.file_name()).is_some_and(
-        |name| name.to_string_lossy() == wf_tools::tool_output::SPILL_SUBDIR,
-    );
-    if !under_spill_dir {
-        return Err(ApiError::Validation(format!(
-            "spill path for [{spill_id}] escapes spill storage"
-        )));
+        })?;
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
     }
-    let bytes = std::fs::read(&canonical).map_err(|_| ApiError::NotFound {
+    if let Some((path, connection)) = remote_spill_pointer(call.result.as_ref()) {
+        if let Some(text) =
+            fetch_remote_spill(ctx, execution_id, &path, connection.as_deref()).await
+        {
+            return Ok(text);
+        }
+    }
+    Err(ApiError::NotFound {
         entity_type: "tool_call_spill".to_string(),
         id: spill_id,
-    })?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })
+}
+
+/// Remote spill pointer kept inside the stored payload for backend fetch.
+/// Only payloads explicitly marked remote with a truncation signal qualify;
+/// local bypass keys without the marker never take this path.
+fn remote_spill_pointer(payload: Option<&serde_json::Value>) -> Option<(String, Option<String>)> {
+    let object = payload?.as_object()?;
+    if !object
+        .get("remote")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if !object
+        .get("truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let path = ["output_path", "outputPath"]
+        .into_iter()
+        .filter_map(|key| object.get(key))
+        .filter_map(|value| value.as_str())
+        .find(|path| !path.is_empty())?;
+    let connection = object
+        .get("connection")
+        .and_then(|value| value.as_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    Some((path.to_string(), connection))
+}
+
+/// Fetch a remote spill file through the registered remote tools. The
+/// explicit namespaced tool is preferred when the stored call names a
+/// connection; otherwise the proxied file tool serves the default
+/// connection. Any failure degrades to `None` so the caller reports the
+/// uniform not-found outcome.
+async fn fetch_remote_spill(
+    ctx: &ApiContext,
+    execution_id: &str,
+    path: &str,
+    connection: Option<&str>,
+) -> Option<String> {
+    if ctx.tool_registry.get_tool("remote_read_file").is_some() {
+        let mut params = serde_json::json!({ "path": path });
+        if let Some(connection) = connection {
+            params["connection"] = serde_json::Value::String(connection.to_string());
+        }
+        if let Ok(result) =
+            crate::llm::tool::execute(ctx, "remote_read_file", &params, None, execution_id).await
+        {
+            if result.success {
+                if let Some(payload) = result.result.as_ref() {
+                    if let Some(text) = payload
+                        .get("data")
+                        .and_then(|data| data.get("content"))
+                        .and_then(|content| content.as_str())
+                    {
+                        return Some(text.to_string());
+                    }
+                    if let Some(text) =
+                        payload.get("stdout").and_then(|value| value.as_str())
+                    {
+                        if !text.is_empty() {
+                            return Some(text.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if ctx.tool_registry.get_tool("read_file").is_none() {
+        return None;
+    }
+    let params = serde_json::json!({ "path": path });
+    let result =
+        crate::llm::tool::execute(ctx, "read_file", &params, None, execution_id).await.ok()?;
+    if !result.success {
+        return None;
+    }
+    match result.result {
+        Some(serde_json::Value::String(text)) => Some(text),
+        Some(payload) => payload
+            .get("content")
+            .and_then(|content| content.as_str())
+            .map(str::to_string),
+        None => None,
+    }
 }
 
 /// Iteration history summary, or `None` when the agent loop is unknown.

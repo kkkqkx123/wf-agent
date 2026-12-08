@@ -203,6 +203,11 @@ pub fn apply_overflow_metadata(
 }
 
 /// Attach overflow metadata to a tool result message.
+///
+/// Payload-embedded spill signals stay readable without a registry lookup.
+/// A remote payload keeps its pointer inside the payload for backend fetch
+/// and only promotes the truncation signal, so the structured pointer
+/// never becomes a local path. A local payload promotes both.
 pub fn apply_overflow_message_metadata(
     metadata: &mut Option<wf_types::Metadata>,
     result: &wf_types::tool::ToolExecutionResult,
@@ -220,6 +225,56 @@ pub fn apply_overflow_message_metadata(
             OUTPUT_PATH_METADATA_KEY.to_string(),
             serde_json::Value::String(path.to_string()),
         );
+    }
+}
+
+/// Lift a payload-embedded overflow signal into the structured outcome.
+/// Remote payloads promote only the truncation marker; their pointer stays
+/// inside the payload for backend fetch and never becomes a local path.
+/// Local payloads promote both marker and path.
+pub fn payload_spill_signal(payload: &serde_json::Value) -> wf_types::tool::execution::OverflowSpill {
+    use wf_types::tool::execution::OverflowSpill;
+    let Some(object) = payload.as_object() else {
+        return OverflowSpill::default();
+    };
+    let truncated = object
+        .get("truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+        || object
+            .get("content_truncated")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+    if !truncated {
+        return OverflowSpill::default();
+    }
+    let is_remote = object
+        .get("remote")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if is_remote {
+        return OverflowSpill::truncated();
+    }
+    let local_path = ["output_path", "outputPath", "content_path"]
+        .into_iter()
+        .filter_map(|key| object.get(key))
+        .filter_map(|value| value.as_str())
+        .find(|path| !path.is_empty())
+        .map(str::to_string);
+    match local_path {
+        Some(path) => OverflowSpill::spilled(path),
+        None => OverflowSpill::truncated(),
+    }
+}
+
+/// Remove payload-embedded server pointers before a payload crosses the API
+/// boundary. Truncation markers stay; only path fields are removed.
+pub fn strip_payload_spill_pointers(payload: &mut serde_json::Value) {
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    for key in ["output_path", "outputPath", "content_path"] {
+        object.remove(key);
     }
 }
 
@@ -740,5 +795,44 @@ mod tests {
             metadata.get(OUTPUT_PATH_METADATA_KEY),
             Some(&Value::String("/tmp/spill.txt".into()))
         );
+    }
+
+    #[test]
+    fn payload_signal_promotes_local_paths() {
+        let signal = payload_spill_signal(&serde_json::json!({
+            "remote": false,
+            "truncated": true,
+            "content_path": "/tmp/local-spill.txt",
+        }));
+        assert!(signal.is_truncated());
+        assert_eq!(signal.output_path.as_deref(), Some("/tmp/local-spill.txt"));
+    }
+
+    #[test]
+    fn payload_signal_keeps_remote_pointer_in_payload() {
+        let signal = payload_spill_signal(&serde_json::json!({
+            "remote": true,
+            "truncated": true,
+            "output_path": "/remote/spill.txt",
+        }));
+        assert!(signal.is_truncated());
+        assert!(signal.output_path.is_none());
+    }
+
+    #[test]
+    fn payload_strip_keeps_markers_removes_paths() {
+        let mut payload = serde_json::json!({
+            "remote": true,
+            "truncated": true,
+            "content_truncated": true,
+            "output_path": "/remote/spill.txt",
+            "outputPath": "/remote/spill.txt",
+            "content_path": "/tmp/local.txt",
+        });
+        strip_payload_spill_pointers(&mut payload);
+        assert_eq!(payload["truncated"], serde_json::Value::Bool(true));
+        assert!(payload.get("output_path").is_none());
+        assert!(payload.get("outputPath").is_none());
+        assert!(payload.get("content_path").is_none());
     }
 }

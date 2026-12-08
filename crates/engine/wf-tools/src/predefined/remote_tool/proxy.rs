@@ -343,6 +343,7 @@ fn list_files_handler(
                 "display": display.trim_end(),
                 "total": entries.len(),
                 "truncated": outcome.truncated,
+                "output_path": outcome.output_path,
             }))
         })
     })
@@ -481,6 +482,7 @@ fn glob_search_handler(
                     "display": format!("No matches found for pattern: {}", pattern),
                     "total": 0,
                     "truncated": outcome.truncated,
+                    "output_path": outcome.output_path,
                 }));
             }
             let mut display = String::new();
@@ -505,6 +507,7 @@ fn glob_search_handler(
                 "display": display.trim_end(),
                 "total": names.len(),
                 "truncated": outcome.truncated,
+                "output_path": outcome.output_path,
             }))
         })
     })
@@ -562,6 +565,8 @@ fn execute_command_handler(
                         "success": false,
                         "error": value.get("error").cloned().unwrap_or(Value::String("remote command failed".to_string())),
                         "error_code": value.get("error_code").cloned().unwrap_or(Value::String("tool_reported_failure".into())),
+                        "truncated": value.get("truncated").cloned().unwrap_or(Value::Bool(false)),
+                        "output_path": value.get("output_path").cloned().unwrap_or(Value::Null),
                     }));
                 }
             };
@@ -572,6 +577,8 @@ fn execute_command_handler(
                 "exit_code": outcome.exit_code,
                 "duration_ms": outcome.duration_ms,
                 "success": true,
+                "truncated": outcome.truncated,
+                "output_path": outcome.output_path,
             }))
         })
     })

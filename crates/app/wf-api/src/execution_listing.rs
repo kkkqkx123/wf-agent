@@ -308,7 +308,8 @@ pub struct UnifiedExecutionDetail {
 /// The truncation marker stays (clients need the signal); the path is
 /// only resolvable on the machine that ran the tool, so it must never
 /// cross the API boundary in structured form. Full text stays readable
-/// through the spill download endpoint.
+/// through the spill download endpoint. Payload-embedded path aliases are
+/// stripped the same way; only markers survive.
 fn strip_spill_pointers(value: &mut serde_json::Value) {
     let histories = value
         .get_mut("iteration_history")
@@ -326,9 +327,20 @@ fn strip_spill_pointers(value: &mut serde_json::Value) {
         for call in calls {
             if let Some(object) = call.as_object_mut() {
                 object.remove("output_path");
+                if let Some(result) = object.get_mut("result") {
+                    wf_tools::tool_output::strip_payload_spill_pointers(result);
+                }
             }
         }
     }
+}
+
+/// Remove payload-embedded server pointers from a single tool result
+/// payload before it crosses the API boundary. Truncation markers stay;
+/// only path fields are removed. Transport layers call this instead of
+/// depending on the tool crate directly.
+pub fn strip_payload_pointers(payload: &mut serde_json::Value) {
+    wf_tools::tool_output::strip_payload_spill_pointers(payload);
 }
 
 /// Load one execution by id across engines, tagged with its real executor.

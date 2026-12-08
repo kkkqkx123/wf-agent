@@ -156,15 +156,20 @@ impl From<wf_api::IterationDetail> for IterationDoc {
             tool_calls: detail
                 .tool_calls
                 .into_iter()
-                .map(|call| ToolCallDoc {
-                    name: call.name,
-                    arguments: call.arguments,
-                    result: call.result,
-                    error: call.error,
-                    tool_call_id: call.tool_call_id,
-                    duration_ms: call.duration_ms,
-                    success: call.success,
-                    truncated: call.spill.truncated,
+                .map(|mut call| {
+                    if let Some(payload) = call.result.as_mut() {
+                        wf_api::execution_listing::strip_payload_pointers(payload);
+                    }
+                    ToolCallDoc {
+                        name: call.name,
+                        arguments: call.arguments,
+                        result: call.result,
+                        error: call.error,
+                        tool_call_id: call.tool_call_id,
+                        duration_ms: call.duration_ms,
+                        success: call.success,
+                        truncated: call.spill.truncated,
+                    }
                 })
                 .collect(),
             response_content: detail.response_content,

@@ -144,7 +144,11 @@ pub(crate) async fn handle_execute_tool(
         Ok(mut result) => {
             // Structured spill pointers never cross the API boundary;
             // full text is readable through the spill download endpoint.
+            // Payload-embedded path aliases are stripped the same way.
             result.spill.strip_server_pointer();
+            if let Some(payload) = result.result.as_mut() {
+                wf_api::execution_listing::strip_payload_pointers(payload);
+            }
             ok(result).into_response()
         }
         Err(e) => error_response(e),

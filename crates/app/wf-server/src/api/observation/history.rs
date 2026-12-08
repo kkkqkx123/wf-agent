@@ -164,7 +164,7 @@ impl From<wf_api::IterationDetail> for IterationDoc {
                     tool_call_id: call.tool_call_id,
                     duration_ms: call.duration_ms,
                     success: call.success,
-                    truncated: call.truncated,
+                    truncated: call.spill.truncated,
                 })
                 .collect(),
             response_content: detail.response_content,

@@ -49,8 +49,8 @@ pub(crate) async fn run_tool(
                     Some(&cached.result),
                     true,
                     None,
-                    cached.truncated,
-                    cached.output_path.as_deref(),
+                    cached.spill.truncated,
+                    cached.spill.output_path.as_deref(),
                 ),
             );
         }
@@ -284,9 +284,9 @@ pub(crate) async fn run_tool(
     // Audit payload for the persisted tool-call record: arguments as passed,
     // the result payload whenever the executor produced one (including a
     // failed result with partial detail), class plus message otherwise.
-    let (call_result, call_truncated, call_output_path) = match &result {
-        Ok(Ok(r)) => (r.result.clone(), r.truncated, r.output_path.clone()),
-        _ => (None, None, None),
+    let (call_result, call_spill) = match &result {
+        Ok(Ok(r)) => (r.result.clone(), r.spill.clone()),
+        _ => (None, Default::default()),
     };
     let call_error: Option<String> = failure
         .as_ref()
@@ -298,8 +298,7 @@ pub(crate) async fn run_tool(
         result: call_result,
         error: call_error,
         tool_call_id: Some(tc.id.clone()),
-        truncated: call_truncated,
-        output_path: call_output_path,
+        spill: call_spill,
         duration_ms: duration_ms as i64,
         success,
     };
@@ -388,8 +387,7 @@ pub(crate) async fn run_tool(
             entity_state.write().await.finish_tool_call_with_overflow(
                 &tc.id,
                 tool_result.result.clone(),
-                tool_result.truncated,
-                tool_result.output_path.clone(),
+                tool_result.spill.clone(),
             );
             if let Some(ref fp) = ctx.failure_protection {
                 fp.record_success(&tool_name);

@@ -650,6 +650,7 @@ use utoipa::OpenApi;
         crate::api::observation::audit::handle_audit_tool_calls,
         crate::api::observation::audit::handle_audit_llm_calls,
         crate::api::observation::audit::handle_audit_node_executions,
+        crate::api::observation::audit::handle_tool_call_spill,
         crate::api::observation::query::handle_query,
         crate::api::observation::query::handle_export,
         crate::api::observation::query::handle_aggregate,

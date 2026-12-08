@@ -10,8 +10,8 @@ use axum::Router;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use crate::envelope::{error_response, ok};
-use crate::extract::{IdPath, ListQuery};
+use crate::envelope::{error_response, inline_text, ok};
+use crate::extract::{IdIterationIndexPath, IdPath, ListQuery};
 use crate::paged::{fetch_size, ok_page, resolve_page};
 use crate::router::ApiState;
 
@@ -38,6 +38,10 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route(
             "/executions/{id}/audit/node-executions",
             get(handle_audit_node_executions),
+        )
+        .route(
+            "/executions/{id}/iterations/{iteration}/tool-calls/{index}/spill",
+            get(handle_tool_call_spill),
         )
 }
 
@@ -231,6 +235,31 @@ pub(crate) async fn handle_audit_node_executions(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/executions/{id}/iterations/{iteration}/tool-calls/{index}/spill",
+    tag = "observation",
+    params(IdIterationIndexPath),
+    responses((status = 200, description = "Spilled tool-call output as inline text", body = String, content_type = "text/plain"), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_tool_call_spill(
+    State(state): State<ApiState>,
+    Path(path): Path<IdIterationIndexPath>,
+) -> impl IntoResponse {
+    match wf_api::agent::agent_loop_registry::read_tool_call_spill(
+        &state.ctx,
+        &path.id,
+        path.iteration,
+        path.index,
+    )
+    .await
+    {
+        Ok(text) => inline_text(&text, "text/plain; charset=utf-8").into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body as AxBody;
@@ -265,6 +294,7 @@ mod tests {
             "/api/v1/executions/exec-1/audit/tool-calls",
             "/api/v1/executions/exec-1/audit/llm-calls",
             "/api/v1/executions/exec-1/audit/node-executions",
+            "/api/v1/executions/exec-1/iterations/0/tool-calls/0/spill",
         ] {
             // Execution-scoped reads share the existence gate: unknown
             // ids are NotFound instead of degrading to empty structures.

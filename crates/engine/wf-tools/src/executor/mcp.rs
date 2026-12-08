@@ -8,6 +8,7 @@ use crate::executor::base::BaseExecutor;
 use crate::executor::trait_def::{ToolExecutionContext, ToolExecutor};
 use crate::mcp::analytics::McpUsageAnalytics;
 use crate::tool_output::{apply_overflow_metadata, resolve_spill_dir, truncate_with_spill};
+use wf_types::tool::execution::OverflowSpill;
 use wf_types::tool::ToolExecutionOptions;
 use wf_types::tool::ToolExecutionResult;
 use wf_types::tool::DEFAULT_TOOL_TIMEOUT_MS;
@@ -405,8 +406,10 @@ impl ToolExecutor for McpExecutor {
                     apply_overflow_metadata(&mut built, outcome);
                 } else if let Some((truncated, output_path)) = rich_overflow {
                     if truncated {
-                        built.truncated = Some(true);
-                        built.output_path = output_path;
+                        built.spill = match output_path {
+                            Some(path) => OverflowSpill::spilled(path),
+                            None => OverflowSpill::truncated(),
+                        };
                     }
                 }
                 Ok(built)

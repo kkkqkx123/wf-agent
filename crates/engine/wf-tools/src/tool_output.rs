@@ -194,11 +194,12 @@ pub fn apply_overflow_metadata(
     {
         return;
     }
-    result.truncated = Some(true);
-    result.output_path = outcome
-        .spilled_path
-        .as_ref()
-        .map(|p| p.to_string_lossy().to_string());
+    result.spill = match outcome.spilled_path.as_ref() {
+        Some(path) => wf_types::tool::execution::OverflowSpill::spilled(
+            path.to_string_lossy().to_string(),
+        ),
+        None => wf_types::tool::execution::OverflowSpill::truncated(),
+    };
 }
 
 /// Attach overflow metadata to a tool result message.
@@ -206,7 +207,7 @@ pub fn apply_overflow_message_metadata(
     metadata: &mut Option<wf_types::Metadata>,
     result: &wf_types::tool::ToolExecutionResult,
 ) {
-    if result.truncated != Some(true) {
+    if !result.spill.is_truncated() {
         return;
     }
     let map = metadata.get_or_insert_with(Default::default);
@@ -214,7 +215,7 @@ pub fn apply_overflow_message_metadata(
         TRUNCATED_METADATA_KEY.to_string(),
         serde_json::Value::Bool(true),
     );
-    if let Some(path) = result.output_path.as_deref() {
+    if let Some(path) = result.spill.output_path.as_deref() {
         map.insert(
             OUTPUT_PATH_METADATA_KEY.to_string(),
             serde_json::Value::String(path.to_string()),
@@ -238,8 +239,8 @@ pub fn message_from_execution(
         result.result.as_ref(),
         result.success,
         result.error.as_deref(),
-        result.truncated,
-        result.output_path.as_deref(),
+        result.spill.truncated,
+        result.spill.output_path.as_deref(),
     )
 }
 
@@ -606,8 +607,7 @@ mod tests {
             execution_time: 0,
             retry_count: 0,
             retryable: None,
-            truncated: None,
-            output_path: None,
+            spill: Default::default(),
         }
     }
 
@@ -706,8 +706,8 @@ mod tests {
     #[test]
     fn message_from_execution_carries_overflow_metadata() {
         let mut result = execution(Value::String("truncated body".into()));
-        result.truncated = Some(true);
-        result.output_path = Some("/tmp/spill.txt".into());
+        result.spill =
+            wf_types::tool::execution::OverflowSpill::spilled("/tmp/spill.txt".into());
         let message = message_from_execution("call_1", "demo", &result);
         let metadata = message.metadata.expect("overflow metadata");
         assert_eq!(

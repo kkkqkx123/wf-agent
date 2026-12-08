@@ -30,6 +30,7 @@
 	import { ansiStyleToCss, hasAnsi, parseAnsi } from '#lib/utils/ansi';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { t } from '#lib/i18n';
+	import { getToolCallSpillText } from '#lib/services/executions';
 
 	interface Props {
 		entry: ToolCallEntry;
@@ -45,6 +46,27 @@
 	let resultOpen = $state(false);
 	let decisionPending = $state(false);
 	let showFullOutput = $state(false);
+	/** Server spill fetch state for truncated records. `gone` means no
+	 * spill was retained or it has since been cleaned. */
+	let spillState = $state<'idle' | 'loading' | 'loaded' | 'gone'>('idle');
+	let spillText = $state('');
+
+	async function loadSpill() {
+		if (!entry.spillRef || spillState === 'loading') return;
+		spillState = 'loading';
+		try {
+			const text = await getToolCallSpillText(entry.spillRef);
+			if (text === null) {
+				spillState = 'gone';
+				return;
+			}
+			spillText = text;
+			spillState = 'loaded';
+		} catch {
+			toasts.error(t('domain.toolCall.spillGone'));
+			spillState = 'gone';
+		}
+	}
 
 	const PREVIEW_PRE =
 		'max-h-48 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-micro break-words whitespace-pre-wrap text-foreground';
@@ -112,6 +134,8 @@
 	$effect(() => {
 		void entry.id;
 		showFullOutput = false;
+		spillState = 'idle';
+		spillText = '';
 	});
 
 	/** Outputs beyond this length open in a dialog instead of inline. */
@@ -354,6 +378,27 @@
 						</span>
 					{/if}
 				</p>
+				{#if entry.truncated && entry.spillRef}
+					{#if spillState === 'loaded'}
+						<pre data-scrollable="true" class={PREVIEW_PRE}>{spillText}</pre>
+					{:else if spillState === 'gone'}
+						<p class="font-mono text-micro text-muted-foreground">
+							{t('domain.toolCall.spillGone')}
+						</p>
+					{:else}
+						<button
+							type="button"
+							onclick={loadSpill}
+							disabled={spillState === 'loading'}
+							class="mb-1 flex items-center gap-1 text-micro text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+						>
+							<Icon name="download" size={12} />
+							{spillState === 'loading'
+								? t('domain.toolCall.spillLoading')
+								: t('domain.toolCall.loadFullOutput')}
+						</button>
+					{/if}
+				{/if}
 				{#if !previews}
 					<JsonViewer value={entry.output} />
 				{:else if hiddenBody}

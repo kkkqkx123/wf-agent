@@ -804,6 +804,10 @@ export interface ToolCallEntry {
 	nodeId?: string;
 	/** Owning iteration for agent-loop tool calls. */
 	iteration?: number;
+	/** Coordinates for fetching the spilled full output on demand.
+	 * Present when the owning list knows the execution, iteration and
+	 * position; absent for live stream entries and older servers. */
+	spillRef?: { executionId: string; iteration: number; index: number };
 	/** Background session produced by this tool call, from the live stream
 	 * marker. Null for foreground tools, history records and older
 	 * servers. */

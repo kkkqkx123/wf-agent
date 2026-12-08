@@ -141,7 +141,12 @@ pub(crate) async fn handle_execute_tool(
     )
     .await
     {
-        Ok(result) => ok(result).into_response(),
+        Ok(mut result) => {
+            // Structured spill pointers never cross the API boundary;
+            // full text is readable through the spill download endpoint.
+            result.spill.strip_server_pointer();
+            ok(result).into_response()
+        }
         Err(e) => error_response(e),
     }
 }

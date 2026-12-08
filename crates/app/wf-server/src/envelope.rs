@@ -181,6 +181,23 @@ pub(crate) fn session_error_response(e: wf_api::ApiError) -> Response {
     }
 }
 
+/// Render a payload as inline text with content type and length headers
+/// so viewers display the body instead of saving it. Unlike [`download`],
+/// no `Content-Disposition` is set.
+///
+/// [`download`]: crate::envelope::download
+pub(crate) fn inline_text(payload: &str, content_type: &str) -> Response {
+    let mut response = payload.to_owned().into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = content_type.parse::<axum::http::HeaderValue>() {
+        headers.insert(axum::http::header::CONTENT_TYPE, value);
+    }
+    if let Ok(value) = payload.len().to_string().parse::<axum::http::HeaderValue>() {
+        headers.insert(axum::http::header::CONTENT_LENGTH, value);
+    }
+    response
+}
+
 /// Render a payload as a file download (`Content-Disposition: attachment`)
 /// with content type, filename and length headers so browsers save it
 /// directly instead of displaying JSON.

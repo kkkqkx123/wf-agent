@@ -383,8 +383,7 @@ impl BaseExecutor {
             execution_time: execution_time_ms,
             retry_count,
             retryable: None,
-            truncated: None,
-            output_path: None,
+            spill: Default::default(),
         }
     }
 
@@ -408,8 +407,7 @@ impl BaseExecutor {
             execution_time: execution_time_ms,
             retry_count,
             retryable: Some(crate::tool_failure::default_retryable(err)),
-            truncated: None,
-            output_path: None,
+            spill: Default::default(),
         }
     }
 
@@ -442,8 +440,7 @@ impl BaseExecutor {
                     execution_time: execution_time_ms,
                     retry_count: 0,
                     retryable: Some(failure.retryable),
-                    truncated: None,
-                    output_path: None,
+                    spill: Default::default(),
                 }
             }
             (value, _) => BaseExecutor::build_result(true, value, None, execution_time_ms, 0),

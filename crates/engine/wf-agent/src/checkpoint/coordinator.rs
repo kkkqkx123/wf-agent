@@ -622,8 +622,7 @@ impl AgentCheckpointIntegration {
                             id.clone(),
                             CachedToolResult {
                                 result: call.result.clone().unwrap_or(serde_json::Value::Null),
-                                truncated: call.truncated,
-                                output_path: call.output_path.clone(),
+                                spill: call.spill.clone(),
                             },
                         );
                     }

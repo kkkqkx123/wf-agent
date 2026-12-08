@@ -30,12 +30,10 @@ pub struct ToolCallRecord {
     pub result: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Whether the result payload was truncated by the overflow policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated: Option<bool>,
-    /// Spill file path when the full payload overflowed the inline budget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_path: Option<String>,
+    /// Overflow outcome. Flattened so the persisted shape keeps the
+    /// historical `truncated` / `output_path` fields.
+    #[serde(flatten)]
+    pub spill: crate::tool::execution::OverflowSpill,
     pub started_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<Timestamp>,
@@ -141,6 +139,27 @@ pub struct LlmCallRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_call_record_keeps_flat_overflow_fields() {
+        let record: ToolCallRecord = serde_json::from_value(serde_json::json!({
+            "id": "tc-1",
+            "name": "read",
+            "arguments": {},
+            "truncated": true,
+            "output_path": "/tmp/spill/tool_x.txt",
+            "started_at": 1,
+        }))
+        .expect("historical flat blob decodes");
+        assert!(record.spill.is_truncated());
+        assert_eq!(
+            record.spill.output_path.as_deref(),
+            Some("/tmp/spill/tool_x.txt")
+        );
+        let value = serde_json::to_value(&record).expect("serializes");
+        assert_eq!(value["truncated"], serde_json::Value::Bool(true));
+        assert!(value.get("spill").is_none(), "no nested spill object");
+    }
 
     #[test]
     fn preview_truncates_long_text() {

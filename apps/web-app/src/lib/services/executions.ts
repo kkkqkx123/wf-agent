@@ -1,7 +1,7 @@
 import { client } from '#lib/api/client';
 import { t } from '#lib/i18n';
 import type { components } from '#lib/api/schema';
-import { call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
+import { ApiHttpError, call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
 import type { CursorPageResult } from '#lib/api/envelope';
 import type {
 	Execution,
@@ -92,18 +92,23 @@ interface ToolCallDto {
 	truncated?: boolean | null;
 }
 
-function toToolCall(d: ToolCallDto, index: number): ToolCallEntry {
+function toToolCall(d: ToolCallDto, index: number, executionId: string): ToolCallEntry {
 	const name = d.name ?? d.tool ?? '';
 	const kind = d.kind ?? inferToolKind(name);
 	const input = typeof d.input === 'string' ? d.input : stringify(d.input ?? d.arguments);
 	const output =
 		typeof d.output === 'string' ? d.output : (d.error ?? stringify(d.output ?? d.result));
+	const iteration = typeof d.iteration === 'number' ? d.iteration : undefined;
 	return {
 		id: d.id ?? `tc-${index}`,
 		name,
 		kind,
 		nodeId: d.node_id ?? undefined,
-		iteration: typeof d.iteration === 'number' ? d.iteration : undefined,
+		iteration,
+		spillRef:
+			iteration === undefined
+				? undefined
+				: { executionId, iteration, index },
 		status: d.status ?? (d.success === false ? 'failed' : d.success === true ? 'completed' : ''),
 		startedAt: toIso(d.started_at),
 		durationMs: d.duration_ms ?? 0,
@@ -127,7 +132,37 @@ export async function getExecutionToolCalls(executionId: string): Promise<ToolCa
 	);
 	requireData(data, `Tool calls missing for execution ${executionId}`);
 	const page = extractPage<ToolCallDto>(data);
-	return page.items.map((d, index) => toToolCall(d, index));
+	return page.items.map((d, index) => toToolCall(d, index, executionId));
+}
+
+/** Spilled full output of a truncated tool call, or null when no spill
+ * was retained (or it has since been cleaned). The endpoint answers in
+ * plain text outside the JSON envelope, so this bypasses `call`. */
+export async function getToolCallSpillText(ref: {
+	executionId: string;
+	iteration: number;
+	index: number;
+}): Promise<string | null> {
+	const { data, error, response } = await client.GET(
+		'/api/v1/executions/{id}/iterations/{iteration}/tool-calls/{index}/spill',
+		{
+			params: {
+				path: { id: ref.executionId, iteration: ref.iteration, index: ref.index },
+			},
+		},
+	);
+	if (response.status === 404) return null;
+	if (error || !response.ok || typeof data !== 'string') {
+		const body = (error as { error?: components['schemas']['ApiErrorBody'] } | undefined)
+			?.error;
+		throw new ApiHttpError(
+			response?.status ?? 0,
+			body?.code ?? 'HTTP_ERROR',
+			body?.message ?? 'Spill download failed',
+			body,
+		);
+	}
+	return data;
 }
 
 interface UnifiedExecutionDto {

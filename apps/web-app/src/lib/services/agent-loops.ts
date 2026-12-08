@@ -226,7 +226,12 @@ function parseMentionReceipts(metadata: Record<string, unknown> | null | undefin
 	}
 }
 
-function toToolCall(d: ToolCallDto, iteration: IterationDto): ToolCallEntry {
+function toToolCall(
+	d: ToolCallDto,
+	iteration: IterationDto,
+	executionId: string,
+	index: number,
+): ToolCallEntry {
 	const name = d.name ?? '';
 	const input = stringify(d.arguments);
 	const output = d.error ?? stringify(d.result);
@@ -238,6 +243,11 @@ function toToolCall(d: ToolCallDto, iteration: IterationDto): ToolCallEntry {
 		startedAt: toIso(iteration.start_time),
 		durationMs: d.duration_ms ?? 0,
 		iteration: iteration.iteration ?? undefined,
+		spillRef: {
+			executionId,
+			iteration: iteration.iteration ?? 0,
+			index,
+		},
 		input,
 		output,
 		error: d.error ?? undefined,
@@ -254,13 +264,13 @@ function stringify(value: unknown): string {
 	return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
-function toIteration(d: IterationDto): LoopIteration {
+function toIteration(d: IterationDto, executionId: string): LoopIteration {
 	return {
 		index: d.iteration ?? 0,
 		startedAt: toIso(d.start_time),
 		durationMs: d.duration !== undefined && d.duration >= 0 ? d.duration : null,
 		summary: d.response_content ?? '',
-		toolCalls: (d.tool_calls ?? []).map((call) => toToolCall(call, d)),
+		toolCalls: (d.tool_calls ?? []).map((call, index) => toToolCall(call, d, executionId, index)),
 	};
 }
 
@@ -381,7 +391,7 @@ export async function listLoopIterations(
 	);
 	requireData(data, `Iteration history missing for loop ${id}`);
 	const page = extractPage<IterationDto>(data);
-	return { ...page, items: page.items.map(toIteration) };
+	return { ...page, items: page.items.map((d) => toIteration(d, id)) };
 }
 
 export async function listLoopTimeline(id: string): Promise<TimelineEntry[]> {

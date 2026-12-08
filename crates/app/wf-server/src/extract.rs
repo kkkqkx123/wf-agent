@@ -90,6 +90,17 @@ pub(crate) struct StatusPath {
     pub(crate) status: String,
 }
 
+/// `{id}` + `{iteration}` + `{index}` path triple used by tool-call
+/// spill download routes (snake_case placeholders, matching the URL
+/// template).
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct IdIterationIndexPath {
+    pub(crate) id: String,
+    pub(crate) iteration: u32,
+    pub(crate) index: usize,
+}
+
 /// `{id}` + `{errorId}` path pair used by error analysis routes.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Path)]

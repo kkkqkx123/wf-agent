@@ -40,6 +40,63 @@ pub async fn iteration_history(
     Ok(Vec::new())
 }
 
+/// Full text of a spilled tool-call result, addressed by execution
+/// coordinates (iteration number plus tool-call position). Only files the
+/// spill mechanism wrote are served: the stored path is canonicalized and
+/// must sit directly under a `tool-output` spill directory, so the
+/// coordinates (which carry no path) can never steer reads outside spill
+/// storage. Workdir spills stay readable through the file tools; this
+/// endpoint exists for the process-temp orphans the file tools cannot
+/// reach. Returns `NotFound` when the coordinates are unknown, no spill
+/// was retained, or the file has since been cleaned.
+///
+/// The truncation marker is independent of this endpoint: it reports that
+/// truncation happened, never that the full text is still fetchable.
+pub async fn read_tool_call_spill(
+    ctx: &ApiContext,
+    execution_id: &str,
+    iteration: u32,
+    index: usize,
+) -> ApiResult<String> {
+    let spill_id = format!("{execution_id}#{iteration}#{index}");
+    let history = iteration_history(ctx, execution_id).await?;
+    let Some(detail) = history.iter().find(|detail| detail.iteration == iteration) else {
+        return Err(ApiError::NotFound {
+            entity_type: "tool_call_spill".to_string(),
+            id: spill_id,
+        });
+    };
+    let Some(call) = detail.tool_calls.get(index) else {
+        return Err(ApiError::NotFound {
+            entity_type: "tool_call_spill".to_string(),
+            id: spill_id,
+        });
+    };
+    let Some(path) = call.spill.output_path.as_deref() else {
+        return Err(ApiError::NotFound {
+            entity_type: "tool_call_spill".to_string(),
+            id: spill_id,
+        });
+    };
+    let canonical = std::fs::canonicalize(path).map_err(|_| ApiError::NotFound {
+        entity_type: "tool_call_spill".to_string(),
+        id: spill_id.clone(),
+    })?;
+    let under_spill_dir = canonical.parent().and_then(|parent| parent.file_name()).is_some_and(
+        |name| name.to_string_lossy() == wf_tools::tool_output::SPILL_SUBDIR,
+    );
+    if !under_spill_dir {
+        return Err(ApiError::Validation(format!(
+            "spill path for [{spill_id}] escapes spill storage"
+        )));
+    }
+    let bytes = std::fs::read(&canonical).map_err(|_| ApiError::NotFound {
+        entity_type: "tool_call_spill".to_string(),
+        id: spill_id,
+    })?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Iteration history summary, or `None` when the agent loop is unknown.
 pub async fn iteration_history_summary(
     ctx: &ApiContext,
@@ -236,8 +293,7 @@ fn persisted_iteration_detail(
                 success: error.is_none(),
                 error,
                 tool_call_id: None,
-                truncated: call.truncated,
-                output_path: call.output_path,
+                spill: call.spill,
                 duration_ms: call
                     .completed_at
                     .map(|end| end - call.started_at)

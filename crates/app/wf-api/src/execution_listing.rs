@@ -304,6 +304,33 @@ pub struct UnifiedExecutionDetail {
     pub record: serde_json::Value,
 }
 
+/// Remove server-local spill pointers from a serialized agent record.
+/// The truncation marker stays (clients need the signal); the path is
+/// only resolvable on the machine that ran the tool, so it must never
+/// cross the API boundary in structured form. Full text stays readable
+/// through the spill download endpoint.
+fn strip_spill_pointers(value: &mut serde_json::Value) {
+    let histories = value
+        .get_mut("iteration_history")
+        .and_then(|history| history.as_array_mut());
+    let Some(histories) = histories else {
+        return;
+    };
+    for iteration in histories {
+        let Some(calls) = iteration
+            .get_mut("tool_calls")
+            .and_then(|calls| calls.as_array_mut())
+        else {
+            continue;
+        };
+        for call in calls {
+            if let Some(object) = call.as_object_mut() {
+                object.remove("output_path");
+            }
+        }
+    }
+}
+
 /// Load one execution by id across engines, tagged with its real executor.
 ///
 /// Dispatch goes through [`crate::resolve_execution`]: a dual hit is a
@@ -333,6 +360,7 @@ pub async fn get_unified_detail(ctx: &ApiContext, id: &str) -> ApiResult<Unified
                 record: serde_json::to_value(&record)?,
             })
         }
+
         crate::ExecutionDomain::AgentLoop => {
             let record = crate::agent::get_agent_execution(&ctx.storage, id).await?;
             Ok(UnifiedExecutionDetail {
@@ -355,7 +383,11 @@ pub async fn get_unified_detail(ctx: &ApiContext, id: &str) -> ApiResult<Unified
                     .context
                     .as_ref()
                     .and_then(|context| context.session_shape),
-                record: serde_json::to_value(&record)?,
+                record: {
+                    let mut record = serde_json::to_value(&record)?;
+                    strip_spill_pointers(&mut record);
+                    record
+                },
             })
         }
     }

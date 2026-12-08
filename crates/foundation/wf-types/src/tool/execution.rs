@@ -1,5 +1,50 @@
 use serde::{Deserialize, Serialize};
 
+/// Overflow outcome shared by every tool-result record. The truncation
+/// marker is client-safe signal; `output_path` is a server-local spill
+/// pointer that must never cross the API boundary in structured form
+/// (see [`OverflowSpill::strip_server_pointer`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OverflowSpill {
+    /// Whether the inline result was cut by the overflow policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    /// Spilled full output of a truncated result, readable on demand
+    /// through the spill download endpoint. Server-local path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
+}
+
+impl OverflowSpill {
+    /// Marker-only outcome: truncated with no spill file retained.
+    pub fn truncated() -> Self {
+        Self {
+            truncated: Some(true),
+            output_path: None,
+        }
+    }
+
+    /// Truncated outcome whose full text spilled to `path`.
+    pub fn spilled(path: String) -> Self {
+        Self {
+            truncated: Some(true),
+            output_path: Some(path),
+        }
+    }
+
+    /// Whether the inline result was cut, regardless of spill retention.
+    pub fn is_truncated(&self) -> bool {
+        self.truncated == Some(true)
+    }
+
+    /// Clear the server-local pointer before the record crosses the API
+    /// boundary. The truncation marker stays: clients need the signal,
+    /// never the path.
+    pub fn strip_server_pointer(&mut self) {
+        self.output_path = None;
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
     pub id: String,
@@ -48,13 +93,10 @@ pub struct ToolExecutionResult {
     /// field instead of parsing the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
-    /// Whether the inline result was cut by the overflow policy. The full
-    /// text lives at `output_path` when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated: Option<bool>,
-    /// Spilled full output of a truncated result, readable on demand.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_path: Option<String>,
+    /// Overflow outcome. Flattened so the wire shape keeps the historical
+    /// `truncated` / `output_path` fields.
+    #[serde(flatten)]
+    pub spill: OverflowSpill,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

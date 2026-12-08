@@ -30,12 +30,10 @@ pub struct ToolCallRecord {
     /// served from `completed_tool_results` instead of re-executing.
     #[serde(default)]
     pub tool_call_id: Option<String>,
-    /// Whether the executor truncated the result payload.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated: Option<bool>,
-    /// Spill file path when the full payload overflowed the inline budget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_path: Option<String>,
+    /// Overflow outcome. Flattened so snapshots keep the historical
+    /// `truncated` / `output_path` fields.
+    #[serde(flatten)]
+    pub spill: wf_types::tool::execution::OverflowSpill,
     pub duration_ms: i64,
     pub success: bool,
 }
@@ -46,10 +44,9 @@ pub struct ToolCallRecord {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CachedToolResult {
     pub result: serde_json::Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_path: Option<String>,
+    /// Overflow outcome, flattened like the owning record.
+    #[serde(flatten)]
+    pub spill: wf_types::tool::execution::OverflowSpill,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -407,8 +404,7 @@ impl AgentLoopState {
             result: None,
             error: None,
             tool_call_id: None,
-            truncated: None,
-            output_path: None,
+            spill: Default::default(),
             duration_ms,
             success,
         });
@@ -458,7 +454,11 @@ impl AgentLoopState {
     /// idempotency. Successful results are cached; failed calls are not, so
     /// a retry after restore re-executes the tool.
     pub fn finish_tool_call(&mut self, tool_call_id: &str, result: Option<Value>) {
-        self.finish_tool_call_with_overflow(tool_call_id, result, None, None);
+        self.finish_tool_call_with_overflow(
+            tool_call_id,
+            result,
+            wf_types::tool::execution::OverflowSpill::default(),
+        );
     }
 
     /// Cache a completed tool call together with its overflow metadata so
@@ -467,18 +467,13 @@ impl AgentLoopState {
         &mut self,
         tool_call_id: &str,
         result: Option<Value>,
-        truncated: Option<bool>,
-        output_path: Option<String>,
+        spill: wf_types::tool::execution::OverflowSpill,
     ) {
         self.pending_tool_calls.remove(tool_call_id);
         if let Some(result) = result {
             self.completed_tool_results.insert(
                 tool_call_id.to_string(),
-                CachedToolResult {
-                    result,
-                    truncated,
-                    output_path,
-                },
+                CachedToolResult { result, spill },
             );
         }
     }
@@ -995,8 +990,7 @@ mod tests {
         state.finish_tool_call_with_overflow(
             "tc-1",
             Some(serde_json::json!({"ok": true})),
-            Some(true),
-            Some("/tmp/spill.txt".to_string()),
+            wf_types::tool::execution::OverflowSpill::spilled("/tmp/spill.txt".to_string()),
         );
 
         let snapshot = state.create_snapshot().await.unwrap();
@@ -1005,8 +999,11 @@ mod tests {
         let cached = restored
             .completed_tool_result_entry("tc-1")
             .expect("cached entry");
-        assert_eq!(cached.truncated, Some(true));
-        assert_eq!(cached.output_path.as_deref(), Some("/tmp/spill.txt"));
+        assert!(cached.spill.is_truncated());
+        assert_eq!(
+            cached.spill.output_path.as_deref(),
+            Some("/tmp/spill.txt")
+        );
     }
 
     #[tokio::test]

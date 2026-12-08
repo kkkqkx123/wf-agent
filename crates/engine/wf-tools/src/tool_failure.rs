@@ -404,10 +404,15 @@ impl ToolFailure {
         let text = serde_json::json!({ "error": Value::Object(object) }).to_string();
         RenderedFailure {
             text,
-            truncated: overflow.as_ref().map(|_| true),
-            output_path: overflow
-                .and_then(|outcome| outcome.spilled_path)
-                .map(|path| path.to_string_lossy().to_string()),
+            spill: match overflow {
+                Some(outcome) => match outcome.spilled_path {
+                    Some(path) => wf_types::tool::execution::OverflowSpill::spilled(
+                        path.to_string_lossy().to_string(),
+                    ),
+                    None => wf_types::tool::execution::OverflowSpill::truncated(),
+                },
+                None => wf_types::tool::execution::OverflowSpill::default(),
+            },
         }
     }
 
@@ -432,8 +437,7 @@ impl ToolFailure {
 /// copies onto the result.
 pub struct RenderedFailure {
     pub text: String,
-    pub truncated: Option<bool>,
-    pub output_path: Option<String>,
+    pub spill: wf_types::tool::execution::OverflowSpill,
 }
 
 impl RenderedFailure {
@@ -444,7 +448,7 @@ impl RenderedFailure {
         failure: &ToolFailure,
     ) {
         failure.apply_metadata(metadata);
-        if self.truncated != Some(true) {
+        if !self.spill.is_truncated() {
             return;
         }
         let map = metadata.get_or_insert_with(Default::default);
@@ -452,7 +456,7 @@ impl RenderedFailure {
             crate::tool_output::TRUNCATED_METADATA_KEY.to_string(),
             Value::Bool(true),
         );
-        if let Some(path) = self.output_path.as_deref() {
+        if let Some(path) = self.spill.output_path.as_deref() {
             map.insert(
                 crate::tool_output::OUTPUT_PATH_METADATA_KEY.to_string(),
                 Value::String(path.to_string()),
@@ -461,11 +465,8 @@ impl RenderedFailure {
     }
 
     pub fn apply_overflow_metadata(&self, result: &mut wf_types::tool::ToolExecutionResult) {
-        if let Some(truncated) = self.truncated {
-            result.truncated = Some(truncated);
-        }
-        if let Some(path) = self.output_path.as_deref() {
-            result.output_path = Some(path.to_string());
+        if self.spill.is_truncated() || self.spill.output_path.is_some() {
+            result.spill = self.spill.clone();
         }
     }
 }
@@ -733,8 +734,8 @@ mod tests {
         let failure = ToolFailure::new(ToolFailureCode::UpstreamError, "server exploded")
             .with_detail("stack line\n".repeat(5000));
         let rendered = failure.render(Some(dir.to_str().expect("utf8")));
-        assert_eq!(rendered.truncated, Some(true));
-        let path = rendered.output_path.expect("spill path");
+        assert!(rendered.spill.is_truncated());
+        let path = rendered.spill.output_path.expect("spill path");
         assert!(rendered.text.contains("full output saved to"));
         assert!(std::fs::read_to_string(&path)
             .expect("spill readable")

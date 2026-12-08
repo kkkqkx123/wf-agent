@@ -50,8 +50,7 @@ pub async fn build_agent_execution(entity: &AgentLoopEntity) -> AgentExecution {
                         arguments: call.arguments.clone(),
                         result: call.result.clone(),
                         error: call.error.clone(),
-                        truncated: call.truncated,
-                        output_path: call.output_path.clone(),
+                        spill: call.spill.clone(),
                         started_at: record.start_time,
                         completed_at: record.end_time,
                     })

@@ -17,7 +17,7 @@ use crate::infra::error::ApiResult;
 
 pub use history::{
     aggregate_execution_statistics, execution_path, execution_statistics, iteration_history,
-    iteration_history_summary,
+    iteration_history_summary, read_tool_call_spill,
 };
 pub use summary::{
     count, derive_title_from_messages, ensure_loop_title, get_status, has, list_by_status,

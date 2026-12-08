@@ -10922,6 +10922,7 @@ export interface components {
                     execution_type: string;
                     parent_execution_id?: string | null;
                     rerun_of?: string | null;
+                    session_shape?: string | null;
                     /** Format: int64 */
                     start_time: number;
                     status: string;
@@ -12209,6 +12210,7 @@ export interface components {
                 parent_execution_id?: string | null;
                 record: unknown;
                 rerun_of?: string | null;
+                session_shape?: string | null;
                 /** Format: int64 */
                 start_time: number;
                 status: string;
@@ -15427,6 +15429,7 @@ export interface components {
             parent_execution_id?: string | null;
             record: unknown;
             rerun_of?: string | null;
+            session_shape?: string | null;
             /** Format: int64 */
             start_time: number;
             status: string;
@@ -15443,6 +15446,7 @@ export interface components {
             execution_type: string;
             parent_execution_id?: string | null;
             rerun_of?: string | null;
+            session_shape?: string | null;
             /** Format: int64 */
             start_time: number;
             status: string;
@@ -63697,6 +63701,8 @@ export interface operations {
                 status?: string;
                 /** @description Filter by executor (`workflow`, `agent` or `chat`) */
                 execution_type?: string;
+                /** @description Filter by chat conversation shape (`linear` or `tree`); chat only */
+                session_shape?: string;
                 /** @description Filter by definition (workflow id, or agent definition id) */
                 definition_id?: string;
                 /** @description Inclusive lower bound on start time (ms epoch) */
@@ -63781,6 +63787,8 @@ export interface operations {
                 status?: string;
                 /** @description Filter by executor (`workflow`, `agent` or `chat`) */
                 execution_type?: string;
+                /** @description Filter by chat conversation shape (`linear` or `tree`); chat only */
+                session_shape?: string;
                 /** @description Filter by definition (workflow id, or agent definition id) */
                 definition_id?: string;
                 /** @description Inclusive lower bound on start time (ms epoch) */

@@ -87,3 +87,20 @@ graft 池是最重的概念：池索引、跨会话搬运、来源清理、版�
 * TUI 轮次闭环完成：形状探测、树通道提交跟随取消。
 * TUI 手术键完成：撤销、确认、单步、顺序再生。
 * graft 观测完成：分离与嫁接的信息级日志。
+
+### 远端验证（devs，见同步与远程编译指南）
+
+* `wf-server` 列表单测：4 通过，含新增的形状解析测试
+  （chat 配 tree/linear 通过，大小写不敏感，agent/workflow 配形状拒绝）。
+* 快照刷新与漂移校验：`committed_snapshot_matches_document` 刷新通过，
+  无刷新复检 10 通过（含全部 OpenAPI 结构测试）。
+* `wf-api` 列表单测：8 通过，含新增的形状过滤测试（本地执行）。
+* `wf-tui` 会话树单测：15 通过，1 失败为 HEAD 已有问题
+  （`conversation_tree_snapshot_assembles_branches_with_dirty_marker`：
+  实现按同级分组落行，测试按深度优先断言，`session_tree.rs` 与
+  其测试均不在本次改动内，属本次范围外遗留，另行决策）。
+* 附带修复：快照新增查询参数后，类型化客户端签名多一位，
+  `wf-cli-shared` 的统一列表调用补 `session_shape: None`
+  （CLI 列出全部形状，形状过滤只走 HTTP API）。
+* 前端：`schema.d.ts` 由新快照重跑 codegen（含形状字段与查询参数），
+  `npm run check` 0 错误 0 警告。

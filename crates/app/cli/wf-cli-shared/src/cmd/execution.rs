@@ -69,6 +69,9 @@ pub(crate) async fn run_with_client(
                         definition.as_deref(),
                         None,
                         limit.map(|v| v as i64),
+                        // The CLI lists every shape; shape filtering lives
+                        // in the unified HTTP API, not in a CLI flag.
+                        None,
                         None,
                         None,
                         status.as_deref(),

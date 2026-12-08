@@ -46894,6 +46894,15 @@
             }
           },
           {
+            "name": "session_shape",
+            "in": "query",
+            "description": "Filter by chat conversation shape (`linear` or `tree`); chat only",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "definition_id",
             "in": "query",
             "description": "Filter by definition (workflow id, or agent definition id)",
@@ -46997,6 +47006,15 @@
             "name": "execution_type",
             "in": "query",
             "description": "Filter by executor (`workflow`, `agent` or `chat`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_shape",
+            "in": "query",
+            "description": "Filter by chat conversation shape (`linear` or `tree`); chat only",
             "required": false,
             "schema": {
               "type": "string"
@@ -55056,6 +55074,12 @@
                         "null"
                       ]
                     },
+                    "session_shape": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "start_time": {
                       "type": "integer",
                       "format": "int64"
@@ -59853,6 +59877,12 @@
               },
               "record": {},
               "rerun_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "session_shape": {
                 "type": [
                   "string",
                   "null"
@@ -69787,6 +69817,12 @@
               "null"
             ]
           },
+          "session_shape": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "start_time": {
             "type": "integer",
             "format": "int64"
@@ -69850,6 +69886,12 @@
             ]
           },
           "rerun_of": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_shape": {
             "type": [
               "string",
               "null"

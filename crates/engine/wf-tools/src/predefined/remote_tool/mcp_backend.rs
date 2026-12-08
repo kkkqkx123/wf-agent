@@ -16,8 +16,8 @@ use wf_integration::remote_tool::{
 };
 
 use super::{
-    CONNECTION_PARAM, RemoteOutcomeFailure, classify_outcome_failure, explicit_tool_id,
-    invocation_error, parse_risk_level,
+    classify_outcome_failure, explicit_tool_id, invocation_error, parse_risk_level,
+    RemoteOutcomeFailure, CONNECTION_PARAM,
 };
 use crate::executor::StatelessAsyncHandler;
 use crate::mcp::connection::McpConnectionManager;
@@ -51,6 +51,14 @@ impl McpRemoteBackend {
 
     pub fn config(&self) -> &RemoteToolConfig {
         &self.config
+    }
+
+    /// Re-discover server capabilities and return the fresh catalogue in
+    /// the shared spec shape. Failures surface so the caller can warn and
+    /// keep the previous tools instead of pruning on a transport blip.
+    pub async fn refresh_specs(&self) -> Result<Vec<RemoteToolSpec>, crate::error::ToolError> {
+        self.manager.discover_tools(&self.server).await?;
+        Ok(self.list_specs())
     }
 
     /// Catalogue snapshot converted to the shared spec shape.

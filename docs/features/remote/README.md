@@ -2,8 +2,11 @@
 
 远端模式采用“远端执行节点 + 本地管理面”的职责划分：远端只保留执行能力，本地管理端持有注册表、SSH 隧道、备份索引和备份文件。
 
-本目录整理当前远程服务模式下与备份相关的实现：
+本目录整理远程服务模式与 `ssh-wrapper` 远端工具两种机制的功能文档：
 
+* [`modes-overview.md`](modes-overview.md)：本地、`ssh-wrapper`、远程服务三种模式总览与差别清单。
+* [`mode-implementation.md`](mode-implementation.md)：各逻辑（调用链、审批、检查点、溢写、路径、部署探活等）的具体实现说明。
+* [`upper-layer-differences.md`](upper-layer-differences.md)：对上层的区别（模型调用视角、前端、TUI/CLI）。
 * [`backup.md`](backup.md)：备份数据来源、触发方式、请求与落盘流程、保留策略、查询入口。
 * [`error-handling.md`](error-handling.md)：各阶段失败的判定、状态记录、可见性、重试与已知边界。
 

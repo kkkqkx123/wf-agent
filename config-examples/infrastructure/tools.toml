@@ -90,6 +90,8 @@
 # proxy_except = ["execute_in_session"]
 # refresh_interval_secs = 60             # omitted keeps the startup catalogue
 # MCP backend (ssh-wrapper mcp-serve). Disabled keeps the CLI path.
+# When enabled, explicit tools use MCP while the proxy below still uses
+# short subprocess calls; the split is reported in the startup logs.
 # [remote_tool.mcp]
 # enabled = false                       # true prefers MCP for explicit tools
 # transport = "stdio"                    # stdio | streamable-http

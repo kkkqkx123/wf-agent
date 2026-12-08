@@ -13,8 +13,11 @@ pub mod mcp_backend;
 pub mod proxy;
 
 pub use explicit::{register_remote_tools, register_remote_tools_from_specs};
-pub use mcp_backend::{McpRemoteBackend, register_remote_tools_from_mcp_specs};
-pub use proxy::{PROXY_TABLE, register_remote_proxy};
+pub use mcp_backend::{register_remote_tools_from_mcp_specs, McpRemoteBackend};
+pub use proxy::{
+    proxy_risk_mismatches, register_remote_proxy, sync_remote_proxy, ProxyRiskMismatch,
+    PROXY_TABLE, PROXY_TOOL_IDS,
+};
 
 use wf_types::tool::ToolRiskLevel;
 

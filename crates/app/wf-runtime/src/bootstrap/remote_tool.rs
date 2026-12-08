@@ -2,12 +2,15 @@
 //!
 //! Single entry dispatches on the configured transport: explicit `remote_*`
 //! tools register first against the live backend catalogue; same-name proxy
-//! overrides apply second so shadowing order is deterministic. A disabled
-//! backend is a no-op; a failing backend warns and keeps the local registry
-//! intact. Proxy mode requires a remote root and honors the per-tool opt-out
-//! list; a catalogue refresh interval enables background refresh without
-//! blocking startup. Remote service placement and tool routing are
-//! orthogonal layers and may stack.
+//! overrides apply second so shadowing order is deterministic. Explicit
+//! tools follow the configured transport (short subprocess or resident MCP
+//! service); proxy stays on the short subprocess path and the split is
+//! reported in the startup logs when both are active. A disabled backend is
+//! a no-op; a failing backend warns and keeps the local registry intact.
+//! Proxy mode requires a remote root and honors the per-tool opt-out list;
+//! a catalogue refresh interval enables background refresh for either
+//! explicit transport without blocking startup. Remote service placement
+//! and tool routing are orthogonal layers and may stack.
 
 use std::sync::Arc;
 
@@ -15,8 +18,8 @@ use tracing::{info, warn};
 
 use wf_integration::component::{probe_binary_version, version_matches};
 use wf_integration::remote_tool::{
-    RemoteToolConfig, RemoteToolMcpConfig, RemoteToolMcpTransport, SharedRemoteToolClient,
-    SshWrapperClient,
+    RemoteToolConfig, RemoteToolMcpConfig, RemoteToolMcpTransport, RemoteToolSpec,
+    SharedRemoteToolClient, SshWrapperClient,
 };
 use wf_types::tool::mcp_connection::{McpServerConfig, McpStdioConfig};
 
@@ -25,7 +28,8 @@ use wf_types::tool::mcp_connection::{McpServerConfig, McpStdioConfig};
 /// configured backend while proxy stays on the short subprocess path.
 /// Returns the CLI client when one was created so later reconfiguration can
 /// reuse it; the MCP path keeps its manager alive through the registered
-/// handlers and returns no CLI client.
+/// handlers and the background refresh task, and returns no CLI client
+/// unless proxy mode also needs one.
 ///
 /// The executable is resolved through the component store first. A missing
 /// component or a version that disagrees with the pinned one keeps the local
@@ -46,9 +50,29 @@ pub async fn wire_remote_tools(
     let refresh_secs = config.refresh_interval_secs;
     let mcp_on = mcp_enabled(&config);
     let mut cli_client: Option<SharedRemoteToolClient> = None;
+    let mut mcp_backend: Option<wf_tools::predefined::remote_tool::McpRemoteBackend> = None;
+    let mut catalogue_specs: Option<Vec<RemoteToolSpec>> = None;
     if mcp_on {
-        match wire_explicit_via_mcp(tool_registry, &config).await {
-            Ok(()) => {}
+        match wire_explicit_via_mcp(&config).await {
+            Ok(backend) => {
+                let specs = backend.list_specs();
+                if specs.is_empty() {
+                    warn!("remote MCP backend returned no tools; continuing with local tools only");
+                }
+                let registered =
+                    wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
+                        tool_registry,
+                        &backend,
+                        &specs,
+                    );
+                info!(
+                    server = %backend.server(),
+                    registered,
+                    "Remote tools registered over MCP: explicit tools from the backend catalogue",
+                );
+                catalogue_specs = Some(specs);
+                mcp_backend = Some(backend);
+            }
             Err(error) => {
                 warn!(
                     error = %error,
@@ -58,13 +82,20 @@ pub async fn wire_remote_tools(
         }
     } else {
         let client: SharedRemoteToolClient = Arc::new(SshWrapperClient::new(config.clone()));
-        match wf_tools::predefined::remote_tool::register_remote_tools(tool_registry, &client).await
-        {
-            Ok(registered) => {
+        match client.list_tools().await {
+            Ok(specs) => {
+                let registered =
+                    wf_tools::predefined::remote_tool::register_remote_tools_from_specs(
+                        tool_registry,
+                        &client,
+                        &specs,
+                    );
                 info!(
-                    "Remote tools registered: {} explicit tools from the backend catalogue",
+                    "Remote tools registered: {} explicit tools from the backend catalogue \
+                     over the short subprocess path",
                     registered
                 );
+                catalogue_specs = Some(specs);
             }
             Err(error) => {
                 warn!(
@@ -83,14 +114,15 @@ pub async fn wire_remote_tools(
                     Arc::new(SshWrapperClient::new(config.clone()));
                 if mcp_on {
                     warn!(
-                        "remote proxy over MCP is not served by the MCP transport; proxy handlers use the short subprocess path while explicit tools use MCP"
+                        "remote proxy over MCP is not served by the MCP transport; proxy handlers use \
+                         the short subprocess path while explicit tools use MCP"
                     );
                 }
                 cli_client = Some(created.clone());
                 created
             }
         };
-        wf_tools::predefined::remote_tool::register_remote_proxy(
+        wf_tools::predefined::remote_tool::sync_remote_proxy(
             tool_registry,
             &client,
             config.proxy_remote_root.clone(),
@@ -99,19 +131,53 @@ pub async fn wire_remote_tools(
         info!(
             remote_root = ?config.proxy_remote_root,
             except = ?config.proxy_except,
-            "Remote proxy enabled: local file and shell tools delegate to the backend"
+            "Remote proxy enabled: local file and shell tools delegate to the backend over the \
+             short subprocess path"
         );
+        if let Some(specs) = catalogue_specs.as_deref() {
+            for mismatch in
+                wf_tools::predefined::remote_tool::proxy_risk_mismatches(tool_registry, specs)
+            {
+                warn!(
+                    local_tool = %mismatch.local_tool,
+                    backend_tool = %mismatch.backend_tool,
+                    local_risk = ?mismatch.local_risk,
+                    backend_risk = ?mismatch.backend_risk,
+                    "remote proxy risk drift: approval sees the local risk while the backend reports \
+                     a different level; the backend policy still applies on the remote host"
+                );
+            }
+        }
     }
     if let Some(secs) = refresh_secs.filter(|secs| *secs > 0) {
         let registry = Arc::clone(tool_registry);
         let refresh_client = cli_client.clone();
-        let refresh_mcp = mcp_on;
-        let refresh_config = config.clone();
+        let refresh_backend = mcp_backend.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
             loop {
                 interval.tick().await;
-                if refresh_mcp {
+                if let Some(backend) = refresh_backend.as_ref() {
+                    match backend.refresh_specs().await {
+                        Ok(specs) => {
+                            let registered =
+                                wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
+                                    &registry,
+                                    backend,
+                                    &specs,
+                                );
+                            info!(
+                                "Remote tools refreshed over MCP: {} explicit tools in the backend catalogue",
+                                registered
+                            );
+                        }
+                        Err(error) => {
+                            warn!(
+                                error = %error,
+                                "remote MCP catalogue refresh failed; keeping previous tools"
+                            );
+                        }
+                    }
                     continue;
                 }
                 let Some(client) = refresh_client.as_ref() else {
@@ -135,7 +201,6 @@ pub async fn wire_remote_tools(
                 }
             }
         });
-        let _ = refresh_config;
     }
     Ok(cli_client)
 }
@@ -189,12 +254,13 @@ async fn resolve_binary(config: &RemoteToolConfig) -> Result<Option<String>, Str
     }
 }
 
-/// Register explicit tools through the MCP transport. Shared by the unified
-/// entry so the CLI path never duplicates the connection logic.
+/// Connect the explicit tools through the MCP transport and hand the live
+/// backend to the caller. Shared by the unified entry so the CLI path never
+/// duplicates the connection logic; registration and refresh stay with the
+/// caller so both observe the same catalogue shape as the CLI path.
 async fn wire_explicit_via_mcp(
-    tool_registry: &Arc<wf_tools::registry::ToolRegistry>,
     config: &RemoteToolConfig,
-) -> Result<(), String> {
+) -> Result<wf_tools::predefined::remote_tool::McpRemoteBackend, String> {
     let mcp = config
         .mcp
         .clone()
@@ -218,21 +284,7 @@ async fn wire_explicit_via_mcp(
         server_name.clone(),
         config.clone(),
     );
-    let specs = backend.list_specs();
-    if specs.is_empty() {
-        warn!("remote MCP backend returned no tools; continuing with local tools only");
-    }
-    let registered = wf_tools::predefined::remote_tool::register_remote_tools_from_mcp_specs(
-        tool_registry,
-        &backend,
-        &specs,
-    );
-    info!(
-        server = %server_name,
-        registered,
-        "Remote tools registered over MCP: explicit tools from the backend catalogue"
-    );
-    Ok(())
+    Ok(backend)
 }
 
 fn mcp_enabled(config: &RemoteToolConfig) -> bool {

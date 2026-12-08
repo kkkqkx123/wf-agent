@@ -12,8 +12,8 @@ use serde_json::Value;
 use wf_types::tool::{Tool, ToolMetadata, ToolType};
 
 use super::{
-    CONNECTION_PARAM, RemoteOutcomeFailure, classify_outcome_failure, explicit_tool_id,
-    invocation_error, parse_risk_level,
+    classify_outcome_failure, explicit_tool_id, invocation_error, parse_risk_level,
+    RemoteOutcomeFailure, CONNECTION_PARAM,
 };
 use crate::executor::StatelessAsyncHandler;
 use crate::registry::ToolRegistry;

@@ -1,22 +1,27 @@
 //! Same-name proxy overrides: local tools delegate to the remote backend.
 //!
 //! Tool names, parameter schemas and risk levels stay untouched; only the
-//! executor is swapped, so orchestration, approval and checkpoints observe
-//! no difference. Every path argument resolves under the configured remote
-//! root and escapes are rejected as scope violations. Patch-style tools
-//! compose remote reads and writes around the local pure patch functions;
-//! stateful sessions degrade to an explicit redirect because the stateful
-//! executor runs synchronously and cannot await backend calls.
+//! executor is swapped, so orchestration and approval keep observing the
+//! local tool surface. Execution history stays distinguishable through the
+//! remote origin markers on every result, while file checkpoints
+//! intentionally do not cover remote writes: no local snapshot is taken
+//! and restore cannot roll the remote host back. Every path argument
+//! resolves under the configured remote root and escapes are rejected as
+//! scope violations. Patch-style tools compose remote reads and writes
+//! around the local pure patch functions; stateful sessions degrade to an
+//! explicit redirect because the stateful executor runs synchronously and
+//! cannot await backend calls.
 
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::{classify_outcome_failure, invocation_error, RemoteOutcomeFailure};
+use super::{classify_outcome_failure, invocation_error, parse_risk_level, RemoteOutcomeFailure};
 use crate::error::{ToolError, ToolResult};
 use crate::executor::StatelessAsyncHandler;
 use crate::registry::ToolRegistry;
-use wf_integration::remote_tool::{resolve_remote_path, SharedRemoteToolClient};
+use wf_integration::remote_tool::{resolve_remote_path, RemoteToolSpec, SharedRemoteToolClient};
+use wf_types::tool::ToolRiskLevel;
 
 /// Local tool id to backend tool name. Edit, patch and diff tools compose
 /// remote primitives and are wired separately below; session tools degrade
@@ -974,7 +979,9 @@ fn session_redirect_handler(tool_id: &str) -> StatelessAsyncHandler {
 /// Register same-name proxy handlers. Async handlers take precedence over
 /// the local sync ones, so removing these entries restores local behavior.
 /// Tools listed in `except` keep their local executors, giving operators a
-/// per-tool opt-out (notably for stateful sessions).
+/// per-tool opt-out (notably for stateful sessions). Repeated wiring should
+/// prefer [`sync_remote_proxy`]: plain registration never removes a stale
+/// override left by an earlier wiring with a narrower opt-out list.
 pub fn register_remote_proxy(
     registry: &ToolRegistry,
     client: &SharedRemoteToolClient,
@@ -1021,6 +1028,86 @@ pub fn register_remote_proxy(
             session_redirect_handler("execute_in_session"),
         );
     }
+}
+
+/// Every local tool id the proxy may override: the direct table plus the
+/// composed file tools and the session redirect.
+pub const PROXY_TOOL_IDS: &[&str] = &[
+    "read_file",
+    "write_file",
+    "list_files",
+    "grep_search",
+    "glob_search",
+    "execute_command",
+    "edit_file",
+    "apply_patch",
+    "apply_diff",
+    "execute_in_session",
+];
+
+/// Register proxy handlers like [`register_remote_proxy`], then drop the
+/// async override for every opted-out tool. Only the async entry is
+/// removed, so the sync local handler underneath keeps serving the tool.
+/// Repeated wiring is idempotent and opt-out growth takes effect at once.
+pub fn sync_remote_proxy(
+    registry: &ToolRegistry,
+    client: &SharedRemoteToolClient,
+    remote_root: Option<String>,
+    except: &[String],
+) {
+    register_remote_proxy(registry, client, remote_root, except);
+    for tool_id in PROXY_TOOL_IDS {
+        if except.iter().any(|name| name.trim() == *tool_id) {
+            registry.unregister_stateless_async_handler(tool_id);
+        }
+    }
+}
+
+/// One backend/local risk disagreement for a proxied tool.
+pub struct ProxyRiskMismatch {
+    /// Local tool id carrying the local risk level.
+    pub local_tool: String,
+    /// Backend tool name carrying the backend risk level.
+    pub backend_tool: String,
+    /// Risk level the local registry advertises to approval.
+    pub local_risk: ToolRiskLevel,
+    /// Risk level the backend catalogue reports for the same capability.
+    pub backend_risk: ToolRiskLevel,
+}
+
+/// Compare the backend risk of every directly proxied capability against
+/// the local tool risk visible to approval. Composed file tools derive
+/// from the same read/write primitives, so the direct table is the
+/// comparison surface. Tools missing on either side are skipped: absence
+/// is not a disagreement.
+pub fn proxy_risk_mismatches(
+    registry: &ToolRegistry,
+    specs: &[RemoteToolSpec],
+) -> Vec<ProxyRiskMismatch> {
+    use std::collections::HashMap;
+    let by_name: HashMap<&str, &RemoteToolSpec> = specs
+        .iter()
+        .map(|spec| (spec.name.as_str(), spec))
+        .collect();
+    let mut mismatches = Vec::new();
+    for (local, backend) in PROXY_TABLE {
+        let (Some(spec), Some(tool)) = (by_name.get(backend), registry.get_tool(local)) else {
+            continue;
+        };
+        let Some(local_risk) = tool.metadata.and_then(|metadata| metadata.risk_level) else {
+            continue;
+        };
+        let backend_risk = parse_risk_level(&spec.risk_level);
+        if local_risk != backend_risk {
+            mismatches.push(ProxyRiskMismatch {
+                local_tool: local.to_string(),
+                backend_tool: backend.to_string(),
+                local_risk,
+                backend_risk,
+            });
+        }
+    }
+    mismatches
 }
 
 #[cfg(test)]
@@ -1336,5 +1423,108 @@ mod tests {
         let recorded = std::fs::read_to_string(&calls).expect("calls logged");
         assert!(recorded.contains("read_file"), "{recorded}");
         assert!(recorded.contains("write_file"), "{recorded}");
+    }
+
+    fn local_tool_with_risk(id: &str, risk: wf_types::tool::ToolRiskLevel) -> wf_types::tool::Tool {
+        wf_types::tool::Tool {
+            id: id.into(),
+            name: id.into(),
+            description: "local".into(),
+            tool_type: wf_types::tool::ToolType::Stateless,
+            parameters: None,
+            metadata: Some(wf_types::tool::ToolMetadata {
+                category: None,
+                tags: None,
+                documentation_url: None,
+                custom_fields: None,
+                risk_level: Some(risk),
+                auto_approvable: None,
+                create_checkpoint: None,
+                exposure: None,
+            }),
+            config: None,
+            enabled: Some(true),
+            strict: None,
+            default_timeout_ms: None,
+        }
+    }
+
+    fn backend_spec(name: &str, risk_level: &str) -> RemoteToolSpec {
+        RemoteToolSpec {
+            name: name.to_string(),
+            description: "backend".to_string(),
+            input_schema: serde_json::json!({"type": "object"}),
+            risk_level: risk_level.to_string(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sync_remote_proxy_restores_local_for_new_opt_outs() {
+        let (_dir, client) = stub_client(&read_ok_script());
+        let registry = ToolRegistry::new();
+        registry.register_tool(local_tool_with_risk(
+            "read_file",
+            wf_types::tool::ToolRiskLevel::ReadOnly,
+        ));
+        registry.register_stateless_handler(
+            "read_file",
+            Arc::new(|_, _| Ok(serde_json::Value::String("local".to_string()))),
+        );
+        register_remote_proxy(&registry, &client, Some("/srv".to_string()), &[]);
+        sync_remote_proxy(
+            &registry,
+            &client,
+            Some("/srv".to_string()),
+            &["read_file".to_string()],
+        );
+        let result = registry
+            .execute_tool(
+                "read_file",
+                &serde_json::json!({ "path": "a.txt" }),
+                &options(),
+                &ctx(),
+            )
+            .await
+            .expect("opted-out tool resolves");
+        assert!(result.success, "{:?}", result.error);
+        assert_eq!(
+            result
+                .result
+                .and_then(|value| value.as_str().map(str::to_string))
+                .as_deref(),
+            Some("local")
+        );
+    }
+
+    #[test]
+    fn proxy_risk_mismatches_reports_drift_only() {
+        let registry = ToolRegistry::new();
+        registry.register_tool(local_tool_with_risk(
+            "read_file",
+            wf_types::tool::ToolRiskLevel::Write,
+        ));
+        registry.register_tool(local_tool_with_risk(
+            "write_file",
+            wf_types::tool::ToolRiskLevel::Write,
+        ));
+        let mismatches = proxy_risk_mismatches(
+            &registry,
+            &[
+                backend_spec("read_file", "read_only"),
+                backend_spec("write_file", "write"),
+            ],
+        );
+        assert_eq!(mismatches.len(), 1);
+        assert_eq!(mismatches[0].local_tool, "read_file");
+        assert_eq!(mismatches[0].backend_tool, "read_file");
+        assert_eq!(
+            mismatches[0].local_risk,
+            wf_types::tool::ToolRiskLevel::Write
+        );
+        assert_eq!(
+            mismatches[0].backend_risk,
+            wf_types::tool::ToolRiskLevel::ReadOnly
+        );
     }
 }

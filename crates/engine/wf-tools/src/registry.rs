@@ -89,6 +89,14 @@ impl ToolRegistry {
         self.stateless_async_handlers.remove(tool_id);
     }
 
+    /// Remove only the async override for one tool, keeping the sync
+    /// local handler so the tool falls back to local execution.
+    /// Proxy exit uses this: async handlers take precedence over sync
+    /// ones, so dropping the async entry restores local behavior.
+    pub fn unregister_stateless_async_handler(&self, tool_id: &str) {
+        self.stateless_async_handlers.remove(tool_id);
+    }
+
     pub fn stateful_factories(&self) -> &Arc<DashMap<String, InstanceFactory>> {
         &self.stateful_factories
     }

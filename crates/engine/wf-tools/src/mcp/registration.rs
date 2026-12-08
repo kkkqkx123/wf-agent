@@ -141,20 +141,27 @@ fn schema_type_hint(json: &Value) -> String {
     }
 }
 
+/// Type hint for a JSON Schema `type` union. The wire property carries a
+/// single `type`, so a union of several concrete types cannot be expressed
+/// without lying to the provider. Only a single valid type (e.g. `["string"]`
+/// or `["null"]`) is representable; anything else stays unconstrained.
 fn union_type_hint(types: &[Value]) -> String {
-    let names: Vec<&str> = types.iter().filter_map(Value::as_str).collect();
-    for preferred in ["object", "array", "string", "number", "integer", "boolean"] {
-        if names.contains(&preferred) {
-            return preferred.to_string();
-        }
-    }
-    if names.contains(&"null") {
-        "null".to_string()
+    let valid: Vec<&str> = types
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|name| VALID_PROPERTY_TYPES.contains(name))
+        .collect();
+    if valid.len() == 1 {
+        valid[0].to_string()
     } else {
-        "string".to_string()
+        String::new()
     }
 }
 
+/// Infer a type from the shape of a schema that has no usable `type` keyword.
+/// Recognizable object/array shapes still get their type; composite keywords
+/// such as `oneOf`/`anyOf`/`allOf` and unrecognized shapes stay unconstrained
+/// instead of being forged into `string`.
 fn shape_type_hint(json: &Value) -> String {
     let object_like = json.get("properties").is_some_and(Value::is_object)
         || json
@@ -165,7 +172,7 @@ fn shape_type_hint(json: &Value) -> String {
     } else if json.get("items").is_some() {
         "array".to_string()
     } else {
-        "string".to_string()
+        String::new()
     }
 }
 
@@ -190,6 +197,16 @@ pub fn mcp_tool_to_tool(server_name: &str, info: &McpToolInfo) -> Tool {
     };
 
     let tool_id = sanitized_mcp_tool_id(MCP_TOOL_ID_PREFIX, server_name, &info.name);
+    // Keep the server's original inputSchema verbatim in config. The prompt
+    // schema is a lossy view; execution and debugging need the real definition
+    // (oneOf/anyOf/allOf/$ref included) after the lossy conversion flattened it.
+    let mut config = serde_json::json!({
+        "server_name": server_name,
+        "mcp_tool_name": info.name,
+    });
+    if let Some(schema) = info.input_schema.as_ref() {
+        config["input_schema"] = schema.clone();
+    }
     Tool {
         id: tool_id.clone(),
         name: tool_id,
@@ -200,7 +217,7 @@ pub fn mcp_tool_to_tool(server_name: &str, info: &McpToolInfo) -> Tool {
         tool_type: ToolType::Mcp,
         parameters: info.input_schema.as_ref().map(convert_input_schema),
         metadata: Some(metadata),
-        config: Some(serde_json::json!({ "server_name": server_name, "mcp_tool_name": info.name })),
+        config: Some(config),
         enabled: Some(true),
         strict: None,
         default_timeout_ms: None,
@@ -634,15 +651,52 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_unknown_type_defaults_to_string() {
+    fn test_convert_unknown_type_stays_unconstrained() {
         let schema = serde_json::json!({
             "type": "object",
             "properties": {
-                "data": {"type": "custom_type"}
+                "custom": {"type": "custom_type"}
             }
         });
         let converted = convert_input_schema(&schema);
-        assert_eq!(converted.properties["data"].property_type, "string");
+        assert_eq!(
+            converted.properties["custom"].property_type, "",
+            "an unrecognized type must not be forged into string"
+        );
+    }
+
+    #[test]
+    fn test_convert_union_type_stays_unconstrained() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "multi": {"type": ["string", "number"]},
+                "single": {"type": ["string"]},
+                "nullable": {"type": ["string", "null"]}
+            }
+        });
+        let converted = convert_input_schema(&schema);
+        assert_eq!(converted.properties["multi"].property_type, "");
+        assert_eq!(converted.properties["nullable"].property_type, "");
+        assert_eq!(converted.properties["single"].property_type, "string");
+    }
+
+    #[test]
+    fn test_convert_composite_schema_stays_unconstrained() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "either": {"oneOf": [{"type": "string"}, {"type": "number"}]},
+                "tagged": {"$ref": "#/$defs/Thing"}
+            }
+        });
+        let converted = convert_input_schema(&schema);
+        assert_eq!(converted.properties["either"].property_type, "");
+        assert_eq!(converted.properties["tagged"].property_type, "");
+        assert_eq!(
+            converted.properties["tagged"].r#ref.as_deref(),
+            Some("#/$defs/Thing")
+        );
     }
 
     #[test]
@@ -675,6 +729,10 @@ mod tests {
         assert_eq!(
             tool.config.as_ref().and_then(|c| c.get("mcp_tool_name")),
             Some(&Value::from("query"))
+        );
+        assert_eq!(
+            tool.config.as_ref().and_then(|c| c.get("input_schema")),
+            info.input_schema.as_ref()
         );
         assert!(tool.parameters.is_some());
     }

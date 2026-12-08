@@ -10,7 +10,11 @@ impl ToolSchemaFormatter {
             map.insert("$ref".to_string(), serde_json::json!(r));
         }
 
-        map.insert("type".to_string(), serde_json::json!(prop.property_type));
+        // An empty type means unconstrained; omit the keyword so the property
+        // does not claim a concrete type the upstream schema never declared.
+        if !prop.property_type.is_empty() {
+            map.insert("type".to_string(), serde_json::json!(prop.property_type));
+        }
 
         if let Some(ref desc) = prop.description {
             map.insert("description".to_string(), serde_json::json!(desc));
@@ -165,6 +169,19 @@ mod tests {
         let formatted = ToolSchemaFormatter::format_property("test", &string_prop());
         assert_eq!(formatted["type"], "string");
         assert_eq!(formatted["description"], "A test property");
+    }
+
+    #[test]
+    fn test_format_property_omits_unconstrained_type() {
+        let mut prop = string_prop();
+        prop.property_type.clear();
+        prop.description = Some("raw payload".to_string());
+        let formatted = ToolSchemaFormatter::format_property("test", &prop);
+        assert!(
+            formatted.get("type").is_none(),
+            "unconstrained property must not declare a type: {formatted}"
+        );
+        assert_eq!(formatted["description"], "raw payload");
     }
 
     #[test]

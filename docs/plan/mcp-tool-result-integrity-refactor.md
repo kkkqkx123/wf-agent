@@ -15,17 +15,30 @@
 
 ## 1.1 已落地范围
 
-本轮先修复不依赖 CUA 的静默损坏：
+已修复不依赖 CUA 的静默损坏：
 
 - MCP 工具结果不再把图片压成短预览；图片、音频、资源、未知内容与 `structuredContent` 保留为结构化结果。
 - 资源读取保留 blob 与未识别变体，未识别变体保存原始 JSON。
 - 工具消息统一走富内容构造：文本结果保持文本，富结果进入 `ToolResult` 的 blocks；agent、workflow、chat 与重放缓存共用同一路径。
 - 富内容的文本投影不再返回空串；图片/文件/音频给出可读占位。
-- MCP 参数不再被有损 schema 校验误拒；MCP 参数不是对象时直接报错。
-- 复杂或未知 JSON Schema 类型不再退化为 `string` 导致误拒；工具 id 碰撞确定性消歧。
+- MCP 参数不是对象时直接报错；工具 id 碰撞确定性消歧。
 - 注册器默认不再限制 20 个工具；grep 与远程工具代理移除按字节切片的 500 字节裁剪。
+- 富结果的文本块已按块做预算与 spill（`executor/mcp.rs` 的 `truncate_rich_text`），媒体块不受影响。
 
-仍未完成：富结果内部文本块的逐块预算与 spill、完整的 provider 能力矩阵、JSON Schema 原样透传与执行期校验。CUA 正式集成不在本轮范围。
+仍需完成：完整的 provider 能力矩阵、JSON Schema 原样透传与执行期校验。CUA 正式集成不在本轮范围。
+
+### 状态校正说明
+
+早期版本把"复杂或未知 JSON Schema 类型不再退化为 `string`"记为已落地，这与代码不符：`mcp/registration.rs` 的 `schema_type_hint` / `union_type_hint` / `shape_type_hint` 仍把无法表达的类型伪造为 `string`，并有测试固化该行为。之所以未在运行时暴露为误拒，是因为 `McpExecutor` 明确不对 MCP 参数做本地校验（由服务端校验），而不是因为退化已经消除。但这份有损 schema 仍经 `wire_declaration` 发给 provider，会把对象/数组/联合参数错误地提示成 `string`，诱导模型生成错误实参，属于 §1.4 禁止的有损转换。
+
+## 1.2 本轮修改方向
+
+基于 §1.1 的状态校正，本轮收敛到 JSON Schema 保真这一条主线，目标是让 §2.1 中"未识别类型退化为 `string`"这一项真正落地：
+
+1. **无法表达时退化为不受约束，而不是 `string`。** `schema_type_hint` 系列在遇到未知 `type`、多类型联合、以及既无 `properties` 也无 `items` 的复杂结构时，返回空类型标记；wire 序列化省略 `type` 字段，使该属性在 JSON Schema 语义上不受约束。
+2. **本地校验接受不受约束属性。** `validate_type` 遇到空类型标记时跳过类型校验，避免未来有执行器启用本地校验时重新引入误拒。
+3. **保留原始 schema。** `mcp_tool_to_tool` 把服务端原始 `inputSchema` 存入工具 `config`，供执行与调试读取；提示展示的 schema 格式化同样省略空类型。
+4. `oneOf` / `anyOf` / `allOf` 等完整 JSON Schema 编译与执行期校验仍属 §7 非目标，本轮不引入 schema 引擎。
 
 ## 2. 审计结果
 

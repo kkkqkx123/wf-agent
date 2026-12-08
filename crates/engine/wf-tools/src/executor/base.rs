@@ -101,6 +101,12 @@ impl BaseExecutor {
     }
 
     fn validate_type(key: &str, value: &Value, expected: &str) -> ToolResult<()> {
+        // An empty type is the framework's representation of an unconstrained
+        // value (e.g. a lossy MCP union or composite schema). Enforcing a type
+        // here would reject arguments the upstream server accepts.
+        if expected.is_empty() {
+            return Ok(());
+        }
         let type_matches = match expected {
             "string" => matches!(value, Value::String(_)),
             "number" => matches!(value, Value::Number(_)),
@@ -627,6 +633,21 @@ mod tests {
             &serde_json::json!({ "config": { "nested": true } }),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn validate_unconstrained_type_accepts_any_value() {
+        let tool = make_tool(BTreeMap::from([("data".to_string(), property(""))]));
+        for value in [
+            serde_json::json!("text"),
+            serde_json::json!(42),
+            serde_json::json!({"nested": true}),
+            serde_json::json!([1, 2, 3]),
+            serde_json::Value::Null,
+        ] {
+            BaseExecutor::validate_parameters(&tool, &serde_json::json!({ "data": value }))
+                .unwrap_or_else(|err| panic!("unconstrained value {value} was rejected: {err}"));
+        }
     }
 
     #[test]

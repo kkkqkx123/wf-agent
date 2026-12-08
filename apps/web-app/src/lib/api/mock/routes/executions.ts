@@ -21,7 +21,7 @@ import {
 	executionReasoningSteps,
 } from '#lib/fixtures/executionDetail';
 import { executionTimeline } from '#lib/fixtures/triggers';
-import { camelToSnakeDeep, cursorPageView, type MockRouter } from '../router';
+import { camelToSnakeDeep, cursorPageView, rawTextBody, type MockRouter } from '../router';
 
 interface LifecycleState {
 	state: 'active' | 'preserved' | 'archived';
@@ -144,6 +144,22 @@ export function registerExecutions(router: MockRouter): void {
 	router.on('GET', '/api/v1/executions/{id}/audit/tool-calls', () => {
 		return camelToSnakeDeep(executionToolCalls);
 	});
+	// Spilled tool output. The engine writes the full text to disk when it
+	// truncates a call's output and serves it as text/plain; preview stands
+	// in with the fixture's own output. Unknown executions and out-of-range
+	// indices stay unrouted so the service's "no spill retained" path runs.
+	router.on(
+		'GET',
+		'/api/v1/executions/{id}/iterations/{iteration}/tool-calls/{index}/spill',
+		(params) => {
+			if (!knownExecution(params.id)) return undefined;
+			const index = Number(params.index);
+			if (!Number.isInteger(index) || index < 0 || index >= executionToolCalls.length) {
+				return undefined;
+			}
+			return rawTextBody(executionToolCalls[index].output);
+		},
+	);
 	router.on('GET', '/api/v1/executions/{id}/audit/timeline', () => {
 		return camelToSnakeDeep(executionTimeline);
 	});

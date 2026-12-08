@@ -94,6 +94,20 @@ export function missingRoute(method: string, path: string): any {
 	};
 }
 
+/** Marker for a route that answers in plain text instead of the JSON
+ *  envelope. JSON endpoints may legitimately return a bare string too
+ *  (skill content), so the distinction has to be explicit rather than
+ *  inferred from the payload type. */
+export interface MockRawText {
+	__mockRawText: string;
+}
+
+/** Wrap a plain-text body so the preview client returns it verbatim,
+ *  mirroring the text/plain endpoints that bypass the JSON envelope. */
+export function rawTextBody(body: string): MockRawText {
+	return { __mockRawText: body };
+}
+
 /**
  * Match `pathTemplate` (e.g. `/api/v1/workflows/{id}`) against a concrete
  * request path, returning captured params or null on miss.

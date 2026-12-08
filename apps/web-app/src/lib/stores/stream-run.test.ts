@@ -83,9 +83,7 @@ describe('resolveRunPhase', () => {
 
 	it('reports streaming once text or reasoning arrives', () => {
 		expect(resolveRunPhase(phaseInput({ active: true, answer: 'hi' }))).toBe('streaming');
-		expect(resolveRunPhase(phaseInput({ active: true, reasoning: 'thinking' }))).toBe(
-			'streaming',
-		);
+		expect(resolveRunPhase(phaseInput({ active: true, reasoning: 'thinking' }))).toBe('streaming');
 	});
 
 	it('reports tool-running while a tool is pending or running', () => {
@@ -99,9 +97,7 @@ describe('resolveRunPhase', () => {
 
 	it('lets text take precedence over finished tools', () => {
 		expect(
-			resolveRunPhase(
-				phaseInput({ active: true, answer: 'hi', tools: [{ status: 'completed' }] }),
-			),
+			resolveRunPhase(phaseInput({ active: true, answer: 'hi', tools: [{ status: 'completed' }] })),
 		).toBe('streaming');
 	});
 

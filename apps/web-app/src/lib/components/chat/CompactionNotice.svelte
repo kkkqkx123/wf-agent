@@ -29,6 +29,7 @@
 		type="button"
 		onclick={() => (expanded = !expanded)}
 		aria-expanded={expanded}
+		title={expanded ? t('chat.compaction.hide') : t('chat.compaction.show')}
 		class="flex w-full items-center gap-2 text-left text-micro text-muted-foreground transition-colors hover:text-foreground"
 	>
 		<Icon name="layers" size={13} />
@@ -45,7 +46,9 @@
 		{/if}
 	</button>
 	{#if expanded && hasDetail}
-		<div class="mt-1.5 flex flex-col gap-1 border-t border-border/60 pt-1.5 text-micro text-muted-foreground">
+		<div
+			class="mt-1.5 flex flex-col gap-1 border-t border-border/60 pt-1.5 text-micro text-muted-foreground"
+		>
 			{#if meta.isSummaryAnchor}
 				<p>{t('chat.compaction.anchor')}</p>
 			{/if}

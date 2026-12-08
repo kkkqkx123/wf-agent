@@ -105,10 +105,7 @@ function toToolCall(d: ToolCallDto, index: number, executionId: string): ToolCal
 		kind,
 		nodeId: d.node_id ?? undefined,
 		iteration,
-		spillRef:
-			iteration === undefined
-				? undefined
-				: { executionId, iteration, index },
+		spillRef: iteration === undefined ? undefined : { executionId, iteration, index },
 		status: d.status ?? (d.success === false ? 'failed' : d.success === true ? 'completed' : ''),
 		startedAt: toIso(d.started_at),
 		durationMs: d.duration_ms ?? 0,
@@ -153,8 +150,7 @@ export async function getToolCallSpillText(ref: {
 	);
 	if (response.status === 404) return null;
 	if (error || !response.ok || typeof data !== 'string') {
-		const body = (error as { error?: components['schemas']['ApiErrorBody'] } | undefined)
-			?.error;
+		const body = (error as { error?: components['schemas']['ApiErrorBody'] } | undefined)?.error;
 		throw new ApiHttpError(
 			response?.status ?? 0,
 			body?.code ?? 'HTTP_ERROR',

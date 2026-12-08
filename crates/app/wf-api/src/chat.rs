@@ -195,6 +195,77 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
     Ok(ExecutionEventStream::new(rx).with_task(driver))
 }
 
+/// Copy a linear chat session into a fresh one and return the new session id.
+///
+/// Fork belongs to chat, not to the tree: a linear session carries no edges, so
+/// its fork is the message sequence re-anchored to a new session id with fresh
+/// message ids. The source session is never touched — a fork must leave the
+/// conversation it was taken from exactly as it was. Tree sessions are refused
+/// because their shape lives in a tree document; copying that document is a
+/// separate capability of the tree entry.
+pub async fn fork_session(
+    ctx: &ApiContext,
+    source_id: &str,
+    directory: Option<String>,
+) -> ApiResult<String> {
+    crate::conversation::require_chat_session(ctx, source_id).await?;
+    crate::conversation::store::require_linear_shape(ctx, source_id).await?;
+
+    let messages = crate::agent::agent_message::conversation_history(ctx, source_id, None).await?;
+    if messages.is_empty() {
+        return Err(ApiError::Conflict(format!(
+            "session '{source_id}' has no messages to fork"
+        )));
+    }
+    let source = ctx
+        .storage
+        .agent_execution
+        .load(source_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("chat session", source_id))?;
+    let profile_id = source
+        .context
+        .as_ref()
+        .and_then(|context| context.profile_id.clone());
+    // The fork inherits the directory it was forked from unless the caller
+    // names one: a session copied across workspaces would otherwise look like
+    // it had always lived in the new one.
+    let directory = directory.or_else(|| source.directory.clone());
+
+    let forked_id = wf_common::generate_id();
+    crate::conversation::store::record_session(
+        ctx,
+        &forked_id,
+        profile_id.as_deref(),
+        directory,
+        None,
+    )
+    .await?;
+    crate::conversation::store::pin_session_shape(
+        ctx,
+        &forked_id,
+        wf_types::conversation::SessionShape::Linear,
+    )
+    .await?;
+
+    // Message ids are primary keys, so the copy must re-key every one of them.
+    // Timestamps are re-based instead of copied: the source timestamps can share
+    // a millisecond, and the copied conversation still has to read in order.
+    let base = messages
+        .iter()
+        .map(|message| message.timestamp)
+        .min()
+        .unwrap_or_else(wf_common::now)
+        .saturating_sub(1);
+    for (index, mut message) in messages.into_iter().enumerate() {
+        message.id = wf_common::generate_id();
+        message.timestamp = base.saturating_add(1).saturating_add(index as i64);
+        let record = crate::entity::message::record(&forked_id, Some(&forked_id), message);
+        ctx.storage.message.save(&record).await?;
+    }
+    Ok(forked_id)
+}
+
 /// Outcome of one streamed chat turn.
 enum TurnOutcome {
     Completed { answer: String },

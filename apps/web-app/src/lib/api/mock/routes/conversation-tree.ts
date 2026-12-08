@@ -63,6 +63,7 @@ export const CONVERSATION_TREE_ROUTES: Array<[string, string]> = [
 	['POST', '/api/v1/chat/sessions/{id}/nodes/{node_id}/reply/restore'],
 	['POST', '/api/v1/chat/sessions/{id}/nodes/{node_id}/acknowledge'],
 	['POST', '/api/v1/chat/sessions/{id}/undo'],
+	['POST', '/api/v1/chat/sessions/{id}/fork'],
 ];
 
 export function registerConversationTree(router: MockRouter): void {
@@ -212,5 +213,13 @@ export function registerConversationTree(router: MockRouter): void {
 	router.on('POST', '/api/v1/chat/sessions/{id}/undo', (params) => {
 		const result = tree.undo(params.id);
 		return result ?? missing(params.id);
+	});
+
+	// Preview keeps no linear message store, so a fork cannot produce a real
+	// copy. Answering 409 keeps the flow explicit instead of handing back an
+	// empty session that looks forked but is not.
+	router.on('POST', '/api/v1/chat/sessions/{id}/fork', (params) => {
+		if (!tree.snapshotFor(params.id)) return missing(params.id);
+		return mockError(409, 'CONFLICT', 'Preview cannot fork a chat session');
 	});
 }

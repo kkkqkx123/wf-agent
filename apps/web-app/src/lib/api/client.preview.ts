@@ -22,7 +22,7 @@
  * imports, so the two clients stay drop-in interchangeable.
  */
 
-import { makeRouter, missingRoute, okEnvelope, queryOf } from './mock/router';
+import { makeRouter, missingRoute, okEnvelope, queryOf, type MockRawText } from './mock/router';
 import { registerAllRoutes } from './mock/registry';
 import './mock/event-stream';
 import { installMockPtySocket } from './mock/pty-socket';
@@ -56,6 +56,14 @@ registerAllRoutes(router);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function wrapMockData(method: string, path: string, data: any): any {
 	if (data === undefined) return missingRoute(method, path);
+	// Plain-text endpoints (tool-call spill dumps) answer outside the JSON
+	// envelope, so their handlers mark the body explicitly and it is handed
+	// back verbatim. Wrapping it would make `typeof data === 'string'` fail in
+	// the service and turn a valid spill into an ApiHttpError.
+	const raw = (data ?? {}) as Partial<MockRawText>;
+	if (typeof raw.__mockRawText === 'string') {
+		return { data: raw.__mockRawText, status: 200, response: { status: 200, ok: true } };
+	}
 	const candidate = data as {
 		__mockError?: boolean;
 		status?: number;

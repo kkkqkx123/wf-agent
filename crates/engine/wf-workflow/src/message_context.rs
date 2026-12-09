@@ -1756,4 +1756,85 @@ mod anchor_tests {
         assert_eq!(active.len(), 3);
         assert_eq!(text_of(&active[0]), "one");
     }
+
+    #[test]
+    fn message_ids_resolve_to_stable_sequence_ranges() {
+        let vars = Arc::new(DashMap::new());
+        append_context(
+            &vars,
+            "array",
+            vec![
+                msg(MessageRole::User, "one"),
+                msg(MessageRole::User, "two"),
+                msg(MessageRole::User, "three"),
+            ],
+        );
+        let (history, seqs) = history_with_seqs(&vars, "array");
+        let ids: Vec<String> = history.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(
+            message_seq_range(&history, &seqs, Some(&ids[0]), &ids[1]),
+            Ok((0, 1))
+        );
+        assert_eq!(message_seq_range(&history, &seqs, None, &ids[2]), Ok((0, 2)));
+        assert!(message_seq_range(&history, &seqs, Some(&ids[2]), &ids[0]).is_err());
+        assert!(message_seq_range(&history, &seqs, None, "missing").is_err());
+        assert_eq!(message_id_of_seq(&history, &seqs, 1), Some(ids[1].clone()));
+        assert_eq!(message_id_of_seq(&history, &seqs, 99), None);
+    }
+}
+
+/// Resolve message ids to their stable sequence coordinates in one named
+/// array. The end message must exist; an absent start resolves to the
+/// first message. The error names the offender so the caller can point
+/// at it. UI-facing entrance to [`anchor_context_range`].
+pub fn message_seq_range(
+    history: &[Message],
+    seqs: &[u64],
+    start_message_id: Option<&str>,
+    end_message_id: &str,
+) -> Result<(u64, u64), String> {
+    let end = history
+        .iter()
+        .position(|message| message.id == end_message_id)
+        .ok_or_else(|| format!("unknown anchor end message '{end_message_id}'"))?;
+    let start = match start_message_id {
+        None => 0,
+        Some(start_id) => history
+            .iter()
+            .position(|message| message.id == start_id)
+            .ok_or_else(|| format!("unknown anchor start message '{start_id}'"))?,
+    };
+    if start > end || end >= seqs.len() {
+        return Err("anchor range is inverted".to_string());
+    }
+    Ok((seqs[start], seqs[end]))
+}
+
+/// Message id at one sequence coordinate of a history/seq pair.
+pub fn message_id_of_seq(history: &[Message], seqs: &[u64], seq: u64) -> Option<String> {
+    seqs.iter()
+        .position(|candidate| *candidate == seq)
+        .and_then(|index| history.get(index))
+        .map(|message| message.id.clone())
+}
+
+/// Summaries of every named message array in the variable map: identity
+/// plus the counts an array browser needs before loading bodies.
+pub fn array_summaries(
+    variables: &DashMap<String, Value>,
+) -> Vec<wf_types::message::anchors::ArraySummary> {
+    use wf_types::message::anchors::ArraySummary;
+    let mut summaries: Vec<ArraySummary> = list_context_ids(variables)
+        .into_iter()
+        .map(|context_id| {
+            let (history, _) = history_with_seqs(variables, &context_id);
+            ArraySummary {
+                message_count: history.len(),
+                anchor_count: context_anchors(variables, &context_id).len(),
+                context_id,
+            }
+        })
+        .collect();
+    summaries.sort_by(|a, b| a.context_id.cmp(&b.context_id));
+    summaries
 }

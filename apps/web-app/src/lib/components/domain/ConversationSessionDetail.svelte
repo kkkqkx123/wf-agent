@@ -1,7 +1,16 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import MessageBubble from '#lib/components/domain/MessageBubble.svelte';
-	import { getAgentLoop, listLoopMessages } from '#lib/services/agent-loops';
+	import {
+		createLoopAnchor,
+		deleteLoopAnchor,
+		getAgentLoop,
+		listLoopAnchors,
+		listLoopMessages,
+	} from '#lib/services/agent-loops';
+	import { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import LoopAnchorStrip from '#lib/components/domain/LoopAnchorStrip.svelte';
+	import LoopMessageAnchor from '#lib/components/domain/LoopMessageAnchor.svelte';
 	import type { LoopMessage, SessionShape } from '#lib/types/models';
 	import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
 	import { t } from '#lib/i18n';
@@ -15,6 +24,7 @@
 
 	const isTree = $derived(shape === 'tree');
 	const tree = new TreeSessionStore();
+	let anchorStore = $state<LoopAnchorStore | null>(null);
 
 	let loop = $state<Awaited<ReturnType<typeof getAgentLoop>> | null>(null);
 	let messages = $state<LoopMessage[]>([]);
@@ -38,6 +48,13 @@
 	async function load(): Promise<void> {
 		loading = true;
 		error = '';
+		const store = new LoopAnchorStore({
+			load: () => listLoopAnchors(sessionId),
+			create: (input) => createLoopAnchor(sessionId, input),
+			remove: (anchorId) => deleteLoopAnchor(sessionId, anchorId),
+		});
+		anchorStore = store;
+		void store.refresh();
 		try {
 			loop = await getAgentLoop(sessionId);
 			if (isTree) await tree.open(sessionId);
@@ -122,8 +139,14 @@
 			</dl>
 		{:else if tab === 'messages'}
 			<div class="mx-auto flex max-w-3xl flex-col gap-3">
+				{#if anchorStore}
+					<LoopAnchorStrip store={anchorStore} />
+				{/if}
 				{#each messages as message (message.id)}
 					<MessageBubble {message} />
+					{#if anchorStore}
+						<LoopMessageAnchor store={anchorStore} messageId={message.id} />
+					{/if}
 				{:else}
 					<p class="text-caption text-muted-foreground">{t('domain.session.noMessages')}</p>
 				{/each}

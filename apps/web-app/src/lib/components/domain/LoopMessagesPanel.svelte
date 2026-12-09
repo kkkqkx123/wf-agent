@@ -1,5 +1,13 @@
 <script lang="ts">
-	import { getAgentLoopMessages } from '#lib/services/agent-loops';
+	import {
+		createLoopAnchor,
+		deleteLoopAnchor,
+		getAgentLoopMessages,
+		listLoopAnchors,
+	} from '#lib/services/agent-loops';
+	import { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import LoopAnchorStrip from '#lib/components/domain/LoopAnchorStrip.svelte';
+	import LoopMessageAnchor from '#lib/components/domain/LoopMessageAnchor.svelte';
 	import type { LoopMessage } from '#lib/types/models';
 	import MessageBubble from '#lib/components/domain/MessageBubble.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
@@ -12,6 +20,7 @@
 	let error = $state<string | null>(null);
 	let loading = $state(false);
 	let seen = $state('');
+	let anchorStore = $state<LoopAnchorStore | null>(null);
 
 	$effect(() => {
 		const loopId = id;
@@ -23,6 +32,13 @@
 	async function load(loopId: string): Promise<void> {
 		error = null;
 		loading = true;
+		const store = new LoopAnchorStore({
+			load: () => listLoopAnchors(loopId),
+			create: (input) => createLoopAnchor(loopId, input),
+			remove: (anchorId) => deleteLoopAnchor(loopId, anchorId),
+		});
+		anchorStore = store;
+		void store.refresh();
 		try {
 			messages = await getAgentLoopMessages(loopId);
 		} catch (e) {
@@ -46,8 +62,14 @@
 	class="rounded-lg border border-border bg-card"
 >
 	<div class="mx-auto flex max-w-3xl flex-col gap-3">
+		{#if anchorStore}
+			<LoopAnchorStrip store={anchorStore} />
+		{/if}
 		{#each messages as message (message.id)}
 			<MessageBubble {message} />
+			{#if anchorStore}
+				<LoopMessageAnchor store={anchorStore} messageId={message.id} />
+			{/if}
 		{/each}
 	</div>
 </PageState>

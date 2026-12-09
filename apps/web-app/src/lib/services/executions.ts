@@ -6,6 +6,7 @@ import type { CursorPageResult } from '#lib/api/envelope';
 import type {
 	Execution,
 	ExecutionHierarchy,
+	LoopMessage,
 	ExecutionHistory,
 	ExecutionKind,
 	ExecutionRef,
@@ -19,7 +20,7 @@ import type {
 	ToolCallEntry,
 } from '#lib/types/models';
 import { toSessionShape } from '#lib/chat/view-kind';
-import type { Anchor } from '#lib/chat/anchors';
+import type { Anchor, AnchorView } from '#lib/chat/anchors';
 import {
 	inferToolKind,
 	parseApprovalId,
@@ -709,34 +710,105 @@ export async function getExecutionHistory(
 	};
 }
 
-/** Manual folding anchors of one live execution array, oldest first. */
-export async function listExecutionAnchors(executionId: string): Promise<Anchor[]> {
-	const data = await call<Anchor[]>(
+/** Manual folding anchors of one live execution array with message ids, oldest first. */
+export async function listExecutionAnchors(executionId: string): Promise<AnchorView[]> {
+	const data = await call<AnchorView[]>(
 		client.GET('/api/v1/executions/{id}/anchors', { params: { path: { id: executionId } } }),
 	);
 	return data ?? [];
 }
 
-/** Anchor an execution array range to a caller-written summary. */
+/** Anchor an execution array range to a caller-written summary, by sequence or message id. */
 export async function createExecutionAnchor(
 	executionId: string,
-	input: { contextId?: string; startSeq: number; endSeq: number; summary: string; author?: string },
+	input: { contextId?: string; summary: string; author?: string } & (
+		{ startSeq: number; endSeq: number } | { startMessageId?: string; endMessageId: string }
+	),
 ): Promise<Anchor> {
+	const body: Record<string, string | number | null> = {
+		context_id: input.contextId ?? null,
+		summary: input.summary,
+		author: input.author ?? '',
+	};
+	if ('endMessageId' in input) {
+		body.end_message_id = input.endMessageId;
+		body.start_message_id = input.startMessageId ?? null;
+	} else {
+		body.start_seq = input.startSeq;
+		body.end_seq = input.endSeq;
+	}
 	return requireData(
 		await call<Anchor>(
 			client.POST('/api/v1/executions/{id}/anchors', {
 				params: { path: { id: executionId } },
-				body: {
-					context_id: input.contextId ?? null,
-					start_seq: input.startSeq,
-					end_seq: input.endSeq,
-					summary: input.summary,
-					author: input.author ?? '',
-				},
+				body,
 			}),
 		),
 		`Anchor for execution ${executionId}`,
 	);
+}
+
+/** Named message array of one execution with display counts. */
+export interface ExecutionArraySummary {
+	context_id: string;
+	message_count: number;
+	anchor_count: number;
+}
+
+/** Named message arrays of one execution, sorted by array id. */
+export async function listExecutionArrays(executionId: string): Promise<ExecutionArraySummary[]> {
+	const data = await call<ExecutionArraySummary[]>(
+		client.GET('/api/v1/executions/{id}/arrays', { params: { path: { id: executionId } } }),
+	);
+	return data ?? [];
+}
+
+/** Full history of one execution array for display. */
+export async function getExecutionArrayMessages(
+	executionId: string,
+	contextId: string,
+): Promise<LoopMessage[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/executions/{id}/arrays/{context_id}/messages', {
+			params: { path: { id: executionId, context_id: contextId } },
+		}),
+	);
+	requireData(data, `Array ${contextId} of execution ${executionId}`);
+	if (!Array.isArray(data)) return [];
+	return data.map(toArrayMessage).filter((m): m is LoopMessage => m !== null);
+}
+
+/** Array history entries share the loop message model for rendering. */
+function toArrayMessage(value: unknown): LoopMessage | null {
+	const entry = value as {
+		id?: unknown;
+		role?: unknown;
+		content?: unknown;
+		timestamp?: unknown;
+	} | null;
+	if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string') return null;
+	const content = entry.content;
+	const text =
+		typeof content === 'string'
+			? content
+			: Array.isArray(content)
+				? content
+						.map((part) => {
+							const text = (part as { text?: unknown } | null)?.text;
+							return typeof text === 'string' ? text : '';
+						})
+						.join('\n')
+				: '';
+	return {
+		id: entry.id,
+		role: (entry.role ?? 'assistant') as LoopMessage['role'],
+		content: text,
+		createdAt: toIso(entry.timestamp as number | string | null | undefined),
+		tokens: null,
+		toolName: null,
+		thinking: null,
+		images: [],
+	};
 }
 
 /** Drop one execution anchor; false means it was already gone. */

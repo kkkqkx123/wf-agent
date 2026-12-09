@@ -80,3 +80,41 @@ pub async fn remove_execution_anchor(
         anchor_id,
     ))
 }
+
+/// Anchor the message range of one execution array to a caller-written
+/// summary. Surfaces address messages by id: the ids resolve against the
+/// full array history, then the range follows the same validation as
+/// [`anchor_execution_array`]. Only live executions accept anchors.
+pub async fn anchor_execution_messages(
+    ctx: &ApiContext,
+    execution_id: &str,
+    context_id: Option<String>,
+    start_message_id: Option<String>,
+    end_message_id: String,
+    summary: String,
+    author: String,
+) -> ApiResult<Anchor> {
+    let entity = super::lifecycle::live_entity(ctx, execution_id)?;
+    let context_id = array_id(context_id);
+    let (history, seqs) = wf_workflow::message_context::history_with_seqs(
+        entity.variables(),
+        &context_id,
+    );
+    let (start_seq, end_seq) = wf_workflow::message_context::message_seq_range(
+        &history,
+        &seqs,
+        start_message_id.as_deref(),
+        &end_message_id,
+    )
+    .map_err(ApiError::Validation)?;
+    anchor_execution_array(
+        ctx,
+        execution_id,
+        Some(context_id),
+        start_seq,
+        end_seq,
+        summary,
+        author,
+    )
+    .await
+}

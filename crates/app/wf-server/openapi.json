@@ -3383,13 +3383,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Loop anchors, oldest first",
+            "description": "Loop anchors with message ids, oldest first",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Anchor"
+                    "$ref": "#/components/schemas/AnchorView"
                   }
                 }
               }
@@ -18161,13 +18161,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Execution anchors, oldest first",
+            "description": "Execution anchors with message ids, oldest first",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Anchor"
+                    "$ref": "#/components/schemas/AnchorView"
                   }
                 }
               }
@@ -18435,6 +18435,148 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/executions/{id}/arrays": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_list_execution_arrays",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Named message arrays with counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArraySummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Execution not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/executions/{id}/arrays/{context_id}/messages": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_execution_array_messages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Execution owning the array.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "context_id",
+            "in": "path",
+            "description": "Named message array to read.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full array history for display",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Execution not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
           },
           "503": {
             "description": "Service unavailable: resource limit reached"
@@ -54610,6 +54752,32 @@
         ],
         "description": "Where one anchor cuts the history."
       },
+      "AnchorView": {
+        "type": "object",
+        "description": "Anchor with its range resolved back to the message ids surfaces\ndisplay. Sequence coordinates never leave the backend: creation accepts\nmessage ids and listing resolves them back, so UI layers address history\npurely by message id.",
+        "required": [
+          "anchor"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/Anchor"
+          },
+          "end_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last covered message. Absent when the id left the history."
+          },
+          "start_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First covered message. Absent means the anchor starts at the first\nhistory message and the id could not be resolved (empty history)."
+          }
+        }
+      },
       "ApiEnvelope_AgentExecutionCountView": {
         "type": "object",
         "required": [
@@ -62695,6 +62863,28 @@
           }
         }
       },
+      "ArraySummary": {
+        "type": "object",
+        "description": "One named message array of a workflow execution: identity plus the\ncounts an array browser needs before loading bodies.",
+        "required": [
+          "context_id",
+          "message_count",
+          "anchor_count"
+        ],
+        "properties": {
+          "anchor_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "context_id": {
+            "type": "string"
+          },
+          "message_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "ArtifactEntryDoc": {
         "type": "object",
         "description": "One named output of an execution.",
@@ -66029,11 +66219,7 @@
       },
       "ExecutionAnchorBody": {
         "type": "object",
-        "description": "Wire body of `POST /executions/{id}/anchors`.",
-        "required": [
-          "start_seq",
-          "end_seq"
-        ],
+        "description": "Wire body of `POST /executions/{id}/anchors`. The position is one of\ntwo forms: sequence coordinates (`start_seq`/`end_seq`) or message ids\n(`end_message_id`, optional `start_message_id`). Surfaces use message\nids and never see sequences.",
         "properties": {
           "author": {
             "type": "string",
@@ -66046,16 +66232,36 @@
             ],
             "description": "Named message array to fold. Empty defaults to `current`."
           },
+          "end_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last covered message. Takes the message-id entrypoint."
+          },
           "end_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Last covered sequence of the array.",
+            "description": "Last covered sequence of the array. Requires `start_seq`.",
             "minimum": 0
           },
+          "start_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First covered message. Absent covers from the first message."
+          },
           "start_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "First covered sequence of the array.",
+            "description": "First covered sequence of the array. Requires `end_seq`.",
             "minimum": 0
           },
           "summary": {
@@ -67955,26 +68161,42 @@
       },
       "LoopAnchorBody": {
         "type": "object",
-        "description": "Wire body of `POST /agent-loops/{id}/anchors`.",
-        "required": [
-          "start_seq",
-          "end_seq"
-        ],
+        "description": "Wire body of `POST /agent-loops/{id}/anchors`. The position is one\nof two forms: sequence coordinates (`start_seq`/`end_seq`) or message\nids (`end_message_id`, optional `start_message_id` covering from the\nfirst message). Surfaces use message ids and never see sequences.",
         "properties": {
           "author": {
             "type": "string",
             "description": "Who defined the anchor. Empty defaults to `user`."
           },
+          "end_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last covered message. Takes the message-id entrypoint."
+          },
           "end_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Last covered sequence of the loop session.",
+            "description": "Last covered sequence of the loop session. Requires `start_seq`.",
             "minimum": 0
           },
+          "start_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First covered message. Absent covers from the first message."
+          },
           "start_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "First covered sequence of the loop session.",
+            "description": "First covered sequence of the loop session. Requires `end_seq`.",
             "minimum": 0
           },
           "summary": {

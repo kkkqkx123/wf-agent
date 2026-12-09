@@ -72,6 +72,12 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/executions/{id}/anchors",
             get(handle_list_execution_anchors).post(handle_create_execution_anchor),
         )
+        // ── execution array browser ──
+        .route("/executions/{id}/arrays", get(handle_list_execution_arrays))
+        .route(
+            "/executions/{id}/arrays/{context_id}/messages",
+            get(handle_execution_array_messages),
+        )
         .route(
             "/executions/{id}/anchors/{anchor_id}",
             delete(handle_delete_execution_anchor),
@@ -1094,16 +1100,27 @@ mod tests {
     }
 }
 
-/// Wire body of `POST /executions/{id}/anchors`.
+/// Wire body of `POST /executions/{id}/anchors`. The position is one of
+/// two forms: sequence coordinates (`start_seq`/`end_seq`) or message ids
+/// (`end_message_id`, optional `start_message_id`). Surfaces use message
+/// ids and never see sequences.
 #[derive(Deserialize, ToSchema)]
 pub struct ExecutionAnchorBody {
     /// Named message array to fold. Empty defaults to `current`.
     #[serde(default)]
     context_id: Option<String>,
-    /// First covered sequence of the array.
-    start_seq: u64,
-    /// Last covered sequence of the array.
-    end_seq: u64,
+    /// First covered sequence of the array. Requires `end_seq`.
+    #[serde(default)]
+    start_seq: Option<u64>,
+    /// Last covered sequence of the array. Requires `start_seq`.
+    #[serde(default)]
+    end_seq: Option<u64>,
+    /// First covered message. Absent covers from the first message.
+    #[serde(default)]
+    start_message_id: Option<String>,
+    /// Last covered message. Takes the message-id entrypoint.
+    #[serde(default)]
+    end_message_id: Option<String>,
     /// Caller-written summary of the covered segment. Never model-generated.
     #[serde(default)]
     summary: String,
@@ -1128,7 +1145,7 @@ pub(crate) struct ExecutionAnchorPath {
     tag = "workflow",
     params(IdPath),
     responses(
-        (status = 200, description = "Execution anchors, oldest first", body = Vec<wf_types::message::anchors::Anchor>),
+        (status = 200, description = "Execution anchors with message ids, oldest first", body = Vec<wf_types::message::anchors::AnchorView>),
         (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
     ),
     security(("api_key" = []))
@@ -1142,8 +1159,13 @@ pub(crate) async fn handle_list_execution_anchors(
         return error_response(e);
     }
     // Anchors address one array; the default array answers the plain list.
-    match wf_api::workflow::workflow_execution::list_execution_anchors(&state.ctx, &path.id, None)
-        .await
+    // Views resolve ranges back to message ids.
+    match wf_api::workflow::workflow_execution::list_execution_anchor_views(
+        &state.ctx,
+        &path.id,
+        None,
+    )
+    .await
     {
         Ok(anchors) => ok(anchors).into_response(),
         Err(e) => error_response(e),
@@ -1173,12 +1195,33 @@ pub(crate) async fn handle_create_execution_anchor(
     if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
         return error_response(e);
     }
+    if let Some(end_message_id) = body.end_message_id {
+        return match wf_api::workflow::workflow_execution::anchor_execution_messages(
+            &state.ctx,
+            &path.id,
+            body.context_id,
+            body.start_message_id,
+            end_message_id,
+            body.summary,
+            body.author,
+        )
+        .await
+        {
+            Ok(anchor) => ok(anchor).into_response(),
+            Err(e) => error_response(e),
+        };
+    }
+    let (Some(start_seq), Some(end_seq)) = (body.start_seq, body.end_seq) else {
+        return error_response(wf_api::ApiError::Validation(
+            "anchor requires start_seq/end_seq or end_message_id".to_string(),
+        ));
+    };
     match wf_api::workflow::workflow_execution::anchor_execution_array(
         &state.ctx,
         &path.id,
         body.context_id,
-        body.start_seq,
-        body.end_seq,
+        start_seq,
+        end_seq,
         body.summary,
         body.author,
     )
@@ -1217,6 +1260,72 @@ pub(crate) async fn handle_delete_execution_anchor(
     .await
     {
         Ok(deleted) => ok(serde_json::json!({ "deleted": deleted })).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// Path of one execution array.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct ExecutionArrayPath {
+    /// Execution owning the array.
+    id: String,
+    /// Named message array to read.
+    context_id: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/executions/{id}/arrays",
+    tag = "workflow",
+    params(IdPath),
+    responses(
+        (status = 200, description = "Named message arrays with counts", body = Vec<wf_types::message::anchors::ArraySummary>),
+        (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_list_execution_arrays(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<IdPath>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
+        return error_response(e);
+    }
+    match wf_api::workflow::workflow_execution::list_execution_arrays(&state.ctx, &path.id).await {
+        Ok(arrays) => ok(arrays).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/executions/{id}/arrays/{context_id}/messages",
+    tag = "workflow",
+    params(IdPath, ExecutionArrayPath),
+    responses(
+        (status = 200, description = "Full array history for display", body = Vec<serde_json::Value>),
+        (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_execution_array_messages(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<ExecutionArrayPath>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
+        return error_response(e);
+    }
+    match wf_api::workflow::workflow_execution::execution_array_messages(
+        &state.ctx,
+        &path.id,
+        &path.context_id,
+    )
+    .await
+    {
+        Ok(messages) => ok(messages).into_response(),
         Err(e) => error_response(e),
     }
 }

@@ -37,3 +37,15 @@ export function describeAnchorPosition(anchor: Anchor): string {
 			return position.node_id;
 	}
 }
+
+/** Anchor with its range resolved to the message ids surfaces display. */
+export interface AnchorView {
+	anchor: Anchor;
+	start_message_id?: string | null;
+	end_message_id?: string | null;
+}
+
+/** Anchor of a view that folds through one message, if any. */
+export function viewForMessage(views: AnchorView[], messageId: string): AnchorView | undefined {
+	return views.find((view) => view.end_message_id === messageId);
+}

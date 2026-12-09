@@ -1,6 +1,6 @@
 /** Mock routes: unified executions, audit views and artifacts. */
 
-import { agentLoops } from '#lib/fixtures/agentLoops';
+import { agentLoops, loopMessages } from '#lib/fixtures/agentLoops';
 import {
 	executionGraphs,
 	executions,
@@ -332,12 +332,31 @@ export function registerExecutions(router: MockRouter): void {
 }
 
 /** Execution folding-anchor mocks: route-local store, summary required. */
+interface ExecPreviewAnchor {
+	id: string;
+	summary: string;
+	author: string;
+	created_at: number;
+	startId: string | null;
+	endId: string | null;
+}
+
 export function registerExecutionAnchors(router: MockRouter): void {
-	const store = new Map<string, Array<Record<string, unknown>>>();
+	const store = new Map<string, Array<ExecPreviewAnchor>>();
 	const knownExecution = (id: string): boolean => executions.some((entry) => entry.id === id);
 	router.on('GET', '/api/v1/executions/{id}/anchors', (params) => {
 		if (!knownExecution(params.id)) return undefined;
-		return [...(store.get(params.id) ?? [])];
+		return (store.get(params.id) ?? []).map((entry) => ({
+			anchor: {
+				id: entry.id,
+				position: { kind: 'seqRange', start_seq: 0, end_seq: 0 },
+				summary: entry.summary,
+				author: entry.author,
+				created_at: entry.created_at,
+			},
+			start_message_id: entry.startId,
+			end_message_id: entry.endId,
+		}));
 	});
 
 	router.on('POST', '/api/v1/executions/{id}/anchors', (params, _q, body) => {
@@ -345,20 +364,26 @@ export function registerExecutionAnchors(router: MockRouter): void {
 		const b = (body ?? {}) as Record<string, unknown>;
 		const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
 		if (!summary) return undefined;
-		const start = typeof b.start_seq === 'number' ? b.start_seq : 0;
-		const end = typeof b.end_seq === 'number' ? b.end_seq : 0;
-		if (end < start) return undefined;
-		const anchor = {
+		const endId = typeof b.end_message_id === 'string' ? b.end_message_id : null;
+		if (endId === null && typeof b.end_seq !== 'number') return undefined;
+		const entry: ExecPreviewAnchor = {
 			id: `exec-anchor-preview-${Date.now()}`,
-			position: { kind: 'seqRange', start_seq: start, end_seq: end },
 			summary,
 			author: typeof b.author === 'string' && b.author ? b.author : 'preview',
 			created_at: Date.now(),
+			startId: typeof b.start_message_id === 'string' ? b.start_message_id : null,
+			endId,
 		};
 		const list = store.get(params.id) ?? [];
-		list.push(anchor);
+		list.push(entry);
 		store.set(params.id, list);
-		return anchor;
+		return {
+			id: entry.id,
+			position: { kind: 'seqRange', start_seq: 0, end_seq: 0 },
+			summary: entry.summary,
+			author: entry.author,
+			created_at: entry.created_at,
+		};
 	});
 
 	router.on('DELETE', '/api/v1/executions/{id}/anchors/{anchor_id}', (params) => {
@@ -367,5 +392,25 @@ export function registerExecutionAnchors(router: MockRouter): void {
 		const kept = list.filter((anchor) => anchor.id !== params.anchor_id);
 		store.set(params.id, kept);
 		return { deleted: kept.length !== list.length };
+	});
+}
+
+/** Execution array browser mocks: one preview array per known execution. */
+export function registerExecutionArrays(router: MockRouter): void {
+	const knownExecution = (id: string): boolean => executions.some((entry) => entry.id === id);
+	router.on('GET', '/api/v1/executions/{id}/arrays', (params) => {
+		if (!knownExecution(params.id)) return undefined;
+		return [{ context_id: 'current', message_count: loopMessages.length, anchor_count: 0 }];
+	});
+
+	router.on('GET', '/api/v1/executions/{id}/arrays/{context_id}/messages', (params) => {
+		if (!knownExecution(params.id)) return undefined;
+		if (params.context_id !== 'current') return undefined;
+		return loopMessages.map((message) => ({
+			id: message.id,
+			role: message.role,
+			content: message.content,
+			timestamp: Date.parse(message.createdAt),
+		}));
 	});
 }

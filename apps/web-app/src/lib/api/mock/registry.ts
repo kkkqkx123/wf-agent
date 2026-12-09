@@ -10,7 +10,11 @@
 import type { MockRouter } from './router';
 import { registerDefinitions } from './routes/definitions';
 import { registerWorkflows } from './routes/workflows';
-import { registerExecutions, registerExecutionAnchors } from './routes/executions';
+import {
+	registerExecutions,
+	registerExecutionAnchors,
+	registerExecutionArrays,
+} from './routes/executions';
 import { registerAgentLoops, registerLoopAnchors } from './routes/agent-loops';
 import { registerCheckpoints } from './routes/checkpoints';
 import { registerInsights } from './routes/insights';
@@ -34,6 +38,7 @@ export function registerAllRoutes(router: MockRouter): void {
 	registerWorkflows(router);
 	registerExecutions(router);
 	registerExecutionAnchors(router);
+	registerExecutionArrays(router);
 	registerAgentLoops(router);
 	registerLoopAnchors(router);
 	registerCheckpoints(router);

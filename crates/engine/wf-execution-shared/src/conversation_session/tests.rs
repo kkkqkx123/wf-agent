@@ -603,3 +603,21 @@ fn auto_replace_prunes_covered_anchors_and_composes_with_later_ones() {
 fn text_of(message: &Message) -> String {
     wf_types::message::text_of_content(&message.content)
 }
+
+#[test]
+fn message_ids_resolve_to_stable_sequence_ranges() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three"] {
+        session.add_message(user(text));
+    }
+    let ids: Vec<String> = session.history().iter().map(|m| m.id.clone()).collect();
+    assert_eq!(
+        session.message_seq_range(Some(&ids[0]), &ids[1]),
+        Ok((0, 1))
+    );
+    assert_eq!(session.message_seq_range(None, &ids[2]), Ok((0, 2)));
+    assert!(session.message_seq_range(Some(&ids[2]), &ids[0]).is_err());
+    assert!(session.message_seq_range(None, "missing").is_err());
+    assert_eq!(session.message_id_of_seq(1), Some(ids[1].clone()));
+    assert_eq!(session.message_id_of_seq(99), None);
+}

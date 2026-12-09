@@ -285,6 +285,8 @@ use utoipa::OpenApi;
         crate::api::workflow::executions::handle_append_workflow_agent_loop,
         crate::api::workflow::executions::handle_set_workflow_agent_loop_append_mode,
         crate::api::workflow::executions::handle_convert_workflow_agent_loop_pending,
+        crate::api::workflow::executions::handle_list_execution_arrays,
+        crate::api::workflow::executions::handle_execution_array_messages,
         crate::api::workflow::executions::handle_list_execution_anchors,
         crate::api::workflow::executions::handle_create_execution_anchor,
         crate::api::workflow::executions::handle_delete_execution_anchor,

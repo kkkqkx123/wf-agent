@@ -1301,6 +1301,10 @@
 			{#await import('./LoopMessagesPanel.svelte') then module}
 				<module.default id={execution.id} />
 			{/await}
+		{:else if tab === 'arrays'}
+			{#await import('./ExecutionArraysPanel.svelte') then module}
+				<module.default id={execution.id} />
+			{/await}
 		{:else if tab === 'variables'}
 			{#await import('./LoopVariablesPanel.svelte') then module}
 				<module.default id={execution.id} />

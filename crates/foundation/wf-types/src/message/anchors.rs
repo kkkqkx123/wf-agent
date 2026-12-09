@@ -62,6 +62,31 @@ pub struct SeqHead {
     pub summary_id: String,
 }
 
+/// Anchor with its range resolved back to the message ids surfaces
+/// display. Sequence coordinates never leave the backend: creation accepts
+/// message ids and listing resolves them back, so UI layers address history
+/// purely by message id.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct AnchorView {
+    pub anchor: Anchor,
+    /// First covered message. Absent means the anchor starts at the first
+    /// history message and the id could not be resolved (empty history).
+    pub start_message_id: Option<String>,
+    /// Last covered message. Absent when the id left the history.
+    pub end_message_id: Option<String>,
+}
+
+/// One named message array of a workflow execution: identity plus the
+/// counts an array browser needs before loading bodies.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ArraySummary {
+    pub context_id: String,
+    pub message_count: usize,
+    pub anchor_count: usize,
+}
+
 impl Anchor {
     /// Covered sequence interval. `None` for non-sequence positions.
     pub fn seq_range(&self) -> Option<(u64, u64)> {

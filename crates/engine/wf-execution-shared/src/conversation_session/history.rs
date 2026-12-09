@@ -452,3 +452,47 @@ impl ConversationSession {
         };
     }
 }
+
+impl ConversationSession {
+    /// Resolve message ids to their stable sequence range. Both messages
+    /// must exist and the range must be ordered; the error names the
+    /// offender so the caller can point at it. This is the UI-facing
+    /// entrance to [`Self::anchor_range`]: surfaces address messages by
+    /// id and never see sequence coordinates.
+    pub fn message_seq_range(
+        &self,
+        start_message_id: Option<&str>,
+        end_message_id: &str,
+    ) -> Result<(u64, u64), String> {
+        let end = self
+            .state
+            .messages
+            .iter()
+            .position(|message| message.id == end_message_id)
+            .ok_or_else(|| format!("unknown anchor end message '{end_message_id}'"))?;
+        let start = match start_message_id {
+            None => 0,
+            Some(start_id) => self
+                .state
+                .messages
+                .iter()
+                .position(|message| message.id == start_id)
+                .ok_or_else(|| format!("unknown anchor start message '{start_id}'"))?,
+        };
+        if start > end {
+            return Err("anchor range is inverted".to_string());
+        }
+        Ok((self.state.seqs[start], self.state.seqs[end]))
+    }
+
+    /// Message id at one sequence coordinate. Used to resolve anchor
+    /// ranges back to the message ids surfaces display.
+    pub fn message_id_of_seq(&self, seq: u64) -> Option<String> {
+        self.state
+            .seqs
+            .iter()
+            .position(|candidate| *candidate == seq)
+            .and_then(|index| self.state.messages.get(index))
+            .map(|message| message.id.clone())
+    }
+}

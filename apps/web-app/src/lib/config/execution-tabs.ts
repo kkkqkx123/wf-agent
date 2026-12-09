@@ -19,6 +19,7 @@ export const EXECUTION_TABS: { id: ExecutionTab; label: () => string }[] = [
 	{ id: 'hierarchy', label: message('config.executionTabs.hierarchy') },
 	{ id: 'history', label: message('config.executionTabs.history') },
 	{ id: 'checkpoints', label: message('config.executionTabs.checkpoints') },
+	{ id: 'arrays', label: message('config.executionTabs.arrays') },
 ];
 
 export type ExecutionTab =
@@ -33,7 +34,8 @@ export type ExecutionTab =
 	| 'state'
 	| 'hierarchy'
 	| 'history'
-	| 'checkpoints';
+	| 'checkpoints'
+	| 'arrays';
 
 /** Tabs each execution kind offers, in display order.
  *
@@ -53,6 +55,7 @@ export const TAB_GROUPS: Record<ExecutionKind, ExecutionTab[]> = {
 		'state',
 		'hierarchy',
 		'history',
+		'arrays',
 	],
 	agent: [
 		'overview',

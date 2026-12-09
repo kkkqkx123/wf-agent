@@ -7,7 +7,7 @@ import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 import { toCheckpointWire } from '../wire';
 
 // Preview anchor store: loop id to anchors in backend snake_case shape.
-const loopAnchors = new Map<string, Array<Record<string, unknown>>>();
+const loopAnchors = new Map<string, Array<LoopPreviewAnchor>>();
 
 export function registerAgentLoops(router: MockRouter): void {
 	// ---------- agent-loops ----------
@@ -389,13 +389,34 @@ export function registerAgentLoops(router: MockRouter): void {
 	}));
 }
 
+interface LoopPreviewAnchor {
+	id: string;
+	summary: string;
+	author: string;
+	created_at: number;
+	startSeq: number | null;
+	endSeq: number | null;
+	startId: string | null;
+	endId: string | null;
+}
+
 /** Loop folding-anchor mocks: route-local store, summary required. */
 export function registerLoopAnchors(router: MockRouter): void {
 	const knownLoop = (id: string): boolean => agentLoops.some((loop) => loop.id === id);
 
 	router.on('GET', '/api/v1/agent-loops/{id}/anchors', (params) => {
 		if (!knownLoop(params.id)) return undefined;
-		return [...(loopAnchors.get(params.id) ?? [])];
+		return (loopAnchors.get(params.id) ?? []).map((entry) => ({
+			anchor: {
+				id: entry.id,
+				position: { kind: 'seqRange', start_seq: entry.startSeq ?? 0, end_seq: entry.endSeq ?? 0 },
+				summary: entry.summary,
+				author: entry.author,
+				created_at: entry.created_at,
+			},
+			start_message_id: entry.startId,
+			end_message_id: entry.endId,
+		}));
 	});
 
 	router.on('POST', '/api/v1/agent-loops/{id}/anchors', (params, _q, body) => {
@@ -403,20 +424,31 @@ export function registerLoopAnchors(router: MockRouter): void {
 		const b = (body ?? {}) as Record<string, unknown>;
 		const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
 		if (!summary) return undefined;
-		const start = typeof b.start_seq === 'number' ? b.start_seq : 0;
-		const end = typeof b.end_seq === 'number' ? b.end_seq : 0;
-		if (end < start) return undefined;
-		const anchor = {
+		const startId = typeof b.start_message_id === 'string' ? b.start_message_id : null;
+		const endId = typeof b.end_message_id === 'string' ? b.end_message_id : null;
+		const startSeq = typeof b.start_seq === 'number' ? b.start_seq : null;
+		const endSeq = typeof b.end_seq === 'number' ? b.end_seq : null;
+		if (endId === null && endSeq === null) return undefined;
+		const entry: LoopPreviewAnchor = {
 			id: `loop-anchor-preview-${Date.now()}`,
-			position: { kind: 'seqRange', start_seq: start, end_seq: end },
 			summary,
 			author: typeof b.author === 'string' && b.author ? b.author : 'preview',
 			created_at: Date.now(),
+			startSeq,
+			endSeq,
+			startId,
+			endId,
 		};
 		const list = loopAnchors.get(params.id) ?? [];
-		list.push(anchor);
+		list.push(entry);
 		loopAnchors.set(params.id, list);
-		return anchor;
+		return {
+			id: entry.id,
+			position: { kind: 'seqRange', start_seq: startSeq ?? 0, end_seq: endSeq ?? 0 },
+			summary: entry.summary,
+			author: entry.author,
+			created_at: entry.created_at,
+		};
 	});
 
 	router.on('DELETE', '/api/v1/agent-loops/{id}/anchors/{anchor_id}', (params) => {

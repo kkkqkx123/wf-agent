@@ -3496,6 +3496,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/executions/{id}/arrays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_list_execution_arrays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/executions/{id}/arrays/{context_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_execution_array_messages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/executions/{id}/artifacts": {
         parameters: {
             query?: never;
@@ -10688,6 +10720,22 @@ export interface components {
             kind: "treeNode";
             node_id: string;
         };
+        /**
+         * @description Anchor with its range resolved back to the message ids surfaces
+         *     display. Sequence coordinates never leave the backend: creation accepts
+         *     message ids and listing resolves them back, so UI layers address history
+         *     purely by message id.
+         */
+        AnchorView: {
+            anchor: components["schemas"]["Anchor"];
+            /** @description Last covered message. Absent when the id left the history. */
+            end_message_id?: string | null;
+            /**
+             * @description First covered message. Absent means the anchor starts at the first
+             *     history message and the id could not be resolved (empty history).
+             */
+            start_message_id?: string | null;
+        };
         ApiEnvelope_AgentExecutionCountView: {
             data?: {
                 count: number;
@@ -12837,6 +12885,15 @@ export interface components {
              */
             paths?: string[] | null;
         };
+        /**
+         * @description One named message array of a workflow execution: identity plus the
+         *     counts an array browser needs before loading bodies.
+         */
+        ArraySummary: {
+            anchor_count: number;
+            context_id: string;
+            message_count: number;
+        };
         /** @description One named output of an execution. */
         ArtifactEntryDoc: {
             execution_id: string;
@@ -14018,22 +14075,31 @@ export interface components {
             execution_id: string;
             result: unknown;
         };
-        /** @description Wire body of `POST /executions/{id}/anchors`. */
+        /**
+         * @description Wire body of `POST /executions/{id}/anchors`. The position is one of
+         *     two forms: sequence coordinates (`start_seq`/`end_seq`) or message ids
+         *     (`end_message_id`, optional `start_message_id`). Surfaces use message
+         *     ids and never see sequences.
+         */
         ExecutionAnchorBody: {
             /** @description Who defined the anchor. Empty defaults to `user`. */
             author?: string;
             /** @description Named message array to fold. Empty defaults to `current`. */
             context_id?: string | null;
+            /** @description Last covered message. Takes the message-id entrypoint. */
+            end_message_id?: string | null;
             /**
              * Format: int64
-             * @description Last covered sequence of the array.
+             * @description Last covered sequence of the array. Requires `start_seq`.
              */
-            end_seq: number;
+            end_seq?: number | null;
+            /** @description First covered message. Absent covers from the first message. */
+            start_message_id?: string | null;
             /**
              * Format: int64
-             * @description First covered sequence of the array.
+             * @description First covered sequence of the array. Requires `end_seq`.
              */
-            start_seq: number;
+            start_seq?: number | null;
             /** @description Caller-written summary of the covered segment. Never model-generated. */
             summary?: string;
         };
@@ -14653,20 +14719,29 @@ export interface components {
             timestamp: number;
             workflow_id?: string | null;
         };
-        /** @description Wire body of `POST /agent-loops/{id}/anchors`. */
+        /**
+         * @description Wire body of `POST /agent-loops/{id}/anchors`. The position is one
+         *     of two forms: sequence coordinates (`start_seq`/`end_seq`) or message
+         *     ids (`end_message_id`, optional `start_message_id` covering from the
+         *     first message). Surfaces use message ids and never see sequences.
+         */
         LoopAnchorBody: {
             /** @description Who defined the anchor. Empty defaults to `user`. */
             author?: string;
+            /** @description Last covered message. Takes the message-id entrypoint. */
+            end_message_id?: string | null;
             /**
              * Format: int64
-             * @description Last covered sequence of the loop session.
+             * @description Last covered sequence of the loop session. Requires `start_seq`.
              */
-            end_seq: number;
+            end_seq?: number | null;
+            /** @description First covered message. Absent covers from the first message. */
+            start_message_id?: string | null;
             /**
              * Format: int64
-             * @description First covered sequence of the loop session.
+             * @description First covered sequence of the loop session. Requires `end_seq`.
              */
-            start_seq: number;
+            start_seq?: number | null;
             /** @description Caller-written summary of the covered segment. Never model-generated. */
             summary?: string;
         };
@@ -19202,13 +19277,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Loop anchors, oldest first */
+            /** @description Loop anchors with message ids, oldest first */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Anchor"][];
+                    "application/json": components["schemas"]["AnchorView"][];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */
@@ -33985,13 +34060,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Execution anchors, oldest first */
+            /** @description Execution anchors with message ids, oldest first */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Anchor"][];
+                    "application/json": components["schemas"]["AnchorView"][];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */
@@ -34264,6 +34339,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_list_execution_arrays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Named message arrays with counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArraySummary"][];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Execution not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_execution_array_messages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Execution owning the array. */
+                id: string;
+                /** @description Named message array to read. */
+                context_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full array history for display */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown[];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Execution not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Service unavailable: resource limit reached */
             503: {

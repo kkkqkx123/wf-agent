@@ -22,13 +22,19 @@
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import type { Column } from '#lib/ui/components/table';
 	import {
+		createLoopAnchor,
+		deleteLoopAnchor,
 		getAgentLoop,
 		getLoopGraph,
+		listLoopAnchors,
 		listLoopMessages,
 		listLoopIterations,
 		listLoopTimeline,
 		listLoopVariables,
 	} from '#lib/services/agent-loops';
+	import { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import LoopAnchorStrip from '#lib/components/domain/LoopAnchorStrip.svelte';
+	import LoopMessageAnchor from '#lib/components/domain/LoopMessageAnchor.svelte';
 	import { listLoopCheckpoints } from '#lib/services/checkpoints';
 	import type { Checkpoint, LoopMessage, LoopVariable, ToolCallEntry } from '#lib/types/models';
 	import {
@@ -149,6 +155,20 @@
 	const error = $derived(active.error);
 
 	const transcriptMessages = $derived(messages.data?.items ?? []);
+	const anchorStore = $derived.by(() => {
+		if (!sessionId) return null;
+		const loopId = sessionId;
+		return new LoopAnchorStore({
+			load: () => listLoopAnchors(loopId),
+			create: (input) => createLoopAnchor(loopId, input),
+			remove: (anchorId) => deleteLoopAnchor(loopId, anchorId),
+		});
+	});
+
+	$effect(() => {
+		void sessionId;
+		anchorStore?.refresh();
+	});
 	const transcriptActivity = $derived(transcriptMessages.length);
 	/** The transcript owns its scroll viewport, so the pane yields scrolling to it. */
 	const showTranscript = $derived(
@@ -655,6 +675,11 @@
 				{/if}
 			</div>
 		{:else if tab === 'messages'}
+			{#if anchorStore}
+				<div class="mx-auto max-w-3xl px-3 pt-1">
+					<LoopAnchorStrip store={anchorStore} />
+				</div>
+			{/if}
 			{#if showTranscript}
 				<TranscriptScroller
 					items={transcriptMessages}
@@ -667,6 +692,9 @@
 				>
 					{#snippet renderItem(message: LoopMessage)}
 						<MessageBubble {message} />
+						{#if anchorStore}
+							<LoopMessageAnchor store={anchorStore} messageId={message.id} />
+						{/if}
 					{/snippet}
 				</TranscriptScroller>
 			{:else}

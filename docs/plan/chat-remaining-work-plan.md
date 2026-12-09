@@ -176,7 +176,7 @@ fork 的一致性要求是与 fork 前状态完全一致：消息、树结构、
 | P1 | 前端断线重连 | 回放评估 + 流隔离 | 手工可验证 |
 | P2 | 树会话 fork（含折叠产物继承） | 线性 fork | 单元测试 |
 | P2 | 统一分支读取外观 | 无（先只读渲染） | 类型检查 |
-| P3 | 手动锚点加分段摘要（三端统一） | 有界上下文 | 已落地，后续只剩 agent/工作流的创建 UI |
+| P3 | 手动锚点加分段摘要（三端统一） | 有界上下文 | 已落地（含 agent/工作流创建 UI 与数组浏览器） |
 
 P0 两项同一次评审一起过，避免字段返工。P1 必须按取消→keep→回放→重连串行，顺序颠倒会做出无用功或引入停不掉的后台任务。新增端点与配置需同步更新 openapi 与预览 mock。
 
@@ -191,7 +191,10 @@ P0 两项同一次评审一起过，避免字段返工。P1 必须按取消→ke
 
 11. 手动锚点加分段摘要三端落地：`Anchor/AnchorPosition/SeqHead` 进 `wf-types::message`，线格式统一 snake_case（与全 API 一致，kind 保持显式小驼峰）；agent 会话 `anchors/auto_head` 进 `ConversationState` 并贯通 checkpoint 快照，`replace_range_with_view` 改走统一重建（自动头加锚点摘要加 raw 尾，孤儿摘要切除不泄漏）；workflow 数组 `__msg_anchor__` 加投影重建；tree 文档 `anchors` 字段随 fork 继承（节点 id 跨 fork 稳定）；线性 chat 新开 `chat_anchor` 存储表。投影语义三端一致：历史 append-only，锚点段换摘要、空隙回退原文、丢摘要不丢历史。服务端新增 chat/agent-loop/execution 三组 anchors 端点并注册 `openapi`，`context-status` 增 `anchor_count/anchored_messages`，线性 fork 重映射锚点。前端 chat 完整 UI（transcript 徽标加 inline 创建、anchors 折叠列表、controller 状态），agent/工作流只到服务层加预览 mock。远端单测（会话 26、数组 1、线性 3、树 4）与 `cargo check` 通过；前端 588 单测与 `svelte-check` 通过。
 
-后续：agent loop 与 workflow 执行的锚点创建 UI（后端服务与 mock 已就绪；loop 详情的消息列表不暴露 seq 坐标，需先补 seq 显示才能做区间选择）。
+后续已落地：agent loop 与 workflow 执行的锚点创建 UI。设计要点是 UI 全程不见 seq——创建时传消息 id（服务端在 live 会话/数组内解析为 seq），列表返回 `AnchorView`（服务端把 seq 回解为消息 id），两端共用同一套投影校验。
+- 后端：`ConversationSession::message_seq_range/message_id_of_seq` 与 `message_context::{message_seq_range, message_id_of_seq}` 纯解析加单测；`anchor_loop_messages/list_loop_anchor_views` 与 `anchor_execution_messages/list_execution_anchor_views` 面；`arrays.rs` 读面（数组清单加全历史，live 优先、归档回退）；`LoopAnchorBody/ExecutionAnchorBody` 双形态（seq 或消息 id，二选一）；新增 `GET /executions/{id}/arrays` 与 `GET .../arrays/{context_id}/messages`；`openapi` 重刷。
+- 前端：可注入 IO 的 `LoopAnchorStore` 加 `LoopAnchorStrip/LoopMessageAnchor` 共享组件，接入 LoopMessagesPanel、SessionInspector messages、ConversationSessionDetail messages 三个 loop 消息面；ExecutionInspector 新增 workflow 专属 `arrays` Tab（`ExecutionArraysPanel`：数组选择加消息加同一套锚点组件）；服务、mock、i18n、`schema.d.ts` 同步。
+- 验证：远端会话 27、数组 21、compaction 面 1，加快照刷新与 `cargo check`；本地 `svelte-check` 0 错误，vitest 588 通过（含新增端点的 mock 覆盖）。
 
 
 1. 线性会话 fork：后端 `fork_session` 与 `POST /chat/sessions/{id}/fork`、前端 `forkChatSession`、预览 mock 的明确拒绝。

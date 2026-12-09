@@ -8,6 +8,7 @@
 //! - `summary`: execution list digests
 
 mod anchors;
+mod arrays;
 mod checkpoint;
 mod graph;
 mod lifecycle;
@@ -15,7 +16,8 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
-pub use anchors::{anchor_execution_array, list_execution_anchors, remove_execution_anchor};
+pub use anchors::{anchor_execution_array, anchor_execution_messages, list_execution_anchors, remove_execution_anchor};
+pub use arrays::{execution_array_messages, list_execution_anchor_views, list_execution_arrays};
 pub use checkpoint::{
     create_checkpoint, preview_restore_checkpoint, preview_restore_with_files, restore_and_resume,
     restore_checkpoint, restore_checkpoint_with_files, FileMaterializeOutcome, RestorePreview,

@@ -90,13 +90,24 @@ pub(crate) async fn handle_compact(
     }
 }
 
-/// Wire body of `POST /agent-loops/{id}/anchors`.
+/// Wire body of `POST /agent-loops/{id}/anchors`. The position is one
+/// of two forms: sequence coordinates (`start_seq`/`end_seq`) or message
+/// ids (`end_message_id`, optional `start_message_id` covering from the
+/// first message). Surfaces use message ids and never see sequences.
 #[derive(Deserialize, ToSchema)]
 pub struct LoopAnchorBody {
-    /// First covered sequence of the loop session.
-    start_seq: u64,
-    /// Last covered sequence of the loop session.
-    end_seq: u64,
+    /// First covered sequence of the loop session. Requires `end_seq`.
+    #[serde(default)]
+    start_seq: Option<u64>,
+    /// Last covered sequence of the loop session. Requires `start_seq`.
+    #[serde(default)]
+    end_seq: Option<u64>,
+    /// First covered message. Absent covers from the first message.
+    #[serde(default)]
+    start_message_id: Option<String>,
+    /// Last covered message. Takes the message-id entrypoint.
+    #[serde(default)]
+    end_message_id: Option<String>,
     /// Caller-written summary of the covered segment. Never model-generated.
     #[serde(default)]
     summary: String,
@@ -121,7 +132,7 @@ pub(crate) struct LoopAnchorPath {
     tag = "agent",
     params(IdPath),
     responses(
-        (status = 200, description = "Loop anchors, oldest first", body = Vec<wf_types::message::anchors::Anchor>),
+        (status = 200, description = "Loop anchors with message ids, oldest first", body = Vec<wf_types::message::anchors::AnchorView>),
         (status = 404, description = "Loop not found", body = crate::envelope::ErrorResponse),
     ),
     security(("api_key" = []))
@@ -134,7 +145,9 @@ pub(crate) async fn handle_list_loop_anchors(
     if let Err(e) = crate::directory::require_agent_owner(&state.ctx, &scope, &path.id).await {
         return error_response(e);
     }
-    match wf_api::compaction::list_loop_anchors(&state.ctx, &path.id).await {
+    // Views resolve ranges back to message ids so surfaces address
+    // history purely by message id.
+    match wf_api::compaction::list_loop_anchor_views(&state.ctx, &path.id).await {
         Ok(anchors) => ok(anchors).into_response(),
         Err(e) => error_response(e),
     }
@@ -163,11 +176,31 @@ pub(crate) async fn handle_create_loop_anchor(
     if let Err(e) = crate::directory::require_agent_owner(&state.ctx, &scope, &path.id).await {
         return error_response(e);
     }
+    if let Some(end_message_id) = body.end_message_id {
+        return match wf_api::compaction::anchor_loop_messages(
+            &state.ctx,
+            &path.id,
+            body.start_message_id,
+            end_message_id,
+            body.summary,
+            body.author,
+        )
+        .await
+        {
+            Ok(anchor) => ok(anchor).into_response(),
+            Err(e) => error_response(e),
+        };
+    }
+    let (Some(start_seq), Some(end_seq)) = (body.start_seq, body.end_seq) else {
+        return error_response(wf_api::ApiError::Validation(
+            "anchor requires start_seq/end_seq or end_message_id".to_string(),
+        ));
+    };
     match wf_api::compaction::anchor_loop_range(
         &state.ctx,
         &path.id,
-        body.start_seq,
-        body.end_seq,
+        start_seq,
+        end_seq,
         body.summary,
         body.author,
     )

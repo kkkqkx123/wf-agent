@@ -4,7 +4,7 @@ import { openGetStream } from '#lib/api/stream';
 import type { StreamFailure } from '#lib/api/stream';
 import { call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
 import type { CursorPageResult, PageResult } from '#lib/api/envelope';
-import type { Anchor } from '#lib/chat/anchors';
+import type { Anchor, AnchorView } from '#lib/chat/anchors';
 import type {
 	AgentLoop,
 	AgentLoopDetail,
@@ -499,29 +499,37 @@ export async function setAgentLoopAppendMode(
 	);
 }
 
-/** Manual folding anchors of one live agent loop, oldest first. */
-export async function listLoopAnchors(id: string): Promise<Anchor[]> {
-	const data = await call<Anchor[]>(
+/** Manual folding anchors of one live agent loop with message ids, oldest first. */
+export async function listLoopAnchors(id: string): Promise<AnchorView[]> {
+	const data = await call<AnchorView[]>(
 		client.GET('/api/v1/agent-loops/{id}/anchors', { params: { path: { id } } }),
 	);
 	return data ?? [];
 }
 
-/** Anchor a loop sequence range to a caller-written summary. */
+/** Anchor a loop range to a caller-written summary, by sequence or message id. */
 export async function createLoopAnchor(
 	id: string,
-	input: { startSeq: number; endSeq: number; summary: string; author?: string },
+	input:
+		| { startSeq: number; endSeq: number; summary: string; author?: string }
+		| { startMessageId?: string; endMessageId: string; summary: string; author?: string },
 ): Promise<Anchor> {
+	const body: Record<string, string | number | null> = {
+		summary: input.summary,
+		author: input.author ?? '',
+	};
+	if ('endMessageId' in input) {
+		body.end_message_id = input.endMessageId;
+		body.start_message_id = input.startMessageId ?? null;
+	} else {
+		body.start_seq = input.startSeq;
+		body.end_seq = input.endSeq;
+	}
 	return requireData(
 		await call<Anchor>(
 			client.POST('/api/v1/agent-loops/{id}/anchors', {
 				params: { path: { id } },
-				body: {
-					start_seq: input.startSeq,
-					end_seq: input.endSeq,
-					summary: input.summary,
-					author: input.author ?? '',
-				},
+				body,
 			}),
 		),
 		`Anchor for loop ${id}`,

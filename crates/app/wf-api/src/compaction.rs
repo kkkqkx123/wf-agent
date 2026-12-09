@@ -1,13 +1,15 @@
 //! Manual compaction face for live agent loops.
 //!
 //! A `/compact` request resolves the live execution handle, drives the
-//! engine bound to that instance through `AgentLoopEntity::compact_now_applied`,
-//! and returns a stable, serializable summary. The engine owns the decision;
-//! the host owns the write-back. No execution state is mutated here beyond
-//! the compaction itself, and a missing/terminal loop is a not-found error.
+//! engine bound to that instance, and returns a stable, serializable
+//! summary. The engine owns the decision; the host owns the write-back.
+//! `Replace` applies synchronously; `View` emits a forced signal and
+//! settles until the version advances, so callers never see an accepted
+//! but invisible result.
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
+use wf_execution_shared::types::ExecutionEntity;
 
 /// One manual compaction request.
 #[derive(Debug, Clone)]
@@ -21,8 +23,7 @@ pub struct CompactParams {
 /// Serializable result of one manual compaction.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct CompactResult {
-    /// Whether a write-back landed. `Noop`/`View` outcomes report `false`
-    /// here because their effect is routed through the summary-signal path.
+    /// Whether a write-back landed.
     pub applied: bool,
     /// Outcome kind: `noop`, `view`, `replace` or `error`.
     pub kind: String,
@@ -30,6 +31,15 @@ pub struct CompactResult {
     pub engine: Option<String>,
     /// Human-readable detail (rejection reason on error).
     pub detail: String,
+    /// Fold segment ids pruned by the write-back, for notification.
+    #[serde(default)]
+    pub pruned_anchors: Vec<String>,
+    /// Projected tokens before the write-back, when measured.
+    #[serde(default)]
+    pub tokens_before: Option<u64>,
+    /// Projected tokens after the write-back, when measured.
+    #[serde(default)]
+    pub tokens_after: Option<u64>,
 }
 
 /// Trigger one manual compaction on the live agent loop identified by
@@ -60,44 +70,200 @@ pub async fn compact_now(ctx: &ApiContext, params: CompactParams) -> ApiResult<C
         ApiError::Validation("no compaction engine is bound to this execution".to_string())
     })?;
     match outcome {
-        Ok((outcome, proof)) => {
-            let (kind, applied, detail) = match outcome {
-                wf_execution_shared::CompactionOutcome::Noop => {
-                    ("noop", false, "engine returned no compaction".to_string())
-                }
-                wf_execution_shared::CompactionOutcome::View(plan) => (
-                    "view",
-                    false,
-                    format!(
-                        "view plan emitted ({} items, {} freed tokens)",
-                        plan.items.len(),
-                        plan.freed_tokens
-                    ),
-                ),
-                wf_execution_shared::CompactionOutcome::Replace(_) => {
-                    let reclaim = proof
-                        .map(|p| p.old_tokens.saturating_sub(p.new_tokens))
-                        .unwrap_or(0);
-                    (
-                        "replace",
-                        true,
-                        format!("destructive replacement applied; reclaimed {reclaim} tokens"),
-                    )
-                }
-            };
-            Ok(CompactResult {
-                applied,
-                kind: kind.to_string(),
+        Ok((outcome, proof, pruned)) => match outcome {
+            wf_execution_shared::CompactionOutcome::Noop => Ok(CompactResult {
+                applied: false,
+                kind: "noop".to_string(),
                 engine: Some(engine),
-                detail,
-            })
-        }
+                detail: "engine returned no compaction".to_string(),
+                pruned_anchors: Vec::new(),
+                tokens_before: None,
+                tokens_after: None,
+            }),
+            wf_execution_shared::CompactionOutcome::Replace(_) => {
+                let (before, after) = proof
+                    .map(|p| (p.old_tokens, p.new_tokens))
+                    .map(|(b, a)| (Some(b), Some(a)))
+                    .unwrap_or((None, None));
+                let reclaimed = match (before, after) {
+                    (Some(b), Some(a)) => b.saturating_sub(a),
+                    _ => 0,
+                };
+                Ok(CompactResult {
+                    applied: true,
+                    kind: "replace".to_string(),
+                    engine: Some(engine),
+                    detail: format!(
+                        "destructive replacement applied; reclaimed {reclaimed} tokens; pruned {} segments",
+                        pruned.len()
+                    ),
+                    pruned_anchors: pruned,
+                    tokens_before: before,
+                    tokens_after: after,
+                })
+            }
+            wf_execution_shared::CompactionOutcome::View(plan) => {
+                drive_manual_view_signal(ctx, &entity, plan, engine).await
+            }
+        },
         Err(e) => Ok(CompactResult {
             applied: false,
             kind: "error".to_string(),
             engine: Some(engine),
             detail: e.to_string(),
+            pruned_anchors: Vec::new(),
+            tokens_before: None,
+            tokens_after: None,
         }),
+    }
+}
+
+/// Drive a manual `View` outcome through the forced summary-signal path and
+/// settle until the version advances. Shares the backpressure and settle
+/// semantics with automatic compaction; only the trigger is manual.
+async fn drive_manual_view_signal(
+    ctx: &ApiContext,
+    entity: &std::sync::Arc<wf_agent::entity::AgentLoopEntity>,
+    plan: wf_execution_shared::ViewPlan,
+    engine: String,
+) -> ApiResult<CompactResult> {
+    use wf_execution_shared::context_store::CompressionSettleOutcome;
+    let (version, hot, context_limit, snapshot) = {
+        let conversation = entity.conversation().read().await;
+        (
+            conversation.conversation_version(),
+            conversation.view_token_estimate(),
+            conversation.context_limit(),
+            conversation.view_messages(),
+        )
+    };
+    let items = plan.items;
+    let drops = plan.drops;
+    let directive = plan.directive.unwrap_or_default();
+    let freed = plan.freed_tokens;
+    {
+        let mut conversation = entity.conversation().write().await;
+        conversation.set_pending_compaction(items.clone(), drops.clone());
+    }
+    let emission = wf_execution_shared::CompressionSignalRequest {
+        target: wf_execution_shared::CONVERSATION_CONTEXT_ID,
+        tokens_used: hot,
+        token_limit: context_limit,
+        array_version: version,
+        forced: true,
+        messages: &snapshot,
+        plan: &items,
+        directive: &directive,
+        execution_id: entity.id(),
+        agent_loop_id: Some(entity.id()),
+        static_defs: &[],
+    };
+    let (signal_outcome, audit) = wf_execution_shared::deliver_compression_signal(
+        ctx.hook_handler_registry.as_deref(),
+        Some(&ctx.event_bus),
+        &emission,
+        entity.get_abort_signal(),
+    )
+    .await;
+    let _ = ctx.event_bus.publish(audit);
+    let anchored = {
+        entity
+            .conversation()
+            .write()
+            .await
+            .apply_emission_disposition(&signal_outcome, version, true)
+    };
+    if !anchored {
+        return Ok(CompactResult {
+            applied: false,
+            kind: "view".to_string(),
+            engine: Some(engine),
+            detail: format!("manual view signal not taken ({signal_outcome:?}); no flight anchored"),
+            pruned_anchors: Vec::new(),
+            tokens_before: Some(hot),
+            tokens_after: None,
+        });
+    }
+    let execution_id = entity.id().to_string();
+    let conversation_handle = entity.conversation().clone();
+    let bus_handle = ctx.event_bus.clone();
+    let abort = entity.get_abort_signal();
+    let settle = wf_execution_shared::context_store::settle_compression_anchor(
+        version,
+        30_000,
+        Some(abort),
+        {
+            let handle = conversation_handle.clone();
+            move || {
+                let handle = handle.clone();
+                async move { handle.read().await.conversation_version() }
+            }
+        },
+        {
+            let handle = conversation_handle.clone();
+            move || {
+                let handle = handle.clone();
+                async move {
+                    !handle
+                        .read()
+                        .await
+                        .compression_flight()
+                        .is_some_and(|flight| {
+                            wf_execution_shared::check_anchor(flight.version, version)
+                        })
+                }
+            }
+        },
+        {
+            let bus = bus_handle.clone();
+            let execution_id = execution_id.clone();
+            move || {
+                let bus = bus.clone();
+                let execution_id = execution_id.clone();
+                async move {
+                    wf_execution_shared::context_store::find_compression_failure(
+                        &bus.recent_events(),
+                        &execution_id,
+                        version,
+                        None,
+                    )
+                }
+            }
+        },
+    )
+    .await;
+    match settle {
+        CompressionSettleOutcome::VersionAdvanced => {
+            let after = entity.conversation().read().await.view_token_estimate();
+            Ok(CompactResult {
+                applied: true,
+                kind: "view".to_string(),
+                engine: Some(engine),
+                detail: format!(
+                    "manual view settled; projected {hot} -> {after} tokens (planned freed {freed})"
+                ),
+                pruned_anchors: Vec::new(),
+                tokens_before: Some(hot),
+                tokens_after: Some(after),
+            })
+        }
+        other => {
+            let message = wf_execution_shared::settle_parking_message(
+                wf_execution_shared::CONVERSATION_CONTEXT_ID,
+                version,
+                &other,
+            )
+            .unwrap_or_else(|| format!("manual view settle ended as {other:?}"));
+            Ok(CompactResult {
+                applied: false,
+                kind: "view".to_string(),
+                engine: Some(engine),
+                detail: message,
+                pruned_anchors: Vec::new(),
+                tokens_before: Some(hot),
+                tokens_after: None,
+            })
+        }
     }
 }
 

@@ -114,6 +114,7 @@ pub async fn create_anchor(
             author
         },
         created_at: wf_common::now(),
+        origin: wf_types::message::anchors::AnchorOrigin::Manual,
     };
     ctx.storage
         .chat_anchor
@@ -293,6 +294,7 @@ mod tests {
                 summary: summary.to_string(),
                 author: "tester".to_string(),
                 created_at: 1,
+                origin: wf_types::message::anchors::AnchorOrigin::Manual,
             },
         }
     }

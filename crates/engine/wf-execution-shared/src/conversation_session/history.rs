@@ -70,44 +70,78 @@ impl ConversationSession {
 
     /// Destructive-style replacement expressed as a view projection. The
     /// raw history is kept intact (so checkpoints stay replayable and the
-    /// operation is reversible); the active view is narrowed to the single
-    /// summary message, and the covered sequence interval plus its archive
-    /// reference are recorded for audit. Returns `false` when either bound
-    /// is not a real session sequence or the interval is inverted.
+    /// operation is reversible); the active view is narrowed to the folded
+    /// table with the new auto segment, and the covered interval plus its
+    /// archive reference are recorded for audit.
     ///
     /// This is the host-side write-back for `CompactionOutcome::Replace`:
     /// the engine never touches the session, and the host applies the
     /// replacement only after its own shrink-proof gate passes.
+    ///
+    /// Returns the pruned segment ids on success (`None` when either bound
+    /// is not a real session sequence or the interval is inverted). Fully
+    /// covered old segments are pruned and reported so callers can notify;
+    /// later segments compose after the new auto segment.
     pub fn replace_range_with_view(
         &mut self,
         start_seq: u64,
         end_seq: u64,
         summary: Message,
         archive_ref: &str,
-    ) -> bool {
+    ) -> Option<Vec<String>> {
         if start_seq > end_seq {
-            return false;
+            return None;
         }
         let has_start = self.state.seqs.contains(&start_seq);
         let has_end = self.state.seqs.contains(&end_seq);
         if !has_start || !has_end {
-            return false;
+            return None;
         }
+        let summary_text = wf_types::message::text_of_content(&summary.content);
+        let anchor_id = wf_common::generate_id();
+        let mut summary = summary;
+        summary.metadata = Some(std::collections::HashMap::from([(
+            ANCHOR_ID_METADATA_KEY.to_string(),
+            serde_json::Value::String(anchor_id.clone()),
+        )]));
         let summary_id = summary.id.clone();
+        let _ = summary_id;
         self.state.messages.push(summary);
         self.state.seqs.push(self.state.next_seq);
         self.state.next_seq = self.state.next_seq.saturating_add(1);
-        // An auto write-back supersedes the manual segments it covers; later
-        // anchors survive and compose after the new head. Re-anchoring the
-        // covered prefix restores the manual view.
-        self.state
-            .anchors
-            .retain(|anchor| anchor.seq_range().is_some_and(|(_, end)| end > end_seq));
-        self.state.auto_head = Some(wf_types::message::anchors::SeqHead {
-            start_seq,
-            end_seq,
-            summary_id,
+        let mut pruned = Vec::new();
+        self.state.anchors.retain(|anchor| {
+            let covered = anchor
+                .seq_range()
+                .is_some_and(|(_, end)| end <= end_seq);
+            if covered {
+                pruned.push(anchor.id.clone());
+            }
+            !covered
         });
+        self.state.anchors.push(wf_types::message::Anchor {
+            id: anchor_id,
+            position: wf_types::message::anchors::AnchorPosition::SeqRange {
+                start_seq,
+                end_seq,
+            },
+            summary: summary_text,
+            author: "system".to_string(),
+            created_at: wf_common::now(),
+            origin: wf_types::message::anchors::AnchorOrigin::Auto,
+        });
+        for block in self.state.compaction.blocks.iter_mut() {
+            if !block.active {
+                continue;
+            }
+            let overlaps = block.spans.iter().any(|span| {
+                start_seq <= span.end && span.start <= end_seq
+            });
+            if overlaps {
+                block.active = false;
+            }
+        }
+        self.state.compaction.blocks.retain(|block| block.active);
         self.rebuild_segmented_view();
         self.state.compaction.replacement_archives.push((
             start_seq,
@@ -116,7 +150,26 @@ impl ConversationSession {
         ));
         self.state.ledger.replace(CONVERSATION_CONTEXT_ID);
         self.tracker.reset_preflight_warning();
-        true
+        Some(pruned)
+    }
+
+    /// Whether a replacement covering `[start_seq, end_seq]` may apply
+    /// despite a version advance. New appends are strictly tail-only
+    /// because sequence numbers are monotonic, so the only unsafe case is
+    /// an active handoff: its document leads the view and must not be
+    /// displaced by a stale range. Overlapping fold segments are pruned
+    /// with notification instead of blocking the rebase.
+    pub fn is_rebase_safe_for_range(&self, start_seq: u64, end_seq: u64) -> bool {
+        use wf_types::message::CompactionMode;
+        if start_seq > end_seq {
+            return false;
+        }
+        if self.state.compaction.mode != CompactionMode::Normal
+            || self.state.compaction.handoff_requested
+        {
+            return false;
+        }
+        self.state.seqs.contains(&start_seq) && self.state.seqs.contains(&end_seq)
     }
 
     /// Drop the compressed projection and show the whole history again.
@@ -280,7 +333,7 @@ impl ConversationSession {
     /// must exist, must not overlap an existing anchor, and the summary
     /// must be non-empty: the system never invents segment text. The
     /// summary is appended to history as a system message and the read
-    /// projection is rebuilt from the head plus all anchors. Returns the
+    /// projection is rebuilt from the unified fold table. Returns the
     /// anchor id.
     pub fn anchor_range(
         &mut self,
@@ -322,6 +375,7 @@ impl ConversationSession {
             summary,
             author,
             created_at: wf_common::now(),
+            origin: wf_types::message::anchors::AnchorOrigin::Manual,
         });
         self.add_message(message);
         self.rebuild_segmented_view();
@@ -341,16 +395,18 @@ impl ConversationSession {
         true
     }
 
-    /// Manual folding anchors, oldest first.
+    /// Folding anchors in creation order, manual and auto sharing one
+    /// table. Auto segments are engine-written and pruned by later
+    /// replacements; manual segments are caller-written.
     pub fn anchors(&self) -> &[wf_types::message::Anchor] {
         &self.state.anchors
     }
 
-    /// Rebuild the read projection from the auto head plus all anchors.
+    /// Rebuild the read projection from the unified fold table.
     /// Every history sequence stays covered: gaps between segments fall
     /// back to raw ranges, so a lost summary can hide nothing. With no
-    /// head and no anchors the view is the full history.
-    fn rebuild_segmented_view(&mut self) {
+    /// anchors the view is the full history.
+    pub(crate) fn rebuild_segmented_view(&mut self) {
         use wf_types::message::anchors::AnchorPosition;
         let Some(&latest) = self.state.seqs.iter().max() else {
             self.state.active_view = MessageView::Full;
@@ -422,12 +478,6 @@ impl ConversationSession {
             flush(&mut run, out);
         };
         let mut cursor = first;
-        if let Some(head) = self.state.auto_head.clone() {
-            segments.push(ViewSegment::Summary {
-                message_id: head.summary_id,
-            });
-            cursor = head.end_seq.saturating_add(1).max(cursor);
-        }
         for (start, end, anchor_id) in ordered {
             if end < cursor {
                 continue;

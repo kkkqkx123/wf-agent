@@ -36,16 +36,11 @@ pub struct ConversationState {
     pub active_view: MessageView,
     /// Budget-driven compaction bookkeeping.
     pub compaction: CompactionState,
-    /// User-defined folding anchors, ordered by creation. The read
-    /// projection is derived from these plus [`Self::auto_head`]; history
+    /// Fold segments in creation order, manual and auto sharing one
+    /// table. The read projection is derived from this table; history
     /// stays append-only.
     #[serde(default)]
     pub anchors: Vec<Anchor>,
-    /// Leading auto-compaction head covering `[start_seq, end_seq]` with a
-    /// summary message already in history. Manual anchors compose after it;
-    /// an auto write-back supersedes the manual segments it covers.
-    #[serde(default)]
-    pub auto_head: Option<wf_types::message::anchors::SeqHead>,
 }
 
 pub struct ConversationSession {
@@ -83,7 +78,6 @@ impl ConversationSession {
                 active_view: MessageView::Full,
                 compaction: CompactionState::default(),
                 anchors: Vec::new(),
-                auto_head: None,
             },
             tracker: TokenUsageTracker::new(token_limit),
             block_tracking_enabled: true,
@@ -98,7 +92,6 @@ impl ConversationSession {
         self.state.seqs.clear();
         self.state.next_seq = 0;
         self.state.anchors.clear();
-        self.state.auto_head = None;
         self.state.active_view = MessageView::Full;
         self.state.ledger = TokenLedger::default();
         self.state.compaction = CompactionState::default();
@@ -134,6 +127,7 @@ impl ConversationSession {
         self.state.active_view = state.active_view;
         self.state.ledger = state.ledger;
         self.state.compaction = state.compaction;
+        self.state.anchors = state.anchors;
         if !self.state.compaction.is_empty() {
             self.state.compaction.dirty = true;
         }

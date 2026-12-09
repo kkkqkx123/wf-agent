@@ -208,6 +208,26 @@ impl ConversationSession {
         self.state.compaction.pending_drops.clear();
     }
 
+    /// Single projection entry for all compaction writes. Handoff leads
+    /// when active; otherwise the unified fold table wins over the block
+    /// table so manual intent is never hidden by block summaries. Block
+    /// and handoff helpers converge here instead of writing the view
+    /// directly.
+    pub(crate) fn rebuild_projection(&mut self, recent_messages: usize) {
+        use wf_types::message::CompactionMode;
+        if self.state.compaction.mode == CompactionMode::Handoff
+            && self.state.compaction.handoff.is_some()
+        {
+            self.refresh_compacted_view(recent_messages);
+            return;
+        }
+        if !self.state.anchors.is_empty() {
+            self.rebuild_segmented_view();
+            return;
+        }
+        self.refresh_compacted_view(recent_messages);
+    }
+
     /// Rebuild the hot view from active block summaries plus the recent
     /// tail. Summaries resolve by id; the tail covers the newest messages.
     fn refresh_compacted_view(&mut self, recent_messages: usize) {
@@ -355,7 +375,7 @@ impl ConversationSession {
             .recent_raw_turns
             .unwrap_or(crate::compaction::RECENT_RAW_TURNS_DEFAULT)
             .saturating_mul(2);
-        self.refresh_compacted_view(recent);
+        self.rebuild_projection(recent);
         self.refresh_hot_estimate();
         // Post-compaction handoff evaluation: still high with no room to
         // shrink means the next settlement enters handoff directly.
@@ -450,7 +470,7 @@ impl ConversationSession {
         if let Some(block) = self.state.compaction.active_block_mut(&block_id) {
             block.active = false;
         }
-        self.refresh_compacted_view(recent_messages);
+        self.rebuild_projection(recent_messages);
         self.refresh_hot_estimate();
         true
     }

@@ -1,5 +1,5 @@
-//! Manual folding anchors: user-defined segment boundaries with
-//! caller-written summaries.
+//! Fold segments: caller-written and engine-written summaries sharing
+//! one ordered table.
 //!
 //! Automatic compaction only sees token pressure (thresholds and block
 //! states); it cannot know which segment carries the contradiction the user
@@ -35,31 +35,38 @@ pub enum AnchorPosition {
     TreeNode { node_id: String },
 }
 
-/// One user-defined folding anchor.
+/// Where one fold segment came from. Manual segments carry caller-written
+/// text; auto segments carry engine summaries produced by the compaction
+/// chain. Both share one ordered table so the read projection has a single
+/// source of truth.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AnchorOrigin {
+    /// Caller-written summary.
+    #[default]
+    Manual,
+    /// Engine-written compaction summary.
+    Auto,
+}
+
+/// One folding anchor.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Anchor {
     pub id: String,
-    /// Caller-written summary of the covered segment. The model may draft
-    /// one, but only a caller-stored string lands here.
+    /// Summary of the covered segment. Manual summaries are caller-written;
+    /// auto summaries are engine-written compaction results.
     pub summary: String,
     pub position: AnchorPosition,
     /// Who defined the anchor (user id or surface name).
     #[serde(default)]
     pub author: String,
     pub created_at: i64,
-}
-
-/// Leading auto-compaction head: the engine summary covering
-/// `[start_seq, end_seq]` with its message already appended to history.
-/// Manual anchors compose after the head; a new write-back supersedes the
-/// manual segments it covers.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-pub struct SeqHead {
-    pub start_seq: u64,
-    pub end_seq: u64,
-    pub summary_id: String,
+    /// Segment origin. Defaults to manual for records written before the
+    /// unified fold table.
+    #[serde(default)]
+    pub origin: AnchorOrigin,
 }
 
 /// Anchor with its range resolved back to the message ids surfaces
@@ -94,5 +101,10 @@ impl Anchor {
             AnchorPosition::SeqRange { start_seq, end_seq } => Some((*start_seq, *end_seq)),
             _ => None,
         }
+    }
+
+    /// Whether this segment was written by automatic compaction.
+    pub fn is_auto(&self) -> bool {
+        matches!(self.origin, AnchorOrigin::Auto)
     }
 }

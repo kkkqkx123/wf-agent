@@ -1557,6 +1557,7 @@ pub fn anchor_context_range(
         summary,
         author,
         created_at: wf_common::now(),
+        origin: wf_types::message::anchors::AnchorOrigin::Manual,
     });
     store_context_anchors(variables, context_id, &anchors);
     register_context(

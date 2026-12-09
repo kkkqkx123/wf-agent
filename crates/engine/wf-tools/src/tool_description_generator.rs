@@ -131,15 +131,16 @@ fn render_parameter_list(
 /// Replace-or-append a pre-rendered block at a single-brace post-render
 /// anchor. Shared by the skill and discoverable-tools injection paths so the
 /// two can never drift apart: an empty block strips the anchor, a present
-/// anchor is replaced, and a missing anchor appends the block with a
-/// warning. Only registered anchors may use this helper.
+/// anchor is replaced, and a missing anchor appends the block under an
+/// explicit separator with a structured error log. Only registered anchors
+/// may use this helper.
 pub(crate) fn inject_placeholder_block(
     system_prompt: &str,
     placeholder: &str,
     block: &str,
 ) -> String {
     if !wf_common::template::is_prompt_anchor(placeholder) {
-        tracing::warn!("unregistered prompt anchor '{placeholder}'; left untouched");
+        tracing::error!("unregistered prompt anchor '{placeholder}'; left untouched");
         return system_prompt.to_string();
     }
     if block.is_empty() {
@@ -148,8 +149,11 @@ pub(crate) fn inject_placeholder_block(
     if system_prompt.contains(placeholder) {
         return system_prompt.replace(placeholder, block);
     }
-    tracing::warn!("system prompt lacks {placeholder}; block appended at the end");
-    format!("{}\n\n{}", system_prompt, block)
+    tracing::error!(
+        placeholder = %placeholder,
+        "system prompt lacks registered anchor; block appended under explicit separator"
+    );
+    format!("{system_prompt}\n\n[appended {placeholder} — system prompt lacks anchor]\n{block}")
 }
 
 /// Inject a pre-rendered discoverable metadata block into a system prompt:

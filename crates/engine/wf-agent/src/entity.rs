@@ -229,6 +229,24 @@ impl AgentLoopEntity {
             .as_ref()
             .cloned()?;
         let limits = wf_common::lock::read_ok(self.compaction_limits.read()).clone()?;
+        {
+            let mut conversation = self.conversation().write().await;
+            let version = conversation.conversation_version();
+            if let Some(flight) = conversation.compression_flight() {
+                if wf_execution_shared::check_anchor(flight.version, version) {
+                    return Some(Err(
+                        wf_execution_shared::CompactionEngineError::Rejected {
+                            engine: engine.name().to_string(),
+                            reason: format!(
+                                "compression flight already anchored at version {version}; retry after settle"
+                            ),
+                        },
+                    ));
+                }
+                conversation.clear_pending_compaction();
+                conversation.end_compression_flight(flight.version);
+            }
+        }
         let conversation = self.conversation().read().await;
         let snapshot = conversation.view_messages();
         let cancel = self.get_abort_signal();
@@ -258,9 +276,10 @@ impl AgentLoopEntity {
     /// Manual compaction with host-owned write-back. The engine decides the
     /// outcome; this method applies a `Replace` through the host shrink-proof
     /// gate and versioned view write-back, and returns the applied outcome
-    /// (with its host-recomputed proof) for the caller to report. `View` and
-    /// `Noop` outcomes are returned unchanged for the caller to route through
-    /// the summary-signal path.
+    /// with its host-recomputed proof and the pruned fold segment ids for
+    /// notification. `View` and `Noop` outcomes are returned unchanged with
+    /// an empty pruned list for the caller to route through the forced
+    /// summary-signal path.
     pub async fn compact_now_applied(
         &self,
         reason: &str,
@@ -268,6 +287,7 @@ impl AgentLoopEntity {
         wf_execution_shared::CompactionEngineResult<(
             wf_execution_shared::CompactionOutcome,
             Option<wf_execution_shared::ShrinkProof>,
+            Vec<String>,
         )>,
     > {
         let raw = self.compact_now(reason).await?;
@@ -277,7 +297,7 @@ impl AgentLoopEntity {
         };
         let replacement = match outcome {
             wf_execution_shared::CompactionOutcome::Replace(replacement) => *replacement,
-            other => return Some(Ok((other, None))),
+            other => return Some(Ok((other, None, Vec::new()))),
         };
         // Recompute the proof from host-owned data before applying. The call
         // version is the write-back anchor, captured while the read lock is
@@ -324,16 +344,16 @@ impl AgentLoopEntity {
                     &replacement,
                 )
                 .await;
-                if applied.is_some() {
-                    Some(Ok((
+                match applied {
+                    Some((_, pruned)) => Some(Ok((
                         wf_execution_shared::CompactionOutcome::Replace(Box::new(replacement)),
                         Some(proof),
-                    )))
-                } else {
-                    Some(Err(wf_execution_shared::CompactionEngineError::Rejected {
+                        pruned,
+                    ))),
+                    None => Some(Err(wf_execution_shared::CompactionEngineError::Rejected {
                         engine: "host".to_string(),
                         reason: "replacement anchor went stale before write-back".to_string(),
-                    }))
+                    })),
                 }
             }
             Err(e) => Some(Err(e)),

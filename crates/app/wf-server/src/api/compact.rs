@@ -33,6 +33,10 @@ pub struct CompactResponse {
     pub kind: String,
     pub engine: Option<String>,
     pub detail: String,
+    #[serde(default)]
+    pub pruned_anchors: Vec<String>,
+    pub tokens_before: Option<u64>,
+    pub tokens_after: Option<u64>,
 }
 
 impl From<wf_api::compaction::CompactResult> for CompactResponse {
@@ -42,6 +46,9 @@ impl From<wf_api::compaction::CompactResult> for CompactResponse {
             kind: result.kind,
             engine: result.engine,
             detail: result.detail,
+            pruned_anchors: result.pruned_anchors,
+            tokens_before: result.tokens_before,
+            tokens_after: result.tokens_after,
         }
     }
 }

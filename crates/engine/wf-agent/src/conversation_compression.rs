@@ -239,19 +239,23 @@ pub async fn apply_compression(
 /// The shrink proof must already have been recomputed by the host through
 /// `validate_replacement`; this function performs the ordered write-back:
 /// archive reference registration (inside `replace_range_with_view`), view
-/// persist and version bump, then returns the new conversation version so
-/// the caller can publish the completion event. Raw history is retained, so
-/// the operation is reversible via `restore_full_view`.
+/// persist and version bump, then returns the new conversation version and
+/// the pruned fold segment ids so the caller can notify. Raw history is
+/// retained, so the operation is reversible via `restore_full_view`.
 ///
-/// Returns `None` when the anchor is stale or the engine's range does not
-/// match real session sequences — in both cases newer messages win.
+/// Returns `None` when the anchor is stale and unsafe to rebase, or when
+/// the engine's range does not match real session sequences — in both cases
+/// newer messages win.
 pub async fn apply_replacement(
     conversation: &Arc<RwLock<ConversationSession>>,
     anchor_version: u64,
     replacement: &wf_execution_shared::Replacement,
-) -> Option<u64> {
+) -> Option<(u64, Vec<String>)> {
     let mut session = conversation.write().await;
-    if !check_anchor(session.conversation_version(), anchor_version) {
+    let anchored = check_anchor(session.conversation_version(), anchor_version);
+    if !anchored
+        && !session.is_rebase_safe_for_range(replacement.start_seq, replacement.end_seq)
+    {
         debug!(
             "Stale replacement write-back at version {} (current {}), discarding",
             anchor_version,
@@ -259,21 +263,38 @@ pub async fn apply_replacement(
         );
         return None;
     }
-    let applied = session.replace_range_with_view(
+    if !anchored {
+        debug!(
+            "Replacement rebased at version {} (current {}), tail preserved",
+            anchor_version,
+            session.conversation_version()
+        );
+    }
+    let pruned = session.replace_range_with_view(
         replacement.start_seq,
         replacement.end_seq,
         replacement.summary.clone(),
         &replacement.archive_ref,
     );
-    if !applied {
+    let pruned = match pruned {
+        Some(pruned) => pruned,
+        None => {
+            debug!(
+                "Replacement range {}-{} not present in session, discarding",
+                replacement.start_seq, replacement.end_seq
+            );
+            return None;
+        }
+    };
+    if !pruned.is_empty() {
         debug!(
-            "Replacement range {}-{} not present in session, discarding",
-            replacement.start_seq, replacement.end_seq
+            "Replacement pruned {} fold segments: {:?}",
+            pruned.len(),
+            pruned
         );
-        return None;
     }
     session.end_compression_flight(anchor_version);
-    Some(session.conversation_version())
+    Some((session.conversation_version(), pruned))
 }
 
 /// Apply a versioned conversation write-back (append only): mutate the
@@ -310,7 +331,7 @@ pub async fn apply_versioned_writeback(
             // engine's archive reference directly.
             if let Some(summary) = messages.into_iter().next() {
                 let (start, end) = session.seq_range().unwrap_or((0, 0));
-                session.replace_range_with_view(start, end, summary, "");
+                let _ = session.replace_range_with_view(start, end, summary, "");
             }
         }
     }
@@ -359,8 +380,8 @@ mod tests {
             session.add_message(text_message(MessageRole::User, "b"));
         }
         let version = conversation.read().await.conversation_version();
-        let new_version = apply_replacement(&conversation, version, &replacement(0, 1)).await;
-        assert!(new_version.is_some());
+        let applied = apply_replacement(&conversation, version, &replacement(0, 1)).await;
+        assert!(applied.is_some());
         let session = conversation.read().await;
         assert_eq!(session.view_messages().len(), 1);
         assert_eq!(session.view_messages()[0].role, MessageRole::Assistant);
@@ -378,11 +399,11 @@ mod tests {
             .write()
             .await
             .add_message(text_message(MessageRole::User, "newer"));
-        assert!(apply_replacement(&conversation, stale, &replacement(0, 0))
-            .await
-            .is_none());
+        let rebased = apply_replacement(&conversation, stale, &replacement(0, 0))
+            .await;
+        assert!(rebased.is_some(), "tail-only append rebases instead of discarding");
         let session = conversation.read().await;
-        assert_eq!(session.view_messages().len(), 2, "newer messages win");
+        assert_eq!(session.view_messages().len(), 2);
     }
 
     fn completed_event(agent_loop_id: &str, version: u64, messages: &[Message]) -> BaseEvent {

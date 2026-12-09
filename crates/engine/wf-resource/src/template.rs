@@ -181,6 +181,15 @@ pub fn render_template_with_metrics(
             }
             tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
         }
+        if deny_or_warn_unregistered_anchors(
+            id,
+            &output,
+            ResidualPolicy::Lenient,
+            metrics,
+            start,
+        ) {
+            return None;
+        }
         if let Some(metrics) = metrics {
             metrics.record_render_complete(id, start.elapsed().as_millis() as f64, true, &[]);
         }
@@ -194,6 +203,15 @@ pub fn render_template_with_metrics(
             metrics.record_error(id, kind, &[]);
         }
         tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
+    }
+    if deny_or_warn_unregistered_anchors(
+        id,
+        &output,
+        ResidualPolicy::Lenient,
+        metrics,
+        start,
+    ) {
+        return None;
     }
     if let Some(metrics) = metrics {
         metrics.record_render_complete(id, start.elapsed().as_millis() as f64, true, &[]);
@@ -466,6 +484,9 @@ fn render_template_with_structured_context(
             }
             tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
         }
+        if deny_or_warn_unregistered_anchors(id, &output, policy, metrics, start) {
+            return None;
+        }
         if let Some(metrics) = metrics {
             metrics.record_render_complete(id, start.elapsed().as_millis() as f64, true, &[]);
         }
@@ -487,6 +508,9 @@ fn render_template_with_structured_context(
             return None;
         }
         tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
+    }
+    if deny_or_warn_unregistered_anchors(id, &output, policy, metrics, start) {
+        return None;
     }
     if let Some(metrics) = metrics {
         metrics.record_render_complete(id, start.elapsed().as_millis() as f64, true, &[]);
@@ -627,6 +651,37 @@ fn missing_required_variables_structured(
 /// shared foundation check so closed, empty, and unclosed spans agree.
 fn has_unresolved_placeholders(rendered: &str) -> bool {
     wf_common::template::has_unresolved_placeholders(rendered)
+}
+
+/// Reject unregistered single-brace prompt anchors in strict model renders,
+/// warn in lenient display renders. Returns true when rendering must stop.
+fn deny_or_warn_unregistered_anchors(
+    id: &str,
+    output: &str,
+    policy: ResidualPolicy,
+    metrics: Option<&TemplateMetricsCollector>,
+    started: std::time::Instant,
+) -> bool {
+    let unregistered = wf_common::template::find_unregistered_prompt_anchors(output);
+    if unregistered.is_empty() {
+        return false;
+    }
+    if let Some(metrics) = metrics {
+        metrics.record_error(id, "unregistered_prompt_anchor", &[]);
+    }
+    if policy == ResidualPolicy::Deny {
+        if let Some(metrics) = metrics {
+            metrics.record_render_complete(id, started.elapsed().as_millis() as f64, false, &[]);
+        }
+        tracing::warn!(
+            "template '{id}' denied: unregistered prompt anchors {unregistered:?} remain"
+        );
+        return true;
+    }
+    tracing::warn!(
+        "template '{id}' rendered with unregistered prompt anchors {unregistered:?}"
+    );
+    false
 }
 
 /// Replace every `{{name}}` span whose trimmed placeholder name matches the

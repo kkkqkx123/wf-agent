@@ -498,19 +498,28 @@ impl AgentIterationCoordinator {
                         drop(conversation);
                         match proof {
                             Ok(_proof) => {
-                                if crate::conversation_compression::apply_replacement(
+                                match crate::conversation_compression::apply_replacement(
                                     entity.conversation(),
                                     version,
                                     replacement.as_ref(),
                                 )
                                 .await
-                                .is_some()
                                 {
-                                    self.boundary_checkpoint(
-                                        entity,
-                                        wf_types::checkpoint::CheckpointTiming::AfterCompression,
-                                    )
-                                    .await;
+                                    Some((_, pruned)) => {
+                                        if !pruned.is_empty() {
+                                            tracing::info!(
+                                                "compaction replacement pruned {} fold segments: {:?}",
+                                                pruned.len(),
+                                                pruned
+                                            );
+                                        }
+                                        self.boundary_checkpoint(
+                                            entity,
+                                            wf_types::checkpoint::CheckpointTiming::AfterCompression,
+                                        )
+                                        .await;
+                                    }
+                                    None => {}
                                 }
                             }
                             Err(e) => {

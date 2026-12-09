@@ -930,6 +930,7 @@ mod tests {
             conversation_ledger: None,
             conversation_tracker: None,
             conversation_compaction: None,
+        conversation_anchors: None,
             tool_call_history: None,
             is_streaming: None,
             variable_snapshots: None,

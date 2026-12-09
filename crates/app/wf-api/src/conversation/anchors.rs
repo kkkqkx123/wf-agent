@@ -69,6 +69,7 @@ pub async fn create_tree_anchor(
             author
         },
         created_at: wf_common::now(),
+        origin: wf_types::message::anchors::AnchorOrigin::Manual,
     };
     tree.anchors.push(anchor.clone());
     tree.updated_at = wf_common::now();
@@ -172,6 +173,7 @@ mod tests {
             summary: summary.to_string(),
             author: "tester".to_string(),
             created_at: 1,
+            origin: wf_types::message::anchors::AnchorOrigin::Manual,
         }
     }
 

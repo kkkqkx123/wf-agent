@@ -166,6 +166,59 @@ pub fn is_prompt_anchor(placeholder: &str) -> bool {
     PROMPT_ANCHORS.contains(&placeholder)
 }
 
+/// Collect single-brace uppercase markers that are not registered prompt
+/// anchors. Double-brace template spans are skipped so the two stages stay
+/// disjoint. Used by strict model renders to deny unknown markers instead
+/// of leaking them to the model.
+pub fn find_unregistered_prompt_anchors(content: &str) -> Vec<String> {
+    let bytes = content.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            i += 2;
+            continue;
+        }
+        if i > 0 && bytes[i - 1] == b'{' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < bytes.len() && bytes[j] != b'}' && bytes[j] != b'{' {
+            j += 1;
+        }
+        if j >= bytes.len() || bytes[j] != b'}' {
+            i += 1;
+            continue;
+        }
+        if j + 1 < bytes.len() && bytes[j + 1] == b'}' {
+            i = j + 1;
+            continue;
+        }
+        let inner = &content[i + 1..j];
+        let trimmed = inner.trim();
+        let looks_like_anchor = !trimmed.is_empty()
+            && trimmed.len() <= 64
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if looks_like_anchor {
+            let placeholder = &content[i..=j];
+            if !is_prompt_anchor(placeholder)
+                && !out.iter().any(|existing: &String| existing == placeholder)
+            {
+                out.push(placeholder.to_string());
+            }
+        }
+        i = j + 1;
+    }
+    out
+}
+
 /// Collect placeholder names a render pass would attempt to resolve.
 /// Mirrors the substitution scan above so validation and observability
 /// never drift from rendering: any trimmed non-empty span between the

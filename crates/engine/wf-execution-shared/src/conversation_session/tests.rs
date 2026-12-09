@@ -478,7 +478,8 @@ fn replace_range_narrows_view_and_records_archive() {
     // Real sequence bounds succeed: raw history is retained, the view is
     // the head summary plus the raw tail, the archive is recorded and the
     // version advances.
-    assert!(session.replace_range_with_view(0, 2, summary.clone(), "archive://0-2"));
+    let pruned = session.replace_range_with_view(0, 2, summary.clone(), "archive://0-2");
+    assert!(pruned.is_some());
     assert_eq!(session.history().len(), 5, "raw history is append-only");
     let view = session.view_messages();
     assert_eq!(view.len(), 2);
@@ -502,8 +503,8 @@ fn replace_range_rejects_inverted_or_unknown_sequences() {
     let before = session.conversation_version();
     let summary = system_text("s".to_string());
     // Inverted range and unknown sequence are both rejected without a write.
-    assert!(!session.replace_range_with_view(1, 0, summary.clone(), "x"));
-    assert!(!session.replace_range_with_view(0, 99, summary, "x"));
+    assert!(session.replace_range_with_view(1, 0, summary.clone(), "x").is_none());
+    assert!(session.replace_range_with_view(0, 99, summary, "x").is_none());
     assert_eq!(session.conversation_version(), before);
     assert_eq!(session.history().len(), 2);
     assert!(session.state.compaction.replacement_archives.is_empty());
@@ -590,7 +591,10 @@ fn auto_replace_prunes_covered_anchors_and_composes_with_later_ones() {
     session
         .anchor_range(2, 2, "third settled".to_string(), "t".to_string())
         .expect("anchor accepted");
-    assert!(session.replace_range_with_view(0, 1, user("auto"), "archive"));
+    let first_id = session.anchors()[0].id.clone();
+    let pruned = session.replace_range_with_view(0, 1, user("auto"), "archive");
+    assert_eq!(pruned, Some(vec![first_id]));
+
     // The covered manual anchor is gone; the later one composes after the head.
     assert_eq!(session.anchors().len(), 1);
     let view = session.view_messages();

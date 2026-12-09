@@ -24,6 +24,13 @@ use wf_tools::executor::trait_def::ToolExecutionContext;
 
 /// Stub driver. Every response is chosen by the tool name in the request line,
 /// and the click response reports whether the adapter injected a session.
+///
+/// The annotations are the ones cua-driver 0.74.2 really advertises, copied by
+/// hand: `click` is destructive and not idempotent, `get_window_state` claims
+/// read-only but is not idempotent, `end_session` is destructive. A stub that
+/// describes a friendlier driver than the real one lets the policy table drift
+/// without a single test going red, which is how the risk ladder flattened the
+/// first time.
 const STUB_DRIVER: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\("[^"]*"\|[0-9][0-9]*\).*/\1/p')
@@ -35,7 +42,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"stub-driver","version":"0.0.1"}}}\n' "$id"
       ;;
     *"\"method\":\"tools/list\""*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[%s]}}\n' "$id" '{"name":"start_session","description":"Start a session.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}}},{"name":"get_session","description":"Read session state.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}}},{"name":"click","description":"Click a target.","inputSchema":{"type":"object","properties":{"session":{"type":"string"},"target":{"type":"object"}},"required":["target"]},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true}},{"name":"get_window_state","description":"Observe a window.","inputSchema":{"type":"object","properties":{"session":{"type":"string"},"pid":{"type":"integer"},"window_id":{"type":"integer"}},"required":["pid","window_id"]},"annotations":{"readOnlyHint":true,"destructiveHint":false}},{"name":"end_session","description":"End a session.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[%s]}}\n' "$id" '{"name":"start_session","description":"Start a session.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":"get_session","description":"Read session state.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":"click","description":"Click a target.","inputSchema":{"type":"object","properties":{"session":{"type":"string"},"target":{"type":"object"}},"required":["target"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},{"name":"get_window_state","description":"Observe a window.","inputSchema":{"type":"object","properties":{"session":{"type":"string"},"pid":{"type":"integer"},"window_id":{"type":"integer"}},"required":["pid","window_id"]},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}},{"name":"list_windows","description":"List windows.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":"end_session","description":"End a session.","inputSchema":{"type":"object","properties":{"session":{"type":"string"}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":true,"openWorldHint":false}}'
       ;;
     *"\"method\":\"tools/call\""*)
       case "$line" in
@@ -158,6 +165,9 @@ async fn the_catalogue_comes_from_the_driver() {
 
     let click = registry.get_tool("computer_click").expect("click");
     let metadata = click.metadata.as_ref().expect("metadata");
+    // The driver calls `click` destructive. That means "this call has a
+    // physical side effect", not "this is a system-level operation": the table
+    // keeps it at Execute so the levels above stay meaningful.
     assert_eq!(metadata.risk_level, Some(ToolRiskLevel::Execute));
     assert_eq!(metadata.exposure, Some(ToolExposure::Direct));
     assert!(!click
@@ -181,8 +191,8 @@ async fn the_catalogue_comes_from_the_driver() {
             .and_then(|value| value.as_bool()),
         Some(true)
     );
-    // The driver's idempotency hint survives into the registry, which is what
-    // makes a replay after a lost session safe to attempt.
+    // The driver's idempotency hint survives into the registry. It says a
+    // click must never be replayed after a lost session, while a listing may.
     let click_custom = click
         .metadata
         .as_ref()
@@ -192,7 +202,33 @@ async fn the_catalogue_comes_from_the_driver() {
         click_custom
             .get("idempotent")
             .and_then(|value| value.as_bool()),
+        Some(false)
+    );
+    let list_custom = registry
+        .get_tool("computer_list_windows")
+        .and_then(|tool| tool.metadata.clone())
+        .and_then(|metadata| metadata.custom_fields)
+        .expect("list_windows custom fields");
+    assert_eq!(
+        list_custom.get("idempotent").and_then(|value| value.as_bool()),
         Some(true)
+    );
+
+    // `end_session` is destructive to the driver because it tears down UI
+    // state, which is not data loss and not a reason to gate every call. The
+    // session tools are exempt from the merge, so it stays readable and open.
+    let end = registry.get_tool("computer_end_session").expect("end_session");
+    let metadata = end.metadata.as_ref().expect("metadata");
+    assert_eq!(metadata.risk_level, Some(ToolRiskLevel::ReadOnly));
+    assert_eq!(metadata.exposure, Some(ToolExposure::Direct));
+    assert_eq!(
+        metadata
+            .custom_fields
+            .as_ref()
+            .and_then(|custom| custom.get("requires_manual_gate"))
+            .and_then(|value| value.as_bool()),
+        None,
+        "ending a session must not ask a human"
     );
 
     let _ = std::fs::remove_dir_all(script.parent().expect("parent"));

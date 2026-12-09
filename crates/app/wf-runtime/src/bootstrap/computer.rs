@@ -13,12 +13,13 @@
 //! exists to avoid.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tracing::{info, warn};
 
 use wf_integration::component::{probe_binary_version, version_matches};
 use wf_integration::{
-    computer_server_config, resolve_computer_token, ComputerConfig, ComputerError,
+    computer_server_config, resolve_computer_token, ComputerBackend, ComputerConfig, ComputerError,
     DRIVER_SESSION_IDLE_TTL_MS,
 };
 use wf_tools::predefined::computer::{register_computer_tools, ComputerDriver};
@@ -69,26 +70,49 @@ async fn start(
     let manager = Arc::new(wf_tools::mcp::connection::McpConnectionManager::new(
         registry,
     ));
-    manager
-        .connect_server(&config.server_name, server_config)
-        .await
-        .map_err(|error| ComputerError::HandshakeFailed {
-            backend: config.backend.as_str(),
-            detail: error.to_string(),
-        })?;
+
+    // One budget covers the whole bring-up: the handshake and the catalogue
+    // read are what a `required` section promises, and a deadline the operator
+    // configured must not be spent twice.
+    let budget = Duration::from_millis(config.startup_timeout_ms);
+    let deadline = tokio::time::Instant::now() + budget;
+
+    match tokio::time::timeout_at(
+        deadline,
+        manager.connect_server(&config.server_name, server_config),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            return Err(ComputerError::HandshakeFailed {
+                backend: config.backend.as_str(),
+                detail: error.to_string(),
+            })
+        }
+        Err(_) => {
+            // Cancelling the connect leaves the entry registered but never
+            // connected; dropping it lets a retry start from a clean slate.
+            let _ = manager.disconnect(&config.server_name).await;
+            return Err(startup_timeout(config, "handshake"));
+        }
+    }
 
     let driver = ComputerDriver::new(
         Arc::clone(&manager),
         config.server_name.clone(),
         config.clone(),
     );
-    let tools = driver
-        .discover()
-        .await
-        .map_err(|error| ComputerError::HandshakeFailed {
-            backend: config.backend.as_str(),
-            detail: error.to_string(),
-        })?;
+    let tools = match tokio::time::timeout_at(deadline, driver.discover()).await {
+        Ok(Ok(tools)) => tools,
+        Ok(Err(error)) => {
+            return Err(ComputerError::HandshakeFailed {
+                backend: config.backend.as_str(),
+                detail: error.to_string(),
+            })
+        }
+        Err(_) => return Err(startup_timeout(config, "tool discovery")),
+    };
     if tools.is_empty() {
         return Err(ComputerError::CatalogEmpty {
             server: config.server_name.clone(),
@@ -127,6 +151,25 @@ async fn start(
     Ok(())
 }
 
+/// The failure an operator can act on: which phase ran out, over which
+/// target, and how long it was given.
+fn startup_timeout(config: &ComputerConfig, phase: &str) -> ComputerError {
+    let target = match config.backend {
+        ComputerBackend::Desktop => format!("binary '{}'", config.binary),
+        ComputerBackend::Container => format!(
+            "endpoint '{}'",
+            config.url.as_deref().unwrap_or("<no url configured>")
+        ),
+    };
+    ComputerError::HandshakeFailed {
+        backend: config.backend.as_str(),
+        detail: format!(
+            "{phase} did not finish within startupTimeoutMs = {}; {target}",
+            config.startup_timeout_ms
+        ),
+    }
+}
+
 /// Resolve the driver executable through the component store, then `PATH`.
 async fn resolve_binary(config: &ComputerConfig) -> Result<String, ComputerError> {
     let resolved = super::component::resolve_for(config.component_request())
@@ -158,7 +201,6 @@ async fn resolve_binary(config: &ComputerConfig) -> Result<String, ComputerError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wf_integration::ComputerBackend;
 
     async fn wire(config: ComputerConfig) -> Result<(), String> {
         let registry = Arc::new(ToolRegistry::new());
@@ -212,5 +254,53 @@ mod tests {
         .expect_err("required backend must fail");
         assert!(error.contains("required"), "{error}");
         assert!(error.contains("required = false"), "{error}");
+    }
+
+    /// A listener that accepts the connection and never answers: the handshake
+    /// cannot complete, so only the configured budget can end the attempt.
+    fn silent_endpoint() -> std::net::SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => held.push(stream),
+                    Err(_) => break,
+                }
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn a_silent_endpoint_fails_within_the_startup_budget() {
+        let addr = silent_endpoint();
+        let budget_ms: u64 = 400;
+        let started = std::time::Instant::now();
+        let error = wire(ComputerConfig {
+            enabled: true,
+            required: true,
+            backend: ComputerBackend::Container,
+            url: Some(format!("http://{addr}/mcp")),
+            startup_timeout_ms: budget_ms,
+            ..ComputerConfig::default()
+        })
+        .await
+        .expect_err("a silent endpoint must fail");
+        let elapsed = started.elapsed();
+        // The message has to name the phase, the target and the budget; an
+        // operator reading one log line should not have to guess which of the
+        // two phases ran out.
+        assert!(error.contains("startupTimeoutMs"), "{error}");
+        assert!(error.contains(&addr.to_string()), "{error}");
+        assert!(
+            elapsed >= Duration::from_millis(budget_ms * 8 / 10),
+            "failed before the budget expired: {elapsed:?}"
+        );
+        assert!(
+            elapsed <= Duration::from_millis(budget_ms * 12 / 10),
+            "overran the budget: {elapsed:?}"
+        );
     }
 }

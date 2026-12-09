@@ -115,8 +115,19 @@ const HIDDEN: &[&str] = &[
     "stop_recording",
 ];
 
-/// Static policy for a known tool, or the fail-closed default for a tool this
-/// table has never seen.
+/// Tools that describe the adapter's own session rather than the desktop.
+///
+/// They are exempt from the annotation merge: the driver marks them
+/// destructive because ending a session destroys UI state, which says nothing
+/// about data loss, and none of them touch the pointer or the keyboard.
+const SESSION_TOOLS: &[&str] = &[
+    "start_session",
+    "get_session",
+    "list_sessions",
+    "end_session",
+];
+
+/// Static policy for a known tool, or `None` when the table has never seen it.
 pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
     if CONTENT_FREE.contains(&name) {
         return Some(ComputerToolPolicy::new(
@@ -173,23 +184,78 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
 /// Policy for a discovered tool: the static table merged with what the driver
 /// advertises, taking the stricter answer on both axes.
 pub fn policy_for(name: &str, annotations: Option<&McpToolAnnotations>) -> ComputerToolPolicy {
+    let known = static_policy(name);
+    if SESSION_TOOLS.contains(&name) {
+        return known.unwrap_or_else(|| unlisted(annotations));
+    }
+
     let annotated = annotation_risk(annotations);
-    match static_policy(name) {
+    match known {
         // Absent hints say nothing, so the static table stands on its own; a
         // present hint can only raise the level.
-        Some(policy) => ComputerToolPolicy {
-            risk: annotated.map_or(policy.risk, |risk| stricter(policy.risk, risk)),
-            ..policy
-        },
-        // A tool this table has never seen: fail closed on every axis.
-        None => ComputerToolPolicy::new(
-            annotated.map_or(ToolRiskLevel::System, |risk| {
-                stricter(ToolRiskLevel::System, risk)
-            }),
-            ToolExposure::Discoverable,
-            true,
-            false,
-        ),
+        Some(policy) => {
+            report_drift(name, policy.risk, annotated);
+            ComputerToolPolicy {
+                risk: annotated.map_or(policy.risk, |risk| stricter(policy.risk, risk)),
+                // A tool the driver says is not read-only drives the desktop,
+                // whether or not the table lists it: two calls cannot share
+                // one cursor.
+                input: policy.input || drives_input(annotations),
+                ..policy
+            }
+        }
+        None => unlisted(annotations),
+    }
+}
+
+/// Policy for a tool this table has never seen.
+///
+/// Nothing is assumed: the risk stays at the top of the scale, the tool is
+/// reachable only through discovery, and every call is gated. Serialization
+/// follows the driver's own read-only claim, because a tool that was never
+/// classified is exactly the one that must not run beside another.
+fn unlisted(annotations: Option<&McpToolAnnotations>) -> ComputerToolPolicy {
+    ComputerToolPolicy::new(
+        ToolRiskLevel::System,
+        ToolExposure::Discoverable,
+        true,
+        drives_input(annotations),
+    )
+}
+
+/// Whether the driver's annotations claim the tool moves the pointer, the
+/// keyboard or a window.
+///
+/// Silence counts as movement: the read-only claim is the only one that can
+/// take a tool out of the input lane.
+fn drives_input(annotations: Option<&McpToolAnnotations>) -> bool {
+    annotations.and_then(|annotations| annotations.read_only) != Some(true)
+}
+
+/// Log where the driver's annotations disagree with the static table.
+///
+/// The table deliberately overrules a weaker claim (a screenshot is read-only
+/// for the driver and still the widest exposure here), so that direction is
+/// debug-level. A stronger claim means the table is stale for this driver
+/// version, which is worth a warning at startup.
+fn report_drift(name: &str, declared: ToolRiskLevel, annotated: Option<ToolRiskLevel>) {
+    let Some(annotated) = annotated else {
+        return;
+    };
+    if rank(annotated) > rank(declared) {
+        tracing::warn!(
+            tool = name,
+            declared = ?declared,
+            annotated = ?annotated,
+            "computer tool annotations raise the risk this table declares"
+        );
+    } else if annotated != declared {
+        tracing::debug!(
+            tool = name,
+            declared = ?declared,
+            annotated = ?annotated,
+            "the static policy overrides the driver's annotation"
+        );
     }
 }
 
@@ -198,13 +264,18 @@ pub fn policy_for(name: &str, annotations: Option<&McpToolAnnotations>) -> Compu
 /// `None` means the driver said nothing; it never means "safe". Tools that
 /// declare themselves read-only are the only ones whose claim can lower the
 /// static answer, and even then the static table still wins when stricter.
+///
+/// `destructive` means "this call has a physical side effect", which the
+/// driver sets on every tool that touches the desktop. That is an execution,
+/// not a system-level operation: the levels above it stay reserved for the
+/// irreversible entries of the static table.
 fn annotation_risk(annotations: Option<&McpToolAnnotations>) -> Option<ToolRiskLevel> {
     let annotations = annotations?;
     if annotations.read_only == Some(true) {
         return Some(ToolRiskLevel::ReadOnly);
     }
     if annotations.destructive == Some(true) {
-        return Some(ToolRiskLevel::System);
+        return Some(ToolRiskLevel::Execute);
     }
     if annotations.read_only == Some(false) {
         return Some(ToolRiskLevel::Execute);
@@ -296,10 +367,38 @@ mod tests {
     }
 
     #[test]
-    fn destructive_hint_raises_the_risk() {
+    fn destructive_hint_stays_below_the_system_level() {
+        // The driver marks every tool that touches the desktop destructive;
+        // treating that as a system-level operation flattens the whole ladder.
         let policy = policy_for("click", Some(&annotations(Some(false), Some(true))));
-        assert_eq!(policy.risk, ToolRiskLevel::System);
+        assert_eq!(policy.risk, ToolRiskLevel::Execute);
         assert!(policy.input);
+    }
+
+    #[test]
+    fn session_tools_ignore_the_driver_annotations() {
+        for name in ["start_session", "get_session", "list_sessions", "end_session"] {
+            let policy = policy_for(name, Some(&annotations(Some(false), Some(true))));
+            assert_eq!(policy.risk, ToolRiskLevel::ReadOnly, "{name}");
+            assert!(!policy.manual_gate, "{name}");
+            assert!(!policy.input, "{name}");
+            assert_eq!(policy.exposure, ToolExposure::Direct, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_tool_the_table_never_listed_is_still_serialized() {
+        // `double_click` is absent from the input table, yet the driver says
+        // it is not read-only, which is enough to keep it out of a parallel
+        // call. Silence is not a read-only claim either.
+        for annotations in [Some(annotations(Some(false), Some(true))), None] {
+            let policy = policy_for("double_click", annotations.as_ref());
+            assert!(policy.input);
+            assert_eq!(policy.exposure, ToolExposure::Discoverable);
+            assert!(policy.manual_gate);
+        }
+        let reads = policy_for("read_telemetry", Some(&annotations(Some(true), None)));
+        assert!(!reads.input);
     }
 
     #[test]

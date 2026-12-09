@@ -190,8 +190,10 @@ let result = gateway
   （显式配置必胜，provider 作用域用于同名模型消歧）；运行时 bootstrap 用 LiteLLM resolver 按模型名 best-effort
   回填（其 provider 命名空间与本地注册 id 不同，故只按模型名匹配）；
 - 插件贡献模型元数据时只发结构性字段，不要重复计价；新增 `ProviderCompat` 字段必须附带读取它的 codec 分支与测试。
-  现有 5 字段的消费点：`supports_developer_role`→OpenAI Chat 线角色、`supports_strict_mode`→Chat/Responses strict 标记、
-  `supports_mid_convo_system_messages`→Chat system 前置、`supports_long_cache_retention`→Anthropic ttl、`max_tokens_field`→Chat 输出上限字段。
+  现有 7 字段的消费点：`supports_developer_role`→OpenAI Chat 线角色、`supports_strict_mode`→Chat/Responses strict 标记、
+  `supports_mid_convo_system_messages`→Chat system 前置、`supports_long_cache_retention`→Anthropic ttl、
+  `supports_cache_control_on_tools`→Anthropic 工具断点、`tool_result_images`→Chat 工具结果图片的承载方式
+  （`followup_user` 默认 / `text_only` 逃生门）、`max_tokens_field`→Chat 输出上限字段。
 
 ## 9. 内置 OAuth 预设
 

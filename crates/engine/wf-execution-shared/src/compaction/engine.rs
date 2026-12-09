@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 use wf_types::config::limits::CompactionLimits;
-use wf_types::message::{CompactionState, Message, MessageView, SeqRange};
+use wf_types::message::{Anchor, CompactionState, Message, MessageView, SeqRange};
 
 /// Name of the built-in engine. It is always available and wraps the native
 /// decision, planning and summary pipeline.
@@ -62,6 +62,11 @@ pub struct CompactionCall<'a> {
     pub context_limit: u64,
     /// Conversation version the outcome must be anchored to.
     pub version: u64,
+    /// Live fold segments visible in the current projection, oldest first.
+    /// Engines that choose sequence intervals read the boundaries so their
+    /// replacements avoid straddling settled segments; the host still
+    /// normalizes every interval at write-back regardless of compliance.
+    pub fold_anchors: &'a [Anchor],
     /// Cancellation token shared with the execution.
     pub cancel: &'a CancellationToken,
 }
@@ -345,6 +350,7 @@ mod tests {
             messages: &[],
             history: &[],
             seqs: &[],
+            fold_anchors: &[],
             view: &MessageView::Full,
             state: &compaction_state_for_tests(),
             limits: &CompactionLimits::default(),
@@ -387,6 +393,7 @@ mod tests {
             messages: &[],
             history: &[],
             seqs: &[],
+            fold_anchors: &[],
             view: &MessageView::Full,
             state: &state,
             limits: &limits,

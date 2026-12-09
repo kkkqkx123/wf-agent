@@ -178,7 +178,9 @@ async fn drive_manual_view_signal(
             applied: false,
             kind: "view".to_string(),
             engine: Some(engine),
-            detail: format!("manual view signal not taken ({signal_outcome:?}); no flight anchored"),
+            detail: format!(
+                "manual view signal not taken ({signal_outcome:?}); no flight anchored"
+            ),
             pruned_anchors: Vec::new(),
             tokens_before: Some(hot),
             tokens_after: None,
@@ -285,6 +287,21 @@ pub async fn anchor_loop_range(
         })?;
     let anchor_id = {
         let mut session = entity.conversation().write().await;
+        // Manual anchors share backpressure with automatic compaction: a
+        // still anchored flight is about to land, and this append would bump
+        // the version and orphan it. Reject as busy so the caller retries
+        // after settle; an expired flight is cleared first like manual
+        // compression does.
+        if let Some(flight) = session.compression_flight() {
+            let version = session.conversation_version();
+            if wf_execution_shared::check_anchor(flight.version, version) {
+                return Err(ApiError::Validation(format!(
+                    "compression flight already anchored at version {version}; retry after settle"
+                )));
+            }
+            session.clear_pending_compaction();
+            session.end_compression_flight(flight.version);
+        }
         session
             .anchor_range(start_seq, end_seq, summary, author)
             .map_err(ApiError::Validation)?
@@ -323,11 +340,7 @@ pub async fn remove_loop_anchor(
         .ok_or_else(|| ApiError::ExecutionNotFound {
             id: loop_id.to_string(),
         })?;
-    let removed = entity
-        .conversation()
-        .write()
-        .await
-        .remove_anchor(anchor_id);
+    let removed = entity.conversation().write().await.remove_anchor(anchor_id);
     Ok(removed)
 }
 
@@ -473,5 +486,44 @@ mod tests {
             .await
             .expect("views listed")
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn anchored_flight_rejects_manual_anchor_until_stale() {
+        let (ctx, entity) = live_loop().await;
+        let version = entity.conversation().read().await.conversation_version();
+        entity
+            .conversation()
+            .write()
+            .await
+            .begin_compression_flight(version, false);
+        assert!(
+            anchor_loop_range(&ctx, "loop-anchors", 0, 1, "x".to_string(), "t".to_string())
+                .await
+                .is_err()
+        );
+        // A newer append invalidates the flight anchor, so the manual anchor
+        // clears the expired flight and lands.
+        entity
+            .conversation()
+            .write()
+            .await
+            .add_message(message("m4", "four"));
+        anchor_loop_range(
+            &ctx,
+            "loop-anchors",
+            0,
+            1,
+            "head".to_string(),
+            "t".to_string(),
+        )
+        .await
+        .expect("anchor accepted after stale flight");
+        assert!(entity
+            .conversation()
+            .read()
+            .await
+            .compression_flight()
+            .is_none());
     }
 }

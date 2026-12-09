@@ -483,7 +483,10 @@ fn replace_range_narrows_view_and_records_archive() {
     assert_eq!(session.history().len(), 5, "raw history is append-only");
     let view = session.view_messages();
     assert_eq!(view.len(), 2);
-    assert_eq!(view[0], summary);
+    // The stored auto summary carries the fold marker binding it to its
+    // anchor, so only identity and text are compared here.
+    assert_eq!(view[0].id, summary.id);
+    assert_eq!(text_of(&view[0]), "summary of 0..2");
     assert_eq!(text_of(&view[1]), "message 3");
     assert!(session.conversation_version() > version);
     assert_eq!(
@@ -503,8 +506,12 @@ fn replace_range_rejects_inverted_or_unknown_sequences() {
     let before = session.conversation_version();
     let summary = system_text("s".to_string());
     // Inverted range and unknown sequence are both rejected without a write.
-    assert!(session.replace_range_with_view(1, 0, summary.clone(), "x").is_none());
-    assert!(session.replace_range_with_view(0, 99, summary, "x").is_none());
+    assert!(session
+        .replace_range_with_view(1, 0, summary.clone(), "x")
+        .is_none());
+    assert!(session
+        .replace_range_with_view(0, 99, summary, "x")
+        .is_none());
     assert_eq!(session.conversation_version(), before);
     assert_eq!(session.history().len(), 2);
     assert!(session.state.compaction.replacement_archives.is_empty());
@@ -595,13 +602,72 @@ fn auto_replace_prunes_covered_anchors_and_composes_with_later_ones() {
     let pruned = session.replace_range_with_view(0, 1, user("auto"), "archive");
     assert_eq!(pruned, Some(vec![first_id]));
 
-    // The covered manual anchor is gone; the later one composes after the head.
-    assert_eq!(session.anchors().len(), 1);
+    // The covered manual anchor is gone; the later one composes after the
+    // head auto segment in the unified fold table.
+    assert_eq!(session.anchors().len(), 2);
+    assert!(session.anchors()[0].is_auto() || session.anchors()[1].is_auto());
     let view = session.view_messages();
     assert_eq!(view.len(), 3);
     assert_eq!(text_of(&view[0]), "auto");
     assert_eq!(text_of(&view[1]), "third settled");
     assert_eq!(text_of(&view[2]), "four");
+}
+
+#[test]
+fn auto_replace_absorbs_straddling_anchor() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three", "four"] {
+        session.add_message(user(text));
+    }
+    let manual_id = session
+        .anchor_range(0, 1, "head settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    // The new interval starts inside the manual one, so the interval expands
+    // to absorb it instead of double-covering the shared sequence.
+    let pruned = session.replace_range_with_view(1, 2, user("auto"), "archive");
+    assert_eq!(pruned, Some(vec![manual_id]));
+    assert_eq!(session.anchors().len(), 1);
+    let auto = &session.anchors()[0];
+    assert!(auto.is_auto());
+    assert_eq!(auto.seq_range(), Some((0, 2)));
+}
+
+#[test]
+fn auto_replace_rejected_when_covered_by_settled_anchor() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three", "four"] {
+        session.add_message(user(text));
+    }
+    session
+        .anchor_range(0, 2, "head settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    let before = session.history().len();
+    assert!(session.replace_range_with_view(1, 1, user("auto"), "archive").is_none());
+    assert_eq!(session.anchors().len(), 1);
+    assert_eq!(session.history().len(), before);
+}
+
+#[test]
+fn handoff_exit_rebuilds_manual_segments() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three"] {
+        session.add_message(user(text));
+    }
+    session
+        .anchor_range(0, 1, "head settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    session.enter_handoff(
+        system_text("handoff".to_string()),
+        Vec::new(),
+        "test",
+        None,
+        2,
+    );
+    assert_eq!(session.compaction_mode(), CompactionMode::Handoff);
+    assert!(session.try_exit_handoff(0, 2));
+    assert_eq!(session.compaction_mode(), CompactionMode::Normal);
+    let view = session.view_messages();
+    assert!(view.iter().any(|m| text_of(m) == "head settled"));
 }
 
 fn text_of(message: &Message) -> String {

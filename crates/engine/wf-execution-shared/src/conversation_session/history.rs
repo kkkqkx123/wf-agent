@@ -79,9 +79,9 @@ impl ConversationSession {
     /// replacement only after its own shrink-proof gate passes.
     ///
     /// Returns the pruned segment ids on success (`None` when either bound
-    /// is not a real session sequence or the interval is inverted). Fully
-    /// covered old segments are pruned and reported so callers can notify;
-    /// later segments compose after the new auto segment.
+    /// is not a real session sequence, the interval is inverted, or a
+    /// settled segment already covers the interval). Straddling segments are
+    /// absorbed by expanding the interval and reported for notification.
     pub fn replace_range_with_view(
         &mut self,
         start_seq: u64,
@@ -98,33 +98,44 @@ impl ConversationSession {
             return None;
         }
         let summary_text = wf_types::message::text_of_content(&summary.content);
+        // Normalize the engine interval against the live fold table: absorb
+        // straddling segments so the claim matches the summarized content,
+        // and reject when a settled segment already covers the interval.
+        let snap = wf_types::message::anchors::snap_fold_interval(
+            &self.state.anchors,
+            start_seq,
+            end_seq,
+        );
+        if !snap.covering.is_empty() {
+            tracing::warn!(
+                start_seq = start_seq,
+                end_seq = end_seq,
+                covering = ?snap.covering,
+                "replacement interval is covered by settled fold segments; rejected"
+            );
+            return None;
+        }
+        let (start_seq, end_seq) = (snap.start_seq, snap.end_seq);
         let anchor_id = wf_common::generate_id();
         let mut summary = summary;
         summary.metadata = Some(std::collections::HashMap::from([(
             ANCHOR_ID_METADATA_KEY.to_string(),
             serde_json::Value::String(anchor_id.clone()),
         )]));
-        let summary_id = summary.id.clone();
-        let _ = summary_id;
         self.state.messages.push(summary);
         self.state.seqs.push(self.state.next_seq);
         self.state.next_seq = self.state.next_seq.saturating_add(1);
         let mut pruned = Vec::new();
         self.state.anchors.retain(|anchor| {
-            let covered = anchor
-                .seq_range()
-                .is_some_and(|(_, end)| end <= end_seq);
-            if covered {
+            let absorbed = snap.absorbed.iter().any(|id| id == &anchor.id);
+            if absorbed {
                 pruned.push(anchor.id.clone());
             }
-            !covered
+            !absorbed
         });
         self.state.anchors.push(wf_types::message::Anchor {
             id: anchor_id,
-            position: wf_types::message::anchors::AnchorPosition::SeqRange {
-                start_seq,
-                end_seq,
-            },
+            position: wf_types::message::anchors::AnchorPosition::SeqRange { start_seq, end_seq },
             summary: summary_text,
             author: "system".to_string(),
             created_at: wf_common::now(),
@@ -134,9 +145,10 @@ impl ConversationSession {
             if !block.active {
                 continue;
             }
-            let overlaps = block.spans.iter().any(|span| {
-                start_seq <= span.end && span.start <= end_seq
-            });
+            let overlaps = block
+                .spans
+                .iter()
+                .any(|span| start_seq <= span.end && span.start <= end_seq);
             if overlaps {
                 block.active = false;
             }

@@ -165,11 +165,14 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
             }
         };
         let view = wf_types::message::MessageView::Full;
+        let fold_anchors =
+            crate::message_context::context_anchors(&ctx.variables, &target);
         let call = wf_execution_shared::CompactionCall {
             execution_id: &ctx.execution_id,
             messages: &request.messages,
             history: &history,
             seqs: &seqs,
+            fold_anchors: &fold_anchors,
             view: &view,
             state: &state,
             limits: &limits,
@@ -201,11 +204,14 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                 (plan.items, directive)
             }
             Ok(wf_execution_shared::CompactionOutcome::Replace(replacement)) => {
+                let fold_anchors_for_proof =
+                    crate::message_context::context_anchors(&ctx.variables, &target);
                 let call_for_proof = wf_execution_shared::CompactionCall {
                     execution_id: &ctx.execution_id,
                     messages: &request.messages,
                     history: &history,
                     seqs: &seqs,
+                    fold_anchors: &fold_anchors_for_proof,
                     view: &view,
                     state: &state,
                     limits: &limits,
@@ -224,11 +230,27 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                 )
                 .is_ok()
                 {
-                    crate::message_context::apply_engine_replacement(
+                    match crate::message_context::apply_engine_replacement(
                         &ctx.variables,
                         &target,
                         replacement.as_ref(),
-                    );
+                    ) {
+                        Some(pruned) if !pruned.is_empty() => {
+                            tracing::info!(
+                                target = %target,
+                                pruned = ?pruned,
+                                "compaction replacement pruned {} fold segments",
+                                pruned.len()
+                            );
+                        }
+                        None => {
+                            tracing::warn!(
+                                target = %target,
+                                "compaction replacement covered by settled anchors; rejected"
+                            );
+                        }
+                        _ => {}
+                    }
                 }
                 (Vec::new(), String::new())
             }

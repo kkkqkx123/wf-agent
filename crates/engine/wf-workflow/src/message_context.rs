@@ -1014,32 +1014,86 @@ pub fn apply_block_outcomes(
     true
 }
 
-/// Apply one engine destructive replacement to a named array. Keeps
-/// messages outside the covered sequence range, prepends the summary,
-/// re-registers the active view, records the archive reference and
-/// refreshes the cached hot estimate. Shared by the planned and forced
-/// paths so both write back through one range rule.
+/// Apply one engine destructive replacement to a named array and record it
+/// as an automatic fold segment: the interval is snapped to the live fold
+/// table, absorbed segments are pruned, and the active array is rebuilt in
+/// interval order from the full history plus the new auto segment. Mirrors
+/// the agent session write-back so both hosts project identically.
+///
+/// Returns the absorbed segment ids, or `None` when a settled segment
+/// already covers the interval and the replacement is rejected.
 pub fn apply_engine_replacement(
     variables: &DashMap<String, Value>,
     context_id: &str,
     replacement: &wf_execution_shared::Replacement,
-) {
-    let active = get_context(variables, context_id);
-    let active_seqs = active_seqs(variables, context_id);
-    let mut kept = Vec::new();
-    for (message, seq) in active.iter().zip(active_seqs.iter()) {
-        if *seq < replacement.start_seq || *seq > replacement.end_seq {
-            kept.push(message.clone());
-        }
-    }
-    let mut next = Vec::with_capacity(kept.len().saturating_add(1));
-    next.push(replacement.summary.clone());
-    next.extend(kept);
-    register_context(variables, context_id, next);
-    let mut state = compaction_state(variables, context_id);
-    state.replacement_archives.push((
+) -> Option<Vec<String>> {
+    use wf_types::message::anchors::{Anchor, AnchorPosition};
+    // Normalize the engine interval against the live fold table, sharing
+    // the agent classification: absorb straddlers, reject covering writes.
+    let snap = wf_types::message::anchors::snap_fold_interval(
+        &context_anchors(variables, context_id),
         replacement.start_seq,
         replacement.end_seq,
+    );
+    if !snap.covering.is_empty() {
+        tracing::warn!(
+            context_id = %context_id,
+            start_seq = replacement.start_seq,
+            end_seq = replacement.end_seq,
+            covering = ?snap.covering,
+            "replacement interval is covered by settled fold segments; rejected"
+        );
+        return None;
+    }
+    let (start_seq, end_seq) = (snap.start_seq, snap.end_seq);
+    // Deactivate blocks overlapping the snapped interval, mirroring the
+    // agent write-back so one interval is never represented twice.
+    let mut state = compaction_state(variables, context_id);
+    for block in state.blocks.iter_mut() {
+        if !block.active {
+            continue;
+        }
+        let overlaps = block
+            .spans
+            .iter()
+            .any(|span| start_seq <= span.end && span.start <= end_seq);
+        if overlaps {
+            block.active = false;
+        }
+    }
+    state.blocks.retain(|block| block.active);
+    store_compaction_state(variables, context_id, &state);
+    // Mint the auto segment and bind the summary to it before rebuilding,
+    // following the manual anchor path: the fresh summary is spliced in
+    // for its anchor instead of resolved from history.
+    let anchor_id = wf_common::generate_id();
+    let mut summary = replacement.summary.clone();
+    summary.metadata = Some(std::collections::HashMap::from([(
+        ANCHOR_ID_METADATA_KEY.to_string(),
+        serde_json::Value::String(anchor_id.clone()),
+    )]));
+    let summary_text = wf_types::message::text_of_content(&summary.content);
+    let mut anchors = context_anchors(variables, context_id);
+    anchors.retain(|anchor| !snap.absorbed.iter().any(|id| id == &anchor.id));
+    anchors.push(Anchor {
+        id: anchor_id,
+        position: AnchorPosition::SeqRange { start_seq, end_seq },
+        summary: summary_text,
+        author: "system".to_string(),
+        created_at: wf_common::now(),
+        origin: wf_types::message::anchors::AnchorOrigin::Auto,
+    });
+    store_context_anchors(variables, context_id, &anchors);
+    let (history, seqs) = history_with_seqs(variables, context_id);
+    register_context(
+        variables,
+        context_id,
+        rebuilt_active(&history, &seqs, &anchors, Some(summary)),
+    );
+    let mut state = compaction_state(variables, context_id);
+    state.replacement_archives.push((
+        start_seq,
+        end_seq,
         replacement.archive_ref.clone(),
     ));
     state.pending_plan.clear();
@@ -1048,6 +1102,7 @@ pub fn apply_engine_replacement(
     state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
     state.dirty = false;
     store_compaction_state(variables, context_id, &state);
+    Some(snap.absorbed)
 }
 
 /// Deactivate the oldest active block and prune its summary from the
@@ -1530,6 +1585,29 @@ pub fn anchor_context_range(
     if start_seq > end_seq {
         return Err("anchor range is inverted".to_string());
     }
+    // Manual anchors share backpressure with automatic compaction: a still
+    // anchored flight means its result is about to land, and this append
+    // would bump the version and orphan it. Reject as busy so the caller
+    // retries after settle; stale flights are left for the emitter paths.
+    let version = ledger(variables).version(&normalize_id(context_id));
+    if let Some(state_value) = variables
+        .get(super::handler::llm::token_budget::TRACKER_STATE_KEY)
+        .map(|entry| entry.clone())
+    {
+        if let Ok(state) =
+            serde_json::from_value::<wf_execution_shared::TokenTrackerState>(state_value)
+        {
+            let anchored = state
+                .compression_flights
+                .get(&normalize_id(context_id))
+                .is_some_and(|flight| wf_execution_shared::check_anchor(flight.version, version));
+            if anchored {
+                return Err(format!(
+                    "compression flight already anchored at version {version}; retry after settle"
+                ));
+            }
+        }
+    }
     let (history, seqs) = history_with_seqs(variables, context_id);
     if !seqs.contains(&start_seq) || !seqs.contains(&end_seq) {
         return Err("anchor range is not an array sequence range".to_string());
@@ -1682,8 +1760,8 @@ fn rebuilt_active(
 #[cfg(test)]
 mod anchor_tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
     use wf_types::message::{MessageContentValue, MessageRole};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1_000_000);
@@ -1759,6 +1837,140 @@ mod anchor_tests {
     }
 
     #[test]
+    fn engine_replacement_records_auto_segment_in_range_order() {
+        let vars = Arc::new(DashMap::new());
+        append_context(
+            &vars,
+            "array",
+            vec![
+                msg(MessageRole::User, "one"),
+                msg(MessageRole::User, "two"),
+                msg(MessageRole::User, "three"),
+            ],
+        );
+        anchor_context_range(&vars, "array", 0, 0, "first".to_string(), "t".to_string())
+            .expect("anchor accepted");
+        anchor_context_range(&vars, "array", 2, 2, "third".to_string(), "t".to_string())
+            .expect("anchor accepted");
+        let first_id = context_anchors(&vars, "array")[0].id.clone();
+        let replacement = wf_execution_shared::Replacement {
+            start_seq: 0,
+            end_seq: 1,
+            summary: msg(MessageRole::Assistant, "auto"),
+            archive_ref: "archive://0-1".to_string(),
+            proof_hint: wf_execution_shared::ShrinkProof {
+                old_tokens: 100,
+                new_tokens: 10,
+            },
+        };
+        let pruned = apply_engine_replacement(&vars, "array", &replacement)
+            .expect("replacement applied");
+        assert_eq!(pruned, vec![first_id]);
+        // The contained manual is gone; the auto segment joins the table and
+        // the later manual composes after it in interval order.
+        let anchors = context_anchors(&vars, "array");
+        assert_eq!(anchors.len(), 2);
+        let auto = anchors
+            .iter()
+            .find(|anchor| anchor.is_auto())
+            .expect("auto segment recorded");
+        assert_eq!(auto.seq_range(), Some((0, 1)));
+        let active = get_context(&vars, "array");
+        assert_eq!(text_of(&active[0]), "auto");
+        assert!(active.iter().any(|message| text_of(message) == "third"));
+    }
+
+    #[test]
+    fn engine_replacement_rejected_when_covered_by_settled_anchor() {
+        let vars = Arc::new(DashMap::new());
+        append_context(
+            &vars,
+            "array",
+            vec![
+                msg(MessageRole::User, "one"),
+                msg(MessageRole::User, "two"),
+                msg(MessageRole::User, "three"),
+            ],
+        );
+        anchor_context_range(&vars, "array", 0, 2, "all settled".to_string(), "t".to_string())
+            .expect("anchor accepted");
+        let replacement = wf_execution_shared::Replacement {
+            start_seq: 1,
+            end_seq: 1,
+            summary: msg(MessageRole::Assistant, "auto"),
+            archive_ref: "archive://1-1".to_string(),
+            proof_hint: wf_execution_shared::ShrinkProof {
+                old_tokens: 100,
+                new_tokens: 10,
+            },
+        };
+        assert!(apply_engine_replacement(&vars, "array", &replacement).is_none());
+        assert_eq!(context_anchors(&vars, "array").len(), 1);
+    }
+
+    #[test]
+    fn engine_replacement_deactivates_overlapping_blocks() {
+        let vars = Arc::new(DashMap::new());
+        append_context(
+            &vars,
+            "array",
+            vec![
+                msg(MessageRole::User, "one"),
+                msg(MessageRole::User, "two"),
+                msg(MessageRole::User, "three"),
+            ],
+        );
+        sync_array_blocks(
+            &vars,
+            "array",
+            200_000,
+            &wf_types::config::limits::CompactionLimits::default(),
+        );
+        assert!(!compaction_state(&vars, "array").blocks.is_empty());
+        let replacement = wf_execution_shared::Replacement {
+            start_seq: 0,
+            end_seq: 1,
+            summary: msg(MessageRole::Assistant, "auto"),
+            archive_ref: "archive://0-1".to_string(),
+            proof_hint: wf_execution_shared::ShrinkProof {
+                old_tokens: 100,
+                new_tokens: 10,
+            },
+        };
+        apply_engine_replacement(&vars, "array", &replacement)
+            .expect("replacement applied");
+        assert!(compaction_state(&vars, "array").blocks.is_empty());
+    }
+
+    #[test]
+    fn anchored_flight_rejects_manual_anchor() {
+        let vars = Arc::new(DashMap::new());
+        append_context(&vars, "array", vec![msg(MessageRole::User, "one")]);
+        let version = array_version(&vars, "array");
+        let mut state = wf_execution_shared::TokenTrackerState::default();
+        state.compression_flights.insert(
+            "array".to_string(),
+            wf_execution_shared::CompressionFlight {
+                version,
+                started_at_ms: wf_common::now(),
+                forced: false,
+            },
+        );
+        vars.insert(
+            crate::handler::llm::token_budget::TRACKER_STATE_KEY.to_string(),
+            serde_json::to_value(&state).expect("tracker state serializes"),
+        );
+        assert!(
+            anchor_context_range(&vars, "array", 0, 0, "x".to_string(), "t".to_string(),).is_err()
+        );
+        // A newer append moves the version past the flight anchor, so the
+        // manual anchor proceeds without clearing emitter-owned state.
+        append_context(&vars, "array", vec![msg(MessageRole::User, "two")]);
+        anchor_context_range(&vars, "array", 0, 0, "head".to_string(), "t".to_string())
+            .expect("anchor accepted after stale flight");
+    }
+
+    #[test]
     fn message_ids_resolve_to_stable_sequence_ranges() {
         let vars = Arc::new(DashMap::new());
         append_context(
@@ -1776,7 +1988,10 @@ mod anchor_tests {
             message_seq_range(&history, &seqs, Some(&ids[0]), &ids[1]),
             Ok((0, 1))
         );
-        assert_eq!(message_seq_range(&history, &seqs, None, &ids[2]), Ok((0, 2)));
+        assert_eq!(
+            message_seq_range(&history, &seqs, None, &ids[2]),
+            Ok((0, 2))
+        );
         assert!(message_seq_range(&history, &seqs, Some(&ids[2]), &ids[0]).is_err());
         assert!(message_seq_range(&history, &seqs, None, "missing").is_err());
         assert_eq!(message_id_of_seq(&history, &seqs, 1), Some(ids[1].clone()));

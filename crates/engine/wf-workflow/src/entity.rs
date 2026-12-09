@@ -305,12 +305,14 @@ impl WorkflowExecutionEntity {
         let active_seqs = crate::message_context::active_seqs(&variables, context_id);
         let state = crate::message_context::compaction_state(&variables, context_id);
         let view = crate::message_context::synthetic_view_for_active(&active, &active_seqs, &state);
+        let fold_anchors = crate::message_context::context_anchors(&variables, context_id);
         let cancel = self.cancellation.clone();
         let call = wf_execution_shared::CompactionCall {
             execution_id: &self.id,
             messages: &active,
             history: &history,
             seqs: &seqs,
+            fold_anchors: &fold_anchors,
             view: &view,
             state: &state,
             limits: &limits,

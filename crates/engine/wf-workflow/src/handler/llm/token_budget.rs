@@ -210,11 +210,13 @@ async fn plan_with_engine_on_variables(
     let active_seq_list = message_context::active_seqs(variables, context_id);
     let state = message_context::compaction_state(variables, context_id);
     let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
+    let fold_anchors = message_context::context_anchors(variables, context_id);
     let call = wf_execution_shared::CompactionCall {
         execution_id,
         messages: &active,
         history: &history,
         seqs: &seqs,
+        fold_anchors: &fold_anchors,
         view: &view,
         state: &state,
         limits,
@@ -255,7 +257,23 @@ async fn plan_with_engine_on_variables(
             );
             match proof {
                 Ok(_) => {
-                    apply_engine_replacement(variables, context_id, replacement.as_ref());
+                    match apply_engine_replacement(variables, context_id, replacement.as_ref()) {
+                        Some(pruned) if !pruned.is_empty() => {
+                            tracing::info!(
+                                context_id = %context_id,
+                                pruned = ?pruned,
+                                "compaction replacement pruned {} fold segments",
+                                pruned.len()
+                            );
+                        }
+                        None => {
+                            tracing::warn!(
+                                context_id = %context_id,
+                                "compaction replacement covered by settled anchors; rejected"
+                            );
+                        }
+                        _ => {}
+                    }
                 }
                 Err(e) => {
                     tracing::warn!("compaction replacement rejected: {e}");
@@ -270,8 +288,8 @@ fn apply_engine_replacement(
     variables: &dashmap::DashMap<String, serde_json::Value>,
     context_id: &str,
     replacement: &wf_execution_shared::Replacement,
-) {
-    message_context::apply_engine_replacement(variables, context_id, replacement);
+) -> Option<Vec<String>> {
+    message_context::apply_engine_replacement(variables, context_id, replacement)
 }
 
 fn build_compact_plan(

@@ -210,6 +210,7 @@ impl AgentIterationCoordinator {
                 messages: &snapshot,
                 history: conversation.messages(),
                 seqs,
+                fold_anchors: conversation.anchors(),
                 view: conversation.active_view(),
                 state: conversation.compaction_state(),
                 limits: &limits,
@@ -392,7 +393,13 @@ impl AgentIterationCoordinator {
                 prompt_est as u64,
                 conversation.calibration_bias(),
             );
-            if conversation.try_exit_handoff(hot_probe) {
+            if conversation.try_exit_handoff(
+                hot_probe,
+                limits
+                    .recent_raw_turns
+                    .unwrap_or(wf_execution_shared::RECENT_RAW_TURNS_DEFAULT)
+                    .saturating_mul(2),
+            ) {
                 return;
             }
         }
@@ -447,6 +454,7 @@ impl AgentIterationCoordinator {
                         messages: &snapshot,
                         history: conversation.messages(),
                         seqs: conversation.message_seqs(),
+                        fold_anchors: conversation.anchors(),
                         view: conversation.active_view(),
                         state: conversation.compaction_state(),
                         limits: &limits,
@@ -478,6 +486,7 @@ impl AgentIterationCoordinator {
                                 messages: &snapshot,
                                 history: conversation.messages(),
                                 seqs: conversation.message_seqs(),
+                                fold_anchors: conversation.anchors(),
                                 view: conversation.active_view(),
                                 state: conversation.compaction_state(),
                                 limits: &limits,
@@ -497,31 +506,29 @@ impl AgentIterationCoordinator {
                         };
                         drop(conversation);
                         match proof {
-                            Ok(_proof) => {
-                                match crate::conversation_compression::apply_replacement(
-                                    entity.conversation(),
-                                    version,
-                                    replacement.as_ref(),
-                                )
-                                .await
-                                {
-                                    Some((_, pruned)) => {
-                                        if !pruned.is_empty() {
-                                            tracing::info!(
-                                                "compaction replacement pruned {} fold segments: {:?}",
-                                                pruned.len(),
-                                                pruned
-                                            );
-                                        }
-                                        self.boundary_checkpoint(
-                                            entity,
-                                            wf_types::checkpoint::CheckpointTiming::AfterCompression,
-                                        )
-                                        .await;
+                            Ok(_proof) => match crate::conversation_compression::apply_replacement(
+                                entity.conversation(),
+                                version,
+                                replacement.as_ref(),
+                            )
+                            .await
+                            {
+                                Some((_, pruned)) => {
+                                    if !pruned.is_empty() {
+                                        tracing::info!(
+                                            "compaction replacement pruned {} fold segments: {:?}",
+                                            pruned.len(),
+                                            pruned
+                                        );
                                     }
-                                    None => {}
+                                    self.boundary_checkpoint(
+                                        entity,
+                                        wf_types::checkpoint::CheckpointTiming::AfterCompression,
+                                    )
+                                    .await;
                                 }
-                            }
+                                None => {}
+                            },
                             Err(e) => {
                                 tracing::warn!("compaction replacement rejected: {e}");
                             }

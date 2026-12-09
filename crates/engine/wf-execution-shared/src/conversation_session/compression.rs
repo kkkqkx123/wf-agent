@@ -442,13 +442,16 @@ impl ConversationSession {
 
     /// Exit handoff once the hot view cooled back to target: the archived
     /// index stays for audit, but new appends resume normal compaction.
-    /// Returns whether the mode flipped.
-    pub fn try_exit_handoff(&mut self, hot_tokens: u64) -> bool {
+    /// The unified projection is rebuilt so manual segments hidden during
+    /// handoff become visible again. Returns whether the mode flipped.
+    pub fn try_exit_handoff(&mut self, hot_tokens: u64, recent_messages: usize) -> bool {
         if self.state.compaction.mode != CompactionMode::Handoff {
             return false;
         }
         if hot_tokens <= self.state.compaction.thresholds.h_target {
             self.state.compaction.mode = CompactionMode::Normal;
+            self.rebuild_projection(recent_messages);
+            self.refresh_hot_estimate();
             return true;
         }
         false

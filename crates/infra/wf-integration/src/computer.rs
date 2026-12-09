@@ -13,14 +13,18 @@
 
 pub mod config;
 pub mod error;
+pub mod readiness;
 pub mod resolve;
 
 pub use config::{
-    ComputerBackend, ComputerConfig, ComputerPermissionMode, ComputerTextMode,
+    ComputerBackend, ComputerConfig, ComputerGrantScope, ComputerPermissionMode, ComputerTextMode,
     DEFAULT_COMPUTER_BINARY, DEFAULT_COMPUTER_CALL_TIMEOUT_MS, DEFAULT_COMPUTER_COMPONENT,
     DEFAULT_COMPUTER_SERVER_NAME, DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS,
     DEFAULT_COMPUTER_STARTUP_TIMEOUT_MS, DRIVER_SESSION_IDLE_TTL_MS,
     MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,
 };
 pub use error::ComputerError;
+pub use readiness::{
+    new_readiness, ComputerReadiness, SharedComputerReadiness,
+};
 pub use resolve::{computer_server_config, resolve_computer_token};

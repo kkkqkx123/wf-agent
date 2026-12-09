@@ -127,6 +127,10 @@ pub struct Runtime {
     /// Live code-context service state. Shared with the API context so
     /// diagnostics read the same instance every consumer uses.
     pub(super) code_context_service: Option<wf_integration::SharedCodeContextService>,
+    /// Computer-use readiness written by the bootstrap and read by the API
+    /// diagnostics surface, so an optional backend that degraded can still
+    /// explain why no desktop tools are registered.
+    pub(super) computer_readiness: wf_integration::SharedComputerReadiness,
 }
 
 impl Runtime {

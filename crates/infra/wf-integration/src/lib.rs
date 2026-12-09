@@ -34,8 +34,9 @@ pub use code_context::{
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
 };
 pub use computer::{
-    computer_server_config, resolve_computer_token, ComputerBackend, ComputerConfig, ComputerError,
-    ComputerPermissionMode, ComputerTextMode, DEFAULT_COMPUTER_BINARY,
+    computer_server_config, new_readiness, resolve_computer_token, ComputerBackend, ComputerConfig,
+    ComputerError, ComputerGrantScope, ComputerPermissionMode, ComputerReadiness,
+    ComputerTextMode, SharedComputerReadiness, DEFAULT_COMPUTER_BINARY,
     DEFAULT_COMPUTER_CALL_TIMEOUT_MS, DEFAULT_COMPUTER_COMPONENT, DEFAULT_COMPUTER_SERVER_NAME,
     DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS, DEFAULT_COMPUTER_STARTUP_TIMEOUT_MS,
     DRIVER_SESSION_IDLE_TTL_MS, MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,

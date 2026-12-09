@@ -22,6 +22,19 @@ pub const EFFECT_SUSPECTED_NOOP: &str = "suspected_noop";
 /// The driver refused to act.
 pub const EFFECT_REFUSED: &str = "refused";
 
+/// Advice fields are clipped so a long driver hint cannot crowd out the rest
+/// of the marker line.
+const MARKER_FIELD_LIMIT: usize = 200;
+
+/// Clip a string to `limit` characters on a character boundary.
+fn clip(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(limit).collect();
+    format!("{head}...")
+}
+
 /// How far an action got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionEffect {
@@ -82,6 +95,12 @@ pub struct DriverOutcome {
     pub is_error: bool,
     pub error_code: Option<String>,
     pub summary: Option<String>,
+    /// The driver's safe recovery call, when it offered one. Kept verbatim so
+    /// the model can re-issue it; without this the most useful part of a
+    /// refused action never reaches the conversation.
+    pub next_call: Option<Value>,
+    /// Human-readable advice paired with `next_call` or a warning.
+    pub hint: Option<String>,
 }
 
 impl DriverOutcome {
@@ -104,6 +123,14 @@ impl DriverOutcome {
             .and_then(|value| value.get("summary"))
             .and_then(Value::as_str)
             .map(str::to_string);
+        let hint = structured
+            .and_then(|value| value.get("hint"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let next_call = structured
+            .and_then(|value| value.get("next_call"))
+            .filter(|value| value.is_object())
+            .cloned();
         let error_code = driver_error_code(result);
         Self {
             effect: ActionEffect::parse(effect),
@@ -115,6 +142,8 @@ impl DriverOutcome {
                 .unwrap_or(false),
             error_code,
             summary,
+            next_call,
+            hint,
         }
     }
 
@@ -124,11 +153,17 @@ impl DriverOutcome {
     }
 
     /// Compact one-line marker shown above the driver's own text. Empty when
-    /// the action was confirmed and used the background route, so the common
-    /// case costs nothing.
+    /// the action was confirmed, used the background route and offered no
+    /// recovery advice, so the common case costs nothing.
+    ///
+    /// A `hint` or `next_call` always makes the result notable: advice the
+    /// driver paid to compute is worthless if the model never sees it, and the
+    /// audit copy in `structuredContent` is not model-visible.
     pub fn marker(&self) -> Option<String> {
         let notable = self.effect != ActionEffect::Confirmed
-            || self.delivery.as_deref() == Some("foreground");
+            || self.delivery.as_deref() == Some("foreground")
+            || self.hint.is_some()
+            || self.next_call.is_some();
         if !notable {
             return None;
         }
@@ -141,6 +176,13 @@ impl DriverOutcome {
         }
         if self.effect.is_unverified() {
             parts.push("sent, not verified - confirm before relying on it".to_string());
+        }
+        if let Some(next) = &self.next_call {
+            let call = serde_json::to_string(next).unwrap_or_default();
+            parts.push(format!("next={}", clip(&call, MARKER_FIELD_LIMIT)));
+        }
+        if let Some(hint) = self.hint.as_deref() {
+            parts.push(format!("hint={}", clip(hint, MARKER_FIELD_LIMIT)));
         }
         Some(format!("[{}]", parts.join("; ")))
     }
@@ -180,19 +222,27 @@ pub fn failure_code_for_driver_code(code: Option<&str>) -> ToolFailureCode {
         return ToolFailureCode::ToolReported;
     };
     match code {
-        // The user is driving the desktop right now; waiting and retrying is
-        // the documented recovery.
-        "user_busy" => ToolFailureCode::Timeout,
+        // The user is driving the desktop right now, and the pid input lane is
+        // busy. Both mean "wait and retry"; neither is a permanent failure.
+        // `input_busy` is the driver's `Lane::Pid` refusal (tool.rs), and the
+        // adapter's own lane would otherwise let it through as a plain report.
+        "user_busy" | "input_busy" => ToolFailureCode::Timeout,
         // The OS permission is missing. Retrying cannot fix it.
         "permission_denied" | "permission_required" | "permissions_pending" => {
             ToolFailureCode::ScopeDenied
         }
-        // A configured policy refused the action.
-        "policy_denied" | "approval_denied" | "consent_denied" => ToolFailureCode::ApprovalDenied,
-        // The target is gone; re-observing is the fix.
-        "target_missing" | "target_unavailable" | "capture_not_found" => ToolFailureCode::NotFound,
+        // A configured policy refused the action. The driver sends policy
+        // refusals as MCP error text, not as a structured code, so the code
+        // form here only covers the cases that do cross the wire. `approval_denied`
+        // names the framework's own gate and stays unambiguous.
+        "approval_denied" | "consent_denied" => ToolFailureCode::ApprovalDenied,
+        // The target is gone or cannot be driven; re-observing is the fix.
+        // `window_target_not_found` comes from the Windows window tools and
+        // `element_disabled` from an interaction target the driver refused.
+        "target_missing" | "target_unavailable" | "capture_not_found"
+        | "window_target_not_found" | "element_disabled" => ToolFailureCode::NotFound,
         // A predicate or argument the driver cannot interpret.
-        "unsupported_predicate" | "invalid_predicate" | "param_invalid" => {
+        "unsupported_predicate" | "invalid_predicate" | "param_invalid" | "invalid_arguments" => {
             ToolFailureCode::ParamInvalid
         }
         // The transport, token or server is at fault.
@@ -391,8 +441,15 @@ mod tests {
             ToolFailureCode::ScopeDenied
         );
         assert_eq!(
-            failure_code_for_driver_code(Some("policy_denied")),
+            failure_code_for_driver_code(Some("approval_denied")),
             ToolFailureCode::ApprovalDenied
+        );
+        // `policy_denied` never reaches this map: the driver sends policy
+        // refusals as MCP error text, so an unrecognized code falls through
+        // to a plain report rather than masquerading as the framework gate.
+        assert_eq!(
+            failure_code_for_driver_code(Some("policy_denied")),
+            ToolFailureCode::ToolReported
         );
         assert_eq!(
             failure_code_for_driver_code(Some("target_missing")),
@@ -406,6 +463,82 @@ mod tests {
             failure_code_for_driver_code(None),
             ToolFailureCode::ToolReported
         );
+    }
+
+    #[test]
+    fn real_driver_codes_are_mapped() {
+        // Pid-lane contention and a busy user are both "wait and try again".
+        assert_eq!(
+            failure_code_for_driver_code(Some("input_busy")),
+            ToolFailureCode::Timeout
+        );
+        // A missing window or a disabled element is fixed by re-observing.
+        assert_eq!(
+            failure_code_for_driver_code(Some("window_target_not_found")),
+            ToolFailureCode::NotFound
+        );
+        assert_eq!(
+            failure_code_for_driver_code(Some("element_disabled")),
+            ToolFailureCode::NotFound
+        );
+        // A malformed argument is the caller's mistake, not a transient fault.
+        assert_eq!(
+            failure_code_for_driver_code(Some("invalid_arguments")),
+            ToolFailureCode::ParamInvalid
+        );
+        // A stale snapshot stays a report: the model chooses to re-observe.
+        assert_eq!(
+            failure_code_for_driver_code(Some("stale_element_token")),
+            ToolFailureCode::ToolReported
+        );
+    }
+
+    #[test]
+    fn recovery_hints_reach_the_marker() {
+        let result = json!({
+            "content": [{"type": "text", "text": "no drop landed"}],
+            "isError": true,
+            "structuredContent": {
+                "effect": "refused",
+                "hint": "try a route that is not a drag first",
+                "next_call": {"tool": "get_window_state", "arguments": {"pid": 811}},
+            },
+        });
+        let outcome = DriverOutcome::read(&result);
+        let marker = outcome.marker().expect("advice is notable");
+        assert!(marker.contains("hint=try a route"), "{marker}");
+        assert!(marker.contains("next="), "{marker}");
+        assert!(marker.contains("get_window_state"), "{marker}");
+    }
+
+    #[test]
+    fn a_confirmed_result_with_advice_is_still_marked() {
+        let result = json!({
+            "content": [],
+            "isError": false,
+            "structuredContent": {
+                "effect": "confirmed",
+                "delivery": {"mode": "background"},
+                "hint": "the window moved; verify the new bounds",
+            },
+        });
+        let outcome = DriverOutcome::read(&result);
+        assert!(outcome.marker().is_some(), "advice must not be dropped");
+    }
+
+    #[test]
+    fn long_hints_are_clipped_in_the_marker() {
+        let result = json!({
+            "content": [],
+            "isError": false,
+            "structuredContent": {
+                "effect": "confirmed",
+                "hint": "x".repeat(500),
+            },
+        });
+        let marker = DriverOutcome::read(&result).marker().expect("marked");
+        assert!(marker.contains("..."), "{marker}");
+        assert!(marker.len() < 300, "marker grew unbounded: {}", marker.len());
     }
 
     #[test]

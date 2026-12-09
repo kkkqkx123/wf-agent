@@ -1,0 +1,45 @@
+# Computer-use (desktop) backend configuration.
+#
+# `cua-driver` exposes the desktop through MCP. The adapter discovers the tool
+# catalogue at startup via tools/list and reuses the framework's tool registry,
+# so no tool names are hardcoded here. Copy the `[computer]` section into
+# tools.toml (the section name whitelist accepts `computer`).
+#
+# Processor: crate::processor::tools::resolve_computer_config()
+# Schema:    wf_integration::ComputerConfig
+
+[computer]
+enabled = false                         # nothing is registered while false
+required = true                         # true: startup fails; false: degrade with a recorded reason
+backend = "desktop"                     # desktop (stdio) | container (HTTP /mcp)
+
+# Desktop transport: the driver executable.
+binary = "cua-driver"                   # absolute path pins it; a bare name is a fallback only
+component = "cua-driver"                # component store id; "" disables the store
+component_version = "0.74.2"            # pin a version; omitted follows the store pointer
+require_component = false               # refuse the bare-name fallback
+
+# Container transport: connect to an already-running /mcp endpoint.
+# url = "http://127.0.0.1:9000/mcp"
+# token_env = "CUA_DRIVER_TOKEN"        # env var holding the bearer token
+# token_file = "/etc/wf/cua.token"      # alternative: read the token from a file
+
+# Driver policy and permissions.
+permission_mode = "standard"            # standard | bounded
+allow_unrestricted = false              # keeps CUA_DRIVER_DISABLE_UNRESTRICTED=1
+policy_file = "/etc/wf/cua-policy.yaml" # desktop: checked at config time; container: remote path
+telemetry = false                       # default injects DO_NOT_TRACK=1; true opts in
+grant_scope = "per_call"                # per_call | per_target | per_execution (wider = fewer prompts)
+
+# Observation policy.
+text_only = "auto"                      # auto | always (text only) | never (force images)
+
+# Tool surface. The catalogue comes from tools/list; these lists only narrow it.
+reveal_tools = []                       # the only way to reveal Hidden tools; NOT a whitelist
+                                        # (old spelling allow_tools still accepted for one version)
+deny_tools = []                         # deny wins over reveal_tools
+
+# Timeouts (milliseconds).
+session_idle_renewal_ms = 240000         # must stay below the driver's 5-minute idle TTL
+call_timeout_ms = 60000                 # per-call bound
+startup_timeout_ms = 15000              # handshake + discovery share one budget

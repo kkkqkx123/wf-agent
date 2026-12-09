@@ -17,29 +17,48 @@
 
 ## 0.1 实施进度
 
-本轮落地范围：**codec 三条 + P0 四条**，外加 CUA-005 的串行化半边（缺它则 CUA-002 的修复会在并发侧留下同样的洞）。
+分两轮落地，**19 条问题 + 3 条 codec 全部完成**（CUA-013 的预设本体按独立设计另排期，见 `tool-preset-design.md`）。
+
+### 第一轮：codec + P0
 
 | 条目 | 状态 | 落点 | 验证 |
 | --- | --- | --- | --- |
 | CUA-001 截图在 `openai_chat` 静默消失 | **已完成** | `llm-suite-types/src/message.rs`、`llm-suite-codec/src/codecs/openai_chat{,/messages}.rs` | `cargo test -p llm-suite-codec --test tool_result_media` 4/4 绿（`#[ignore]` 已删） |
 | CUA-002 `destructiveHint → System` | **已完成** | `predefined/computer/catalog.rs::annotation_risk` | `cargo test -p wf-tools --test computer_policy_snapshot` |
-| CUA-003 反事实桩数据 | **已完成** | `tests/computer_contract.rs` 桩注解改为 0.74.2 真实值；新增 `tests/fixtures/cua-driver-0.74.2-tools.json` + `tests/computer_policy_snapshot.rs` | 同上，10/10 绿 |
+| CUA-003 反事实桩数据 | **已完成** | `tests/computer_contract.rs` 桩注解改为 0.74.2 真实值；新增 `tests/fixtures/cua-driver-0.74.2-tools.json` + `tests/computer_policy_snapshot.rs` | 同上，10/10 → 11/11 绿 |
 | CUA-004 `startup_timeout_ms` 死配置 | **已完成** | `bootstrap/computer.rs` | `cargo test -p wf-runtime --lib` 198/198，含"静默端点按预算失败"用例 |
-| CUA-005 24 工具不持锁 | **部分完成**：串行化已按注解推导覆盖；**风险档仍留 `System`** | `catalog.rs::drives_input` / `unlisted` | 快照测试断言"未列出但声明写入的工具必须持锁" |
-| Codec-1（`tool_preset` 文档 §8） | **已完成**（同 CUA-001） | — | — |
-| Codec-2 `is_error` 无补偿 | **已完成** | `openai_chat/messages.rs::tool_body` | 失败结果带 `ERROR: ` 前缀；空 body 兜底为 `(the tool returned no text)` |
-| Codec-3 `fallback_text` 只处理图片 | **已完成** | `message.rs::withheld_media_note` | `FileInput` / `InputAudio` 各有一句占位 |
-| CUA-006 ~ CUA-019 | **未开始** | — | — |
+| Codec-1 / 2 / 3 | **已完成** | 图片旁挂 + `ERROR: ` 失败前缀 + 三类媒体占位 | 同 CUA-001 的 4 条测试 |
 
-**实测分布变化**（同一份 66 工具快照，`report_the_current_distribution` 输出）：
+### 第二轮：P1 + P2（用户 pull 后接续）
 
-| 指标 | 修复前 | 修复后 |
+| 条目 | 状态 | 落点 |
 | --- | --- | --- |
-| 风险 System / Execute / ReadOnly | 43 / 11 / 12 | 34 / 18 / 14 |
-| 持输入锁 | 13 | **43** |
-| 人审 | 57 | 57 |
+| CUA-005 风险档 | **已完成**：未分级写入工具 `System → Execute`（仍 Discovery-only + 人审 + 持锁） | `catalog.rs::unlisted` |
+| CUA-006 失败码 | **已完成**：`input_busy→Timeout`、`window_target_not_found`/`element_disabled→NotFound`、`invalid_arguments→ParamInvalid`；删不可达的 `policy_denied` 分支 | `effect.rs::failure_code_for_driver_code` |
+| CUA-007 重放语义 | **已完成**：`ComputerToolPolicy` 增 `replay`，`retry_safe` 与 risk 解耦 | `catalog.rs`、`computer.rs::register_computer_tools` |
+| CUA-008 partial | **已完成**：`effect=partial → PartialFailure`，先于 error code 判断 | `computer.rs::failure_code_for_outcome` |
+| CUA-009 policy_file | **已完成**：desktop 校验存在性/可读，container 只校验非空白 | `config.rs::validate` |
+| CUA-010 遥测 | **已完成**：`ComputerConfig.telemetry=false` 默认，恒注入 `DO_NOT_TRACK=1` | `config.rs::driver_env`、`wf-config`、`infrastructure.md` |
+| CUA-011 就绪状态 | **已完成**：`ComputerReadiness` 共享状态，bootstrap 写入，`/health` 暴露 `computer` 字段 | `wf-integration/computer/readiness.rs`、`ApiContext`、`health.rs` |
+| CUA-012 auto 语义 | **已完成**（改设计）：auto = 放行截图、由 codec 承载决定；装配期不再声称有能力链路 | 设计文档 §1/§4.1/§6 |
+| CUA-014 授权颗粒度 | **已完成（配置面）**：`grant_scope`（per_call 默认/per_target/per_execution），宽档在工具元数据留 `approval_scope`；审批层接线为后续 | `ComputerConfig`、`computer_tool`、`wf-config`、`infrastructure.md` |
+| CUA-015 next_call/hint | **已完成**：`DriverOutcome` 读 `hint`/`next_call`，marker 追加 `next=`/`hint=`（200 字截断） | `effect.rs::marker` |
+| CUA-016 模板/示例 | **已完成**：`[computer]` 注释块 + `config-examples/infrastructure/computer.toml` | `deploy/templates`、`config-examples` |
+| CUA-017 headers 脱敏 | **已完成**：手写 `Debug`，敏感 header 输出 `<redacted>`；`Serialize` 保留 | `wf-types/tool/mcp_connection.rs` |
+| CUA-018 会话并发/命名 | **已完成**：per-session async mutex；`allow_tools → reveal_tools`（旧名兼容一个版本） | `computer.rs::ensure_session`、`wf-config` |
+| CUA-019 设计文档 | **已完成**：6 处事实修正（输入锁/图片能力/verify_state/CLI 开关/Direct 数/warn） | `cua-computer-use-integration-design.md` |
 
-`System` 仍偏高的唯一原因是 CUA-005 的风险半边没做：19 个未分级工具保持 `System + Discoverable + 人审 + 持锁`，属失败关闭而非漏判。这条留给预设设计一起定档，不要在改 codec 的 PR 里顺手调。
+**验证**：`cargo check --workspace --all-targets` 通过；核心 crate 测试全绿（wf-tools 550+、wf-integration 127、wf-config 420、wf-types 178、wf-runtime 198、wf-server 369+1、两端集成测试 4+11）。`/health` 新增 `computer` 字段导致 OpenAPI 快照刷新，同时带入了仓库既有的 openapi 漂移（license / Anchor 字段），已随快照一并提交。
+
+**实测分布变化**（同一份 66 工具快照）：
+
+| 指标 | 修复前 | 第一轮后 | 第二轮后 |
+| --- | --- | --- | --- |
+| 风险 System / Execute / ReadOnly | 43 / 11 / 12 | 34 / 18 / 14 | **10 / 42 / 14** |
+| 持输入锁 | 13 | 43 | 43 |
+| 人审 | 57 | 57 | 57 |
+
+`Execute` 档从 11 涨到 42，是因为 CUA-005 把未分级工具从 `System` 降到 `Execute`；`System` 只剩 10（静态表显式列为快照类与不可逆 Hidden 工具），风险分级重新有了区分度。
 
 **实现时定下的四个口径**（后续 review 请按这四条对齐）：
 
@@ -269,7 +288,7 @@ manager.connect_server(&config.server_name, server_config).await
 
 ## 5. P1 逐条
 
-### CUA-005 24/66 工具落兜底：`System` + `Discoverable` + 不持锁 ◐ 串行化已修，风险档待定
+### CUA-005 24/66 工具落兜底：`System` + `Discoverable` + 不持锁 ✅ 已修
 
 【实测】走兜底的 24 个：`bring_to_front browser_click browser_dialog browser_download browser_motion_policy browser_navigate browser_pointer browser_prepare browser_select browser_set_input_files browser_type check_for_update double_click get_accessibility_tree get_browser_state get_recording_state mouse_button_down mouse_button_up mouse_drag page parallel_mouse_drag right_click set_value zoom`。
 
@@ -289,7 +308,7 @@ manager.connect_server(&config.server_name, server_config).await
 
 **验收**：快照测试断言 24 个兜底工具全部 `input == true`，且 `risk` 不再默认 `System`。
 
-### CUA-006 `input_busy` 未映射为可重试
+### CUA-006 `input_busy` 未映射为可重试 ✅ 已修
 
 `effect.rs::failure_code_for_driver_code` 认 `user_busy → Timeout`，但没有 `input_busy`——而 `input_busy` 恰恰是 `Lane::Pid` 冲突的拒绝码（【实测】`cua-driver-core/src/tool.rs:119`），语义就是"等一下再试"。现在它落到 `tool_reported_failure`，模型读到的是一条普通失败。
 
@@ -305,7 +324,7 @@ manager.connect_server(&config.server_name, server_config).await
 
 另外 `policy_denied` 这一支大概率不可达：driver 的策略拒绝走 MCP error 文本（`"Permission denied: user policy: ..."`）而非 `structuredContent.code`。要么删掉该分支并注明原因，要么按错误文本兜底——**建议删掉**，因为文本匹配会随着 driver 改文案而静默失效，而"策略拒绝"本该在启动前由 `policy_file` 决定（配合 CUA-009）。
 
-### CUA-007 `retry_safe` 用 `risk == ReadOnly` 代理
+### CUA-007 `retry_safe` 用 `risk == ReadOnly` 代理 ✅ 已修
 
 ```rust
 // crates/engine/wf-tools/src/predefined/computer.rs:458
@@ -323,7 +342,7 @@ let retry_safe = policy.risk == ToolRiskLevel::ReadOnly
 | --- | --- | --- |
 `retry_safe` 的计算随之改成 `policy.replay || annotations.idempotent == Some(true)`，与 `risk` 彻底解耦。这样 `get_window_state` / `get_desktop_state` 会话过期后能自动重取一次快照，而 `click` 依然不会被重放（`idempotent=false`）。
 
-### CUA-008 `effect=partial` 未映射 `partial_failure`
+### CUA-008 `effect=partial` 未映射 `partial_failure` ✅ 已修
 
 设计 §7 明确要求 `partial → partial_failure`（"模型修，不进熔断"）。现在按 `error.code == None` 取到 `tool_reported_failure`，而 `partial` 通常不带错误码，所以永远进不了 `partial_failure`。
 
@@ -331,13 +350,13 @@ let retry_safe = policy.risk == ToolRiskLevel::ReadOnly
 
 **验收**：单测喂 `{"effect":"partial"}`（无 error code），断言 `PartialFailure` 且 `is_failure()` 语义不触发熔断计数。
 
-### CUA-009 `policy_file` 不校验存在性
+### CUA-009 `policy_file` 不校验存在性 ✅ 已修
 
 `config.rs:207` 只查空白，`driver_env()` 直接把路径注入。设计与文档都写"文件不存在视为配置错误"。
 
 **改法**：`validate()` 对 `policy_file` 增加存在性与可读性检查（读一次 metadata 即可），错误信息带路径。按后端分支：`desktop` 校验本地文件，`http` 只校验非空白——策略文件在远端起作用，本地路径无意义。
 
-### CUA-010 默认开启遥测
+### CUA-010 默认开启遥测 ✅ 已修
 
 【实测】第一次运行 `cua-driver` 就打印：
 
@@ -352,7 +371,7 @@ Run `cua-driver telemetry disable` to stop it.
 
 配套：文档 `docs/config/infrastructure.md` 的 `[computer]` 段补一行"框架默认注入 `DO_NOT_TRACK=1`，需要上报时显式设 `telemetry = true`"；设计 §4.1 的"恒注入变量"表加进这条，与 `CUA_DRIVER_DISABLE_UNRESTRICTED` 并列。
 
-### CUA-011 `required=false` 降级无状态承载
+### CUA-011 `required=false` 降级无状态承载 ✅ 已修
 
 设计 §10 要求"降级为不注册 + 告警，**并在状态里留下未就绪原因**"。实现只 `warn!`。`wf-api` / `wf-server` / 前端对 `computer` 零命中，运维无法回答"这台机器为什么没有桌面工具"。
 
@@ -363,7 +382,7 @@ Run `cua-driver telemetry disable` to stop it.
 
 `reason` 复用 `ComputerError` 的变体名 + detail，别新造词汇。
 
-### CUA-012 `text_only=auto` 语义退化
+### CUA-012 `text_only=auto` 语义退化 ✅ 已修
 
 设计称 `auto` 的图片"是否最终投递由已有的按模型能力投递链路决定"。仓库里**不存在**逐请求按模型能力裁剪图片的代码：`supports_image()` 只出现在 `wf-chat/src/chat.rs::switch_profile` 的历史迁移路径。
 
@@ -380,13 +399,13 @@ Run `cua-driver telemetry disable` to stop it.
 
 ## 6. P2 逐条
 
-### CUA-013 Direct 档位成本
+### CUA-013 Direct 档位成本 ◐ 移交 `tool-preset-design.md`（预设本体另排期）
 
 【实测】27 个 Direct 工具 schema + description = 66,590 字符 ≈ **19k tokens/轮**，全量 66 个 ≈ 43k。这已经超过多数模型的单次工具预算的合理占比。
 
 **本条已升级为独立设计**：单纯调整 `catalog.rs` 的曝光表只能治一次（driver 加工具就复发），且实测 `Discoverable` 并不免费——单工具元数据行平均 915 字符 ≈ 261 tokens，把 66 个全转 `Discoverable` 仍有 17k/轮。真正的解法是按场景裁剪可用池，见 `docs/plan/tool-preset-design.md`（预设、四档 computer 场景、成本估算与预算告警）。实现时 `catalog.rs` 的曝光表退化为"预设未覆盖时的默认值"。
 
-### CUA-014 人审颗粒度
+### CUA-014 人审颗粒度 ✅ 已修
 
 【实测】18 个 Direct 工具 `manual_gate=true`，一个 20 步的桌面任务大约 40 次审批弹窗。设计把"观察也需人审"论证得很扎实（屏幕内容确实敏感），但**逐次**审批和"这个执行能不能读屏幕"是两个问题。
 
@@ -394,31 +413,31 @@ Run `cua-driver telemetry disable` to stop it.
 | --- | --- | --- |
 建议给 `[computer]` 增加会话级授权：本次执行内按 `target`（pid + window_id）一次性授权，复用 `path_grants` 的既有形态与 UX，避免新造审批概念。默认关闭（`[computer].grant_scope = "per_call" | "per_target" | "per_execution"`）。
 
-### CUA-015 `next_call` / `hint` 到不了模型
+### CUA-015 `next_call` / `hint` 到不了模型 ✅ 已修
 
 driver 的 `structuredContent` 除 `effect/route/delivery/summary` 外还有 `hint`、`next_call`、`escalation`、`evidence`、`committed`（`docs/action-result-contract.md`）。适配器把整个 `structuredContent` 塞进 `payload["driver"]` 保留审计，但 `tool_output::content_blocks` 只抬顶层键，`driver` 这个键不会进文本——于是"安全的重修调用"永远到不了模型。
 
 **改法**：marker 追加一行 `next=...` / `hint=...`（截断到 200 字符），审计字段保持不变。
 
-### CUA-016 部署模板缺 `[computer]`
+### CUA-016 部署模板缺 `[computer]` ✅ 已修
 
 `deploy/templates/infrastructure/tools.toml` 里有 `[shell]`、`[code_context]`、`[remote_tool]`，没有 `[computer]`；`config-examples/` 同样。段名白名单里有 `computer`，所以不会误判，但默认模板不带发现路径。
 
 **改法**：模板追加注释块（`enabled = false` + 三行说明 `backend` / `binary` / `required`），`config-examples/` 补一个 `computer.toml` 示例。
 
-### CUA-017 `headers` 明文参与 `Debug` / `Serialize`
+### CUA-017 `headers` 明文参与 `Debug` / `Serialize` ✅ 已修
 
 `McpStreamableHttpConfig.headers` 带 token，参与 `Debug` 与 `Serialize`。当前没有任何路径打印 server config（查过 `wf-api` / `wf-server` / 健康路径），所以**现在不漏**，但这是"靠没人打印"。
 
 **改法**：手写 `Debug`，`Authorization` / `*token*` / `*key*` 一律输出 `<redacted>`；`Serialize` 保留（配置回写需要），在 `McpServerStatusSnapshot` 里过滤。
 
-### CUA-018 会话并发与 `allow_tools` 命名
+### CUA-018 会话并发与 `allow_tools` 命名 ✅ 已修
 
 - `ensure_session` 无 per-session 锁，同一 execution 的两个观察调用会并发 `start_session`（driver 幂等，无害，但产生多余成对调用）。加一把 per-session `tokio::Mutex` 即可。
 - `forget_idle` 只在建会话时调用，语义上是"顺便清理"。要么改周期任务，要么在注释里写明这是有意的惰性清理。
 - `allow_tools` 实际是"给 Hidden 解禁"，不是白名单（`tool_allowed` 只处理 deny）。名字容易被读成白名单：只想开 `click` 的用户会得到 60+ 工具。建议改名 `reveal_tools`（保留旧名兼容一个版本），或至少在文档首行加粗说明。
 
-### CUA-019 设计文档需要修正的 6 处
+### CUA-019 设计文档需要修正的 6 处 ✅ 已修
 
 下表「位置」列均指**设计文档**的章节号，不是本文的章节号。
 

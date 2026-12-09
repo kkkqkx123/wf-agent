@@ -33,6 +33,7 @@ use crate::mcp::connection::McpConnectionManager;
 use crate::mcp::registration::convert_input_schema;
 use crate::mcp::rmcp_client::McpToolInfo;
 use crate::registry::ToolRegistry;
+use crate::tool_failure::ToolFailureCode;
 
 pub use catalog::{exposure_for, policy_for, static_policy, ComputerToolPolicy};
 pub use effect::{
@@ -90,6 +91,11 @@ pub struct ComputerDriver {
     config: ComputerConfig,
     sessions: Arc<SessionBook>,
     input_lock: Arc<tokio::sync::Mutex<()>>,
+    /// One async lock per session name. `ensure_session` is idempotent on the
+    /// driver, but two concurrent observations of the same execution would
+    /// still issue a redundant start/probe pair; serializing per session keeps
+    /// one call per state transition without blocking other executions.
+    session_locks: Arc<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl ComputerDriver {
@@ -107,6 +113,7 @@ impl ComputerDriver {
             config,
             sessions,
             input_lock: Arc::new(tokio::sync::Mutex::new(())),
+            session_locks: Arc::new(dashmap::DashMap::new()),
         }
     }
 
@@ -187,7 +194,7 @@ impl ComputerDriver {
         let driver_facts = result.get("structuredContent").cloned();
         if outcome.is_failure() {
             let message = failure_message(tool, &result, &outcome);
-            let code = effect::failure_code_for_driver_code(outcome.error_code.as_deref());
+            let code = failure_code_for_outcome(&outcome);
             return Ok(effect::call_payload(
                 blocks,
                 &outcome,
@@ -234,6 +241,16 @@ impl ComputerDriver {
         session: &str,
         cancellation: Option<&CancellationToken>,
     ) -> ToolResult<()> {
+        // Hold this session's lock across the whole transition: two callers
+        // for the same execution must not both decide "not active" and issue
+        // a redundant start. Clone the Arc so no DashMap guard lives across
+        // an await point.
+        let lock = self
+            .session_locks
+            .entry(session.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        let _guard = lock.lock().await;
         let token = cancellation.cloned();
         if self.sessions.is_active(session) {
             if !self.sessions.needs_probe(session) {
@@ -275,10 +292,28 @@ impl ComputerDriver {
             });
         }
         self.sessions.mark_active(session);
+        // Lazy cleanup on purpose: sessions are created far less often than
+        // they are used, and a periodic sweeper would add a timer and a task
+        // for the same bound. Every new session is a natural checkpoint, and
+        // a long-lived process with no new sessions has no entries to grow.
         self.sessions.forget_idle(Duration::from_millis(
             wf_integration::DRIVER_SESSION_IDLE_TTL_MS,
         ));
         Ok(())
+    }
+}
+
+/// Failure class for one driver outcome.
+///
+/// A partial action is not a plain failure: part of it took effect, so the
+/// model may repair it in place and the circuit breaker must not count it
+/// against the tool. `partial` usually carries no error code, so reading only
+/// the code never reached this class. The driver's own effect claim wins.
+fn failure_code_for_outcome(outcome: &DriverOutcome) -> ToolFailureCode {
+    if outcome.effect == effect::ActionEffect::Partial {
+        ToolFailureCode::PartialFailure
+    } else {
+        effect::failure_code_for_driver_code(outcome.error_code.as_deref())
     }
 }
 
@@ -327,6 +362,16 @@ fn computer_tool(info: &McpToolInfo, config: &ComputerConfig) -> (Tool, Computer
     let mut custom_fields = wf_types::Metadata::new();
     if policy.manual_gate {
         custom_fields.insert(MANUAL_GATE_KEY.to_string(), Value::Bool(true));
+        // Wider consent scopes are opt-in metadata for the approval layer.
+        // `per_call` is the default and adds nothing, so today's behaviour is
+        // byte-for-byte unchanged; the approval coordinator reads this to
+        // remember one grant per target/execution instead of asking again.
+        if config.grant_scope != wf_integration::ComputerGrantScope::PerCall {
+            custom_fields.insert(
+                "approval_scope".to_string(),
+                Value::String(config.grant_scope.as_str().to_string()),
+            );
+        }
     }
     // Driver hints that downstream policy needs and that the generic MCP tool
     // shape drops. Absent hints stay absent: a missing value never reads as
@@ -455,7 +500,12 @@ pub fn register_computer_tools(
             continue;
         }
         let (tool, policy) = computer_tool(info, &config);
-        let retry_safe = policy.risk == ToolRiskLevel::ReadOnly
+        // Replay is about whether re-issuing the same call is harmless, not
+        // about how severe its effects are. A screenshot is the widest
+        // information exposure and still safe to take twice; a click is mild
+        // yet must never be repeated. The table owns the read-only cases and
+        // the driver's idempotency hint owns the rest.
+        let retry_safe = policy.replay
             || info
                 .annotations
                 .as_ref()
@@ -558,6 +608,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_grant_scope_is_exposed_as_approval_metadata() {
+        let per_call = ComputerConfig::default();
+        let (tool, _) = computer_tool(&info("click", json!({"type": "object"})), &per_call);
+        let custom = tool
+            .metadata
+            .as_ref()
+            .and_then(|m| m.custom_fields.as_ref())
+            .expect("custom fields");
+        assert!(!custom.contains_key("approval_scope"));
+
+        let per_target = ComputerConfig {
+            grant_scope: wf_integration::ComputerGrantScope::PerTarget,
+            ..ComputerConfig::default()
+        };
+        let (tool, _) = computer_tool(&info("click", json!({"type": "object"})), &per_target);
+        let custom = tool
+            .metadata
+            .as_ref()
+            .and_then(|m| m.custom_fields.as_ref())
+            .expect("custom fields");
+        assert_eq!(
+            custom.get("approval_scope").and_then(Value::as_str),
+            Some("per_target")
+        );
+    }
+
+    #[test]
     fn content_free_tools_carry_no_gate() {
         let config = ComputerConfig::default();
         let (tool, _) = computer_tool(&info("get_screen_size", json!({"type": "object"})), &config);
@@ -632,5 +709,43 @@ mod tests {
         let driver = driver();
         assert_eq!(driver.server(), "computer");
         assert_eq!(driver.config().call_timeout_ms, 60_000);
+    }
+
+    #[test]
+    fn replay_is_decided_by_the_table_and_the_hint_not_by_risk() {
+        // A snapshot is the widest information exposure and still safe to
+        // re-take; its system-level risk says nothing about replay.
+        for name in ["get_window_state", "get_desktop_state", "list_windows"] {
+            let policy = static_policy(name).expect("observation in the table");
+            assert!(policy.replay, "{name} must be replayable after a lost session");
+        }
+        // A click is mild risk yet irreversible: only an explicit idempotency
+        // claim from the driver may put it in the replay set.
+        let click = static_policy("click").expect("click in the table");
+        assert!(!click.replay);
+        assert!(!static_policy("run_script").expect("hidden tool").replay);
+    }
+
+    #[test]
+    fn a_partial_effect_is_a_partial_failure_even_without_an_error_code() {
+        let result = json!({
+            "content": [{"type": "text", "text": "moved the window, resize pending"}],
+            "isError": true,
+            "structuredContent": {"effect": "partial", "summary": "partially applied"},
+        });
+        let outcome = DriverOutcome::read(&result);
+        assert!(outcome.error_code.is_none());
+        assert_eq!(failure_code_for_outcome(&outcome), ToolFailureCode::PartialFailure);
+    }
+
+    #[test]
+    fn a_refusal_without_partial_keeps_its_error_code() {
+        let result = json!({
+            "content": [],
+            "isError": true,
+            "structuredContent": {"effect": "refused", "code": "input_busy"},
+        });
+        let outcome = DriverOutcome::read(&result);
+        assert_eq!(failure_code_for_outcome(&outcome), ToolFailureCode::Timeout);
     }
 }

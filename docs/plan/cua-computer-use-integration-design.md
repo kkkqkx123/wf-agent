@@ -11,7 +11,7 @@
 2. `wf-integration::computer` 只做传输、配置、组件解析、凭据注入与错误分类；工具语义、风险、审批、会话编排在 `wf-tools::predefined::computer`；装配在 `wf-runtime`。这与 `remote_tool` 的 MCP 内化路径同构，不破 crate DAG。
 3. **不重塑 driver 的参数 schema**。工具面在装配期由 `tools/list` 发现，框架只加 id 前缀、描述、风险、曝光、审批、会话注入与结果语义。driver 的输入带跨字段约束（`click` 的 `target` 与 `x/y`/`element_token` 二选一、`deny_unknown_fields`），手写 domain schema 必然漂移。
 4. 走**内化**路径（`computer_*` 稳定 id），不走通用 `mcp_{server}__{tool}` 曝光：后者无法表达审批分级、会话策略与风险分级，且会与内化路径双重注册。
-5. 内容链路已就绪：MCP `image` 块会被转成富内容块并以 data URL 投递，`text/plain` 只截文本块。因此截图不需要额外改造就能进模型；要不要给图由 `[computer].text_only` 决定，而不是无条件给 driver 加 `--text-only`。
+5. 内容链路已就绪：MCP `image` 块会被转成富内容块并以 data URL 投递，`text/plain` 只截文本块。截图不需要额外改造就能进模型；`[computer].text_only` 只控制 driver 侧是否产出图（以及 OpenAI Chat 编码器如何承载），而不是无条件给 driver 加 `--text-only`。图片能否进模型取决于**编码器形态**（Chat 协议的 `tool` 消息不能内联图片，需旁挂到后续 `user` 消息；Anthropic / Responses / Gemini 可内联），由 codec 决定，装配期没有逐请求的模型能力过滤链路。
 6. 桌面形态的审批是**建议性 + 可审计**的边界，不是安全边界；真隔离（每 run 一容器/VM、独立 OS 用户）明确不在本轮范围，见 §9。
 
 ## 2. 接入面
@@ -32,7 +32,7 @@
 - 校验与批处理：`verify_state`、`run_steps`、`run_script`。
 - 光标、录制回放、视觉扩展：`get_agent_cursor_state`、`set_agent_cursor_*`、`start_recording`、`stop_recording`、`replay_trajectory`、`parse_visual_regions`、`install_*`。
 
-`launch_app`、`kill_app`、`verify_state`、`run_steps`、`get_config`/`set_config`、`check_permissions`、录制与视觉扩展由平台侧注册，不在 portable contract manifest 里——这是清单必须来自运行时发现的直接原因。
+`launch_app`、`kill_app`、`run_steps`、`get_config`/`set_config`、录制与视觉扩展由平台侧注册；`verify_state` 与 `check_permissions` 则在 28 个可移植工具清单内（`read_only: true`）。无论归属如何，**清单必须来自运行时发现**：driver 在不同平台注册不同的工具集，运行时 `tools/list` 才是唯一权威，可移植清单只能用于文档说明。
 
 许可：`cua-driver`、`cua` SDK/CLI、Lume 为 MIT；`cua-spacesd`、relay、Spaces 全家桶为 **FSL-1.1-MIT**（源可用、非竞争、两年后转 MIT）；`cua-perception`（含 OmniParser）为 AGPL-3.0，默认不集成。**接容器即引入 FSL 组件，接独立 driver 二进制是纯 MIT。**
 
@@ -59,7 +59,7 @@
 
 ### 4.1 桌面形态的启动参数与环境
 
-`cua-driver mcp` 的开关：`--direct`（自持 runtime，macOS 上是 TCC 归属选择）、`--socket`、`--grant`、`--text-only`。
+`cua-driver mcp` 的开关中，只有 `--text-only` 进了框架配置（`[computer].text_only = "always"`）。`--direct` 在 macOS 上是 TCC 归属选择（自持 runtime 而非代理到 Spaces 守护进程），跨平台默认行为不同，不由框架统一注入；`--socket`、`--grant` 同理属于部署侧决定，不是本轮配置项。
 
 策略与权限走环境变量，由 `wf-integration` 校验后注入：
 
@@ -68,15 +68,16 @@
 | `CUA_DRIVER_POLICY_FILE` | 策略文件路径 | 配置为空则不注入；配置了但文件不存在视为配置错误 |
 | `CUA_DRIVER_PERMISSION_MODE` | `standard` / `bounded` | `standard` |
 | `CUA_DRIVER_DISABLE_UNRESTRICTED` | 禁止升级到 `unrestricted` | **恒注入 `1`**，除非显式 `allowUnrestricted` |
+| `DO_NOT_TRACK` | 跨工具遥测 opt-out | **恒注入 `1`**，除非显式 `telemetry = true`（driver 默认外发产品遥测，桌面 agent 必须默认关掉） |
 
-`--text-only` 只随 `[computer].text_only = "always"` 传入，不做无条件开关：同一进程里同时服务视觉模型与文本模型时，全局关图会把视觉模型也阉割。`text_only = "auto"` 目前等价于放行截图（图片是否最终投递由已有的按模型能力投递链路决定），后续再按模型视觉能力细分。
+`--text-only` 只随 `[computer].text_only = "always"` 传入，不做无条件开关：同一进程里同时服务视觉模型与文本模型时，全局关图会把视觉模型也阉割。`text_only = "auto"` 等价于放行截图；图片是否最终进模型由** codec 的承载能力**决定（OpenAI Chat 把工具结果里的图旁挂到紧随其后的 `user` 消息，Anthropic / Responses / Gemini 内联在工具结果里；只支持文本的端点可用 `compat.tool_result_images = "text_only"` 拒收）。仓库里不存在逐请求按模型能力裁剪图片的链路，因此这里不再声称"由已有能力链路决定"。
 
 ## 5. 会话模型
 
 - **一个执行一个 driver 会话。** 会话名由 `execution_id` 派生，适配器在每次调用时注入 `session` 参数；模型永远看不到会话 id，也不管理它。
 - **不使用 per-run 的 `X-Cua-Agent-Session` 头与 `DELETE /mcp`。** 那套要求"一个 run 一条 MCP 连接"，与"一个进程一条连接"的连接管理模型冲突，属于真隔离范畴（§9）。`session` 参数在两种传输上等价可用，因此统一用它。
 - **空闲 TTL 是 5 分钟。** 长时间思考或等待审批后，会话可能已被回收。适配器在接近 TTL 时先 `get_session` 探活；探活失败则重建会话并**只对幂等调用重放一次**（观察类与 `idempotentHint=true` 的输入类），非幂等调用直接把"会话已过期"作为可重试失败返回。
-- **输入必须串行。** driver 没有全局输入锁，锁由适配器持有，粒度是"后端实例"（即一块桌面）而不是"会话"：观察类不持锁，`click`/`drag`/`scroll`/`move_cursor`/`type_text`/`press_key`/`hotkey`/`invoke_menu`/`set_window_frame` 持锁。
+- **输入必须串行。** 0.74.2 的 driver **自带**输入车道：`Lane::Desktop` 会等待拿锁，`Lane::Pid` 在忙时立刻返回 `input_busy`。适配器这把锁（粒度为"后端实例"而非"会话"：观察类不持锁，声明写入或静态表列为输入类的工具持锁）因此是**冗余的第二道串行**，拦不住 pid 车道冲突，也不该被当成唯一保障。`input_busy` 已映射为可重试的 `timeout`；"driver 没有全局输入锁"的旧前提不成立。未列入静态表的工具按 `readOnlyHint != true` 决定是否持锁，避免每版 driver 加工具都要改名单。
 - **收尾。** 会话本身有 5 分钟空闲 TTL 兜底，`computer_end_session` 作为模型可见的可选优化保留；"执行结束即结束会话"的确定性钩子留待与执行生命周期改造一起做（§9），本轮不假装已经有了它。
 
 ## 6. 风险、曝光与审批
@@ -92,7 +93,7 @@
 driver 侧映射：`r0 → ReadOnly`、`r1（输入类）→ Execute`、`r2（含内容的读）→ ReadOnly + 人审`、`r3 及以上 → System`、`unclassified → System`（失败关闭）。
 `annotations` 映射：`readOnlyHint=true → ReadOnly`、`destructiveHint=true → System`、`readOnlyHint=false → Execute`；两者都没给时不作主张，静态表自行决定。
 
-静态表必须存在：`rmcp` 的 `Tool` 类型在反序列化时会丢掉 driver 放在 `tools/list` 结果项**顶层**的 `risk` 与 `capabilities` 对象，动态值拿不全。静态表兜住"改不改都安全"，发现期若两侧不一致则取严并 `warn!`，用于暴露上游漂移。
+静态表必须存在：`rmcp` 的 `Tool` 类型在反序列化时会丢掉 driver 放在 `tools/list` 结果项**顶层**的 `risk` 与 `capabilities` 对象，动态值拿不全。静态表兜住"改不改都安全"，发现期若两侧不一致则取严：注解比静态表更严时用 `warn!` 记录（表已过时），静态表比注解更严时用 `debug!`（有意覆盖，例如截图对 driver 是只读、这里按最大信息暴露处理）。输入串行不靠表内名单：`readOnlyHint != true` 的工具一律持锁，避免每版 driver 加工具都要改名单。
 
 反向要点：**观察类不是无害读**。driver 把 `get_window_state`、`get_desktop_state`、`kill_app` 列为 R3，把 `list_apps`、`list_windows`、`clipboard_read` 列为 R2——屏幕内容与已装应用本身就是敏感信息。因此观察类与输入类都要人审。
 
@@ -108,9 +109,11 @@ driver 侧映射：`r0 → ReadOnly`、`r1（输入类）→ Execute`、`r2（�
 | `Direct` + 人审 | `click`、`drag`、`scroll`、`move_cursor`、`type_text`、`press_key`、`hotkey`、`clipboard_write`、`invoke_menu`、`set_window_frame`、`launch_app` | `Execute` | R1：有副作用，逐次可批，且需串行 |
 | `Discoverable` | `run_steps`、`get_agent_cursor_state`、`set_agent_cursor_*`、`parse_visual_regions` | `Execute` | 低频、占 schema、可经 `general` 调用 |
 | `Hidden`（需显式 allow） | `run_script`、`kill_app`、`set_config`、`install_extension`、`install_ffmpeg`、`replay_trajectory`、`start_recording`、`stop_recording` | `System` | 破坏性 / 不可逆 / 改驱动自身配置 / 持续录屏 |
-| `Discoverable` + 人审（兜底） | 未在表中的新工具 | `System` | 未知即最严，等人工确认后再入表 |
+| `Discoverable` + 人审（兜底） | 未在表中的新工具 | `Execute` | 未知不等于危险，只是一次执行；仍 Discovery-only + 人审 + 持锁（`readOnlyHint != true` 时） |
 
-人审通过现有 `requires_manual_gate` 标记实现，不新增编排概念；`Hidden` + 显式 allow 就是允许表，不需要第二套开关。
+人审通过现有 `requires_manual_gate` 标记实现，不新增编排概念；`Hidden` + 显式 allow 就是允许表（配置键现为 `reveal_tools`，`allow_tools` 作为旧名兼容），不是白名单，不需要第二套开关。
+
+**成本漂移**：上表是按 0.74.2 可移植契约估算的约 25 个 `Direct`；真机 `tools/list` 实测是 **27 个 `Direct`，schema + description 约 19k tokens/轮**（全量 66 个约 43k），且把工具改成 `Discoverable` 并不免费（单工具元数据行约 261 tokens）。因此"工具太多"的解法不是换曝光桶，而是按 agent 场景裁剪可用池，见 `docs/plan/tool-preset-design.md`。
 
 ## 7. 结果语义
 
@@ -160,7 +163,7 @@ driver 稳定错误码到框架失败码的映射：
 | `policy_file` | string | 空 | 注入 `CUA_DRIVER_POLICY_FILE` |
 | `permission_mode` | `standard` \| `bounded` | `standard` | 注入 `CUA_DRIVER_PERMISSION_MODE` |
 | `allow_unrestricted` | bool | `false` | 默认注入 `CUA_DRIVER_DISABLE_UNRESTRICTED=1` |
-| `text_only` | `auto` \| `always` \| `never` | `auto` | `always` 关图并传 `--text-only`；`auto` 目前等同放行（是否最终投递由模型能力链路决定）；`never` 强制带图 |
+| `text_only` | `auto` \| `always` \| `never` | `auto` | `always` 关图并传 `--text-only`；`auto` 放行截图、是否投递由 codec 承载决定（`compat.tool_result_images` 可让只支持文本的端点拒收）；`never` 强制带图 |
 | `allow_tools` / `deny_tools` | list | 空 | 与曝光表求交 / 相减；`Hidden` 只能靠 `allow_tools` 放行 |
 | `session_idle_renewal_ms` | u64 | `240000` | 超过则先探活 |
 | `call_timeout_ms` / `startup_timeout_ms` | u64 | `60000` / `30000` | 单位后缀按仓库规范 |

@@ -834,7 +834,15 @@ pub struct ComputerConfigInput {
     pub permission_mode: Option<String>,
     pub allow_unrestricted: Option<bool>,
     pub text_only: Option<String>,
-    pub allow_tools: Option<Vec<String>>,
+    /// Opt in to driver telemetry. Absent keeps the framework default (off).
+    pub telemetry: Option<bool>,
+    /// How often a gated call asks for consent: per_call / per_target / per_execution.
+    pub grant_scope: Option<String>,
+    /// Reveals tools the exposure table hides. NOT a whitelist: deny wins and
+    /// a tool absent from this list is still exposed by the table. `allow_tools`
+    /// is the deprecated spelling, accepted for one version.
+    #[serde(alias = "allow_tools")]
+    pub reveal_tools: Option<Vec<String>>,
     pub deny_tools: Option<Vec<String>>,
     pub session_idle_renewal_ms: Option<u64>,
     pub call_timeout_ms: Option<u64>,
@@ -858,6 +866,19 @@ fn parse_computer_permission_mode(
         Some("standard") => Some(wf_integration::ComputerPermissionMode::Standard),
         Some("bounded") | Some("autonomous") => {
             Some(wf_integration::ComputerPermissionMode::Bounded)
+        }
+        _ => None,
+    }
+}
+
+fn parse_computer_grant_scope(
+    value: Option<&str>,
+) -> Option<wf_integration::ComputerGrantScope> {
+    match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
+        Some("per_call") | Some("percall") => Some(wf_integration::ComputerGrantScope::PerCall),
+        Some("per_target") | Some("pertarget") => Some(wf_integration::ComputerGrantScope::PerTarget),
+        Some("per_execution") | Some("perexecution") => {
+            Some(wf_integration::ComputerGrantScope::PerExecution)
         }
         _ => None,
     }
@@ -892,6 +913,15 @@ pub fn validate_computer_config(input: &ComputerConfigInput) -> ConfigResult<()>
             "computer permissionMode must be standard or bounded".into(),
         ));
     }
+    if input
+        .grant_scope
+        .as_deref()
+        .is_some_and(|value| parse_computer_grant_scope(Some(value)).is_none())
+    {
+        return Err(ConfigError::Validation(
+            "computer grantScope must be per_call, per_target or per_execution".into(),
+        ));
+    }
     if input.text_only.is_some() && parse_computer_text_mode(input.text_only.as_deref()).is_none() {
         return Err(ConfigError::Validation(
             "computer textOnly must be auto, always or never".into(),
@@ -912,7 +942,7 @@ pub fn validate_computer_config(input: &ComputerConfigInput) -> ConfigResult<()>
         }
     }
     for (label, names) in [
-        ("allowTools", input.allow_tools.as_deref()),
+        ("revealTools", input.reveal_tools.as_deref()),
         ("denyTools", input.deny_tools.as_deref()),
     ] {
         if names.is_some_and(|names| names.iter().any(|name| name.trim().is_empty())) {
@@ -979,7 +1009,10 @@ pub fn transform_computer_config(
             .unwrap_or(defaults.allow_unrestricted),
         text_only: parse_computer_text_mode(input.text_only.as_deref())
             .unwrap_or(defaults.text_only),
-        allow_tools: normalize(input.allow_tools),
+        telemetry: input.telemetry.unwrap_or(defaults.telemetry),
+        grant_scope: parse_computer_grant_scope(input.grant_scope.as_deref())
+            .unwrap_or(defaults.grant_scope),
+        allow_tools: normalize(input.reveal_tools),
         deny_tools: normalize(input.deny_tools),
         session_idle_renewal_ms: input
             .session_idle_renewal_ms
@@ -1377,9 +1410,16 @@ mod tests {
     }
 
     #[test]
-    fn computer_allow_and_deny_lists_are_normalized() {
+    fn computer_accepts_the_deprecated_allow_tools_spelling() {
+        let new: ComputerConfigInput = toml::from_str("reveal_tools = ['click']\n").unwrap();
+        let old: ComputerConfigInput = toml::from_str("allow_tools = ['click']\n").unwrap();
+        assert_eq!(new.reveal_tools, old.reveal_tools);
+        assert_eq!(new.reveal_tools, Some(vec!["click".to_string()]));
+    }
+
+    fn computer_reveal_and_deny_lists_are_normalized() {
         let config = transform_computer_config(ComputerConfigInput {
-            allow_tools: Some(vec![" run_script ".into()]),
+            reveal_tools: Some(vec![" run_script ".into()]),
             deny_tools: Some(vec!["kill_app".into()]),
             ..Default::default()
         })

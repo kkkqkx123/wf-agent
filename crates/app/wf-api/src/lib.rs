@@ -147,6 +147,9 @@ pub use query::{
     ExportFormat, FilterCriteria, FilterExpression, FilterOperator, PaginationOptions,
     QueryBuilder, SortOptions,
 };
+/// Computer-use readiness state shared with the runtime bootstrap. Re-exported
+/// so the HTTP surface can expose it without depending on wf-integration.
+pub use wf_integration::{new_readiness, ComputerReadiness, SharedComputerReadiness};
 pub use rag_capabilities::{RagCapabilityService, RagCapabilitySettings, RagCapabilityState};
 pub use rag_source::{
     MemoryRagSourceStateStore, RagSourceService, RagSourceState, RagSourceStateStore,

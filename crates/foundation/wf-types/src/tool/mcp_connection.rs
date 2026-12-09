@@ -73,7 +73,7 @@ pub struct McpStdioConfig {
     pub env: Option<crate::Metadata>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct McpStreamableHttpConfig {
     #[serde(flatten)]
     pub base: McpServerConfigBase,
@@ -88,6 +88,45 @@ pub struct McpStreamableHttpConfig {
     /// Hosts bypassing `proxy`, same spelling as the standard `NO_PROXY`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_proxy: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for McpStreamableHttpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `Serialize` stays intact for config round-trips, but `Debug` must
+        // not leak a bearer token when a server descriptor lands in a log.
+        // Only the header values are secret; every other field is safe to
+        // print verbatim.
+        let mut out = f.debug_struct("McpStreamableHttpConfig");
+        out.field("base", &self.base)
+            .field("url", &self.url)
+            .field("headers", &redacted_headers(self.headers.as_ref()))
+            .field("proxy", &self.proxy)
+            .field("no_proxy", &self.no_proxy);
+        out.finish()
+    }
+}
+
+/// Header map with secret values replaced, in the same shape as the original.
+fn redacted_headers(headers: Option<&crate::Metadata>) -> Option<crate::Metadata> {
+    headers.map(|headers| {
+        headers
+            .iter()
+            .map(|(name, value)| {
+                let lower = name.to_ascii_lowercase();
+                let secret = lower == "authorization"
+                    || lower.contains("token")
+                    || lower.contains("key")
+                    || lower == "cookie"
+                    || lower == "set-cookie";
+                let value = if secret {
+                    serde_json::Value::String("<redacted>".to_string())
+                } else {
+                    value.clone()
+                };
+                (name.clone(), value)
+            })
+            .collect()
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -135,4 +174,49 @@ pub struct McpResourceReadResult {
 pub struct McpSettings {
     #[serde(rename = "mcpServers", alias = "mcp_servers", default)]
     pub mcp_servers: HashMap<String, McpServerConfig>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret_headers_but_keeps_serialize_intact() {
+        let mut headers = crate::Metadata::new();
+        headers.insert(
+            "Authorization".to_string(),
+            serde_json::Value::String("Bearer sk-secret".to_string()),
+        );
+        headers.insert(
+            "X-Api-Key".to_string(),
+            serde_json::Value::String("secret-key".to_string()),
+        );
+        headers.insert(
+            "Content-Type".to_string(),
+            serde_json::Value::String("application/json".to_string()),
+        );
+        let config = McpStreamableHttpConfig {
+            base: McpServerConfigBase {
+                disabled: None,
+                timeout: None,
+                always_allow: None,
+                disabled_tools: None,
+                lifecycle: None,
+                idle_timeout: None,
+                health_check_interval: None,
+            },
+            url: "http://localhost:9000/mcp".to_string(),
+            headers: Some(headers),
+            proxy: None,
+            no_proxy: None,
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("sk-secret"), "{debug}");
+        assert!(!debug.contains("secret-key"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(debug.contains("application/json"), "{debug}");
+        // Serialization remains complete for config persistence.
+        let wire = serde_json::to_string(&config).expect("serialize");
+        assert!(wire.contains("Bearer sk-secret"), "{wire}");
+    }
 }

@@ -27,6 +27,10 @@ pub struct ComputerToolPolicy {
     /// Whether the tool drives the pointer, the keyboard or window geometry
     /// and therefore has to run under the shared input lock.
     pub input: bool,
+    /// Whether re-issuing this call after a lost session is harmless. Kept
+    /// separate from `risk`: a screenshot is the widest information exposure
+    /// and still perfectly safe to take twice.
+    pub replay: bool,
 }
 
 impl ComputerToolPolicy {
@@ -35,12 +39,14 @@ impl ComputerToolPolicy {
         exposure: ToolExposure,
         manual_gate: bool,
         input: bool,
+        replay: bool,
     ) -> Self {
         Self {
             risk,
             exposure,
             manual_gate,
             input,
+            replay,
         }
     }
 }
@@ -135,6 +141,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Direct,
             false,
             false,
+            true,
         ));
     }
     if CONTENT_READS.contains(&name) {
@@ -143,6 +150,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Direct,
             true,
             false,
+            true,
         ));
     }
     if SNAPSHOT_READS.contains(&name) {
@@ -151,6 +159,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Direct,
             true,
             false,
+            true,
         ));
     }
     if INPUT_TOOLS.contains(&name) {
@@ -159,6 +168,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Direct,
             true,
             true,
+            false,
         ));
     }
     if DISCOVERABLE.contains(&name) {
@@ -168,6 +178,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Discoverable,
             true,
             input,
+            false,
         ));
     }
     if HIDDEN.contains(&name) {
@@ -176,6 +187,7 @@ pub fn static_policy(name: &str) -> Option<ComputerToolPolicy> {
             ToolExposure::Hidden,
             true,
             name == "run_script",
+            false,
         ));
     }
     None
@@ -210,16 +222,23 @@ pub fn policy_for(name: &str, annotations: Option<&McpToolAnnotations>) -> Compu
 
 /// Policy for a tool this table has never seen.
 ///
-/// Nothing is assumed: the risk stays at the top of the scale, the tool is
-/// reachable only through discovery, and every call is gated. Serialization
-/// follows the driver's own read-only claim, because a tool that was never
-/// classified is exactly the one that must not run beside another.
+/// Unknown is not the same as dangerous. The risk sits at `Execute`: a tool
+/// the driver ships is expected to act on the desktop, which is an execution,
+/// not an irreversible system-level change. `System` stays reserved for the
+/// entries the table deliberately marks as such. Nothing else is assumed: the
+/// tool is reachable only through discovery and every call is gated.
+/// Serialization follows the driver's own read-only claim, because a tool
+/// that was never classified is exactly the one that must not run beside
+/// another.
 fn unlisted(annotations: Option<&McpToolAnnotations>) -> ComputerToolPolicy {
     ComputerToolPolicy::new(
-        ToolRiskLevel::System,
+        ToolRiskLevel::Execute,
         ToolExposure::Discoverable,
         true,
         drives_input(annotations),
+        // An unlisted tool is only replayed when the driver itself says it is
+        // idempotent; being a read is not something we can assume here.
+        false,
     )
 }
 
@@ -402,11 +421,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_tool_fails_closed() {
+    fn an_unknown_tool_is_an_execution_but_stays_gated() {
         let policy = policy_for("teleport_cursor", None);
-        assert_eq!(policy.risk, ToolRiskLevel::System);
+        assert_eq!(policy.risk, ToolRiskLevel::Execute);
         assert_eq!(policy.exposure, ToolExposure::Discoverable);
         assert!(policy.manual_gate);
+        assert!(policy.input);
     }
 
     #[test]

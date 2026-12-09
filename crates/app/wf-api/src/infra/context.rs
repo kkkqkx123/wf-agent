@@ -150,6 +150,9 @@ pub struct ApiContext {
     /// Live code-context service state. `None` keeps the diagnostics view
     /// reporting the service as disabled.
     code_context: Option<wf_integration::SharedCodeContextService>,
+    /// Computer-use readiness written at bootstrap. `None` keeps the
+    /// diagnostics view reporting the section as absent.
+    computer_readiness: Option<wf_integration::SharedComputerReadiness>,
 }
 
 impl ApiContext {
@@ -214,6 +217,7 @@ impl ApiContext {
             checkpoint_store: Arc::new(storage.checkpoint.store().clone()),
             keyword_index: None,
             code_context: None,
+            computer_readiness: None,
             workflow_executions: ConcurrentRegistry::new(),
             agent_loops,
             user_interaction_handler: Arc::new(tokio::sync::RwLock::new(None)),
@@ -491,6 +495,22 @@ impl ApiContext {
     /// Attached code-context service, when the runtime wired one.
     pub fn code_context(&self) -> Option<&wf_integration::SharedCodeContextService> {
         self.code_context.as_ref()
+    }
+
+    /// Inject the computer-use readiness handle written at bootstrap.
+    pub fn with_computer_readiness(
+        mut self,
+        readiness: wf_integration::SharedComputerReadiness,
+    ) -> Self {
+        self.computer_readiness = Some(readiness);
+        self
+    }
+
+    /// Computer-use readiness shared with the bootstrap, when attached.
+    /// `None` means the host did not wire a `[computer]` section at all;
+    /// callers report it as `disabled` rather than as a failure.
+    pub fn computer_readiness(&self) -> Option<&wf_integration::SharedComputerReadiness> {
+        self.computer_readiness.as_ref()
     }
 
     /// Effective keyword index shared by execution and observability.

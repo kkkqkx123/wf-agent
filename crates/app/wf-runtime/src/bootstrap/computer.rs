@@ -20,7 +20,7 @@ use tracing::{info, warn};
 use wf_integration::component::{probe_binary_version, version_matches};
 use wf_integration::{
     computer_server_config, resolve_computer_token, ComputerBackend, ComputerConfig, ComputerError,
-    DRIVER_SESSION_IDLE_TTL_MS,
+    ComputerReadiness, SharedComputerReadiness, DRIVER_SESSION_IDLE_TTL_MS,
 };
 use wf_tools::predefined::computer::{register_computer_tools, ComputerDriver};
 use wf_tools::registry::ToolRegistry;
@@ -33,18 +33,33 @@ use wf_tools::registry::ToolRegistry;
 pub async fn wire_computer_tools(
     tool_registry: &Arc<ToolRegistry>,
     config: ComputerConfig,
+    readiness: &SharedComputerReadiness,
 ) -> Result<(), String> {
     if !config.enabled {
         return Ok(());
     }
-    config.validate()?;
-    match start(tool_registry, &config).await {
+    // Record a rejected config under the same vocabulary as a driver failure,
+    // so diagnostics can explain why no tools were registered.
+    if let Err(error) = config.validate() {
+        let state = ComputerReadiness::failed(config.backend.as_str(), format!("Config: {error}"));
+        *readiness.write().await = state;
+        return Err(error);
+    }
+    match start(tool_registry, &config, readiness).await {
         Ok(()) => Ok(()),
-        Err(error) if config.required => Err(format!(
-            "computer-use backend is enabled and required but unavailable: {error}. Set \
-             [computer].required = false to run without computer tools"
-        )),
         Err(error) => {
+            // One record for both policies: `required` only changes whether
+            // startup continues, not why the backend is unavailable.
+            *readiness.write().await = ComputerReadiness::failed(
+                config.backend.as_str(),
+                format!("{}: {}", ComputerReadiness::class_of(&error), error),
+            );
+            if config.required {
+                return Err(format!(
+                    "computer-use backend is enabled and required but unavailable: {error}. Set \
+                     [computer].required = false to run without computer tools"
+                ));
+            }
             warn!(
                 error = %error,
                 "computer-use backend unavailable; continuing without computer tools"
@@ -58,6 +73,7 @@ pub async fn wire_computer_tools(
 async fn start(
     tool_registry: &Arc<ToolRegistry>,
     config: &ComputerConfig,
+    readiness: &SharedComputerReadiness,
 ) -> Result<(), ComputerError> {
     let binary = match config.binary_required() {
         true => Some(resolve_binary(config).await?),
@@ -148,6 +164,8 @@ async fn start(
              approval gate is advisory and auditable, not an isolation boundary"
         );
     }
+    *readiness.write().await =
+        ComputerReadiness::ready(config.backend.as_str(), registered);
     Ok(())
 }
 
@@ -204,7 +222,8 @@ mod tests {
 
     async fn wire(config: ComputerConfig) -> Result<(), String> {
         let registry = Arc::new(ToolRegistry::new());
-        wire_computer_tools(&registry, config).await
+        let readiness = wf_integration::new_readiness();
+        wire_computer_tools(&registry, config, &readiness).await
     }
 
     #[tokio::test]
@@ -227,18 +246,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_optional_section_degrades_instead_of_failing() {
+    async fn an_optional_section_degrades_and_records_the_reason() {
         // No driver binary is installed in the test environment, so the
-        // desktop backend cannot come up.
-        let result = wire(ComputerConfig {
-            enabled: true,
-            required: false,
-            binary: "/nonexistent/cua-driver".to_string(),
-            component: String::new(),
-            ..ComputerConfig::default()
-        })
-        .await;
-        assert!(result.is_ok(), "{result:?}");
+        // desktop backend cannot come up. The degraded state must still say
+        // why, so the diagnostics surface can answer later.
+        let registry = Arc::new(ToolRegistry::new());
+        let readiness = wf_integration::new_readiness();
+        wire_computer_tools(
+            &registry,
+            ComputerConfig {
+                enabled: true,
+                required: false,
+                binary: "/nonexistent/cua-driver".to_string(),
+                component: String::new(),
+                ..ComputerConfig::default()
+            },
+            &readiness,
+        )
+        .await
+        .expect("optional backend degrades");
+        let state = readiness.read().await;
+        assert!(state.enabled);
+        assert!(!state.ready);
+        let reason = state.reason.as_deref().expect("a reason is recorded");
+        // The class is the bootstrap's own error vocabulary; which of the two
+        // resolution failures fires depends on the component store path.
+        assert!(
+            reason.contains("ComponentUnavailable") || reason.contains("BinaryMissing"),
+            "{reason}"
+        );
+        assert!(reason.contains("/nonexistent/cua-driver"), "{reason}");
     }
 
     #[tokio::test]

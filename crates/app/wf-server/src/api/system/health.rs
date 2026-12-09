@@ -15,6 +15,11 @@ pub struct HealthView {
     #[schema(value_type = Object)]
     persistence: wf_api::PersistenceHealth,
     storage: String,
+    /// Computer-use backend state, when the host wired a `[computer]` section.
+    /// Absent when no section was configured; never a second probe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    computer: Option<serde_json::Value>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -195,10 +200,18 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
         + snapshot.exists.count()
         + snapshot.clear.count()
         + snapshot.batch.count();
+    let computer = match state.ctx.computer_readiness() {
+        Some(handle) => {
+            let readiness = handle.read().await.clone();
+            Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))
+        }
+        None => None,
+    };
     ok(HealthView {
         ready: true,
         persistence: state.ctx.persistence.health(),
         storage: format!("{total_ops} ops"),
+        computer,
     })
     .into_response()
 }
@@ -282,6 +295,26 @@ mod tests {
         let body = json_body(response).await;
         assert_eq!(body["success"], true);
         assert_eq!(body["data"]["ready"], true);
+        // No `[computer]` section was wired: the field is absent, not a
+        // fabricated "disabled" object.
+        assert!(body["data"].get("computer").is_none());
+    }
+
+    #[tokio::test]
+    async fn health_endpoint_exposes_computer_readiness() {
+        let ctx = Arc::new(
+            ApiContext::new(
+                wf_storage::context::StorageContext::new_memory(),
+                Arc::new(wf_resource::registry::ResourceRegistries::new()),
+            )
+            .with_computer_readiness(wf_api::new_readiness()),
+        );
+        let response = get(ctx, "/health").await;
+        let body = json_body(response).await;
+        let computer = &body["data"]["computer"];
+        assert_eq!(computer["enabled"], false);
+        assert_eq!(computer["ready"], false);
+        assert_eq!(computer["backend"], "none");
     }
 
     #[tokio::test]

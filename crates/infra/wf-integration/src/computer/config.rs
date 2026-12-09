@@ -76,16 +76,49 @@ impl ComputerPermissionMode {
     }
 }
 
+/// How often a human is asked before a gated desktop call runs.
+///
+/// Desktop agents need many gated calls per task; asking on every one makes a
+/// 20-step task unusable. The wider scopes trade some consent granularity for
+/// a workable flow and are opt-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerGrantScope {
+    /// Ask on every gated call. The conservative default.
+    #[default]
+    PerCall,
+    /// Once per execution for a given target (pid + window id).
+    PerTarget,
+    /// Once per execution for the whole desktop.
+    PerExecution,
+}
+
+impl ComputerGrantScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ComputerGrantScope::PerCall => "per_call",
+            ComputerGrantScope::PerTarget => "per_target",
+            ComputerGrantScope::PerExecution => "per_execution",
+        }
+    }
+}
+
 /// Whether observations carry screenshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ComputerTextMode {
-    /// Screenshots when the serving model can accept images.
+    /// Let the driver return screenshots; whether an image actually reaches
+    /// the model is decided by the codec that builds the wire request. The
+    /// framework has no per-request model-capability filter, and adding one at
+    /// assembly time would guess wrong for codecs that can carry images in a
+    /// tool result. This is the default.
     #[default]
     Auto,
-    /// Never request screenshots; text observations only.
+    /// Request text-only observations from the driver and replace any image
+    /// with a placeholder before the codec sees it.
     Always,
-    /// Always request screenshots.
+    /// Force screenshots on even where a deployment default would suppress
+    /// them. Kept as the explicit opt-in for image-capable endpoints.
     Never,
 }
 
@@ -131,6 +164,12 @@ pub struct ComputerConfig {
     pub allow_unrestricted: bool,
     /// Screenshot policy.
     pub text_only: ComputerTextMode,
+    /// Send product telemetry from the driver. Off by default: a desktop
+    /// agent already holds screen content and the host operator has not asked
+    /// to report anything. Enabling it is an explicit opt-in.
+    pub telemetry: bool,
+    /// How often a human is asked before a gated desktop call runs.
+    pub grant_scope: ComputerGrantScope,
     /// Tools allowed on top of the exposure table. This is the only way to
     /// reach a hidden tool.
     #[serde(default)]
@@ -164,6 +203,8 @@ impl Default for ComputerConfig {
             permission_mode: ComputerPermissionMode::Standard,
             allow_unrestricted: false,
             text_only: ComputerTextMode::Auto,
+            telemetry: false,
+            grant_scope: ComputerGrantScope::PerCall,
             allow_tools: Vec::new(),
             deny_tools: Vec::new(),
             session_idle_renewal_ms: DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS,
@@ -205,8 +246,31 @@ impl ComputerConfig {
             }
         }
         if let Some(path) = self.policy_file.as_deref() {
-            if path.trim().is_empty() {
+            let path = path.trim();
+            if path.is_empty() {
                 return Err("computer policyFile must not be blank".to_string());
+            }
+            // A desktop driver reads the policy file from this host: a missing
+            // or unreadable file is a configuration error, not a driver error.
+            // For a remote driver the path is meaningful only on the other
+            // side, so checking it here would reject a valid configuration.
+            if self.backend == ComputerBackend::Desktop {
+                let path = std::path::Path::new(path);
+                match std::fs::metadata(path) {
+                    Err(error) => {
+                        return Err(format!(
+                            "computer policyFile is not readable ({}): {}",
+                            error, path.display()
+                        ))
+                    }
+                    Ok(meta) if !meta.is_file() => {
+                        return Err(format!(
+                            "computer policyFile is not a file: {}",
+                            path.display()
+                        ))
+                    }
+                    Ok(_) => {}
+                }
             }
         }
         if self.allow_tools.iter().any(|name| name.trim().is_empty()) {
@@ -318,6 +382,16 @@ impl ComputerConfig {
                 serde_json::Value::String("1".to_string()),
             );
         }
+        if !self.telemetry {
+            // `DO_NOT_TRACK` is the cross-tool opt-out the driver honours in
+            // preference to its own switch. Sending nothing would leave the
+            // driver's default-on telemetry running, which a desktop agent
+            // must not do implicitly.
+            env.insert(
+                "DO_NOT_TRACK".to_string(),
+                serde_json::Value::String("1".to_string()),
+            );
+        }
         env
     }
 
@@ -412,6 +486,42 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("/etc/wf/cua-policy.yaml")
         );
+    }
+
+    #[test]
+    fn telemetry_is_opt_out_by_default() {
+        let env = ComputerConfig::default().driver_env();
+        assert_eq!(env.get("DO_NOT_TRACK").and_then(|v| v.as_str()), Some("1"));
+        let open = ComputerConfig {
+            telemetry: true,
+            ..ComputerConfig::default()
+        };
+        assert!(!open.driver_env().contains_key("DO_NOT_TRACK"));
+    }
+
+    #[test]
+    fn a_missing_desktop_policy_file_is_a_config_error() {
+        let config = ComputerConfig {
+            policy_file: Some("/nonexistent/wf/cua-policy.yaml".to_string()),
+            backend: ComputerBackend::Desktop,
+            ..ComputerConfig::default()
+        };
+        let error = config.validate().unwrap_err();
+        assert!(error.contains("policyFile"), "{error}");
+        assert!(error.contains("not readable"), "{error}");
+    }
+
+    #[test]
+    fn a_remote_policy_file_path_is_not_checked_locally() {
+        // The file lives on the remote host; a local path check would reject
+        // a perfectly valid container configuration.
+        let config = ComputerConfig {
+            policy_file: Some("/nonexistent/wf/cua-policy.yaml".to_string()),
+            backend: ComputerBackend::Container,
+            url: Some("http://127.0.0.1:9000/mcp".to_string()),
+            ..ComputerConfig::default()
+        };
+        assert!(config.validate().is_ok());
     }
 
     #[test]

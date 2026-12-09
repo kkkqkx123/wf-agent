@@ -4,7 +4,8 @@
     "title": "wf-server API",
     "description": "Workflow Agent Framework HTTP API for managing agent loops, workflows, checkpoints, templates, and LLM integrations.",
     "license": {
-      "name": ""
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
     },
     "version": "v1"
   },
@@ -54648,7 +54649,7 @@
       },
       "Anchor": {
         "type": "object",
-        "description": "One user-defined folding anchor.",
+        "description": "One folding anchor.",
         "required": [
           "id",
           "summary",
@@ -54667,14 +54668,26 @@
           "id": {
             "type": "string"
           },
+          "origin": {
+            "$ref": "#/components/schemas/AnchorOrigin",
+            "description": "Segment origin. Defaults to manual for records written before the\nunified fold table."
+          },
           "position": {
             "$ref": "#/components/schemas/AnchorPosition"
           },
           "summary": {
             "type": "string",
-            "description": "Caller-written summary of the covered segment. The model may draft\none, but only a caller-stored string lands here."
+            "description": "Summary of the covered segment. Manual summaries are caller-written;\nauto summaries are engine-written compaction results."
           }
         }
+      },
+      "AnchorOrigin": {
+        "type": "string",
+        "description": "Where one fold segment came from. Manual segments carry caller-written\ntext; auto segments carry engine summaries produced by the compaction\nchain. Both share one ordered table so the read projection has a single\nsource of truth.",
+        "enum": [
+          "manual",
+          "auto"
+        ]
       },
       "AnchorPosition": {
         "oneOf": [
@@ -56099,6 +56112,28 @@
               },
               "kind": {
                 "type": "string"
+              },
+              "pruned_anchors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tokens_after": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "tokens_before": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
               }
             }
           },
@@ -58012,6 +58047,10 @@
               "storage"
             ],
             "properties": {
+              "computer": {
+                "type": "object",
+                "description": "Computer-use backend state, when the host wired a `[computer]` section.\nAbsent when no section was configured; never a second probe."
+              },
               "persistence": {
                 "type": "object"
               },
@@ -64533,6 +64572,28 @@
           },
           "kind": {
             "type": "string"
+          },
+          "pruned_anchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tokens_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tokens_before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -67628,6 +67689,10 @@
           "storage"
         ],
         "properties": {
+          "computer": {
+            "type": "object",
+            "description": "Computer-use backend state, when the host wired a `[computer]` section.\nAbsent when no section was configured; never a second probe."
+          },
           "persistence": {
             "type": "object"
           },

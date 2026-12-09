@@ -411,10 +411,15 @@ impl Runtime {
         // and required section that cannot reach its driver fails startup
         // here, because a model that has seen a desktop tool keeps retrying a
         // tool that silently does not exist.
+        let computer_readiness = wf_integration::new_readiness();
         if let Some(computer_config) = config.tools.computer.clone() {
-            super::computer::wire_computer_tools(&tool_registry, computer_config)
-                .await
-                .map_err(crate::error::RuntimeError::Config)?;
+            super::computer::wire_computer_tools(
+                &tool_registry,
+                computer_config,
+                &computer_readiness,
+            )
+            .await
+            .map_err(crate::error::RuntimeError::Config)?;
         }
 
         if let Some(ref metrics) = metrics {
@@ -794,6 +799,7 @@ impl Runtime {
             retention_timer_handle: None,
             code_context_sidecar,
             code_context_service: Some(code_context),
+            computer_readiness,
             presets: config.presets.clone(),
             tools: config.tools.clone(),
             limits: config.limits.clone(),

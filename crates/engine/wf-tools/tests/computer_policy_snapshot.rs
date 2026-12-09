@@ -145,9 +145,8 @@ fn the_driver_cannot_lift_an_input_tool_to_the_top_of_the_ladder() {
     }
 }
 
-/// A visible tool at the top of the ladder is the failure mode the previous
-/// rule guards against; a hidden one is the table doing its job. Only the
-/// advertised tools have to stay off the top.
+/// No visible input tool sits at the top of the ladder. Hidden tools may: the
+/// table deliberately marks them irreversible and keeps them out of reach.
 #[test]
 fn no_visible_input_tool_sits_at_the_system_level() {
     let mut stranded = Vec::new();
@@ -160,11 +159,34 @@ fn no_visible_input_tool_sits_at_the_system_level() {
             stranded.push(tool.name);
         }
     }
-    // The unlisted tools are here on purpose for now: the table refuses to
-    // call an unknown write "harmless" and gates it, and the exposure is
-    // discovery-only. `docs/plan/cua-integration-remediation-plan.md`
-    // (CUA-005) records the open decision to lower them to `Execute`.
-    println!("visible input tools at the system level: {stranded:?}");
+    assert!(
+        stranded.is_empty(),
+        "an unknown write was classified as a system-level operation: {stranded:?}"
+    );
+}
+
+/// An unlisted write is an execution, not a read and not a system-level
+/// operation: it stays discovery-only, gated and serialized.
+#[test]
+fn an_unlisted_write_is_an_execution_that_fails_closed() {
+    let tools = advertised_tools();
+    let mut checked = 0usize;
+    for tool in &tools {
+        if static_policy(&tool.name).is_some() {
+            continue;
+        }
+        checked += 1;
+        let policy = tool.policy();
+        assert_eq!(
+            policy.risk,
+            ToolRiskLevel::Execute,
+            "`{}` is an action, not an irreversible operation",
+            tool.name
+        );
+        assert_eq!(policy.exposure, ToolExposure::Discoverable, "{}", tool.name);
+        assert!(policy.manual_gate, "{}", tool.name);
+    }
+    assert!(checked > 0, "the fixture no longer exercises this rule");
 }
 
 /// Nothing at the top of the ladder runs without a human, except the tools the

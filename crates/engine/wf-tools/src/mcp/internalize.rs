@@ -124,6 +124,8 @@ mod tests {
             annotations: Some(McpToolAnnotations {
                 read_only,
                 destructive: None,
+                idempotent: None,
+                open_world: None,
             }),
         }
     }
@@ -134,6 +136,8 @@ mod tests {
             risk_for_annotations(Some(&McpToolAnnotations {
                 read_only: Some(true),
                 destructive: None,
+                idempotent: None,
+                open_world: None,
             })),
             ToolRiskLevel::ReadOnly
         );
@@ -142,6 +146,8 @@ mod tests {
             risk_for_annotations(Some(&McpToolAnnotations {
                 read_only: None,
                 destructive: Some(false),
+                idempotent: None,
+                open_world: None,
             })),
             ToolRiskLevel::Execute
         );

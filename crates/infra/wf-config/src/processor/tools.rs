@@ -812,6 +812,187 @@ pub fn transform_remote_tool_mcp_config(
     Ok(config)
 }
 
+// ── computer ──────────────────────────────────────────────────────
+
+/// Raw computer-use config as loaded from `tools.toml` (`[computer]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComputerConfigInput {
+    pub enabled: Option<bool>,
+    pub required: Option<bool>,
+    /// Transport: `desktop` spawns the driver, `container` connects to a URL.
+    pub backend: Option<String>,
+    pub binary: Option<String>,
+    pub component: Option<String>,
+    pub component_version: Option<String>,
+    pub require_component: Option<bool>,
+    /// MCP `/mcp` endpoint for the container backend.
+    pub url: Option<String>,
+    pub token_env: Option<String>,
+    pub token_file: Option<String>,
+    pub server_name: Option<String>,
+    pub policy_file: Option<String>,
+    pub permission_mode: Option<String>,
+    pub allow_unrestricted: Option<bool>,
+    pub text_only: Option<String>,
+    pub allow_tools: Option<Vec<String>>,
+    pub deny_tools: Option<Vec<String>>,
+    pub session_idle_renewal_ms: Option<u64>,
+    pub call_timeout_ms: Option<u64>,
+    pub startup_timeout_ms: Option<u64>,
+}
+
+fn parse_computer_backend(value: Option<&str>) -> Option<wf_integration::ComputerBackend> {
+    match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
+        Some("desktop") | Some("local") => Some(wf_integration::ComputerBackend::Desktop),
+        Some("container") | Some("remote") | Some("http") => {
+            Some(wf_integration::ComputerBackend::Container)
+        }
+        _ => None,
+    }
+}
+
+fn parse_computer_permission_mode(
+    value: Option<&str>,
+) -> Option<wf_integration::ComputerPermissionMode> {
+    match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
+        Some("standard") => Some(wf_integration::ComputerPermissionMode::Standard),
+        Some("bounded") | Some("autonomous") => {
+            Some(wf_integration::ComputerPermissionMode::Bounded)
+        }
+        _ => None,
+    }
+}
+
+fn parse_computer_text_mode(value: Option<&str>) -> Option<wf_integration::ComputerTextMode> {
+    match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
+        Some("auto") => Some(wf_integration::ComputerTextMode::Auto),
+        Some("always") => Some(wf_integration::ComputerTextMode::Always),
+        Some("never") => Some(wf_integration::ComputerTextMode::Never),
+        _ => None,
+    }
+}
+
+pub fn validate_computer_config(input: &ComputerConfigInput) -> ConfigResult<()> {
+    validate_component_keys(
+        "computer",
+        input.component.as_deref(),
+        input.component_version.as_deref(),
+        input.require_component,
+        None,
+    )?;
+    if input.backend.is_some() && parse_computer_backend(input.backend.as_deref()).is_none() {
+        return Err(ConfigError::Validation(
+            "computer backend must be desktop or container".into(),
+        ));
+    }
+    if input.permission_mode.is_some()
+        && parse_computer_permission_mode(input.permission_mode.as_deref()).is_none()
+    {
+        return Err(ConfigError::Validation(
+            "computer permissionMode must be standard or bounded".into(),
+        ));
+    }
+    if input.text_only.is_some() && parse_computer_text_mode(input.text_only.as_deref()).is_none() {
+        return Err(ConfigError::Validation(
+            "computer textOnly must be auto, always or never".into(),
+        ));
+    }
+    // A configured token source must name something: an empty value would be
+    // read at assembly time as "no auth" and fail at the backend instead.
+    for (label, value) in [
+        ("tokenEnv", input.token_env.as_deref()),
+        ("tokenFile", input.token_file.as_deref()),
+        ("policyFile", input.policy_file.as_deref()),
+        ("serverName", input.server_name.as_deref()),
+    ] {
+        if value.is_some_and(|text| text.trim().is_empty()) {
+            return Err(ConfigError::Validation(format!(
+                "computer {label} must not be blank"
+            )));
+        }
+    }
+    for (label, names) in [
+        ("allowTools", input.allow_tools.as_deref()),
+        ("denyTools", input.deny_tools.as_deref()),
+    ] {
+        if names.is_some_and(|names| names.iter().any(|name| name.trim().is_empty())) {
+            return Err(ConfigError::Validation(format!(
+                "computer {label} must not contain blanks"
+            )));
+        }
+    }
+    for (label, value) in [
+        ("callTimeoutMs", input.call_timeout_ms),
+        ("startupTimeoutMs", input.startup_timeout_ms),
+        ("sessionIdleRenewalMs", input.session_idle_renewal_ms),
+    ] {
+        if value.is_some_and(|value| value < 1) {
+            return Err(ConfigError::Validation(format!(
+                "computer {label} must be at least 1"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub fn transform_computer_config(
+    input: ComputerConfigInput,
+) -> ConfigResult<wf_integration::ComputerConfig> {
+    validate_computer_config(&input)?;
+    let defaults = wf_integration::ComputerConfig::default();
+    let blank_to_none = |value: Option<String>| {
+        value.and_then(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })
+    };
+    let normalize = |names: Option<Vec<String>>| -> Vec<String> {
+        names
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    let config = wf_integration::ComputerConfig {
+        enabled: input.enabled.unwrap_or(false),
+        required: input.required.unwrap_or(defaults.required),
+        backend: parse_computer_backend(input.backend.as_deref()).unwrap_or(defaults.backend),
+        binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
+        component: input
+            .component
+            .map(|id| id.trim().to_string())
+            .unwrap_or(defaults.component),
+        component_version: blank_to_none(input.component_version),
+        require_component: input
+            .require_component
+            .unwrap_or(defaults.require_component),
+        url: blank_to_none(input.url),
+        token_env: blank_to_none(input.token_env),
+        token_file: blank_to_none(input.token_file),
+        server_name: blank_to_none(input.server_name).unwrap_or(defaults.server_name),
+        policy_file: blank_to_none(input.policy_file),
+        permission_mode: parse_computer_permission_mode(input.permission_mode.as_deref())
+            .unwrap_or(defaults.permission_mode),
+        allow_unrestricted: input
+            .allow_unrestricted
+            .unwrap_or(defaults.allow_unrestricted),
+        text_only: parse_computer_text_mode(input.text_only.as_deref())
+            .unwrap_or(defaults.text_only),
+        allow_tools: normalize(input.allow_tools),
+        deny_tools: normalize(input.deny_tools),
+        session_idle_renewal_ms: input
+            .session_idle_renewal_ms
+            .unwrap_or(defaults.session_idle_renewal_ms),
+        call_timeout_ms: input.call_timeout_ms.unwrap_or(defaults.call_timeout_ms),
+        startup_timeout_ms: input
+            .startup_timeout_ms
+            .unwrap_or(defaults.startup_timeout_ms),
+    };
+    config.validate().map_err(ConfigError::Validation)?;
+    Ok(config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,5 +1317,75 @@ mod tests {
             ..Default::default()
         })
         .is_err());
+    }
+
+    #[test]
+    fn computer_transform_applies_defaults_and_validates() {
+        let config = transform_computer_config(ComputerConfigInput::default()).unwrap();
+        assert!(!config.enabled);
+        assert!(config.required);
+        assert_eq!(config.backend, wf_integration::ComputerBackend::Desktop);
+        assert_eq!(config.server_name, "computer");
+        assert_eq!(config.component, "cua-driver");
+
+        assert!(transform_computer_config(ComputerConfigInput {
+            backend: Some("carrier-pigeon".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_computer_config(ComputerConfigInput {
+            permission_mode: Some("unrestricted".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_computer_config(ComputerConfigInput {
+            text_only: Some("sometimes".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_computer_config(ComputerConfigInput {
+            call_timeout_ms: Some(0),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_computer_config(ComputerConfigInput {
+            token_env: Some("  ".into()),
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn computer_container_backend_requires_a_url() {
+        assert!(transform_computer_config(ComputerConfigInput {
+            enabled: Some(true),
+            backend: Some("container".into()),
+            ..Default::default()
+        })
+        .is_err());
+        let config = transform_computer_config(ComputerConfigInput {
+            enabled: Some(true),
+            backend: Some("container".into()),
+            url: Some("http://127.0.0.1:3211/mcp".into()),
+            token_env: Some("CUA_TOKEN".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(config.backend, wf_integration::ComputerBackend::Container);
+        assert_eq!(config.token_env.as_deref(), Some("CUA_TOKEN"));
+        assert!(!config.binary_required());
+    }
+
+    #[test]
+    fn computer_allow_and_deny_lists_are_normalized() {
+        let config = transform_computer_config(ComputerConfigInput {
+            allow_tools: Some(vec![" run_script ".into()]),
+            deny_tools: Some(vec!["kill_app".into()]),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(config.allow_tools, vec!["run_script".to_string()]);
+        assert!(config.tool_explicitly_allowed("run_script"));
+        assert!(!config.tool_allowed("kill_app"));
     }
 }

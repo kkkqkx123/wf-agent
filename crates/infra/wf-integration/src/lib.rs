@@ -1,5 +1,6 @@
 pub mod code_context;
 pub mod component;
+pub mod computer;
 pub mod remote_tool;
 pub mod transport;
 
@@ -31,6 +32,13 @@ pub use code_context::{
     DeadLetterAction, DeadLetterFile, DeadLetterList, DeadLetterModule, FoldPolicy,
     IndexSupplyMode, OperationError, ProjectPolicy, ProjectState, ProjectStatus,
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
+};
+pub use computer::{
+    computer_server_config, resolve_computer_token, ComputerBackend, ComputerConfig, ComputerError,
+    ComputerPermissionMode, ComputerTextMode, DEFAULT_COMPUTER_BINARY,
+    DEFAULT_COMPUTER_CALL_TIMEOUT_MS, DEFAULT_COMPUTER_COMPONENT, DEFAULT_COMPUTER_SERVER_NAME,
+    DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS, DEFAULT_COMPUTER_STARTUP_TIMEOUT_MS,
+    DRIVER_SESSION_IDLE_TTL_MS, MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,
 };
 pub use remote_tool::{
     resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure, RemoteToolMcpConfig,

@@ -406,6 +406,17 @@ impl Runtime {
             }
         }
 
+        // Computer tools assemble last among the external integrations: they
+        // are the only ones whose failure can be fatal on purpose. An enabled
+        // and required section that cannot reach its driver fails startup
+        // here, because a model that has seen a desktop tool keeps retrying a
+        // tool that silently does not exist.
+        if let Some(computer_config) = config.tools.computer.clone() {
+            super::computer::wire_computer_tools(&tool_registry, computer_config)
+                .await
+                .map_err(crate::error::RuntimeError::Config)?;
+        }
+
         if let Some(ref metrics) = metrics {
             tool_registry.set_tool_metrics(metrics.registry().tool());
         }

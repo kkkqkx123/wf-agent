@@ -55,11 +55,18 @@ pub struct McpToolInfo {
     pub annotations: Option<McpToolAnnotations>,
 }
 
-/// Subset of MCP tool annotations relevant to risk mapping.
+/// Subset of MCP tool annotations relevant to risk and retry mapping.
+///
+/// `idempotent` decides whether a call may be replayed after a recoverable
+/// failure, and `open_world` separates tools that stay inside this machine
+/// from tools that reach into an open world of external entities. Both are
+/// hints: nothing here authorizes a call on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct McpToolAnnotations {
     pub read_only: Option<bool>,
     pub destructive: Option<bool>,
+    pub idempotent: Option<bool>,
+    pub open_world: Option<bool>,
 }
 
 /// Server-initiated notifications surfaced to the connection manager.
@@ -439,6 +446,8 @@ fn tool_to_info(tool: Tool) -> McpToolInfo {
         annotations: tool.annotations.as_ref().map(|a| McpToolAnnotations {
             read_only: a.read_only_hint,
             destructive: a.destructive_hint,
+            idempotent: a.idempotent_hint,
+            open_world: a.open_world_hint,
         }),
     }
 }

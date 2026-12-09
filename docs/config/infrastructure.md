@@ -97,8 +97,14 @@
     执行重试与确认，`POST /api/v1/system/code-context/reindex` 重新跑当前 workspace 的全量索引——索引失败不会自动重试，
     这个动作是唯一的人工恢复入口（外部供给模式下被拒绝，重索引归属在部署方）。
 - `[remote_tool]`：远端工具后端（ssh-wrapper CLI）配置。`enabled`、`binary`（绝对路径为显式覆盖，裸名仅作回退）、`component`（默认 `ssh-wrapper`）、`component_version`、`require_component`、`auto_install` 的语义与 `[code_context]` 一致；此外还有 `default_connection`、`allowed_connections`（连接白名单）、`timeout_ms`、`config_path`、`max_output_bytes`、`no_cache`、`proxy_enabled`（同名代理）、`proxy_remote_root`、`proxy_except`、`refresh_interval_secs`。组件解析失败或版本探测不符时不注册远端工具，本地工具保持可用。
+- `[computer]`：桌面操作后端（`cua-driver` 一类说 MCP 的桌面驱动）。`enabled` 未开启时不注册任何电脑工具；`required`（默认 `true`）决定启用后未就绪是启动失败还是告警停用——这是与 `[remote_tool]` 有意的差异，电脑工具一旦被模型看见就会被反复尝试，静默缺失比报错更贵。
+  - 传输：`backend` 取 `desktop`（stdio 子进程 `cua-driver mcp`）或 `container`（连接已存在的 `/mcp` 端点）。`binary`/`component`/`component_version`/`require_component` 的解析语义与 `[code_context]` 一致（默认组件 `cua-driver`）；`container` 形态用 `url` + `token_env`/`token_file`，令牌只经环境或文件读取，不进入模型上下文、日志与状态快照。
+  - driver 侧策略：`policy_file`（注入 `CUA_DRIVER_POLICY_FILE`）、`permission_mode`（`standard`/`bounded`，注入 `CUA_DRIVER_PERMISSION_MODE`）、`allow_unrestricted`（默认 `false`，此时恒注入 `CUA_DRIVER_DISABLE_UNRESTRICTED=1`）。`text_only`（`auto`/`always`/`never`）为 `always` 时既传 `--text-only` 也把截图替换为占位说明。
+  - 工具面：清单在装配期由 `tools/list` 发现，框架只加 `computer_` 前缀与策略；`allow_tools` 是唯一能放行默认隐藏工具（`run_script`、`kill_app`、`set_config`、录制回放、驱动自配置）的入口，`deny_tools` 优先级更高。
+  - 会话与并发：一个执行一个 driver 会话，会话名由 `execution_id` 派生并由适配器注入 `session` 参数（该参数不暴露给模型）；`session_idle_renewal_ms`（默认 `240000`，必须小于 driver 的 5 分钟空闲 TTL）决定复用前先探活的时点；输入类调用经同一把锁串行，观察类不持锁。`call_timeout_ms`/`startup_timeout_ms` 分别界定单次调用与握手。
+  - 审批与语义：观察类（屏幕、窗口、剪贴板、已装应用）与输入类默认逐次人审；每次结果带 `effect`（`confirmed`/`partial`/`unverifiable`/`suspected_noop`/`refused`），`unverifiable` 与 `suspected_noop` 是"成功但未验证"，不是失败。桌面形态的审批是建议性、可审计的边界，不是隔离边界。
 - `[network]`：network 工具组的搜索后端与抓取传输配置，见下文；未声明时使用内置 DuckDuckGo 搜索后端和默认抓取参数
-- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`remote_tool`、`network` 七个段，段名拼写错误不会被静默忽略
+- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`remote_tool`、`computer`、`network` 八个段，段名拼写错误不会被静默忽略
 
 ### network 搜索后端
 

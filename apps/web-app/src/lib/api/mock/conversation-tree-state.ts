@@ -11,9 +11,11 @@ import {
 	PREVIEW_TREE_REPLY,
 	TREE_PREVIEW_EPOCH,
 	TREE_PREVIEW_SESSION_ID,
-	conversationTreePath,
+	conversationTreeAnchors,
+	conversationTreeBranches,
 	conversationTreeSnapshot,
 } from '#lib/fixtures/conversationTree';
+import type { Anchor } from '#lib/chat/anchors';
 import type {
 	TreeDirtyList,
 	TreePathEntry,
@@ -28,6 +30,8 @@ export interface PreviewPendingTurn {
 	text: string;
 	userMessageId: string;
 	replyMessageId: string;
+	/** Mirrors a backend turn that dies mid-flight instead of answering. */
+	fail?: boolean;
 }
 
 export interface PreviewPendingStep {
@@ -40,6 +44,8 @@ const snapshots = new Map<string, TreeSnapshot>();
 const paths = new Map<string, TreePathEntry[]>();
 const pendingTurns = new Map<string, PreviewPendingTurn>();
 const pendingSteps = new Map<string, PreviewPendingStep>();
+/** Folding anchors per session; seeded so both shapes have something to show. */
+const anchors = new Map<string, Anchor[]>();
 let nextNode = 1;
 
 function clone<T>(value: T): T {
@@ -56,12 +62,14 @@ export function resetConversationTreePreview(): void {
 	paths.clear();
 	pendingTurns.clear();
 	pendingSteps.clear();
+	anchors.clear();
 	nextNode = 1;
 	snapshots.set(TREE_PREVIEW_SESSION_ID, clone(conversationTreeSnapshot));
-	paths.set(
-		pathKey(TREE_PREVIEW_SESSION_ID, conversationTreeSnapshot.active_leaf ?? ''),
-		clone(conversationTreePath),
-	);
+	for (const [leaf, path] of Object.entries(conversationTreeBranches)) {
+		paths.set(pathKey(TREE_PREVIEW_SESSION_ID, leaf), clone(path));
+	}
+	paths.set(pathKey(TREE_PREVIEW_SESSION_ID, ''), clone(conversationTreeBranches['node-3'] ?? []));
+	anchors.set(TREE_PREVIEW_SESSION_ID, clone(conversationTreeAnchors));
 }
 
 resetConversationTreePreview();
@@ -94,8 +102,37 @@ export function pathFor(sessionId: string, leaf?: string): TreePathEntry[] | und
 	const target = leaf ?? snapshot?.active_leaf ?? '';
 	const stored = paths.get(pathKey(sessionId, target));
 	if (stored) return clone(stored);
-	if (sessionId === TREE_PREVIEW_SESSION_ID) return clone(conversationTreePath);
+	// Never answer another branch's path: a preview leaf without messages is
+	// empty, not the active branch wearing a different id.
+	const seeded = conversationTreeBranches[target];
+	if (sessionId === TREE_PREVIEW_SESSION_ID && seeded) return clone(seeded);
 	return [];
+}
+
+/**
+ * Wire shape of a `dirty.changed` frame.
+ *
+ * The backend publishes the whole stale list (`nodes`), not just a count, so
+ * the client repaints badges without re-reading the snapshot. Preview has to
+ * send the same fields or that local repaint path never runs.
+ */
+export function dirtyPayloadFor(
+	sessionId: string,
+	leaf?: string,
+): {
+	version: number;
+	total: number;
+	other_branches: number;
+	nodes: TreeDirtyList['entries'];
+} | null {
+	const snapshot = snapshotFor(sessionId, leaf);
+	if (!snapshot) return null;
+	return {
+		version: snapshot.version,
+		total: snapshot.dirty.entries.length,
+		other_branches: snapshot.dirty.other_branches ?? 0,
+		nodes: snapshot.dirty.entries,
+	};
 }
 
 export function dirtyFor(sessionId: string, leaf?: string): TreeDirtyList | undefined {
@@ -110,6 +147,34 @@ export function poolFor(sessionId: string): TreePoolView[] | undefined {
 
 export function hasSession(sessionId: string): boolean {
 	return snapshots.has(sessionId);
+}
+
+export function anchorsFor(sessionId: string): Anchor[] | undefined {
+	if (!snapshots.has(sessionId)) return undefined;
+	return clone(anchors.get(sessionId) ?? []);
+}
+
+export function addAnchor(
+	sessionId: string,
+	anchor: Omit<Anchor, 'id' | 'created_at'>,
+): Anchor | undefined {
+	if (!snapshots.has(sessionId)) return undefined;
+	const created: Anchor = {
+		...anchor,
+		id: `preview-anchor-${Date.now()}-${(anchors.get(sessionId) ?? []).length}`,
+		created_at: Date.now(),
+	};
+	const list = anchors.get(sessionId) ?? [];
+	list.push(created);
+	anchors.set(sessionId, list);
+	return clone(created);
+}
+
+export function removeAnchor(sessionId: string, anchorId: string): boolean {
+	const list = anchors.get(sessionId) ?? [];
+	const kept = list.filter((anchor) => anchor.id !== anchorId);
+	anchors.set(sessionId, kept);
+	return kept.length !== list.length;
 }
 
 export function createSession(profileId?: string): {
@@ -136,6 +201,7 @@ export function deleteSession(sessionId: string): boolean {
 	if (!snapshots.delete(sessionId)) return false;
 	pendingTurns.delete(sessionId);
 	pendingSteps.delete(sessionId);
+	anchors.delete(sessionId);
 	for (const key of [...paths.keys()]) {
 		if (key.startsWith(`${sessionId}:`)) paths.delete(key);
 	}
@@ -150,6 +216,7 @@ export function appendTurn(
 	sessionId: string,
 	text: string,
 	parent?: string,
+	options?: { fail?: boolean },
 ): { turn_id: string; node_id: string; parent: string; version: number } | undefined {
 	const snapshot = snapshots.get(sessionId);
 	if (!snapshot) return undefined;
@@ -201,8 +268,28 @@ export function appendTurn(
 			dirty: false,
 		},
 	]);
-	pendingTurns.set(sessionId, { turnId, nodeId, text, userMessageId, replyMessageId });
+	pendingTurns.set(sessionId, {
+		turnId,
+		nodeId,
+		text,
+		userMessageId,
+		replyMessageId,
+		...(options?.fail ? { fail: true } : {}),
+	});
 	return { turn_id: turnId, node_id: nodeId, parent: parentId, version: next.version };
+}
+
+/** Kill an in-flight turn the way a backend failure would: no reply arrives. */
+export function failTurn(sessionId: string, turnId: string): boolean {
+	const pending = pendingTurns.get(sessionId);
+	if (!pending || pending.turnId !== turnId) return false;
+	withSnapshot(sessionId, (snapshot) => {
+		const node = snapshot.nodes.find((item) => item.id === pending.nodeId);
+		if (node?.reply) node.reply.state = 'failed';
+		snapshot.inflight = undefined;
+	});
+	pendingTurns.delete(sessionId);
+	return true;
 }
 
 export function finishTurn(sessionId: string, turnId: string, answer: string): void {

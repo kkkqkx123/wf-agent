@@ -46,11 +46,6 @@
 				{t('chat.treeBranchBar.stepped', { done: tree.step.done, total: tree.step.total })}
 			</span>
 		{/if}
-		{#if tree.selectedNodeId && tree.selectedNodeId !== tree.activeLeaf}
-			<span class="truncate">
-				· {t('chat.treeBranchBar.replyingUnder', { id: tree.selectedNodeId.slice(0, 8) })}
-			</span>
-		{/if}
 	</div>
 	<div class="flex gap-1.5 overflow-x-auto pb-0.5">
 		{#each tree.leaves as leaf, index (leaf.id)}

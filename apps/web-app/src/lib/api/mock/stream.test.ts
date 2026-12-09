@@ -62,6 +62,34 @@ describe('preview stream fixtures', () => {
 		expect(frameTypes(body)).toContain('step.completed');
 	});
 
+	it('publishes the whole stale list on dirty.changed', () => {
+		startStep(TREE_PREVIEW_SESSION_ID, 'single', 'node-3');
+		const body = streamBodyFor(
+			'GET',
+			`/api/v1/chat/sessions/${TREE_PREVIEW_SESSION_ID}/stream`,
+			undefined,
+		);
+		const dirty = body?.frames.find((frame) => frame.event === 'dirty.changed');
+		const payload = dirty?.data as { nodes?: unknown[]; total?: number; other_branches?: number };
+		expect(Array.isArray(payload?.nodes)).toBe(true);
+		expect(payload?.total).toBe(payload?.nodes?.length);
+		expect(typeof payload?.other_branches).toBe('number');
+	});
+
+	it('fails an injected turn with turn.failed and no delta', () => {
+		appendTurn(TREE_PREVIEW_SESSION_ID, '!abort this turn', undefined, { fail: true });
+		const body = streamBodyFor(
+			'GET',
+			`/api/v1/chat/sessions/${TREE_PREVIEW_SESSION_ID}/stream`,
+			undefined,
+		);
+		const types = frameTypes(body);
+		expect(types).toContain('turn.started');
+		expect(types).toContain('turn.failed');
+		expect(types).not.toContain('turn.delta');
+		expect(pendingTurnFor(TREE_PREVIEW_SESSION_ID)).toBeUndefined();
+	});
+
 	it('leaves unknown paths to the real transport', () => {
 		expect(streamBodyFor('POST', '/api/v1/unknown', {})).toBeNull();
 		expect(streamBodyFor('GET', '/api/v1/health', undefined)).toBeNull();

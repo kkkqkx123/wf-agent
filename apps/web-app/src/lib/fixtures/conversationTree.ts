@@ -1,3 +1,4 @@
+import type { Anchor } from '#lib/chat/anchors';
 import type { TreePathEntry, TreeSnapshot } from '#lib/services/conversation-tree';
 import { FIXTURE_EPOCH, minutesAgo } from './clock';
 
@@ -142,69 +143,127 @@ export const conversationTreeSnapshot: TreeSnapshot = {
 	],
 };
 
-export const conversationTreePath: TreePathEntry[] = [
-	{
-		node_id: 'node-1',
-		message: message('tree-msg-01', 'user', 'Storage keeps growing after compaction.', 60),
-		role: 'user',
+function entry(
+	nodeId: string,
+	id: string,
+	role: 'user' | 'reply',
+	content: string,
+	minutes: number,
+	dirty = false,
+): TreePathEntry {
+	return {
+		node_id: nodeId,
+		message: message(id, role === 'user' ? 'user' : 'assistant', content, minutes),
+		role,
 		retained: true,
-		dirty: false,
-	},
-	{
-		node_id: 'node-1',
-		message: message(
-			'tree-msg-02',
-			'assistant',
-			'Compaction rewrites history but the index still keeps the old segment offsets.',
-			58,
+		dirty,
+	};
+}
+
+const shared = [
+	entry('node-1', 'tree-msg-01', 'user', 'Storage keeps growing after compaction.', 60),
+	entry(
+		'node-1',
+		'tree-msg-02',
+		'reply',
+		'Compaction rewrites history but the index still keeps the old segment offsets.',
+		58,
+	),
+	entry('node-2', 'tree-msg-03', 'user', 'Show the baseline for this week.', 55),
+	entry(
+		'node-2',
+		'tree-msg-04',
+		'reply',
+		'Baseline: 412 MB of segments, 96 MB of compaction artifacts.',
+		52,
+	),
+];
+
+/**
+ * Every branch of the seeded tree, keyed by its leaf.
+ *
+ * Preview used to answer one path for every leaf, so previewing `node-2b`
+ * showed the messages of `node-3`. That is exactly the confusion the preview
+ * pointer is about, so each leaf carries its own projected path now.
+ */
+export const conversationTreeBranches: Record<string, TreePathEntry[]> = {
+	'node-1': shared.slice(0, 2),
+	'node-2': shared.slice(0, 4),
+	'node-2b': [
+		...shared.slice(0, 2),
+		entry(
+			'node-2b',
+			'tree-msg-05',
+			'user',
+			'Alternative: drop the index and rebuild it nightly.',
+			50,
+			true,
 		),
-		role: 'reply',
-		retained: true,
-		dirty: false,
-	},
-	{
-		node_id: 'node-2',
-		message: message('tree-msg-03', 'user', 'Show the baseline for this week.', 55),
-		role: 'user',
-		retained: true,
-		dirty: false,
-	},
-	{
-		node_id: 'node-2',
-		message: message(
-			'tree-msg-04',
-			'assistant',
-			'Baseline: 412 MB of segments, 96 MB of compaction artifacts.',
-			52,
+		entry(
+			'node-2b',
+			'tree-msg-06',
+			'reply',
+			'A nightly rebuild costs 18 minutes of cold reads but bounds growth.',
+			48,
+			true,
 		),
-		role: 'reply',
-		retained: true,
-		dirty: false,
-	},
-	{
-		node_id: 'node-3',
-		message: message('tree-msg-07', 'user', 'Trim the artifacts and re-measure.', 46),
-		role: 'user',
-		retained: true,
-		dirty: true,
-	},
-	{
-		node_id: 'node-3',
-		message: message(
+	],
+	'node-3': [
+		...shared,
+		entry('node-3', 'tree-msg-07', 'user', 'Trim the artifacts and re-measure.', 46, true),
+		entry(
+			'node-3',
 			'tree-msg-08',
-			'assistant',
+			'reply',
 			'Artifacts dropped to 18 MB; the remaining growth is the retained index.',
 			40,
+			true,
 		),
-		role: 'reply',
-		retained: true,
-		dirty: true,
-	},
-];
+	],
+};
+
+/** Path of the seeded active leaf; kept for callers that only need that one. */
+export const conversationTreePath: TreePathEntry[] = conversationTreeBranches['node-3'];
 
 /** Voice used when preview generates a new tree reply. */
 export const PREVIEW_TREE_REPLY =
 	'Preview tree reply: the branch was rebuilt from the fixture state without calling a model.';
 
+/**
+ * Prefixes that make a preview turn fail instead of answering.
+ *
+ * A send that fails after the user aimed at another node is the one path the
+ * fixture used to be unable to show: the mock always answered, so the preview
+ * fallback never ran outside a real backend. `!fail` rejects the POST (the
+ * send never starts); `!abort` accepts it and then dies mid-turn, which is the
+ * shape a backend failure takes once the stream is open.
+ */
+export const TREE_PREVIEW_FAIL_PREFIX = '!fail';
+export const TREE_PREVIEW_ABORT_PREFIX = '!abort';
+
 /** Timestamp helper so generated nodes sort after the seeded ones. */
 export const TREE_PREVIEW_EPOCH = FIXTURE_EPOCH;
+
+/**
+ * Seeded folding anchors of the preview tree.
+ *
+ * The tree shape only gained anchors in the refactor, so preview needs one of
+ * each position kind: a message range that shows up under a rendered bubble,
+ * and a node anchor that only the tree shape can place.
+ */
+export const conversationTreeAnchors: Anchor[] = [
+	{
+		id: 'preview-anchor-seeded-1',
+		position: { kind: 'messageRange', end_message_id: 'tree-msg-04' },
+		summary: 'Baseline captured before any cleanup.',
+		author: 'preview',
+		created_at: at(51),
+	},
+	{
+		id: 'preview-anchor-seeded-2',
+		position: { kind: 'treeNode', node_id: 'node-2b' },
+		summary: 'Alternative plan parked for later.',
+		author: 'preview',
+		created_at: at(47),
+	},
+];

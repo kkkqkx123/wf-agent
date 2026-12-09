@@ -1,60 +1,78 @@
 # Chat 前端 tree/chat 改造方案
 
-> 配套问题清单见 `chat-frontend-tree-chat-issues.md`，本文只写目标、边界、步骤、验证与顺序，不贴完整实现代码。
-> 总原则：先拆纯函数与只读外观（可测、零行为变化），再统一交互语义，最后做性能优化。每步独立可回滚。
+> 配套问题清单见 `chat-frontend-tree-chat-issues.md`（已按代码复核更新）。本文写目标、边界、模块、步骤、验证与顺序，不贴完整实现。
+> 总原则：先让**错误状态**不再产生，再让**同一概念只有一份实现**，最后才谈性能。每步独立可回滚，每步都能用 `npm test` + `npm run check` 验证。
 
-## 一、目标与边界
+## 一、对上一版方案的评审结论
 
-* 目标：总控可维护、双 transcript 收敛、分支导航可测、预览与生效语义明确、大树刷新成本下降。
-* 范围：仅前端 `routes/chat`、`lib/chat`、`components/chat`、`services/conversation-tree`、`stores/stream-run`；不改后端接口、不改消息与树文档结构、不改执行器语义。
-* 不做：新布局算法的首轮引入（只抽函数不换算法）、transcript 虚拟化（只留接口）、工作流表单重构（只收敛校验入口）、后端增量快照（前端先做请求合并与退避）。
+上一版方向（先纯函数、再统一语义、最后性能）成立，但有四处需要修正，否则会按错误前提施工：
 
-## 二、拆分总控
+1. **「统一事件流原语含票据握手」不可行。** 服务端票据只豁免 `/api/v1/events/stream` 与 `/api/v1/pty/{id}/connect`（`crates/app/wf-server/src/api/ticket.rs` 的 `is_stream_ticket_request`），chat 会话流不在豁免表内；而本方案声明不改后端。改为：会话流继续用现有鉴权，前端抽出**重连退避 + 状态回调 + 快照对账**三件事；票据握手留作后端扩展后的可选升级。
+2. **「时间戳续传」不是 tree 会话的正确性来源。** `handle_stream` 每次连接都先推 `session.snapshot`（`api/conversation.rs`），快照才是权威。改为：断线重连后以首帧快照对账，并重载选中路径；`since` 只在需要减少快照体积时再引入。
+3. **证据需修正。** `TreeCanvas` 的预览与全屏共享同一个 `layout`（重复的是 SVG 标记）；`tree.changed` 已有版本比对；`leaves` 已是派生。改造点相应收敛为「抽纯函数 + 合并标记」。
+4. **优先级错配。** 上一版把「校验收敛」排最后，但 `runWorkflow` 在 `run.start` 之后才校验，失败会让该会话 `run.active` 永久为真、再也发不出消息（P0）。校验单入口必须前置到第一步。
 
-* 现状：`ChatSessionController` 承担十二类职责，时序靠十二个 `effect` 隐式维持。
-* 做法：
-  * 先不动行为，把无状态逻辑移出控制器：图片负载构造、附件合并、工作流输入合并与校验、分支位置计算，变为 `lib/chat` 下可单测的纯函数。
-  * 再按职责拆出三个协作对象，控制器只保留选中、视图种类与装配：发送流水线（分发四种执行器、互斥校验、标题与回顾触发）、交互中心（事件流订阅、节流拉取、提交应答）、会话附属状态（锚点、上下文提示、收藏标题缓存）。
-  * 投影节拍改为按需派生：小地图消费的工具快照从定时拷贝改为基于流版本号的派生，流无变化时不产生新数组，避免每 200 毫秒一次无效重排。
-* 验证：现有单测全过；新增纯函数单测覆盖附件合并、校验分叉、工作流默认值回填三条；会话切换时无多余网络请求（开发工具确认切换只触发一次 transcript 与一次 tree 快照）。
+## 二、目标与边界
 
-## 三、统一 transcript 只读模型
+* 目标：错误落点与卡死状态归零；transcript 单实现；分支导航可单测；树会话刷新成本与弱网行为可控；总控按职责分层。
+* 范围：仅前端 `routes/chat`、`lib/chat`、`components/chat`、`services/conversation-tree`、`stores/stream-run`。
+* 不做：后端接口与消息/树文档结构、执行器语义、布局算法替换（只抽函数）、transcript 虚拟化、工作流表单重构。
 
-* 现状：两个 transcript 组件各自读各自的 store，能力不对齐。
-* 做法：
-  * 定义统一的 transcript 视图模型：消息序列、分支位置、实时尾（文本、推理、工具、交互）、锚点映射、加载与错误五段。线性实现由消息列表映射，树实现由路径投影映射，映射器为纯函数。
-  * 组件收敛为一个 `Transcript` 加两种尾部：共用滚动、气泡、锚点行、空与错状态；尾部按视图种类选择线性实时组或树实时组。`ChatTranscript` 内的 tree 分支判读随之删除。
-  * 锚点与交互先在统一模型下对 tree 补齐只读展示，创建入口仍按视图种类分流（线性按消息、树按节点），避免一次改动触及服务端语义。
-* 验证：线性与树各一条渲染单测（加载、空、错、锚点行、实时尾）；手工确认 tree 会话可见锚点徽标与上下文隐藏提示，与线性一致。
+## 三、模块划分（新增，全部纯函数优先）
 
-## 四、增强分支外观并收敛预览语义
+| 模块 | 职责 | 可测点 |
+| --- | --- | --- |
+| `lib/chat/branch-nav.ts` | 同级节点、预览偏移、脏同级、叶判定 | 同级计算、偏移判定、脏标记传递 |
+| `lib/chat/tree-layout.ts` | 深度表、路径集、列式布局、画布尺寸 | 环状父链、孤儿节点、列高 |
+| `lib/chat/transcript-view.ts` | 统一 transcript 模型：消息、分支位置、加载/错误/空、上下文隐藏、锚点标记（展示位 + 创建目标） | 线性映射、树映射、锚点归属、空态 |
+| `lib/chat/send-guard.ts` | 单入口互斥判定（空文本、模型、工作流、图片、附件、运行中） | 四执行器各一条互斥，返回首个阻断原因 |
+| `lib/chat/stream-backoff.ts` | 重连延迟（指数 + 抖动 + 上限） | 单调性、上限、抖动边界 |
+| `lib/chat/composer-images.ts` | 图片名缓存与 wire payload 映射 | data URL 解析、回退命名 |
+| `lib/chat/session-anchors.svelte.ts` | 锚点状态与增删刷新 | 目标解析失败提示 |
+| `lib/chat/session-recap.svelte.ts` | 回顾与自动标题的票据/取消/门槛（后续） | 票据失效丢弃 |
 
-* 现状：`branch-view` 只展示，导航在 `TreeBranchBar` 直调 store。
-* 做法：
-  * 外观层增加导航查询：同级叶子列表、当前预览相对生效是否偏移、指定叶子是否为脏。实现为基于节点数组的纯函数，store 只做 thin 委托。
-  * 交互语义收敛为一句话并在界面上写明：点击画布节点等于预览，发送即长在预览下；点击分支条等于切换生效。预览偏移时分支条常驻提示当前预览与生效的关系，发送按钮旁复述一次，避免误发。
-  * 发送失败或会话切换时预览回落到生效叶，不保留过期预览。
-* 验证：纯函数单测覆盖同级计算、偏移判定、脏标记传递；手工确认预览下发送、切换生效、切会话三条路径提示正确。
+组件侧：`Transcript.svelte`（统一骨架：上下文提示、锚点列表、滚动体、锚点行与创建、尾部插槽）+ `LinearStreamTail.svelte` + `TreeStreamTail.svelte`。`ChatTranscript.svelte` / `TreeTranscript.svelte` 删除。
 
-## 五、画布与刷新优化
+## 四、交互语义（写进界面，不只是写进代码）
 
-* 画布：先把深度计算、生效路径、列式布局抽为纯函数并补单测，组件只负责渲染与事件；布局算法本轮不变，大树只加节点数上限提示。预览小图复用同一布局结果，不再各自计算。
-* 订阅：tree 会话订阅迁到统一事件流原语（票据握手、时间戳续传、指数退避、状态回调），与线性侧一致；保留 `sessionId` 比对与 `token` 丢弃作为第二道防线。
-* 刷新：`tree.changed` 只带版本号时先比对本地版本，一致则跳过；连续变更合并为一次快照加一次路径；路径加载与快照加载并行失败时互不覆盖对方的错误状态。
-* 验证：弱网下重连退避生效；连续编辑只触发一次全量刷新；快照失败不清空已渲染的路径。
+* 点击画布节点 = 预览，发送即长在预览节点下。
+* 点击分支条 = 切换生效叶。
+* 预览偏离生效叶时：分支条常驻提示「预览中：<节点>，发送将在此节点下继续」，composer 上方复述一次。
+* 发送失败或会话切换：预览回落到生效叶，不保留过期预览。
+* 树会话与线性会话共享同一套锚点、交互提示、停止按钮、回顾行，差异只在尾部与分支位置。
 
-## 六、收敛执行器与校验入口
+## 五、步骤
 
-* 做法：互斥规则收为单入口判定（文本、附件、图片、工作流变量四项），发送流水线在分发前一次性判定并给出唯一错误提示；`fencedScope` 的设置、消费、清零集中到发送流水线，跨执行器切换时显式丢弃并提示。
-* 验证：四种执行器各一条互斥单测；工作流变量加载失败后发送仍能重新拉取并给出一致提示。
+1. **纯函数与单入口**：新增上表前五个模块与单测；`send-guard` 接入 `sendText` 与 `runWorkflow`，并把 `run.start` 移到校验之后（修 P0 卡死）。
+2. **树会话补齐**：`session-anchors` 抽出并让 tree 走到同一套锚点（展示 + 创建，按节点定位）；交互提示与停止按钮回到统一 transcript；预览回落。
+3. **transcript 统一**：`transcript-view` 产出统一模型，`Transcript` + 两条尾部替换两个旧组件，删除死代码与硬编码文案。
+4. **订阅与刷新**：退避重连、重连后快照对账并重载路径、快照与路径并行、`dirty.changed` 版本判定。
+5. **总控瘦身**：`composer-images`、`session-anchors` 移出控制器，控制器只保留选中、视图种类、发送流水线与装配；`recap`/`title` 依赖正在跑的流与回顾门槛，暂留控制器，待发送流水线独立后再迁出。
 
-## 七、实施顺序
+## 六、验证
 
-1. 纯函数抽取与单测（无行为变化）。
-2. 分支外观增强与预览语义收敛（只读加提示）。
-3. transcript 统一（渲染收敛，创建入口不动）。
-4. 总控拆分（先发送流水线，再交互中心，最后附属状态）。
-5. 订阅迁移与刷新合并。
-6. 校验入口收敛。
+* `cd apps/web-app && npm test`：既有 588 条全绿 + 新增纯函数用例。
+* `cd apps/web-app && npm run check`：svelte-check 0 error。
+* `cd apps/web-app && npm run lint:i18n`：新增文案进 `messages/fragments`，无硬编码残留。
+* 手工：树会话建锚点、审批提示可见、预览下发送落在预览节点、发送失败预览回落、弱网重连退避（网络面板观测量级递增）、工作流变量校验失败后仍可继续发送。
 
-每步单独评审，任一步回滚不影响前序步骤的行为。
+### 预览夹具（`npm run dev:preview`）
+
+改造引入的几条路径原先在预览里跑不出来，夹具已补齐：
+
+* `conversationTreeBranches`：每个叶子一条独立路径。此前所有叶子共用生效叶的路径，预览 `node-2b` 会看到 `node-3` 的消息——正是「预览指针」要解决的错觉，夹具自己先犯了。
+* `dirty.changed` 帧携带服务端同款 `nodes` 全量 stale 列表（`total` / `other_branches` 齐备），`tree-session` 的本地重绘路径才有输入。
+* 失败注入：消息以 `!fail` 开头 → `POST /turns` 直接 500（演练「发送失败 → 预览回落到生效叶」）；以 `!abort` 开头 → 流内 `turn.started` 后直接 `turn.failed`，无 delta。
+* 锚点预置一条 `messageRange`（渲染在消息下）、一条 `treeNode`（只有树形态能定位），锚点表随 `resetConversationTreePreview` 重置。
+
+## 七、落地状态
+
+| 步骤 | 代码 | 状态 |
+| --- | --- | --- |
+| 纯函数与单入口 | `lib/chat/branch-nav.ts`、`tree-layout.ts`、`transcript-view.ts`、`send-guard.ts`、`stream-backoff.ts` + 同名 `.test.ts` | 完成 |
+| 树会话补齐 | `session-anchors.svelte.ts`；`tree-session` 的预览回落；统一 transcript 承载交互提示与停止按钮 | 完成 |
+| transcript 统一 | `components/chat/Transcript.svelte` + `LinearStreamTail.svelte` + `TreeStreamTail.svelte`；删除 `ChatTranscript.svelte`、`TreeTranscript.svelte`，`branch-view.ts` 薄外壳并入 `transcript-view.ts` | 完成 |
+| 订阅与刷新 | `tree-session` 退避重连、首帧快照对账、快照与路径并行、`dirty.changed` 本地重绘 | 完成 |
+| 总控瘦身 | `composer-images.ts`、`session-anchors.svelte.ts` 移出控制器 | 部分完成（`recap`/`title` 留待下一步） |
+
+验证结果：`npm test` 641 通过（新增 53 条用例）、`npm run check` 0 error、`npm run lint:i18n` 通过、`npm run build:preview` 通过。

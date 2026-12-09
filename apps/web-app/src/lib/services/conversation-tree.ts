@@ -42,8 +42,14 @@ export interface TreeInflightView {
 	reasoning: string;
 }
 
+/** One node whose stored reply no longer matches its inputs. */
+export interface TreeDirtyEntry {
+	node_id: string;
+	index: number;
+}
+
 export interface TreeDirtyList {
-	entries: Array<{ node_id: string; index: number }>;
+	entries: TreeDirtyEntry[];
 	other_branches?: number;
 }
 
@@ -415,7 +421,13 @@ export type TreeEvent =
 	| { kind: 'turn.failed'; turnId: string; nodeId: string; error: string }
 	| { kind: 'turn.cancelled'; turnId: string; nodeId: string }
 	| { kind: 'tree.changed'; version: number; change: string; nodeId?: string }
-	| { kind: 'dirty.changed'; version: number }
+	| {
+			kind: 'dirty.changed';
+			version: number;
+			/** Full stale list of the tree; null when the frame omits it. */
+			entries: TreeDirtyEntry[] | null;
+			otherBranches: number;
+	  }
 	| { kind: 'step.started'; jobId: string; mode: string; plan: string[] }
 	| { kind: 'step.progress'; jobId: string; done: number; total: number; nodeId?: string }
 	| { kind: 'step.completed'; jobId: string; reason: string }
@@ -423,6 +435,13 @@ export type TreeEvent =
 
 function text(value: unknown): string {
 	return typeof value === 'string' ? value : '';
+}
+
+/** Narrow one wire entry of a stale list; malformed entries are dropped. */
+function isDirtyEntry(value: unknown): value is TreeDirtyEntry {
+	if (typeof value !== 'object' || value === null) return false;
+	const frame = value as Record<string, unknown>;
+	return typeof frame.node_id === 'string' && typeof frame.index === 'number';
 }
 
 /** Decode a raw SSE frame into the typed tree event the controller consumes. */
@@ -507,8 +526,15 @@ export function decodeTreeEvent(event: string, raw: unknown): TreeEvent | null {
 					}
 				: null;
 		case 'dirty.changed':
+			// The frame carries the full stale list of the tree, so a client can
+			// repaint the badges without re-reading the snapshot.
 			return data && typeof data.version === 'number'
-				? { kind: 'dirty.changed', version: data.version }
+				? {
+						kind: 'dirty.changed',
+						version: data.version,
+						entries: Array.isArray(data.nodes) ? data.nodes.filter(isDirtyEntry) : null,
+						otherBranches: typeof data.other_branches === 'number' ? data.other_branches : 0,
+					}
 				: null;
 		case 'step.started':
 			return data && text(data.job_id)

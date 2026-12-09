@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Composer from '#lib/components/chat/Composer.svelte';
 	import WorkflowInputForm from '#lib/components/chat/WorkflowInputForm.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
@@ -197,6 +198,16 @@
 			{/if}
 		{:else}
 			<DecisionMap {controller} />
+		{/if}
+		{#if controller.viewKind === 'tree' && controller.tree.preview.diverged}
+			<p class="mb-1 flex items-start gap-1.5 px-1 text-micro text-warning">
+				<Icon name="git-branch" size={11} class="mt-0.5 shrink-0" />
+				<span>
+					{t('chat.treeBranchBar.previewNotice', {
+						id: controller.tree.preview.previewId?.slice(0, 8) ?? '',
+					})}
+				</span>
+			</p>
 		{/if}
 		<div
 			class="rounded-xl border border-border bg-muted/30 p-2.5 {composerHeight !== null &&

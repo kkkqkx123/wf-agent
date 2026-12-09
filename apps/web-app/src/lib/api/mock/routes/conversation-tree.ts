@@ -7,6 +7,11 @@
  */
 
 import type { MockRouter } from '../router';
+import {
+	TREE_PREVIEW_ABORT_PREFIX,
+	TREE_PREVIEW_FAIL_PREFIX,
+} from '#lib/fixtures/conversationTree';
+import type { Anchor } from '#lib/chat/anchors';
 import { mockError } from './fs';
 import * as tree from '../conversation-tree-state';
 
@@ -115,7 +120,19 @@ export function registerConversationTree(router: MockRouter): void {
 	router.on('POST', '/api/v1/chat/sessions/{id}/turns', (params, _q, body) => {
 		const b = (body ?? {}) as TurnBody;
 		if (!tree.hasSession(params.id)) return missing(params.id);
-		const handle = tree.appendTurn(params.id, b.message ?? '', b.parent);
+		const message = b.message ?? '';
+		// Fixture-injected failures: the send never starts, which is what the
+		// composer's preview fallback has to survive.
+		if (message.startsWith(TREE_PREVIEW_FAIL_PREFIX)) {
+			return mockError(
+				500,
+				'PREVIEW_TURN_REJECTED',
+				'Preview turn rejected on purpose (fixture injection).',
+			);
+		}
+		const handle = tree.appendTurn(params.id, message, b.parent, {
+			fail: message.startsWith(TREE_PREVIEW_ABORT_PREFIX),
+		});
 		return handle ?? missing(params.id);
 	});
 
@@ -255,41 +272,32 @@ export function registerConversationTree(router: MockRouter): void {
 		return mockError(410, 'GONE', 'Preview keeps no turn buffer; refresh the conversation instead');
 	});
 
-	// Preview anchors live in a route-local table: the fixture snapshots
-	// carry no anchor state, but the UI still exercises list/create/delete.
-	const previewAnchors = new Map<string, Array<Record<string, unknown>>>();
+	// Preview anchors live in the preview state so they reset with the tree;
+	// the fixtures seed one message-range and one node anchor.
 	router.on('GET', '/api/v1/chat/sessions/{id}/anchors', (params) => {
-		if (!tree.snapshotFor(params.id)) return missing(params.id);
-		return previewAnchors.get(params.id) ?? [];
+		const list = tree.anchorsFor(params.id);
+		return list ?? missing(params.id);
 	});
 
 	router.on('POST', '/api/v1/chat/sessions/{id}/anchors', (params, _q, body) => {
-		if (!tree.snapshotFor(params.id)) return missing(params.id);
+		if (!tree.hasSession(params.id)) return missing(params.id);
 		const b = (body ?? {}) as Record<string, unknown>;
 		const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
 		if (!summary) return mockError(400, 'INVALID', 'Preview anchors require a summary');
-		const position =
+		const position: Anchor['position'] =
 			typeof b.node_id === 'string' && b.node_id
 				? { kind: 'treeNode', node_id: b.node_id }
-				: { kind: 'messageRange', end_message_id: b.end_message_id };
-		const anchor = {
-			id: `preview-anchor-${Date.now()}`,
+				: { kind: 'messageRange', end_message_id: String(b.end_message_id ?? '') };
+		const created = tree.addAnchor(params.id, {
 			position,
 			summary,
 			author: typeof b.author === 'string' ? b.author : 'preview',
-			created_at: Date.now(),
-		};
-		const list = previewAnchors.get(params.id) ?? [];
-		list.push(anchor);
-		previewAnchors.set(params.id, list);
-		return anchor;
+		});
+		return created ?? missing(params.id);
 	});
 
 	router.on('DELETE', '/api/v1/chat/sessions/{id}/anchors/{anchor_id}', (params) => {
-		if (!tree.snapshotFor(params.id)) return missing(params.id);
-		const list = previewAnchors.get(params.id) ?? [];
-		const kept = list.filter((anchor) => anchor.id !== params.anchor_id);
-		previewAnchors.set(params.id, kept);
-		return { deleted: kept.length !== list.length };
+		if (!tree.hasSession(params.id)) return missing(params.id);
+		return { deleted: tree.removeAnchor(params.id, params.anchor_id) };
 	});
 }

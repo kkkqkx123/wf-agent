@@ -339,6 +339,10 @@ export class StreamRunStore {
 	}
 }
 
+// Membership is an implementation detail of lookup, not rendered state: a
+// reactive map here would make every stream read a dependency of any effect
+// that asks for its session's store.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
 const streamRegistry = new Map<string, StreamRunStore>();
 
 /** Per-session run instance: cross-session turns no longer preempt each other. */

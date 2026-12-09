@@ -11,8 +11,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('#lib/api/client', async () => await import('../client.preview'));
 
-import { TREE_PREVIEW_SESSION_ID } from '#lib/fixtures/conversationTree';
-import { resetConversationTreePreview } from './conversation-tree-state';
+import { TREE_PREVIEW_FAIL_PREFIX, TREE_PREVIEW_SESSION_ID } from '#lib/fixtures/conversationTree';
+import { createChatAnchor, deleteChatAnchor, fetchChatAnchors } from '#lib/services/chat-sessions';
+import { pendingTurnFor, resetConversationTreePreview } from './conversation-tree-state';
 import {
 	acknowledgeTreeNode,
 	attachTreeGraft,
@@ -57,6 +58,41 @@ describe('preview conversation tree routes', () => {
 
 		const dirty = await fetchTreeDirty(TREE_PREVIEW_SESSION_ID, 'node-3');
 		expect(dirty.entries.length).toBeGreaterThan(0);
+	});
+
+	it('serves a distinct path for the previewed sibling branch', async () => {
+		const active = await fetchTreePath(TREE_PREVIEW_SESSION_ID, 'node-3');
+		const preview = await fetchTreePath(TREE_PREVIEW_SESSION_ID, 'node-2b');
+		expect(preview.map((entry) => entry.message.id)).not.toEqual(
+			active.map((entry) => entry.message.id),
+		);
+		expect(preview.at(-1)?.node_id).toBe('node-2b');
+		expect(active.at(-1)?.node_id).toBe('node-3');
+	});
+
+	it('rejects a fixture-injected failing turn', async () => {
+		await expect(
+			submitTreeTurn(TREE_PREVIEW_SESSION_ID, {
+				profileId: 'claude-sonnet',
+				message: `${TREE_PREVIEW_FAIL_PREFIX} this send`,
+			}),
+		).rejects.toThrow();
+		// The rejection must not leave a pending turn behind to stream later.
+		expect(pendingTurnFor(TREE_PREVIEW_SESSION_ID)).toBeUndefined();
+	});
+
+	it('seeds anchors for both position kinds', async () => {
+		const anchors = await fetchChatAnchors(TREE_PREVIEW_SESSION_ID);
+		expect(anchors.length).toBe(2);
+		expect(anchors.some((anchor) => anchor.position.kind === 'messageRange')).toBe(true);
+		expect(anchors.some((anchor) => anchor.position.kind === 'treeNode')).toBe(true);
+
+		const created = await createChatAnchor(TREE_PREVIEW_SESSION_ID, {
+			endMessageId: 'tree-msg-02',
+			summary: 'Preview anchor',
+		});
+		expect(created.id).toBeTruthy();
+		expect(await deleteChatAnchor(TREE_PREVIEW_SESSION_ID, created.id)).toBe(true);
 	});
 
 	it('creates a session, submits a turn and cancels it', async () => {

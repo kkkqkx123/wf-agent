@@ -46,6 +46,16 @@ function chatFrames(message: string): MockStreamBody {
 	return { frames, holdOpen: false };
 }
 
+/**
+ * One `dirty.changed` frame carrying the full stale list, matching the
+ * backend payload so the client can repaint badges without a snapshot read.
+ */
+function dirtyFrames(sessionId: string, fallbackVersion: number): MockStreamFrame[] {
+	const payload = tree.dirtyPayloadFor(sessionId);
+	if (!payload) return [{ event: 'dirty.changed', data: { version: fallbackVersion } }];
+	return [{ event: 'dirty.changed', data: payload }];
+}
+
 function treeStreamFrames(sessionId: string): MockStreamBody | null {
 	const snapshot = tree.snapshotFor(sessionId);
 	if (!snapshot) return null;
@@ -58,6 +68,29 @@ function treeStreamFrames(sessionId: string): MockStreamBody | null {
 			event: 'turn.started',
 			data: { turn_id: pending.turnId, node_id: pending.nodeId, parent },
 		});
+		if (pending.fail) {
+			// A dying turn reaches the UI exactly like a real backend failure:
+			// started, then failed, with no delta in between.
+			tree.failTurn(sessionId, pending.turnId);
+			const updated = tree.snapshotFor(sessionId);
+			frames.push({
+				event: 'turn.failed',
+				data: {
+					turn_id: pending.turnId,
+					node_id: pending.nodeId,
+					error: 'Preview turn failed on purpose (fixture injection).',
+				},
+			});
+			frames.push({
+				event: 'tree.changed',
+				data: {
+					version: updated?.version ?? snapshot.version + 1,
+					change: 'turn.failed',
+					node_id: pending.nodeId,
+				},
+			});
+			return { frames, holdOpen: true };
+		}
 		const answer = tree.previewAnswerFor(pending);
 		for (const content of chunks(answer)) {
 			frames.push({
@@ -83,10 +116,7 @@ function treeStreamFrames(sessionId: string): MockStreamBody | null {
 				node_id: pending.nodeId,
 			},
 		});
-		frames.push({
-			event: 'dirty.changed',
-			data: { version: updated?.version ?? snapshot.version + 1 },
-		});
+		frames.push(...dirtyFrames(sessionId, updated?.version ?? snapshot.version + 1));
 	}
 
 	const step = tree.pendingStepFor(sessionId);
@@ -112,10 +142,7 @@ function treeStreamFrames(sessionId: string): MockStreamBody | null {
 			event: 'step.completed',
 			data: { job_id: step.jobId, reason: 'converged' },
 		});
-		frames.push({
-			event: 'dirty.changed',
-			data: { version: updated?.version ?? snapshot.version + 1 },
-		});
+		frames.push(...dirtyFrames(sessionId, updated?.version ?? snapshot.version + 1));
 	}
 
 	return { frames, holdOpen: true };

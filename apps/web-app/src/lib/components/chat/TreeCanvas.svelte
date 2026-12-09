@@ -3,10 +3,15 @@
 	import { t } from '#lib/i18n';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import { cn } from '#lib/ui/cn';
-	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { pathToRoot, columnLayout } from '#lib/chat/tree-layout';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import type { TreeNodeView } from '#lib/services/conversation-tree';
 
+	/** Geometry and hit targets of the tree canvas.
+	 *
+	 * Depth, ancestry and column placement come from pure helpers; this
+	 * component only draws the result and routes clicks to the preview.
+	 */
 	interface Props {
 		controller: ChatSessionController;
 	}
@@ -18,64 +23,12 @@
 	let zoom = $state(1);
 
 	const nodes = $derived(tree.nodes.filter((node) => !node.deleted && node.id !== 'root'));
+	const layout = $derived(columnLayout(nodes));
+	const activePath = $derived(pathToRoot(nodes, tree.selectedNodeId ?? tree.activeLeaf));
 
-	const depthById = $derived.by(() => {
-		const byId = new SvelteMap(nodes.map((node) => [node.id, node]));
-		const result = new SvelteMap<string, number>();
-		for (const node of nodes) {
-			let depth = 0;
-			let parent = node.parent;
-			const seen = new SvelteSet<string>();
-			while (parent && byId.has(parent) && !seen.has(parent)) {
-				seen.add(parent);
-				parent = byId.get(parent)?.parent ?? '';
-				depth += 1;
-			}
-			result.set(node.id, depth);
-		}
-		return result;
-	});
-
-	const activePath = $derived.by(() => {
-		const byId = new SvelteMap(nodes.map((node) => [node.id, node]));
-		const path = new SvelteSet<string>();
-		let current = tree.selectedNodeId ?? tree.activeLeaf;
-		while (current && byId.has(current) && !path.has(current)) {
-			path.add(current);
-			current = byId.get(current)?.parent ?? '';
-		}
-		return path;
-	});
-
-	interface PlacedNode {
-		node: TreeNodeView;
-		x: number;
-		y: number;
-	}
-
-	const layout = $derived.by(() => {
-		const columns = new SvelteMap<number, TreeNodeView[]>();
-		for (const node of nodes) {
-			const depth = depthById.get(node.id) ?? 0;
-			const bucket = columns.get(depth) ?? [];
-			bucket.push(node);
-			columns.set(depth, bucket);
-		}
-		const placed: PlacedNode[] = [];
-		let maxRows = 1;
-		for (const [depth, bucket] of [...columns.entries()].sort((a, b) => a[0] - b[0])) {
-			maxRows = Math.max(maxRows, bucket.length);
-			bucket
-				.sort((a, b) => a.ordinal - b.ordinal || a.created_at - b.created_at)
-				.forEach((node, index) => {
-					placed.push({ node, x: depth * 190, y: index * 76 });
-				});
-		}
-		const byId = new SvelteMap(placed.map((entry) => [entry.node.id, entry]));
-		const width = Math.max(320, (columns.size + 1) * 190);
-		const height = Math.max(180, maxRows * 76);
-		return { placed, byId, width, height };
-	});
+	/** Node box in each surface: the chip stays compact, the overlay is readable. */
+	const PREVIEW_BOX = { width: 120, height: 48, title: 10, subtitle: 8, label: 16 };
+	const OVERLAY_BOX = { width: 150, height: 52, title: 11, subtitle: 9, label: 20 };
 
 	function label(node: TreeNodeView): string {
 		if (node.label) return node.label;
@@ -90,7 +43,91 @@
 		if (activePath.has(node.id)) return 'fill-primary/15 stroke-primary';
 		return 'fill-card stroke-border';
 	}
+
+	/** Edge from the parent's bottom centre into the node's top left area. */
+	function edgeFrom(node: TreeNodeView): { x1: number; y1: number } | null {
+		const parent = layout.byId.get(node.parent);
+		if (!parent) return null;
+		return { x1: parent.x, y1: parent.y + 24 };
+	}
 </script>
+
+{#snippet diagram(box: typeof PREVIEW_BOX, interactive: boolean)}
+	<svg
+		viewBox={`0 0 ${layout.width} ${layout.height}`}
+		{...interactive ? {} : { class: 'h-24 w-44' }}
+		{...interactive ? { width: layout.width * zoom, height: layout.height * zoom } : {}}
+		role="img"
+		aria-label={interactive ? t('chat.treeCanvas.treeLabel') : t('chat.treeCanvas.previewLabel')}
+	>
+		{#each layout.placed as entry (entry.node.id)}
+			{@const edge = edgeFrom(entry.node)}
+			{#if edge}
+				<line
+					x1={edge.x1}
+					y1={edge.y1}
+					x2={entry.x}
+					y2={entry.y}
+					class="stroke-border"
+					stroke-width="2"
+				/>
+			{/if}
+		{/each}
+		{#each layout.placed as entry (entry.node.id)}
+			{@const selected = entry.node.id === tree.selectedNodeId}
+			{#if interactive}
+				<g
+					role="button"
+					tabindex="0"
+					aria-label={t('chat.treeCanvas.selectNode', { name: label(entry.node) })}
+					class="cursor-pointer"
+					onclick={() => tree.selectNode(entry.node.id)}
+					onkeydown={(event) => {
+						if (event.key === 'Enter' || event.key === ' ') {
+							event.preventDefault();
+							tree.selectNode(entry.node.id);
+						}
+					}}
+				>
+					{@render nodeShape(entry.node, entry.x, entry.y, box, selected)}
+				</g>
+			{:else}
+				{@render nodeShape(entry.node, entry.x, entry.y, box, selected)}
+			{/if}
+		{/each}
+	</svg>
+{/snippet}
+
+{#snippet nodeShape(
+	node: TreeNodeView,
+	x: number,
+	y: number,
+	box: typeof PREVIEW_BOX,
+	selected: boolean,
+)}
+	<rect
+		{x}
+		{y}
+		width={box.width}
+		height={box.height}
+		rx="8"
+		class={cn(nodeClass(node))}
+		stroke-width={selected ? 2.5 : 1}
+	/>
+	<text x={x + 10} y={y + box.height / 2 - 4} class="fill-foreground" font-size={box.title}>
+		{label(node).slice(0, box.label)}
+	</text>
+	<text
+		x={x + 10}
+		y={y + box.height / 2 + 12}
+		class="fill-muted-foreground"
+		font-size={box.subtitle}
+	>
+		{node.kind}
+		{node.dirty ? ` · ${t('chat.treeCanvas.staleSuffix')}` : ''}
+		{node.id === tree.activeLeaf ? ` · ${t('chat.treeCanvas.activeSuffix')}` : ''}
+	</text>
+{/snippet}
 
 <div class="pointer-events-none absolute top-2 right-2 z-20 flex flex-col items-end gap-1">
 	<button
@@ -111,42 +148,7 @@
 			onclick={() => (expanded = true)}
 			title={t('chat.treeCanvas.openTitle')}
 		>
-			<svg
-				viewBox={`0 0 ${layout.width} ${layout.height}`}
-				class="h-24 w-44"
-				role="img"
-				aria-label={t('chat.treeCanvas.previewLabel')}
-			>
-				{#each layout.placed as entry (entry.node.id)}
-					{#if layout.byId.has(entry.node.parent)}
-						<line
-							x1={layout.byId.get(entry.node.parent)?.x ?? 0}
-							y1={(layout.byId.get(entry.node.parent)?.y ?? 0) + 24}
-							x2={entry.x}
-							y2={entry.y}
-							class="stroke-border"
-							stroke-width="2"
-						/>
-					{/if}
-				{/each}
-				{#each layout.placed as entry (entry.node.id)}
-					<rect
-						x={entry.x}
-						y={entry.y}
-						width="120"
-						height="48"
-						rx="8"
-						class={nodeClass(entry.node)}
-						stroke-width={entry.node.id === tree.selectedNodeId ? 2.5 : 1}
-					/>
-					<text x={entry.x + 10} y={entry.y + 20} class="fill-foreground" font-size="10">
-						{label(entry.node).slice(0, 16)}
-					</text>
-					<text x={entry.x + 10} y={entry.y + 36} class="fill-muted-foreground" font-size="8">
-						{entry.node.kind}
-					</text>
-				{/each}
-			</svg>
+			{@render diagram(PREVIEW_BOX, false)}
 		</button>
 	{/if}
 </div>
@@ -192,59 +194,7 @@
 				/>
 			</div>
 			<div class="min-h-0 flex-1 overflow-auto bg-muted/20 p-4">
-				<svg
-					viewBox={`0 0 ${layout.width} ${layout.height}`}
-					width={layout.width * zoom}
-					height={layout.height * zoom}
-					role="img"
-					aria-label={t('chat.treeCanvas.treeLabel')}
-				>
-					{#each layout.placed as entry (entry.node.id)}
-						{#if layout.byId.has(entry.node.parent)}
-							<line
-								x1={layout.byId.get(entry.node.parent)?.x ?? 0}
-								y1={(layout.byId.get(entry.node.parent)?.y ?? 0) + 24}
-								x2={entry.x}
-								y2={entry.y}
-								class="stroke-border"
-								stroke-width="2"
-							/>
-						{/if}
-					{/each}
-					{#each layout.placed as entry (entry.node.id)}
-						<g
-							role="button"
-							tabindex="0"
-							aria-label={`Select node ${label(entry.node)}`}
-							class="cursor-pointer"
-							onclick={() => tree.selectNode(entry.node.id)}
-							onkeydown={(event) => {
-								if (event.key === 'Enter' || event.key === ' ') {
-									event.preventDefault();
-									tree.selectNode(entry.node.id);
-								}
-							}}
-						>
-							<rect
-								x={entry.x}
-								y={entry.y}
-								width="150"
-								height="52"
-								rx="8"
-								class={cn(nodeClass(entry.node))}
-								stroke-width={entry.node.id === tree.selectedNodeId ? 2.5 : 1}
-							/>
-							<text x={entry.x + 10} y={entry.y + 21} class="fill-foreground" font-size="11">
-								{label(entry.node).slice(0, 20)}
-							</text>
-							<text x={entry.x + 10} y={entry.y + 38} class="fill-muted-foreground" font-size="9">
-								{entry.node.kind}
-								{entry.node.dirty ? ` · ${t('chat.treeCanvas.staleSuffix')}` : ''}
-								{entry.node.id === tree.activeLeaf ? ` · ${t('chat.treeCanvas.activeSuffix')}` : ''}
-							</text>
-						</g>
-					{/each}
-				</svg>
+				{@render diagram(OVERLAY_BOX, true)}
 			</div>
 			<div
 				class="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-caption text-muted-foreground"

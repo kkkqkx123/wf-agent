@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { page } from '$app/state';
 import { groupToolCalls } from '#lib/utils/tool-output';
 import { preferences } from '#lib/stores/preferences.svelte';
-import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteDate, SvelteSet } from 'svelte/reactivity';
 import {
 	getAgentLoop,
 	getLoopGraph,
@@ -23,122 +23,24 @@ import {
 	streamChat,
 	streamChatResume,
 	streamWorkflowExecution,
-	type AttachmentPayload,
-	type ImagePayload,
 } from '#lib/services/streaming';
 import { createTreeSession } from '#lib/services/conversation-tree';
 import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
 import { conversationViewKind } from '#lib/chat/view-kind';
-import { resolveBranchView, type BranchView } from '#lib/chat/branch-view';
+import {
+	rememberImageNames,
+	restoreImageName,
+	toAttachmentPayload,
+	toImagePayload,
+} from '#lib/chat/composer-images';
+import { SessionAnchors } from '#lib/chat/session-anchors.svelte';
+import { guardSend, guardWorkflowInput, type SendBlocker } from '#lib/chat/send-guard';
+import {
+	linearTranscriptView,
+	treeTranscriptView,
+	type TranscriptView,
+} from '#lib/chat/transcript-view';
 
-/** Wire form of a staged text attachment: truncated content plus marker. */
-function toAttachmentPayload(file: MessageAttachment): AttachmentPayload {
-	return {
-		name: file.name,
-		content: file.content,
-		...(file.truncated ? { truncated: true } : {}),
-		...(typeof file.originalChars === 'number' ? { original_chars: file.originalChars } : {}),
-	};
-}
-
-/** Best-effort original image name cache for retry. History carries only
- * URLs, so the send path remembers `dataUrl -> {name, mediaType, detail}`
- * here (memory plus localStorage by content hash) and `retryLast` restores
- * it instead of minting a placeholder. Content and media stay authoritative;
- * the name is display-only. */
-const imageNameCache = new SvelteMap<
-	string,
-	{ name: string; mediaType?: string; detail?: ImageAttachment['detail'] }
->();
-const IMAGE_NAME_STORE_KEY = 'wf-image-names-v1';
-
-function imageCacheKey(dataUrl: string): string {
-	let hash = 0;
-	for (let index = 0; index < dataUrl.length; index += 1) {
-		hash = (hash * 31 + dataUrl.charCodeAt(index)) | 0;
-	}
-	const head = dataUrl.slice(0, 64);
-	const tail = dataUrl.length > 64 ? dataUrl.slice(-48) : '';
-	return `${dataUrl.length}:${hash}:${head}:${tail}`;
-}
-
-function loadImageNameCache(): void {
-	try {
-		const raw = localStorage.getItem(IMAGE_NAME_STORE_KEY);
-		if (!raw) return;
-		const parsed = JSON.parse(raw) as Record<
-			string,
-			{ name?: unknown; mediaType?: unknown; detail?: unknown }
-		>;
-		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value?.name === 'string') {
-				imageNameCache.set(key, {
-					name: value.name,
-					...(typeof value.mediaType === 'string' ? { mediaType: value.mediaType } : {}),
-					...(typeof value.detail === 'string'
-						? { detail: value.detail as ImageAttachment['detail'] }
-						: {}),
-				});
-			}
-			if (imageNameCache.size > 200) break;
-		}
-	} catch {
-		// Best-effort only; a corrupt entry never blocks the turn.
-	}
-}
-
-function rememberImageNames(images: ImageAttachment[]): void {
-	if (images.length === 0) return;
-	if (imageNameCache.size === 0) loadImageNameCache();
-	let touched = false;
-	for (const image of images) {
-		if (!image.dataUrl || !image.name) continue;
-		const key = imageCacheKey(image.dataUrl);
-		if (!imageNameCache.has(key)) {
-			imageNameCache.set(key, {
-				name: image.name,
-				...(image.mediaType ? { mediaType: image.mediaType } : {}),
-				...(image.detail ? { detail: image.detail } : {}),
-			});
-			touched = true;
-		}
-	}
-	if (!touched) return;
-	try {
-		const snapshot: Record<string, { name: string; mediaType?: string; detail?: string }> = {};
-		for (const [key, value] of imageNameCache.entries()) snapshot[key] = value;
-		localStorage.setItem(IMAGE_NAME_STORE_KEY, JSON.stringify(snapshot));
-	} catch {
-		// Quota or privacy mode: memory cache still serves this session.
-	}
-}
-
-function restoreImageName(
-	dataUrl: string,
-	fallback: string,
-	media?: string,
-): { name: string; mediaType?: string; detail?: ImageAttachment['detail'] } {
-	if (imageNameCache.size === 0) loadImageNameCache();
-	const hit = imageNameCache.get(imageCacheKey(dataUrl));
-	if (hit) return hit;
-	return media ? { name: fallback, mediaType: media } : { name: fallback };
-}
-
-/** Wire form of a staged composer image: inline data or remote address. */
-function toImagePayload(image: ImageAttachment): ImagePayload {
-	if (image.dataUrl.startsWith('data:')) {
-		const header = image.dataUrl.slice('data:'.length);
-		const comma = header.indexOf(',');
-		const meta = comma >= 0 ? header.slice(0, comma) : header;
-		const media = meta.split(';')[0] || image.mediaType;
-		return {
-			data: comma >= 0 ? header.slice(comma + 1) : '',
-			...(media ? { media_type: media } : {}),
-			...(image.detail ? { detail: image.detail } : {}),
-		};
-	}
-	return { url: image.dataUrl, ...(image.detail ? { detail: image.detail } : {}) };
-}
 import { appendAgentLoopInput } from '#lib/services/agent-loops';
 import { postChatRecap, postLoopRecap, shouldRecap } from '#lib/services/recap';
 import { postChatTitle, postLoopTitle } from '#lib/services/title';
@@ -176,13 +78,9 @@ import {
 } from '#lib/stores/stream-run.svelte';
 import {
 	cancelChatTurn,
-	createChatAnchor,
-	deleteChatAnchor,
-	fetchChatAnchors,
 	fetchChatContextStatus,
 	forkChatSession,
 } from '#lib/services/chat-sessions';
-import type { Anchor } from '#lib/chat/anchors';
 import { NEW_SESSION, sessions } from '#lib/stores/sessions.svelte';
 import { toasts } from '#lib/stores/toast.svelte';
 import { isInteractionEventType, watchExecutionActivity } from '#lib/services/inspector-activity';
@@ -202,6 +100,20 @@ import {
  * sparsely, so this only coalesces approval/follow-up storms. The 30s
  * disconnected safety net below bypasses it with force. */
 const INTERACTION_POLL_MS = 600;
+
+/** Surface one blocked send with the single message the rule table chose:
+ * informational notes never dress up as errors, and silent blockers stay
+ * quiet because the composer already shows why. */
+function reportSendBlocker(blocker: SendBlocker): void {
+	if (blocker.level === 'silent') return;
+	const title = blocker.messageKey ? t(blocker.messageKey) : blocker.detail;
+	if (!title) return;
+	if (blocker.level === 'info') {
+		toasts.info(title);
+		return;
+	}
+	toasts.error(title, blocker.messageKey && blocker.detail ? blocker.detail : undefined);
+}
 
 /** The executors the composer can hand a message to. */
 export type ChatExecutionType = 'agent' | 'workflow' | 'chat' | 'tree';
@@ -237,10 +149,12 @@ export class ChatSessionController {
 	tree = new TreeSessionStore();
 	/** Session-level bounded-context notice: hidden older messages. */
 	contextHidden = $state(0);
-	/** User-defined folding anchors of the open session, oldest first. */
-	anchors = $state<Anchor[]>([]);
-	/** Message the inline anchor editor is open for, if any. */
-	anchorDraftFor = $state<string | null>(null);
+	/** Folding anchors of the open session, shared by both transcript shapes. */
+	anchorsState = new SessionAnchors();
+	/** Anchors of the open session, oldest first. */
+	get anchors() {
+		return this.anchorsState.anchors;
+	}
 	/** Per-session live run: turns on other sessions never preempt this one. */
 	get run() {
 		return streamFor(this.selectedId ?? NEW_SESSION);
@@ -294,7 +208,7 @@ export class ChatSessionController {
 			this.dropRecap();
 			this.dropTitle();
 			this.fencedScope = null;
-			this.anchorDraftFor = null;
+			this.anchorsState.closeDraft();
 			void this.refreshAnchors();
 		});
 
@@ -509,27 +423,35 @@ export class ChatSessionController {
 		return (await listLoopMessages(this.selectedId)).items;
 	});
 
+	/** Messages the transcript renders, in reading order, for either shape. */
 	bubbles = $derived(this.viewKind === 'tree' ? this.tree.bubbles : (this.transcript.data ?? []));
 
-	/** Unified read model for the transcript: messages plus branch position. */
-	branchView: BranchView = $derived.by(() => {
+	/**
+	 * Unified read model of the transcript: messages, branch position, loading
+	 * and error state, the context notice and the anchor marks. Both shapes
+	 * project onto the same fields, so the view never learns the difference.
+	 */
+	transcriptView: TranscriptView = $derived.by(() => {
 		if (this.viewKind === 'tree') {
-			const leaf = this.tree.activeLeaf;
-			const siblings = leaf
-				? this.tree.nodes.filter(
-						(node) =>
-							!node.deleted &&
-							node.parent ===
-								(this.tree.nodes.find((candidate) => candidate.id === leaf)?.parent ?? null),
-					)
-				: [];
-			return resolveBranchView('tree', this.bubbles, {
-				leafId: leaf,
+			return treeTranscriptView({
+				messages: this.tree.bubbles,
+				path: this.tree.path,
+				leafId: this.tree.activeLeaf,
 				depth: this.tree.path.length,
-				siblingCount: Math.max(1, siblings.length),
+				siblingCount: this.tree.activeSiblingCount,
+				loading: this.tree.loading,
+				error: this.tree.bubbles.length === 0 ? this.tree.error : '',
+				contextHidden: this.tree.snapshot?.last_path_dropped ?? 0,
+				anchors: this.anchors,
 			});
 		}
-		return resolveBranchView('linear', this.bubbles);
+		return linearTranscriptView({
+			messages: this.transcript.data ?? [],
+			loading: this.transcript.loading,
+			error: this.transcript.error ?? '',
+			contextHidden: this.contextHidden,
+			anchors: this.anchors,
+		});
 	});
 
 	/** Content counter the transcript viewport follows while pinned to the tail. */
@@ -721,23 +643,20 @@ export class ChatSessionController {
 		queueMicrotask(() => this.miniCanvas?.zoomTo(nodeId));
 	}
 
+	/**
+	 * Hand one composer message to the executor it belongs to.
+	 *
+	 * Every exclusion rule lives in `guardSend`, and nothing starts a run
+	 * before the rules passed: a rejected message leaves no half-open stream
+	 * behind. The fenced scope is consumed here for the same reason — it is
+	 * per-turn intent, so an executor that cannot use it must not inherit it.
+	 */
 	sendText(message: OutgoingMessage): boolean {
 		const text = message.text.trim();
-		if (!text && message.attachments.length === 0 && message.images.length === 0) return false;
-		if (this.viewKind === 'tree' && this.tree.busy) {
-			toasts.info(t('chat.session.treeTurnRunning'));
-			return false;
-		}
-		if (this.run.active) {
-			// Runtime append to a running agent loop instead of starting a
-			// new turn; defaults to follow-up semantics. Structured payloads
-			// cannot ride the append channel, so they wait for the turn.
-			if (
-				this.executionType === 'agent' &&
-				this.activeAgentLoopId &&
-				message.attachments.length === 0 &&
-				message.images.length === 0
-			) {
+		const hasPayload = text !== '' || message.attachments.length > 0 || message.images.length > 0;
+		// A running agent loop accepts a plain-text append instead of a new turn.
+		if (hasPayload && this.run.active && this.executionType === 'agent' && this.activeAgentLoopId) {
+			if (message.attachments.length === 0 && message.images.length === 0) {
 				const loopId = this.activeAgentLoopId;
 				void appendAgentLoopInput(loopId, text, 'followup')
 					.then(() => toasts.success(t('chat.session.inputAppended')))
@@ -749,29 +668,21 @@ export class ChatSessionController {
 					);
 				return true;
 			}
-			if (message.attachments.length > 0 || message.images.length > 0) {
-				toasts.info(t('chat.session.turnRunningFilesWait'));
-			}
+		}
+		const blocked = guardSend({
+			executor: this.executionType,
+			text,
+			attachmentCount: message.attachments.length,
+			imageCount: message.images.length,
+			model: this.model,
+			workflowId: this.workflowId,
+			running: this.run.active,
+			treeBusy: this.viewKind === 'tree' && this.tree.busy,
+		});
+		if (blocked) {
+			reportSendBlocker(blocked);
 			return false;
 		}
-		if (!this.model.trim()) {
-			toasts.error(t('chat.session.chooseModel'));
-			return false;
-		}
-		if (this.executionType === 'workflow' && !this.workflowId.trim()) {
-			toasts.error(t('chat.session.chooseWorkflow'));
-			return false;
-		}
-		if (this.executionType === 'workflow' && message.images.length > 0) {
-			toasts.error(t('chat.session.workflowImagesBlocked'));
-			return false;
-		}
-		if (this.executionType === 'tree' && message.attachments.length > 0) {
-			toasts.error(t('chat.session.treeFilesBlocked'));
-			return false;
-		}
-		// The fenced scope only fences agent turns; any other executor drops
-		// it so a later agent turn never inherits a stale scope.
 		if (this.executionType !== 'agent') this.fencedScope = null;
 		if (this.executionType === 'tree') {
 			void this.runTree(text, message.images);
@@ -829,88 +740,26 @@ export class ChatSessionController {
 
 	/** Reload the folding anchors of the open session. */
 	async refreshAnchors(): Promise<void> {
-		const id = this.selectedId;
-		if (!id) {
-			this.anchors = [];
-			return;
-		}
-		try {
-			this.anchors = await fetchChatAnchors(id);
-		} catch {
-			this.anchors = [];
-		}
+		await this.anchorsState.refresh(this.selectedId);
 	}
 
-	/** Linear anchors keyed by the message they fold through. */
-	anchorByEndMessage = $derived.by(() => {
-		const map = new Map<string, Anchor>();
-		for (const anchor of this.anchors) {
-			if (anchor.position.kind === 'messageRange') map.set(anchor.position.end_message_id, anchor);
-		}
-		return map;
-	});
-
-	/** Tree nodes carrying an anchor, mapped to their anchor. */
-	treeAnchorByNode = $derived.by(() => {
-		const map = new Map<string, Anchor>();
-		for (const anchor of this.anchors) {
-			if (anchor.position.kind === 'treeNode') map.set(anchor.position.node_id, anchor);
-		}
-		return map;
-	});
-
-	/** Transcript message id to tree node and path role, for anchor targeting. */
-	treeMessageTarget = $derived.by(() => {
-		const map = new Map<string, { nodeId: string; role: string }>();
-		for (const entry of this.tree.path) {
-			const message = entry.message as { id?: unknown } | null;
-			if (message && typeof message.id === 'string') {
-				map.set(message.id, { nodeId: entry.node_id, role: entry.role });
-			}
-		}
-		return map;
-	});
-
-	/** Anchor a history prefix ending at one transcript message. The
-	 * summary is caller-written; the server never invents segment text. */
-	async createAnchorToMessage(messageId: string, summary: string): Promise<void> {
+	/** Anchor history through one rendered message, whichever shape renders it. */
+	async createAnchorFor(messageId: string, summary: string): Promise<void> {
 		const id = this.selectedId;
-		const text = summary.trim();
-		if (!id || !text) return;
-		try {
-			if (this.viewKind === 'tree') {
-				const nodeId = this.treeMessageTarget.get(messageId)?.nodeId;
-				if (!nodeId) {
-					toasts.error(t('chat.anchors.unknownTarget'));
-					return;
-				}
-				await createChatAnchor(id, { nodeId, summary: text });
-			} else {
-				await createChatAnchor(id, { endMessageId: messageId, summary: text });
-			}
-			this.anchorDraftFor = null;
-			await this.refreshAnchors();
-		} catch (error) {
-			toasts.error(
-				t('chat.anchors.createFailed'),
-				error instanceof Error ? error.message : undefined,
-			);
+		const target = this.transcriptView.anchors.creatable.get(messageId);
+		if (!id) return;
+		if (!target) {
+			toasts.error(t('chat.anchors.unknownTarget'));
+			return;
 		}
+		await this.anchorsState.create(id, target, summary);
 	}
 
 	/** Drop one folding anchor; history is untouched. */
 	async deleteAnchor(anchorId: string): Promise<void> {
 		const id = this.selectedId;
 		if (!id) return;
-		try {
-			await deleteChatAnchor(id, anchorId);
-			await this.refreshAnchors();
-		} catch (error) {
-			toasts.error(
-				t('chat.anchors.deleteFailed'),
-				error instanceof Error ? error.message : undefined,
-			);
-		}
+		await this.anchorsState.remove(id, anchorId);
 	}
 
 	sendPrompt(text: string): boolean {
@@ -1480,24 +1329,22 @@ export class ChatSessionController {
 		images: ImageAttachment[] = [],
 	): Promise<void> {
 		const workflowId = this.workflowId.trim();
-		if (images.length > 0) {
-			toasts.error(t('chat.session.workflowImagesBlocked'));
-			return;
-		}
-		const signal = this.run.start(this.selectedId ?? NEW_SESSION, {
-			executionType: 'workflow',
-			model: this.model.trim(),
+		const preflight = guardSend({
+			executor: 'workflow',
+			text: content,
+			attachmentCount: files.length,
+			imageCount: images.length,
+			model: this.model,
+			workflowId,
+			running: this.run.active,
+			treeBusy: false,
 		});
-		if (!workflowId) {
-			toasts.error(t('chat.session.chooseWorkflow'));
+		if (preflight) {
+			reportSendBlocker(preflight);
 			return;
 		}
 		if (this.workflowLoadedId !== workflowId) {
 			await this.loadWorkflowVariables(workflowId);
-		}
-		if (this.workflowJsonError) {
-			toasts.error(this.workflowJsonError);
-			return;
 		}
 		const merged = applyWorkflowInputDefaults({ ...this.workflowInputs }, this.workflowVariables);
 		// Staged attachments join the message input instead of replacing it: a
@@ -1516,11 +1363,21 @@ export class ChatSessionController {
 		) {
 			merged['message'] = withAttachments(combinedText, files);
 		}
-		const problems = validateWorkflowInput(merged, this.workflowVariables, this.workflowStrict);
-		if (problems.length > 0) {
-			toasts.error(problems.join('; '));
+		const blocked = guardWorkflowInput({
+			imageCount: images.length,
+			jsonError: this.workflowJsonError,
+			problems: validateWorkflowInput(merged, this.workflowVariables, this.workflowStrict),
+		});
+		if (blocked) {
+			reportSendBlocker(blocked);
 			return;
 		}
+		// The run starts only after every rule passed: a rejected workflow
+		// used to leave an active run behind and block the session for good.
+		const signal = this.run.start(this.selectedId ?? NEW_SESSION, {
+			executionType: 'workflow',
+			model: this.model.trim(),
+		});
 		pickerState.recordUsed('workflow', workflowId);
 		pickerState.recordUsed('model', this.model.trim());
 		this.beginRecapTurn();

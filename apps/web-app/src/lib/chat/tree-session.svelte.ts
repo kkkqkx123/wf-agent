@@ -1,6 +1,8 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { ImagePayload } from '#lib/services/streaming';
 import type { LoopMessage, MessageRole } from '#lib/types/models';
+import { leafNodes, previewState, siblingCount, type PreviewState } from '#lib/chat/branch-nav';
+import { reconnectDelay } from '#lib/chat/stream-backoff';
 import {
 	acknowledgeTreeNode,
 	attachTreeGraft,
@@ -27,6 +29,7 @@ import {
 	undoTreeSurgery,
 	writeTreeNodeContent,
 	writeTreeNodeReply,
+	type TreeDirtyEntry,
 	type TreeDirtyList,
 	type TreeEvent,
 	type TreeNodeChange,
@@ -127,6 +130,9 @@ export class TreeSessionStore {
 	private pathToken = 0;
 	private loadToken = 0;
 	private refreshQueued = false;
+	private reconnectAttempt = 0;
+	/** Version of the snapshot the tree is currently built from. */
+	private loadedVersion = 0;
 
 	version = $derived(this.snapshot?.version ?? 0);
 	activeLeaf = $derived(this.snapshot?.active_leaf ?? null);
@@ -141,11 +147,13 @@ export class TreeSessionStore {
 	);
 
 	/** Leaves of the tree, excluding deleted nodes and the virtual root. */
-	leaves = $derived.by(() => {
-		const live = this.nodes.filter((node) => !node.deleted);
-		const parents = new SvelteSet(live.map((node) => node.parent));
-		return live.filter((node) => !parents.has(node.id) && node.id !== 'root');
-	});
+	leaves = $derived(leafNodes(this.nodes));
+
+	/** Preview node against the active leaf: the two pointers the UI must tell apart. */
+	preview: PreviewState = $derived(previewState(this.nodes, this.selectedNodeId, this.activeLeaf));
+
+	/** Siblings of the active leaf, for the branch position shown in the transcript. */
+	activeSiblingCount = $derived(siblingCount(this.nodes, this.activeLeaf));
 
 	nodeById = $derived(new SvelteMap(this.nodes.map((node) => [node.id, node])));
 
@@ -206,6 +214,8 @@ export class TreeSessionStore {
 		this.error = '';
 		this.loading = false;
 		this.streamState = 'closed';
+		this.reconnectAttempt = 0;
+		this.loadedVersion = 0;
 	}
 
 	/** Re-read the snapshot and the selected path. */
@@ -218,14 +228,20 @@ export class TreeSessionStore {
 	private async load(sessionId: string): Promise<void> {
 		const token = ++this.loadToken;
 		this.loading = true;
+		// The path only needs a leaf, so it can be requested alongside the
+		// snapshot instead of after it: the snapshot decides which leaf is
+		// authoritative, and a stale requested leaf simply refetches below.
+		const requested = this.selectedNodeId;
+		const pathRequest = fetchTreePath(sessionId, requested ?? undefined).catch(() => null);
 		try {
 			const snapshot = await fetchTreeSnapshot(sessionId);
 			if (token !== this.loadToken || this.sessionId !== sessionId) return;
 			this.snapshot = snapshot;
+			this.loadedVersion = snapshot.version;
 			this.error = '';
 			const selected =
-				this.selectedNodeId && snapshot.nodes.some((node) => node.id === this.selectedNodeId)
-					? this.selectedNodeId
+				requested && snapshot.nodes.some((node) => node.id === requested)
+					? requested
 					: (snapshot.active_leaf ?? null);
 			this.selectedNodeId = selected;
 			if (snapshot.inflight) {
@@ -236,8 +252,17 @@ export class TreeSessionStore {
 					reasoning: snapshot.inflight.reasoning,
 				};
 			}
-			if (selected) await this.loadPath(selected, true);
-			else this.path = [];
+			const path = await pathRequest;
+			if (token !== this.loadToken || this.sessionId !== sessionId) return;
+			if (!selected) {
+				this.path = [];
+			} else if (path && (requested === null || selected === requested)) {
+				// Without a requested leaf the server already answered with the
+				// active path, which is exactly the selection resolved above.
+				this.path = path;
+			} else {
+				await this.loadPath(selected, true);
+			}
 		} catch (cause) {
 			if (token !== this.loadToken || this.sessionId !== sessionId) return;
 			this.error = errorText(cause);
@@ -268,7 +293,7 @@ export class TreeSessionStore {
 		this.streamAbort?.abort();
 		const controller = new AbortController();
 		this.streamAbort = controller;
-		this.streamState = this.streamState === 'open' ? 'reconnecting' : 'connecting';
+		this.streamState = this.reconnectAttempt === 0 ? 'connecting' : 'reconnecting';
 		void subscribeTreeSession(
 			sessionId,
 			(event, data) => {
@@ -280,20 +305,25 @@ export class TreeSessionStore {
 		).finally(() => {
 			if (controller.signal.aborted || this.sessionId !== sessionId) return;
 			this.streamState = 'reconnecting';
+			const delay = reconnectDelay(this.reconnectAttempt);
+			this.reconnectAttempt += 1;
 			this.reconnectTimer = setTimeout(() => {
 				this.reconnectTimer = null;
 				if (this.sessionId === sessionId) this.connect(sessionId);
-			}, 2000);
+			}, delay);
 		});
-		this.streamState = 'open';
 	}
 
 	private apply(event: TreeEvent): void {
 		switch (event.kind) {
-			case 'snapshot':
+			case 'snapshot': {
+				const previousVersion = this.loadedVersion;
 				this.snapshot = event.snapshot;
+				this.loadedVersion = event.snapshot.version;
 				this.error = '';
 				this.tools = [];
+				this.streamState = 'open';
+				this.reconnectAttempt = 0;
 				if (event.snapshot.inflight) {
 					this.inflight = {
 						turnId: event.snapshot.inflight.turn_id,
@@ -305,7 +335,18 @@ export class TreeSessionStore {
 				if (!this.selectedNodeId) {
 					this.selectedNodeId = event.snapshot.active_leaf ?? null;
 				}
+				// The stream head is a snapshot, so a reconnect reconciles the
+				// structure for free; the projected path still has to catch up
+				// when the tree moved while the stream was down.
+				if (
+					previousVersion > 0 &&
+					event.snapshot.version > previousVersion &&
+					this.selectedNodeId
+				) {
+					void this.loadPath(this.selectedNodeId, true);
+				}
 				break;
+			}
 			case 'turn.started':
 				this.inflight = {
 					turnId: event.turnId,
@@ -345,11 +386,21 @@ export class TreeSessionStore {
 				this.scheduleRefresh();
 				break;
 			case 'tree.changed':
-				if (event.version > this.version) this.scheduleRefresh();
+				// Reload only when the structure moved past the snapshot the
+				// tree was built from; a stale frame never costs a round trip.
+				if (event.version > this.loadedVersion) this.scheduleRefresh();
 				break;
-			case 'dirty.changed':
-				this.scheduleRefresh();
+			case 'dirty.changed': {
+				if (event.version < this.loadedVersion) break;
+				// The frame carries the whole stale list, so stale badges are
+				// repainted locally; only a frame without it costs a snapshot.
+				if (event.entries === null) {
+					this.scheduleRefresh();
+					break;
+				}
+				this.applyDirty(event.entries, event.version, event.otherBranches);
 				break;
+			}
 			case 'step.started':
 				this.step = {
 					jobId: event.jobId,
@@ -383,6 +434,37 @@ export class TreeSessionStore {
 		});
 	}
 
+	/**
+	 * Repaint stale badges from a dirty frame: replace the stale list and flip
+	 * the per-node flag, leaving every other node reference untouched so the
+	 * canvas does not re-layout on a badge change.
+	 */
+	private applyDirty(entries: TreeDirtyEntry[], version: number, otherBranches: number): void {
+		const snapshot = this.snapshot;
+		if (!snapshot) return;
+		const stale = new SvelteSet(entries.map((entry) => entry.node_id));
+		this.snapshot = {
+			...snapshot,
+			version: Math.max(snapshot.version, version),
+			dirty: { entries, other_branches: otherBranches },
+			nodes: snapshot.nodes.map((node) =>
+				node.dirty === stale.has(node.id) ? node : { ...node, dirty: stale.has(node.id) },
+			),
+		};
+	}
+
+	/**
+	 * Fall back from a preview that was not used. A failed send leaves the
+	 * aim armed, and the next message would silently grow under an abandoned
+	 * node, so the effective leaf becomes the preview again.
+	 */
+	private revertPreview(): void {
+		const leaf = this.activeLeaf;
+		if (!this.preview.diverged || !leaf) return;
+		this.selectedNodeId = leaf;
+		void this.loadPath(leaf, true);
+	}
+
 	/** Submit a turn under the selected node (or the active leaf). */
 	async send(body: {
 		profileId: string;
@@ -413,6 +495,7 @@ export class TreeSessionStore {
 			return true;
 		} catch (cause) {
 			this.error = errorText(cause);
+			this.revertPreview();
 			return false;
 		}
 	}

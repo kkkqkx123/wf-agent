@@ -3,8 +3,7 @@
 	import { page } from '$app/state';
 	import SplitView from '#lib/components/layout/SplitView.svelte';
 	import ChatSessionHeader from '#lib/components/chat/ChatSessionHeader.svelte';
-	import ChatTranscript from '#lib/components/chat/ChatTranscript.svelte';
-	import TreeTranscript from '#lib/components/chat/TreeTranscript.svelte';
+	import Transcript from '#lib/components/chat/Transcript.svelte';
 	import TreeCanvas from '#lib/components/chat/TreeCanvas.svelte';
 	import ChatComposerBar from '#lib/components/chat/ChatComposerBar.svelte';
 	import ChatSessionRail from '#lib/components/chat/ChatSessionRail.svelte';
@@ -44,11 +43,7 @@
 				<TreeCanvas {controller} />
 			{/if}
 			{#if !composerExpanded}
-				{#if controller.viewKind === 'tree'}
-					<TreeTranscript {controller} />
-				{:else}
-					<ChatTranscript {controller} />
-				{/if}
+				<Transcript {controller} />
 			{/if}
 			<ChatComposerBar
 				{controller}

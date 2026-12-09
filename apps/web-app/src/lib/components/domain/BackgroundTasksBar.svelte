@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { chatStream } from '#lib/stores/stream-run.svelte';
+	import { allStreamRuns } from '#lib/stores/stream-run.svelte';
 	import { t } from '#lib/i18n';
 
 	const backgroundTools = $derived(
-		chatStream.tools.filter((tool) => tool.background?.backgrounded && tool.background?.sessionId),
+		allStreamRuns().flatMap((run) =>
+			run.tools.filter((tool) => tool.background?.backgrounded && tool.background?.sessionId),
+		),
 	);
 
 	function jumpTo(toolId: string): void {

@@ -12,6 +12,20 @@ pub struct LimitsConfig {
     pub compression: Option<CompressionLimits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction: Option<CompactionLimits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_context: Option<ChatContextPolicy>,
+}
+
+/// Bounded-context policy for linear chat sessions. Disabled by default so
+/// upgrading never changes existing session behavior; hosts opt in explicitly.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ChatContextPolicy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Explicit per-request budget in tokens. Absent means derive from the
+    /// serving profile model window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

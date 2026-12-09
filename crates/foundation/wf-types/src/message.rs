@@ -44,6 +44,7 @@ fn text_of_block(block: &MessageContent) -> String {
     }
 }
 
+pub mod anchors;
 pub mod batch_management_operation;
 pub mod batch_snapshot;
 pub mod compaction_state;
@@ -56,6 +57,7 @@ pub mod named_message_context;
 pub mod user_image;
 pub mod user_text;
 
+pub use anchors::*;
 pub use batch_management_operation::*;
 pub use batch_snapshot::*;
 pub use compaction_state::*;

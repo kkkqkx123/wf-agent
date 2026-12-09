@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use crate::adapter::adapter_impls::{
     AgentDraftStorage, AgentExecutionStorage, AgentLoopStorage, AgentProfileStorage, AgentStorage,
-    CheckpointStorage, ConversationTreeStorage, MessageStorage, MetricsStorage, NodeDraftStorage,
-    NodeTemplateStorage, PricingRuleStorage, ScriptStorage, TaskStorage, TemplateUsageStorage,
-    ToolDefinitionStorage, ToolStorage, TriggerDraftStorage, TriggerExecutionStorage,
-    TriggerTemplateStorage, UserInteractionStorage, VariableStorage, WorkflowDraftStorage,
-    WorkflowExecutionStorage, WorkflowStorage,
+    ChatAnchorStorage, CheckpointStorage, ConversationTreeStorage, MessageStorage, MetricsStorage,
+    NodeDraftStorage, NodeTemplateStorage, PricingRuleStorage, ScriptStorage, TaskStorage,
+    TemplateUsageStorage, ToolDefinitionStorage, ToolStorage, TriggerDraftStorage,
+    TriggerExecutionStorage, TriggerTemplateStorage, UserInteractionStorage, VariableStorage,
+    WorkflowDraftStorage, WorkflowExecutionStorage, WorkflowStorage,
 };
 use crate::backend::StorageBackend;
 use crate::decorator::cache::{CacheConfig, CachingStore};
@@ -404,6 +404,11 @@ define_storage_entities!(
     "conversation_tree",
     ConversationTreeStorage,
     EntityIndexes::new(&["sessionId", "kind"], &[], Some("updatedAt")),
+    ChatAnchor,
+    chat_anchor,
+    "chat_anchor",
+    ChatAnchorStorage,
+    EntityIndexes::new(&["sessionId"], &[], Some("createdAt")),
     Variable,
     variable,
     "variable",

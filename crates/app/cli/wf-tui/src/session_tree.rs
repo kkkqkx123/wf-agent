@@ -604,6 +604,7 @@ pub fn conversation_tree_from_snapshot(
         version,
         origin: None,
         pool: Vec::new(),
+        anchors: Vec::new(),
         ops: Vec::new(),
         profile_id,
         schema_version: wf_types::CONVERSATION_TREE_SCHEMA_VERSION,

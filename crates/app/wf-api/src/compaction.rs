@@ -100,3 +100,67 @@ pub async fn compact_now(ctx: &ApiContext, params: CompactParams) -> ApiResult<C
         }),
     }
 }
+
+/// Anchor the sequence range of a live agent loop to a caller-written
+/// summary. The range must exist, must not overlap an existing anchor,
+/// and the summary must be non-empty. Returns the stored anchor.
+pub async fn anchor_loop_range(
+    ctx: &ApiContext,
+    loop_id: &str,
+    start_seq: u64,
+    end_seq: u64,
+    summary: String,
+    author: String,
+) -> ApiResult<wf_types::message::anchors::Anchor> {
+    let entity = ctx
+        .agent_loop(loop_id.trim())
+        .ok_or_else(|| ApiError::ExecutionNotFound {
+            id: loop_id.to_string(),
+        })?;
+    let anchor_id = {
+        let mut session = entity.conversation().write().await;
+        session
+            .anchor_range(start_seq, end_seq, summary, author)
+            .map_err(ApiError::Validation)?
+    };
+    list_loop_anchors(ctx, loop_id)
+        .await?
+        .into_iter()
+        .find(|anchor| anchor.id == anchor_id)
+        .ok_or_else(|| ApiError::execution(format!("anchor '{anchor_id}' vanished after write")))
+}
+
+/// Anchors of a live agent loop, oldest first.
+pub async fn list_loop_anchors(
+    ctx: &ApiContext,
+    loop_id: &str,
+) -> ApiResult<Vec<wf_types::message::anchors::Anchor>> {
+    let entity = ctx
+        .agent_loop(loop_id.trim())
+        .ok_or_else(|| ApiError::ExecutionNotFound {
+            id: loop_id.to_string(),
+        })?;
+    let anchors = entity.conversation().read().await.anchors().to_vec();
+    Ok(anchors)
+}
+
+/// Drop one anchor of a live agent loop. History is untouched; the
+/// projection falls back to the raw range. Returns whether an anchor was
+/// removed.
+pub async fn remove_loop_anchor(
+    ctx: &ApiContext,
+    loop_id: &str,
+    anchor_id: &str,
+) -> ApiResult<bool> {
+    let entity = ctx
+        .agent_loop(loop_id.trim())
+        .ok_or_else(|| ApiError::ExecutionNotFound {
+            id: loop_id.to_string(),
+        })?;
+    let removed = entity
+        .conversation()
+        .write()
+        .await
+        .remove_anchor(anchor_id);
+    Ok(removed)
+}

@@ -85,6 +85,11 @@ pub struct SessionSnapshot {
     pub dirty: DirtyList,
     pub nodes: Vec<NodeView>,
     pub pool: Vec<PoolView>,
+    /// Path messages dropped by the last per-request budget narrowing.
+    /// History is intact; only the materialized request was shortened.
+    pub last_path_dropped: usize,
+    /// User-defined folding anchors on this tree, oldest first.
+    pub anchors: Vec<wf_types::message::anchors::Anchor>,
 }
 
 fn state_name(state: ReplyState) -> &'static str {
@@ -174,6 +179,12 @@ pub async fn snapshot(
             reasoning: snapshot.reasoning,
         }),
         dirty,
+        last_path_dropped: runtime::runtime_for(session_id).path_dropped(),
+        anchors: {
+            let mut anchors = tree.anchors.clone();
+            anchors.sort_by_key(|anchor| anchor.created_at);
+            anchors
+        },
         nodes: node_views(&tree, &index, params.as_ref()),
         pool: tree
             .pool

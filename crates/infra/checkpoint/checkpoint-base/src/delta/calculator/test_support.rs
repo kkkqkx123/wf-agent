@@ -63,6 +63,8 @@ pub(crate) fn make_agent_snapshot(
         conversation_ledger: None,
         conversation_tracker: None,
         conversation_compaction: None,
+        conversation_anchors: None,
+        conversation_auto_head: None,
         tool_call_history: None,
         is_streaming: None,
         variable_snapshots: None,

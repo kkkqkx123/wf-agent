@@ -3,6 +3,7 @@ import {
 	STREAM_FLUSH_MS,
 	StreamRunStore,
 	resolveRunPhase,
+	streamFor,
 	streamReleaseChunk,
 	type RunPhaseInput,
 } from './stream-run.svelte';
@@ -131,5 +132,25 @@ describe('StreamRunStore phase', () => {
 		expect(store.phase).toBe('streaming');
 		store.complete();
 		expect(store.phase).toBe('done');
+	});
+});
+
+describe('streamFor isolation', () => {
+	it('returns one stable instance per session key', () => {
+		expect(streamFor('iso-a')).toBe(streamFor('iso-a'));
+		expect(streamFor('iso-a')).not.toBe(streamFor('iso-b'));
+	});
+
+	it('keeps cross-session runs from preempting each other', () => {
+		const first = streamFor('iso-c');
+		const second = streamFor('iso-d');
+		first.start('iso-c');
+		second.start('iso-d');
+		expect(first.active).toBe(true);
+		expect(second.active).toBe(true);
+		expect(first.belongsTo('iso-c')).toBe(true);
+		expect(second.belongsTo('iso-d')).toBe(true);
+		first.stop();
+		second.stop();
 	});
 });

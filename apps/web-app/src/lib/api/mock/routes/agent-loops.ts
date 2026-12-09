@@ -6,6 +6,9 @@ import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 import { toCheckpointWire } from '../wire';
 
+// Preview anchor store: loop id to anchors in backend snake_case shape.
+const loopAnchors = new Map<string, Array<Record<string, unknown>>>();
+
 export function registerAgentLoops(router: MockRouter): void {
 	// ---------- agent-loops ----------
 
@@ -384,4 +387,43 @@ export function registerAgentLoops(router: MockRouter): void {
 	router.on('POST', '/api/v1/executions/{id}/agent-loops/{node_id}/convert-pending', () => ({
 		ok: true,
 	}));
+}
+
+/** Loop folding-anchor mocks: route-local store, summary required. */
+export function registerLoopAnchors(router: MockRouter): void {
+	const knownLoop = (id: string): boolean => agentLoops.some((loop) => loop.id === id);
+
+	router.on('GET', '/api/v1/agent-loops/{id}/anchors', (params) => {
+		if (!knownLoop(params.id)) return undefined;
+		return [...(loopAnchors.get(params.id) ?? [])];
+	});
+
+	router.on('POST', '/api/v1/agent-loops/{id}/anchors', (params, _q, body) => {
+		if (!knownLoop(params.id)) return undefined;
+		const b = (body ?? {}) as Record<string, unknown>;
+		const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
+		if (!summary) return undefined;
+		const start = typeof b.start_seq === 'number' ? b.start_seq : 0;
+		const end = typeof b.end_seq === 'number' ? b.end_seq : 0;
+		if (end < start) return undefined;
+		const anchor = {
+			id: `loop-anchor-preview-${Date.now()}`,
+			position: { kind: 'seqRange', start_seq: start, end_seq: end },
+			summary,
+			author: typeof b.author === 'string' && b.author ? b.author : 'preview',
+			created_at: Date.now(),
+		};
+		const list = loopAnchors.get(params.id) ?? [];
+		list.push(anchor);
+		loopAnchors.set(params.id, list);
+		return anchor;
+	});
+
+	router.on('DELETE', '/api/v1/agent-loops/{id}/anchors/{anchor_id}', (params) => {
+		if (!knownLoop(params.id)) return undefined;
+		const list = loopAnchors.get(params.id) ?? [];
+		const kept = list.filter((anchor) => anchor.id !== params.anchor_id);
+		loopAnchors.set(params.id, kept);
+		return { deleted: kept.length !== list.length };
+	});
 }

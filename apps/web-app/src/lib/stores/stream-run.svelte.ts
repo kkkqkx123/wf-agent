@@ -95,8 +95,9 @@ export interface SubAgentNote {
 /**
  * One active streamed run: frames only append to pending buffers and a fixed
  * tick merges them into the rendered state, so high-frequency deltas never
- * trigger a parse per frame. A single instance serves the foreground turn;
- * consumers must gate on `belongsTo` so a run owned by another session is
+ * trigger a parse per frame. Instances are keyed by session via `streamFor`;
+ * cross-session surfaces aggregate with `allStreamRuns`. Consumers must gate
+ * on `belongsTo` so a run owned by another session is
  * never rendered as if it belonged to the open one.
  */
 export class StreamRunStore {
@@ -118,6 +119,8 @@ export class StreamRunStore {
 	retryAfterMs = $state<number | null>(null);
 	/** The run ended because it was stopped, not because it finished. */
 	cancelled = $state(false);
+	/** Server-side run handle for reconnect and cancel; session id for chat. */
+	runHandle = $state<string | null>(null);
 
 	private pending = '';
 	private reasoningPending = '';
@@ -168,6 +171,7 @@ export class StreamRunStore {
 		this.error = null;
 		this.retryAfterMs = null;
 		this.cancelled = false;
+		this.runHandle = sessionKey;
 		this.pending = '';
 		this.reasoningPending = '';
 		this.controller = new AbortController();
@@ -335,4 +339,19 @@ export class StreamRunStore {
 	}
 }
 
-export const chatStream = new StreamRunStore();
+const streamRegistry = new Map<string, StreamRunStore>();
+
+/** Per-session run instance: cross-session turns no longer preempt each other. */
+export function streamFor(sessionKey: string): StreamRunStore {
+	let entry = streamRegistry.get(sessionKey);
+	if (!entry) {
+		entry = new StreamRunStore();
+		streamRegistry.set(sessionKey, entry);
+	}
+	return entry;
+}
+
+/** Every live per-session run, for cross-session surfaces. */
+export function allStreamRuns(): StreamRunStore[] {
+	return [...streamRegistry.values()];
+}

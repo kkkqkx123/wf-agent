@@ -59,6 +59,7 @@
 		{/if}
 	</div>
 	{#if selectedId}
+		<IconButton icon="copy" label={t('chat.chatSessionHeader.fork')} onclick={() => void controller.forkCurrent()} />
 		<IconButton
 			icon="star"
 			label={sessions.isStarred(selectedId)

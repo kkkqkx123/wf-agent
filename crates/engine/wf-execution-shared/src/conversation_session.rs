@@ -7,7 +7,7 @@ pub mod usage;
 mod tests;
 
 use wf_types::llm::TokenLedger;
-use wf_types::message::{CompactionState, Message, MessageView};
+use wf_types::message::{Anchor, CompactionState, Message, MessageView};
 
 use crate::token_tracker::{TokenTrackerState, TokenUsageTracker};
 
@@ -36,6 +36,16 @@ pub struct ConversationState {
     pub active_view: MessageView,
     /// Budget-driven compaction bookkeeping.
     pub compaction: CompactionState,
+    /// User-defined folding anchors, ordered by creation. The read
+    /// projection is derived from these plus [`Self::auto_head`]; history
+    /// stays append-only.
+    #[serde(default)]
+    pub anchors: Vec<Anchor>,
+    /// Leading auto-compaction head covering `[start_seq, end_seq]` with a
+    /// summary message already in history. Manual anchors compose after it;
+    /// an auto write-back supersedes the manual segments it covers.
+    #[serde(default)]
+    pub auto_head: Option<wf_types::message::anchors::SeqHead>,
 }
 
 pub struct ConversationSession {
@@ -72,6 +82,8 @@ impl ConversationSession {
                 ledger: TokenLedger::default(),
                 active_view: MessageView::Full,
                 compaction: CompactionState::default(),
+                anchors: Vec::new(),
+                auto_head: None,
             },
             tracker: TokenUsageTracker::new(token_limit),
             block_tracking_enabled: true,
@@ -85,6 +97,8 @@ impl ConversationSession {
         self.state.messages.clear();
         self.state.seqs.clear();
         self.state.next_seq = 0;
+        self.state.anchors.clear();
+        self.state.auto_head = None;
         self.state.active_view = MessageView::Full;
         self.state.ledger = TokenLedger::default();
         self.state.compaction = CompactionState::default();

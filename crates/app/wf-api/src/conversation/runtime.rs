@@ -53,6 +53,9 @@ pub struct SessionRuntime {
     slot: Mutex<Option<Slot>>,
     subscribers: AtomicUsize,
     last_used_ms: AtomicI64,
+    /// Path messages dropped by the last per-request budget narrowing.
+    /// History is intact; only the materialized request was shortened.
+    last_path_dropped: AtomicUsize,
     /// Woken whenever the in-flight slot is released, so callers that must
     /// wait for convergence (session deletion) can do so without holding
     /// the write lock — the converging driver needs that same lock.
@@ -90,6 +93,7 @@ impl Default for SessionRuntime {
             slot: Mutex::new(None),
             subscribers: AtomicUsize::new(0),
             last_used_ms: AtomicI64::new(wf_common::now()),
+            last_path_dropped: AtomicUsize::new(0),
             settled: Notify::new(),
         }
     }
@@ -98,6 +102,16 @@ impl Default for SessionRuntime {
 impl SessionRuntime {
     fn touch(&self) {
         self.last_used_ms.store(wf_common::now(), Ordering::Relaxed);
+    }
+
+    /// Record how many path messages the last materialized request dropped.
+    pub fn note_path_dropped(&self, dropped: usize) {
+        self.last_path_dropped.store(dropped, Ordering::Relaxed);
+    }
+
+    /// Path messages dropped by the last materialized request.
+    pub fn path_dropped(&self) -> usize {
+        self.last_path_dropped.load(Ordering::Relaxed)
     }
 
     /// Serialise a tree mutation. Hold it across the read-modify-write, not

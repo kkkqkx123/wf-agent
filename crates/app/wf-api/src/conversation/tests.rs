@@ -91,6 +91,65 @@ fn surgery(session_id: &str) -> SurgeryRequest {
 }
 
 #[tokio::test]
+async fn tree_anchors_validate_list_and_ride_the_snapshot() {
+    let ctx = make_ctx(&["r1", "r2"]);
+    let session_id = session(&ctx).await;
+    let first = turn(&ctx, &session_id, "q1").await;
+    turn(&ctx, &session_id, "q2").await;
+    assert!(anchors::create_tree_anchor(
+        &ctx,
+        &session_id,
+        "missing".to_string(),
+        "s".to_string(),
+        "t".to_string(),
+    )
+    .await
+    .is_err());
+    assert!(anchors::create_tree_anchor(
+        &ctx,
+        &session_id,
+        first.node_id.clone(),
+        "  ".to_string(),
+        "t".to_string(),
+    )
+    .await
+    .is_err());
+    let anchor = anchors::create_tree_anchor(
+        &ctx,
+        &session_id,
+        first.node_id.clone(),
+        "first settled".to_string(),
+        "tester".to_string(),
+    )
+    .await
+    .expect("anchor created");
+    assert!(anchors::create_tree_anchor(
+        &ctx,
+        &session_id,
+        first.node_id.clone(),
+        "dup".to_string(),
+        "t".to_string(),
+    )
+    .await
+    .is_err());
+    let listed = anchors::list_tree_anchors(&ctx, &session_id)
+        .await
+        .expect("anchors listed");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, anchor.id);
+    let snap = snapshot(&ctx, &session_id, None)
+        .await
+        .expect("snapshot readable");
+    assert_eq!(snap.anchors.len(), 1);
+    assert_eq!(snap.anchors[0].summary, "first settled");
+    assert!(anchors::delete_tree_anchor(&ctx, &session_id, &anchor.id)
+        .await
+        .expect("anchor deleted"));
+    assert!(!anchors::delete_tree_anchor(&ctx, &session_id, &anchor.id)
+        .await
+        .expect("anchor re-delete"));
+}
+
 async fn a_turn_lands_in_the_tree_and_stores_both_messages() {
     let ctx = make_ctx(&["hello there"]);
     let session_id = session(&ctx).await;

@@ -31,6 +31,10 @@ pub const COMPACTION_PREFIX: &str = "__msg_compact__";
 /// per named array carrying the next sequence number plus the stable
 /// message-id to sequence coordinate used for plan slicing and range checks.
 pub const SEQ_PREFIX: &str = "__msg_seq__";
+/// Variable-map prefix for the per-array manual folding anchors. One anchor
+/// list per named array, persisted with the variable map so checkpoints
+/// restore the folded view with the execution state.
+pub const ANCHOR_PREFIX: &str = "__msg_anchor__";
 /// Default context used when a node does not name one.
 pub const DEFAULT_CONTEXT_ID: &str = "current";
 /// Variable-map key carrying the compression nesting depth of an execution.
@@ -646,6 +650,10 @@ pub fn mark_compression_emitted(
         version,
     );
     store_ledger(variables, &stored);
+}
+
+fn anchor_key(context_id: &str) -> String {
+    format!("{}{}", ANCHOR_PREFIX, normalize_id(context_id))
 }
 
 fn compaction_key(context_id: &str) -> String {
@@ -1473,5 +1481,279 @@ mod tests {
         )
         .expect_err("missing required child context must fail");
         assert!(err.contains("inner"), "{err}");
+    }
+}
+
+/// Marker key on anchor summary messages, mapping them back to the anchor.
+const ANCHOR_ID_METADATA_KEY: &str = "anchor_id";
+
+/// Manual folding anchors of one named array, oldest first.
+pub fn context_anchors(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+) -> Vec<wf_types::message::anchors::Anchor> {
+    variables
+        .get(&anchor_key(context_id))
+        .and_then(|entry| serde_json::from_value(entry.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn store_context_anchors(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    anchors: &[wf_types::message::anchors::Anchor],
+) {
+    if let Ok(value) = serde_json::to_value(anchors) {
+        variables.insert(anchor_key(context_id), value);
+    }
+}
+
+/// Anchor the sequence range of one named array to a caller-written
+/// summary. The range must exist in the full history, must not overlap an
+/// existing anchor, and the summary must be non-empty: the system never
+/// invents segment text. The summary joins the active array and the covered
+/// prefix is replaced, so the model reads summaries plus the raw tail while
+/// the archived history keeps every original message. Returns the anchor id.
+pub fn anchor_context_range(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    start_seq: u64,
+    end_seq: u64,
+    summary: String,
+    author: String,
+) -> Result<String, String> {
+    use wf_types::message::anchors::{Anchor, AnchorPosition};
+    let summary = summary.trim().to_string();
+    if summary.is_empty() {
+        return Err("anchor summary must not be empty".to_string());
+    }
+    if start_seq > end_seq {
+        return Err("anchor range is inverted".to_string());
+    }
+    let (history, seqs) = history_with_seqs(variables, context_id);
+    if !seqs.contains(&start_seq) || !seqs.contains(&end_seq) {
+        return Err("anchor range is not an array sequence range".to_string());
+    }
+    let mut anchors = context_anchors(variables, context_id);
+    for anchor in &anchors {
+        if let Some((kept_start, kept_end)) = anchor.seq_range() {
+            if start_seq <= kept_end && kept_start <= end_seq {
+                return Err(format!(
+                    "anchor range [{start_seq}, {end_seq}] overlaps anchor '{}'",
+                    anchor.id
+                ));
+            }
+        }
+    }
+    let anchor_id = wf_common::generate_id();
+    let mut message = Message::system_text(summary.clone());
+    message.metadata = Some(std::collections::HashMap::from([(
+        ANCHOR_ID_METADATA_KEY.to_string(),
+        serde_json::Value::String(anchor_id.clone()),
+    )]));
+    anchors.push(Anchor {
+        id: anchor_id.clone(),
+        position: AnchorPosition::SeqRange { start_seq, end_seq },
+        summary,
+        author,
+        created_at: wf_common::now(),
+    });
+    store_context_anchors(variables, context_id, &anchors);
+    register_context(
+        variables,
+        context_id,
+        rebuilt_active(&history, &seqs, &anchors, Some(message)),
+    );
+    Ok(anchor_id)
+}
+
+/// Drop one anchor of a named array. The summary message stays in history;
+/// the projection falls back to the raw range. Returns whether an anchor
+/// was removed.
+pub fn remove_context_anchor(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    anchor_id: &str,
+) -> bool {
+    let mut anchors = context_anchors(variables, context_id);
+    let before = anchors.len();
+    anchors.retain(|anchor| anchor.id != anchor_id);
+    if anchors.len() == before {
+        return false;
+    }
+    store_context_anchors(variables, context_id, &anchors);
+    let (history, seqs) = history_with_seqs(variables, context_id);
+    register_context(
+        variables,
+        context_id,
+        rebuilt_active(&history, &seqs, &anchors, None),
+    );
+    true
+}
+
+/// Rebuild the active array from the full history plus all anchors: one
+/// caller-written summary per covered range in range order, then the raw
+/// tail. Gaps between segments fall back to raw ranges, so a lost summary
+/// can hide nothing. A fresh summary message (anchor creation) is spliced
+/// in for its anchor instead of resolved from history.
+fn rebuilt_active(
+    history: &[Message],
+    seqs: &[u64],
+    anchors: &[wf_types::message::anchors::Anchor],
+    fresh_summary: Option<Message>,
+) -> Vec<Message> {
+    use wf_types::message::anchors::AnchorPosition;
+    let Some(&latest) = seqs.iter().max() else {
+        return Vec::new();
+    };
+    let first = seqs.iter().min().copied().unwrap_or(0);
+    let summary_id_of = |anchor_id: &str| -> Option<Message> {
+        if let Some(fresh) = fresh_summary.as_ref() {
+            let marked = fresh
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get(ANCHOR_ID_METADATA_KEY))
+                .and_then(|value| value.as_str())
+                == Some(anchor_id);
+            if marked {
+                return Some(fresh.clone());
+            }
+        }
+        history.iter().find_map(|message| {
+            let marked = message
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get(ANCHOR_ID_METADATA_KEY))
+                .and_then(|value| value.as_str())
+                == Some(anchor_id);
+            marked.then(|| message.clone())
+        })
+    };
+    let mut ordered: Vec<(u64, u64, String)> = Vec::new();
+    for anchor in anchors {
+        if let AnchorPosition::SeqRange { start_seq, end_seq } = &anchor.position {
+            ordered.push((*start_seq, *end_seq, anchor.id.clone()));
+        }
+    }
+    ordered.sort();
+    // Summaries of dropped anchors stay in history (append-only) but must
+    // not leak into raw ranges.
+    let live: std::collections::HashSet<&str> =
+        anchors.iter().map(|anchor| anchor.id.as_str()).collect();
+    let raw_range = |from: u64, to: u64, out: &mut Vec<Message>| {
+        for (message, seq) in history.iter().zip(seqs.iter()) {
+            if *seq < from || *seq > to {
+                continue;
+            }
+            let orphan = message
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get(ANCHOR_ID_METADATA_KEY))
+                .and_then(|value| value.as_str())
+                .is_some_and(|id| !live.contains(id));
+            if !orphan {
+                out.push(message.clone());
+            }
+        }
+    };
+    let mut active = Vec::new();
+    let mut cursor = first;
+    for (start, end, anchor_id) in ordered {
+        if end < cursor {
+            continue;
+        }
+        let seg_start = start.max(cursor);
+        if seg_start > cursor {
+            raw_range(cursor, seg_start.saturating_sub(1), &mut active);
+        }
+        match summary_id_of(&anchor_id) {
+            Some(summary) => active.push(summary),
+            None => raw_range(seg_start, end, &mut active),
+        }
+        cursor = end.saturating_add(1).max(cursor);
+    }
+    if cursor <= latest {
+        raw_range(cursor, latest, &mut active);
+    }
+    active
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use wf_types::message::{MessageContentValue, MessageRole};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1_000_000);
+
+    fn msg(role: MessageRole, text: &str) -> Message {
+        Message {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed).to_string(),
+            role,
+            content: MessageContentValue::Text(text.to_string()),
+            timestamp: wf_common::now(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        }
+    }
+
+    fn text_of(message: &Message) -> String {
+        match &message.content {
+            MessageContentValue::Text(text) => text.clone(),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn anchor_range_projects_summary_plus_tail() {
+        let vars = Arc::new(DashMap::new());
+        append_context(
+            &vars,
+            "array",
+            vec![
+                msg(MessageRole::User, "one"),
+                msg(MessageRole::User, "two"),
+                msg(MessageRole::User, "three"),
+            ],
+        );
+        let id = anchor_context_range(
+            &vars,
+            "array",
+            0,
+            1,
+            "head settled".to_string(),
+            "tester".to_string(),
+        )
+        .expect("anchor accepted");
+        assert_eq!(context_anchors(&vars, "array").len(), 1);
+        assert_eq!(context_anchors(&vars, "array")[0].id, id);
+        let active = get_context(&vars, "array");
+        assert_eq!(active.len(), 2);
+        assert_eq!(text_of(&active[0]), "head settled");
+        assert_eq!(text_of(&active[1]), "three");
+        // Full history is lossless: archived prefix plus the active view.
+        let full = get_context_history(&vars, "array");
+        assert_eq!(full.len(), 4);
+        // Overlaps and bad ranges are rejected; history is untouched.
+        assert!(
+            anchor_context_range(&vars, "array", 1, 2, "x".to_string(), "t".to_string()).is_err()
+        );
+        assert!(
+            anchor_context_range(&vars, "array", 5, 6, "x".to_string(), "t".to_string()).is_err()
+        );
+        assert!(
+            anchor_context_range(&vars, "array", 2, 2, "  ".to_string(), "t".to_string()).is_err()
+        );
+        // Removing the anchor restores the raw array without the orphan summary.
+        assert!(remove_context_anchor(&vars, "array", &id));
+        assert!(!remove_context_anchor(&vars, "array", &id));
+        let active = get_context(&vars, "array");
+        assert_eq!(active.len(), 3);
+        assert_eq!(text_of(&active[0]), "one");
     }
 }

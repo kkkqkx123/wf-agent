@@ -4,6 +4,7 @@ import { openGetStream } from '#lib/api/stream';
 import type { StreamFailure } from '#lib/api/stream';
 import { call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
 import type { CursorPageResult, PageResult } from '#lib/api/envelope';
+import type { Anchor } from '#lib/chat/anchors';
 import type {
 	AgentLoop,
 	AgentLoopDetail,
@@ -496,6 +497,45 @@ export async function setAgentLoopAppendMode(
 			body: { mode },
 		}),
 	);
+}
+
+/** Manual folding anchors of one live agent loop, oldest first. */
+export async function listLoopAnchors(id: string): Promise<Anchor[]> {
+	const data = await call<Anchor[]>(
+		client.GET('/api/v1/agent-loops/{id}/anchors', { params: { path: { id } } }),
+	);
+	return data ?? [];
+}
+
+/** Anchor a loop sequence range to a caller-written summary. */
+export async function createLoopAnchor(
+	id: string,
+	input: { startSeq: number; endSeq: number; summary: string; author?: string },
+): Promise<Anchor> {
+	return requireData(
+		await call<Anchor>(
+			client.POST('/api/v1/agent-loops/{id}/anchors', {
+				params: { path: { id } },
+				body: {
+					start_seq: input.startSeq,
+					end_seq: input.endSeq,
+					summary: input.summary,
+					author: input.author ?? '',
+				},
+			}),
+		),
+		`Anchor for loop ${id}`,
+	);
+}
+
+/** Drop one loop anchor; false means it was already gone. */
+export async function deleteLoopAnchor(id: string, anchorId: string): Promise<boolean> {
+	const data = await call<{ deleted?: boolean }>(
+		client.DELETE('/api/v1/agent-loops/{id}/anchors/{anchor_id}', {
+			params: { path: { id, anchor_id: anchorId } },
+		}),
+	);
+	return data?.deleted ?? false;
 }
 
 export async function convertPendingToSteering(id: string): Promise<void> {

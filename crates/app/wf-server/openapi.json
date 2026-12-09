@@ -3365,6 +3365,233 @@
         ]
       }
     },
+    "/api/v1/agent-loops/{id}/anchors": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "handle_list_loop_anchors",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Loop anchors, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Anchor"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Loop not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "handle_create_loop_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopAnchorBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anchor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid range or empty summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Loop not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Range overlaps an existing anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agent-loops/{id}/anchors/{anchor_id}": {
+      "delete": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "handle_delete_loop_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live agent loop the anchor belongs to.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anchor_id",
+            "in": "path",
+            "description": "Anchor to remove.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether an anchor was removed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Loop not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/agent-loops/{id}/append": {
       "post": {
         "tags": [
@@ -10967,6 +11194,236 @@
         ]
       }
     },
+    "/api/v1/chat/sessions/{id}/anchors": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_list_chat_anchors",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session anchors, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Anchor"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_create_chat_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatAnchorBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anchor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid range or empty summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Session or position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Range overlaps an existing anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/sessions/{id}/anchors/{anchor_id}": {
+      "delete": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_delete_chat_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session the anchor belongs to.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anchor_id",
+            "in": "path",
+            "description": "Anchor to remove.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether an anchor was removed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/chat/sessions/{id}/attach": {
       "post": {
         "tags": [
@@ -11007,6 +11464,114 @@
           },
           "403": {
             "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/sessions/{id}/cancel": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_cancel_chat_turn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel accepted",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/sessions/{id}/context-status": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_context_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded-context report",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Too many requests: rate limit exceeded (see Retry-After)"
@@ -11121,6 +11686,85 @@
           },
           "403": {
             "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/sessions/{id}/fork": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_fork_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Forked session id",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Session is empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Too many requests: rate limit exceeded (see Retry-After)"
@@ -12103,6 +12747,84 @@
           },
           "403": {
             "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/sessions/{id}/turn-stream": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "operationId": "handle_turn_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source chat session the fork is taken from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Replay starts after this frame index. Absent replays the whole turn.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Buffered frames plus live tail",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "No turn recorded for the session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Replay cursor outside the retained window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Too many requests: rate limit exceeded (see Retry-After)"
@@ -17406,6 +18128,233 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/executions/{id}/anchors": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_list_execution_anchors",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Execution anchors, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Anchor"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Execution not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_create_execution_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionAnchorBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anchor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid range or empty summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Execution not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Range overlaps an existing anchor or execution is not live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/executions/{id}/anchors/{anchor_id}": {
+      "delete": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "handle_delete_execution_anchor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live execution the anchor belongs to.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anchor_id",
+            "in": "path",
+            "description": "Anchor to remove.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether an anchor was removed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "404": {
+            "description": "Execution not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
           },
           "503": {
             "description": "Service unavailable: resource limit reached"
@@ -53555,6 +54504,112 @@
           }
         }
       },
+      "Anchor": {
+        "type": "object",
+        "description": "One user-defined folding anchor.",
+        "required": [
+          "id",
+          "summary",
+          "position",
+          "created_at"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Who defined the anchor (user id or surface name)."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnchorPosition"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Caller-written summary of the covered segment. The model may draft\none, but only a caller-stored string lands here."
+          }
+        }
+      },
+      "AnchorPosition": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Linear chat: cover `(start_message_id, end_message_id]`. Absent\n`start_message_id` covers from the first message.",
+            "required": [
+              "end_message_id",
+              "kind"
+            ],
+            "properties": {
+              "end_message_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "messageRange"
+                ]
+              },
+              "start_message_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Agent loops and workflow arrays: cover `[start_seq, end_seq]` in\nstable sequence coordinates.",
+            "required": [
+              "start_seq",
+              "end_seq",
+              "kind"
+            ],
+            "properties": {
+              "end_seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "seqRange"
+                ]
+              },
+              "start_seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Conversation tree: cover the path prefix `root..=node_id`.",
+            "required": [
+              "node_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "treeNode"
+                ]
+              },
+              "node_id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Where one anchor cuts the history."
+      },
       "ApiEnvelope_AgentExecutionCountView": {
         "type": "object",
         "required": [
@@ -62672,6 +63727,41 @@
           }
         }
       },
+      "ChatAnchorBody": {
+        "type": "object",
+        "description": "Wire body of `POST /chat/sessions/{id}/anchors`. The position is\nshape-dependent: `node_id` anchors a tree path prefix, `end_message_id`\n(with optional `start_message_id`) anchors a linear history range.",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Who defined the anchor. Empty defaults to `user`."
+          },
+          "end_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last covered linear message. Required for the linear entrypoint."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tree node ending the anchored prefix. Takes the tree entrypoint."
+          },
+          "start_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First covered linear message. Absent covers from the first message."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Caller-written summary of the covered segment. Never model-generated."
+          }
+        }
+      },
       "ChatRecapBody": {
         "type": "object",
         "description": "Wire body of `POST /chat/recap`.",
@@ -64937,6 +66027,43 @@
           "result": {}
         }
       },
+      "ExecutionAnchorBody": {
+        "type": "object",
+        "description": "Wire body of `POST /executions/{id}/anchors`.",
+        "required": [
+          "start_seq",
+          "end_seq"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Who defined the anchor. Empty defaults to `user`."
+          },
+          "context_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Named message array to fold. Empty defaults to `current`."
+          },
+          "end_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last covered sequence of the array.",
+            "minimum": 0
+          },
+          "start_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "First covered sequence of the array.",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string",
+            "description": "Caller-written summary of the covered segment. Never model-generated."
+          }
+        }
+      },
       "ExecutionCountView": {
         "type": "object",
         "required": [
@@ -65453,6 +66580,26 @@
             }
           }
         ]
+      },
+      "ForkSessionBody": {
+        "type": "object",
+        "description": "Wire body of `/chat/sessions/{id}/fork`.",
+        "properties": {
+          "directory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Owning directory of the fork. Absent inherits the source session's."
+          },
+          "source_node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tree branch to activate in the fork. Absent keeps the source leaf."
+          }
+        }
       },
       "FsCopyBody": {
         "type": "object",
@@ -66803,6 +67950,36 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "LoopAnchorBody": {
+        "type": "object",
+        "description": "Wire body of `POST /agent-loops/{id}/anchors`.",
+        "required": [
+          "start_seq",
+          "end_seq"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Who defined the anchor. Empty defaults to `user`."
+          },
+          "end_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last covered sequence of the loop session.",
+            "minimum": 0
+          },
+          "start_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "First covered sequence of the loop session.",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string",
+            "description": "Caller-written summary of the covered segment. Never model-generated."
           }
         }
       },

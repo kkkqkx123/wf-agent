@@ -598,6 +598,8 @@ impl AgentCheckpointIntegration {
                 .clone()
                 .unwrap_or(wf_types::message::MessageView::Full),
             compaction,
+            anchors: snapshot.conversation_anchors.clone().unwrap_or_default(),
+            auto_head: snapshot.conversation_auto_head.clone(),
         })
     }
 
@@ -773,6 +775,8 @@ impl AgentCheckpointIntegration {
             ledger,
             tracker,
             compaction,
+            anchors,
+            auto_head,
         ) = {
             let msgs = session.messages.clone();
             let view = session.active_view.clone();
@@ -797,6 +801,12 @@ impl AgentCheckpointIntegration {
                 } else {
                     Some(session.compaction.clone())
                 },
+                if session.anchors.is_empty() {
+                    None
+                } else {
+                    Some(session.anchors.clone())
+                },
+                session.auto_head.clone(),
             )
         };
 
@@ -850,6 +860,8 @@ impl AgentCheckpointIntegration {
             conversation_ledger: ledger,
             conversation_tracker: tracker,
             conversation_compaction: compaction,
+            conversation_anchors: anchors,
+            conversation_auto_head: auto_head,
             tool_call_history: None,
             is_streaming: Some(state.is_streaming()),
             variable_snapshots: vars,

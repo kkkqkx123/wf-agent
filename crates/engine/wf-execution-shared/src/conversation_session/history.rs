@@ -97,11 +97,18 @@ impl ConversationSession {
         self.state.messages.push(summary);
         self.state.seqs.push(self.state.next_seq);
         self.state.next_seq = self.state.next_seq.saturating_add(1);
-        self.state.active_view = MessageView::Compacted {
-            segments: vec![ViewSegment::Summary {
-                message_id: summary_id,
-            }],
-        };
+        // An auto write-back supersedes the manual segments it covers; later
+        // anchors survive and compose after the new head. Re-anchoring the
+        // covered prefix restores the manual view.
+        self.state
+            .anchors
+            .retain(|anchor| anchor.seq_range().is_some_and(|(_, end)| end > end_seq));
+        self.state.auto_head = Some(wf_types::message::anchors::SeqHead {
+            start_seq,
+            end_seq,
+            summary_id,
+        });
+        self.rebuild_segmented_view();
         self.state.compaction.replacement_archives.push((
             start_seq,
             end_seq,
@@ -262,5 +269,186 @@ impl ConversationSession {
             CONVERSATION_CONTEXT_ID,
             version,
         );
+    }
+}
+
+/// Marker key on anchor summary messages, mapping them back to the anchor.
+const ANCHOR_ID_METADATA_KEY: &str = "anchor_id";
+
+impl ConversationSession {
+    /// Anchor the sequence range to a caller-written summary. The range
+    /// must exist, must not overlap an existing anchor, and the summary
+    /// must be non-empty: the system never invents segment text. The
+    /// summary is appended to history as a system message and the read
+    /// projection is rebuilt from the head plus all anchors. Returns the
+    /// anchor id.
+    pub fn anchor_range(
+        &mut self,
+        start_seq: u64,
+        end_seq: u64,
+        summary: String,
+        author: String,
+    ) -> Result<String, String> {
+        let summary = summary.trim().to_string();
+        if summary.is_empty() {
+            return Err("anchor summary must not be empty".to_string());
+        }
+        if start_seq > end_seq {
+            return Err("anchor range is inverted".to_string());
+        }
+        if !self.state.seqs.contains(&start_seq) || !self.state.seqs.contains(&end_seq) {
+            return Err("anchor range is not a session sequence range".to_string());
+        }
+        for anchor in &self.state.anchors {
+            if let Some((kept_start, kept_end)) = anchor.seq_range() {
+                if start_seq <= kept_end && kept_start <= end_seq {
+                    return Err(format!(
+                        "anchor range [{start_seq}, {end_seq}] overlaps anchor '{}'",
+                        anchor.id
+                    ));
+                }
+            }
+        }
+        let anchor_id = wf_common::generate_id();
+        let mut message = Message::system_text(summary.clone());
+        message.metadata = Some(std::collections::HashMap::from([(
+            ANCHOR_ID_METADATA_KEY.to_string(),
+            serde_json::Value::String(anchor_id.clone()),
+        )]));
+        let position = wf_types::message::anchors::AnchorPosition::SeqRange { start_seq, end_seq };
+        self.state.anchors.push(wf_types::message::Anchor {
+            id: anchor_id.clone(),
+            position,
+            summary,
+            author,
+            created_at: wf_common::now(),
+        });
+        self.add_message(message);
+        self.rebuild_segmented_view();
+        Ok(anchor_id)
+    }
+
+    /// Drop one anchor. History is append-only so the summary message
+    /// stays; the projection falls back to the raw range. Returns whether
+    /// an anchor was removed.
+    pub fn remove_anchor(&mut self, anchor_id: &str) -> bool {
+        let before = self.state.anchors.len();
+        self.state.anchors.retain(|anchor| anchor.id != anchor_id);
+        if self.state.anchors.len() == before {
+            return false;
+        }
+        self.rebuild_segmented_view();
+        true
+    }
+
+    /// Manual folding anchors, oldest first.
+    pub fn anchors(&self) -> &[wf_types::message::Anchor] {
+        &self.state.anchors
+    }
+
+    /// Rebuild the read projection from the auto head plus all anchors.
+    /// Every history sequence stays covered: gaps between segments fall
+    /// back to raw ranges, so a lost summary can hide nothing. With no
+    /// head and no anchors the view is the full history.
+    fn rebuild_segmented_view(&mut self) {
+        use wf_types::message::anchors::AnchorPosition;
+        let Some(&latest) = self.state.seqs.iter().max() else {
+            self.state.active_view = MessageView::Full;
+            return;
+        };
+        let first = self.state.seqs.iter().min().copied().unwrap_or(0);
+        let summary_id_of = |anchor_id: &str| -> Option<String> {
+            self.state.messages.iter().find_map(|message| {
+                let marked = message
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get(ANCHOR_ID_METADATA_KEY))
+                    .and_then(|value| value.as_str())
+                    == Some(anchor_id);
+                marked.then(|| message.id.clone())
+            })
+        };
+        let mut ordered: Vec<(u64, u64, String)> = Vec::new();
+        for anchor in &self.state.anchors {
+            if let AnchorPosition::SeqRange { start_seq, end_seq } = &anchor.position {
+                ordered.push((*start_seq, *end_seq, anchor.id.clone()));
+            }
+        }
+        ordered.sort();
+        // Summaries of dropped anchors stay in history (append-only) but
+        // must not leak into raw ranges: split raw intervals around them.
+        let live: std::collections::HashSet<&str> = self
+            .state
+            .anchors
+            .iter()
+            .map(|anchor| anchor.id.as_str())
+            .collect();
+        let orphan_seq: std::collections::HashSet<u64> = self
+            .state
+            .messages
+            .iter()
+            .zip(self.state.seqs.iter())
+            .filter(|(message, _)| {
+                message
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get(ANCHOR_ID_METADATA_KEY))
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|id| !live.contains(id))
+            })
+            .map(|(_, seq)| *seq)
+            .collect();
+        let mut segments: Vec<ViewSegment> = Vec::new();
+        // Emit `[from, to]` as raw ranges with orphan summaries cut out.
+        let emit_raw = |from: u64, to: u64, out: &mut Vec<ViewSegment>| {
+            let mut run: Option<(u64, u64)> = None;
+            let flush = |run: &mut Option<(u64, u64)>, out: &mut Vec<ViewSegment>| {
+                if let Some((start, end)) = run.take() {
+                    out.push(ViewSegment::Range {
+                        start_seq: start,
+                        end_seq: end,
+                    });
+                }
+            };
+            for seq in from..=to {
+                if orphan_seq.contains(&seq) {
+                    flush(&mut run, out);
+                } else if let Some((_, end)) = run.as_mut() {
+                    *end = seq;
+                } else {
+                    run = Some((seq, seq));
+                }
+            }
+            flush(&mut run, out);
+        };
+        let mut cursor = first;
+        if let Some(head) = self.state.auto_head.clone() {
+            segments.push(ViewSegment::Summary {
+                message_id: head.summary_id,
+            });
+            cursor = head.end_seq.saturating_add(1).max(cursor);
+        }
+        for (start, end, anchor_id) in ordered {
+            if end < cursor {
+                continue;
+            }
+            let seg_start = start.max(cursor);
+            if seg_start > cursor {
+                emit_raw(cursor, seg_start.saturating_sub(1), &mut segments);
+            }
+            match summary_id_of(&anchor_id) {
+                Some(message_id) => segments.push(ViewSegment::Summary { message_id }),
+                None => emit_raw(seg_start, end, &mut segments),
+            }
+            cursor = end.saturating_add(1).max(cursor);
+        }
+        if cursor <= latest {
+            emit_raw(cursor, latest, &mut segments);
+        }
+        self.state.active_view = if segments.is_empty() {
+            MessageView::Full
+        } else {
+            MessageView::Compacted { segments }
+        };
     }
 }

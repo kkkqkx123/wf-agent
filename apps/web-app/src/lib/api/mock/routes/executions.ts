@@ -330,3 +330,42 @@ export function registerExecutions(router: MockRouter): void {
 		return { removed: true };
 	});
 }
+
+/** Execution folding-anchor mocks: route-local store, summary required. */
+export function registerExecutionAnchors(router: MockRouter): void {
+	const store = new Map<string, Array<Record<string, unknown>>>();
+	const knownExecution = (id: string): boolean => executions.some((entry) => entry.id === id);
+	router.on('GET', '/api/v1/executions/{id}/anchors', (params) => {
+		if (!knownExecution(params.id)) return undefined;
+		return [...(store.get(params.id) ?? [])];
+	});
+
+	router.on('POST', '/api/v1/executions/{id}/anchors', (params, _q, body) => {
+		if (!knownExecution(params.id)) return undefined;
+		const b = (body ?? {}) as Record<string, unknown>;
+		const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
+		if (!summary) return undefined;
+		const start = typeof b.start_seq === 'number' ? b.start_seq : 0;
+		const end = typeof b.end_seq === 'number' ? b.end_seq : 0;
+		if (end < start) return undefined;
+		const anchor = {
+			id: `exec-anchor-preview-${Date.now()}`,
+			position: { kind: 'seqRange', start_seq: start, end_seq: end },
+			summary,
+			author: typeof b.author === 'string' && b.author ? b.author : 'preview',
+			created_at: Date.now(),
+		};
+		const list = store.get(params.id) ?? [];
+		list.push(anchor);
+		store.set(params.id, list);
+		return anchor;
+	});
+
+	router.on('DELETE', '/api/v1/executions/{id}/anchors/{anchor_id}', (params) => {
+		if (!knownExecution(params.id)) return undefined;
+		const list = store.get(params.id) ?? [];
+		const kept = list.filter((anchor) => anchor.id !== params.anchor_id);
+		store.set(params.id, kept);
+		return { deleted: kept.length !== list.length };
+	});
+}

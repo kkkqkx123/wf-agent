@@ -475,13 +475,15 @@ fn replace_range_narrows_view_and_records_archive() {
     let version = session.conversation_version();
     let summary = system_text("summary of 0..2".to_string());
 
-    // Real sequence bounds succeed: raw history is retained, the view is a
-    // single summary, the archive is recorded and the version advances.
+    // Real sequence bounds succeed: raw history is retained, the view is
+    // the head summary plus the raw tail, the archive is recorded and the
+    // version advances.
     assert!(session.replace_range_with_view(0, 2, summary.clone(), "archive://0-2"));
     assert_eq!(session.history().len(), 5, "raw history is append-only");
     let view = session.view_messages();
-    assert_eq!(view.len(), 1);
+    assert_eq!(view.len(), 2);
     assert_eq!(view[0], summary);
+    assert_eq!(text_of(&view[1]), "message 3");
     assert!(session.conversation_version() > version);
     assert_eq!(
         session.state.compaction.replacement_archives,
@@ -505,4 +507,99 @@ fn replace_range_rejects_inverted_or_unknown_sequences() {
     assert_eq!(session.conversation_version(), before);
     assert_eq!(session.history().len(), 2);
     assert!(session.state.compaction.replacement_archives.is_empty());
+}
+
+#[test]
+fn anchor_range_projects_summary_plus_tail() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three", "four"] {
+        session.add_message(user(text));
+    }
+    let id = session
+        .anchor_range(1, 2, "middle settled".to_string(), "tester".to_string())
+        .expect("anchor accepted");
+    assert_eq!(session.anchors().len(), 1);
+    assert_eq!(session.anchors()[0].id, id);
+    // History is append-only: four originals plus the summary.
+    assert_eq!(session.history().len(), 5);
+    let view = session.view_messages();
+    assert_eq!(view.len(), 3);
+    assert_eq!(text_of(&view[0]), "one");
+    assert_eq!(text_of(&view[1]), "middle settled");
+    assert_eq!(text_of(&view[2]), "four");
+    // New appends extend the raw tail past the anchor.
+    session.add_message(user("five"));
+    let view = session.view_messages();
+    assert_eq!(view.len(), 4);
+    assert_eq!(text_of(&view[3]), "five");
+}
+
+#[test]
+fn anchor_range_rejects_bad_input() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three"] {
+        session.add_message(user(text));
+    }
+    assert!(session
+        .anchor_range(0, 5, "x".to_string(), "t".to_string())
+        .is_err());
+    assert!(session
+        .anchor_range(2, 1, "x".to_string(), "t".to_string())
+        .is_err());
+    assert!(session
+        .anchor_range(0, 1, "  ".to_string(), "t".to_string())
+        .is_err());
+    session
+        .anchor_range(0, 1, "first".to_string(), "t".to_string())
+        .expect("first anchor accepted");
+    assert!(session
+        .anchor_range(1, 2, "overlap".to_string(), "t".to_string())
+        .is_err());
+    session
+        .anchor_range(2, 2, "second".to_string(), "t".to_string())
+        .expect("adjacent anchor accepted");
+    assert_eq!(session.anchors().len(), 2);
+}
+
+#[test]
+fn remove_anchor_restores_the_raw_range() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three"] {
+        session.add_message(user(text));
+    }
+    let id = session
+        .anchor_range(0, 1, "head settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    assert_eq!(session.view_messages().len(), 2);
+    assert!(session.remove_anchor(&id));
+    assert!(!session.remove_anchor(&id));
+    let view = session.view_messages();
+    assert_eq!(view.len(), 3);
+    assert_eq!(text_of(&view[0]), "one");
+}
+
+#[test]
+fn auto_replace_prunes_covered_anchors_and_composes_with_later_ones() {
+    let mut session = ConversationSession::new();
+    for text in ["one", "two", "three", "four"] {
+        session.add_message(user(text));
+    }
+    session
+        .anchor_range(0, 0, "first settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    session
+        .anchor_range(2, 2, "third settled".to_string(), "t".to_string())
+        .expect("anchor accepted");
+    assert!(session.replace_range_with_view(0, 1, user("auto"), "archive"));
+    // The covered manual anchor is gone; the later one composes after the head.
+    assert_eq!(session.anchors().len(), 1);
+    let view = session.view_messages();
+    assert_eq!(view.len(), 3);
+    assert_eq!(text_of(&view[0]), "auto");
+    assert_eq!(text_of(&view[1]), "third settled");
+    assert_eq!(text_of(&view[2]), "four");
+}
+
+fn text_of(message: &Message) -> String {
+    wf_types::message::text_of_content(&message.content)
 }

@@ -379,6 +379,12 @@ pub struct ConversationTree {
     pub origin: Option<GraftOrigin>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pool: Vec<PoolEntry>,
+    /// User-defined folding anchors: node ids whose path prefix the model
+    /// reads as the caller-written summary. Cloned by fork, so the fork
+    /// inherits the same folded view. Node ids are stable across fork;
+    /// only message ids are re-keyed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<super::super::message::anchors::Anchor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<OpRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -410,6 +416,7 @@ impl ConversationTree {
             version: 1,
             origin: None,
             pool: Vec::new(),
+            anchors: Vec::new(),
             ops: Vec::new(),
             profile_id,
             schema_version: CONVERSATION_TREE_SCHEMA_VERSION,

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import SessionInspector from '#lib/components/domain/SessionInspector.svelte';
 	import TreeSessionInspector from '#lib/components/chat/TreeSessionInspector.svelte';
-	import { chatStream } from '#lib/stores/stream-run.svelte';
+	import { streamFor } from '#lib/stores/stream-run.svelte';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 
 	interface Props {
@@ -9,6 +9,8 @@
 	}
 
 	let { controller }: Props = $props();
+
+	const run = $derived(streamFor(controller.selectedId ?? 'new'));
 
 	const selectedId = $derived(controller.selectedId);
 </script>
@@ -32,7 +34,7 @@
 		}}
 		liveNode={controller.miniCurrentNode}
 		focusId={controller.miniSelected}
-		usage={chatStream.belongsTo(selectedId ?? '') ? chatStream.usage : null}
+		usage={run.belongsTo(selectedId ?? '') ? run.usage : null}
 		onnodeselect={(id) => {
 			if (id) {
 				controller.focusToolFromNode(id);

@@ -92,6 +92,10 @@ pub struct ApiContext {
     /// drivers, callback forwarders). Teardown (`shutdown`) hard-cancels
     /// anything still running.
     pub execution_tasks: Arc<ExecutionTaskRegistry>,
+    /// Per-turn frame buffers of linear chat turns, keyed by session id.
+    /// Late subscribers replay missed frames from here instead of losing the
+    /// turn on disconnect.
+    pub chat_turns: Arc<crate::chat::replay::ChatTurnRegistry>,
     /// Background task persisting bus events through `persistence`. Restarted
     /// when `with_persistence` swaps the layer.
     persistence_bridge: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -219,6 +223,7 @@ impl ApiContext {
             persistence: Arc::new(StorePersistenceLayer::memory()),
             plugin_source: Arc::new(NoopPluginHandlerSource),
             execution_tasks: Arc::new(ExecutionTaskRegistry::new()),
+            chat_turns: Arc::new(crate::chat::replay::ChatTurnRegistry::new()),
             persistence_bridge: std::sync::Mutex::new(None),
             handlers,
             trigger_state_registry: Arc::new(wf_workflow::TriggerStateRegistry::new()),

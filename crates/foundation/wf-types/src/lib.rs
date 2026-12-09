@@ -80,6 +80,7 @@ pub use conversation::{
 pub use execution::ExecutionStatus;
 pub use storage::AgentLoopStorageMetadata;
 pub use storage::AgentProfileStorageMetadata;
+pub use storage::ChatAnchorRecord;
 pub use storage::Checkpoint;
 pub use storage::ExecutionRevision;
 pub use storage::MessageStorageMetadata;

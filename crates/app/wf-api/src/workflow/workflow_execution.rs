@@ -7,6 +7,7 @@
 //! - `graph`: definition-to-graph conversion and validation entry
 //! - `summary`: execution list digests
 
+mod anchors;
 mod checkpoint;
 mod graph;
 mod lifecycle;
@@ -14,6 +15,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
+pub use anchors::{anchor_execution_array, list_execution_anchors, remove_execution_anchor};
 pub use checkpoint::{
     create_checkpoint, preview_restore_checkpoint, preview_restore_with_files, restore_and_resume,
     restore_checkpoint, restore_checkpoint_with_files, FileMaterializeOutcome, RestorePreview,

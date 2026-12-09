@@ -8,6 +8,7 @@ use crate::adapter::agent_execution::AgentExecutionStorageAdapter;
 use crate::adapter::agent_loop::AgentLoopStorageAdapter;
 use crate::adapter::agent_profile::AgentProfileStorageAdapter;
 use crate::adapter::base::BaseStorageAdapter;
+use crate::adapter::chat_anchor::{ChatAnchorListOptions, ChatAnchorStorageAdapter};
 use crate::adapter::checkpoint::CheckpointStorageAdapter;
 use crate::adapter::conversation_tree::{
     ConversationTreeListOptions, ConversationTreeStorageAdapter,
@@ -861,3 +862,18 @@ impl<S: Store + StoreExt> AgentDraftStorageAdapter for AgentDraftStorage<S> {}
 impl<S: Store + StoreExt> NodeDraftStorageAdapter for NodeDraftStorage<S> {}
 
 impl<S: Store + StoreExt> TriggerDraftStorageAdapter for TriggerDraftStorage<S> {}
+
+impl<S: Store + StoreExt> ChatAnchorStorageAdapter for ChatAnchorStorage<S> {
+    async fn list_by_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<wf_types::ChatAnchorRecord>, StorageError> {
+        let filter: QueryFilter = ChatAnchorListOptions {
+            session_id_filter: Some(session_id.to_string()),
+        }
+        .into();
+        let mut anchors = self.entity_store.list(Some(&filter)).await?;
+        anchors.sort_by_key(|record| record.anchor.created_at);
+        Ok(anchors)
+    }
+}

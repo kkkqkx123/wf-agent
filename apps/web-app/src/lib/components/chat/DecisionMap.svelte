@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import GraphCanvas from '#lib/components/domain/GraphCanvas.svelte';
-	import { chatStream } from '#lib/stores/stream-run.svelte';
+	import { streamFor } from '#lib/stores/stream-run.svelte';
 	import { t } from '#lib/i18n';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 
@@ -10,6 +10,8 @@
 	}
 
 	let { controller }: Props = $props();
+
+	const run = $derived(streamFor(controller.selectedId ?? 'new'));
 
 	const selectedId = $derived(controller.selectedId);
 	const mapOpen = $derived(controller.mapOpen);
@@ -31,8 +33,8 @@
 			onclick={() => (controller.mapOpen = !controller.mapOpen)}
 		>
 			{mapOpen ? t('chat.decisionMap.hide') : t('chat.decisionMap.show')}
-			{chatStream.tools.length > 0
-				? ` · ${t('chat.decisionMap.liveTools', { count: chatStream.tools.length })}`
+			{run.tools.length > 0
+				? ` · ${t('chat.decisionMap.liveTools', { count: run.tools.length })}`
 				: ''}
 		</button>
 		{#if mapOpen}

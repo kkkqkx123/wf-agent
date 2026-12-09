@@ -15,8 +15,8 @@ use crate::error::{ConfigError, ConfigResult};
 use crate::validator::validate_min;
 
 use wf_types::config::limits::{
-    AgentLimits, CompactionLimits, CompressionLimits, ExecutionDefaults, LimitsConfig,
-    WorkflowLimits,
+    AgentLimits, ChatContextPolicy, CompactionLimits, CompressionLimits, ExecutionDefaults,
+    LimitsConfig, WorkflowLimits,
 };
 
 pub const AGENT_MAX_ITERATIONS_CAP_DEFAULT: u32 = 1000;
@@ -160,12 +160,18 @@ pub fn merge_limits_with_defaults(user: &LimitsConfig) -> LimitsConfig {
         engine_config: user_compaction.and_then(|c| c.engine_config.clone()),
     };
 
+    let chat_context = user.chat_context.clone().map(|policy| ChatContextPolicy {
+        enabled: policy.enabled,
+        budget_tokens: policy.budget_tokens,
+    });
+
     LimitsConfig {
         agent: Some(agent),
         workflow: Some(workflow),
         execution_defaults: Some(execution_defaults),
         compression: Some(compression),
         compaction: Some(compaction),
+        chat_context,
     }
 }
 
@@ -319,6 +325,11 @@ pub fn validate_limits_config(config: &LimitsConfig) -> ConfigResult<()> {
                     "limits.compaction.strategy must not be empty".to_string(),
                 ));
             }
+        }
+    }
+    if let Some(ref chat) = config.chat_context {
+        if let Some(budget) = chat.budget_tokens {
+            validate_min(budget, 1, "limits.chat_context.budget_tokens")?;
         }
     }
     Ok(())
@@ -477,6 +488,39 @@ mod tests {
                 max_iterations_cap: Some(10),
                 default_max_iterations: Some(20),
                 ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(validate_limits_config(&bad).is_err());
+    }
+
+    #[test]
+    fn test_merge_limits_keeps_chat_context() {
+        let user = LimitsConfig {
+            chat_context: Some(ChatContextPolicy {
+                enabled: Some(true),
+                budget_tokens: Some(120_000),
+            }),
+            ..Default::default()
+        };
+        let merged = merge_limits_with_defaults(&user);
+        let chat = merged.chat_context.expect("chat context kept");
+        assert_eq!(chat.enabled, Some(true));
+        assert_eq!(chat.budget_tokens, Some(120_000));
+    }
+
+    #[test]
+    fn test_merge_limits_leaves_chat_context_unset_by_default() {
+        let merged = merge_limits_with_defaults(&LimitsConfig::default());
+        assert!(merged.chat_context.is_none());
+    }
+
+    #[test]
+    fn test_validate_chat_context_rejects_zero_budget() {
+        let bad = LimitsConfig {
+            chat_context: Some(ChatContextPolicy {
+                enabled: Some(true),
+                budget_tokens: Some(0),
             }),
             ..Default::default()
         };

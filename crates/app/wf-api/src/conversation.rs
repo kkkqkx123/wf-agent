@@ -25,6 +25,7 @@
 //!   edit restores freshness without cleanup.
 //! * Only the path matters for context, so "switching branch" is a leaf move.
 
+pub mod anchors;
 pub mod events;
 pub mod query;
 pub mod runtime;

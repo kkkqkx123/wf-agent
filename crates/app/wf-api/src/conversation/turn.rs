@@ -734,7 +734,10 @@ async fn prepare_request(
             "chat turn requires a profile id".into(),
         ));
     }
-    let mut messages = Vec::new();
+    // Anchors fold the parent path only: the node's own context and user
+    // message always enter raw, so anchoring the generating node can never
+    // hide the turn's own question.
+    let mut path_part: Vec<(String, wf_types::message::Message)> = Vec::new();
     for projected in conversation_tree::project(&tree, &node.parent) {
         if let Some(record) = ctx
             .storage
@@ -743,9 +746,10 @@ async fn prepare_request(
             .await
             .map_err(ApiError::from)?
         {
-            messages.push(record.message);
+            path_part.push((projected.node_id.clone(), record.message));
         }
     }
+    let mut messages = super::anchors::apply_tree_anchors(path_part, &tree.anchors);
     for context in &node.context {
         if let Some(record) = ctx
             .storage
@@ -778,6 +782,7 @@ async fn prepare_request(
         .unwrap_or(0);
     let messages = if context_budget > 0 {
         let (kept, dropped) = conversation_tree::truncate_to_budget(messages, context_budget);
+        super::runtime::runtime_for(session_id).note_path_dropped(dropped);
         if dropped > 0 {
             tracing::warn!(
                 session_id = %session_id,
@@ -790,6 +795,7 @@ async fn prepare_request(
         }
         kept
     } else {
+        super::runtime::runtime_for(session_id).note_path_dropped(0);
         messages
     };
     let base = store::digests(&tree)

@@ -9,7 +9,7 @@ use std::convert::Infallible;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,15 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route(
             "/executions/{id}/agent-loops/{node_id}/convert-pending",
             post(handle_convert_workflow_agent_loop_pending),
+        )
+        // ── execution array folding anchors ──
+        .route(
+            "/executions/{id}/anchors",
+            get(handle_list_execution_anchors).post(handle_create_execution_anchor),
+        )
+        .route(
+            "/executions/{id}/anchors/{anchor_id}",
+            delete(handle_delete_execution_anchor),
         )
 }
 
@@ -1082,5 +1091,132 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cleared.status(), StatusCode::OK);
+    }
+}
+
+/// Wire body of `POST /executions/{id}/anchors`.
+#[derive(Deserialize, ToSchema)]
+pub struct ExecutionAnchorBody {
+    /// Named message array to fold. Empty defaults to `current`.
+    #[serde(default)]
+    context_id: Option<String>,
+    /// First covered sequence of the array.
+    start_seq: u64,
+    /// Last covered sequence of the array.
+    end_seq: u64,
+    /// Caller-written summary of the covered segment. Never model-generated.
+    #[serde(default)]
+    summary: String,
+    /// Who defined the anchor. Empty defaults to `user`.
+    #[serde(default)]
+    author: String,
+}
+
+/// Path of one execution anchor.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct ExecutionAnchorPath {
+    /// Live execution the anchor belongs to.
+    id: String,
+    /// Anchor to remove.
+    anchor_id: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/executions/{id}/anchors",
+    tag = "workflow",
+    params(IdPath),
+    responses(
+        (status = 200, description = "Execution anchors, oldest first", body = Vec<wf_types::message::anchors::Anchor>),
+        (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_list_execution_anchors(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<IdPath>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
+        return error_response(e);
+    }
+    // Anchors address one array; the default array answers the plain list.
+    match wf_api::workflow::workflow_execution::list_execution_anchors(&state.ctx, &path.id, None)
+        .await
+    {
+        Ok(anchors) => ok(anchors).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/executions/{id}/anchors",
+    tag = "workflow",
+    params(IdPath),
+    request_body = ExecutionAnchorBody,
+    responses(
+        (status = 200, description = "Created anchor", body = wf_types::message::anchors::Anchor),
+        (status = 400, description = "Invalid range or empty summary", body = crate::envelope::ErrorResponse),
+        (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
+        (status = 409, description = "Range overlaps an existing anchor or execution is not live", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_create_execution_anchor(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<IdPath>,
+    Json(body): Json<ExecutionAnchorBody>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
+        return error_response(e);
+    }
+    match wf_api::workflow::workflow_execution::anchor_execution_array(
+        &state.ctx,
+        &path.id,
+        body.context_id,
+        body.start_seq,
+        body.end_seq,
+        body.summary,
+        body.author,
+    )
+    .await
+    {
+        Ok(anchor) => ok(anchor).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/executions/{id}/anchors/{anchor_id}",
+    tag = "workflow",
+    params(IdPath, ExecutionAnchorPath),
+    responses(
+        (status = 200, description = "Whether an anchor was removed", body = serde_json::Value),
+        (status = 404, description = "Execution not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_delete_execution_anchor(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<ExecutionAnchorPath>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::directory::require_workflow_owner(&state.ctx, &scope, &path.id).await {
+        return error_response(e);
+    }
+    match wf_api::workflow::workflow_execution::remove_execution_anchor(
+        &state.ctx,
+        &path.id,
+        None,
+        &path.anchor_id,
+    )
+    .await
+    {
+        Ok(deleted) => ok(serde_json::json!({ "deleted": deleted })).into_response(),
+        Err(e) => error_response(e),
     }
 }

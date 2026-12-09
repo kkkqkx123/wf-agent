@@ -45,6 +45,13 @@ pub struct AgentStateSnapshot {
     /// empty state and marks it dirty so the hot estimate is recomputed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_compaction: Option<crate::message::CompactionState>,
+    /// User-defined folding anchors at capture time. Absent for checkpoints
+    /// written before anchors; restore starts from an empty anchor list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_anchors: Option<Vec<crate::message::anchors::Anchor>>,
+    /// Auto-compaction head at capture time. Absent for older checkpoints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_auto_head: Option<crate::message::anchors::SeqHead>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_history: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -19,6 +19,7 @@ import type {
 	ToolCallEntry,
 } from '#lib/types/models';
 import { toSessionShape } from '#lib/chat/view-kind';
+import type { Anchor } from '#lib/chat/anchors';
 import {
 	inferToolKind,
 	parseApprovalId,
@@ -706,4 +707,47 @@ export async function getExecutionHistory(
 			}),
 		),
 	};
+}
+
+/** Manual folding anchors of one live execution array, oldest first. */
+export async function listExecutionAnchors(executionId: string): Promise<Anchor[]> {
+	const data = await call<Anchor[]>(
+		client.GET('/api/v1/executions/{id}/anchors', { params: { path: { id: executionId } } }),
+	);
+	return data ?? [];
+}
+
+/** Anchor an execution array range to a caller-written summary. */
+export async function createExecutionAnchor(
+	executionId: string,
+	input: { contextId?: string; startSeq: number; endSeq: number; summary: string; author?: string },
+): Promise<Anchor> {
+	return requireData(
+		await call<Anchor>(
+			client.POST('/api/v1/executions/{id}/anchors', {
+				params: { path: { id: executionId } },
+				body: {
+					context_id: input.contextId ?? null,
+					start_seq: input.startSeq,
+					end_seq: input.endSeq,
+					summary: input.summary,
+					author: input.author ?? '',
+				},
+			}),
+		),
+		`Anchor for execution ${executionId}`,
+	);
+}
+
+/** Drop one execution anchor; false means it was already gone. */
+export async function deleteExecutionAnchor(
+	executionId: string,
+	anchorId: string,
+): Promise<boolean> {
+	const data = await call<{ deleted?: boolean }>(
+		client.DELETE('/api/v1/executions/{id}/anchors/{anchor_id}', {
+			params: { path: { id: executionId, anchor_id: anchorId } },
+		}),
+	);
+	return data?.deleted ?? false;
 }

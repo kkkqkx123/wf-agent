@@ -57,6 +57,8 @@ export interface TreeSnapshot {
 	dirty: TreeDirtyList;
 	nodes: TreeNodeView[];
 	pool: TreePoolView[];
+	/** Path messages dropped by the last per-request budget narrowing. */
+	last_path_dropped?: number;
 }
 
 /** One projected message of the path ending at a leaf. */

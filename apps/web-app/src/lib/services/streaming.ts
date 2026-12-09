@@ -115,6 +115,7 @@ export function streamChat(
 	body: ChatTurnBody,
 	callbacks: StreamCallbacks,
 	signal: AbortSignal,
+	onRawFrame?: () => void,
 ): Promise<void> {
 	return openPostStream({
 		path: '/api/v1/chat/stream',
@@ -128,6 +129,29 @@ export function streamChat(
 		signal,
 		onFrame: (event, data) => handleExecutionFrame(event, data, callbacks),
 		onError: (failure) => callbacks.onError?.(failure),
+		...(onRawFrame ? { onRawFrame } : {}),
+	});
+}
+
+/**
+ * Reattach to a detached linear turn after a transport break. Replays the
+ * buffered frames the client missed, then stays on the live tail until the
+ * terminal frame. Callbacks feed the same run store: no state is reset.
+ */
+export function streamChatResume(
+	sessionId: string,
+	since: number,
+	callbacks: StreamCallbacks,
+	signal: AbortSignal,
+	onRawFrame?: () => void,
+): Promise<void> {
+	return openGetStream({
+		path: `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/turn-stream`,
+		query: { since: String(since) },
+		signal,
+		onFrame: (event, data) => handleExecutionFrame(event, data, callbacks),
+		onError: (failure) => callbacks.onError?.(failure),
+		...(onRawFrame ? { onRawFrame } : {}),
 	});
 }
 

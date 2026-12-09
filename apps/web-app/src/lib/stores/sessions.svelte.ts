@@ -4,7 +4,6 @@ import type { ResolvedPathname } from '$app/types';
 import type { AgentLoop } from '#lib/types/models';
 import { NEW_SESSION, SessionLocalState } from './session-local.svelte';
 import { SessionRemoteState } from './session-remote.svelte';
-import { chatStream } from './stream-run.svelte';
 
 export { NEW_SESSION };
 
@@ -98,7 +97,6 @@ class SessionStore {
 
 	/** Leave any finished run behind and open a fresh draft. */
 	startDraft(): void {
-		chatStream.stop();
 		void goto(resolve('/chat'));
 	}
 

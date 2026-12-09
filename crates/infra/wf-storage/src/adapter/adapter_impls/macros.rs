@@ -3,6 +3,7 @@ use crate::adapter::agent_draft::AgentDraftListOptions;
 use crate::adapter::agent_execution::AgentExecutionListOptions;
 use crate::adapter::agent_loop::AgentLoopListOptions;
 use crate::adapter::agent_profile::AgentProfileListOptions;
+use crate::adapter::chat_anchor::ChatAnchorListOptions;
 use crate::adapter::checkpoint::CheckpointListOptions;
 use crate::adapter::conversation_tree::ConversationTreeListOptions;
 use crate::adapter::execution::WorkflowExecutionListOptions;
@@ -134,3 +135,9 @@ make_base_adapter!(
     TemplateUsageListOptions
 );
 make_base_adapter!(PricingRuleStorage, PricingRule, PricingRuleListOptions);
+
+make_base_adapter!(
+    ChatAnchorStorage,
+    wf_types::ChatAnchorRecord,
+    ChatAnchorListOptions
+);

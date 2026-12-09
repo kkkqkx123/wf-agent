@@ -21,6 +21,7 @@ import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 import {
 	streamLoopRun,
 	streamChat,
+	streamChatResume,
 	streamWorkflowExecution,
 	type AttachmentPayload,
 	type ImagePayload,
@@ -28,6 +29,7 @@ import {
 import { createTreeSession } from '#lib/services/conversation-tree';
 import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
 import { conversationViewKind } from '#lib/chat/view-kind';
+import { resolveBranchView, type BranchView } from '#lib/chat/branch-view';
 
 /** Wire form of a staged text attachment: truncated content plus marker. */
 function toAttachmentPayload(file: MessageAttachment): AttachmentPayload {
@@ -167,11 +169,20 @@ import type {
 import { splitAttachments, withAttachments } from '#lib/utils/attachments';
 import { createResource } from '#lib/stores/collection.svelte';
 import {
-	chatStream,
+	streamFor,
 	type LiveToolCall,
 	type RunPhase,
 	type SubAgentNote,
 } from '#lib/stores/stream-run.svelte';
+import {
+	cancelChatTurn,
+	createChatAnchor,
+	deleteChatAnchor,
+	fetchChatAnchors,
+	fetchChatContextStatus,
+	forkChatSession,
+} from '#lib/services/chat-sessions';
+import type { Anchor } from '#lib/chat/anchors';
 import { NEW_SESSION, sessions } from '#lib/stores/sessions.svelte';
 import { toasts } from '#lib/stores/toast.svelte';
 import { isInteractionEventType, watchExecutionActivity } from '#lib/services/inspector-activity';
@@ -224,6 +235,16 @@ export class ChatSessionController {
 	executionType = $state<ChatExecutionType>(preferences.chatExecutionType);
 	/** Tree session state; idle unless the opened session is tree-shaped. */
 	tree = new TreeSessionStore();
+	/** Session-level bounded-context notice: hidden older messages. */
+	contextHidden = $state(0);
+	/** User-defined folding anchors of the open session, oldest first. */
+	anchors = $state<Anchor[]>([]);
+	/** Message the inline anchor editor is open for, if any. */
+	anchorDraftFor = $state<string | null>(null);
+	/** Per-session live run: turns on other sessions never preempt this one. */
+	get run() {
+		return streamFor(this.selectedId ?? NEW_SESSION);
+	}
 	/** Shape resolved for the opened chat session, including a probe fallback. */
 	resolvedShape = $state<SessionShape | null>(null);
 	/** Executor resolved for a deep-linked session missing from the list. */
@@ -273,6 +294,8 @@ export class ChatSessionController {
 			this.dropRecap();
 			this.dropTitle();
 			this.fencedScope = null;
+			this.anchorDraftFor = null;
+			void this.refreshAnchors();
 		});
 
 		$effect(() => {
@@ -290,10 +313,10 @@ export class ChatSessionController {
 		// triggers network traffic on its own.
 		$effect(() => {
 			const id = window.setInterval(() => {
-				if (!chatStream.active) return;
-				this.projectedTools = [...chatStream.tools];
-				this.projectedSubAgents = [...chatStream.subAgents];
-				this.projectedIteration = chatStream.iteration;
+				if (!this.run.active) return;
+				this.projectedTools = [...this.run.tools];
+				this.projectedSubAgents = [...this.run.subAgents];
+				this.projectedIteration = this.run.iteration;
 			}, 200);
 			return () => window.clearInterval(id);
 		});
@@ -339,13 +362,13 @@ export class ChatSessionController {
 				if (document.hidden) return;
 				if (!this.selectedId) return;
 				if (this.interactionLiveState === 'open') return;
-				if (!chatStream.active && this.pendingInteractions.length === 0) return;
+				if (!this.run.active && this.pendingInteractions.length === 0) return;
 				this.refreshInteractions();
 			};
 			const id = window.setInterval(() => {
 				if (!this.selectedId) return;
 				if (this.interactionLiveState === 'open') return;
-				if (!chatStream.active && this.pendingInteractions.length === 0) return;
+				if (!this.run.active && this.pendingInteractions.length === 0) return;
 				this.refreshInteractions();
 			}, SAFETY_NET_MS);
 			document.addEventListener('visibilitychange', onVisible);
@@ -356,15 +379,15 @@ export class ChatSessionController {
 		});
 
 		$effect(() => {
-			if (chatStream.active) return;
-			this.projectedTools = [...chatStream.tools];
-			this.projectedSubAgents = [...chatStream.subAgents];
-			this.projectedIteration = chatStream.iteration;
+			if (this.run.active) return;
+			this.projectedTools = [...this.run.tools];
+			this.projectedSubAgents = [...this.run.subAgents];
+			this.projectedIteration = this.run.iteration;
 		});
 
 		// Converge with the history snapshot once the run settles.
 		$effect(() => {
-			if (chatStream.done && this.selectedId) {
+			if (this.run.done && this.selectedId) {
 				void this.loopGraph.reload();
 				this.interactionFetchedAt = 0;
 				this.refreshInteractions();
@@ -474,12 +497,12 @@ export class ChatSessionController {
 			? this.tree.busy
 				? 'streaming'
 				: 'idle'
-			: this.pendingInteractions.length > 0 && chatStream.active
+			: this.pendingInteractions.length > 0 && this.run.active
 				? 'awaiting-interaction'
-				: chatStream.phase,
+				: this.run.phase,
 	);
 
-	busy = $derived(chatStream.active || (this.viewKind === 'tree' && this.tree.busy));
+	busy = $derived(this.run.active || (this.viewKind === 'tree' && this.tree.busy));
 
 	transcript = createResource<LoopMessage[]>(async () => {
 		if (!this.selectedId) return [];
@@ -488,6 +511,27 @@ export class ChatSessionController {
 
 	bubbles = $derived(this.viewKind === 'tree' ? this.tree.bubbles : (this.transcript.data ?? []));
 
+	/** Unified read model for the transcript: messages plus branch position. */
+	branchView: BranchView = $derived.by(() => {
+		if (this.viewKind === 'tree') {
+			const leaf = this.tree.activeLeaf;
+			const siblings = leaf
+				? this.tree.nodes.filter(
+						(node) =>
+							!node.deleted &&
+							node.parent ===
+								(this.tree.nodes.find((candidate) => candidate.id === leaf)?.parent ?? null),
+					)
+				: [];
+			return resolveBranchView('tree', this.bubbles, {
+				leafId: leaf,
+				depth: this.tree.path.length,
+				siblingCount: Math.max(1, siblings.length),
+			});
+		}
+		return resolveBranchView('linear', this.bubbles);
+	});
+
 	/** Content counter the transcript viewport follows while pinned to the tail. */
 	activity = $derived(
 		this.viewKind === 'tree'
@@ -495,21 +539,21 @@ export class ChatSessionController {
 					(this.tree.inflight?.text.length ?? 0) +
 					(this.tree.inflight?.reasoning.length ?? 0)
 			: this.bubbles.length +
-					chatStream.answer.length +
-					chatStream.reasoning.length +
-					chatStream.tools.length +
-					chatStream.subAgents.length,
+					this.run.answer.length +
+					this.run.reasoning.length +
+					this.run.tools.length +
+					this.run.subAgents.length,
 	);
 
 	showLive = $derived(
 		this.viewKind === 'tree'
 			? this.tree.inflight !== null
-			: chatStream.belongsTo(this.selectedId ?? NEW_SESSION) &&
-					(chatStream.active ||
-						chatStream.done ||
-						chatStream.cancelled ||
-						chatStream.error !== null ||
-						chatStream.answer !== ''),
+			: this.run.belongsTo(this.selectedId ?? NEW_SESSION) &&
+					(this.run.active ||
+						this.run.done ||
+						this.run.cancelled ||
+						this.run.error !== null ||
+						this.run.answer !== ''),
 	);
 
 	showTranscript = $derived(
@@ -550,7 +594,7 @@ export class ChatSessionController {
 	 * while shell output and failures keep their own rows. Grouping is a
 	 * pure derivation over entry ids, so a collapsed group survives appends.
 	 * With previews off the flat pre-grouping list renders instead. */
-	liveGroups = $derived(groupToolCalls(chatStream.tools.map((tool) => this.toLiveEntry(tool))));
+	liveGroups = $derived(groupToolCalls(this.run.tools.map((tool) => this.toLiveEntry(tool))));
 	groupTools = $derived(preferences.toolOutputPreviews);
 	openGroups = new SvelteSet<string>();
 
@@ -642,7 +686,7 @@ export class ChatSessionController {
 		this.miniSelected = nodeId;
 		const node = this.miniBaseNodes.find((entry) => entry.id === nodeId);
 		const needle = (node?.label ?? nodeId).toLowerCase();
-		const match = [...chatStream.tools]
+		const match = [...this.run.tools]
 			.reverse()
 			.find(
 				(tool) =>
@@ -684,7 +728,7 @@ export class ChatSessionController {
 			toasts.info(t('chat.session.treeTurnRunning'));
 			return false;
 		}
-		if (chatStream.active) {
+		if (this.run.active) {
 			// Runtime append to a running agent loop instead of starting a
 			// new turn; defaults to follow-up semantics. Structured payloads
 			// cannot ride the append channel, so they wait for the turn.
@@ -747,7 +791,126 @@ export class ChatSessionController {
 			void this.tree.stop();
 			return;
 		}
-		chatStream.stop();
+		const id = this.selectedId;
+		this.run.stop();
+		if (id) void cancelChatTurn(id);
+	}
+
+	/** Fork the open session and switch to the copy. */
+	async forkCurrent(): Promise<void> {
+		const id = this.selectedId;
+		if (!id) return;
+		try {
+			const forked = await forkChatSession(id, {});
+			await sessions.refresh();
+			await sessions.open(forked.sessionId);
+		} catch (error) {
+			toasts.error(
+				t('chat.session.forkFailed'),
+				error instanceof Error ? error.message : undefined,
+			);
+		}
+	}
+
+	/** Refresh the session-level bounded-context notice. */
+	async refreshContextStatus(): Promise<void> {
+		const id = this.selectedId;
+		if (!id) {
+			this.contextHidden = 0;
+			return;
+		}
+		try {
+			const status = await fetchChatContextStatus(id);
+			this.contextHidden = status?.hidden_messages ?? 0;
+		} catch {
+			this.contextHidden = 0;
+		}
+	}
+
+	/** Reload the folding anchors of the open session. */
+	async refreshAnchors(): Promise<void> {
+		const id = this.selectedId;
+		if (!id) {
+			this.anchors = [];
+			return;
+		}
+		try {
+			this.anchors = await fetchChatAnchors(id);
+		} catch {
+			this.anchors = [];
+		}
+	}
+
+	/** Linear anchors keyed by the message they fold through. */
+	anchorByEndMessage = $derived.by(() => {
+		const map = new Map<string, Anchor>();
+		for (const anchor of this.anchors) {
+			if (anchor.position.kind === 'messageRange') map.set(anchor.position.end_message_id, anchor);
+		}
+		return map;
+	});
+
+	/** Tree nodes carrying an anchor, mapped to their anchor. */
+	treeAnchorByNode = $derived.by(() => {
+		const map = new Map<string, Anchor>();
+		for (const anchor of this.anchors) {
+			if (anchor.position.kind === 'treeNode') map.set(anchor.position.node_id, anchor);
+		}
+		return map;
+	});
+
+	/** Transcript message id to tree node and path role, for anchor targeting. */
+	treeMessageTarget = $derived.by(() => {
+		const map = new Map<string, { nodeId: string; role: string }>();
+		for (const entry of this.tree.path) {
+			const message = entry.message as { id?: unknown } | null;
+			if (message && typeof message.id === 'string') {
+				map.set(message.id, { nodeId: entry.node_id, role: entry.role });
+			}
+		}
+		return map;
+	});
+
+	/** Anchor a history prefix ending at one transcript message. The
+	 * summary is caller-written; the server never invents segment text. */
+	async createAnchorToMessage(messageId: string, summary: string): Promise<void> {
+		const id = this.selectedId;
+		const text = summary.trim();
+		if (!id || !text) return;
+		try {
+			if (this.viewKind === 'tree') {
+				const nodeId = this.treeMessageTarget.get(messageId)?.nodeId;
+				if (!nodeId) {
+					toasts.error(t('chat.anchors.unknownTarget'));
+					return;
+				}
+				await createChatAnchor(id, { nodeId, summary: text });
+			} else {
+				await createChatAnchor(id, { endMessageId: messageId, summary: text });
+			}
+			this.anchorDraftFor = null;
+			await this.refreshAnchors();
+		} catch (error) {
+			toasts.error(
+				t('chat.anchors.createFailed'),
+				error instanceof Error ? error.message : undefined,
+			);
+		}
+	}
+
+	/** Drop one folding anchor; history is untouched. */
+	async deleteAnchor(anchorId: string): Promise<void> {
+		const id = this.selectedId;
+		if (!id) return;
+		try {
+			await deleteChatAnchor(id, anchorId);
+			await this.refreshAnchors();
+		} catch (error) {
+			toasts.error(
+				t('chat.anchors.deleteFailed'),
+				error instanceof Error ? error.message : undefined,
+			);
+		}
 	}
 
 	sendPrompt(text: string): boolean {
@@ -1022,7 +1185,7 @@ export class ChatSessionController {
 		if (!id || !profile) return;
 		// Overflow heuristic: the live answer already holds the full text,
 		// so a multi-screen reply is a long string, not a measured box.
-		const overflowsScreen = chatStream.answer.length > 3000;
+		const overflowsScreen = this.run.answer.length > 3000;
 		const gate = shouldRecap({
 			elapsedMs: Date.now() - this.turnBeganAt,
 			away: this.awayThisTurn,
@@ -1052,22 +1215,22 @@ export class ChatSessionController {
 	 */
 	private streamCallbacks() {
 		return {
-			onDelta: (delta: string) => chatStream.appendDelta(delta),
-			onReasoning: (delta: string) => chatStream.appendReasoning(delta),
+			onDelta: (delta: string) => this.run.appendDelta(delta),
+			onReasoning: (delta: string) => this.run.appendReasoning(delta),
 			onExecution: (id: string) => {
 				if (this.executionType === 'agent') this.activeAgentLoopId = id;
 				if (this.executionType === 'workflow') this.workflowExecutionId = id;
 			},
 			onUsage: (usage: UsageSnapshot) => {
-				chatStream.usage = usage;
+				this.run.usage = usage;
 			},
 			onCompleted: () => {
-				chatStream.complete();
+				this.run.complete();
 				this.activeAgentLoopId = null;
 			},
-			onFailed: (message: string) => chatStream.fail(message),
-			onInterrupted: (reason: string) => chatStream.fail(reason),
-			onError: (failure: StreamFailure) => chatStream.fail(failure.message, failure.retryAfterMs),
+			onFailed: (message: string) => this.run.fail(message),
+			onInterrupted: (reason: string) => this.run.fail(reason),
+			onError: (failure: StreamFailure) => this.run.fail(failure.message, failure.retryAfterMs),
 		};
 	}
 
@@ -1097,7 +1260,7 @@ export class ChatSessionController {
 			content: message.content,
 			timestamp: Date.parse(message.createdAt) || Date.now(),
 		}));
-		const signal = chatStream.start(this.selectedId ?? NEW_SESSION, {
+		const signal = this.run.start(this.selectedId ?? NEW_SESSION, {
 			executionType: 'agent',
 			model: this.model.trim(),
 		});
@@ -1117,16 +1280,16 @@ export class ChatSessionController {
 			{
 				...this.streamCallbacks(),
 				onIterationStart: (iteration) => {
-					chatStream.iteration = iteration;
+					this.run.iteration = iteration;
 				},
 				onIterationEnd: (iteration) => {
-					chatStream.iteration = iteration;
+					this.run.iteration = iteration;
 				},
 				onToolStart: (toolCallId, toolName, toolKind) =>
-					chatStream.toolStart(toolCallId, toolName, toolKind),
-				onToolEnd: (tool) => chatStream.toolEnd(tool),
+					this.run.toolStart(toolCallId, toolName, toolKind),
+				onToolEnd: (tool) => this.run.toolEnd(tool),
 				onSubAgent: (id, name, success, details) =>
-					chatStream.noteSubAgent(id, name, success, details),
+					this.run.noteSubAgent(id, name, success, details),
 			},
 			signal,
 		);
@@ -1153,21 +1316,73 @@ export class ChatSessionController {
 		pickerState.recordUsed('model', this.model.trim());
 		rememberImageNames(images);
 		this.beginRecapTurn();
-		const signal = chatStream.start(sessionId, {
+		const signal = this.run.start(sessionId, {
 			executionType: 'chat',
 			model: this.model.trim(),
 		});
-		await streamChat(
-			{
-				profileId: this.model.trim(),
-				message: content,
-				sessionId,
-				...(images.length > 0 ? { images: images.map(toImagePayload) } : {}),
-				...(files.length > 0 ? { attachments: files.map(toAttachmentPayload) } : {}),
-			},
-			this.streamCallbacks(),
-			signal,
-		);
+		let frames = 0;
+		const countFrame = () => {
+			frames += 1;
+		};
+		const base = this.streamCallbacks();
+		await new Promise<void>((resolve) => {
+			let done = false;
+			const finish = () => {
+				if (!done) {
+					done = true;
+					resolve();
+				}
+			};
+			const terminal = {
+				onCompleted: () => {
+					base.onCompleted?.();
+					finish();
+				},
+				onFailed: (message: string) => {
+					base.onFailed?.(message);
+					finish();
+				},
+				onInterrupted: (reason: string) => {
+					base.onInterrupted?.(reason);
+					finish();
+				},
+			};
+			void streamChat(
+				{
+					profileId: this.model.trim(),
+					message: content,
+					sessionId,
+					...(images.length > 0 ? { images: images.map(toImagePayload) } : {}),
+					...(files.length > 0 ? { attachments: files.map(toAttachmentPayload) } : {}),
+				},
+				{
+					...base,
+					...terminal,
+					onError: (failure: StreamFailure) => {
+						if (signal.aborted || this.run.cancelled || failure.status !== null) {
+							base.onError?.(failure);
+							finish();
+							return;
+						}
+						// Transport break on a live run: reattach once to the
+						// buffered turn instead of failing. The same store keeps
+						// rendering, so no state is reset on resume.
+						void streamChatResume(
+							sessionId,
+							frames,
+							{ ...base, ...terminal },
+							signal,
+							countFrame,
+						).then(finish, () => {
+							base.onError?.(failure);
+							finish();
+						});
+					},
+				},
+				signal,
+				countFrame,
+			);
+		});
 		await this.settleRun(false, new SvelteSet<string>(), '', content);
 	}
 
@@ -1269,7 +1484,7 @@ export class ChatSessionController {
 			toasts.error(t('chat.session.workflowImagesBlocked'));
 			return;
 		}
-		const signal = chatStream.start(this.selectedId ?? NEW_SESSION, {
+		const signal = this.run.start(this.selectedId ?? NEW_SESSION, {
 			executionType: 'workflow',
 			model: this.model.trim(),
 		});
@@ -1328,7 +1543,7 @@ export class ChatSessionController {
 		startedAt: string,
 		content: string,
 	): Promise<void> {
-		if (!chatStream.error && !chatStream.done) chatStream.complete();
+		if (!this.run.error && !this.run.done) this.run.complete();
 		await sessions.refresh();
 		if (draft) {
 			const fresh = sessions.sessions.filter((row) => !baseline.has(row.id));
@@ -1340,9 +1555,9 @@ export class ChatSessionController {
 			}
 		} else if (
 			this.executionType === 'chat' &&
-			chatStream.done &&
-			!chatStream.error &&
-			!chatStream.cancelled
+			this.run.done &&
+			!this.run.error &&
+			!this.run.cancelled
 		) {
 			// Chat sessions carry their id up front, so there is no draft
 			// to adopt: the first successful turn names them instead.
@@ -1355,7 +1570,9 @@ export class ChatSessionController {
 		}
 		this.revision += 1;
 		if (this.selectedId) await this.transcript.reload();
-		this.maybeRecap(chatStream.done && !chatStream.error && !chatStream.cancelled);
+		void this.refreshContextStatus();
+		void this.refreshAnchors();
+		this.maybeRecap(this.run.done && !this.run.error && !this.run.cancelled);
 	}
 
 	/** URL-sync effect body; the route hosts the $effect wrapper. */
@@ -1374,6 +1591,8 @@ export class ChatSessionController {
 			return;
 		}
 		void this.transcript.reload();
+		void this.refreshContextStatus();
+		void this.refreshAnchors();
 	}
 
 	/**

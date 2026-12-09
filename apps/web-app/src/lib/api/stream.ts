@@ -17,6 +17,8 @@ export interface PostStreamOptions {
 	signal: AbortSignal;
 	onFrame: (event: string, data: unknown) => void;
 	onError: (failure: StreamFailure) => void;
+	/** Observed frame counter for replay cursors; called once per SSE frame. */
+	onRawFrame?: () => void;
 }
 
 export interface GetStreamOptions {
@@ -25,6 +27,8 @@ export interface GetStreamOptions {
 	signal: AbortSignal;
 	onFrame: (event: string, data: unknown) => void;
 	onError: (failure: StreamFailure) => void;
+	/** Observed frame counter for replay cursors; called once per SSE frame. */
+	onRawFrame?: () => void;
 }
 
 function transportError(message: string): StreamFailure {
@@ -53,6 +57,7 @@ async function pump(
 	signal: AbortSignal,
 	onFrame: (event: string, data: unknown) => void,
 	onError: (failure: StreamFailure) => void,
+	onRawFrame?: () => void,
 ): Promise<void> {
 	if (!response.body) {
 		onError(transportError('Stream has no body'));
@@ -69,6 +74,7 @@ async function pump(
 			let boundary = buffer.indexOf('\n\n');
 			while (boundary !== -1) {
 				dispatchFrame(buffer.slice(0, boundary), onFrame);
+				onRawFrame?.();
 				buffer = buffer.slice(boundary + 2);
 				boundary = buffer.indexOf('\n\n');
 			}
@@ -121,7 +127,7 @@ async function handshakeFailure(response: Response): Promise<StreamFailure> {
  * failures arrive via onError.
  */
 export async function openPostStream(options: PostStreamOptions): Promise<void> {
-	const { path, body, signal, onFrame, onError } = options;
+	const { path, body, signal, onFrame, onError, onRawFrame } = options;
 	const key = resolveApiKey();
 	let response: Response;
 	try {
@@ -144,7 +150,7 @@ export async function openPostStream(options: PostStreamOptions): Promise<void> 
 		onError(await handshakeFailure(response));
 		return;
 	}
-	await pump(response, signal, onFrame, onError);
+	await pump(response, signal, onFrame, onError, onRawFrame);
 }
 
 /**
@@ -152,7 +158,7 @@ export async function openPostStream(options: PostStreamOptions): Promise<void> 
  * so callers see identical event/data handling on both methods.
  */
 export async function openGetStream(options: GetStreamOptions): Promise<void> {
-	const { path, query, signal, onFrame, onError } = options;
+	const { path, query, signal, onFrame, onError, onRawFrame } = options;
 	const params = new URLSearchParams(query ?? {});
 	const key = resolveApiKey();
 	if (key) params.set('api_key', key);
@@ -174,5 +180,5 @@ export async function openGetStream(options: GetStreamOptions): Promise<void> {
 		onError(await handshakeFailure(response));
 		return;
 	}
-	await pump(response, signal, onFrame, onError);
+	await pump(response, signal, onFrame, onError, onRawFrame);
 }

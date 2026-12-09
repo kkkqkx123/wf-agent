@@ -145,9 +145,9 @@ mod tests {
     fn snapshot_paths() -> BTreeSet<String> {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../wf-server/openapi.json"
+            "/../../wf-client/openapi.json"
         ))
-        .expect("read wf-server openapi.json snapshot");
+        .expect("read openapi.json snapshot");
         let doc: serde_json::Value =
             serde_json::from_str(&text).expect("snapshot must be valid JSON");
         doc.get("paths")

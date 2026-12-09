@@ -2,12 +2,14 @@
 name = "wf-headless"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "wf-agent headless CLI: agent sessions and management commands without TUI"
 
 [dependencies]
 clap.workspace = true
 tokio.workspace = true
-wf-cli-shared = { path = "../wf-cli-shared" }
+wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
 
 [[bin]]
 name = "wf-headless"

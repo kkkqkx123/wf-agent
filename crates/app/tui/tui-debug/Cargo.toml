@@ -2,6 +2,8 @@
 name = "tui-debug"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Low-level TUI implementation crate (tui-debug)"
 
 [dependencies]
@@ -9,7 +11,7 @@ wf-common = { workspace = true }
 wf-types = { workspace = true }
 ratatui = { workspace = true }
 thiserror = { workspace = true }
-tui-core = { path = "../tui-core" }
+tui-core = { version = "0.1.0", path = "../tui-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

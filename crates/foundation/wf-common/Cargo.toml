@@ -2,6 +2,9 @@
 name = "wf-common"
 version.workspace = true
 edition.workspace = true
+description = "Common utilities, errors and helpers shared across the workspace"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -13,4 +16,4 @@ tokio = { workspace = true, features = ["process", "fs"] }
 tokio-util.workspace = true
 tracing.workspace = true
 
-wf-types = { path = "../wf-types" }
+wf-types = { version = "0.1.0", path = "../wf-types" }

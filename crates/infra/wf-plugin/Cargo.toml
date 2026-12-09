@@ -2,6 +2,9 @@
 name = "wf-plugin"
 version.workspace = true
 edition.workspace = true
+description = "Lua and native plugin runtime"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -21,11 +24,11 @@ hex.workspace = true
 rand.workspace = true
 anyhow.workspace = true
 
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-plugin-sdk = { path = "../../foundation/wf-plugin-sdk" }
-wf-sandbox = { path = "../wf-sandbox", optional = true }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../foundation/wf-plugin-sdk" }
+wf-sandbox = { version = "0.1.0", path = "../wf-sandbox", optional = true }
 
 mlua = { workspace = true, optional = true }
 libloading = { workspace = true, optional = true }

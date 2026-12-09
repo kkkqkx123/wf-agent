@@ -1,7 +1,7 @@
 # Server HTTP API 清单
 
 > 范围：`crates/app/wf-server` HTTP 传输层暴露的全部端点。
-> 来源：`crates/app/wf-server/openapi.json`（OpenAPI 3.0 快照，658 个操作 / 572 个路径）。
+> 来源：`crates/app/wf-client/openapi.json`（OpenAPI 3.0 快照，658 个操作 / 572 个路径）。
 > 基础前缀：业务端点挂载在 `/api/v1` 下；`/`、`/health`、`/metrics`、`/api/v1/ws`、`/api/v1/info` 等系统端点按各自路径。
 > 版本：`v1`（`API_VERSION`）。
 
@@ -37,4 +37,4 @@
 
 ## 生成说明
 
-本目录由 `crates/app/wf-server/openapi.json` 自动生成；如端点变更，请重新生成。
+本目录由 `crates/app/wf-client/openapi.json` 自动生成；如端点变更，请重新生成。

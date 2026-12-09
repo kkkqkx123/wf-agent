@@ -34,7 +34,7 @@ npm install
 npm run gen
 ```
 
-- **输入**：`../../crates/app/wf-server/openapi.json`（仓库提交的 golden-file 快照，由后端测试写出与校验）
+- **输入**：`../../crates/app/wf-client/openapi.json`（仓库提交的 golden-file 快照，由后端测试写出与校验）
 - **输出**：`../../apps/web-app/src/lib/api/schema.d.ts`（提交入库）
 
 ## 日常校验（不重新生成时）

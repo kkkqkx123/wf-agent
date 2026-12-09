@@ -2,19 +2,22 @@
 name = "wf-agent"
 version.workspace = true
 edition.workspace = true
+description = "Agent loop execution engine"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-tools = { path = "../wf-tools" }
-wf-llm = { path = "../../infra/wf-llm" }
-wf-checkpoint = { path = "../../infra/checkpoint/wf-checkpoint" }
-wf-storage = { path = "../../infra/wf-storage" }
-wf-execution-shared = { path = "../wf-execution-shared" }
-wf-resource = { path = "../wf-resource" }
-wf-metrics = { path = "../../infra/wf-metrics" }
-wf-sandbox = { path = "../../infra/wf-sandbox", optional = true }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-tools = { version = "0.1.0", path = "../wf-tools" }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm" }
+wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
+wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
+wf-execution-shared = { version = "0.1.0", path = "../wf-execution-shared" }
+wf-resource = { version = "0.1.0", path = "../wf-resource" }
+wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
+wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox", optional = true }
 
 async-trait.workspace = true
 serde.workspace = true
@@ -30,5 +33,5 @@ futures.workspace = true
 lua = ["wf-sandbox/lua"]
 
 [dev-dependencies]
-wf-llm = { path = "../../infra/wf-llm", features = ["mock"] }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
 tempfile.workspace = true

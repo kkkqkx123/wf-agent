@@ -2,6 +2,9 @@
 name = "wf-storage"
 version.workspace = true
 edition.workspace = true
+description = "Storage backends and repositories"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -11,8 +14,8 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 async-trait.workspace = true
-wf-types = { path = "../../foundation/wf-types" }
-wf-core = { path = "../../foundation/wf-core" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
 uuid.workspace = true
 
 sqlx.workspace = true

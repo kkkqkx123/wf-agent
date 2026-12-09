@@ -67,11 +67,13 @@ exclude = ["crates/infra/llm-suite", ".wf-user/plugins/example-llm-auth-claude-s
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/kkkqkx123/wf-agent"
 
 [workspace.dependencies]
-wf-common = { path = "crates/foundation/wf-common" }
-wf-types = { path = "crates/foundation/wf-types" }
-wf-core = { path = "crates/foundation/wf-core" }
+wf-common = { version = "0.1.0", path = "crates/foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "crates/foundation/wf-types" }
+wf-core = { version = "0.1.0", path = "crates/foundation/wf-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }

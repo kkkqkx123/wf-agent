@@ -3700,7 +3700,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 
 [[package]]
 name = "llm-suite-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3745,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "dashmap",
@@ -3765,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "llm-suite-types",
@@ -3780,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dashmap",
  "llm-suite-codec",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-decision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3814,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-discovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-auth",
  "llm-suite-codec",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-embedding"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3843,7 +3843,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-gateway"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dashmap",
  "llm-suite-auth",
@@ -3866,7 +3866,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-images"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3882,7 +3882,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-message"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-types",
  "serde_json",
@@ -3890,7 +3890,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "reqwest",
  "thiserror 2.0.21",
@@ -3898,7 +3898,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-rerank"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "llm-suite-common",
@@ -3913,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-token"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-types",
  "serde",
@@ -3926,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-tool-call"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm-suite-common",
  "llm-suite-types",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "llm-suite-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -6139,7 +6139,7 @@ dependencies = [
 
 [[package]]
 name = "simvec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "async-trait",

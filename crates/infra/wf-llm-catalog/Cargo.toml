@@ -2,17 +2,19 @@
 name = "wf-llm-catalog"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Built-in LLM provider connection templates and model metadata catalog"
 
 [dependencies]
-wf-types = { path = "../../foundation/wf-types" }
-wf-pricing = { path = "../wf-pricing" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-pricing = { version = "0.1.0", path = "../wf-pricing" }
 # Shared LLM types (leaf).
-llm-types = { package = "llm-suite-types", path = "../llm-suite/crates/llm-suite-types" }
+llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../llm-suite/crates/llm-suite-types" }
 # Registry used by `register_builtin_providers`.
-llm-config = { package = "llm-suite-config", path = "../llm-suite/crates/llm-suite-config" }
+llm-config = { package = "llm-suite-config", version = "0.2.0", path = "../llm-suite/crates/llm-suite-config" }
 # Error type returned by registration.
-llm-codec = { package = "llm-suite-codec", path = "../llm-suite/crates/llm-suite-codec" }
+llm-codec = { package = "llm-suite-codec", version = "0.2.0", path = "../llm-suite/crates/llm-suite-codec" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }

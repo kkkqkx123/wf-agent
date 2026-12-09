@@ -2,24 +2,27 @@
 name = "wf-resource"
 version.workspace = true
 edition.workspace = true
+description = "Resource registries, rendering and custom resources"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-integration = { path = "../../infra/wf-integration" }
-wf-rag = { path = "../../infra/rag/wf-rag" }
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-tools = { path = "../wf-tools" }
-wf-metrics = { path = "../../infra/wf-metrics" }
+wf-integration = { version = "0.1.0", path = "../../infra/wf-integration" }
+wf-rag = { version = "0.1.0", path = "../../infra/rag/wf-rag" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-tools = { version = "0.1.0", path = "../wf-tools" }
+wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 dashmap.workspace = true
 tracing.workspace = true
 chrono.workspace = true
-wf-config = { path = "../../infra/wf-config" }
+wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
 reqwest.workspace = true
-llm-proxy = { package = "llm-suite-proxy", path = "../../infra/llm-suite/crates/llm-suite-proxy" }
+llm-proxy = { package = "llm-suite-proxy", version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-proxy" }
 async-trait.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }

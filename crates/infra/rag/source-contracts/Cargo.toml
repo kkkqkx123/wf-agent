@@ -2,6 +2,9 @@
 name = "source-contracts"
 version.workspace = true
 edition.workspace = true
+description = "Backend-neutral data source reading and conversion ports for the RAG subsystem"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true

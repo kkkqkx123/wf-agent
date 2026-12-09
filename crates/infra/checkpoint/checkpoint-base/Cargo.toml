@@ -2,6 +2,9 @@
 name = "checkpoint-base"
 version.workspace = true
 edition.workspace = true
+description = "Checkpoint core: errors, policies, deltas and diffs"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -19,10 +22,10 @@ sha2 = { workspace = true }
 similar.workspace = true
 lazy_static.workspace = true
 
-wf-types = { path = "../../../foundation/wf-types" }
-wf-common = { path = "../../../foundation/wf-common" }
-wf-metrics = { path = "../../wf-metrics" }
-wf-storage = { path = "../../wf-storage" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
+wf-metrics = { version = "0.1.0", path = "../../wf-metrics" }
+wf-storage = { version = "0.1.0", path = "../../wf-storage" }
 
 [dev-dependencies]
 tempfile.workspace = true

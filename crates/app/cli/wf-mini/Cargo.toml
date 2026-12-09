@@ -2,6 +2,8 @@
 name = "wf-mini"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "wf-agent lightweight native-terminal interactive agent (line discipline, append-only output)"
 
 [dependencies]
@@ -10,18 +12,18 @@ tokio = { workspace = true, features = ["io-std", "io-util", "time"] }
 futures.workspace = true
 serde_json.workspace = true
 pulldown-cmark.workspace = true
-wf-common = { path = "../../../foundation/wf-common" }
-wf-types = { path = "../../../foundation/wf-types" }
-wf-client = { path = "../../wf-client" }
-wf-cli-shared = { path = "../wf-cli-shared" }
+wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-client = { version = "0.1.0", path = "../../wf-client" }
+wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
 # Shared plain-text markdown renderer (render_plain_text).
-tui-markdown = { path = "../../tui/tui-markdown" }
+tui-markdown = { version = "0.1.0", path = "../../tui/tui-markdown" }
 # Raw-mode prompt editor: crossterm events, styles and terminal control.
 crossterm.workspace = true
 # Window title heartbeat helpers (sanitize_title / running_title).
-tui-terminal = { path = "../../tui/tui-terminal" }
+tui-terminal = { version = "0.1.0", path = "../../tui/tui-terminal" }
 # Host-mediated plugin dialogs (confirm / select / input / edit).
-tui-core = { path = "../../tui/tui-core" }
+tui-core = { version = "0.1.0", path = "../../tui/tui-core" }
 libc.workspace = true
 unicode-width.workspace = true
 regex.workspace = true

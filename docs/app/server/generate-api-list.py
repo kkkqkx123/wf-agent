@@ -1,7 +1,7 @@
 import json, os, re
 
 BASE='/home/kkkqkx/code/wf-agent'
-OPENAPI=f'{BASE}/crates/app/wf-server/openapi.json'
+OPENAPI=f'{BASE}/crates/app/wf-client/openapi.json'
 OUT=f'{BASE}/docs/app/server'
 d=json.load(open(OPENAPI))
 
@@ -70,7 +70,7 @@ os.makedirs(OUT,exist_ok=True)
 readme='''# Server HTTP API 清单
 
 > 范围：`crates/app/wf-server` HTTP 传输层暴露的全部端点。
-> 来源：`crates/app/wf-server/openapi.json`（OpenAPI 3.0 快照，658 个操作 / 572 个路径）。
+> 来源：`crates/app/wf-client/openapi.json`（OpenAPI 3.0 快照，658 个操作 / 572 个路径）。
 > 基础前缀：业务端点挂载在 `/api/v1` 下；`/`、`/health`、`/metrics`、`/api/v1/ws`、`/api/v1/info` 等系统端点按各自路径。
 > 版本：`v1`（`API_VERSION`）。
 
@@ -91,7 +91,7 @@ readme='''# Server HTTP API 清单
 for t in order:
     cnt=len(groups[t])
     readme += f"| [{tag_files[t]}]({tag_files[t]}) | {t} | {cnt} |\n"
-readme += "\n## 生成说明\n\n本目录由 `crates/app/wf-server/openapi.json` 自动生成；如端点变更，请重新生成。\n"
+readme += "\n## 生成说明\n\n本目录由 `crates/app/wf-client/openapi.json` 自动生成；如端点变更，请重新生成。\n"
 open(f'{OUT}/README.md','w').write(readme)
 
 # generate per tag

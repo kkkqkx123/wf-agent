@@ -2,6 +2,8 @@
 name = "wf-cli-demo"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Demo examples for wf-agent CLI implementations (headless, mini, full TUI)"
 
 [dependencies]
@@ -9,13 +11,13 @@ crossterm.workspace = true
 ratatui.workspace = true
 pulldown-cmark.workspace = true
 unicode-width.workspace = true
-wf-mini = { path = "../wf-mini" }
+wf-mini = { version = "0.1.0", path = "../wf-mini" }
 wf-types = { workspace = true }
 serde_json.workspace = true
-wf-cli-shared = { path = "../wf-cli-shared" }
+wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
 
 [dev-dependencies]
-wf-tui = { path = "../wf-tui" }
+wf-tui = { version = "0.1.0", path = "../wf-tui" }
 
 [features]
 default = []

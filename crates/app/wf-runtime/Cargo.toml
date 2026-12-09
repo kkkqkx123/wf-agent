@@ -2,6 +2,9 @@
 name = "wf-runtime"
 version.workspace = true
 edition.workspace = true
+description = "Runtime bootstrap wiring"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -15,32 +18,32 @@ dashmap.workspace = true
 tokio-util.workspace = true
 async-trait.workspace = true
 futures.workspace = true
-wf-integration = { path = "../../infra/wf-integration" }
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-storage = { path = "../../infra/wf-storage" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-metrics = { path = "../../infra/wf-metrics" }
-wf-resource = { path = "../../engine/wf-resource" }
-wf-config = { path = "../../infra/wf-config" }
-wf-llm = { path = "../../infra/wf-llm", features = ["tokenizer-tiktoken", "tokenizer-hf"] }
-wf-pricing = { path = "../../infra/wf-pricing" }
-wf-llm-catalog = { path = "../../infra/wf-llm-catalog" }
-wf-checkpoint = { path = "../../infra/checkpoint/wf-checkpoint" }
-wf-plugin = { path = "../../infra/wf-plugin", optional = true, default-features = false }
-wf-rag = { path = "../../infra/rag/wf-rag" }
-wf-agent = { path = "../../engine/wf-agent" }
-wf-workflow = { path = "../../engine/wf-workflow" }
-wf-execution-shared = { path = "../../engine/wf-execution-shared" }
-wf-tools = { path = "../../engine/wf-tools" }
-wf-shell = { path = "../../infra/wf-shell" }
-wf-sandbox = { path = "../../infra/wf-sandbox" }
-wf-api = { path = "../wf-api" }
+wf-integration = { version = "0.1.0", path = "../../infra/wf-integration" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
+wf-resource = { version = "0.1.0", path = "../../engine/wf-resource" }
+wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["tokenizer-tiktoken", "tokenizer-hf"] }
+wf-pricing = { version = "0.1.0", path = "../../infra/wf-pricing" }
+wf-llm-catalog = { version = "0.1.0", path = "../../infra/wf-llm-catalog" }
+wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
+wf-plugin = { version = "0.1.0", path = "../../infra/wf-plugin", optional = true, default-features = false }
+wf-rag = { version = "0.1.0", path = "../../infra/rag/wf-rag" }
+wf-agent = { version = "0.1.0", path = "../../engine/wf-agent" }
+wf-workflow = { version = "0.1.0", path = "../../engine/wf-workflow" }
+wf-execution-shared = { version = "0.1.0", path = "../../engine/wf-execution-shared" }
+wf-tools = { version = "0.1.0", path = "../../engine/wf-tools" }
+wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
+wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
+wf-api = { version = "0.1.0", path = "../wf-api" }
 fs4.workspace = true
 blake3.workspace = true
 
 [dev-dependencies]
-wf-llm = { path = "../../infra/wf-llm", features = ["mock"] }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
 tempfile.workspace = true
 
 [features]

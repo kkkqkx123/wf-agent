@@ -2,10 +2,13 @@
 name = "wf-integration"
 version.workspace = true
 edition.workspace = true
+description = "External integration clients and archive handling"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
 
 serde.workspace = true
 serde_json.workspace = true

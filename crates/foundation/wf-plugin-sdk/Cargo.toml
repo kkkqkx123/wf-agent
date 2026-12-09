@@ -2,6 +2,9 @@
 name = "wf-plugin-sdk"
 version.workspace = true
 edition.workspace = true
+description = "SDK for building native and WASM plugins"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

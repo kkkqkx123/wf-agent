@@ -2,8 +2,8 @@
 //!
 //! Central `ApiDoc` aggregates annotated route handlers and schemas.
 //! Served at `/api-docs/openapi.json` in debug builds or with the
-//! `openapi-docs` feature. The committed `openapi.json` next to this
-//! crate is the offline codegen source of truth.
+//! `openapi-docs` feature. The committed `wf-client/openapi.json` snapshot
+//! is the offline codegen source of truth.
 //!
 //! Success bodies use the typed envelope (`ApiEnvelope<T>`) with pagination
 //! shells (`PageView<T>` / `CappedView<T>`); `data` stays generic JSON
@@ -1187,11 +1187,11 @@ pub async fn serve_openapi_json() -> axum::Json<utoipa::openapi::OpenApi> {
     axum::Json(ApiDoc::openapi())
 }
 
-/// Absolute path to the committed OpenAPI snapshot consumed by the
-/// TypeScript codegen tool.
+/// Absolute path to the committed OpenAPI snapshot: golden-file for the
+/// TypeScript codegen tool and the build-time source of `wf-client`.
 #[cfg(test)]
 fn snapshot_path() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("openapi.json")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../wf-client/openapi.json")
 }
 
 #[cfg(test)]

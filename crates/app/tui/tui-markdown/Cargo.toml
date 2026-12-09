@@ -2,6 +2,8 @@
 name = "tui-markdown"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Low-level TUI implementation crate (tui-markdown)"
 
 [dependencies]
@@ -9,8 +11,8 @@ ratatui = { workspace = true }
 pulldown-cmark = { workspace = true }
 unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
-tui-style = { path = "../tui-style" }
-wf-syntax = { path = "../../../infra/wf-syntax" }
+tui-style = { version = "0.1.0", path = "../tui-style" }
+wf-syntax = { version = "0.1.0", path = "../../../infra/wf-syntax" }
 
 [features]
 default = []

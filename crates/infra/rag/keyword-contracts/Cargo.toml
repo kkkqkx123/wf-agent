@@ -2,10 +2,13 @@
 name = "keyword-contracts"
 version.workspace = true
 edition.workspace = true
+description = "Backend-neutral keyword storage contracts for the RAG subsystem"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-vector-contracts = { path = "../vector-contracts" }
-wf-types = { path = "../../../foundation/wf-types" }
+vector-contracts = { version = "0.1.0", path = "../vector-contracts" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
 async-trait.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

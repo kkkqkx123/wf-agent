@@ -2,9 +2,12 @@
 name = "wf-types"
 version.workspace = true
 edition.workspace = true
+description = "Core domain types shared across the workspace"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-llm-types = { package = "llm-suite-types", path = "../../infra/llm-suite/crates/llm-suite-types" }
+llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-types" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

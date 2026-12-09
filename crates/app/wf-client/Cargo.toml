@@ -2,6 +2,8 @@
 name = "wf-client"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Generated HTTP client for wf-server (progenitor codegen, shared by CLI and desktop)"
 
 [dependencies]

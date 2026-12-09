@@ -2,6 +2,8 @@
 name = "wf-syntax"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Syntax highlighting core backed by tree-sitter"
 
 [dependencies]

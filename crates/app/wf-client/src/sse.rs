@@ -369,8 +369,8 @@ mod tests {
     /// set: any snapshot drift fails here instead of silently diverging.
     #[test]
     fn streaming_table_matches_snapshot_sse_set() {
-        let text = std::fs::read_to_string("../wf-server/openapi.json")
-            .expect("read wf-server openapi.json snapshot");
+        let text = std::fs::read_to_string("openapi.json")
+            .expect("read openapi.json snapshot");
         let doc: serde_json::Value =
             serde_json::from_str(&text).expect("snapshot must be valid JSON");
         let mut snapshot: BTreeSet<String> = BTreeSet::new();

@@ -27,7 +27,7 @@ devs（`ssh devs`）已具备 Rust 编译环境：cargo 已安装（不在默认
 
 打包时排除：`target/`、各级 `.git`（含 submodule 的 gitlink）、各级 `node_modules/`、`apps/web-app/build/`、`apps/web-app/.svelte-kit/`、`e2e/bin/`、`ref/`、`logs/`、`test_logs/`、`data/`、`__pycache__/`、`*.pyc`、`.mypy_cache/`、`.cache/`、`*.log`、`*.bak`。
 
-必须进包：`Cargo.lock`（被 gitignore，但离线锁版本依赖它）、`crates/infra/llm-suite/` 与 `crates/infra/simvec/` 的工作树、`crates/app/wf-server/openapi.json`、源码与脚本。
+必须进包：`Cargo.lock`（被 gitignore，但离线锁版本依赖它）、`crates/infra/llm-suite/` 与 `crates/infra/simvec/` 的工作树、`crates/app/wf-client/openapi.json`、源码与脚本。
 
 ## 4. 同步步骤
 

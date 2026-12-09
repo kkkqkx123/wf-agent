@@ -2,13 +2,16 @@
 name = "wf-api"
 version.workspace = true
 edition.workspace = true
+description = "Application-facing API facade"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-rag = { path = "../../infra/rag/wf-rag" }
-vector-contracts = { path = "../../infra/rag/vector-contracts" }
-keyword-contracts = { path = "../../infra/rag/keyword-contracts" }
-source-contracts = { path = "../../infra/rag/source-contracts" }
-llm-embedding = { package = "llm-suite-embedding", path = "../../infra/llm-suite/crates/llm-suite-embedding" }
+wf-rag = { version = "0.1.0", path = "../../infra/rag/wf-rag" }
+vector-contracts = { version = "0.1.0", path = "../../infra/rag/vector-contracts" }
+keyword-contracts = { version = "0.1.0", path = "../../infra/rag/keyword-contracts" }
+source-contracts = { version = "0.1.0", path = "../../infra/rag/source-contracts" }
+llm-embedding = { package = "llm-suite-embedding", version = "0.2.0", path = "../../infra/llm-suite/crates/llm-suite-embedding" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -25,27 +28,27 @@ tokio-util.workspace = true
 base64.workspace = true
 sha2.workspace = true
 hex.workspace = true
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-storage = { path = "../../infra/wf-storage" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-config = { path = "../../infra/wf-config" }
-wf-resource = { path = "../../engine/wf-resource" }
-wf-metrics = { path = "../../infra/wf-metrics" }
-wf-checkpoint = { path = "../../infra/checkpoint/wf-checkpoint" }
-wf-llm = { path = "../../infra/wf-llm" }
-wf-tools = { path = "../../engine/wf-tools" }
-wf-agent = { path = "../../engine/wf-agent" }
-wf-workflow = { path = "../../engine/wf-workflow" }
-wf-chat = { path = "../../engine/wf-chat" }
-wf-execution-shared = { path = "../../engine/wf-execution-shared" }
-wf-integration = { path = "../../infra/wf-integration" }
-wf-script = { path = "../../infra/wf-script" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
+wf-resource = { version = "0.1.0", path = "../../engine/wf-resource" }
+wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
+wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm" }
+wf-tools = { version = "0.1.0", path = "../../engine/wf-tools" }
+wf-agent = { version = "0.1.0", path = "../../engine/wf-agent" }
+wf-workflow = { version = "0.1.0", path = "../../engine/wf-workflow" }
+wf-chat = { version = "0.1.0", path = "../../engine/wf-chat" }
+wf-execution-shared = { version = "0.1.0", path = "../../engine/wf-execution-shared" }
+wf-integration = { version = "0.1.0", path = "../../infra/wf-integration" }
+wf-script = { version = "0.1.0", path = "../../infra/wf-script" }
 portable-pty.workspace = true
-wf-sandbox = { path = "../../infra/wf-sandbox" }
+wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
 
 [dev-dependencies]
-wf-llm = { path = "../../infra/wf-llm", features = ["mock"] }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
 
 [features]
 default = []

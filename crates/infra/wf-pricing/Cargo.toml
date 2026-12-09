@@ -2,11 +2,13 @@
 name = "wf-pricing"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "LiteLLM-style public + custom pricing resolver for LLM token cost"
 
 [dependencies]
-llm-token = { package = "llm-suite-token", path = "../llm-suite/crates/llm-suite-token" }
-llm-types = { package = "llm-suite-types", path = "../llm-suite/crates/llm-suite-types" }
-wf-storage = { path = "../wf-storage" }
+llm-token = { package = "llm-suite-token", version = "0.2.0", path = "../llm-suite/crates/llm-suite-token" }
+llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../llm-suite/crates/llm-suite-types" }
+wf-storage = { version = "0.1.0", path = "../wf-storage" }
 serde = { workspace = true }
 serde_json = { workspace = true }

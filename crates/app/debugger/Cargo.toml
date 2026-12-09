@@ -2,6 +2,8 @@
 name = "wf-debugger"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Offline workflow and agent execution debugger (mock trace replay, diffs, hook and trigger explanation, assertions)"
 
 [lib]

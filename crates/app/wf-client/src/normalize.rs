@@ -1,7 +1,8 @@
 //! OpenAPI 3.1 to 3.0 normalization for progenitor codegen.
 //!
-//! The committed `wf-server/openapi.json` snapshot is OpenAPI 3.1 (emitted by
-//! utoipa) but progenitor only accepts 3.0.x. This module rewrites an in-memory
+//! The committed `openapi.json` snapshot shipped with this crate is OpenAPI
+//! 3.1 (emitted by utoipa) but progenitor only accepts 3.0.x. This module
+//! rewrites an in-memory
 //! `serde_json::Value` of the document into a 3.0-compatible shape:
 //!
 //! - top-level `openapi: "3.1.x"` becomes `"3.0.3"`;

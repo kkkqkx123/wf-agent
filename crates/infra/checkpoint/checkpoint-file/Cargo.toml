@@ -2,6 +2,9 @@
 name = "checkpoint-file"
 version.workspace = true
 edition.workspace = true
+description = "File history, observation and sqlite-backed storage"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -18,12 +21,12 @@ sha2 = { workspace = true }
 rusqlite.workspace = true
 parking_lot.workspace = true
 
-wf-types = { path = "../../../foundation/wf-types" }
-wf-storage = { path = "../../wf-storage" }
-wf-common = { path = "../../../foundation/wf-common" }
-wf-core = { path = "../../../foundation/wf-core" }
-wf-metrics = { path = "../../wf-metrics" }
-checkpoint-base = { path = "../checkpoint-base" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-storage = { version = "0.1.0", path = "../../wf-storage" }
+wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../../foundation/wf-core" }
+wf-metrics = { version = "0.1.0", path = "../../wf-metrics" }
+checkpoint-base = { version = "0.1.0", path = "../checkpoint-base" }
 notify = { workspace = true }
 gix-hash = { workspace = true }
 gix-object = { workspace = true }

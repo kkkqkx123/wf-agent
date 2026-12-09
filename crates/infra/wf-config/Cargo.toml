@@ -2,6 +2,9 @@
 name = "wf-config"
 version.workspace = true
 edition.workspace = true
+description = "Configuration loading and layering"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -13,12 +16,12 @@ tracing.workspace = true
 toml.workspace = true
 regex.workspace = true
 glob.workspace = true
-wf-integration = { path = "../wf-integration" }
-wf-types = { path = "../../foundation/wf-types" }
-wf-script = { path = "../wf-script" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-metrics = { path = "../wf-metrics" }
+wf-integration = { version = "0.1.0", path = "../wf-integration" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-script = { version = "0.1.0", path = "../wf-script" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-metrics = { version = "0.1.0", path = "../wf-metrics" }
 
 [dev-dependencies]
 tempfile.workspace = true

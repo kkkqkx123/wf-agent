@@ -2,6 +2,9 @@
 name = "wf-llm"
 version.workspace = true
 edition.workspace = true
+description = "LLM provider facade: wire protocol, gateway and streaming"
+license.workspace = true
+repository.workspace = true
 
 [features]
 default = []
@@ -12,43 +15,43 @@ tokenizer-tiktoken = ["llm-token/tokenizer-tiktoken"]
 tokenizer-hf = ["llm-token/tokenizer-hf"]
 
 [dependencies]
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-metrics = { path = "../wf-metrics" }
-wf-plugin-sdk = { path = "../../foundation/wf-plugin-sdk" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-metrics = { version = "0.1.0", path = "../wf-metrics" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../foundation/wf-plugin-sdk" }
 # Built-in provider templates and model metadata catalog (independent package).
-wf-llm-catalog = { path = "../wf-llm-catalog" }
+wf-llm-catalog = { version = "0.1.0", path = "../wf-llm-catalog" }
 # Shared tool-call protocol: partial-JSON recovery plus XML text-protocol
 # parsing/rendering. wf-llm re-exports these modules so the agent engine
 # layer stays on a single canonical implementation.
-llm-tool-call = { package = "llm-suite-tool-call", path = "../llm-suite/crates/llm-suite-tool-call", features = ["json-partial", "xml"] }
+llm-tool-call = { package = "llm-suite-tool-call", version = "0.2.0", path = "../llm-suite/crates/llm-suite-tool-call", features = ["json-partial", "xml"] }
 # Shared token sizing and message transforms re-exported by this facade.
-llm-token = { package = "llm-suite-token", path = "../llm-suite/crates/llm-suite-token" }
-llm-message = { package = "llm-suite-message", path = "../llm-suite/crates/llm-suite-message" }
+llm-token = { package = "llm-suite-token", version = "0.2.0", path = "../llm-suite/crates/llm-suite-token" }
+llm-message = { package = "llm-suite-message", version = "0.2.0", path = "../llm-suite/crates/llm-suite-message" }
 # Shared wire protocol layer re-exported by this facade.
-llm-codec = { package = "llm-suite-codec", path = "../llm-suite/crates/llm-suite-codec" }
+llm-codec = { package = "llm-suite-codec", version = "0.2.0", path = "../llm-suite/crates/llm-suite-codec" }
 # Wire tool declaration named by the codec trait signature.
-llm-types = { package = "llm-suite-types", path = "../llm-suite/crates/llm-suite-types" }
+llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../llm-suite/crates/llm-suite-types" }
 # Shared transport, configuration and gateway layers re-exported by this facade.
-llm-client = { package = "llm-suite-client", path = "../llm-suite/crates/llm-suite-client", features = ["mock"] }
-llm-config = { package = "llm-suite-config", path = "../llm-suite/crates/llm-suite-config" }
-llm-gateway = { package = "llm-suite-gateway", path = "../llm-suite/crates/llm-suite-gateway", features = ["mock"] }
+llm-client = { package = "llm-suite-client", version = "0.2.0", path = "../llm-suite/crates/llm-suite-client", features = ["mock"] }
+llm-config = { package = "llm-suite-config", version = "0.2.0", path = "../llm-suite/crates/llm-suite-config" }
+llm-gateway = { package = "llm-suite-gateway", version = "0.2.0", path = "../llm-suite/crates/llm-suite-gateway", features = ["mock"] }
 # Credential storage, OAuth login/refresh primitives and provider-owned
 # authentication, re-exported by this facade. `file-store` gives hosts a
 # ready JSON store (0600, atomic replace) for `wf llm login`.
-llm-auth = { package = "llm-suite-auth", path = "../llm-suite/crates/llm-suite-auth", features = ["file-store"] }
+llm-auth = { package = "llm-suite-auth", version = "0.2.0", path = "../llm-suite/crates/llm-suite-auth", features = ["file-store"] }
 # Image generation capability (OpenAI-compatible images + mock), kept in
 # the same facade so hosts use one `wf_llm` import for all LLM abilities.
-llm-images = { package = "llm-suite-images", path = "../llm-suite/crates/llm-suite-images", features = ["mock"] }
+llm-images = { package = "llm-suite-images", version = "0.2.0", path = "../llm-suite/crates/llm-suite-images", features = ["mock"] }
 # Decision capability (OpenAI decisions + Jev systemone), kept in the same
 # facade so workflow handlers use one `wf_llm` import for all abilities.
-llm-decision = { package = "llm-suite-decision", path = "../llm-suite/crates/llm-suite-decision", features = ["mock"] }
+llm-decision = { package = "llm-suite-decision", version = "0.2.0", path = "../llm-suite/crates/llm-suite-decision", features = ["mock"] }
 # Network model discovery (split from llm-suite-config so profile-only
 # hosts never pay for the TLS stack).
-llm-discovery = { package = "llm-suite-discovery", path = "../llm-suite/crates/llm-suite-discovery" }
+llm-discovery = { package = "llm-suite-discovery", version = "0.2.0", path = "../llm-suite/crates/llm-suite-discovery" }
 # Shared proxy construction and route helpers, re-exported so hosts validate
 # persisted routes and derive credential keys without a second copy.
-llm-proxy = { package = "llm-suite-proxy", path = "../llm-suite/crates/llm-suite-proxy" }
+llm-proxy = { package = "llm-suite-proxy", version = "0.2.0", path = "../llm-suite/crates/llm-suite-proxy" }
 
 async-trait.workspace = true
 serde.workspace = true
@@ -66,4 +69,4 @@ bytes.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-wf-llm = { path = ".", features = ["mock"] }
+wf-llm = { version = "0.1.0", path = ".", features = ["mock"] }

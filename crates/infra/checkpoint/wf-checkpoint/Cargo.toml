@@ -2,6 +2,9 @@
 name = "wf-checkpoint"
 version.workspace = true
 edition.workspace = true
+description = "Checkpoint facade: coordinators and re-exports"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -17,14 +20,14 @@ moka = { workspace = true }
 flate2.workspace = true
 sha2 = { workspace = true }
 
-wf-types = { path = "../../../foundation/wf-types" }
-wf-common = { path = "../../../foundation/wf-common" }
-wf-metrics = { path = "../../wf-metrics" }
-wf-storage = { path = "../../wf-storage" }
-wf-core = { path = "../../../foundation/wf-core" }
-checkpoint-base = { path = "../checkpoint-base" }
-checkpoint-state = { path = "../checkpoint-state" }
-checkpoint-file = { path = "../checkpoint-file" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
+wf-metrics = { version = "0.1.0", path = "../../wf-metrics" }
+wf-storage = { version = "0.1.0", path = "../../wf-storage" }
+wf-core = { version = "0.1.0", path = "../../../foundation/wf-core" }
+checkpoint-base = { version = "0.1.0", path = "../checkpoint-base" }
+checkpoint-state = { version = "0.1.0", path = "../checkpoint-state" }
+checkpoint-file = { version = "0.1.0", path = "../checkpoint-file" }
 notify = { workspace = true }
 
 [features]

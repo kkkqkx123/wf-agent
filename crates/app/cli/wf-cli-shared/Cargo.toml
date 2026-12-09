@@ -2,6 +2,8 @@
 name = "wf-cli-shared"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Shared logic for wf-cli targets (headless, mini, full TUI)"
 
 [dependencies]
@@ -17,8 +19,8 @@ toml.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 futures.workspace = true
-wf-common = { path = "../../../foundation/wf-common" }
-wf-types = { path = "../../../foundation/wf-types" }
-wf-plugin-sdk = { path = "../../../foundation/wf-plugin-sdk" }
-wf-client = { path = "../../wf-client" }
-llm-types = { package = "llm-suite-types", path = "../../../infra/llm-suite/crates/llm-suite-types" }
+wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../../foundation/wf-plugin-sdk" }
+wf-client = { version = "0.1.0", path = "../../wf-client" }
+llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../../../infra/llm-suite/crates/llm-suite-types" }

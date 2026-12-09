@@ -2,6 +2,9 @@
 name = "wf-sandbox"
 version.workspace = true
 edition.workspace = true
+description = "Sandboxed execution for tool and script runs"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -14,8 +17,8 @@ serde_json.workspace = true
 shlex.workspace = true
 blake3.workspace = true
 
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
 
 mlua = { workspace = true, optional = true }
 libc.workspace = true

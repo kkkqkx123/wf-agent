@@ -7,7 +7,7 @@
 
 ## 真相源
 
-后端 `wf-server` 以注解聚合出完整文档，经快照测试写入 `crates/app/wf-server/openapi.json` 并入库。快照漂移会使后端测试失败，需显式刷新。另有路由表与注解双向对账，防止漏注册或漏登记。两个客户端都只读该快照，不直连运行中的后端。
+后端 `wf-server` 以注解聚合出完整文档，经快照测试写入 `crates/app/wf-client/openapi.json` 并入库。快照漂移会使后端测试失败，需显式刷新。另有路由表与注解双向对账，防止漏注册或漏登记。两个客户端都只读该快照，不直连运行中的后端。
 
 详细后端链路见 `docs/app/api/09-openapi-doc-generation.md`。
 

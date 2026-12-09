@@ -1,15 +1,16 @@
 //! Build-time OpenAPI codegen for wf-client.
 //!
-//! Reads the committed `wf-server/openapi.json` snapshot (OpenAPI 3.1),
-//! normalizes an in-memory copy down to 3.0 (see `src/normalize.rs`, shared
-//! via `#[path]` so the transform is unit-tested), then runs progenitor and
-//! writes the generated client to `OUT_DIR/codegen.rs` for `include!`.
+//! Reads the committed `openapi.json` snapshot shipped with this crate
+//! (OpenAPI 3.1), normalizes an in-memory copy down to 3.0 (see
+//! `src/normalize.rs`, shared via `#[path]` so the transform is
+//! unit-tested), then runs progenitor and writes the generated client to
+//! `OUT_DIR/codegen.rs` for `include!`.
 
 #[path = "src/normalize.rs"]
 mod normalize;
 
 fn main() {
-    let src = "../wf-server/openapi.json";
+    let src = "openapi.json";
     println!("cargo:rerun-if-changed={src}");
     // normalize.rs is pulled in via #[path] below; once rerun-if-changed is
     // declared Cargo stops tracking the rest of the package, so list it.

@@ -1,8 +1,8 @@
 //! `wf-client`: generated HTTP client for `wf-server`.
 //!
 //! The progenitor-generated API lives in `generated` (built from the
-//! committed `wf-server/openapi.json` snapshot via `build.rs`; never edit the
-//! output by hand). Hand-written layers add connection setup, envelope
+//! committed `openapi.json` snapshot shipped with this crate via `build.rs`;
+//! never edit the output by hand). Hand-written layers add connection setup, envelope
 //! unwrapping, and SSE streaming:
 //!
 //! - [`WfClient`] / [`ClientConfig`] (`client.rs`): strong-type-first

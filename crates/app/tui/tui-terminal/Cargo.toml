@@ -2,14 +2,16 @@
 name = "tui-terminal"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Low-level TUI implementation crate (tui-terminal)"
 
 [dependencies]
-wf-cli-shared = { path = "../../cli/wf-cli-shared" }
+wf-cli-shared = { version = "0.1.0", path = "../../cli/wf-cli-shared" }
 base64 = { workspace = true }
 crossterm = { workspace = true, features = ["osc52"] }
 libc = { workspace = true }
-tui-clock = { path = "../tui-clock" }
+tui-clock = { version = "0.1.0", path = "../tui-clock" }
 
 [features]
 default = []

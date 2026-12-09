@@ -2,22 +2,25 @@
 name = "wf-execution-shared"
 version.workspace = true
 edition.workspace = true
+description = "Shared execution infrastructure: interactions, script sessions and single-shot LLM calls"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-integration = { path = "../../infra/wf-integration" }
-wf-types = { path = "../../foundation/wf-types" }
-wf-common = { path = "../../foundation/wf-common" }
-wf-core = { path = "../../foundation/wf-core" }
-wf-plugin-sdk = { path = "../../foundation/wf-plugin-sdk" }
-wf-llm = { path = "../../infra/wf-llm" }
-wf-tools = { path = "../wf-tools" }
-wf-resource = { path = "../wf-resource" }
-wf-script = { path = "../../infra/wf-script" }
-wf-shell = { path = "../../infra/wf-shell" }
-wf-sandbox = { path = "../../infra/wf-sandbox" }
-wf-checkpoint = { path = "../../infra/checkpoint/wf-checkpoint" }
-wf-metrics = { path = "../../infra/wf-metrics" }
-wf-storage = { path = "../../infra/wf-storage" }
+wf-integration = { version = "0.1.0", path = "../../infra/wf-integration" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../foundation/wf-plugin-sdk" }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm" }
+wf-tools = { version = "0.1.0", path = "../wf-tools" }
+wf-resource = { version = "0.1.0", path = "../wf-resource" }
+wf-script = { version = "0.1.0", path = "../../infra/wf-script" }
+wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
+wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
+wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
+wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
+wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
 
 async-trait.workspace = true
 serde.workspace = true
@@ -34,7 +37,7 @@ moka.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-wf-llm = { path = "../../infra/wf-llm", features = ["mock"] }
+wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
 
 [features]
 default = []

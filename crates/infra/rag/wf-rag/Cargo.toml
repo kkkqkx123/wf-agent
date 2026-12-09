@@ -2,15 +2,18 @@
 name = "wf-rag"
 version.workspace = true
 edition.workspace = true
+description = "RAG facade: chunking, ingest, query, fusion, rerank and citations"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-vector-contracts = { path = "../vector-contracts" }
-keyword-contracts = { path = "../keyword-contracts" }
-source-contracts = { path = "../source-contracts" }
-wf-types = { path = "../../../foundation/wf-types" }
-wf-plugin-sdk = { path = "../../../foundation/wf-plugin-sdk" }
-llm-embedding = { package = "llm-suite-embedding", path = "../../llm-suite/crates/llm-suite-embedding" }
-llm-rerank = { package = "llm-suite-rerank", path = "../../llm-suite/crates/llm-suite-rerank" }
+vector-contracts = { version = "0.1.0", path = "../vector-contracts" }
+keyword-contracts = { version = "0.1.0", path = "../keyword-contracts" }
+source-contracts = { version = "0.1.0", path = "../source-contracts" }
+wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../../foundation/wf-plugin-sdk" }
+llm-embedding = { package = "llm-suite-embedding", version = "0.2.0", path = "../../llm-suite/crates/llm-suite-embedding" }
+llm-rerank = { package = "llm-suite-rerank", version = "0.2.0", path = "../../llm-suite/crates/llm-suite-rerank" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -26,5 +29,5 @@ elastic = ["keyword-contracts/elastic"]
 [dev-dependencies]
 tokio.workspace = true
 async-trait.workspace = true
-simvec = { path = "../../simvec" }
-vector-contracts = { path = "../vector-contracts", features = ["simvec"] }
+simvec = { version = "0.2.0", path = "../../simvec" }
+vector-contracts = { version = "0.1.0", path = "../vector-contracts", features = ["simvec"] }

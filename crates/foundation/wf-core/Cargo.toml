@@ -2,6 +2,9 @@
 name = "wf-core"
 version.workspace = true
 edition.workspace = true
+description = "Core runtime abstractions shared by the execution engines"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -19,5 +22,5 @@ blake3.workspace = true
 moka = { workspace = true }
 rand.workspace = true
 
-wf-types = { path = "../wf-types" }
-wf-common = { path = "../wf-common" }
+wf-types = { version = "0.1.0", path = "../wf-types" }
+wf-common = { version = "0.1.0", path = "../wf-common" }

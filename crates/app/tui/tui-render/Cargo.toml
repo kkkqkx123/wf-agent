@@ -2,17 +2,19 @@
 name = "tui-render"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Low-level TUI implementation crate (tui-render)"
 
 [dependencies]
 ratatui = { workspace = true }
 unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
-tui-clock = { path = "../tui-clock" }
-tui-core = { path = "../tui-core" }
-tui-style = { path = "../tui-style" }
-tui-components = { path = "../tui-components" }
-tui-markdown = { path = "../tui-markdown" }
+tui-clock = { version = "0.1.0", path = "../tui-clock" }
+tui-core = { version = "0.1.0", path = "../tui-core" }
+tui-style = { version = "0.1.0", path = "../tui-style" }
+tui-components = { version = "0.1.0", path = "../tui-components" }
+tui-markdown = { version = "0.1.0", path = "../tui-markdown" }
 
 [features]
 default = []

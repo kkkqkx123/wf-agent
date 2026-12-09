@@ -2,11 +2,14 @@
 name = "wf-shell"
 version.workspace = true
 edition.workspace = true
+description = "Shell command analysis, virtual filesystem gating and process execution"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-wf-common = { path = "../../foundation/wf-common" }
-wf-sandbox = { path = "../wf-sandbox" }
-wf-types = { path = "../../foundation/wf-types" }
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-sandbox = { version = "0.1.0", path = "../wf-sandbox" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
 
 tokio.workspace = true
 serde_json.workspace = true

@@ -62,7 +62,15 @@ members = [
     "crates/app/tui/tui-render",
     "crates/app/tui/tui-debug",
 ]
-exclude = ["crates/infra/llm-suite", ".wf-user/plugins/example-llm-auth-claude-subscription"]
+# simvec (crates/infra/simvec/) is the same shape as llm-suite: an
+# independent workspace and git repository, pulled in by path from the RAG
+# crates. Without excluding it here cargo treats it as a member and finds two
+# workspace roots inside one workspace.
+exclude = [
+    "crates/infra/llm-suite",
+    "crates/infra/simvec",
+    ".wf-user/plugins/example-llm-auth-claude-subscription",
+]
 
 [workspace.package]
 version = "0.1.0"

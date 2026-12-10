@@ -130,7 +130,7 @@
 # grant_scope = "per_call"              # per_call | per_target | per_execution (wider scopes opt-in)
 # policy_file = "/etc/wf/cua-policy.yaml"  # desktop: checked at config time; container: remote path
 # reveal_tools = ["run_script"]         # the only way to reveal Hidden tools; NOT a whitelist
-# deny_tools = ["kill_app"]             # deny wins over reveal; old name allow_tools still accepted
+# deny_tools = ["kill_app"]             # deny wins over reveal
 # call_timeout_ms = 60000               # per-call bound
 # startup_timeout_ms = 15000            # handshake + discovery share one budget
 # cost_budget_tokens = 15000            # optional: warn only when the estimate exceeds it

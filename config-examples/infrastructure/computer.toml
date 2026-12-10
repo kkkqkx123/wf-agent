@@ -45,7 +45,6 @@ text_only = "auto"                      # auto | always (text only) | never (for
 
 # Tool surface. The catalogue comes from tools/list; these lists only narrow it.
 reveal_tools = []                       # the only way to reveal Hidden tools; NOT a whitelist
-                                        # (old spelling allow_tools still accepted for one version)
 deny_tools = []                         # deny wins over reveal_tools
 
 # Timeouts (milliseconds).

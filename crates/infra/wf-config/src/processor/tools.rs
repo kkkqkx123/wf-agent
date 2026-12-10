@@ -839,9 +839,7 @@ pub struct ComputerConfigInput {
     /// How often a gated call asks for consent: per_call / per_target / per_execution.
     pub grant_scope: Option<String>,
     /// Reveals tools the exposure table hides. NOT a whitelist: deny wins and
-    /// a tool absent from this list is still exposed by the table. `allow_tools`
-    /// is the deprecated spelling, accepted for one version.
-    #[serde(alias = "allow_tools")]
+    /// a tool absent from this list is still exposed by the table.
     pub reveal_tools: Option<Vec<String>>,
     pub deny_tools: Option<Vec<String>>,
     pub session_idle_renewal_ms: Option<u64>,
@@ -1018,7 +1016,7 @@ pub fn transform_computer_config(
         telemetry: input.telemetry.unwrap_or(defaults.telemetry),
         grant_scope: parse_computer_grant_scope(input.grant_scope.as_deref())
             .unwrap_or(defaults.grant_scope),
-        allow_tools: normalize(input.reveal_tools),
+        reveal_tools: normalize(input.reveal_tools),
         deny_tools: normalize(input.deny_tools),
         session_idle_renewal_ms: input
             .session_idle_renewal_ms
@@ -1578,13 +1576,6 @@ mod tests {
     }
 
     #[test]
-    fn computer_accepts_the_deprecated_allow_tools_spelling() {
-        let new: ComputerConfigInput = toml::from_str("reveal_tools = ['click']\n").unwrap();
-        let old: ComputerConfigInput = toml::from_str("allow_tools = ['click']\n").unwrap();
-        assert_eq!(new.reveal_tools, old.reveal_tools);
-        assert_eq!(new.reveal_tools, Some(vec!["click".to_string()]));
-    }
-
     fn computer_reveal_and_deny_lists_are_normalized() {
         let config = transform_computer_config(ComputerConfigInput {
             reveal_tools: Some(vec![" run_script ".into()]),
@@ -1592,7 +1583,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(config.allow_tools, vec!["run_script".to_string()]);
+        assert_eq!(config.reveal_tools, vec!["run_script".to_string()]);
         assert!(config.tool_explicitly_allowed("run_script"));
         assert!(!config.tool_allowed("kill_app"));
     }

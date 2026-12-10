@@ -470,6 +470,10 @@ fn failure_message(tool: &str, result: &Value, outcome: &DriverOutcome) -> Strin
 }
 
 /// Build the native tool definition for one discovered driver tool.
+///
+/// The config is read-only intent from the integration layer: reveal/deny
+/// lists, grant scope and observation policy are declared there and only
+/// interpreted here. This function never mutates integration state.
 fn computer_tool(info: &McpToolInfo, config: &ComputerConfig) -> (Tool, ComputerToolPolicy) {
     let policy = catalog::policy_for(&info.name, info.annotations.as_ref());
     let exposure = catalog::exposure_for(policy, config.tool_explicitly_allowed(&info.name));
@@ -779,7 +783,7 @@ mod tests {
             Some(ToolExposure::Hidden)
         );
         let allowed = ComputerConfig {
-            allow_tools: vec!["run_script".to_string()],
+            reveal_tools: vec!["run_script".to_string()],
             ..ComputerConfig::default()
         };
         let (tool, _) = computer_tool(&info("run_script", json!({"type": "object"})), &allowed);
@@ -901,7 +905,7 @@ mod tests {
         assert_eq!(cost.excluded, 2);
         assert!(cost.est_tokens > 0);
         let allowed = ComputerConfig {
-            allow_tools: vec!["run_script".to_string()],
+            reveal_tools: vec!["run_script".to_string()],
             ..ComputerConfig::default()
         };
         let allowed_cost = estimate_computer_cost(&tools, &allowed);

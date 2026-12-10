@@ -3,6 +3,13 @@
 //! The section is fail-closed: nothing is registered until `enabled` is true,
 //! and every field that can widen reach (extra tools, unrestricted driver
 //! permission mode, foreground input escalation) defaults to the narrow side.
+//!
+//! Ownership boundary with the tool engine: this struct owns the transport
+//! half (backend, binary, endpoint, credentials, timeouts) and only carries
+//! tool-surface intent (reveal/deny lists, grant scope, observation policy,
+//! cost budget) as read-only input. Interpretation lives in the engine
+//! (`wf-tools` exposure table, approval gate, session and effect handling);
+//! this crate never builds a tool definition and never decides exposure.
 
 use serde::{Deserialize, Serialize};
 
@@ -171,6 +178,11 @@ pub(crate) fn translate_windows_binary_path(raw: &str) -> Option<std::path::Path
 }
 
 /// Validated computer-use configuration, mirrored from `[computer]`.
+///
+/// Transport fields are owned here. The tool-surface fields (`reveal_tools`,
+/// `deny_tools`, `grant_scope`, `text_only`, `cost_budget_tokens`) are intent
+/// declared by the operator and interpreted by the engine; this struct only
+/// validates their shape and answers narrow predicates for the caller.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComputerConfig {
     /// Master switch. Nothing is registered while false.
@@ -210,19 +222,25 @@ pub struct ComputerConfig {
     /// Allow the driver's `unrestricted` mode. False keeps the guard
     /// environment variable pinned.
     pub allow_unrestricted: bool,
-    /// Screenshot policy.
+    /// Screenshot policy. Tool-surface intent: the engine decides how the
+    /// observation is shaped for the model, this value only declares it.
     pub text_only: ComputerTextMode,
     /// Send product telemetry from the driver. Off by default: a desktop
     /// agent already holds screen content and the host operator has not asked
     /// to report anything. Enabling it is an explicit opt-in.
     pub telemetry: bool,
     /// How often a human is asked before a gated desktop call runs.
+    /// Tool-surface intent: the engine injects it as approval metadata and
+    /// the approval gate decides; this value only declares it.
     pub grant_scope: ComputerGrantScope,
-    /// Tools allowed on top of the exposure table. This is the only way to
-    /// reach a hidden tool.
+    /// Tools revealing entries the exposure table hides. This is the only way
+    /// to reach a hidden tool. Not a whitelist: a tool absent from this list
+    /// is still exposed when the table says so, and `deny_tools` wins over it.
+    /// The engine owns the exposure decision; this list is read-only input.
     #[serde(default)]
-    pub allow_tools: Vec<String>,
-    /// Tools removed from the exposure table.
+    pub reveal_tools: Vec<String>,
+    /// Tools removed from the exposure table. Deny wins over `reveal_tools`.
+    /// The engine drops them before registration; this list is read-only input.
     #[serde(default)]
     pub deny_tools: Vec<String>,
     /// Probe a session before reuse once it is this old, in milliseconds.
@@ -239,7 +257,8 @@ pub struct ComputerConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_proxy: Option<Vec<String>>,
     /// Optional assembly-time cost budget in tokens. Exceeding it only
-    /// warns; it never blocks registration.
+    /// warns; it never blocks registration. Tool-surface intent observed by
+    /// the bootstrap log, not a transport limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_budget_tokens: Option<u64>,
 }
@@ -264,7 +283,7 @@ impl Default for ComputerConfig {
             text_only: ComputerTextMode::Auto,
             telemetry: false,
             grant_scope: ComputerGrantScope::PerCall,
-            allow_tools: Vec::new(),
+            reveal_tools: Vec::new(),
             deny_tools: Vec::new(),
             session_idle_renewal_ms: DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS,
             call_timeout_ms: DEFAULT_COMPUTER_CALL_TIMEOUT_MS,
@@ -335,8 +354,8 @@ impl ComputerConfig {
                 }
             }
         }
-        if self.allow_tools.iter().any(|name| name.trim().is_empty()) {
-            return Err("computer allowTools must not contain blanks".to_string());
+        if self.reveal_tools.iter().any(|name| name.trim().is_empty()) {
+            return Err("computer revealTools must not contain blanks".to_string());
         }
         if self.deny_tools.iter().any(|name| name.trim().is_empty()) {
             return Err("computer denyTools must not contain blanks".to_string());
@@ -499,10 +518,10 @@ impl ComputerConfig {
         !self.deny_tools.iter().any(|denied| denied.trim() == name)
     }
 
-    /// Whether the operator explicitly allowed a tool the exposure table
+    /// Whether the operator explicitly revealed a tool the exposure table
     /// hides.
     pub fn tool_explicitly_allowed(&self, name: &str) -> bool {
-        self.allow_tools
+        self.reveal_tools
             .iter()
             .any(|allowed| allowed.trim() == name)
     }
@@ -654,7 +673,7 @@ mod tests {
     #[test]
     fn deny_wins_and_allow_is_explicit() {
         let config = ComputerConfig {
-            allow_tools: vec!["run_script".to_string()],
+            reveal_tools: vec!["run_script".to_string()],
             deny_tools: vec!["kill_app".to_string()],
             ..ComputerConfig::default()
         };

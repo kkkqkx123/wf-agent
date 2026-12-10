@@ -553,18 +553,21 @@ impl ApiContext {
 
     /// Best-effort browser release for one execution. Never fails: a
     /// missing driver or space is a no-op, and finish errors only update
-    /// the shared readiness for leak debugging.
+    /// the shared readiness for leak debugging. The release goes through
+    /// the managed-backend lifecycle surface so every backend's host-side
+    /// release path shares one shape.
     pub async fn release_browser_for(&self, execution_id: &str) {
         let Some(driver) = self.browser_driver.clone() else {
             return;
         };
-        driver.release_execution(execution_id).await;
+        let backend: &dyn wf_tools::managed_backend::ManagedBackend = &driver;
+        backend.release_execution(execution_id).await;
         if let Some(readiness) = self.browser_readiness.as_ref() {
             let mut state = readiness.write().await;
             if state.ready {
                 *state = state.clone().with_spaces(
-                    driver.spaces_count().await,
-                    driver.last_release(),
+                    backend.live_handle_count().await,
+                    backend.last_release(),
                 );
             }
         }

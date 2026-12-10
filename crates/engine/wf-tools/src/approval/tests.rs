@@ -826,7 +826,7 @@ fn test_computer_target_extraction_prefers_window_then_pid() {
 
 #[test]
 fn test_computer_grant_memory_is_scoped_by_execution() {
-    let memory = super::ComputerGrantMemory::new();
+    let memory = super::GrantMemory::new();
     assert!(!memory.contains("exec-a", "window:1"));
     memory.record("exec-a", "window:1");
     assert!(memory.contains("exec-a", "window:1"));
@@ -871,7 +871,7 @@ fn test_computer_grant_hit_respects_scope_and_target() {
             default_timeout_ms: None,
         }
     }
-    let memory = super::ComputerGrantMemory::new();
+    let memory = super::GrantMemory::new();
     let per_call = scoped_tool("per_call");
     let per_target = scoped_tool("per_target");
     let per_execution = scoped_tool("per_execution");

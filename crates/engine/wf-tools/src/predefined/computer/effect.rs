@@ -7,7 +7,7 @@
 //! ends up clicking a row of dead buttons and reporting success, so the effect
 //! is carried into the model-visible result instead of being flattened away.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::tool_failure::ToolFailureCode;
 
@@ -318,43 +318,16 @@ pub fn call_payload(
 ///
 /// `text_only` replaces screenshots with a placeholder instead of dropping
 /// them, so a text-only run still tells the model what it did not see.
+/// Fold one driver result's content blocks for the model: images are capped
+/// by the shared image readback component, everything else passes through.
 pub fn driver_blocks(result: &Value, text_only: bool, max_images: usize) -> Vec<Value> {
-    let mut blocks: Vec<Value> = Vec::new();
-    let mut images = 0usize;
-    let Some(items) = result.get("content").and_then(Value::as_array) else {
-        return blocks;
-    };
-    for item in items {
-        match item.get("type").and_then(Value::as_str) {
-            Some("image") => {
-                if text_only {
-                    blocks.push(json!({
-                        "type": "text",
-                        "text": "[screenshot omitted: text-only observations are configured]",
-                    }));
-                    continue;
-                }
-                if images >= max_images {
-                    blocks.push(json!({
-                        "type": "text",
-                        "text": format!(
-                            "[screenshot omitted: at most {max_images} images are forwarded per call]"
-                        ),
-                    }));
-                    continue;
-                }
-                images += 1;
-                blocks.push(item.clone());
-            }
-            _ => blocks.push(item.clone()),
-        }
-    }
-    blocks
+    crate::image_blocks::cap_result_images(result, text_only, max_images)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn action_result(effect: &str, delivery: &str) -> Value {
         json!({

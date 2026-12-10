@@ -28,6 +28,9 @@ use wf_integration::ComputerConfig;
 use wf_types::tool::{Tool, ToolExposure, ToolMetadata, ToolType};
 
 use crate::error::{ToolError, ToolResult};
+// Screenshots forwarded per call. A batch tool can otherwise return one
+// screenshot per step and flood the context.
+use crate::image_blocks::MAX_IMAGES_PER_CALL;
 use crate::executor::StatelessAsyncHandler;
 use crate::mcp::connection::McpConnectionManager;
 use crate::mcp::registration::convert_input_schema;
@@ -52,9 +55,6 @@ const SESSION_START_TOOL: &str = "start_session";
 const SESSION_PROBE_TOOL: &str = "get_session";
 /// Tool used to release a named session at execution end.
 const SESSION_END_TOOL: &str = "end_session";
-/// Screenshots forwarded per call. A batch tool can otherwise return one
-/// screenshot per step and flood the context.
-const MAX_IMAGES_PER_CALL: usize = 4;
 /// Metadata key marking a tool as always requiring a human.
 const MANUAL_GATE_KEY: &str = "requires_manual_gate";
 

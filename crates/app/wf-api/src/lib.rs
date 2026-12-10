@@ -33,6 +33,11 @@ pub mod trigger;
 pub mod web;
 pub mod workflow;
 
+// Managed-backend lifecycle surface, re-exported so transport-layer
+// consumers (health view, release delegation callers) do not need a
+// direct dependency on the tool crate.
+pub use wf_tools::managed_backend::ManagedBackend;
+
 pub use agent::agent_checkpoint::AgentCheckpointStatistics;
 pub use agent::agent_draft::{
     get_draft as get_agent_draft, list_drafts as list_agent_drafts, save_draft as save_agent_draft,

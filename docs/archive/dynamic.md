@@ -65,3 +65,15 @@ network 能力刻意保留了两类可插拔抽象，因此动态派发是必要
 | `wf-api/src/rag_source.rs` | `Arc<dyn RagSourceStateStore>`（`RagSourceService` 字段） | 状态持久化后端可替换，读取路径不感知存储实现 |
 
 具体生产者（无需动态派发即可静态识别）：`UrlSourceReader`、`FileSourceReader`、`PlainConverter`、`MarkdownConverter`、`JsonConverter`、`PathJsonConverter`。读取端口只返回强类型 `SourcePage` / `ConvertedDocument`，从不直接写索引，因此派发边界收敛在装配与选择两处。
+
+## 托管后端生命周期动态派发
+
+computer（desktop MCP 驱动）与 browser（ego-lite CLI 脚本执行器）两条托管集成线共享同一套宿主生命周期需求（执行收尾、在管句柄计数、最近收尾结果、身份标识），统一到 `ManagedBackend` trait。宿主的收尾委托与健康快照只面向该契约调用，不感知具体驱动类型；会话语义（TTL+探活 vs 无 TTL+显式收尾）刻意不进契约。
+
+| 位置 | 派发类型 | 必要性 |
+| --- | --- | --- |
+| `wf-api/src/infra/context.rs` | `&dyn ManagedBackend`（`release_browser_for` 收尾委托） | 执行结束收尾统一入口，避免为两种后端各写一份同型委托 |
+| `wf-server/src/api/system/health.rs` | `&dyn ManagedBackend`（健康快照读取在管计数与最近收尾） | 可观测口径统一，新增托管后端即插即用 |
+| `wf-tools/src/managed_backend.rs` | `&dyn ManagedBackend`（测试断言统一面） | 验证实现行为与直接调用一致 |
+
+具体生产者（无需动态派发即可静态识别）：`ComputerDriver`、`BrowserDriver` 的 trait 实现体即既有方法直接委托。

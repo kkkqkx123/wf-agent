@@ -217,8 +217,11 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
             let mut readiness = handle.read().await.clone();
             if readiness.ready {
                 if let Some(driver) = state.ctx.browser_driver() {
-                    readiness = readiness
-                        .with_spaces(driver.spaces_count().await, driver.last_release());
+                    let backend: &dyn wf_api::ManagedBackend = driver;
+                    readiness = readiness.with_spaces(
+                        backend.live_handle_count().await,
+                        backend.last_release(),
+                    );
                 }
             }
             Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))

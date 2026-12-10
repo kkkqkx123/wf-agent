@@ -10,10 +10,13 @@ pub mod handlers;
 #[cfg(feature = "harness")]
 pub mod harness;
 pub mod ignore;
+pub mod image_blocks;
 pub mod mcp;
+pub mod managed_backend;
 pub mod network;
 pub mod patch;
 pub mod predefined;
+pub mod process_runner;
 pub mod protect;
 pub mod registry;
 pub mod scope_gate;

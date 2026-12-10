@@ -74,6 +74,15 @@ pub trait ContributionRegistrar {
     ) -> PluginResult<()>;
     /// Register an executable tool definition (`ToolRegistry`).
     fn register_tool(&mut self, id: &str, tool: ToolDef) -> PluginResult<()>;
+    /// Register one external integration backend: a shared subprocess or
+    /// endpoint plus the tool prefix exposed for it. `backend.name` is the
+    /// registry key; the bridge validates the transport and namespaces the
+    /// backend's tools, while execution keeps traveling through the paired
+    /// `tool` / `tool-type` contributions.
+    fn register_integration_backend(
+        &mut self,
+        backend: PluginIntegrationBackend,
+    ) -> PluginResult<()>;
     /// Reserve a deferred full-text analyzer; `name` selects the analyzer.
     /// Stage 3 reservation only; the host owns backend translation.
     fn register_text_analyzer(

@@ -209,6 +209,13 @@ pub struct PluginConfig {
     pub lua_defaults: Option<wf_plugin::LuaConfig>,
     pub wasm_defaults: Option<wf_plugin::WasmConfig>,
     pub signing: wf_plugin::signing::TrustedKeys,
+    /// Master switch for plugin integration backends. Refusing here fails
+    /// activation loudly; the per-plugin `integration` permission still
+    /// applies on top.
+    pub integration_enabled: bool,
+    /// Backend allowlist matched against the backend name. Empty admits
+    /// all; a non-empty list refuses every backend outside it.
+    pub integration_allowlist: Vec<String>,
 }
 
 #[cfg(feature = "plugins")]
@@ -230,6 +237,8 @@ impl Default for PluginConfig {
             lua_defaults: None,
             wasm_defaults: None,
             signing: wf_plugin::signing::TrustedKeys::default(),
+            integration_enabled: true,
+            integration_allowlist: Vec::new(),
         }
     }
 }

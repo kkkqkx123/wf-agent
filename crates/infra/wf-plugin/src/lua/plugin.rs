@@ -182,10 +182,11 @@ impl Plugin for LuaPlugin {
             phase: String,
             priority: i32,
         }
-        let (entries, lua_tools, lua_tool_descriptions): (
+        let (entries, lua_tools, lua_tool_descriptions, lua_backends): (
             Vec<RegEntry>,
             Vec<wf_types::tool::Tool>,
             Vec<wf_types::tool_description::ToolDescriptionData>,
+            Vec<wf_plugin_sdk::PluginIntegrationBackend>,
         ) = {
             let locked = match self.lua.lock() {
                 Ok(l) => l,
@@ -380,8 +381,34 @@ impl Plugin for LuaPlugin {
                 }
             }
 
+            // External integration backends are declarative data: convert
+            // each table through the shared JSON bridge and parse it as a
+            // backend descriptor. A malformed entry fails loudly with its
+            // index instead of silently shifting every prefix check.
+            let mut backends: Vec<wf_plugin_sdk::PluginIntegrationBackend> = Vec::new();
+            if let Ok(Some(tbl)) = contribs_table.get::<Option<mlua::Table>>("integration_backends")
+            {
+                for (index, backend_tbl) in tbl.sequence_values::<mlua::Table>().enumerate() {
+                    let backend_tbl = match backend_tbl {
+                        Ok(t) => t,
+                        Err(_) => continue,
+                    };
+                    let raw = bridge::from_lua_value(mlua::Value::Table(backend_tbl));
+                    let backend: wf_plugin_sdk::PluginIntegrationBackend =
+                        serde_json::from_value(raw).map_err(|e| {
+                            PluginError::InvalidContribution {
+                                plugin_id: String::new(),
+                                message: format!(
+                                    "invalid integration backend at index {index}: {e}"
+                                ),
+                            }
+                        })?;
+                    backends.push(backend);
+                }
+            }
+
             locked.remove_hook();
-            (out, tools, tool_descriptions)
+            (out, tools, tool_descriptions, backends)
         };
 
         for tool in lua_tools {
@@ -391,6 +418,9 @@ impl Plugin for LuaPlugin {
         for desc in lua_tool_descriptions {
             let id = desc.id.clone();
             registrar.register_tool_description(&id, desc)?;
+        }
+        for backend in lua_backends {
+            registrar.register_integration_backend(backend)?;
         }
         for e in entries {
             match e.kind {

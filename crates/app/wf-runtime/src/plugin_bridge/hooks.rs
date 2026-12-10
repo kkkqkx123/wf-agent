@@ -300,6 +300,7 @@ mod tests {
             setting_fields: Vec::new(),
             tool_summaries: Vec::new(),
             markdown_rules: Vec::new(),
+            integration_backends: Vec::new(),
             wasm: None,
             lua: None,
         }

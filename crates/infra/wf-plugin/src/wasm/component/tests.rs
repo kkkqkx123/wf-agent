@@ -188,6 +188,7 @@ fn test_manifest(id: &str, wasm: wf_plugin_sdk::manifest::WasmConfig) -> PluginM
         setting_fields: vec![],
         tool_summaries: vec![],
         markdown_rules: vec![],
+        integration_backends: vec![],
         wasm: Some(wasm),
         lua: None,
     }

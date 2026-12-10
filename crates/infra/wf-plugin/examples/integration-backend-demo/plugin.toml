@@ -1,0 +1,17 @@
+# Integration backend demo must declare the backend explicitly; rename
+# the suffix to dylib on macOS or dll on Windows and keep it aligned with
+# the lib name.
+id = "integration-backend-demo"
+version = "1.0.0"
+entry_point = "integration_backend_demo.so"
+plugin_type = "native"
+permissions = ["integration", "tool"]
+
+[[integration_backends]]
+name = "demo-tickets"
+tool_prefix = "tickets_"
+timeout_ms = 5000
+
+[integration_backends.transport]
+kind = "endpoint"
+url = "https://tickets.example.com"

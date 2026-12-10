@@ -350,6 +350,166 @@ pub fn apply_markdown_rules(text: &str, rules: &[PluginMarkdownRule]) -> String 
     out
 }
 
+// ── external integration backends (declarative, host-supervised) ──────
+// An integration backend names one shared external capability: a command
+// or endpoint plus the tool prefix the host exposes for it. Execution
+// still travels through the paired `tool` / `tool-type` contributions
+// (or host-issued REST tools); the backend only carries the
+// connection-level facts the bridge needs to validate, namespace and
+// diagnose the tool set as one unit. The contract is synchronous data,
+// so every backend (native, Lua, Wasm) may declare it through the
+// manifest; network-backed execution stays native-gated at the bridge.
+/// Where one integration backend is reached.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginIntegrationTransport {
+    /// Spawn a subprocess per call. The host owns supervision and
+    /// timeouts; the guest never manages the process directly.
+    Subprocess {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    /// Talk to an already reachable HTTP endpoint.
+    Endpoint { url: String },
+}
+
+/// Default per-call budget (milliseconds) for an integration backend
+/// that names none. Matches the surrounding external-service default.
+pub const DEFAULT_INTEGRATION_TIMEOUT_MS: u64 = 30_000;
+
+/// One shared external capability contributed by a plugin.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PluginIntegrationBackend {
+    /// Backend name; doubles as the registry key and the fallback tool
+    /// prefix (`"{name}_"`).
+    pub name: String,
+    /// Human-readable summary for status surfaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// How the capability is reached.
+    pub transport: PluginIntegrationTransport,
+    /// Prefix namespacing this backend's tools away from host tool ids.
+    /// Empty falls back to `"{name}_"` via [`Self::effective_prefix`].
+    #[serde(default)]
+    pub tool_prefix: String,
+    /// Tool allowlist intersected with the discovered catalogue.
+    /// Empty means the whole catalogue.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    /// Per-call overall timeout in milliseconds.
+    #[serde(default = "default_integration_timeout_ms")]
+    pub timeout_ms: u64,
+    /// Default risk for tools that carry none (`read_only` / `write` /
+    /// `execute`). Unknown levels fail closed to `execute` at the bridge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_level: Option<String>,
+}
+
+fn default_integration_timeout_ms() -> u64 {
+    DEFAULT_INTEGRATION_TIMEOUT_MS
+}
+
+impl PluginIntegrationBackend {
+    /// Effective tool prefix: the declared one, or `"{name}_"` when the
+    /// declaration leaves it blank.
+    pub fn effective_prefix(&self) -> String {
+        if self.tool_prefix.trim().is_empty() {
+            format!("{}_", self.name.trim())
+        } else {
+            self.tool_prefix.clone()
+        }
+    }
+
+    /// Fail-closed admission check shared by every registration path.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err("integration-backend name must not be empty".to_string());
+        }
+        if !self
+            .name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        {
+            return Err(format!(
+                "integration-backend '{}' must be [a-zA-Z0-9-_]",
+                self.name
+            ));
+        }
+        match &self.transport {
+            PluginIntegrationTransport::Subprocess { command, args } => {
+                if command.trim().is_empty() {
+                    return Err(format!(
+                        "integration-backend '{}' names an empty subprocess command",
+                        self.name
+                    ));
+                }
+                if command.chars().any(char::is_whitespace) {
+                    return Err(format!(
+                        "integration-backend '{}' command must be a bare name or a path, not a shell line",
+                        self.name
+                    ));
+                }
+                if args.iter().any(|arg| arg.is_empty()) {
+                    return Err(format!(
+                        "integration-backend '{}' carries a blank subprocess argument",
+                        self.name
+                    ));
+                }
+            }
+            PluginIntegrationTransport::Endpoint { url } => {
+                let trimmed = url.trim();
+                if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+                    return Err(format!(
+                        "integration-backend '{}' endpoint must be an http(s) URL",
+                        self.name
+                    ));
+                }
+            }
+        }
+        if !self.tool_prefix.is_empty()
+            && (self.tool_prefix.chars().any(char::is_whitespace)
+                || !self
+                    .tool_prefix
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == ':'))
+        {
+            return Err(format!(
+                "integration-backend '{}' tool prefix must be [a-zA-Z0-9-_:]",
+                self.name
+            ));
+        }
+        if self
+            .allowed_tools
+            .iter()
+            .any(|name| name.trim().is_empty() || name.chars().any(char::is_whitespace))
+        {
+            return Err(format!(
+                "integration-backend '{}' allowlist must not contain blanks",
+                self.name
+            ));
+        }
+        if self.timeout_ms < 1 {
+            return Err(format!(
+                "integration-backend '{}' timeoutMs must be at least 1",
+                self.name
+            ));
+        }
+        if let Some(level) = self.risk_level.as_deref() {
+            match level.to_ascii_lowercase().as_str() {
+                "read_only" | "readonly" | "write" | "execute" => {}
+                _ => {
+                    return Err(format!(
+                        "integration-backend '{}' risk level must be read_only, write or execute",
+                        self.name
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Outcome of one middleware guest call: whether the chain continues and
 /// which context travels onward.
 #[derive(Debug, Clone, PartialEq)]
@@ -1109,5 +1269,68 @@ mod tests {
             parse_hook_outcome(&json!(null)),
             PluginHookOutcome::Continue
         );
+    }
+
+    fn integration_backend(name: &str) -> PluginIntegrationBackend {
+        PluginIntegrationBackend {
+            name: name.to_string(),
+            description: None,
+            transport: PluginIntegrationTransport::Endpoint {
+                url: "https://tools.example.com".to_string(),
+            },
+            tool_prefix: String::new(),
+            allowed_tools: Vec::new(),
+            timeout_ms: DEFAULT_INTEGRATION_TIMEOUT_MS,
+            risk_level: None,
+        }
+    }
+
+    #[test]
+    fn integration_backend_accepts_a_routable_declaration() {
+        let backend = integration_backend("jira");
+        assert!(backend.validate().is_ok());
+        assert_eq!(backend.effective_prefix(), "jira_");
+        let mut prefixed = integration_backend("jira");
+        prefixed.tool_prefix = "ext:".to_string();
+        assert_eq!(prefixed.effective_prefix(), "ext:");
+    }
+
+    #[test]
+    fn integration_backend_rejects_unroutable_declarations() {
+        let mut bad = integration_backend("has space");
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.transport = PluginIntegrationTransport::Subprocess {
+            command: String::new(),
+            args: Vec::new(),
+        };
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.transport = PluginIntegrationTransport::Subprocess {
+            command: "run this".to_string(),
+            args: Vec::new(),
+        };
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.transport = PluginIntegrationTransport::Endpoint {
+            url: "no-scheme".to_string(),
+        };
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.timeout_ms = 0;
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.allowed_tools = vec!["  ".to_string()];
+        assert!(bad.validate().is_err());
+        let mut bad = integration_backend("jira");
+        bad.risk_level = Some("mcp".to_string());
+        assert!(bad.validate().is_err());
+        let mut ok = integration_backend("jira");
+        ok.transport = PluginIntegrationTransport::Subprocess {
+            command: "ext-bridge".to_string(),
+            args: vec!["serve".to_string()],
+        };
+        ok.risk_level = Some("read_only".to_string());
+        assert!(ok.validate().is_ok());
     }
 }

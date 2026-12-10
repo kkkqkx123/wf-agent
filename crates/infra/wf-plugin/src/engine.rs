@@ -249,6 +249,38 @@ impl PluginEngine {
         Ok(())
     }
 
+    /// Register manifest-declared external integration backends with the
+    /// same validation and conflict policy as programmatic ones. The
+    /// `integration` permission gates the whole list: without it the
+    /// entries are skipped with a warning, mirroring the CLI gate. Runs
+    /// after the plugin's own `register_contributions` so programmatic
+    /// errors keep surfacing first.
+    pub(crate) fn sync_manifest_integration_backends(&self, plugin_id: &str) -> PluginResult<()> {
+        let info = match self.registry.get(plugin_id) {
+            Some(info) => info,
+            None => return Ok(()),
+        };
+        if info.manifest.integration_backends.is_empty() {
+            return Ok(());
+        }
+        if !info
+            .manifest
+            .permissions
+            .contains(&PluginPermission::Integration)
+        {
+            tracing::warn!(
+                plugin_id,
+                "manifest declares integration_backends but lacks the integration permission; skipping"
+            );
+            return Ok(());
+        }
+        let mut registrar = self.contribution_manager.as_registrar();
+        for backend in &info.manifest.integration_backends {
+            registrar.register_integration_backend(backend.clone())?;
+        }
+        Ok(())
+    }
+
     /// Admit one host-mediated dialog request. Wasm and Lua callers must
     /// hold the `cli_dialog` permission; native callers pass the same
     /// check for audit. A denial names the plugin so the shell can log

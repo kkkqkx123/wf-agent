@@ -45,10 +45,11 @@ pub use contributions::{
     PluginAuthPrompt, PluginChunkSplitter, PluginCliCommand, PluginCliCondition,
     PluginCompletionItem, PluginCompletionSource, PluginEvalJudge, PluginEventData,
     PluginEventHandler, PluginExecutionContext, PluginHookHandler, PluginHookOutcome,
-    PluginLlmAuth, PluginLlmCodec, PluginLlmImages, PluginLoginChallenge, PluginLoginStep,
-    PluginMarkdownRule, PluginMetadataExtractor, PluginMiddlewareHandler, PluginNodeHandler,
-    PluginNodeResult, PluginPostprocessor, PluginRouteSelector, PluginSettingField,
-    PluginTextAnalyzer, PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
+    PluginIntegrationBackend, PluginIntegrationTransport, PluginLlmAuth, PluginLlmCodec,
+    PluginLlmImages, PluginLoginChallenge, PluginLoginStep, PluginMarkdownRule,
+    PluginMetadataExtractor, PluginMiddlewareHandler, PluginNodeHandler, PluginNodeResult,
+    PluginPostprocessor, PluginRouteSelector, PluginSettingField, PluginTextAnalyzer,
+    PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
     PluginVectorEncoding, RegistrarGuard,
 };
 pub use dependency::{resolve_dependencies, ResolvedGraph};

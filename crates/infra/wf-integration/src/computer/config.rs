@@ -122,6 +122,54 @@ pub enum ComputerTextMode {
     Never,
 }
 
+/// Whether a configured binary path is an absolute executable path.
+///
+/// Accepts the host form plus the Windows drive-letter form so a value
+/// pasted from Windows docs (`C:\...\cua-driver.exe`) is still treated as
+/// a pinned path instead of a bare name. On Unix the Windows form is
+/// translated to its `/mnt/<drive>/...` counterpart when that file exists,
+/// which is the layout WSL interop exposes for a host install.
+fn is_pinned_binary_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if std::path::Path::new(trimmed).is_absolute() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        let trimmed = raw.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            let drive = (bytes[0] as char).to_ascii_lowercase();
+            let tail = trimmed[2..].replace('\\', "/");
+            let candidate = std::path::PathBuf::from(format!("/mnt/{drive}{tail}"));
+            if candidate.is_absolute() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = raw;
+        None
+    }
+}
+
 /// Validated computer-use configuration, mirrored from `[computer]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComputerConfig {
@@ -326,9 +374,19 @@ impl ComputerConfig {
     /// Component request describing where the driver executable comes from.
     pub fn component_request(&self) -> ComponentRequest {
         let binary = self.binary.trim();
-        let path_override = std::path::Path::new(binary)
-            .is_absolute()
-            .then(|| std::path::PathBuf::from(binary));
+        let path_override = if is_pinned_binary_path(binary) {
+            if let Some(translated) = translate_windows_binary_path(binary) {
+                if std::fs::metadata(&translated).is_ok() {
+                    Some(translated)
+                } else {
+                    Some(std::path::PathBuf::from(binary))
+                }
+            } else {
+                Some(std::path::PathBuf::from(binary))
+            }
+        } else {
+            None
+        };
         ComponentRequest {
             id: self.component.trim().to_string(),
             version: self
@@ -386,10 +444,20 @@ impl ComputerConfig {
             // `DO_NOT_TRACK` is the cross-tool opt-out the driver honours in
             // preference to its own switch. Sending nothing would leave the
             // driver's default-on telemetry running, which a desktop agent
-            // must not do implicitly.
+            // must not do implicitly. `telemetry status` still reports the
+            // persisted preference, not this per-process suppression, so an
+            // operator reading `enabled (source: default)` is seeing the
+            // stored default rather than proof that events are sent.
             env.insert(
                 "DO_NOT_TRACK".to_string(),
                 serde_json::Value::String("1".to_string()),
+            );
+            // Companion toggle observed in the shipped binary alongside
+            // `DO_NOT_TRACK`; unknown names are ignored by older drivers,
+            // so setting both only ever suppresses more, never less.
+            env.insert(
+                "CUA_TELEMETRY".to_string(),
+                serde_json::Value::String("0".to_string()),
             );
         }
         env
@@ -492,11 +560,29 @@ mod tests {
     fn telemetry_is_opt_out_by_default() {
         let env = ComputerConfig::default().driver_env();
         assert_eq!(env.get("DO_NOT_TRACK").and_then(|v| v.as_str()), Some("1"));
+        assert_eq!(env.get("CUA_TELEMETRY").and_then(|v| v.as_str()), Some("0"));
         let open = ComputerConfig {
             telemetry: true,
             ..ComputerConfig::default()
         };
         assert!(!open.driver_env().contains_key("DO_NOT_TRACK"));
+        assert!(!open.driver_env().contains_key("CUA_TELEMETRY"));
+    }
+
+    #[test]
+    fn windows_drive_paths_count_as_pinned() {
+        assert!(is_pinned_binary_path(r"C:\Users\Administrator\cua-driver.exe"));
+        assert!(is_pinned_binary_path("C:/Users/Administrator/cua-driver.exe"));
+        assert!(is_pinned_binary_path("/mnt/c/Users/Administrator/cua-driver.exe"));
+        assert!(!is_pinned_binary_path("cua-driver"));
+        assert!(!is_pinned_binary_path("  "));
+        let request = ComputerConfig {
+            binary: r"C:\Users\Administrator\cua-driver.exe".to_string(),
+            component: String::new(),
+            ..ComputerConfig::default()
+        }
+        .component_request();
+        assert!(request.path_override.is_some());
     }
 
     #[test]

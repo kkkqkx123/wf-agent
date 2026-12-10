@@ -4,6 +4,7 @@ mod cli_snapshot;
 pub(crate) mod handler_source;
 pub(crate) mod hooks;
 mod images;
+pub(crate) mod integration;
 mod llm;
 mod network;
 mod resources;

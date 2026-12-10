@@ -9,10 +9,11 @@ pub use wf_plugin_sdk::contributions::{
     PluginAuthPrompt, PluginChunkSplitter, PluginCliCommand, PluginCliCondition,
     PluginCompletionItem, PluginCompletionSource, PluginEvalJudge, PluginEventData,
     PluginEventHandler, PluginExecutionContext, PluginHookHandler, PluginHookOutcome,
-    PluginLlmAuth, PluginLlmCodec, PluginLlmImages, PluginLoginChallenge, PluginLoginStep,
-    PluginMarkdownRule, PluginMetadataExtractor, PluginMiddlewareHandler, PluginNodeHandler,
-    PluginNodeResult, PluginPostprocessor, PluginRouteSelector, PluginSettingField,
-    PluginTextAnalyzer, PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
+    PluginIntegrationBackend, PluginIntegrationTransport, PluginLlmAuth, PluginLlmCodec,
+    PluginLlmImages, PluginLoginChallenge, PluginLoginStep, PluginMarkdownRule,
+    PluginMetadataExtractor, PluginMiddlewareHandler, PluginNodeHandler, PluginNodeResult,
+    PluginPostprocessor, PluginRouteSelector, PluginSettingField, PluginTextAnalyzer,
+    PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
     PluginVectorEncoding,
 };
 
@@ -67,6 +68,11 @@ pub enum ContributionType {
     /// engine hook handlers per the manifest hook mapping; Lua and native
     /// backends dispatch, Wasm exposes no channel.
     HookHandler,
+    /// Shared external capability (`integration-backend`): one subprocess
+    /// or endpoint plus the tool prefix exposed for it. Execution still
+    /// travels through paired `tool` / `tool-type` contributions; the
+    /// backend carries the connection-level facts the bridge validates.
+    IntegrationBackend,
     /// One user-facing command: slash entry, palette row and help line
     /// share the definition (`cli-command`). Declarative; the host renders.
     CliCommand,
@@ -107,6 +113,7 @@ impl ContributionType {
             Self::Postprocessor => "postprocessor",
             Self::EvalJudge => "eval-judge",
             Self::HookHandler => "hook-handler",
+            Self::IntegrationBackend => "integration-backend",
             Self::CliCommand => "cli-command",
             Self::CompletionProvider => "completion-provider",
             Self::SettingField => "setting-field",
@@ -141,6 +148,7 @@ impl ContributionType {
             Self::Postprocessor,
             Self::EvalJudge,
             Self::HookHandler,
+            Self::IntegrationBackend,
             Self::CliCommand,
             Self::CompletionProvider,
             Self::SettingField,

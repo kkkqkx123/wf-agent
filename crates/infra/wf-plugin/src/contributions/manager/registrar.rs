@@ -261,6 +261,38 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             .register(id.into(), plugin_id, Arc::new(tool));
         Ok(())
     }
+    fn register_integration_backend(
+        &mut self,
+        backend: PluginIntegrationBackend,
+    ) -> PluginResult<()> {
+        let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        if let Err(message) = backend.validate() {
+            return Err(PluginError::InvalidContribution { plugin_id, message });
+        }
+        // The `integration` permission gates the whole backend: without it
+        // a plugin can still contribute plain tools, but never a shared
+        // subprocess or endpoint under a common prefix.
+        let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
+            .contains(&crate::manifest::PluginPermission::Integration);
+        if !granted {
+            let message = format!(
+                "integration backend '{}' needs the `integration` permission, which the manifest does not declare",
+                backend.name
+            );
+            tracing::warn!(plugin_id, "{message}");
+            return Err(PluginError::InvalidContribution { plugin_id, message });
+        }
+        let key = backend.name.clone();
+        self.validate(&plugin_id, ContributionType::IntegrationBackend, &key)?;
+        self.manager
+            .check_conflict(ContributionType::IntegrationBackend.as_str(), &key, || {
+                self.manager.integration_backend_registry.get_owner(&key)
+            })?;
+        self.manager
+            .integration_backend_registry
+            .register(key, plugin_id, Arc::new(backend));
+        Ok(())
+    }
     fn register_text_analyzer(
         &mut self,
         name: &str,

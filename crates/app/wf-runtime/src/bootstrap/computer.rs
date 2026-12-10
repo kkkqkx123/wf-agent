@@ -335,8 +335,15 @@ mod tests {
             elapsed >= Duration::from_millis(budget_ms * 8 / 10),
             "failed before the budget expired: {elapsed:?}"
         );
+        // The upper bound is deliberately generous, not a second budget
+        // pin: on a loaded CI worker the timer can fire seconds late
+        // (observed >3x the budget under parallel load), while the
+        // product timeout still guarantees termination. What this guards
+        // is a hang or a wrong-magnitude timeout, never sub-second
+        // scheduling noise; the lower bound above pins the ~budget
+        // behavior.
         assert!(
-            elapsed <= Duration::from_millis(budget_ms * 12 / 10),
+            elapsed <= Duration::from_millis(budget_ms) + Duration::from_secs(30),
             "overran the budget: {elapsed:?}"
         );
     }

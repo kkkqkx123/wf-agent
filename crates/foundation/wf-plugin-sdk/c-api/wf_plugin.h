@@ -76,6 +76,7 @@ typedef struct WfContributionRegistrar {
     int (*register_postprocessor)(void *ctx, const char *name);
     int (*register_eval_judge)(void *ctx, const char *name);
     int (*register_hook_handler)(void *ctx, const char *name);
+    int (*register_integration_backend)(void *ctx, const char *backend_json);
 } WfContributionRegistrar;
 
 /*

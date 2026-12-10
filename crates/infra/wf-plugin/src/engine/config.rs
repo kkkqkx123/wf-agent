@@ -259,6 +259,7 @@ mod tests {
             setting_fields: vec![],
             tool_summaries: vec![],
             markdown_rules: vec![],
+            integration_backends: vec![],
             wasm: None,
             lua: None,
         }

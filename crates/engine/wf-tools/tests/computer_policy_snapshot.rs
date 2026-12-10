@@ -1,13 +1,14 @@
-//! Replays the tool catalogue a real driver advertises through the policy
+//! Replays the tool catalogues real drivers advertise through the policy
 //! table.
 //!
 //! The contract test drives a stub whose annotations were, until recently,
 //! friendlier than the truth: it called `click` non-destructive and
-//! idempotent while cua-driver 0.74.2 calls it destructive and not
+//! idempotent while cua-driver calls it destructive and not
 //! idempotent. A policy rule that only holds for invented annotations passes
 //! there and fails in production, so this test reads
-//! `tests/fixtures/cua-driver-0.74.2-tools.json` - the 66 tools captured from
-//! `tools/list` on a debug build - and asserts *invariants* rather than a
+//! `tests/fixtures/cua-driver-0.74.2-tools.json` (66 tools, Linux debug build)
+//! and `tests/fixtures/cua-driver-0.73.7-tools.json` (63 tools, Windows host
+//! via WSL interop) and asserts *invariants* rather than a
 //! per-tool snapshot: a driver that adds a tool should not turn this red, a
 //! driver that changes what an existing tool means should.
 
@@ -34,8 +35,7 @@ impl Advertised {
     }
 }
 
-fn advertised_tools() -> Vec<Advertised> {
-    let raw = include_str!("fixtures/cua-driver-0.74.2-tools.json");
+fn load_fixture(raw: &str) -> Vec<Advertised> {
     let doc: Value = serde_json::from_str(raw).expect("fixture parses");
     let tools = doc["tools"].as_array().expect("fixture lists tools");
     assert!(!tools.is_empty(), "fixture is empty");
@@ -55,6 +55,14 @@ fn advertised_tools() -> Vec<Advertised> {
             }
         })
         .collect()
+}
+
+fn advertised_tools() -> Vec<Advertised> {
+    let mut tools = load_fixture(include_str!("fixtures/cua-driver-0.74.2-tools.json"));
+    tools.extend(load_fixture(include_str!(
+        "fixtures/cua-driver-0.73.7-tools.json"
+    )));
+    tools
 }
 
 fn find<'a>(tools: &'a [Advertised], name: &str) -> &'a Advertised {
@@ -248,6 +256,20 @@ fn the_dangerous_tools_stay_out_of_reach() {
             "`{name}` must not be advertised"
         );
     }
+}
+
+/// A diagnostic dump is an observation, not an action: it stays readable,
+/// gated and directly visible without taking the input lane. This locks the
+/// Windows 0.73.7-only `debug_window_info` entry, which the 0.74.2 fixture
+/// does not contain.
+#[test]
+fn diagnostic_reads_stay_gated_and_direct() {
+    let tools = advertised_tools();
+    let policy = find(&tools, "debug_window_info").policy();
+    assert_eq!(policy.risk, ToolRiskLevel::ReadOnly);
+    assert!(policy.manual_gate);
+    assert!(!policy.input);
+    assert_eq!(policy.exposure, ToolExposure::Direct);
 }
 
 /// Prints the distribution this driver produces. Not an assertion: the numbers

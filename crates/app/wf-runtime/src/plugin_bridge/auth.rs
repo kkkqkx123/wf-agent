@@ -205,6 +205,7 @@ mod tests {
             Arc::new(wf_execution_shared::hooks::HookHandlerRegistry::new()),
             Arc::new(wf_plugin::PluginRegistry::new()),
             Arc::new(wf_rag::RetrievalExtensions::new()),
+            crate::plugin_bridge::integration::IntegrationHost::default(),
         );
 
         let manager = ContributionManager::new();
@@ -254,6 +255,7 @@ mod tests {
             Arc::new(wf_execution_shared::hooks::HookHandlerRegistry::new()),
             Arc::new(wf_plugin::PluginRegistry::new()),
             Arc::new(wf_rag::RetrievalExtensions::new()),
+            crate::plugin_bridge::integration::IntegrationHost::default(),
         );
 
         let manager = ContributionManager::new();

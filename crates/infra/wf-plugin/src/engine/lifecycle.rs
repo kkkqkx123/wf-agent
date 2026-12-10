@@ -156,6 +156,18 @@ impl PluginEngine {
             return Err(e);
         }
 
+        // Manifest-declared integration backends validate exactly like
+        // programmatic ones; a conflict or an invalid descriptor fails
+        // activation instead of silently running without the backend.
+        if let Err(e) = self.sync_manifest_integration_backends(plugin_id) {
+            self.registry.set_error(plugin_id, e.to_string());
+            self.publish(PluginEvent::Error {
+                plugin_id: plugin_id.to_owned(),
+                error: e.to_string(),
+            });
+            return Err(e);
+        }
+
         // Record the registered contributions on the registry record so
         // `list_by_contribution` / plugin info expose them.
         let records: Vec<crate::registry::ContributionRecord> = self
@@ -532,6 +544,7 @@ mod tests {
                 replacement: "inline".into(),
                 surfaces: Vec::new(),
             }],
+            integration_backends: vec![],
             wasm: None,
             lua: None,
         }

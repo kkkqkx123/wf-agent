@@ -76,6 +76,12 @@ pub enum PluginPermission {
     /// The host presents the prompt with its own widgets and returns the
     /// answer; the plugin never touches the terminal directly.
     CliDialog,
+    /// Contribute external integration backends (`integration-backend`
+    /// contributions: one shared subprocess or endpoint plus the tool
+    /// prefix exposed for it). Subdivides `network` and `shell` so an
+    /// operator can grant one external tool set without opening general
+    /// socket or process access.
+    Integration,
 }
 
 impl PluginPermission {
@@ -98,6 +104,7 @@ impl PluginPermission {
             PluginPermission::VectorEncoding => "vector_encoding",
             PluginPermission::CliUi => "cli_ui",
             PluginPermission::CliDialog => "cli_dialog",
+            PluginPermission::Integration => "integration",
         }
     }
 }
@@ -176,6 +183,13 @@ pub struct PluginManifest {
     /// Inline declarative Markdown rewrite rules (same dual path).
     #[serde(default)]
     pub markdown_rules: Vec<crate::PluginMarkdownRule>,
+    /// Declarative external integration backends. Each entry names one
+    /// shared subprocess or endpoint plus the tool prefix exposed for it.
+    /// Synced into the contribution manager on activation exactly like
+    /// manifest tools (same validation, same conflict policy); the
+    /// `integration` permission gates the whole list.
+    #[serde(default)]
+    pub integration_backends: Vec<crate::PluginIntegrationBackend>,
 }
 
 /// Declarative LLM connection template in the plugin manifest.
@@ -407,6 +421,34 @@ entry_point = "main.lua"
 permissions = ["root_access"]
 "#;
         assert!(toml::from_str::<PluginManifest>(raw).is_err());
+    }
+
+    #[test]
+    fn manifest_parses_integration_permission_and_backends() {
+        let raw = r#"
+id = "demo"
+version = "1.0.0"
+entry_point = "libdemo.so"
+permissions = ["integration", "tool", "network"]
+
+[[integration_backends]]
+name = "jira"
+tool_prefix = "jira_"
+timeout_ms = 5000
+risk_level = "read_only"
+
+[integration_backends.transport]
+kind = "endpoint"
+url = "https://jira.example.com"
+"#;
+        let manifest: PluginManifest = toml::from_str(raw).expect("parse manifest");
+        assert!(manifest
+            .permissions
+            .contains(&PluginPermission::Integration));
+        assert_eq!(manifest.integration_backends.len(), 1);
+        let backend = &manifest.integration_backends[0];
+        assert_eq!(backend.name, "jira");
+        assert!(backend.validate().is_ok());
     }
 
     #[test]

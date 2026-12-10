@@ -110,6 +110,12 @@ pub struct ContributionRegistrarC {
     /// Sync hook handler under `name`; dispatched on `hook`.
     pub register_hook_handler:
         Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    /// Declarative external integration backend (`PluginIntegrationBackend`
+    /// JSON, null-terminated). Appended after the hook channel so plugins
+    /// built against the older header keep working: they simply never read
+    /// this slot.
+    pub register_integration_backend:
+        Option<extern "C" fn(ctx: *mut std::ffi::c_void, backend_json: *const c_char) -> i32>,
 }
 
 /// Host dispatch function: calls a registered handler by type and name.

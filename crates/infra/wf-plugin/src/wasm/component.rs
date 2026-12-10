@@ -232,6 +232,9 @@ impl PluginTrait for ComponentPlugin {
             )?;
         }
         super::shared::register_decl_tools(&decl.tools, &decl.tool_descriptions, registrar)?;
+        for backend in &decl.integration_backends {
+            registrar.register_integration_backend(backend.clone())?;
+        }
         crate::manifest::register_manifest_tools(&self.inner.manifest, registrar)?;
         Ok(())
     }

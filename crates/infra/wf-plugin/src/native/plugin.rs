@@ -126,6 +126,7 @@ impl Plugin for NativePlugin {
             register_postprocessor: Some(ffi_register_postprocessor),
             register_eval_judge: Some(ffi_register_eval_judge),
             register_hook_handler: Some(ffi_register_hook_handler),
+            register_integration_backend: Some(ffi_register_integration_backend),
         };
 
         let result =
@@ -959,6 +960,32 @@ extern "C" fn ffi_register_hook_handler(
             dispatch,
         }),
     );
+    registrar_ctx.record(result)
+}
+
+extern "C" fn ffi_register_integration_backend(
+    ctx_ptr: *mut std::ffi::c_void,
+    backend_json: *const std::os::raw::c_char,
+) -> i32 {
+    if ctx_ptr.is_null() || backend_json.is_null() {
+        return 1;
+    }
+    let registrar_ctx = unsafe { registrar_from_ctx(ctx_ptr) };
+    let raw = unsafe { ptr_to_string(backend_json) };
+    let parsed: Result<PluginIntegrationBackend, _> = serde_json::from_str(&raw);
+    let backend = match parsed {
+        Ok(b) => b,
+        Err(e) => {
+            let result = Err(PluginError::InvalidContribution {
+                plugin_id: String::new(),
+                message: format!("invalid integration backend JSON: {e}"),
+            });
+            return registrar_ctx.record(result);
+        }
+    };
+    let result = registrar_ctx
+        .registrar
+        .register_integration_backend(backend);
     registrar_ctx.record(result)
 }
 

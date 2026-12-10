@@ -7,7 +7,7 @@ use wf_rag::RetrievalExtensions;
 use wf_resource::registry::ResourceRegistries;
 use wf_tools::registry::ToolRegistry;
 
-use super::{auth, hooks, images, llm, network, resources, retrieval};
+use super::{auth, hooks, images, integration, llm, network, resources, retrieval};
 
 pub struct WfPluginBridge {
     registries: Arc<ResourceRegistries>,
@@ -16,6 +16,7 @@ pub struct WfPluginBridge {
     hook_registry: Arc<HookHandlerRegistry>,
     plugin_registry: Arc<PluginRegistry>,
     retrieval_extensions: Arc<RetrievalExtensions>,
+    integration: integration::IntegrationHost,
 }
 
 impl WfPluginBridge {
@@ -26,6 +27,7 @@ impl WfPluginBridge {
         hook_registry: Arc<HookHandlerRegistry>,
         plugin_registry: Arc<PluginRegistry>,
         retrieval_extensions: Arc<RetrievalExtensions>,
+        integration: integration::IntegrationHost,
     ) -> Self {
         Self {
             registries,
@@ -34,6 +36,7 @@ impl WfPluginBridge {
             hook_registry,
             plugin_registry,
             retrieval_extensions,
+            integration,
         }
     }
 }
@@ -58,6 +61,8 @@ impl ContributionBridge for WfPluginBridge {
         )?;
         llm::sync_llm(&self.llm_gateway, plugin_id, manager)?;
         auth::sync_auth(&self.llm_gateway, plugin_id, manager)?;
+        integration::sync_integration(plugin_id, manager, &self.plugin_registry, &self.integration)
+            .await?;
         images::sync_images(plugin_id, manager);
         retrieval::sync_retrieval(plugin_id, manager, &self.retrieval_extensions)?;
         // Hook handlers resolve through the manifest mapping; registries
@@ -73,6 +78,7 @@ impl ContributionBridge for WfPluginBridge {
         tracing::info!("[bridge] unsyncing contributions for '{}'", plugin_id);
 
         network::unsync_network(&self.registries.network, &self.registries.fetch, plugin_id);
+        integration::unsync_integration(plugin_id, manager, &self.integration).await;
         llm::unsync_llm(&self.llm_gateway, plugin_id, manager);
         auth::unsync_auth(&self.llm_gateway, plugin_id, manager);
         images::unsync_images(plugin_id, manager);
@@ -151,6 +157,7 @@ mod tests {
             Arc::new(wf_execution_shared::hooks::HookHandlerRegistry::new()),
             Arc::new(wf_plugin::PluginRegistry::new()),
             Arc::new(wf_rag::RetrievalExtensions::new()),
+            integration::IntegrationHost::default(),
         );
         let manager = manager_with_tool("p1", "echo_type", "p1.echo");
 
@@ -176,6 +183,7 @@ mod tests {
             Arc::new(wf_execution_shared::hooks::HookHandlerRegistry::new()),
             Arc::new(wf_plugin::PluginRegistry::new()),
             Arc::new(wf_rag::RetrievalExtensions::new()),
+            integration::IntegrationHost::default(),
         );
 
         let m1 = manager_with_tool("p1", "t1", "p1.a");

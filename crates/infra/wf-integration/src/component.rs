@@ -82,3 +82,38 @@ pub fn verify_from_env() -> bool {
         })
         .unwrap_or(false)
 }
+
+/// Plugin-scoped component id: keeps plugin-supplied binaries out of the
+/// host component namespace while reusing id validation. Segments outside
+/// `[a-z0-9-]` fold to `-`; an over-long result is an error, never a silent
+/// truncation, so a deployment renames the backend instead of resolving a
+/// different component than intended.
+pub fn plugin_component_id(plugin_id: &str, name: &str) -> Result<String, ComponentError> {
+    fn fold(segment: &str) -> String {
+        segment
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect()
+    }
+    let id = format!("plugin-{}-{}", fold(plugin_id), fold(name));
+    validate_id(&id).map(|_| id)
+}
+
+#[cfg(test)]
+mod component_id_tests {
+    use super::*;
+
+    #[test]
+    fn plugin_ids_fold_into_the_store_namespace() {
+        let id = plugin_component_id("Example.Jira", "bridge").expect("folds");
+        assert_eq!(id, "plugin-example-jira-bridge");
+    }
+
+    #[test]
+    fn over_long_plugin_names_fail_loudly() {
+        let long = "x".repeat(64);
+        assert!(plugin_component_id(&long, "bridge").is_err());
+    }
+}

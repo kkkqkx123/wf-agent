@@ -5,8 +5,9 @@ pub mod remote_tool;
 pub mod transport;
 
 pub use component::{
-    resolve_component, ComponentError, ComponentInstaller, ComponentInventory, ComponentRequest,
-    ComponentSource, ComponentStatus, ComponentStore, InstallRecord, ResolvedComponent,
+    plugin_component_id, resolve_component, ComponentError, ComponentInstaller, ComponentInventory,
+    ComponentRequest, ComponentSource, ComponentStatus, ComponentStore, InstallRecord,
+    ResolvedComponent,
 };
 
 pub use code_context::fold::{
@@ -42,9 +43,9 @@ pub use computer::{
     DRIVER_SESSION_IDLE_TTL_MS, MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,
 };
 pub use remote_tool::{
-    resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure, RemoteToolMcpConfig,
-    RemoteToolMcpProfile, RemoteToolMcpTransport, RemoteToolOutcome, RemoteToolSpec,
-    SharedRemoteToolClient, SshWrapperClient,
+    namespaced_tool_id, resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure,
+    RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport, RemoteToolOutcome,
+    RemoteToolSpec, SharedRemoteToolClient, SshWrapperClient,
 };
 pub use transport::{
     breaker_for, get_json, http_client, origin_of, parse_health, pick_loopback_port, post_json,

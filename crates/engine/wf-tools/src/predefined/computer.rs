@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use wf_integration::ComputerConfig;
-use wf_types::tool::{Tool, ToolExposure, ToolMetadata, ToolRiskLevel, ToolType};
+use wf_types::tool::{Tool, ToolExposure, ToolMetadata, ToolType};
 
 use crate::error::{ToolError, ToolResult};
 use crate::executor::StatelessAsyncHandler;
@@ -536,6 +536,7 @@ pub fn register_computer_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wf_types::tool::ToolRiskLevel;
 
     fn info(name: &str, schema: Value) -> McpToolInfo {
         McpToolInfo {

@@ -315,12 +315,30 @@ mod tests {
     fn write_stub(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, body).expect("write stub");
+        // Durable write before chmod+exec: a plain close leaves the
+        // visibility window to filesystem timing, which a full parallel
+        // suite has turned into a spawn-time `ETXTBSY` often enough to
+        // matter for CI. `sync_all` closes that window explicitly.
+        let mut file = std::fs::File::create(&path).expect("create stub");
+        std::io::Write::write_all(&mut file, body.as_bytes()).expect("write stub");
+        file.sync_all().expect("flush stub");
+        drop(file);
         let mut permissions = std::fs::metadata(&path).expect("stat stub").permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(&path, permissions).expect("chmod stub");
         path
     }
+
+    /// Process-wide spawn gate for stub tests. Every stub below is
+    /// written and executed within microseconds; under a full parallel
+    /// suite this box has produced `ETXTBSY` on spawn, which never
+    /// reproduces with the test alone. Serializing the handful of
+    /// stub-spawning tests removes the storm deterministically instead
+    /// of relying on filesystem timing. The watchdog tests dominate the
+    /// hold time and they are tens of milliseconds, so the cost is
+    /// negligible. Precedent: the SDK's `TEST_LOCK`.
+    #[cfg(unix)]
+    static SPAWN_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[cfg(unix)]
     fn stub_dir() -> tempfile::TempDir {
@@ -353,6 +371,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn list_tools_decodes_the_catalogue() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(dir.path(), "ssh-wrapper", &list_stub_body());
         let specs = client_for(&binary).list_tools().await.expect("list works");
@@ -364,6 +383,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn run_tool_returns_the_envelope() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(dir.path(), "ssh-wrapper", &run_ok_stub_body());
         let outcome = client_for(&binary)
@@ -382,6 +402,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn run_tool_sends_args_over_stdin() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(
             dir.path(),
@@ -453,6 +474,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn nonzero_exit_is_an_invocation_failure() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(
             dir.path(),
@@ -472,6 +494,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn undecodable_stdout_is_a_protocol_error() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(
             dir.path(),
@@ -489,6 +512,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn watchdog_timeout_kills_the_child() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(dir.path(), "ssh-wrapper", "#!/bin/sh\nsleep 30\n");
         let client = SshWrapperClient::new(RemoteToolConfig {
@@ -555,6 +579,7 @@ echo '[{"name":"exec","description":"run","inputSchema":{"type":"object"},"riskL
     #[cfg(unix)]
     #[tokio::test]
     async fn cancellation_aborts_the_wait() {
+        let _spawn_gate = SPAWN_GATE.lock().await;
         let dir = stub_dir();
         let binary = write_stub(dir.path(), "ssh-wrapper", "#!/bin/sh\nsleep 30\n");
         let client = SshWrapperClient::new(RemoteToolConfig {

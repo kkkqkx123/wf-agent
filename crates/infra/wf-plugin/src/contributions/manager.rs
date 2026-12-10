@@ -18,6 +18,8 @@ use crate::error::{PluginError, PluginResult};
 
 #[path = "manager/content.rs"]
 mod content;
+#[path = "manager/integration.rs"]
+mod integration;
 #[path = "manager/llm.rs"]
 mod llm;
 #[path = "manager/middleware.rs"]

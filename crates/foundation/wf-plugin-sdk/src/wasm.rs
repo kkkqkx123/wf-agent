@@ -109,6 +109,14 @@ pub struct WasmContributionDecl {
     /// Declarative tool descriptions (`wf_types::tool_description::ToolDescriptionData`).
     #[serde(default)]
     pub tool_descriptions: Vec<serde_json::Value>,
+    /// Declarative external integration backends contributed by the guest.
+    /// Each entry is a `PluginIntegrationBackend` JSON document; entries
+    /// validate through the same registrar as manifest declarations.
+    /// Execution stays on the paired tool contributions, so sandboxed
+    /// guests may declare backends while network execution remains
+    /// native-gated at the bridge.
+    #[serde(default)]
+    pub integration_backends: Vec<crate::contributions::PluginIntegrationBackend>,
 }
 
 /// One middleware registration declared by a wasm guest.
@@ -151,5 +159,16 @@ mod tests {
         assert!(text.contains("demo"));
         let back: WasmHookInput = serde_json::from_str(&text).expect("deserialize");
         assert_eq!(back.plugin_id, "demo");
+    }
+
+    #[test]
+    fn decl_carries_integration_backends() {
+        let raw = r#"{"integration_backends":[{"name":"jira","transport":{"kind":"endpoint","url":"https://jira.example.com"},"timeout_ms":5000}]}"#;
+        let decl: WasmContributionDecl = serde_json::from_str(raw).expect("parse decl");
+        assert_eq!(decl.integration_backends.len(), 1);
+        let backend = &decl.integration_backends[0];
+        assert_eq!(backend.name, "jira");
+        assert_eq!(backend.effective_prefix(), "jira_");
+        backend.validate().expect("backend validates");
     }
 }

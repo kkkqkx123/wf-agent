@@ -101,6 +101,13 @@ pub async fn init_plugins(
 
     let registry = Arc::new(wf_plugin::PluginRegistry::new());
     let contribution_manager = Arc::new(wf_plugin::ContributionManager::new());
+    let integration = crate::plugin_bridge::integration::IntegrationHost {
+        policy: crate::plugin_bridge::integration::IntegrationPolicy {
+            enabled: config.integration_enabled,
+            allow: config.integration_allowlist.clone(),
+        },
+        supervisor: Arc::new(crate::plugin_bridge::integration::IntegrationSupervisor::new()),
+    };
     let bridge: Option<Arc<dyn wf_plugin::ContributionBridge>> =
         Some(Arc::new(crate::plugin_bridge::WfPluginBridge::new(
             registries,
@@ -109,6 +116,7 @@ pub async fn init_plugins(
             hook_registry,
             registry.clone(),
             retrieval_extensions,
+            integration,
         )));
 
     let event_bus = wf_core::EventBus::new(256);

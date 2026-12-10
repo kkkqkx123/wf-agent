@@ -268,6 +268,11 @@ pub(crate) async fn fetch_component_declaration(
             .into_iter()
             .filter_map(|s| serde_json::from_str(&s).ok())
             .collect(),
+        integration_backends: decl
+            .integration_backends
+            .into_iter()
+            .filter_map(|s| serde_json::from_str(&s).ok())
+            .collect(),
     };
     inner.pool.release(session, healthy).await;
     Ok(mapped)

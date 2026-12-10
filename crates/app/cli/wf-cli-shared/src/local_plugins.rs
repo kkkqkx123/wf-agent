@@ -27,8 +27,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use wf_plugin_sdk::{
-    PluginCliCommand, PluginCompletionSource, PluginManifest, PluginMarkdownRule,
-    PluginSettingField, PluginToolSummary,
+    PluginCliCommand, PluginCompletionSource, PluginIntegrationBackend, PluginManifest,
+    PluginMarkdownRule, PluginSettingField, PluginToolSummary,
 };
 
 use crate::error::{CliError, CliResult};
@@ -44,6 +44,10 @@ pub struct LocalPluginScan {
     pub settings: Vec<PluginSettingField>,
     pub tool_summaries: Vec<PluginToolSummary>,
     pub markdown_rules: Vec<PluginMarkdownRule>,
+    /// Validated external integration backends. Local shells never
+    /// execute them; the scan only admits descriptors the server would
+    /// admit, so authors catch manifest mistakes without a server round.
+    pub integration_backends: Vec<PluginIntegrationBackend>,
     pub notices: Vec<String>,
     /// Content fingerprint over the loaded manifests; shells compare it
     /// for equality the same way they compare snapshot revisions.
@@ -422,6 +426,26 @@ fn collect_manifest(manifest: &PluginManifest, plugin_dir: &Path, scan: &mut Loc
             )),
         }
     }
+    if !manifest.integration_backends.is_empty()
+        && !manifest
+            .permissions
+            .contains(&PluginPermission::Integration)
+    {
+        scan.notices.push(format!(
+            "ignoring integration backends in '{}': manifest lacks the integration permission",
+            plugin_dir.display()
+        ));
+        return;
+    }
+    for backend in &manifest.integration_backends {
+        match backend.validate() {
+            Ok(()) => scan.integration_backends.push(backend.clone()),
+            Err(e) => scan.notices.push(format!(
+                "ignoring invalid integration backend in '{}': {e}",
+                plugin_dir.display()
+            )),
+        }
+    }
 }
 
 fn read_approvals(path: &Path) -> HashMap<String, u64> {
@@ -648,6 +672,54 @@ mod tests {
         assert_eq!(snapshot.commands[0].id, "local.run");
         assert_eq!(snapshot.commands[0].slash_name.as_deref(), Some("localrun"));
         assert_eq!(snapshot.completions[0].items.len(), 1);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    fn backend_toml() -> String {
+        "[[integration_backends]]\nname = \"local-tickets\"\ntool_prefix = \"tickets_\"\n\
+         timeout_ms = 5000\n[integration_backends.transport]\nkind = \"endpoint\"\n\
+         url = \"https://tickets.example.com\"\n"
+            .to_string()
+    }
+
+    #[test]
+    fn global_scan_collects_valid_integration_backends() {
+        let root = std::env::temp_dir().join(format!(
+            "wf-local-integration-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let global = root.join("global");
+        let manifest = manifest_toml("").replace(
+            "permissions = [\"cli_ui\"]\n",
+            "permissions = [\"integration\"]\n",
+        ) + &backend_toml();
+        write_plugin(&global, "good", &manifest);
+        let scan = scan_local_plugins(Some(&global), None, None);
+        assert!(scan.notices.is_empty());
+        assert_eq!(scan.integration_backends.len(), 1);
+        assert_eq!(scan.integration_backends[0].effective_prefix(), "tickets_");
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn integration_backends_without_permission_are_skipped() {
+        let root = std::env::temp_dir().join(format!(
+            "wf-local-integration-noperm-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let global = root.join("global");
+        let manifest = manifest_toml("") + &backend_toml();
+        write_plugin(&global, "noperm", &manifest);
+        let scan = scan_local_plugins(Some(&global), None, None);
+        assert!(scan.integration_backends.is_empty());
+        assert_eq!(scan.notices.len(), 1);
+        assert!(scan.notices[0].contains("integration"));
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 

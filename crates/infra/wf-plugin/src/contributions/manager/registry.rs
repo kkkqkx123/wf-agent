@@ -47,6 +47,10 @@ pub struct ContributionManager {
     pub(crate) trigger_registry: Registry<String, Arc<TriggerTemplate>>,
     pub(crate) tool_description_registry: Registry<String, Arc<ToolDescriptionData>>,
     pub(crate) tool_registry: Registry<String, Arc<ToolDef>>,
+    /// Named external integration backends (subprocess or endpoint plus
+    /// the tool prefix exposed for it). The bridge validates one backend
+    /// per tool set; execution stays on the paired tool contributions.
+    pub(crate) integration_backend_registry: Registry<String, Arc<PluginIntegrationBackend>>,
     pub(crate) text_analyzer_registry: Registry<String, Arc<dyn PluginTextAnalyzer>>,
     pub(crate) vector_encoding_registry: Registry<String, Arc<dyn PluginVectorEncoding>>,
     pub(crate) metadata_extractor_registry: Registry<String, Arc<dyn PluginMetadataExtractor>>,
@@ -97,6 +101,7 @@ impl ContributionManager {
             trigger_registry: Registry::new(),
             tool_description_registry: Registry::new(),
             tool_registry: Registry::new(),
+            integration_backend_registry: Registry::new(),
             text_analyzer_registry: Registry::new(),
             vector_encoding_registry: Registry::new(),
             metadata_extractor_registry: Registry::new(),
@@ -160,6 +165,8 @@ impl ContributionManager {
         self.tool_description_registry
             .unregister_by_plugin(plugin_id);
         self.tool_registry.unregister_by_plugin(plugin_id);
+        self.integration_backend_registry
+            .unregister_by_plugin(plugin_id);
         self.text_analyzer_registry.unregister_by_plugin(plugin_id);
         self.vector_encoding_registry
             .unregister_by_plugin(plugin_id);
@@ -322,6 +329,11 @@ impl ContributionManager {
         for (key, owner) in self.all_tools() {
             if owner == plugin_id {
                 records.push((ContributionType::Tool.as_str().into(), key));
+            }
+        }
+        for (key, owner) in self.all_integration_backends() {
+            if owner == plugin_id {
+                records.push((ContributionType::IntegrationBackend.as_str().into(), key));
             }
         }
         for (key, owner) in self.all_text_analyzers() {

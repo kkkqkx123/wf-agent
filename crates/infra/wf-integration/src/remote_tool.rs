@@ -19,4 +19,4 @@ pub use config::{
 pub use error::RemoteToolError;
 pub use mcp::{RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport};
 pub use path::resolve_remote_path;
-pub use types::{RemoteToolFailure, RemoteToolOutcome, RemoteToolSpec};
+pub use types::{namespaced_tool_id, RemoteToolFailure, RemoteToolOutcome, RemoteToolSpec};

@@ -19,6 +19,28 @@ pub struct RemoteToolSpec {
     pub risk_level: String,
 }
 
+impl RemoteToolSpec {
+    /// Namespaced copy for exposing one backend's catalogue under a host
+    /// prefix (for example a plugin integration backend's tool prefix).
+    /// The description keeps the origin visible so audit can tell which
+    /// backend a tool came from.
+    pub fn namespaced(&self, prefix: &str, backend: &str) -> Self {
+        Self {
+            name: namespaced_tool_id(prefix, &self.name),
+            description: format!("{} [{}]", self.description, backend),
+            input_schema: self.input_schema.clone(),
+            risk_level: self.risk_level.clone(),
+        }
+    }
+}
+
+/// Tool id for one backend tool under a host prefix. The prefix is
+/// prepended verbatim; callers pass the effective prefix (trailing
+/// separator included) so namespacing stays a pure string rule.
+pub fn namespaced_tool_id(prefix: &str, name: &str) -> String {
+    format!("{prefix}{name}")
+}
+
 /// Tool-level failure inside an otherwise successful call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -108,5 +130,20 @@ mod tests {
         }))
         .expect("spec decodes");
         assert_eq!(spec.risk_level, "execute");
+    }
+
+    #[test]
+    fn namespaced_specs_keep_origin_and_schema() {
+        let spec = RemoteToolSpec {
+            name: "exec".to_string(),
+            description: "run".to_string(),
+            input_schema: serde_json::json!({ "type": "object" }),
+            risk_level: "execute".to_string(),
+        };
+        let namespaced = spec.namespaced("jira_", "jira");
+        assert_eq!(namespaced.name, "jira_exec");
+        assert_eq!(namespaced_tool_id("jira_", "exec"), "jira_exec");
+        assert!(namespaced.description.contains("[jira]"));
+        assert_eq!(namespaced.input_schema, spec.input_schema);
     }
 }

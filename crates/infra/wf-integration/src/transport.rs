@@ -102,6 +102,26 @@ impl Default for ServiceTransport {
 }
 
 impl ServiceTransport {
+    /// Endpoint-first transport for externally described backends (for
+    /// example plugin-contributed integrations): an absolute base URL
+    /// with the configured call budget, no managed process involved.
+    pub fn for_endpoint(url: impl Into<String>, timeout_ms: u64) -> Self {
+        Self {
+            base_url: Some(url.into()),
+            timeout_ms: timeout_ms.max(1),
+            ..Default::default()
+        }
+    }
+
+    /// Declared credential source: the environment variable name whose
+    /// value authenticates every channel of this transport. `None` means
+    /// the transport carries no credential.
+    pub fn credential_env_name(&self) -> Option<&str> {
+        self.auth_token_env
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
     /// Configured base URL with surrounding whitespace and trailing slashes
     /// removed. Only meaningful for external transport.
     pub fn normalized_base_url(&self) -> Option<String> {
@@ -145,14 +165,12 @@ impl ServiceTransport {
             return Ok(None);
         }
         let value = std::env::var(name).map_err(|_| {
-            format!(
-                "code-context credential is not resolvable: environment variable {name} is not set"
-            )
+            format!("service credential is not resolvable: environment variable {name} is not set")
         })?;
         let value = value.trim();
         if value.is_empty() {
             return Err(format!(
-                "code-context credential is not resolvable: environment variable {name} is empty"
+                "service credential is not resolvable: environment variable {name} is empty"
             ));
         }
         Ok(Some(value.to_string()))
@@ -332,7 +350,7 @@ pub fn http_client(timeout_ms: u64, auth_token: Option<&str>) -> Result<reqwest:
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(token) = auth_token {
         let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| "code-context credential is not a valid header value".to_string())?;
+            .map_err(|_| "service credential is not a valid header value".to_string())?;
         value.set_sensitive(true);
         headers.insert(reqwest::header::AUTHORIZATION, value);
     }
@@ -460,7 +478,7 @@ async fn send_json(
         }
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ServiceError::credential(format!(
-                "code-context credential or project scope was refused (status {status}) at {url}; check the configured token and its project scope"
+                "service credential was refused (status {status}) at {url}; check the configured token"
             )));
         }
         return Err(ServiceError::rejected(format!(
@@ -559,7 +577,7 @@ pub async fn probe_health(
             || response.status() == reqwest::StatusCode::FORBIDDEN
         {
             return Err(ServiceError::credential(format!(
-                "code-context health probe was refused with status {} at {url}; check the configured token and its project scope",
+                "service health probe was refused with status {} at {url}; check the configured token",
                 response.status()
             )));
         }
@@ -625,6 +643,18 @@ mod tests {
     fn health_payload_without_verdict_is_a_protocol_error() {
         let error = parse_health(&serde_json::json!({ "status": "ok" })).unwrap_err();
         assert_eq!(error.kind, ServiceErrorKind::Protocol);
+    }
+
+    #[test]
+    fn endpoint_transport_carries_no_managed_process() {
+        let transport = ServiceTransport::for_endpoint("https://tools.example.com", 5_000);
+        assert_eq!(transport.transport_mode, TransportMode::External);
+        assert_eq!(
+            transport.normalized_base_url().as_deref(),
+            Some("https://tools.example.com")
+        );
+        assert!(transport.credential_env_name().is_none());
+        assert!(!transport.component_request().id.is_empty());
     }
 
     #[test]

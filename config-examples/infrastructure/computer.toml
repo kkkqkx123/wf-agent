@@ -15,8 +15,11 @@ backend = "desktop"                     # desktop (stdio) | container (HTTP /mcp
 
 # Desktop transport: the driver executable.
 binary = "cua-driver"                   # absolute path pins it; a bare name is a fallback only
-component = "cua-driver"                # component store id; "" disables the store
-component_version = "0.74.2"            # pin a version; omitted follows the store pointer
+                                        # WSL against a Windows host install: use the interop path
+                                        # "/mnt/c/Users/Administrator/AppData/Local/Programs/Cua/cua-driver/bin/cua-driver.exe"
+                                        # (a `C:\...` spelling is also accepted and translated when present)
+component = "cua-driver"                # component store id; "" disables the store (use "" with a host install)
+# component_version = "0.73.7"        # pin a version; omitted follows the store pointer
 require_component = false               # refuse the bare-name fallback
 
 # Container transport: connect to an already-running /mcp endpoint.
@@ -28,7 +31,9 @@ require_component = false               # refuse the bare-name fallback
 permission_mode = "standard"            # standard | bounded
 allow_unrestricted = false              # keeps CUA_DRIVER_DISABLE_UNRESTRICTED=1
 policy_file = "/etc/wf/cua-policy.yaml" # desktop: checked at config time; container: remote path
-telemetry = false                       # default injects DO_NOT_TRACK=1; true opts in
+telemetry = false                       # default injects DO_NOT_TRACK=1 + CUA_TELEMETRY=0; true opts in
+                                        # note: `cua-driver telemetry status` reports the persisted
+                                        # preference, not this per-process suppression
 grant_scope = "per_call"                # per_call | per_target | per_execution (wider = fewer prompts)
 
 # Observation policy.

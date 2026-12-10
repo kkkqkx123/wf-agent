@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use wf_plugin::lua::bridge;
 use wf_plugin::lua::pool;
+use wf_plugin::ContributionRegistrar;
 use wf_plugin::PluginNodeHandler;
 
 fn node_lua() -> mlua::Lua {
@@ -96,4 +97,40 @@ fn protection_hook_allows_execution_and_times_out() {
         err.to_string().contains("timed out"),
         "expected timeout error, got: {err}"
     );
+}
+
+#[test]
+fn lua_backend_table_converts_registers_and_validates() {
+    let lua = mlua::Lua::new();
+    let table: mlua::Table = lua
+        .load(
+            r#"return { name = "jira", transport = { kind = "endpoint", url = "https://jira.example.com" }, timeout_ms = 5000 }"#,
+        )
+        .eval()
+        .expect("backend table must evaluate");
+    let raw = bridge::from_lua_value(mlua::Value::Table(table));
+    let backend: wf_plugin_sdk::PluginIntegrationBackend =
+        serde_json::from_value(raw).expect("backend parses");
+    assert_eq!(backend.effective_prefix(), "jira_");
+    backend.validate().expect("backend validates");
+
+    let manager = wf_plugin::ContributionManager::new();
+    manager
+        .start_registration_with_permissions("p1", vec![wf_plugin::PluginPermission::Integration]);
+    manager
+        .as_registrar()
+        .register_integration_backend(backend)
+        .expect("backend registers");
+    assert!(manager.get_integration_backend("jira").is_some());
+}
+
+#[test]
+fn lua_backend_table_with_bad_shape_fails_loudly() {
+    let lua = mlua::Lua::new();
+    let table: mlua::Table = lua
+        .load(r#"return { name = "jira" }"#)
+        .eval()
+        .expect("table must evaluate");
+    let raw = bridge::from_lua_value(mlua::Value::Table(table));
+    assert!(serde_json::from_value::<wf_plugin_sdk::PluginIntegrationBackend>(raw).is_err());
 }

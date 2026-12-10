@@ -74,6 +74,7 @@ const CONTENT_READS: &[&str] = &[
     "clipboard_read",
     "verify_state",
     "check_permissions",
+    "debug_window_info",
 ];
 
 /// Reads whose result is a full desktop or window snapshot: the widest

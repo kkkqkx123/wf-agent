@@ -46,6 +46,9 @@ interface contributions {
         middleware: list<middleware-decl>,
         tools: list<string>,
         tool-descriptions: list<string>,
+        /// External integration backends as `PluginIntegrationBackend`
+        /// JSON documents; older guests omit them (default empty).
+        integration-backends: list<string>,
     }
 
     register: func() -> declaration;

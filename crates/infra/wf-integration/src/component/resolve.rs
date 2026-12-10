@@ -77,6 +77,27 @@ impl ComponentRequest {
             verify: false,
         }
     }
+
+    /// Request pinned to one absolute executable path: the store and
+    /// `PATH` hops are skipped, so a caller that already resolved its
+    /// material (for example a plugin-supplied binary) only asks for
+    /// validation of the path itself.
+    pub fn for_absolute(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let fallback = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self {
+            id: String::new(),
+            version: None,
+            path_override: Some(path),
+            fallback_binary: fallback,
+            require_store: false,
+            auto_install: false,
+            verify: false,
+        }
+    }
 }
 
 /// Resolve the request against the store.
@@ -145,13 +166,22 @@ fn pinned_path(request: &ComponentRequest) -> Result<Option<PathBuf>, ComponentE
     let Some(path) = request.path_override.as_deref() else {
         return Ok(None);
     };
-    if !path.is_absolute() {
+    if !path.is_absolute() && !is_windows_drive_absolute(path) {
         // A relative configured value is a bare name with a directory in it;
         // leave it to the PATH hop so the source label stays truthful.
         return Ok(None);
     }
     ensure_usable(path)?;
     Ok(Some(path.to_path_buf()))
+}
+
+fn is_windows_drive_absolute(path: &std::path::Path) -> bool {
+    let text = path.as_os_str().to_string_lossy();
+    let bytes = text.as_bytes();
+    bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 fn resolve_from_store(

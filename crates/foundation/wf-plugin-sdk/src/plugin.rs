@@ -17,8 +17,8 @@ use crate::error::{PluginError, PluginResult};
 use crate::manifest::PluginManifest;
 use crate::native::{ContributionRegistrarC, PluginContextC, WF_ABI_VERSION_V1};
 use crate::{
-    PluginCliCommand, PluginCompletionSource, PluginMarkdownRule, PluginSettingField,
-    PluginToolSummary,
+    PluginCliCommand, PluginCompletionSource, PluginIntegrationBackend, PluginMarkdownRule,
+    PluginSettingField, PluginToolSummary,
 };
 
 /// Author-side registration handle passed to [`WfNativePlugin::register`].
@@ -166,6 +166,16 @@ impl NativeRegistrar {
     /// Register a sync hook handler; dispatched on `hook`.
     pub fn register_hook_handler(&self, name: &str) {
         self.record("hook-handler", name);
+    }
+
+    /// Register a declarative external integration backend as generic JSON.
+    /// The host validates the descriptor and namespaces the backend's
+    /// tools; execution still travels through the paired tool definitions.
+    pub fn register_integration_backend(&self, backend: &PluginIntegrationBackend) {
+        self.record_json(
+            "integration-backend",
+            &serde_json::to_value(backend).unwrap_or_default(),
+        );
     }
 
     /// Register a vector encoding; dispatched on `vector-encoding`.
@@ -474,6 +484,9 @@ pub mod __private {
                 "tool-summary" => host.register_tool_summary.map(|f| f(ctx, first_ptr)),
                 "markdown-transformer" => host.register_markdown_rule.map(|f| f(ctx, first_ptr)),
                 "hook-handler" => host.register_hook_handler.map(|f| f(ctx, first_ptr)),
+                "integration-backend" => {
+                    host.register_integration_backend.map(|f| f(ctx, first_ptr))
+                }
                 _ => None,
             };
             if matches!(ok, Some(code) if code != 0) {
@@ -745,6 +758,7 @@ mod tests {
                 markdown_rules: vec![],
                 wasm: None,
                 lua: None,
+                integration_backends: vec![],
             }
         }
 
@@ -923,6 +937,7 @@ mod tests {
             "register_postprocessor",
             "register_eval_judge",
             "register_hook_handler",
+            "register_integration_backend",
             "WfContributionRegistrar",
             "wf_plugin_dispatch_handler",
         ] {

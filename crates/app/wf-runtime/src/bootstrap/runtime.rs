@@ -135,6 +135,9 @@ pub struct Runtime {
     /// backend that degraded can still explain why no browser tools are
     /// registered.
     pub(super) browser_readiness: wf_integration::SharedBrowserReadiness,
+    /// Live computer driver retained for execution-end session release and
+    /// live observability. `None` while the section is disabled or degraded.
+    pub(super) computer_driver: Option<wf_tools::predefined::computer::ComputerDriver>,
     /// Live browser driver retained for execution-end release and live
     /// observability. `None` while the section is disabled or degraded.
     pub(super) browser_driver: Option<wf_tools::predefined::browser::BrowserDriver>,

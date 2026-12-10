@@ -156,6 +156,9 @@ pub struct ApiContext {
     /// Browser-use readiness written at bootstrap. `None` keeps the
     /// diagnostics view reporting the section as absent.
     browser_readiness: Option<wf_integration::SharedBrowserReadiness>,
+    /// Live computer driver retained for execution-end session release.
+    /// `None` while the section is disabled or degraded.
+    computer_driver: Option<wf_tools::predefined::computer::ComputerDriver>,
     /// Live browser driver retained for execution-end release. `None`
     /// while the section is disabled or degraded.
     browser_driver: Option<wf_tools::predefined::browser::BrowserDriver>,
@@ -225,6 +228,7 @@ impl ApiContext {
             code_context: None,
             computer_readiness: None,
             browser_readiness: None,
+            computer_driver: None,
             browser_driver: None,
             workflow_executions: ConcurrentRegistry::new(),
             agent_loops,
@@ -537,6 +541,20 @@ impl ApiContext {
         self.browser_readiness.as_ref()
     }
 
+    /// Inject the live computer driver retained at bootstrap.
+    pub fn with_computer_driver(
+        mut self,
+        driver: wf_tools::predefined::computer::ComputerDriver,
+    ) -> Self {
+        self.computer_driver = Some(driver);
+        self
+    }
+
+    /// Live computer driver, when the backend came up.
+    pub fn computer_driver(&self) -> Option<&wf_tools::predefined::computer::ComputerDriver> {
+        self.computer_driver.as_ref()
+    }
+
     /// Inject the live browser driver retained at bootstrap.
     pub fn with_browser_driver(
         mut self,
@@ -551,12 +569,39 @@ impl ApiContext {
         self.browser_driver.as_ref()
     }
 
-    /// Best-effort browser release for one execution. Never fails: a
-    /// missing driver or space is a no-op, and finish errors only update
-    /// the shared readiness for leak debugging. The release goes through
-    /// the managed-backend lifecycle surface so every backend's host-side
-    /// release path shares one shape.
-    pub async fn release_browser_for(&self, execution_id: &str) {
+    /// Best-effort release for every managed backend attached to one
+    /// execution. Never fails: a missing driver is a no-op, and release
+    /// errors only update the shared readiness for leak debugging. Both
+    /// backends go through the managed-backend lifecycle surface so every
+    /// host-side release path shares one shape and one call site.
+    pub async fn release_managed_backends_for(&self, execution_id: &str) {
+        self.release_computer_for(execution_id).await;
+        self.release_browser_for(execution_id).await;
+    }
+
+    /// Best-effort computer release for one execution. No driver, no
+    /// session and transport failures are all no-ops for the caller; the
+    /// idle TTL remains the fallback when this best-effort release misses.
+    async fn release_computer_for(&self, execution_id: &str) {
+        let Some(driver) = self.computer_driver.clone() else {
+            return;
+        };
+        let backend: &dyn wf_tools::managed_backend::ManagedBackend = &driver;
+        backend.release_execution(execution_id).await;
+        if let Some(readiness) = self.computer_readiness.as_ref() {
+            let mut state = readiness.write().await;
+            if state.ready {
+                *state = state
+                    .clone()
+                    .with_sessions(backend.live_handle_count().await, backend.last_release());
+            }
+        }
+    }
+
+    /// Best-effort browser release for one execution, behind the unified
+    /// entry above. Kept private so no execution path can release only one
+    /// of the managed backends.
+    async fn release_browser_for(&self, execution_id: &str) {
         let Some(driver) = self.browser_driver.clone() else {
             return;
         };
@@ -565,10 +610,9 @@ impl ApiContext {
         if let Some(readiness) = self.browser_readiness.as_ref() {
             let mut state = readiness.write().await;
             if state.ready {
-                *state = state.clone().with_spaces(
-                    backend.live_handle_count().await,
-                    backend.last_release(),
-                );
+                *state = state
+                    .clone()
+                    .with_spaces(backend.live_handle_count().await, backend.last_release());
             }
         }
     }
@@ -904,8 +948,12 @@ impl ApiContext {
             .collect();
         let mut removed = self.agent_loops.cleanup_terminated().await;
         for id in &agent_ids {
-            if self.agent_loops.get(&wf_types::Id::from(id.clone())).is_none() {
-                self.release_browser_for(id).await;
+            if self
+                .agent_loops
+                .get(&wf_types::Id::from(id.clone()))
+                .is_none()
+            {
+                self.release_managed_backends_for(id).await;
             }
         }
         for key in self.workflow_executions.list() {
@@ -916,7 +964,7 @@ impl ApiContext {
                 .unwrap_or(true);
             if terminal {
                 self.workflow_executions.unregister(&key);
-                self.release_browser_for(&key).await;
+                self.release_managed_backends_for(&key).await;
                 removed += 1;
             }
         }
@@ -946,7 +994,7 @@ impl ApiContext {
                     let _ = entity.stop().await;
                 }
             }
-            self.release_browser_for(id.as_str()).await;
+            self.release_managed_backends_for(id.as_str()).await;
             self.agent_loops.abort_task(&id);
         }
 
@@ -957,7 +1005,7 @@ impl ApiContext {
                     let _ = entity.stop().await;
                 }
             }
-            self.release_browser_for(&key).await;
+            self.release_managed_backends_for(&key).await;
         }
 
         // Finally abort detached workflow `stream()` drivers and forwarders
@@ -980,5 +1028,75 @@ impl ApiContext {
         if let Some(handle) = wf_common::lock::lock_ok(self.persistence_bridge.lock()).take() {
             handle.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use wf_integration::{
+        new_browser_readiness, new_readiness, BrowserConfig, BrowserReadiness, BrowserTarget,
+        ComputerConfig, ComputerReadiness,
+    };
+    use wf_resource::registry::ResourceRegistries;
+    use wf_storage::context::StorageContext;
+    use wf_tools::mcp::connection::{McpConnectionManager, McpServerRegistry};
+
+    fn empty_computer_driver() -> wf_tools::predefined::computer::ComputerDriver {
+        let registry = Arc::new(McpServerRegistry::new());
+        let manager = Arc::new(McpConnectionManager::new(registry));
+        wf_tools::predefined::computer::ComputerDriver::new(
+            manager,
+            "computer",
+            ComputerConfig {
+                enabled: true,
+                ..ComputerConfig::default()
+            },
+        )
+    }
+
+    fn empty_browser_driver() -> wf_tools::predefined::browser::BrowserDriver {
+        let target = BrowserTarget {
+            exe: "ego-browser".to_string(),
+            server_name: None,
+        };
+        wf_tools::predefined::browser::BrowserDriver::new(target, BrowserConfig::default())
+    }
+
+    #[tokio::test]
+    async fn unified_release_touches_every_attached_backend() {
+        let computer_readiness = new_readiness();
+        *computer_readiness.write().await = ComputerReadiness::ready("desktop", 1);
+        let browser_readiness = new_browser_readiness();
+        *browser_readiness.write().await = BrowserReadiness::ready(1);
+
+        let ctx = ApiContext::new(
+            StorageContext::new_memory(),
+            Arc::new(ResourceRegistries::new()),
+        )
+        .with_computer_driver(empty_computer_driver())
+        .with_computer_readiness(computer_readiness.clone())
+        .with_browser_driver(empty_browser_driver())
+        .with_browser_readiness(browser_readiness.clone());
+
+        let computer = ctx.computer_driver().expect("computer driver");
+        let browser = ctx.browser_driver().expect("browser driver");
+
+        ctx.release_managed_backends_for("exec-none").await;
+
+        assert!(computer.last_release().is_some());
+        assert!(browser.last_release().is_some());
+        assert!(computer_readiness.read().await.last_release.is_some());
+        assert!(browser_readiness.read().await.last_release.is_some());
+    }
+
+    #[tokio::test]
+    async fn unified_release_without_backends_is_a_noop() {
+        let ctx = ApiContext::new(
+            StorageContext::new_memory(),
+            Arc::new(ResourceRegistries::new()),
+        );
+        ctx.release_managed_backends_for("exec-none").await;
     }
 }

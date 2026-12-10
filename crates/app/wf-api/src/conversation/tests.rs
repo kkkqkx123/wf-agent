@@ -150,6 +150,7 @@ async fn tree_anchors_validate_list_and_ride_the_snapshot() {
         .expect("anchor re-delete"));
 }
 
+#[tokio::test]
 async fn a_turn_lands_in_the_tree_and_stores_both_messages() {
     let ctx = make_ctx(&["hello there"]);
     let session_id = session(&ctx).await;

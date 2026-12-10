@@ -1342,7 +1342,7 @@ mod tests {
 
     #[test]
     fn integration_backend_rejects_unroutable_declarations() {
-        let mut bad = integration_backend("has space");
+        let bad = integration_backend("has space");
         assert!(bad.validate().is_err());
         let mut bad = integration_backend("jira");
         bad.transport = PluginIntegrationTransport::Subprocess {

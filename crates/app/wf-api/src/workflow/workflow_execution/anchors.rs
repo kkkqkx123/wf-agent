@@ -42,14 +42,10 @@ pub async fn anchor_execution_array(
         author,
     )
     .map_err(ApiError::Validation)?;
-    Ok(
-        wf_workflow::message_context::context_anchors(entity.variables(), &context_id)
-            .into_iter()
-            .find(|anchor| anchor.id == anchor_id)
-            .ok_or_else(|| {
-                ApiError::execution(format!("anchor '{anchor_id}' vanished after write"))
-            })?,
-    )
+    wf_workflow::message_context::context_anchors(entity.variables(), &context_id)
+        .into_iter()
+        .find(|anchor| anchor.id == anchor_id)
+        .ok_or_else(|| ApiError::execution(format!("anchor '{anchor_id}' vanished after write")))
 }
 
 /// Anchors of one execution array, oldest first.
@@ -96,10 +92,8 @@ pub async fn anchor_execution_messages(
 ) -> ApiResult<Anchor> {
     let entity = super::lifecycle::live_entity(ctx, execution_id)?;
     let context_id = array_id(context_id);
-    let (history, seqs) = wf_workflow::message_context::history_with_seqs(
-        entity.variables(),
-        &context_id,
-    );
+    let (history, seqs) =
+        wf_workflow::message_context::history_with_seqs(entity.variables(), &context_id);
     let (start_seq, end_seq) = wf_workflow::message_context::message_seq_range(
         &history,
         &seqs,

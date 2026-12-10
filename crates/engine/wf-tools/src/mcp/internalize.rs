@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(tool.id, "remote_exec");
         assert_eq!(tool.tool_type, ToolType::Stateless);
         assert_eq!(
-            tool.metadata.as_ref().and_then(|m| m.risk_level.clone()),
+            tool.metadata.as_ref().and_then(|m| m.risk_level),
             Some(ToolRiskLevel::ReadOnly)
         );
         assert!(tool.parameters.is_some());

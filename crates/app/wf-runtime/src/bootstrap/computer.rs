@@ -29,16 +29,17 @@ use wf_tools::registry::ToolRegistry;
 
 /// Assemble the computer backend and register its tools.
 ///
-/// Returns an error only for a section that is enabled and required;
-/// everything else is a warning so a half-configured desktop cannot take the
-/// whole runtime down with it.
+/// Returns the live driver when the backend came up so the host can retain
+/// it for execution-end release and live observability. A disabled or
+/// degraded section yields no driver. Only an enabled and required section
+/// that cannot come up fails; everything else degrades with a warning.
 pub async fn wire_computer_tools(
     tool_registry: &Arc<ToolRegistry>,
     config: ComputerConfig,
     readiness: &SharedComputerReadiness,
-) -> Result<(), String> {
+) -> Result<Option<ComputerDriver>, String> {
     if !config.enabled {
-        return Ok(());
+        return Ok(None);
     }
     // Record a rejected config under the same vocabulary as a driver failure,
     // so diagnostics can explain why no tools were registered.
@@ -48,7 +49,7 @@ pub async fn wire_computer_tools(
         return Err(error);
     }
     match start(tool_registry, &config, readiness).await {
-        Ok(()) => Ok(()),
+        Ok(driver) => Ok(Some(driver)),
         Err(error) => {
             // One record for both policies: `required` only changes whether
             // startup continues, not why the backend is unavailable.
@@ -66,7 +67,7 @@ pub async fn wire_computer_tools(
                 error = %error,
                 "computer-use backend unavailable; continuing without computer tools"
             );
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -76,7 +77,7 @@ async fn start(
     tool_registry: &Arc<ToolRegistry>,
     config: &ComputerConfig,
     readiness: &SharedComputerReadiness,
-) -> Result<(), ComputerError> {
+) -> Result<ComputerDriver, ComputerError> {
     let binary = match config.binary_required() {
         true => Some(resolve_binary(config).await?),
         false => None,
@@ -150,7 +151,7 @@ async fn start(
                 .unwrap_or(true)
         })
         .count();
-    let cost = estimate_computer_cost(&tools, &config);
+    let cost = estimate_computer_cost(&tools, config);
     info!(
         backend = config.backend.as_str(),
         server = %config.server_name,
@@ -185,8 +186,13 @@ async fn start(
     }
     *readiness.write().await = ComputerReadiness::ready(config.backend.as_str(), registered)
         .with_sessions(driver.active_session_count(), driver.last_release())
-        .with_cost(cost.direct, cost.discoverable, cost.excluded, cost.est_tokens);
-    Ok(())
+        .with_cost(
+            cost.direct,
+            cost.discoverable,
+            cost.excluded,
+            cost.est_tokens,
+        );
+    Ok(driver)
 }
 
 /// The failure an operator can act on: which phase ran out, over which
@@ -240,7 +246,7 @@ async fn resolve_binary(config: &ComputerConfig) -> Result<String, ComputerError
 mod tests {
     use super::*;
 
-    async fn wire(config: ComputerConfig) -> Result<(), String> {
+    async fn wire(config: ComputerConfig) -> Result<Option<ComputerDriver>, String> {
         let registry = Arc::new(ToolRegistry::new());
         let readiness = wf_integration::new_readiness();
         wire_computer_tools(&registry, config, &readiness).await
@@ -248,20 +254,24 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_section_registers_nothing() {
-        wire(ComputerConfig::default()).await.expect("no-op");
+        let driver = wire(ComputerConfig::default()).await.expect("no-op");
+        assert!(driver.is_none());
     }
 
     #[tokio::test]
     async fn an_invalid_section_fails_regardless_of_required() {
-        let error = wire(ComputerConfig {
+        let result = wire(ComputerConfig {
             enabled: true,
             required: false,
             backend: ComputerBackend::Container,
             url: None,
             ..ComputerConfig::default()
         })
-        .await
-        .expect_err("invalid config");
+        .await;
+        let error = match result {
+            Ok(_) => panic!("invalid config"),
+            Err(error) => error,
+        };
         assert!(error.contains("url is required"), "{error}");
     }
 
@@ -272,7 +282,7 @@ mod tests {
         // why, so the diagnostics surface can answer later.
         let registry = Arc::new(ToolRegistry::new());
         let readiness = wf_integration::new_readiness();
-        wire_computer_tools(
+        let driver = wire_computer_tools(
             &registry,
             ComputerConfig {
                 enabled: true,
@@ -285,6 +295,7 @@ mod tests {
         )
         .await
         .expect("optional backend degrades");
+        assert!(driver.is_none());
         let state = readiness.read().await;
         assert!(state.enabled);
         assert!(!state.ready);
@@ -300,15 +311,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_required_section_fails_with_a_repair_hint() {
-        let error = wire(ComputerConfig {
+        let result = wire(ComputerConfig {
             enabled: true,
             required: true,
             binary: "/nonexistent/cua-driver".to_string(),
             component: String::new(),
             ..ComputerConfig::default()
         })
-        .await
-        .expect_err("required backend must fail");
+        .await;
+        let error = match result {
+            Ok(_) => panic!("required backend must fail"),
+            Err(error) => error,
+        };
         assert!(error.contains("required"), "{error}");
         assert!(error.contains("required = false"), "{error}");
     }
@@ -335,7 +349,7 @@ mod tests {
         let addr = silent_endpoint();
         let budget_ms: u64 = 400;
         let started = std::time::Instant::now();
-        let error = wire(ComputerConfig {
+        let result = wire(ComputerConfig {
             enabled: true,
             required: true,
             backend: ComputerBackend::Container,
@@ -343,8 +357,11 @@ mod tests {
             startup_timeout_ms: budget_ms,
             ..ComputerConfig::default()
         })
-        .await
-        .expect_err("a silent endpoint must fail");
+        .await;
+        let error = match result {
+            Ok(_) => panic!("a silent endpoint must fail"),
+            Err(error) => error,
+        };
         let elapsed = started.elapsed();
         // The message has to name the phase, the target and the budget; an
         // operator reading one log line should not have to guess which of the

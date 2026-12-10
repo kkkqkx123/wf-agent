@@ -1308,7 +1308,6 @@ mod tests {
 
     #[tokio::test]
     async fn linear_anchor_crud_projects_and_forks_with_remap() {
-        use std::collections::HashMap;
         use wf_types::message::{Message, MessageContentValue, MessageRole};
         let (ctx, _mock) = make_ctx(&[]);
         crate::conversation::store::record_session(&ctx, "anchored", None, None, None)
@@ -1418,6 +1417,7 @@ mod tests {
         );
     }
 
+    #[tokio::test]
     async fn cancel_chat_turn_aborts_the_registered_driver() {
         let (ctx, _mock) = make_ctx(&["answer"]);
         let pending = tokio::spawn(std::future::pending::<()>());
@@ -1436,7 +1436,7 @@ mod tests {
                 .await
                 .expect("tree session created");
         let source_id = tree.session_id.to_string();
-        async fn settle(ctx: &Arc<ApiContext>, session_id: &str) {
+        async fn settle(session_id: &str) {
             for _ in 0..400 {
                 let idle = crate::conversation::runtime::runtime_for(session_id)
                     .inflight()
@@ -1460,7 +1460,7 @@ mod tests {
             )
             .await
             .expect("turn accepted");
-            settle(&ctx, &source_id).await;
+            settle(&source_id).await;
         }
         let forked_id = super::fork_tree_session(&ctx, &source_id, None, None)
             .await

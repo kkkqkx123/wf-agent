@@ -594,8 +594,8 @@ pub fn conversation_tree_from_snapshot(
     }
 
     Some(wf_types::ConversationTree {
-        id: tree_id.into(),
-        session_id: session_id.into(),
+        id: tree_id,
+        session_id,
         kind: wf_types::TreeKind::Session,
         root: wf_types::CONVERSATION_ROOT.to_string(),
         nodes,

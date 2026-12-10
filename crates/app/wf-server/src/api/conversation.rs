@@ -908,7 +908,7 @@ async fn handle_attach(
     // A graft from another session must be visible to the same directory
     // scope, otherwise a caller could mount grafts across directories.
     if let Ok(graft) = wf_api::conversation::store::load_graft(&state.ctx, &body.graft_id).await {
-        if graft.session_id.to_string() != path.id {
+        if graft.session_id != path.id {
             if let Some(response) =
                 guard_session(&state, &scope, &graft.session_id.to_string()).await
             {

@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use simvec::VectorEngine;
 
 use crate::error::{Result, VectorError};
 use crate::filter::{FieldFilter, FilterOperator, SearchFilter};

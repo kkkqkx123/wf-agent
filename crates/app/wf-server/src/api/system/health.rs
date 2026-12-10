@@ -207,7 +207,14 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
         + snapshot.batch.count();
     let computer = match state.ctx.computer_readiness() {
         Some(handle) => {
-            let readiness = handle.read().await.clone();
+            let mut readiness = handle.read().await.clone();
+            if readiness.ready {
+                if let Some(driver) = state.ctx.computer_driver() {
+                    let backend: &dyn wf_api::ManagedBackend = driver;
+                    readiness = readiness
+                        .with_sessions(backend.live_handle_count().await, backend.last_release());
+                }
+            }
             Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))
         }
         None => None,
@@ -218,10 +225,8 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
             if readiness.ready {
                 if let Some(driver) = state.ctx.browser_driver() {
                     let backend: &dyn wf_api::ManagedBackend = driver;
-                    readiness = readiness.with_spaces(
-                        backend.live_handle_count().await,
-                        backend.last_release(),
-                    );
+                    readiness = readiness
+                        .with_spaces(backend.live_handle_count().await, backend.last_release());
                 }
             }
             Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))

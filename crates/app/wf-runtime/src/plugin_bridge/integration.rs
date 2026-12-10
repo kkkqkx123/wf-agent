@@ -254,9 +254,10 @@ impl IntegrationSupervisor {
     }
 }
 
-fn lock(
-    cell: &Mutex<HashMap<(String, String), SupervisedBackend>>,
-) -> Result<std::sync::MutexGuard<'_, HashMap<(String, String), SupervisedBackend>>, String> {
+type SupervisedBackendMap = HashMap<(String, String), SupervisedBackend>;
+type SupervisedBackendGuard<'a> = std::sync::MutexGuard<'a, SupervisedBackendMap>;
+
+fn lock(cell: &Mutex<SupervisedBackendMap>) -> Result<SupervisedBackendGuard<'_>, String> {
     cell.lock().map_err(|_| {
         "integration supervisor lock is poisoned; refusing to proceed with a half-written map"
             .to_string()

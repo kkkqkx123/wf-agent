@@ -412,15 +412,17 @@ impl Runtime {
         // here, because a model that has seen a desktop tool keeps retrying a
         // tool that silently does not exist.
         let computer_readiness = wf_integration::new_readiness();
-        if let Some(computer_config) = config.tools.computer.clone() {
+        let computer_driver = if let Some(computer_config) = config.tools.computer.clone() {
             super::computer::wire_computer_tools(
                 &tool_registry,
                 computer_config,
                 &computer_readiness,
             )
             .await
-            .map_err(crate::error::RuntimeError::Config)?;
-        }
+            .map_err(crate::error::RuntimeError::Config)?
+        } else {
+            None
+        };
 
         // Browser tools assemble after the computer backend under the same
         // failure contract: an enabled and required section that cannot
@@ -428,13 +430,9 @@ impl Runtime {
         // seen browser tools keeps retrying tools that do not exist.
         let browser_readiness = wf_integration::new_browser_readiness();
         let browser_driver = if let Some(browser_config) = config.tools.browser.clone() {
-            super::browser::wire_browser_tools(
-                &tool_registry,
-                browser_config,
-                &browser_readiness,
-            )
-            .await
-            .map_err(crate::error::RuntimeError::Config)?
+            super::browser::wire_browser_tools(&tool_registry, browser_config, &browser_readiness)
+                .await
+                .map_err(crate::error::RuntimeError::Config)?
         } else {
             None
         };
@@ -818,6 +816,7 @@ impl Runtime {
             code_context_service: Some(code_context),
             computer_readiness,
             browser_readiness,
+            computer_driver,
             browser_driver,
             presets: config.presets.clone(),
             tools: config.tools.clone(),

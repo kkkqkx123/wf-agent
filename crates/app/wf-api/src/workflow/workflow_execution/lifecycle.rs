@@ -336,7 +336,7 @@ pub async fn stream(
                 sink.failed(e.to_string()).await;
             }
         }
-        driver_ctx.release_browser_for(&driver_key).await;
+        driver_ctx.release_managed_backends_for(&driver_key).await;
         driver_ctx.execution_tasks.unregister(&driver_key);
     });
     // Track the detached driver so teardown (`ctx.shutdown_executions`) can abort it

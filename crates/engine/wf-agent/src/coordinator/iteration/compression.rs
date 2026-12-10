@@ -506,14 +506,15 @@ impl AgentIterationCoordinator {
                         };
                         drop(conversation);
                         match proof {
-                            Ok(_proof) => match crate::conversation_compression::apply_replacement(
-                                entity.conversation(),
-                                version,
-                                replacement.as_ref(),
-                            )
-                            .await
-                            {
-                                Some((_, pruned)) => {
+                            Ok(_proof) => {
+                                if let Some((_, pruned)) =
+                                    crate::conversation_compression::apply_replacement(
+                                        entity.conversation(),
+                                        version,
+                                        replacement.as_ref(),
+                                    )
+                                    .await
+                                {
                                     if !pruned.is_empty() {
                                         tracing::info!(
                                             "compaction replacement pruned {} fold segments: {:?}",
@@ -527,8 +528,7 @@ impl AgentIterationCoordinator {
                                     )
                                     .await;
                                 }
-                                None => {}
-                            },
+                            }
                             Err(e) => {
                                 tracing::warn!("compaction replacement rejected: {e}");
                             }

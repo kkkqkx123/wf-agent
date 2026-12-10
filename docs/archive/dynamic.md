@@ -72,7 +72,7 @@ computer（desktop MCP 驱动）与 browser（ego-lite CLI 脚本执行器）两
 
 | 位置 | 派发类型 | 必要性 |
 | --- | --- | --- |
-| `wf-api/src/infra/context.rs` | `&dyn ManagedBackend`（`release_browser_for` 收尾委托） | 执行结束收尾统一入口，避免为两种后端各写一份同型委托 |
+| `wf-api/src/infra/context.rs` | `&dyn ManagedBackend`（统一收尾入口内 computer/browser 两处委托） | 执行结束收尾统一入口，避免为两种后端各写一份同型委托 |
 | `wf-server/src/api/system/health.rs` | `&dyn ManagedBackend`（健康快照读取在管计数与最近收尾） | 可观测口径统一，新增托管后端即插即用 |
 | `wf-tools/src/managed_backend.rs` | `&dyn ManagedBackend`（测试断言统一面） | 验证实现行为与直接调用一致 |
 

@@ -48,7 +48,8 @@ pub async fn run(
                 &output.conversation,
             )
             .await;
-            ctx.release_browser_for(&output.agent_loop_id.to_string()).await;
+            ctx.release_managed_backends_for(&output.agent_loop_id.to_string())
+                .await;
             Ok(output)
         }
         Err(e) => {
@@ -66,7 +67,8 @@ pub async fn run(
                 let record = wf_agent::build_agent_execution(&entity).await;
                 ctx.state_manager.persist_agent(&record).await;
             }
-            ctx.release_browser_for(agent_loop_id.as_str()).await;
+            ctx.release_managed_backends_for(agent_loop_id.as_str())
+                .await;
             Err(e)
         }
     }

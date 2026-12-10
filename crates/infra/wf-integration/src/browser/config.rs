@@ -272,8 +272,10 @@ mod tests {
 
     #[test]
     fn server_name_follows_the_cli_spelling_rules() {
-        let mut config = BrowserConfig::default();
-        config.server_name = Some("  ".to_string());
+        let mut config = BrowserConfig {
+            server_name: Some("  ".to_string()),
+            ..BrowserConfig::default()
+        };
         assert!(config.validate().is_err());
         config.server_name = Some("app-a".to_string());
         assert!(config.validate().is_ok());

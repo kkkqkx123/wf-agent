@@ -114,6 +114,9 @@ impl Runtime {
             // Same instance the bootstrap wrote: diagnostics must report the
             // decision that was actually made, not a second probe.
             ctx = ctx.with_computer_readiness(self.computer_readiness.clone());
+            if let Some(driver) = &self.computer_driver {
+                ctx = ctx.with_computer_driver(driver.clone());
+            }
             ctx = ctx.with_browser_readiness(self.browser_readiness.clone());
             if let Some(driver) = &self.browser_driver {
                 ctx = ctx.with_browser_driver(driver.clone());

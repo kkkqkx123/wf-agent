@@ -81,9 +81,9 @@ impl InteractiveController {
                 session_id: session_id.clone(),
                 turn_id: turn_id.clone(),
             });
-            let _ = tx.send(InteractiveEvent::Notice(format!(
-                "tree turn running (leaf moves on settle)"
-            )));
+            let _ = tx.send(InteractiveEvent::Notice(
+                "tree turn running (leaf moves on settle)".to_string(),
+            ));
             let stream = match client
                 .get_stream(&wf_client::sse::endpoints::chat_session_stream(&session_id))
                 .await

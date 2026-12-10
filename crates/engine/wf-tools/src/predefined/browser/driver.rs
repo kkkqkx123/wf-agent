@@ -30,11 +30,23 @@ pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// one spelling.
 pub use crate::approval::BROWSER_GRANT_SCOPE_KEY;
 
-/// Outcome of one finished script process.
+/// Outcome of one finished script process. Script output arrives on
+/// stderr with this binary while stdout stays empty; the accessor below
+/// prefers the script channel and falls back to stdout.
 struct ScriptOutput {
     stdout: String,
     stderr: String,
     success: bool,
+}
+
+/// Script text for one finished process, preferring the channel the
+/// binary actually writes to.
+fn script_text(output: &ScriptOutput) -> &str {
+    if output.stderr.trim().is_empty() {
+        output.stdout.as_str()
+    } else {
+        output.stderr.as_str()
+    }
 }
 
 /// Live handle to one browser backend.
@@ -163,9 +175,10 @@ impl BrowserDriver {
                 first_non_empty(single_line(&output.stderr), single_line(&output.stdout)),
             ));
         }
-        let (text, _) = script::clip_stdout(&output.stdout, self.config.stdout_max_chars);
+        let channel = script_text(&output);
+        let (text, _) = script::clip_stdout(channel, self.config.stdout_max_chars);
         let mut blocks = vec![json!({ "type": "text", "text": text })];
-        blocks.extend(self.collect_images(&output.stdout));
+        blocks.extend(self.collect_images(channel));
         Ok(success_payload(blocks))
     }
 
@@ -194,7 +207,7 @@ impl BrowserDriver {
                 ),
             });
         }
-        let Some(space_id) = script::parse_space_id(&output.stdout) else {
+        let Some(space_id) = script::parse_space_id(script_text(&output)) else {
             return Err(ToolError::ExecutionFailed {
                 tool_id: BROWSER_RUN_TOOL.to_string(),
                 reason: "browser task space creation printed no space id".to_string(),

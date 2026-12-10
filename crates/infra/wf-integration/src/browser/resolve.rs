@@ -135,6 +135,12 @@ async fn run_nodejs_eval(
             ),
         });
     }
+    // Script output arrives on stderr with this binary; stdout stays empty.
+    // Read the script channel first so a future stream swap stays compatible.
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if stderr.contains(READY_PROBE_OUTPUT) {
+        return Ok(stderr);
+    }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

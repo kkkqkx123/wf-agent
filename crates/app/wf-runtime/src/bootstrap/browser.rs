@@ -22,16 +22,17 @@ use wf_tools::registry::ToolRegistry;
 
 /// Assemble the browser backend and register its tools.
 ///
-/// Returns an error only for a section that is enabled and required;
-/// everything else is a warning so a half-configured browser cannot take
-/// the whole runtime down with it.
+/// Returns the live driver when the backend came up so the host can retain
+/// it for execution-end release and live observability. A disabled or
+/// degraded section yields no driver. Only an enabled and required section
+/// that cannot come up fails; everything else degrades with a warning.
 pub async fn wire_browser_tools(
     tool_registry: &Arc<ToolRegistry>,
     config: BrowserConfig,
     readiness: &SharedBrowserReadiness,
-) -> Result<(), String> {
+) -> Result<Option<BrowserDriver>, String> {
     if !config.enabled {
-        return Ok(());
+        return Ok(None);
     }
     if let Err(error) = config.validate() {
         let state = BrowserReadiness::failed(format!("Config: {error}"));
@@ -39,7 +40,7 @@ pub async fn wire_browser_tools(
         return Err(error);
     }
     match start(tool_registry, &config, readiness).await {
-        Ok(()) => Ok(()),
+        Ok(driver) => Ok(Some(driver)),
         Err(error) => {
             *readiness.write().await = BrowserReadiness::failed(format!(
                 "{}: {error}",
@@ -55,7 +56,7 @@ pub async fn wire_browser_tools(
                 error = %error,
                 "browser backend unavailable; continuing without browser tools"
             );
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -65,7 +66,7 @@ async fn start(
     tool_registry: &Arc<ToolRegistry>,
     config: &BrowserConfig,
     readiness: &SharedBrowserReadiness,
-) -> Result<(), BrowserError> {
+) -> Result<BrowserDriver, BrowserError> {
     let exe = resolve_binary(config).await?;
     let target = browser_target(config, Some(&exe))?;
 
@@ -86,7 +87,7 @@ async fn start(
     );
     *readiness.write().await =
         BrowserReadiness::ready(registered).with_spaces(driver.spaces_count().await, None);
-    Ok(())
+    Ok(driver)
 }
 
 /// Resolve the browser executable through the component store, then `PATH`.
@@ -121,7 +122,7 @@ async fn resolve_binary(config: &BrowserConfig) -> Result<String, BrowserError> 
 mod tests {
     use super::*;
 
-    async fn wire(config: BrowserConfig) -> Result<(), String> {
+    async fn wire(config: BrowserConfig) -> Result<Option<BrowserDriver>, String> {
         let registry = Arc::new(ToolRegistry::new());
         let readiness = wf_integration::new_browser_readiness();
         wire_browser_tools(&registry, config, &readiness).await
@@ -129,19 +130,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_section_registers_nothing() {
-        wire(BrowserConfig::default()).await.expect("no-op");
+        assert!(wire(BrowserConfig::default()).await.expect("no-op").is_none());
     }
 
     #[tokio::test]
     async fn an_invalid_section_fails_regardless_of_required() {
-        let error = wire(BrowserConfig {
+        let result = wire(BrowserConfig {
             enabled: true,
             required: false,
             binary: "  ".to_string(),
             ..BrowserConfig::default()
         })
-        .await
-        .expect_err("invalid config");
+        .await;
+        let error = match result {
+            Ok(_) => panic!("invalid config"),
+            Err(error) => error,
+        };
         assert!(error.contains("binary"), "{error}");
     }
 
@@ -174,15 +178,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_required_section_fails_with_a_repair_hint() {
-        let error = wire(BrowserConfig {
+        let result = wire(BrowserConfig {
             enabled: true,
             required: true,
             binary: "/nonexistent/ego-browser".to_string(),
             component: String::new(),
             ..BrowserConfig::default()
         })
-        .await
-        .expect_err("required backend must fail");
+        .await;
+        let error = match result {
+            Ok(_) => panic!("required backend must fail"),
+            Err(error) => error,
+        };
         assert!(error.contains("required"), "{error}");
         assert!(error.contains("required = false"), "{error}");
     }

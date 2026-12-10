@@ -427,15 +427,17 @@ impl Runtime {
         // reach its browser fails startup here, because a model that has
         // seen browser tools keeps retrying tools that do not exist.
         let browser_readiness = wf_integration::new_browser_readiness();
-        if let Some(browser_config) = config.tools.browser.clone() {
+        let browser_driver = if let Some(browser_config) = config.tools.browser.clone() {
             super::browser::wire_browser_tools(
                 &tool_registry,
                 browser_config,
                 &browser_readiness,
             )
             .await
-            .map_err(crate::error::RuntimeError::Config)?;
-        }
+            .map_err(crate::error::RuntimeError::Config)?
+        } else {
+            None
+        };
 
         if let Some(ref metrics) = metrics {
             tool_registry.set_tool_metrics(metrics.registry().tool());
@@ -816,6 +818,7 @@ impl Runtime {
             code_context_service: Some(code_context),
             computer_readiness,
             browser_readiness,
+            browser_driver,
             presets: config.presets.clone(),
             tools: config.tools.clone(),
             limits: config.limits.clone(),

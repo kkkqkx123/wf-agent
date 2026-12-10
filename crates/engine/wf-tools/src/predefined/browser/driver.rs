@@ -26,10 +26,9 @@ pub const BROWSER_FINISH_TOOL: &str = "browser_finish";
 pub const MAX_IMAGES_PER_CALL: usize = 4;
 /// Largest single screenshot read back into the model context, in bytes.
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
-/// Metadata key carrying the browser grant scope for wider consent.
-pub const BROWSER_GRANT_SCOPE_KEY: &str = "browser_approval_scope";
-/// Fixed target identity for the per-execution scope: the whole service.
-pub const BROWSER_EXECUTION_TARGET: &str = "__browser_service__";
+/// Re-exported grant scope key so tool metadata and the approval gate share
+/// one spelling.
+pub use crate::approval::BROWSER_GRANT_SCOPE_KEY;
 
 /// Outcome of one finished script process.
 struct ScriptOutput {
@@ -81,6 +80,8 @@ impl BrowserDriver {
     /// Best-effort release for one execution. Never fails and never asks for
     /// approval: closing must not be stuck behind a human prompt. Failures
     /// only update the recorded outcome; the space simply stays open.
+    /// The finish script reuses the configured per-call bound so a busy
+    /// backend cannot park the release forever.
     pub async fn release_execution(&self, execution_id: &str) {
         crate::approval::clear_browser_grants_for_execution(execution_id);
         let space_id = self.spaces.lock().await.remove(execution_id);
@@ -89,8 +90,9 @@ impl BrowserDriver {
                 Some(format!("inactive:{execution_id}"));
             return;
         };
+        let timeout = Duration::from_millis(self.config.call_timeout_ms);
         let note = match self
-            .run_raw(&script::finish_space_script(space_id), None, None)
+            .run_raw(&script::finish_space_script(space_id), Some(timeout), None)
             .await
         {
             Ok(output) if output.success => format!("ok:space-{space_id}"),
@@ -280,7 +282,7 @@ impl BrowserDriver {
                 }));
                 break;
             }
-            let Some(local) = script::translate_windows_path(&raw) else {
+            let Some(local) = script::translate_image_path(&raw) else {
                 continue;
             };
             let bytes = match std::fs::read(&local) {

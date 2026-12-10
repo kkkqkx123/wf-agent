@@ -214,7 +214,13 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
     };
     let browser = match state.ctx.browser_readiness() {
         Some(handle) => {
-            let readiness = handle.read().await.clone();
+            let mut readiness = handle.read().await.clone();
+            if readiness.ready {
+                if let Some(driver) = state.ctx.browser_driver() {
+                    readiness = readiness
+                        .with_spaces(driver.spaces_count().await, driver.last_release());
+                }
+            }
             Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))
         }
         None => None,

@@ -156,6 +156,9 @@ pub struct ApiContext {
     /// Browser-use readiness written at bootstrap. `None` keeps the
     /// diagnostics view reporting the section as absent.
     browser_readiness: Option<wf_integration::SharedBrowserReadiness>,
+    /// Live browser driver retained for execution-end release. `None`
+    /// while the section is disabled or degraded.
+    browser_driver: Option<wf_tools::predefined::browser::BrowserDriver>,
 }
 
 impl ApiContext {
@@ -222,6 +225,7 @@ impl ApiContext {
             code_context: None,
             computer_readiness: None,
             browser_readiness: None,
+            browser_driver: None,
             workflow_executions: ConcurrentRegistry::new(),
             agent_loops,
             user_interaction_handler: Arc::new(tokio::sync::RwLock::new(None)),
@@ -531,6 +535,39 @@ impl ApiContext {
     /// callers report it as `disabled` rather than as a failure.
     pub fn browser_readiness(&self) -> Option<&wf_integration::SharedBrowserReadiness> {
         self.browser_readiness.as_ref()
+    }
+
+    /// Inject the live browser driver retained at bootstrap.
+    pub fn with_browser_driver(
+        mut self,
+        driver: wf_tools::predefined::browser::BrowserDriver,
+    ) -> Self {
+        self.browser_driver = Some(driver);
+        self
+    }
+
+    /// Live browser driver, when the backend came up.
+    pub fn browser_driver(&self) -> Option<&wf_tools::predefined::browser::BrowserDriver> {
+        self.browser_driver.as_ref()
+    }
+
+    /// Best-effort browser release for one execution. Never fails: a
+    /// missing driver or space is a no-op, and finish errors only update
+    /// the shared readiness for leak debugging.
+    pub async fn release_browser_for(&self, execution_id: &str) {
+        let Some(driver) = self.browser_driver.clone() else {
+            return;
+        };
+        driver.release_execution(execution_id).await;
+        if let Some(readiness) = self.browser_readiness.as_ref() {
+            let mut state = readiness.write().await;
+            if state.ready {
+                *state = state.clone().with_spaces(
+                    driver.spaces_count().await,
+                    driver.last_release(),
+                );
+            }
+        }
     }
 
     /// Effective keyword index shared by execution and observability.
@@ -856,7 +893,18 @@ impl ApiContext {
     /// unified handle so both engines share one terminal definition.
     /// Returns the total removed.
     pub async fn cleanup_terminated_executions(&self) -> usize {
+        let agent_ids: Vec<String> = self
+            .agent_loops
+            .get_all_ids()
+            .iter()
+            .map(|id| id.as_str().to_string())
+            .collect();
         let mut removed = self.agent_loops.cleanup_terminated().await;
+        for id in &agent_ids {
+            if self.agent_loops.get(&wf_types::Id::from(id.clone())).is_none() {
+                self.release_browser_for(id).await;
+            }
+        }
         for key in self.workflow_executions.list() {
             let terminal = self
                 .workflow_executions
@@ -865,6 +913,7 @@ impl ApiContext {
                 .unwrap_or(true);
             if terminal {
                 self.workflow_executions.unregister(&key);
+                self.release_browser_for(&key).await;
                 removed += 1;
             }
         }
@@ -894,6 +943,7 @@ impl ApiContext {
                     let _ = entity.stop().await;
                 }
             }
+            self.release_browser_for(id.as_str()).await;
             self.agent_loops.abort_task(&id);
         }
 
@@ -904,6 +954,7 @@ impl ApiContext {
                     let _ = entity.stop().await;
                 }
             }
+            self.release_browser_for(&key).await;
         }
 
         // Finally abort detached workflow `stream()` drivers and forwarders

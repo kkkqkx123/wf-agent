@@ -49,7 +49,7 @@ pub fn space_name_for(execution_id: &str) -> String {
     let mut name = String::with_capacity(execution_id.len() + SPACE_NAME_PREFIX.len());
     name.push_str(SPACE_NAME_PREFIX);
     for ch in execution_id.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
             name.push(ch);
         }
     }
@@ -72,32 +72,28 @@ pub fn parse_space_id(stdout: &str) -> Option<u64> {
 
 /// Whether a script declares an adapter-reserved binding. Checked before
 /// spawning so the failure names the collision instead of misbehaving.
+/// Any mention outside a line comment is rejected; the prefix is reserved
+/// in every syntactic position, not only in declarations.
 pub fn declares_reserved_binding(script: &str) -> bool {
     for line in script.lines() {
-        let line = line.trim();
-        for keyword in ["const", "let", "var", "function", "class"] {
-            let Some(rest) = line.strip_prefix(keyword) else {
-                continue;
-            };
-            let rest = rest.trim_start_matches([' ', '\t']);
-            if rest.starts_with(RESERVED_PREFIX) {
-                return true;
-            }
+        let code = line.split("//").next().unwrap_or("");
+        if code.contains(RESERVED_PREFIX) {
+            return true;
         }
     }
     false
 }
 
-/// Collect Windows-absolute image paths mentioned in script output. Only
-/// candidates with a supported image extension are returned; existence is
-/// checked by the caller after translating to the WSL view.
+/// Collect image paths mentioned in script output. Windows-absolute and
+/// Unix-absolute candidates with a supported image extension are returned;
+/// existence is checked by the caller after translating to the local view.
 pub fn harvest_image_paths(stdout: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for token in stdout.split(|ch: char| {
         ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>')
     }) {
         let token = token.trim().trim_end_matches(['.', ',', ';', ':']);
-        if token.len() < 8 || !is_windows_absolute(token) {
+        if token.len() < 8 || !(is_windows_absolute(token) || is_unix_absolute(token)) {
             continue;
         }
         let lower = token.to_ascii_lowercase();
@@ -121,6 +117,11 @@ fn is_windows_absolute(token: &str) -> bool {
         && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
+/// Whether the token is a Unix-absolute path.
+fn is_unix_absolute(token: &str) -> bool {
+    token.starts_with('/') && token.len() > 1
+}
+
 /// Translate a Windows-absolute path to its WSL interop view (`C:\x` or
 /// `C:/x` to `/mnt/c/x`). Backslashes become forward slashes.
 pub fn translate_windows_path(raw: &str) -> Option<std::path::PathBuf> {
@@ -130,6 +131,18 @@ pub fn translate_windows_path(raw: &str) -> Option<std::path::PathBuf> {
     let drive = raw.as_bytes()[0].to_ascii_lowercase() as char;
     let tail = raw[2..].replace('\\', "/");
     Some(std::path::PathBuf::from(format!("/mnt/{drive}{tail}")))
+}
+
+/// Translate a harvested image path to a local path. Windows paths go
+/// through the WSL interop view; Unix paths are used as reported.
+pub fn translate_image_path(raw: &str) -> Option<std::path::PathBuf> {
+    if is_windows_absolute(raw) {
+        return translate_windows_path(raw);
+    }
+    if is_unix_absolute(raw) {
+        return Some(std::path::PathBuf::from(raw));
+    }
+    None
 }
 
 /// Clip captured stdout to `max_chars` characters. Returns the text and
@@ -155,7 +168,7 @@ mod tests {
 
     #[test]
     fn space_name_keeps_only_safe_characters() {
-        assert_eq!(space_name_for("exec-123_ABC"), "wf-exec-123ABC");
+        assert_eq!(space_name_for("exec-123_ABC"), "wf-exec-123_ABC");
         assert!(space_name_for("!!!").starts_with("wf-"));
     }
 
@@ -170,6 +183,8 @@ mod tests {
     fn reserved_bindings_are_rejected_before_spawn() {
         assert!(declares_reserved_binding("const __WF_x = 1;"));
         assert!(declares_reserved_binding("  let __WF_task;"));
+        assert!(declares_reserved_binding("globalThis.__WF_x = 1;"));
+        assert!(declares_reserved_binding("x = __WF_task;"));
         assert!(!declares_reserved_binding("const task = 1;"));
         assert!(!declares_reserved_binding("// __WF_ mentioned in a comment"));
     }
@@ -178,9 +193,10 @@ mod tests {
     fn image_paths_are_harvested_in_either_separator_style() {
         let stdout = "saved C:/Users/a/ego-shots/before.png and \"C:\\Users\\a\\after.JPG\" plus /tmp/x.png";
         let paths = harvest_image_paths(stdout);
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.len(), 3);
         assert!(paths.iter().any(|path| path.ends_with("before.png")));
         assert!(paths.iter().any(|path| path.ends_with("after.JPG")));
+        assert!(paths.iter().any(|path| path.ends_with("/tmp/x.png")));
     }
 
     #[test]

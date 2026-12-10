@@ -167,10 +167,8 @@ impl BrowserConfig {
     /// Component request describing where the browser executable comes from.
     pub fn component_request(&self) -> ComponentRequest {
         let binary = self.binary.trim();
-        let path_override = if crate::computer::config::is_pinned_binary_path(binary) {
-            if let Some(translated) =
-                crate::computer::config::translate_windows_binary_path(binary)
-            {
+        let path_override = if is_pinned_binary_path(binary) {
+            if let Some(translated) = translate_windows_binary_path(binary) {
                 if std::fs::metadata(&translated).is_ok() {
                     Some(translated)
                 } else {
@@ -196,6 +194,51 @@ impl BrowserConfig {
             auto_install: false,
             verify: crate::component::verify_from_env(),
         }
+    }
+}
+
+/// Whether the configured binary pins an executable path. Absolute paths
+/// and Windows drive spellings count as pinned; bare names fall back to
+/// the component store or `PATH`.
+fn is_pinned_binary_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if std::path::Path::new(trimmed).is_absolute() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// Translate a `C:\...` spelling to its WSL interop view when present.
+fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        let trimmed = raw.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            let drive = (bytes[0] as char).to_ascii_lowercase();
+            let tail = trimmed[2..].replace('\\', "/");
+            let candidate = std::path::PathBuf::from(format!("/mnt/{drive}{tail}"));
+            if candidate.is_absolute() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = raw;
+        None
     }
 }
 

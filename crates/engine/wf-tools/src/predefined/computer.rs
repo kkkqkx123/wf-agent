@@ -50,6 +50,8 @@ pub const SESSION_PARAM: &str = "session";
 const SESSION_START_TOOL: &str = "start_session";
 /// Tool used to check that a named session still exists.
 const SESSION_PROBE_TOOL: &str = "get_session";
+/// Tool used to release a named session at execution end.
+const SESSION_END_TOOL: &str = "end_session";
 /// Screenshots forwarded per call. A batch tool can otherwise return one
 /// screenshot per step and flood the context.
 const MAX_IMAGES_PER_CALL: usize = 4;
@@ -59,6 +61,68 @@ const MANUAL_GATE_KEY: &str = "requires_manual_gate";
 /// Native tool id for one driver tool.
 pub fn computer_tool_id(name: &str) -> String {
     format!("{COMPUTER_TOOL_PREFIX}{name}")
+}
+
+/// Assembled tool surface for cost visibility. Counts only what the model
+/// can actually see: denied and hidden entries are excluded, direct entries
+/// cost a full declaration, discoverable entries cost one metadata line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComputerCost {
+    pub direct: usize,
+    pub discoverable: usize,
+    pub excluded: usize,
+    pub est_tokens: u64,
+}
+
+/// Estimate the assembled surface. Denied tools and hidden tools without an
+/// explicit allow are excluded; everything else follows the exposure table.
+/// The estimate uses the same character folding the repo already uses
+/// elsewhere, so it stays comparable without pretending to be exact.
+pub fn estimate_computer_cost(
+    tools: &[McpToolInfo],
+    config: &ComputerConfig,
+) -> ComputerCost {
+    let mut direct = 0usize;
+    let mut discoverable = 0usize;
+    let mut excluded = 0usize;
+    let mut chars = 0usize;
+    for info in tools {
+        if !config.tool_allowed(&info.name) {
+            excluded += 1;
+            continue;
+        }
+        let policy = catalog::policy_for(&info.name, info.annotations.as_ref());
+        let exposure = catalog::exposure_for(policy, config.tool_explicitly_allowed(&info.name));
+        match exposure {
+            ToolExposure::Direct | ToolExposure::DirectModelOnly => {
+                direct += 1;
+                let description = info.description.as_deref().unwrap_or("").len();
+                let schema = info
+                    .input_schema
+                    .as_ref()
+                    .and_then(|schema| serde_json::to_string(schema).ok())
+                    .map(|text| text.len())
+                    .unwrap_or(0);
+                chars += description + schema;
+            }
+            ToolExposure::Discoverable => {
+                discoverable += 1;
+                chars += info.name.len()
+                    + info.description.as_deref().unwrap_or("").len()
+                    + 64;
+            }
+            ToolExposure::Hidden => {
+                excluded += 1;
+            }
+        }
+    }
+    let est_tokens = ((chars as f64) / 3.5).ceil() as u64;
+    ComputerCost {
+        direct,
+        discoverable,
+        excluded,
+        est_tokens,
+    }
 }
 
 /// One call into the driver, described without borrowing the handler state.
@@ -96,6 +160,8 @@ pub struct ComputerDriver {
     /// still issue a redundant start/probe pair; serializing per session keeps
     /// one call per state transition without blocking other executions.
     session_locks: Arc<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Outcome of the most recent best-effort release, for leak debugging.
+    last_release: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl ComputerDriver {
@@ -114,7 +180,65 @@ impl ComputerDriver {
             sessions,
             input_lock: Arc::new(tokio::sync::Mutex::new(())),
             session_locks: Arc::new(dashmap::DashMap::new()),
+            last_release: Arc::new(std::sync::Mutex::new(None)),
         }
+    }
+
+    /// Best-effort count of sessions the adapter still treats as live.
+    pub fn active_session_count(&self) -> usize {
+        self.sessions.active_count()
+    }
+
+    /// Outcome of the most recent best-effort release, if any.
+    pub fn last_release(&self) -> Option<String> {
+        wf_common::lock::lock_ok(self.last_release.lock()).clone()
+    }
+
+    /// Best-effort release for one execution. Never fails, never asks for
+    /// approval and never takes the input lock: closing must not be stuck
+    /// behind a human prompt or a busy desktop. Failures only update the
+    /// recorded outcome; the idle TTL remains the fallback.
+    pub async fn release_execution(&self, execution_id: &str) {
+        crate::approval::clear_computer_grants_for_execution(execution_id);
+        let session = session::session_name(execution_id);
+        if !self.sessions.is_active(&session) {
+            *wf_common::lock::lock_ok(self.last_release.lock()) =
+                Some(format!("inactive:{session}"));
+            return;
+        }
+        let outcome = self
+            .manager
+            .call_tool_on_server(
+                &self.server,
+                SESSION_END_TOOL,
+                &json!({ SESSION_PARAM: session }),
+                self.config.call_timeout_ms,
+            )
+            .await;
+        let note = match outcome {
+            Ok(value) => {
+                let parsed = DriverOutcome::read(&value);
+                if parsed.is_failure() {
+                    format!(
+                        "driver refused:{session}:{}",
+                        parsed.error_code.as_deref().unwrap_or("refused")
+                    )
+                } else {
+                    format!("ok:{session}")
+                }
+            }
+            Err(error) => format!("transport:{session}:{error}"),
+        };
+        if note.starts_with("transport:") {
+            tracing::warn!(session = %session, note = %note, "computer session release failed");
+        } else {
+            tracing::debug!(session = %session, note = %note, "computer session released");
+        }
+        self.sessions.mark_lost(&session);
+        self.sessions.forget_idle(Duration::from_millis(
+            wf_integration::DRIVER_SESSION_IDLE_TTL_MS,
+        ));
+        *wf_common::lock::lock_ok(self.last_release.lock()) = Some(note);
     }
 
     pub fn server(&self) -> &str {
@@ -748,5 +872,39 @@ mod tests {
         });
         let outcome = DriverOutcome::read(&result);
         assert_eq!(failure_code_for_outcome(&outcome), ToolFailureCode::Timeout);
+    }
+
+    #[tokio::test]
+    async fn release_without_a_session_is_a_noop_with_a_marker() {
+        let driver = driver();
+        assert_eq!(driver.active_session_count(), 0);
+        driver.release_execution("exec-no-session").await;
+        let note = driver.last_release().expect("recorded");
+        assert!(note.starts_with("inactive:"), "{note}");
+        assert_eq!(driver.active_session_count(), 0);
+    }
+
+    #[test]
+    fn cost_counts_only_visible_tools() {
+        let config = ComputerConfig {
+            deny_tools: vec!["kill_app".to_string()],
+            ..ComputerConfig::default()
+        };
+        let tools = vec![
+            info("click", json!({"type": "object"})),
+            info("get_screen_size", json!({"type": "object"})),
+            info("kill_app", json!({"type": "object"})),
+            info("run_script", json!({"type": "object"})),
+        ];
+        let cost = estimate_computer_cost(&tools, &config);
+        assert_eq!(cost.direct, 2);
+        assert_eq!(cost.excluded, 2);
+        assert!(cost.est_tokens > 0);
+        let allowed = ComputerConfig {
+            allow_tools: vec!["run_script".to_string()],
+            ..ComputerConfig::default()
+        };
+        let allowed_cost = estimate_computer_cost(&tools, &allowed);
+        assert_eq!(allowed_cost.discoverable, 1);
     }
 }

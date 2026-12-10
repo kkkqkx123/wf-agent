@@ -97,6 +97,12 @@ impl SessionBook {
         entries.retain(|_, entry| entry.last_used.elapsed() < ttl);
     }
 
+    /// Best-effort count of sessions the adapter still treats as live.
+    pub fn active_count(&self) -> usize {
+        let entries = wf_common::lock::lock_ok(self.entries.lock());
+        entries.values().filter(|entry| entry.active).count()
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         wf_common::lock::lock_ok(self.entries.lock()).len()
@@ -148,7 +154,9 @@ mod tests {
     fn idle_entries_are_pruned() {
         let book = SessionBook::new(Duration::from_secs(60));
         book.mark_active("wf-a");
+        assert_eq!(book.active_count(), 1);
         book.forget_idle(Duration::ZERO);
         assert_eq!(book.len(), 0);
+        assert_eq!(book.active_count(), 0);
     }
 }

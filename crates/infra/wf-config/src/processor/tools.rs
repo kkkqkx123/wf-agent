@@ -847,6 +847,12 @@ pub struct ComputerConfigInput {
     pub session_idle_renewal_ms: Option<u64>,
     pub call_timeout_ms: Option<u64>,
     pub startup_timeout_ms: Option<u64>,
+    /// Route-only HTTP proxy for the container transport.
+    pub proxy: Option<String>,
+    /// Hosts bypassing `proxy`.
+    pub no_proxy: Option<Vec<String>>,
+    /// Optional assembly-time cost budget in tokens; warn only.
+    pub cost_budget_tokens: Option<u64>,
 }
 
 fn parse_computer_backend(value: Option<&str>) -> Option<wf_integration::ComputerBackend> {
@@ -1021,6 +1027,15 @@ pub fn transform_computer_config(
         startup_timeout_ms: input
             .startup_timeout_ms
             .unwrap_or(defaults.startup_timeout_ms),
+        proxy: blank_to_none(input.proxy),
+        no_proxy: input.no_proxy.map(|hosts| {
+            hosts
+                .into_iter()
+                .map(|host| host.trim().to_string())
+                .filter(|host| !host.is_empty())
+                .collect()
+        }),
+        cost_budget_tokens: input.cost_budget_tokens,
     };
     config.validate().map_err(ConfigError::Validation)?;
     Ok(config)

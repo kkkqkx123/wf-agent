@@ -1,7 +1,10 @@
 use serde_json::Value;
 use std::sync::Arc;
 
-use wf_tools::approval::{ApprovalDecision, McpToolContext, ToolApprovalCoordinator};
+use wf_tools::approval::{
+    computer_grant_hit_for, computer_grant_target, invalidate_computer_grant_for,
+    record_computer_grant_for, ApprovalDecision, McpToolContext, ToolApprovalCoordinator,
+};
 use wf_types::interaction::tool_approval::{PendingToolCallInfo, ToolApprovalRequestData};
 use wf_types::message::LlmToolCall;
 use wf_types::tool::approval::ToolApprovalOptions;
@@ -116,6 +119,24 @@ impl ToolApprovalGate {
             .copied()
             .filter(|idx| !matches!(decisions[*idx], ApprovalDecision::Deny(_)))
             .collect();
+        let execution_id = entity.id().to_string();
+        // Wider computer scopes skip the prompt on a grant hit, but never
+        // skip the policy denial above: a terminal refusal stays terminal.
+        // Unresolvable targets simply miss and ask every time.
+        let mut granted: Vec<usize> = Vec::new();
+        let mut need_ask: Vec<usize> = Vec::new();
+        for idx in asks {
+            let hit = computer_grant_hit_for(
+                &execution_id,
+                contexts[idx].tool,
+                &requests[idx].parameters,
+            );
+            if hit {
+                granted.push(idx);
+            } else {
+                need_ask.push(idx);
+            }
+        }
 
         let mut outcomes: Vec<ApprovalOutcome> = decisions
             .iter()
@@ -135,8 +156,13 @@ impl ToolApprovalGate {
                 edited_parameters: None,
             };
         }
+        for idx in &granted {
+            outcomes[*idx] = ApprovalOutcome::Execute {
+                edited_parameters: None,
+            };
+        }
 
-        for idx in &asks {
+        for idx in &need_ask {
             let tc = &tool_calls[*idx];
             let outcome = match self.handler.as_ref() {
                 Some(handler) => {
@@ -153,7 +179,8 @@ impl ToolApprovalGate {
                         tool_index: Some(*idx as u32),
                         total_tools: Some(tool_calls.len() as u32),
                         pending_queue: Some(
-                            asks.iter()
+                            need_ask
+                                .iter()
                                 .map(|p| PendingToolCallInfo {
                                     id: tool_calls[*p].id.clone(),
                                     name: tool_calls[*p].function.name.clone(),
@@ -180,10 +207,26 @@ impl ToolApprovalGate {
                             contexts[*idx].mcp_registry,
                             result.edited_parameters.as_ref(),
                         ) {
-                            Ok(()) => ApprovalOutcome::Execute {
-                                edited_parameters: result.edited_parameters,
-                            },
-                            Err(reason) => ApprovalOutcome::Rejected { reason },
+                            Ok(()) => {
+                                if let Some(target) = computer_grant_target(
+                                    contexts[*idx].tool,
+                                    &requests[*idx].parameters,
+                                ) {
+                                    record_computer_grant_for(&execution_id, &target);
+                                }
+                                ApprovalOutcome::Execute {
+                                    edited_parameters: result.edited_parameters,
+                                }
+                            }
+                            Err(reason) => {
+                                if let Some(target) = computer_grant_target(
+                                    contexts[*idx].tool,
+                                    &requests[*idx].parameters,
+                                ) {
+                                    invalidate_computer_grant_for(&execution_id, &target);
+                                }
+                                ApprovalOutcome::Rejected { reason }
+                            }
                         }
                     } else {
                         ApprovalOutcome::Rejected {

@@ -231,6 +231,17 @@ pub struct ComputerConfig {
     pub call_timeout_ms: u64,
     /// Handshake bound in milliseconds.
     pub startup_timeout_ms: u64,
+    /// Route-only HTTP proxy for the container transport. Absent keeps the
+    /// environment proxy behavior; never carries credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    /// Hosts bypassing `proxy`, same spelling as `NO_PROXY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_proxy: Option<Vec<String>>,
+    /// Optional assembly-time cost budget in tokens. Exceeding it only
+    /// warns; it never blocks registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_budget_tokens: Option<u64>,
 }
 
 impl Default for ComputerConfig {
@@ -258,6 +269,9 @@ impl Default for ComputerConfig {
             session_idle_renewal_ms: DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS,
             call_timeout_ms: DEFAULT_COMPUTER_CALL_TIMEOUT_MS,
             startup_timeout_ms: DEFAULT_COMPUTER_STARTUP_TIMEOUT_MS,
+            proxy: None,
+            no_proxy: None,
+            cost_budget_tokens: None,
         }
     }
 }
@@ -326,6 +340,21 @@ impl ComputerConfig {
         }
         if self.deny_tools.iter().any(|name| name.trim().is_empty()) {
             return Err("computer denyTools must not contain blanks".to_string());
+        }
+        if let Some(proxy) = self.proxy.as_deref() {
+            if proxy.trim().is_empty() {
+                return Err("computer proxy must not be blank".to_string());
+            }
+        }
+        if let Some(no_proxy) = self.no_proxy.as_deref() {
+            if no_proxy.iter().any(|host| host.trim().is_empty()) {
+                return Err("computer noProxy must not contain blanks".to_string());
+            }
+        }
+        if let Some(budget) = self.cost_budget_tokens {
+            if budget < 1 {
+                return Err("computer costBudgetTokens must be at least 1".to_string());
+            }
         }
         self.validate_component()?;
         match self.backend {
@@ -633,5 +662,29 @@ mod tests {
         assert!(!config.tool_explicitly_allowed("kill_app"));
         assert!(!config.tool_allowed("kill_app"));
         assert!(config.tool_allowed("click"));
+    }
+
+    #[test]
+    fn proxy_and_budget_default_to_absent_and_validate() {
+        let config = ComputerConfig::default();
+        assert!(config.proxy.is_none());
+        assert!(config.no_proxy.is_none());
+        assert!(config.cost_budget_tokens.is_none());
+        assert!(config.validate().is_ok());
+        let blank_proxy = ComputerConfig {
+            proxy: Some("  ".to_string()),
+            ..ComputerConfig::default()
+        };
+        assert!(blank_proxy.validate().is_err());
+        let blank_no_proxy = ComputerConfig {
+            no_proxy: Some(vec!["example.com".to_string(), "  ".to_string()]),
+            ..ComputerConfig::default()
+        };
+        assert!(blank_no_proxy.validate().is_err());
+        let zero_budget = ComputerConfig {
+            cost_budget_tokens: Some(0),
+            ..ComputerConfig::default()
+        };
+        assert!(zero_budget.validate().is_err());
     }
 }

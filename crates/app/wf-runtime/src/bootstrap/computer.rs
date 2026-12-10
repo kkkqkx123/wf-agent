@@ -22,7 +22,9 @@ use wf_integration::{
     computer_server_config, resolve_computer_token, ComputerBackend, ComputerConfig, ComputerError,
     ComputerReadiness, SharedComputerReadiness, DRIVER_SESSION_IDLE_TTL_MS,
 };
-use wf_tools::predefined::computer::{register_computer_tools, ComputerDriver};
+use wf_tools::predefined::computer::{
+    estimate_computer_cost, register_computer_tools, ComputerDriver,
+};
 use wf_tools::registry::ToolRegistry;
 
 /// Assemble the computer backend and register its tools.
@@ -148,24 +150,42 @@ async fn start(
                 .unwrap_or(true)
         })
         .count();
+    let cost = estimate_computer_cost(&tools, &config);
     info!(
         backend = config.backend.as_str(),
         server = %config.server_name,
         discovered = tools.len(),
         registered,
         gated,
+        direct = cost.direct,
+        discoverable = cost.discoverable,
+        excluded = cost.excluded,
+        est_tokens = cost.est_tokens,
+        call_timeout_ms = config.call_timeout_ms,
+        startup_timeout_ms = config.startup_timeout_ms,
         session_ttl_ms = DRIVER_SESSION_IDLE_TTL_MS,
         "Computer tools registered: desktop actions are session-bound, input is serialized, and \
          gated calls require approval"
     );
+    if let Some(budget) = config.cost_budget_tokens {
+        if cost.est_tokens > budget {
+            warn!(
+                backend = config.backend.as_str(),
+                est_tokens = cost.est_tokens,
+                budget,
+                "computer tool surface exceeds the configured cost budget; continuing without blocking"
+            );
+        }
+    }
     if !config.allow_unrestricted {
         info!(
             "Computer driver starts with the unrestricted permission mode disabled; the framework \
              approval gate is advisory and auditable, not an isolation boundary"
         );
     }
-    *readiness.write().await =
-        ComputerReadiness::ready(config.backend.as_str(), registered);
+    *readiness.write().await = ComputerReadiness::ready(config.backend.as_str(), registered)
+        .with_sessions(driver.active_session_count(), driver.last_release())
+        .with_cost(cost.direct, cost.discoverable, cost.excluded, cost.est_tokens);
     Ok(())
 }
 

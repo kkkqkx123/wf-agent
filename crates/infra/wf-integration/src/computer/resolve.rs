@@ -126,8 +126,8 @@ pub fn computer_server_config(
                 base: base(),
                 url,
                 headers,
-                proxy: None,
-                no_proxy: None,
+                proxy: config.proxy.clone(),
+                no_proxy: config.no_proxy.clone(),
             }))
         }
     }
@@ -234,5 +234,39 @@ mod tests {
             resolve_computer_token(&container("http://127.0.0.1:3211/mcp")).expect("none"),
             None
         );
+    }
+
+    #[test]
+    fn container_proxy_settings_pass_through() {
+        let mut config = container("http://127.0.0.1:3211/mcp");
+        config.proxy = Some("http://proxy.example:8080".to_string());
+        config.no_proxy = Some(vec!["127.0.0.1".to_string()]);
+        let server = computer_server_config(&config, None, None).expect("built");
+        match server {
+            McpServerConfig::StreamableHttp(http) => {
+                assert_eq!(
+                    http.proxy.as_deref(),
+                    Some("http://proxy.example:8080")
+                );
+                assert_eq!(
+                    http.no_proxy.as_deref(),
+                    Some(&vec!["127.0.0.1".to_string()][..])
+                );
+            }
+            McpServerConfig::Stdio(_) => panic!("expected streamable http"),
+        }
+        let plain = computer_server_config(
+            &container("http://127.0.0.1:3211/mcp"),
+            None,
+            None,
+        )
+        .expect("built");
+        match plain {
+            McpServerConfig::StreamableHttp(http) => {
+                assert!(http.proxy.is_none());
+                assert!(http.no_proxy.is_none());
+            }
+            McpServerConfig::Stdio(_) => panic!("expected streamable http"),
+        }
     }
 }

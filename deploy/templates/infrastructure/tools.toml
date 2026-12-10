@@ -109,6 +109,9 @@
 # `required = true` (the default) fails startup when the driver cannot come up;
 # set it false to degrade to "no computer tools" with a recorded reason that
 # the /health endpoint reports. The tool catalogue is discovered via tools/list.
+# Remote desktops use `backend = "container"` with an already-running /mcp
+# endpoint: the framework only connects, it never provisions the desktop.
+# Live viewing stays outside the tool chain; use the remote side viewer URL.
 [computer]
 # enabled = false
 # backend = "desktop"                   # desktop (stdio) | container (HTTP /mcp)
@@ -116,6 +119,11 @@
                                         # WSL vs Windows host: "/mnt/c/.../bin/cua-driver.exe" (`C:\...` accepted)
 # component = "cua-driver"              # component store id; "" disables the store
 # required = true                       # true fails startup; false degrades with a reason
+# url = "http://127.0.0.1:9000/mcp"     # container only: already-running /mcp endpoint
+# token_env = "CUA_DRIVER_TOKEN"        # container only: env var holding the bearer token
+# token_file = "/etc/wf/cua.token"       # container only: alternative token source
+# proxy = "http://127.0.0.1:7890"         # container only: route-only proxy, absent follows env
+# no_proxy = ["127.0.0.1"]              # container only: bypass list
 # permission_mode = "standard"          # standard | bounded
 # text_only = "auto"                    # auto | always (text only) | never (force images)
 # telemetry = false                     # default injects DO_NOT_TRACK=1 + CUA_TELEMETRY=0; true opts in
@@ -123,7 +131,9 @@
 # policy_file = "/etc/wf/cua-policy.yaml"  # desktop: checked at config time; container: remote path
 # reveal_tools = ["run_script"]         # the only way to reveal Hidden tools; NOT a whitelist
 # deny_tools = ["kill_app"]             # deny wins over reveal; old name allow_tools still accepted
+# call_timeout_ms = 60000               # per-call bound
 # startup_timeout_ms = 15000            # handshake + discovery share one budget
+# cost_budget_tokens = 15000            # optional: warn only when the estimate exceeds it
 
 # Web search backends. When this whole section is absent, one DuckDuckGo
 # HTML backend named "duckduckgo" is used with the aggregation mode "all".

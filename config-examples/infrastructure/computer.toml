@@ -23,9 +23,13 @@ component = "cua-driver"                # component store id; "" disables the st
 require_component = false               # refuse the bare-name fallback
 
 # Container transport: connect to an already-running /mcp endpoint.
+# The framework only connects; it never provisions the desktop, image,
+# container, or viewer. Use the remote side viewer URL for live watching.
 # url = "http://127.0.0.1:9000/mcp"
 # token_env = "CUA_DRIVER_TOKEN"        # env var holding the bearer token
 # token_file = "/etc/wf/cua.token"      # alternative: read the token from a file
+# proxy = "http://127.0.0.1:7890"         # route-only proxy; absent follows the environment
+# no_proxy = ["127.0.0.1"]              # bypass list
 
 # Driver policy and permissions.
 permission_mode = "standard"            # standard | bounded
@@ -48,3 +52,4 @@ deny_tools = []                         # deny wins over reveal_tools
 session_idle_renewal_ms = 240000         # must stay below the driver's 5-minute idle TTL
 call_timeout_ms = 60000                 # per-call bound
 startup_timeout_ms = 15000              # handshake + discovery share one budget
+# cost_budget_tokens = 15000            # optional: warn only when the estimate exceeds it

@@ -805,3 +805,88 @@ fn test_non_gated_tool_unaffected_by_marker_helper() {
     let gated = crate::predefined::shell::execute_command_manual::manual_gate_tool_def();
     assert!(super::requires_manual_gate(Some(&gated)));
 }
+
+#[test]
+fn test_computer_target_extraction_prefers_window_then_pid() {
+    assert_eq!(
+        super::computer_target_id(&json!({"window_id": 7})).as_deref(),
+        Some("window:7")
+    );
+    assert_eq!(
+        super::computer_target_id(&json!({"pid": 811})).as_deref(),
+        Some("pid:811")
+    );
+    assert_eq!(
+        super::computer_target_id(&json!({"target": {"pid": 811}})).as_deref(),
+        Some("target:811")
+    );
+    assert!(super::computer_target_id(&json!({})).is_none());
+    assert!(super::computer_target_id(&json!(null)).is_none());
+}
+
+#[test]
+fn test_computer_grant_memory_is_scoped_by_execution() {
+    let memory = super::ComputerGrantMemory::new();
+    assert!(!memory.contains("exec-a", "window:1"));
+    memory.record("exec-a", "window:1");
+    assert!(memory.contains("exec-a", "window:1"));
+    assert!(!memory.contains("exec-b", "window:1"));
+    assert_eq!(memory.granted_count("exec-a"), 1);
+    memory.invalidate("exec-a", "window:1");
+    assert!(!memory.contains("exec-a", "window:1"));
+    memory.record("exec-a", "window:1");
+    memory.record("exec-a", "window:2");
+    memory.clear_execution("exec-a");
+    assert_eq!(memory.granted_count("exec-a"), 0);
+}
+
+#[test]
+fn test_computer_grant_hit_respects_scope_and_target() {
+    use wf_types::tool::{Tool, ToolMetadata, ToolType};
+    fn scoped_tool(scope: &str) -> Tool {
+        let mut custom = wf_types::Metadata::new();
+        custom.insert(
+            super::COMPUTER_GRANT_SCOPE_KEY.to_string(),
+            json!(scope),
+        );
+        Tool {
+            id: "computer_click".to_string(),
+            name: "computer_click".to_string(),
+            description: "click".to_string(),
+            tool_type: ToolType::Stateless,
+            parameters: None,
+            metadata: Some(ToolMetadata {
+                category: Some("computer".to_string()),
+                tags: None,
+                documentation_url: None,
+                custom_fields: Some(custom),
+                risk_level: None,
+                auto_approvable: None,
+                create_checkpoint: None,
+                exposure: None,
+            }),
+            config: None,
+            enabled: Some(true),
+            strict: None,
+            default_timeout_ms: None,
+        }
+    }
+    let memory = super::ComputerGrantMemory::new();
+    let per_call = scoped_tool("per_call");
+    let per_target = scoped_tool("per_target");
+    let per_execution = scoped_tool("per_execution");
+    let params = json!({"window_id": 7});
+    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_call), &params));
+    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_target), &params));
+    memory.record("exec-a", "window:7");
+    assert!(super::computer_grant_hit(&memory, "exec-a", Some(&per_target), &params));
+    assert!(!super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_target),
+        &json!({"window_id": 8})
+    ));
+    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_execution), &params));
+    memory.record("exec-a", "__execution__");
+    assert!(super::computer_grant_hit(&memory, "exec-a", Some(&per_execution), &params));
+}

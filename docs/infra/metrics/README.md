@@ -13,7 +13,7 @@ infra 层指标子系统：为运行时提供统一的指标采集、聚合、�
 | 模块 | 职责 |
 |---|---|
 | `metric.rs` | 基础数据模型：`MetricType`（Counter/Gauge/Histogram/Summary）、`Metric` 运行时记录（直方图/摘要附带 buckets/percentiles/sum/count）、`MetricFilter`/`MetricQueryResult`/`TimeRange`/`TimePoint`、`labels()` 快捷构造 |
-| `collector.rs` | `BaseMetricCollector`：所有领域采集器的公共底座。无锁记录（DashMap 系列 + 原子直方图桶计数）、缓冲批量 flush 到 sink（失败批次进入有界重试队列，超限丢弃并计入 `InternalMetrics::drop_count`）、过期清理（内存保留窗口，默认 1 小时）、查询（内存 + 持久化合并，重启后可从持久化点重建直方图快照）、快照导出。`CollectorConfig`（缓冲大小、flush/报告间隔、保留窗口、启用开关、标签治理）从 `wf-types::config::metrics` 解析，注册表级全局保留窗口可被每采集器配置覆盖。`InternalMetrics` 提供自监控快照（缓冲压力、flush/query 耗时、丢弃与错误计数、估算内存） |
+| `collector.rs` | `BaseMetricCollector`：所有领域采集器的公共底座。无锁记录（DashMap 系列 + 原子直方图桶计数）、缓冲批量 flush 到 sink（失败批次进入有界重试队列，超限丢弃并计入 `InternalMetrics::drop_count`）、过期清理（内存保留窗口，默认 1 小时；同时按最近观测时间回收空闲的直方图/摘要 series）、查询（内存 + 持久化合并，重启后可从持久化点重建直方图快照）、快照导出。`CollectorConfig`（软缓冲目标、flush/报告间隔、保留窗口、启用开关、标签治理）从 `wf-types::config::metrics` 解析，注册表级全局保留窗口可被每采集器配置覆盖。`InternalMetrics` 提供自监控快照（缓冲压力、flush/query 耗时、丢弃与 series 淘汰计数、估算内存） |
 | `collector_math.rs` | 纯函数聚合数学：把排干的批次转为可持久化点（直方图持久化累积桶快照以便重启重建；摘要展开为 `{name}_p{...}` gauge 点）、桶→分位数、时间序列聚合。无锁无 sink，独立于采集器运行时 |
 | `sink.rs` | `MetricPoint`（可持久化指标点，直方图携带累积桶/sum/count）与 `MetricsSink` trait（save_batch/query/delete_old） |
 | `labels.rs` | 标签治理：每采集器可选键白名单；违规默认仅告警放行，strict 模式才拒录，存量采集器不受影响 |
@@ -55,6 +55,11 @@ infra 层指标子系统：为运行时提供统一的指标采集、聚合、�
 - **可选注入**：指标是可观测性旁路，所有采集器经由 `Option<Arc<MetricsRegistry>>` 访问，缺失不阻断任何执行路径；每采集器也有 `enabled` 开关，禁用时不分配 series 状态直接丢弃。
 - **持久化契约**：counter/gauge 原样持久；直方图持久累积桶快照（value=sum + buckets/sum/count）以便重启重建分布（M5）；摘要按分位展开为 `{name}_p{...}` gauge 点（M4）。CLI 在无 server 特性时通过 `counter_total_with_history` / `latest_with_history` 把内存值与本地持久化合并。
 - **双计数视图**：token 指标同时保留 provider 原始计数（prompt/completion/reported_total）与归一化计数（input/output/total），reported_total 仅用于与归一化 total 对账。
+- **内存软上限**：每个采集器以 `buffer_size` 作为软目标而非硬上限。记录在 flush 前保持可查询，`buffer_utilization` 达到 1.0 即视为已满并封顶显示，不触发丢弃。软目标之外叠加硬护栏防止无界增长：
+  - live journal 上限为 `MAX_LIVE_BATCHES(8) × buffer_size`；sink 停滞或写入突发超限时淘汰最旧记录，计入 `drop_count`。
+  - 失败重试队列上限为 `MAX_FAILED_BATCHES(8) × buffer_size`，超限同样淘汰最旧点。
+  - 直方图/摘要 series 状态按最近观测时间参与保留窗口清理；单个采集器的 series 状态另有 `MAX_SERIES_BYTES_PER_COLLECTOR(4 MiB)` 字节预算，超限批量淘汰最久未更新的 series，计入 `series_removed`。
+  - `estimated_memory_usage` 同时估算 journal、重试队列、直方图桶与摘要滑动窗口，而不是只按记录条数折算。
 
 ## 测试
 

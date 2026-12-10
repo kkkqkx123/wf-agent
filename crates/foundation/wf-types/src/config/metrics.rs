@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct MetricCollectorConfig {
+    /// Soft live-journal target, not a hard cap. Records stay queryable until
+    /// flush; the collector derives hard memory ceilings from this value.
     pub buffer_size: Option<u32>,
     pub flush_interval: Option<i64>,
     pub enable_periodic_reporting: Option<bool>,

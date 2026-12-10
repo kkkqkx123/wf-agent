@@ -26,7 +26,7 @@
 
 - 全局：`enabled`、`enable_periodic_reporting`、`reporting_interval`、`retention_ms`（默认 3600000）、`http_addr`（可选导出服务）
 - `[anomaly_thresholds]`：`max_error_count`、`min_success_rate`、`max_tool_error_rate`、`max_checkpoint_failures`
-- 每个采集器段（如 `[workflow_metrics]`）：`buffer_size`、`flush_interval`、`enabled`、`retention_ms`、`strict_labels`、`allowed_label_keys`
+- 每个采集器段（如 `[workflow_metrics]`）：`buffer_size`（软目标，不是硬上限；运行时据此派生 8× 的 live journal / 重试队列硬护栏与 series 字节预算）、`flush_interval`、`enabled`、`retention_ms`、`strict_labels`、`allowed_label_keys`
 - 采集器包括：workflow、node、agent、event、tool、token、config、error、resource、agent_loop、subgraph、template、retry_budget、timeout、checkpoint、compaction、http
 - 环境覆盖：`WF_METRICS_ENABLED`
 

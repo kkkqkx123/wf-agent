@@ -3,6 +3,12 @@
 # Controls the metrics collection system.
 # Each collector can be independently configured for buffer size and flush interval.
 #
+# `buffer_size` is a soft target, not a hard cap: records stay queryable until
+# flush and utilization is reported as full at 1.0. Each collector derives hard
+# ceilings of 8 x buffer_size for the live journal and the failed-retry queue,
+# plus a 4 MiB budget for histogram/summary series state. Overflow drops or
+# evicts the oldest entries and is visible in the collector's self metrics.
+#
 # Processor: crate::processor::infrastructure::merge_metrics_with_defaults()
 # Schema:    wf_types::config::metrics::MetricsConfig
 

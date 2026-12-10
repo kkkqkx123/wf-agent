@@ -128,7 +128,7 @@ fn record_fills_missing_timestamp() {
 }
 
 #[test]
-fn record_drains_buffer_at_threshold() {
+fn soft_buffer_target_keeps_records_queryable() {
     let c = collector(Some(CollectorConfig {
         buffer_size: 3,
         ..Default::default()
@@ -142,6 +142,95 @@ fn record_drains_buffer_at_threshold() {
     assert_eq!(c.query(&MetricFilter::default()).total_count, 3);
     assert_eq!(c.buffer_len(), 3);
     assert_eq!(c.get_internal_metrics().buffer_size, 3);
+    assert_eq!(c.get_internal_metrics().buffer_utilization, 1.0);
+}
+
+#[test]
+fn live_journal_ceiling_drops_oldest_records() {
+    let c = collector(Some(CollectorConfig {
+        buffer_size: 2,
+        ..Default::default()
+    }));
+    // cap = MAX_LIVE_BATCHES * buffer_size = 16 records.
+    for i in 0..20 {
+        c.record(counter_metric(&format!("test.{i}"), 1.0));
+    }
+    let internal = c.get_internal_metrics();
+    assert_eq!(c.buffer_len(), 16);
+    assert_eq!(internal.drop_count, 4);
+    assert_eq!(
+        c.query(&MetricFilter {
+            name: Some("test.0".into()),
+            ..Default::default()
+        })
+        .total_count,
+        0,
+        "oldest records are shed at the hard ceiling"
+    );
+    assert_eq!(
+        c.query(&MetricFilter {
+            name: Some("test.19".into()),
+            ..Default::default()
+        })
+        .total_count,
+        1,
+        "newest records stay queryable"
+    );
+}
+
+#[test]
+fn series_state_counted_in_estimated_memory() {
+    let c = collector(None);
+    assert_eq!(c.get_internal_metrics().estimated_memory_usage, 0);
+    c.observe_histogram("test.histogram", 1.0, HashMap::new());
+    c.observe_summary("test.summary", 1.0, HashMap::new());
+    let internal = c.get_internal_metrics();
+    // Two journal records plus one histogram series and one summary series.
+    assert_eq!(
+        internal.estimated_memory_usage,
+        2 * ESTIMATED_BYTES_PER_METRIC
+            + ESTIMATED_BYTES_PER_HISTOGRAM_SERIES
+            + ESTIMATED_BYTES_PER_SUMMARY_SERIES
+    );
+}
+
+#[test]
+fn cleanup_expired_before_prunes_idle_series() {
+    let c = collector(None);
+    c.observe_histogram("test.histogram", 1.0, HashMap::new());
+    c.observe_summary("test.summary", 1.0, HashMap::new());
+    // A negative retention window moves the cutoff into the future, making
+    // every just-observed series idle.
+    c.cleanup_expired_before(-1);
+    let internal = c.get_internal_metrics();
+    assert_eq!(internal.series_removed, 2);
+    assert_eq!(internal.estimated_memory_usage, 0);
+}
+
+#[test]
+fn series_byte_ceiling_evicts_oldest_series() {
+    let c = collector(Some(CollectorConfig {
+        buffer_size: 100_000,
+        ..Default::default()
+    }));
+    let per_series = MAX_SERIES_BYTES_PER_COLLECTOR / ESTIMATED_BYTES_PER_SUMMARY_SERIES + 2;
+    for i in 0..per_series {
+        let series = i.to_string();
+        c.observe_summary(
+            "test.summary",
+            i as f64,
+            labels(&[("series", series.as_str())]),
+        );
+    }
+    let internal = c.get_internal_metrics();
+    assert!(
+        internal.series_removed > 0,
+        "burst above the byte budget evicts series"
+    );
+    assert!(
+        c.summaries.len() as u64 * ESTIMATED_BYTES_PER_SUMMARY_SERIES
+            <= MAX_SERIES_BYTES_PER_COLLECTOR + ESTIMATED_BYTES_PER_SUMMARY_SERIES
+    );
 }
 
 #[test]

@@ -41,11 +41,28 @@ const ESTIMATED_BYTES_PER_METRIC: u64 = 500;
 /// size. Once exhausted the oldest retry points are dropped and counted in
 /// `InternalMetrics::drop_count`.
 const MAX_FAILED_BATCHES: usize = 8;
+/// Hard ceiling for the live journal as a multiple of the soft target. The
+/// soft target keeps records queryable until flush, so a stalled sink or a
+/// burst of observations needs this backstop; overflow drops the oldest live
+/// records and counts them in `InternalMetrics::drop_count`.
+const MAX_LIVE_BATCHES: usize = 8;
+/// Per-series memory estimates. Histogram state is a fixed array of bucket
+/// counters; summary state holds a fixed sliding window of samples and
+/// dominates the footprint.
+const ESTIMATED_BYTES_PER_HISTOGRAM_SERIES: u64 = 256;
+const ESTIMATED_BYTES_PER_SUMMARY_SERIES: u64 =
+    DEFAULT_SUMMARY_WINDOW_SIZE as u64 * std::mem::size_of::<f64>() as u64 + 128;
+/// Hard ceiling for the combined histogram/summary series state of one
+/// collector. Series carry cumulative state that outlives the journal, so
+/// retention cleanup alone cannot bound a burst of new series; the oldest
+/// series are evicted once this byte budget is exhausted.
+const MAX_SERIES_BYTES_PER_COLLECTOR: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectorConfig {
     /// Soft record target before utilization reads as full; the journal is
-    /// drained by flush, not by threshold.
+    /// drained by flush, not by threshold. A live-journal hard ceiling of
+    /// `MAX_LIVE_BATCHES * buffer_size` bounds memory when flush stalls.
     pub buffer_size: usize,
     /// Periodic flush interval in milliseconds (driven by the runtime or by
     /// the registry background tasks).
@@ -112,8 +129,12 @@ pub struct InternalMetrics {
     pub expired_metrics_removed: u64,
     pub last_cleanup_time: i64,
     pub flush_error_count: u64,
-    /// Points dropped when the failed-flush retry queue exceeded its cap.
+    /// Points dropped when the live journal or the failed-flush retry queue
+    /// exceeded its hard ceiling.
     pub drop_count: u64,
+    /// Histogram/summary series evicted by retention cleanup or the series
+    /// byte ceiling.
+    pub series_removed: u64,
     pub report_error_count: u64,
     pub active_subscriptions: u64,
     pub estimated_memory_usage: u64,
@@ -129,6 +150,7 @@ struct Stats {
     expired_removed: AtomicU64,
     flush_errors: AtomicU64,
     drops: AtomicU64,
+    series_removed: AtomicU64,
     last_flush_ms_bits: AtomicU64,
     avg_flush_ms_bits: AtomicU64,
     avg_query_ms_bits: AtomicU64,
@@ -182,6 +204,9 @@ pub(crate) struct HistogramState {
     counts: Vec<AtomicU64>,
     sum_bits: AtomicU64,
     count: AtomicU64,
+    /// Wall-clock milliseconds of the latest observation; drives retention
+    /// and oldest-series eviction.
+    last_touched_ms: AtomicI64,
 }
 
 impl HistogramState {
@@ -192,6 +217,7 @@ impl HistogramState {
                 .collect(),
             sum_bits: AtomicU64::new(0.0f64.to_bits()),
             count: AtomicU64::new(0),
+            last_touched_ms: AtomicI64::new(0),
         }
     }
 
@@ -203,6 +229,11 @@ impl HistogramState {
         }
         atomic_add_f64(&self.sum_bits, value);
         self.count.fetch_add(1, Ordering::Relaxed);
+        self.last_touched_ms.store(now(), Ordering::Relaxed);
+    }
+
+    fn last_touched_ms(&self) -> i64 {
+        self.last_touched_ms.load(Ordering::Relaxed)
     }
 
     fn sum(&self) -> f64 {
@@ -232,6 +263,9 @@ pub(crate) struct SummaryState {
     pub(crate) filled_count: usize,
     sum: f64,
     count: u64,
+    /// Wall-clock milliseconds of the latest observation; drives retention
+    /// and oldest-series eviction.
+    last_touched_ms: i64,
 }
 
 impl SummaryState {
@@ -242,6 +276,7 @@ impl SummaryState {
             filled_count: 0,
             sum: 0.0,
             count: 0,
+            last_touched_ms: 0,
         }
     }
 
@@ -254,6 +289,7 @@ impl SummaryState {
             .min(self.ring_buffer.len());
         self.sum += value;
         self.count += 1;
+        self.last_touched_ms = now();
     }
 }
 
@@ -330,6 +366,98 @@ impl BaseMetricCollector {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         self.records.insert(seq, metric);
         self.stats.record_count.fetch_add(1, Ordering::Relaxed);
+        // Checking the sharded length on every record would tax the hot path.
+        // One check per soft batch bounds overshoot by at most one batch.
+        if (seq + 1).is_multiple_of(self.config.buffer_size.max(1) as u64) {
+            self.enforce_live_ceiling();
+        }
+    }
+
+    /// Keep the live journal within `MAX_LIVE_BATCHES * buffer_size`.
+    ///
+    /// The soft target alone never drops, so without this backstop a stalled
+    /// sink or a burst of observations would grow the journal without bound.
+    /// A full soft batch is evicted per trigger so the key sort is amortized.
+    fn enforce_live_ceiling(&self) {
+        let batch = self.config.buffer_size.max(1);
+        let cap = MAX_LIVE_BATCHES.saturating_mul(batch);
+        let len = self.records.len();
+        if len <= cap {
+            return;
+        }
+        let mut keys: Vec<u64> = self.records.iter().map(|entry| *entry.key()).collect();
+        keys.sort_unstable();
+        let drop_n = (len - cap).max(batch).min(keys.len());
+        let mut dropped = 0u64;
+        for key in keys.into_iter().take(drop_n) {
+            if self.records.remove(&key).is_some() {
+                dropped += 1;
+            }
+        }
+        if dropped > 0 {
+            self.stats.drops.fetch_add(dropped, Ordering::Relaxed);
+            tracing::warn!(
+                target: "wf_metrics",
+                dropped,
+                cap,
+                "metrics live journal ceiling exceeded; oldest points dropped"
+            );
+        }
+    }
+
+    fn series_bytes(&self) -> u64 {
+        self.histograms.len() as u64 * ESTIMATED_BYTES_PER_HISTOGRAM_SERIES
+            + self.summaries.len() as u64 * ESTIMATED_BYTES_PER_SUMMARY_SERIES
+    }
+
+    /// Evict the oldest series until the incoming series fits under
+    /// `MAX_SERIES_BYTES_PER_COLLECTOR`.
+    ///
+    /// Series state outlives the journal, so retention cleanup cannot bound a
+    /// burst of new label combinations on its own. Eviction frees a quarter of
+    /// the budget at a time so the full sort runs rarely.
+    fn enforce_series_budget(&self, incoming_bytes: u64) {
+        if self.series_bytes().saturating_add(incoming_bytes) <= MAX_SERIES_BYTES_PER_COLLECTOR {
+            return;
+        }
+        let mut candidates: Vec<(i64, u8, String)> =
+            Vec::with_capacity(self.histograms.len() + self.summaries.len());
+        for entry in self.histograms.iter() {
+            candidates.push((entry.value().last_touched_ms(), 0, entry.key().clone()));
+        }
+        for entry in self.summaries.iter() {
+            let state = wf_common::lock::lock_ok(entry.value().lock());
+            candidates.push((state.last_touched_ms, 1, entry.key().clone()));
+        }
+        candidates.sort_by_key(|(touched, _, _)| *touched);
+        let target = MAX_SERIES_BYTES_PER_COLLECTOR.saturating_mul(3) / 4;
+        let mut remaining = self.series_bytes().saturating_add(incoming_bytes);
+        let mut removed = 0u64;
+        for (_, kind, key) in candidates {
+            if remaining <= target {
+                break;
+            }
+            if kind == 0 {
+                if self.histograms.remove(&key).is_some() {
+                    remaining = remaining.saturating_sub(ESTIMATED_BYTES_PER_HISTOGRAM_SERIES);
+                    removed += 1;
+                }
+            } else if self.summaries.remove(&key).is_some() {
+                remaining = remaining.saturating_sub(ESTIMATED_BYTES_PER_SUMMARY_SERIES);
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            self.stats
+                .series_removed
+                .fetch_add(removed, Ordering::Relaxed);
+            tracing::warn!(
+                target: "wf_metrics",
+                removed,
+                budget = MAX_SERIES_BYTES_PER_COLLECTOR,
+                "metrics series byte ceiling exceeded; oldest series evicted"
+            );
+        }
     }
 
     fn record_checked(&self, metric: Metric) {
@@ -412,9 +540,13 @@ impl BaseMetricCollector {
             );
             return;
         }
+        let key = crate::collector_math::state_key(name, &labels);
+        if !self.histograms.contains_key(&key) {
+            self.enforce_series_budget(ESTIMATED_BYTES_PER_HISTOGRAM_SERIES);
+        }
         let state = self
             .histograms
-            .entry(crate::collector_math::state_key(name, &labels))
+            .entry(key)
             .or_insert_with(HistogramState::new);
         state.observe(value);
         self.push_record(Metric {
@@ -459,9 +591,13 @@ impl BaseMetricCollector {
             );
             return;
         }
+        let key = crate::collector_math::state_key(name, &labels);
+        if !self.summaries.contains_key(&key) {
+            self.enforce_series_budget(ESTIMATED_BYTES_PER_SUMMARY_SERIES);
+        }
         let slot = self
             .summaries
-            .entry(crate::collector_math::state_key(name, &labels))
+            .entry(key)
             .or_insert_with(|| Mutex::new(SummaryState::new(DEFAULT_SUMMARY_WINDOW_SIZE)));
         let (sum, count) = {
             let mut state = wf_common::lock::lock_ok(slot.lock());
@@ -617,17 +753,37 @@ impl BaseMetricCollector {
         }
     }
 
-    /// Remove buffered metrics older than `retention_ms`.
+    /// Remove buffered metrics and idle series older than `retention_ms`.
     ///
     /// The runtime drives both this in-memory cleanup and the persisted
-    /// `delete_old_persisted` from a single global retention window.
+    /// `delete_old_persisted` from a single global retention window. Series
+    /// state is pruned by its latest observation time so an idle label
+    /// combination releases its histogram buckets or summary window.
     pub fn cleanup_expired_before(&self, retention_ms: i64) {
         let cutoff = now() - retention_ms;
         let before = self.buffer_len();
         self.records.retain(|_, metric| metric.timestamp >= cutoff);
         self.failed.retain(|_, metric| metric.timestamp >= cutoff);
+        let histograms_before = self.histograms.len();
+        let summaries_before = self.summaries.len();
+        self.histograms
+            .retain(|_, state| state.last_touched_ms() >= cutoff);
+        self.summaries.retain(|_, slot| {
+            let state = match slot.get_mut() {
+                Ok(state) => state,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            state.last_touched_ms >= cutoff
+        });
+        let series_removed =
+            (histograms_before - self.histograms.len()) + (summaries_before - self.summaries.len());
         let removed = before.saturating_sub(self.buffer_len());
-        if removed > 0 {
+        if series_removed > 0 {
+            self.stats
+                .series_removed
+                .fetch_add(series_removed as u64, Ordering::Relaxed);
+        }
+        if removed > 0 || series_removed > 0 {
             self.stats.cleanup_count.fetch_add(1, Ordering::Relaxed);
             self.stats
                 .expired_removed
@@ -636,6 +792,7 @@ impl BaseMetricCollector {
             tracing::debug!(
                 target: "wf_metrics",
                 removed,
+                series_removed,
                 remaining = self.buffer_len(),
                 "expired metrics cleaned up"
             );
@@ -807,9 +964,10 @@ impl BaseMetricCollector {
 
     /// Snapshot of the collector self-monitoring metrics.
     pub fn get_internal_metrics(&self) -> InternalMetrics {
+        let batch = self.config.buffer_size.max(1);
         InternalMetrics {
             buffer_size: self.records.len(),
-            buffer_utilization: self.buffer_len() as f64 / self.config.buffer_size.max(1) as f64,
+            buffer_utilization: (self.buffer_len() as f64 / batch as f64).min(1.0),
             record_count: self.stats.record_count.load(Ordering::Relaxed),
             flush_count: self.stats.flush_count.load(Ordering::Relaxed),
             query_count: self.stats.query_count.load(Ordering::Relaxed),
@@ -827,7 +985,9 @@ impl BaseMetricCollector {
             last_cleanup_time: self.stats.last_cleanup_time.load(Ordering::Relaxed),
             flush_error_count: self.stats.flush_errors.load(Ordering::Relaxed),
             drop_count: self.stats.drops.load(Ordering::Relaxed),
-            estimated_memory_usage: self.buffer_len() as u64 * ESTIMATED_BYTES_PER_METRIC,
+            series_removed: self.stats.series_removed.load(Ordering::Relaxed),
+            estimated_memory_usage: self.buffer_len() as u64 * ESTIMATED_BYTES_PER_METRIC
+                + self.series_bytes(),
             ..Default::default()
         }
     }

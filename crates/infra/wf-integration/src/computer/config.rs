@@ -129,7 +129,7 @@ pub enum ComputerTextMode {
 /// a pinned path instead of a bare name. On Unix the Windows form is
 /// translated to its `/mnt/<drive>/...` counterpart when that file exists,
 /// which is the layout WSL interop exposes for a host install.
-fn is_pinned_binary_path(raw: &str) -> bool {
+pub(crate) fn is_pinned_binary_path(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return false;
@@ -144,7 +144,7 @@ fn is_pinned_binary_path(raw: &str) -> bool {
         && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
-fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
     #[cfg(unix)]
     {
         let trimmed = raw.trim();

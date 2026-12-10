@@ -1041,6 +1041,119 @@ pub fn transform_computer_config(
     Ok(config)
 }
 
+// ── browser ───────────────────────────────────────────────────────
+
+/// Raw browser-use config as loaded from `tools.toml` (`[browser]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrowserConfigInput {
+    pub enabled: Option<bool>,
+    pub required: Option<bool>,
+    pub binary: Option<String>,
+    pub component: Option<String>,
+    pub component_version: Option<String>,
+    pub require_component: Option<bool>,
+    /// Named browser service for `--ego-server-name`. Absent uses the
+    /// default service.
+    pub server_name: Option<String>,
+    /// How often a gated browser call asks for consent: per_call (default)
+    /// or per_execution.
+    pub grant_scope: Option<String>,
+    pub call_timeout_ms: Option<u64>,
+    pub startup_timeout_ms: Option<u64>,
+    pub script_max_chars: Option<usize>,
+    pub stdout_max_chars: Option<usize>,
+}
+
+fn parse_browser_grant_scope(value: Option<&str>) -> Option<wf_integration::BrowserGrantScope> {
+    match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
+        Some("per_call") | Some("percall") => Some(wf_integration::BrowserGrantScope::PerCall),
+        Some("per_execution") | Some("perexecution") => {
+            Some(wf_integration::BrowserGrantScope::PerExecution)
+        }
+        _ => None,
+    }
+}
+
+pub fn validate_browser_config(input: &BrowserConfigInput) -> ConfigResult<()> {
+    validate_component_keys(
+        "browser",
+        input.component.as_deref(),
+        input.component_version.as_deref(),
+        input.require_component,
+        None,
+    )?;
+    if input.grant_scope.is_some()
+        && parse_browser_grant_scope(input.grant_scope.as_deref()).is_none()
+    {
+        return Err(ConfigError::Validation(
+            "browser grantScope must be per_call or per_execution".into(),
+        ));
+    }
+    for (label, value) in [
+        ("binary", input.binary.as_deref()),
+        ("serverName", input.server_name.as_deref()),
+    ] {
+        if value.is_some_and(|text| text.trim().is_empty()) {
+            return Err(ConfigError::Validation(format!(
+                "browser {label} must not be blank"
+            )));
+        }
+    }
+    for (label, value) in [
+        ("callTimeoutMs", input.call_timeout_ms.map(|value| value as usize)),
+        (
+            "startupTimeoutMs",
+            input.startup_timeout_ms.map(|value| value as usize),
+        ),
+        ("scriptMaxChars", input.script_max_chars),
+        ("stdoutMaxChars", input.stdout_max_chars),
+    ] {
+        if value.is_some_and(|value| value < 1) {
+            return Err(ConfigError::Validation(format!(
+                "browser {label} must be at least 1"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub fn transform_browser_config(
+    input: BrowserConfigInput,
+) -> ConfigResult<wf_integration::BrowserConfig> {
+    validate_browser_config(&input)?;
+    let defaults = wf_integration::BrowserConfig::default();
+    let blank_to_none = |value: Option<String>| {
+        value.and_then(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })
+    };
+    let config = wf_integration::BrowserConfig {
+        enabled: input.enabled.unwrap_or(false),
+        required: input.required.unwrap_or(defaults.required),
+        binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
+        component: input
+            .component
+            .map(|id| id.trim().to_string())
+            .unwrap_or(defaults.component),
+        component_version: blank_to_none(input.component_version),
+        require_component: input
+            .require_component
+            .unwrap_or(defaults.require_component),
+        server_name: blank_to_none(input.server_name),
+        grant_scope: parse_browser_grant_scope(input.grant_scope.as_deref())
+            .unwrap_or(defaults.grant_scope),
+        call_timeout_ms: input.call_timeout_ms.unwrap_or(defaults.call_timeout_ms),
+        startup_timeout_ms: input
+            .startup_timeout_ms
+            .unwrap_or(defaults.startup_timeout_ms),
+        script_max_chars: input.script_max_chars.unwrap_or(defaults.script_max_chars),
+        stdout_max_chars: input.stdout_max_chars.unwrap_or(defaults.stdout_max_chars),
+    };
+    config.validate().map_err(ConfigError::Validation)?;
+    Ok(config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1401,6 +1514,46 @@ mod tests {
             ..Default::default()
         })
         .is_err());
+    }
+
+    #[test]
+    fn browser_transform_applies_defaults_and_validates() {
+        let config = transform_browser_config(BrowserConfigInput::default()).unwrap();
+        assert!(!config.enabled);
+        assert!(config.required);
+        assert_eq!(config.binary, "ego-browser");
+        assert_eq!(config.component, "ego-browser");
+        assert_eq!(
+            config.grant_scope,
+            wf_integration::BrowserGrantScope::PerCall
+        );
+
+        assert!(transform_browser_config(BrowserConfigInput {
+            grant_scope: Some("per_target".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_browser_config(BrowserConfigInput {
+            binary: Some("  ".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(transform_browser_config(BrowserConfigInput {
+            call_timeout_ms: Some(0),
+            ..Default::default()
+        })
+        .is_err());
+        let wide = transform_browser_config(BrowserConfigInput {
+            grant_scope: Some("per_execution".into()),
+            server_name: Some("app-a".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            wide.grant_scope,
+            wf_integration::BrowserGrantScope::PerExecution
+        );
+        assert_eq!(wide.server_name.as_deref(), Some("app-a"));
     }
 
     #[test]

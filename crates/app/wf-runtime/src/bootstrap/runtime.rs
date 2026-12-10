@@ -131,6 +131,10 @@ pub struct Runtime {
     /// diagnostics surface, so an optional backend that degraded can still
     /// explain why no desktop tools are registered.
     pub(super) computer_readiness: wf_integration::SharedComputerReadiness,
+    /// Browser-use readiness with the same contract, so an optional ego
+    /// backend that degraded can still explain why no browser tools are
+    /// registered.
+    pub(super) browser_readiness: wf_integration::SharedBrowserReadiness,
 }
 
 impl Runtime {

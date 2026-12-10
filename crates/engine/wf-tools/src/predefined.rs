@@ -15,6 +15,7 @@
 //! function (agent, workflow, interaction, integration).
 
 pub mod agent;
+pub mod browser;
 pub mod code_context;
 pub mod computer;
 pub mod context;

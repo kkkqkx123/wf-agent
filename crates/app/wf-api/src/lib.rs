@@ -150,6 +150,10 @@ pub use query::{
 /// Computer-use readiness state shared with the runtime bootstrap. Re-exported
 /// so the HTTP surface can expose it without depending on wf-integration.
 pub use wf_integration::{new_readiness, ComputerReadiness, SharedComputerReadiness};
+/// Browser-use readiness state with the same contract.
+pub use wf_integration::{
+    new_browser_readiness, BrowserReadiness, SharedBrowserReadiness,
+};
 pub use rag_capabilities::{RagCapabilityService, RagCapabilitySettings, RagCapabilityState};
 pub use rag_source::{
     MemoryRagSourceStateStore, RagSourceService, RagSourceState, RagSourceStateStore,

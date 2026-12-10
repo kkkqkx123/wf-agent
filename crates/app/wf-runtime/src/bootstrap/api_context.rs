@@ -114,6 +114,7 @@ impl Runtime {
             // Same instance the bootstrap wrote: diagnostics must report the
             // decision that was actually made, not a second probe.
             ctx = ctx.with_computer_readiness(self.computer_readiness.clone());
+            ctx = ctx.with_browser_readiness(self.browser_readiness.clone());
             std::sync::Arc::new(ctx)
         })
     }

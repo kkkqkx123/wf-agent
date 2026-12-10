@@ -1,0 +1,37 @@
+# Browser-use (ego-lite) backend configuration.
+#
+# `ego-browser` drives a Chromium browser designed for agents: task spaces
+# persist in the browser service while every script runs as a short-lived
+# `ego-browser nodejs` process. The adapter binds one task space per
+# execution, runs model scripts against it, and harvests screenshots the
+# scripts print back. Copy the `[browser]` section into tools.toml (the
+# section name whitelist accepts `browser`).
+#
+# Processor: crate::processor::tools::resolve_browser_config()
+# Schema:    wf_integration::BrowserConfig
+
+[browser]
+enabled = false                         # nothing is registered while false
+required = true                         # true: startup fails; false: degrade with a recorded reason
+
+# Browser executable.
+binary = "ego-browser"                  # absolute path pins it; a bare name is a fallback only
+                                        # WSL against a Windows host install: use the interop path
+                                        # "/mnt/c/Users/Administrator/.local/share/ego/active_version_dir/ego-browser.exe"
+                                        # (a `C:\...` spelling is also accepted and translated when present)
+component = "ego-browser"               # component store id; "" disables the store (use "" with a host install)
+# component_version = "0.6.4.33"      # pin a version; omitted follows the store pointer
+require_component = false               # refuse the bare-name fallback
+
+# Named browser service for `--ego-server-name`. Absent uses the default
+# service. Set when several profiles or tenants share one machine.
+# server_name = "app-a"
+
+# Consent granularity.
+grant_scope = "per_call"                # per_call | per_execution (wider = fewer prompts)
+
+# Timeouts and capacities.
+call_timeout_ms = 120000                # per-script execution bound (page loads are slower than clicks)
+startup_timeout_ms = 30000              # skill guide + readiness probe share one budget
+script_max_chars = 256000               # largest accepted script, in characters
+stdout_max_chars = 32000                # captured stdout is clipped past this, with a note

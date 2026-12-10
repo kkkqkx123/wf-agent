@@ -20,6 +20,11 @@ pub struct HealthView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object)]
     computer: Option<serde_json::Value>,
+    /// Browser-use backend state, when the host wired a `[browser]` section.
+    /// Absent when no section was configured; never a second probe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    browser: Option<serde_json::Value>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -207,11 +212,19 @@ pub(crate) async fn handle_health(State(state): State<ApiState>) -> impl IntoRes
         }
         None => None,
     };
+    let browser = match state.ctx.browser_readiness() {
+        Some(handle) => {
+            let readiness = handle.read().await.clone();
+            Some(serde_json::to_value(readiness).unwrap_or(serde_json::Value::Null))
+        }
+        None => None,
+    };
     ok(HealthView {
         ready: true,
         persistence: state.ctx.persistence.health(),
         storage: format!("{total_ops} ops"),
         computer,
+        browser,
     })
     .into_response()
 }
@@ -295,9 +308,10 @@ mod tests {
         let body = json_body(response).await;
         assert_eq!(body["success"], true);
         assert_eq!(body["data"]["ready"], true);
-        // No `[computer]` section was wired: the field is absent, not a
-        // fabricated "disabled" object.
+        // No `[computer]` or `[browser]` section was wired: the fields are
+        // absent, not fabricated "disabled" objects.
         assert!(body["data"].get("computer").is_none());
+        assert!(body["data"].get("browser").is_none());
     }
 
     #[tokio::test]
@@ -315,6 +329,22 @@ mod tests {
         assert_eq!(computer["enabled"], false);
         assert_eq!(computer["ready"], false);
         assert_eq!(computer["backend"], "none");
+    }
+
+    #[tokio::test]
+    async fn health_endpoint_exposes_browser_readiness() {
+        let ctx = Arc::new(
+            ApiContext::new(
+                wf_storage::context::StorageContext::new_memory(),
+                Arc::new(wf_resource::registry::ResourceRegistries::new()),
+            )
+            .with_browser_readiness(wf_api::new_browser_readiness()),
+        );
+        let response = get(ctx, "/health").await;
+        let body = json_body(response).await;
+        let browser = &body["data"]["browser"];
+        assert_eq!(browser["enabled"], false);
+        assert_eq!(browser["ready"], false);
     }
 
     #[tokio::test]

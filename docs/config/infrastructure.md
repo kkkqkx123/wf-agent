@@ -104,8 +104,12 @@
   - 工具面：清单在装配期由 `tools/list` 发现，框架只加 `computer_` 前缀与策略；`reveal_tools`（旧名 `allow_tools` 兼容一个版本）是唯一能放行默认隐藏工具（`run_script`、`kill_app`、`set_config`、录制回放、驱动自配置）的入口，**不是白名单**——未列出的工具照常按曝光表暴露，`deny_tools` 优先级更高；只想开 `click` 请用其他手段收窄可用池。
   - 会话与并发：一个执行一个 driver 会话，会话名由 `execution_id` 派生并由适配器注入 `session` 参数（该参数不暴露给模型）；`session_idle_renewal_ms`（默认 `240000`，必须小于 driver 的 5 分钟空闲 TTL）决定复用前先探活的时点；输入类调用经同一把锁串行，观察类不持锁。`call_timeout_ms`/`startup_timeout_ms` 分别界定单次调用与握手，装配日志同时打印两项与成本估算。执行结束有尽力释放（正常结束、取消、失败都触发，失败只记日志，空闲 TTL 兜底），`/health` 的 `computer` 字段只读展示会话数、最近收尾与成本口径。
   - 审批与语义：观察类（屏幕、窗口、剪贴板、已装应用）与输入类默认逐次人审；`grant_scope`（`per_call` 默认 / `per_target` / `per_execution`）是 opt-in 的授权颗粒度，宽档在工具元数据里留下 `approval_scope` 供审批层记忆一次授权，20 步桌面任务不必逐次弹窗（`per_call` 时行为完全不变）。目标提取失败、终态拒绝、改参重审失败都退化为逐次询问，执行结束清空该执行的记忆。`cost_budget_tokens` 可选，超出只告警不阻断；装配日志与 `/health` 同口径展示直连数、可发现数、排除数与估算值。每次结果带 `effect`（`confirmed`/`partial`/`unverifiable`/`suspected_noop`/`refused`），`unverifiable` 与 `suspected_noop` 是“成功但未验证”，不是失败。桌面形态的审批是建议性、可审计的边界，不是隔离边界。
+- `[browser]`：浏览器操作后端（ego-lite 的 `ego-browser` CLI）。`enabled` 未开启时不注册任何浏览器工具；`required`（默认 `true`）语义与 `[computer]` 相同，启用且必需的后端未就绪时启动失败，否则降级并记录原因。
+  - 传输：无 MCP、无守护进程。每次调用起一个短-lived `ego-browser nodejs` 子进程（脚本走 stdin 投递，不走 argv，避免引号剥离；不经过 `pwsh`），状态（task space、页面）由 browser service 侧持有。`binary`/`component`/`component_version`/`require_component` 的解析语义与 `[computer]` 一致（默认组件 `ego-browser`，`C:\...` 拼写自动翻译为 `/mnt/...`）；`server_name` 可选，透传为 `--ego-server-name` 以使用命名 browser service。
+  - 工具面：只注册 `browser_run`（执行脚本）与 `browser_finish`（提前释放空间）两个原生工具，不封装固定页面 API（Skill 指南版本化演进，封装即漂移）。一个执行绑定一个 task space（名由 `execution_id` 派生，`taskSpace(name)` 语义复用或创建），调用经同一把锁串行；脚本错误以失败载荷返回供模型修复，传输失败（起进程失败、超时、取消）为类型化错误。截图由脚本保存到 Windows 绝对路径并打印出来，适配器按路径回读为 image 块（有数量与单张上限，超限留占位说明）。
+  - 审批与语义：`browser_run` 为执行级风险且默认逐次人审（脚本图灵完备，无静态只读判定），`browser_finish` 为交互级且不人审；`grant_scope` 只支持 `per_call`（默认）与 `per_execution`（一次授权管整个执行，目标即整个 service），`per_target` 对自由脚本无稳定目标身份、退化为逐次询问。浏览器授权记忆与桌面授权分表：同一执行同时用两者时互不抑制对方弹窗，执行结束各自清空（`browser_finish`/执行结束钩子并行释放空间与记忆）。`/health` 的 `browser` 字段与 `computer` 字段同口径。
 - `[network]`：network 工具组的搜索后端与抓取传输配置，见下文；未声明时使用内置 DuckDuckGo 搜索后端和默认抓取参数
-- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`remote_tool`、`computer`、`network` 八个段，段名拼写错误不会被静默忽略
+- 未知段：启动失败；`tools.toml` 只接受 `read_file`、`glob`、`list_files`、`shell`、`code_context`、`remote_tool`、`computer`、`browser`、`network` 九个段，段名拼写错误不会被静默忽略
 
 ### network 搜索后端
 

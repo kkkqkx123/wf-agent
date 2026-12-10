@@ -208,6 +208,71 @@ pub fn clear_computer_grants_for_execution(execution_id: &str) {
     computer_grants().clear_execution(execution_id);
 }
 
+/// Metadata key carrying the browser grant scope (`per_execution` opts
+/// into fewer prompts; `per_call` is the default and adds nothing). Only
+/// browser tools set it, in a separate namespace from the computer scope:
+/// one backend's execution-wide grant must never suppress the other
+/// backend's prompt.
+pub const BROWSER_GRANT_SCOPE_KEY: &str = "browser_approval_scope";
+/// Fixed target identity for the browser per-execution scope: the whole
+/// browser service. Free-form scripts have no stable finer identity, so a
+/// per-target level is not offered and would degrade to per-call anyway.
+const BROWSER_EXECUTION_TARGET: &str = "__browser_service__";
+
+/// Grant scope advertised by one browser tool, when it opts into fewer prompts.
+pub fn browser_approval_scope(tool: Option<&Tool>) -> Option<String> {
+    tool.and_then(|t| t.metadata.as_ref())
+        .and_then(|m| m.custom_fields.as_ref())
+        .and_then(|custom| custom.get(BROWSER_GRANT_SCOPE_KEY))
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+}
+
+static BROWSER_GRANTS: std::sync::LazyLock<ComputerGrantMemory> =
+    std::sync::LazyLock::new(ComputerGrantMemory::new);
+
+/// Process-wide browser grant memory, keyed by execution. The table is
+/// shared in shape with the computer one but separate in content: a
+/// desktop `per_execution` grant and a browser one cover different
+/// targets and must not hit each other.
+pub fn browser_grants() -> &'static ComputerGrantMemory {
+    &BROWSER_GRANTS
+}
+
+/// Whether this execution already holds a browser grant that lets this
+/// call skip its prompt. Only `per_execution` grants; terminal denials
+/// must be checked by the caller first.
+pub fn browser_grant_hit_for(execution_id: &str, tool: Option<&Tool>) -> bool {
+    match browser_approval_scope(tool).as_deref() {
+        Some("per_execution") => browser_grants().contains(execution_id, BROWSER_EXECUTION_TARGET),
+        _ => false,
+    }
+}
+
+/// Target identity to record after a human approval of a browser call, or
+/// `None` when the call must keep asking.
+pub fn browser_grant_target(tool: Option<&Tool>) -> Option<String> {
+    match browser_approval_scope(tool).as_deref() {
+        Some("per_execution") => Some(BROWSER_EXECUTION_TARGET.to_string()),
+        _ => None,
+    }
+}
+
+/// Record an explicit human approval for later browser calls.
+pub fn record_browser_grant_for(execution_id: &str, target: &str) {
+    browser_grants().record(execution_id, target);
+}
+
+/// Drop one browser target after edited parameters fail recheck.
+pub fn invalidate_browser_grant_for(execution_id: &str, target: &str) {
+    browser_grants().invalidate(execution_id, target);
+}
+
+/// Drop every browser grant for one execution, with space release.
+pub fn clear_browser_grants_for_execution(execution_id: &str) {
+    browser_grants().clear_execution(execution_id);
+}
+
 use wf_types::interaction::tool_approval::{ToolApprovalRequestData, ToolApprovalResponseData};
 use wf_types::tool::approval::{
     CommandApprovalSettings, SecurityPreset, ToolApprovalOptions, ToolApprovalResult,

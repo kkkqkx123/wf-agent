@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod code_context;
 pub mod component;
 pub mod computer;
@@ -33,6 +34,13 @@ pub use code_context::{
     DeadLetterAction, DeadLetterFile, DeadLetterList, DeadLetterModule, FoldPolicy,
     IndexSupplyMode, OperationError, ProjectPolicy, ProjectState, ProjectStatus,
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
+};
+pub use browser::{
+    browser_target, new_browser_readiness, probe_browser, BrowserConfig, BrowserError,
+    BrowserGrantScope, BrowserReadiness, BrowserTarget, SharedBrowserReadiness,
+    DEFAULT_BROWSER_BINARY, DEFAULT_BROWSER_CALL_TIMEOUT_MS, DEFAULT_BROWSER_COMPONENT,
+    DEFAULT_BROWSER_SCRIPT_MAX_CHARS, DEFAULT_BROWSER_STARTUP_TIMEOUT_MS,
+    DEFAULT_BROWSER_STDOUT_MAX_CHARS,
 };
 pub use computer::{
     computer_server_config, new_readiness, resolve_computer_token, ComputerBackend, ComputerConfig,

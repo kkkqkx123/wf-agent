@@ -23,6 +23,7 @@ wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
 
 async-trait.workspace = true
+base64.workspace = true
 tokio = { workspace = true, features = ["process", "io-util", "net"] }
 tokio-util.workspace = true
 serde.workspace = true

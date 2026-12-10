@@ -1,4 +1,5 @@
 mod api_context;
+mod browser;
 mod code_context;
 mod component;
 mod computer;

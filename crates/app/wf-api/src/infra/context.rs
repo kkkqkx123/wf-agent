@@ -153,6 +153,9 @@ pub struct ApiContext {
     /// Computer-use readiness written at bootstrap. `None` keeps the
     /// diagnostics view reporting the section as absent.
     computer_readiness: Option<wf_integration::SharedComputerReadiness>,
+    /// Browser-use readiness written at bootstrap. `None` keeps the
+    /// diagnostics view reporting the section as absent.
+    browser_readiness: Option<wf_integration::SharedBrowserReadiness>,
 }
 
 impl ApiContext {
@@ -218,6 +221,7 @@ impl ApiContext {
             keyword_index: None,
             code_context: None,
             computer_readiness: None,
+            browser_readiness: None,
             workflow_executions: ConcurrentRegistry::new(),
             agent_loops,
             user_interaction_handler: Arc::new(tokio::sync::RwLock::new(None)),
@@ -511,6 +515,22 @@ impl ApiContext {
     /// callers report it as `disabled` rather than as a failure.
     pub fn computer_readiness(&self) -> Option<&wf_integration::SharedComputerReadiness> {
         self.computer_readiness.as_ref()
+    }
+
+    /// Inject the browser-use readiness handle written at bootstrap.
+    pub fn with_browser_readiness(
+        mut self,
+        readiness: wf_integration::SharedBrowserReadiness,
+    ) -> Self {
+        self.browser_readiness = Some(readiness);
+        self
+    }
+
+    /// Browser-use readiness shared with the bootstrap, when attached.
+    /// `None` means the host did not wire a `[browser]` section at all;
+    /// callers report it as `disabled` rather than as a failure.
+    pub fn browser_readiness(&self) -> Option<&wf_integration::SharedBrowserReadiness> {
+        self.browser_readiness.as_ref()
     }
 
     /// Effective keyword index shared by execution and observability.

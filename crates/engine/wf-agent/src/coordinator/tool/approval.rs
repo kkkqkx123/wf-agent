@@ -2,7 +2,8 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use wf_tools::approval::{
-    computer_grant_hit_for, computer_grant_target, invalidate_computer_grant_for,
+    browser_grant_hit_for, browser_grant_target, computer_grant_hit_for, computer_grant_target,
+    invalidate_browser_grant_for, invalidate_computer_grant_for, record_browser_grant_for,
     record_computer_grant_for, ApprovalDecision, McpToolContext, ToolApprovalCoordinator,
 };
 use wf_types::interaction::tool_approval::{PendingToolCallInfo, ToolApprovalRequestData};
@@ -120,7 +121,7 @@ impl ToolApprovalGate {
             .filter(|idx| !matches!(decisions[*idx], ApprovalDecision::Deny(_)))
             .collect();
         let execution_id = entity.id().to_string();
-        // Wider computer scopes skip the prompt on a grant hit, but never
+        // Wider desktop and browser scopes skip the prompt on a grant hit, but never
         // skip the policy denial above: a terminal refusal stays terminal.
         // Unresolvable targets simply miss and ask every time.
         let mut granted: Vec<usize> = Vec::new();
@@ -130,7 +131,7 @@ impl ToolApprovalGate {
                 &execution_id,
                 contexts[idx].tool,
                 &requests[idx].parameters,
-            );
+            ) || browser_grant_hit_for(&execution_id, contexts[idx].tool);
             if hit {
                 granted.push(idx);
             } else {
@@ -214,6 +215,11 @@ impl ToolApprovalGate {
                                 ) {
                                     record_computer_grant_for(&execution_id, &target);
                                 }
+                                if let Some(target) =
+                                    browser_grant_target(contexts[*idx].tool)
+                                {
+                                    record_browser_grant_for(&execution_id, &target);
+                                }
                                 ApprovalOutcome::Execute {
                                     edited_parameters: result.edited_parameters,
                                 }
@@ -224,6 +230,11 @@ impl ToolApprovalGate {
                                     &requests[*idx].parameters,
                                 ) {
                                     invalidate_computer_grant_for(&execution_id, &target);
+                                }
+                                if let Some(target) =
+                                    browser_grant_target(contexts[*idx].tool)
+                                {
+                                    invalidate_browser_grant_for(&execution_id, &target);
                                 }
                                 ApprovalOutcome::Rejected { reason }
                             }

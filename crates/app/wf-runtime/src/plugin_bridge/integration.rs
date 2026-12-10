@@ -3,9 +3,9 @@
 //! A plugin declares one shared subprocess or endpoint per backend plus the
 //! tool prefix exposed for it; execution keeps traveling through the paired
 //! `tool` / `tool-type` contributions (or host-issued REST tools). The
-//! bridge validates the backend, gates the capability, checks prefix
-//! consistency with the plugin's own tool set, and demand-starts
-//! host-supervised subprocess backends. Misconfiguration fails activation
+//! bridge validates the backend, gates the capability, intersects the
+//! allowlist with the plugin's own tool set, maps the default risk, and
+//! demand-starts host-supervised subprocess backends. Misconfiguration fails activation
 //! loudly; a backend without matching tools only warns, because a catalogue
 //! can be discovered after the process starts.
 
@@ -72,6 +72,9 @@ pub struct IntegrationBackendStatus {
     pub managed: bool,
     pub running: bool,
     pub detail: Option<String>,
+    pub tool_prefix: String,
+    pub timeout_ms: u64,
+    pub risk_level: Option<String>,
 }
 
 struct SupervisedBackend {
@@ -242,6 +245,9 @@ impl IntegrationSupervisor {
                     managed: supervised.sidecar.is_some(),
                     running,
                     detail,
+                    tool_prefix: supervised.backend.effective_prefix(),
+                    timeout_ms: supervised.backend.timeout_ms,
+                    risk_level: supervised.backend.risk_level.clone(),
                 }
             })
             .collect()
@@ -315,6 +321,19 @@ fn validate_plugin_network(
     Ok(())
 }
 
+/// Default risk declared by one backend, mapped onto the known levels.
+/// Unknown levels fail closed to the most restrictive execute level,
+/// mirroring the host remote-tool path. `None` means the backend names
+/// no default and paired tools keep their own risk.
+fn default_risk_label(backend: &PluginIntegrationBackend) -> Option<&'static str> {
+    let declared = backend.risk_level.as_deref()?;
+    match declared.to_ascii_lowercase().as_str() {
+        "read_only" | "readonly" => Some("read_only"),
+        "write" => Some("write"),
+        _ => Some("execute"),
+    }
+}
+
 /// Validate one plugin's integration backends, admit them under host
 /// policy, demand-start managed subprocesses, and check prefix consistency
 /// with the plugin's own tool set.
@@ -341,11 +360,13 @@ pub(crate) async fn sync_integration(
             .await
             .map_err(PluginError::LoadFailed)?;
         let prefix = backend.effective_prefix();
-        let paired = manager
+        let owned: Vec<String> = manager
             .all_tools()
             .into_iter()
-            .any(|(id, owner)| owner == plugin_id && id.starts_with(prefix.as_str()));
-        if !paired {
+            .filter_map(|(id, owner)| (owner == plugin_id).then_some(id))
+            .collect();
+        let scoped = backend.scoped_tools(&owned);
+        if scoped.is_empty() {
             tracing::warn!(
                 plugin_id,
                 backend = %backend.name,
@@ -356,8 +377,45 @@ pub(crate) async fn sync_integration(
             tracing::debug!(
                 plugin_id,
                 backend = %backend.name,
+                tools = scoped.len(),
                 "integration backend live and paired"
             );
+        }
+        for miss in backend.allowlist_misses(&owned) {
+            tracing::warn!(
+                plugin_id,
+                backend = %backend.name,
+                entry = %miss,
+                "integration backend allowlist entry names no owned tool; the catalogue may be discovered later"
+            );
+        }
+        for excluded in backend.out_of_scope_prefixed(&owned) {
+            tracing::warn!(
+                plugin_id,
+                backend = %backend.name,
+                tool = %excluded,
+                "integration backend tool carries the prefix but is outside the allowlist"
+            );
+        }
+        if let Some(declared) = backend.risk_level.as_deref() {
+            match declared.to_ascii_lowercase().as_str() {
+                "read_only" | "readonly" | "write" | "execute" => {
+                    tracing::debug!(
+                        plugin_id,
+                        backend = %backend.name,
+                        risk = %default_risk_label(backend).unwrap_or("execute"),
+                        "integration backend default risk applies to paired tools without their own risk"
+                    );
+                }
+                _ => {
+                    tracing::warn!(
+                        plugin_id,
+                        backend = %backend.name,
+                        risk = %declared,
+                        "integration backend names an unknown risk level; failing closed to execute"
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -674,5 +732,37 @@ mod tests {
         };
         assert!(scoped.admits("jira").is_ok());
         assert!(scoped.admits("confluence").is_err());
+    }
+
+    #[test]
+    fn default_risk_maps_known_levels_and_fails_closed() {
+        let mut known = backend("jira");
+        known.risk_level = Some("read_only".into());
+        assert_eq!(super::default_risk_label(&known), Some("read_only"));
+        known.risk_level = Some("write".into());
+        assert_eq!(super::default_risk_label(&known), Some("write"));
+        let mut unknown = backend("jira");
+        unknown.risk_level = Some("mcp".into());
+        assert_eq!(super::default_risk_label(&unknown), Some("execute"));
+        assert_eq!(super::default_risk_label(&backend("jira")), None);
+    }
+
+    #[tokio::test]
+    async fn snapshot_carries_backend_facts() {
+        let supervisor = IntegrationSupervisor::new();
+        let mut declared = backend("jira");
+        declared.tool_prefix = "tickets_".into();
+        declared.timeout_ms = 7_000;
+        declared.risk_level = Some("read_only".into());
+        supervisor
+            .ensure_backend("p1", &declared)
+            .await
+            .expect("endpoint records");
+        let snapshot = supervisor.snapshot();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].tool_prefix, "tickets_");
+        assert_eq!(snapshot[0].timeout_ms, 7_000);
+        assert_eq!(snapshot[0].risk_level.as_deref(), Some("read_only"));
+        supervisor.shutdown_plugin("p1").await;
     }
 }

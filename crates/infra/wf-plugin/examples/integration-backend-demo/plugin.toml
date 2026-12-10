@@ -11,6 +11,8 @@ permissions = ["integration", "tool"]
 name = "demo-tickets"
 tool_prefix = "tickets_"
 timeout_ms = 5000
+allowed_tools = ["tickets_lookup"]
+risk_level = "read_only"
 
 [integration_backends.transport]
 kind = "endpoint"

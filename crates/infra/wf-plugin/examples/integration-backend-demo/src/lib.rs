@@ -19,7 +19,7 @@ impl IntegrationBackendDemo {
                 url: "https://tickets.example.com".into(),
             },
             tool_prefix: "tickets_".into(),
-            allowed_tools: Vec::new(),
+            allowed_tools: vec!["tickets_lookup".to_string()],
             timeout_ms: 5_000,
             risk_level: Some("read_only".into()),
         }
@@ -100,6 +100,7 @@ mod tests {
         let backend = IntegrationBackendDemo::backend();
         backend.validate().expect("backend validates");
         assert_eq!(backend.effective_prefix(), "tickets_");
+        assert!(backend.is_tool_in_scope("tickets_lookup"));
     }
 
     #[test]

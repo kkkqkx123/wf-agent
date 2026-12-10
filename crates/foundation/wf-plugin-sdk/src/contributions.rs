@@ -394,7 +394,7 @@ pub struct PluginIntegrationBackend {
     #[serde(default)]
     pub tool_prefix: String,
     /// Tool allowlist intersected with the discovered catalogue.
-    /// Empty means the whole catalogue.
+    /// Empty means the whole catalogue. Entries name full tool ids.
     #[serde(default)]
     pub allowed_tools: Vec<String>,
     /// Per-call overall timeout in milliseconds.
@@ -419,6 +419,51 @@ impl PluginIntegrationBackend {
         } else {
             self.tool_prefix.clone()
         }
+    }
+
+    /// Whether one tool id falls in this backend's scope: it carries the
+    /// effective prefix, and when the allowlist is non-empty it is listed
+    /// there by its full tool id.
+    pub fn is_tool_in_scope(&self, tool_id: &str) -> bool {
+        if !tool_id.starts_with(self.effective_prefix().as_str()) {
+            return false;
+        }
+        if self.allowed_tools.is_empty() {
+            return true;
+        }
+        self.allowed_tools.iter().any(|entry| entry == tool_id)
+    }
+
+    /// Intersect tool ids with this backend's scope, preserving input order.
+    pub fn scoped_tools(&self, tool_ids: &[String]) -> Vec<String> {
+        tool_ids
+            .iter()
+            .filter(|id| self.is_tool_in_scope(id))
+            .cloned()
+            .collect()
+    }
+
+    /// Allowlist entries naming no owned tool. Late catalogue discovery
+    /// keeps these warnings, never errors.
+    pub fn allowlist_misses(&self, owned_tool_ids: &[String]) -> Vec<String> {
+        self.allowed_tools
+            .iter()
+            .filter(|entry| !owned_tool_ids.iter().any(|id| id == *entry))
+            .cloned()
+            .collect()
+    }
+
+    /// Owned prefixed tools excluded by a non-empty allowlist.
+    pub fn out_of_scope_prefixed(&self, owned_tool_ids: &[String]) -> Vec<String> {
+        if self.allowed_tools.is_empty() {
+            return Vec::new();
+        }
+        let prefix = self.effective_prefix();
+        owned_tool_ids
+            .iter()
+            .filter(|id| id.starts_with(prefix.as_str()) && !self.is_tool_in_scope(id))
+            .cloned()
+            .collect()
     }
 
     /// Fail-closed admission check shared by every registration path.
@@ -1332,5 +1377,31 @@ mod tests {
         };
         ok.risk_level = Some("read_only".to_string());
         assert!(ok.validate().is_ok());
+    }
+
+    #[test]
+    fn integration_backend_scopes_tools_by_prefix_and_allowlist() {
+        let backend = integration_backend("jira");
+        let owned = vec![
+            "jira_issue".to_string(),
+            "jira_search".to_string(),
+            "other_tool".to_string(),
+        ];
+        assert!(backend.is_tool_in_scope("jira_issue"));
+        assert!(!backend.is_tool_in_scope("other_tool"));
+        assert_eq!(backend.scoped_tools(&owned).len(), 2);
+        assert!(backend.allowlist_misses(&owned).is_empty());
+        assert!(backend.out_of_scope_prefixed(&owned).is_empty());
+
+        let mut scoped = integration_backend("jira");
+        scoped.allowed_tools = vec!["jira_issue".to_string(), "jira_missing".to_string()];
+        assert!(scoped.is_tool_in_scope("jira_issue"));
+        assert!(!scoped.is_tool_in_scope("jira_search"));
+        assert_eq!(scoped.scoped_tools(&owned), vec!["jira_issue".to_string()]);
+        assert_eq!(scoped.allowlist_misses(&owned), vec!["jira_missing".to_string()]);
+        assert_eq!(
+            scoped.out_of_scope_prefixed(&owned),
+            vec!["jira_search".to_string()]
+        );
     }
 }

@@ -11,5 +11,5 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-wf-plugin-sdk = { version = "1.0.0", path = "../../../../foundation/wf-plugin-sdk" }
+wf-plugin-sdk = { version = "0.1.0", path = "../../../../foundation/wf-plugin-sdk" }
 serde_json = "1"

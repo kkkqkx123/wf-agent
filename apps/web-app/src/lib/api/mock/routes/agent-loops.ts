@@ -1,6 +1,7 @@
 /** Mock routes: agent loops, their analysis and loop-scoped checkpoints. */
 
-import { agentLoops, loopMessages, loopVariables, loopDetail } from '#lib/fixtures/agentLoops';
+import { agentLoops, findAgentLoopDetail } from '#lib/fixtures/agentLoops';
+import type { AgentLoopDetail, LoopMessage } from '#lib/types/models';
 import { checkpoints } from '#lib/fixtures/checkpoints';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
@@ -30,7 +31,7 @@ export function registerAgentLoops(router: MockRouter): void {
 	}
 
 	/** Wire MessageDto preserving fixture images as image_url content parts. */
-	function messageWire(message: (typeof loopMessages)[number]) {
+	function messageWire(message: LoopMessage) {
 		const parts: Array<Record<string, unknown>> = [];
 		if (message.content) parts.push({ type: 'text', text: message.content });
 		for (const url of message.images ?? []) {
@@ -47,48 +48,22 @@ export function registerAgentLoops(router: MockRouter): void {
 		};
 	}
 
-	/** Example tool calls distributed over the example iterations. */
-	function exampleToolCalls(index: number) {
-		if (index === 2) {
-			return [
-				{
-					name: 'fs.read',
-					arguments: { path: 'crates/checkpoint/src/restore_coordinator.rs' },
-					result: 'restore_coordinator.rs:141 — branch_exists returns Err(BranchConflict)',
-					error: null,
-					tool_call_id: 'tc-read-1',
-					duration_ms: 1200,
-					success: true,
-				},
-			];
-		}
-		if (index === 3) {
-			return [
-				{
-					name: 'edit.apply',
-					arguments: { files: 2 },
-					result: 'patched 2 files, 34 insertions, 11 deletions',
-					error: null,
-					tool_call_id: 'tc-edit-1',
-					duration_ms: 2400,
-					success: true,
-				},
-			];
-		}
-		if (index === 4) {
-			return [
-				{
-					name: 'shell.exec',
-					arguments: { command: 'cargo test checkpoint' },
-					result: '18 passed, 0 failed, 2 skipped',
-					error: null,
-					tool_call_id: 'tc-exec-1',
-					duration_ms: 91000,
-					success: true,
-				},
-			];
-		}
-		return [];
+	/** One fixture tool call per iteration, drawn from the loop's own tool mix. */
+	function toolCallsFor(detail: AgentLoopDetail, index: number) {
+		const frequency = detail.analysis.toolFrequency;
+		if (frequency.length === 0) return [];
+		const { tool } = frequency[index % frequency.length];
+		return [
+			{
+				name: tool,
+				arguments: { iteration: index },
+				result: `Preview ${tool} output for iteration ${index}`,
+				error: null,
+				tool_call_id: `${detail.id}-tc-${index}`,
+				duration_ms: 800 + index * 120,
+				success: true,
+			},
+		];
 	}
 
 	router.on('GET', '/api/v1/agent-loops/summaries', (_p, query) => {
@@ -107,52 +82,54 @@ export function registerAgentLoops(router: MockRouter): void {
 		return pageView(camelToSnakeDeep(agentLoops), +(query.limit ?? 50), +(query.offset ?? 0));
 	});
 	router.on('GET', '/api/v1/agent-loops/{id}', (params) => {
-		const found =
-			loopDetail.id === params.id
-				? loopDetail
-				: (agentLoops.find((a) => a.id === params.id) ?? agentLoops[0]);
-		return camelToSnakeDeep(found);
+		const detail = findAgentLoopDetail(params.id);
+		return detail ? camelToSnakeDeep(detail) : undefined;
 	});
 	router.on('GET', '/api/v1/agent-loops/{id}/summary', (params) => {
-		const found =
-			loopDetail.id === params.id
-				? loopDetail
-				: (agentLoops.find((a) => a.id === params.id) ?? agentLoops[0]);
-		return loopSummary(found);
+		const detail = findAgentLoopDetail(params.id);
+		return detail ? loopSummary(detail) : undefined;
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/conversation', (_p, query) => {
-		return pageView(loopMessages.map(messageWire), +(query.limit ?? 500), +(query.offset ?? 0));
+	router.on('GET', '/api/v1/agent-loops/{id}/conversation', (params, query) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
+		return pageView(detail.messages.map(messageWire), +(query.limit ?? 500), +(query.offset ?? 0));
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/variables', () => {
+	router.on('GET', '/api/v1/agent-loops/{id}/variables', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		return {
-			items: loopVariables.map((variable) => [variable.key, variable.value]),
+			items: detail.variables.map((variable) => [variable.key, variable.value]),
 			has_more: false,
 			limit: 200,
 			offset: 0,
 		};
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/iteration-history', () => {
+	router.on('GET', '/api/v1/agent-loops/{id}/iteration-history', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		return {
-			items: loopDetail.iterations.map((iteration) => ({
+			items: detail.iterations.map((iteration) => ({
 				iteration: iteration.index,
-				start_time: FIXTURE_EPOCH - (loopDetail.iterations.length - iteration.index) * 60000,
+				start_time: FIXTURE_EPOCH - (detail.iterations.length - iteration.index) * 60000,
 				end_time:
 					FIXTURE_EPOCH -
-					(loopDetail.iterations.length - iteration.index) * 60000 +
+					(detail.iterations.length - iteration.index) * 60000 +
 					(iteration.durationMs ?? 0),
 				duration: iteration.durationMs ?? 0,
 				response_content: iteration.summary,
-				tool_calls: exampleToolCalls(iteration.index),
+				tool_calls: toolCallsFor(detail, iteration.index),
 			})),
 			has_more: false,
 			limit: 200,
 			offset: 0,
 		};
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/timeline', () => {
+	router.on('GET', '/api/v1/agent-loops/{id}/timeline', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		const items: Array<Record<string, unknown>> = [];
-		for (const iteration of loopDetail.iterations) {
-			const base = FIXTURE_EPOCH - (loopDetail.iterations.length - iteration.index) * 60000;
+		for (const iteration of detail.iterations) {
+			const base = FIXTURE_EPOCH - (detail.iterations.length - iteration.index) * 60000;
 			items.push({
 				id: `tl-${iteration.index}-start`,
 				timestamp: base,
@@ -170,13 +147,15 @@ export function registerAgentLoops(router: MockRouter): void {
 				});
 			}
 		}
-		items.push({
-			id: 'tl-checkpoint',
-			timestamp: FIXTURE_EPOCH - 6 * 60000,
-			type: 'checkpoint_created',
-			description: 'Checkpoint created before extending coverage',
-			error_severity: null,
-		});
+		for (const checkpoint of checkpoints.filter((row) => row.executionId === params.id)) {
+			items.push({
+				id: `tl-${checkpoint.id}`,
+				timestamp: Date.parse(checkpoint.createdAt),
+				type: 'checkpoint_created',
+				description: checkpoint.note,
+				error_severity: null,
+			});
+		}
 		items.sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
 		return {
 			items,
@@ -186,59 +165,8 @@ export function registerAgentLoops(router: MockRouter): void {
 		};
 	});
 	router.on('GET', '/api/v1/agent-loops/{id}/checkpoints/chain', (params) => {
-		const wired = checkpoints.map(toCheckpointWire);
-		const owned = wired.filter((row) => row.entity_id === params.id);
-		if (owned.length > 0) {
-			return {
-				items: owned,
-				has_more: false,
-				limit: 200,
-				offset: 0,
-			};
-		}
-		if (params.id === loopDetail.id) {
-			const example = [
-				{
-					id: 'cp-3c1f-3',
-					executionId: loopDetail.id,
-					sequence: 3,
-					kind: 'state',
-					actor: 'agent',
-					createdAt: new Date(FIXTURE_EPOCH - 6 * 60000).toISOString(),
-					sizeBytes: 18 * 1024 * 1024,
-					note: 'Before extending coverage with repeated-restore case',
-					restorable: true,
-				},
-				{
-					id: 'cp-3c1f-2',
-					executionId: loopDetail.id,
-					sequence: 2,
-					kind: 'file',
-					actor: 'agent',
-					createdAt: new Date(FIXTURE_EPOCH - 28 * 60000).toISOString(),
-					sizeBytes: 24 * 1024 * 1024,
-					note: 'After patching restore coordinator',
-					restorable: true,
-				},
-				{
-					id: 'cp-3c1f-1',
-					executionId: loopDetail.id,
-					sequence: 1,
-					kind: 'state',
-					actor: 'system',
-					createdAt: new Date(FIXTURE_EPOCH - 38 * 60000).toISOString(),
-					sizeBytes: 12 * 1024 * 1024,
-					note: 'Initial snapshot at loop start',
-					restorable: true,
-				},
-			].map(toCheckpointWire);
-			return {
-				items: example,
-				has_more: false,
-				limit: 200,
-				offset: 0,
-			};
-		}
+		if (!findAgentLoopDetail(params.id)) return undefined;
+		const owned = checkpoints.map(toCheckpointWire).filter((row) => row.entity_id === params.id);
 		return {
 			items: owned,
 			has_more: false,
@@ -246,15 +174,17 @@ export function registerAgentLoops(router: MockRouter): void {
 			offset: 0,
 		};
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/graph', () => {
+	router.on('GET', '/api/v1/agent-loops/{id}/graph', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		return {
-			nodes: loopDetail.graph.nodes.map((node, index) => ({
+			nodes: detail.graph.nodes.map((node, index) => ({
 				node_id: node.id,
 				description: node.label,
 				type: node.kind,
 				iteration: index + 1,
 			})),
-			edges: loopDetail.graph.edges.map((edge) => ({
+			edges: detail.graph.edges.map((edge) => ({
 				edge_id: edge.id,
 				from_node_id: edge.from,
 				to_node_id: edge.to,
@@ -264,53 +194,65 @@ export function registerAgentLoops(router: MockRouter): void {
 			error_node_ids: [],
 		};
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/graph/nodes', () => {
-		return loopDetail.graph.nodes.map((node, index) => ({
+	router.on('GET', '/api/v1/agent-loops/{id}/graph/nodes', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
+		return detail.graph.nodes.map((node, index) => ({
 			node_id: node.id,
 			description: node.label,
 			type: node.kind,
 			iteration: index + 1,
 		}));
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/graph/edges', () => {
-		return loopDetail.graph.edges.map((edge) => ({
+	router.on('GET', '/api/v1/agent-loops/{id}/graph/edges', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
+		return detail.graph.edges.map((edge) => ({
 			edge_id: edge.id,
 			from_node_id: edge.from,
 			to_node_id: edge.to,
 			reason: edge.label ?? null,
 		}));
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/graph/paths/steps', () => {
-		const nodes = loopDetail.graph.nodes;
-		return loopDetail.iterations.map((iteration, index) => ({
+	router.on('GET', '/api/v1/agent-loops/{id}/graph/paths/steps', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
+		const nodes = detail.graph.nodes;
+		if (nodes.length === 0) return [];
+		return detail.iterations.map((iteration, index) => ({
 			step_no: iteration.index,
-			node_id: nodes[index % nodes.length]?.id ?? '',
-			node_type: nodes[index % nodes.length]?.kind ?? 'task',
+			node_id: nodes[index % nodes.length].id,
+			node_type: nodes[index % nodes.length].kind,
 			description: iteration.summary,
 			iteration: iteration.index,
 			timestamp: FIXTURE_EPOCH,
 			duration: iteration.durationMs ?? 0,
 		}));
 	});
-	router.on('GET', '/api/v1/agent-loops/{id}/graph/tool-frequency', () => {
+	router.on('GET', '/api/v1/agent-loops/{id}/graph/tool-frequency', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		// Plain { tool: count } map, matching the backend contract the
 		// shared service narrows structurally. Returned raw so tool-name
 		// keys are never case-mangled.
 		const counts: Record<string, number> = {};
-		for (const entry of loopDetail.analysis.toolFrequency) {
+		for (const entry of detail.analysis.toolFrequency) {
 			counts[entry.tool] = entry.count;
 		}
 		return counts;
 	});
-	router.on('GET', '/api/v1/agent-executions/{id}/errors/chain', () => {
-		return camelToSnakeDeep(loopDetail.analysis.errorChain);
+	router.on('GET', '/api/v1/agent-executions/{id}/errors/chain', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		return detail ? camelToSnakeDeep(detail.analysis.errorChain) : undefined;
 	});
-	router.on('GET', '/api/v1/agent-executions/{id}/errors/root-cause', () => {
+	router.on('GET', '/api/v1/agent-executions/{id}/errors/root-cause', (params) => {
+		const detail = findAgentLoopDetail(params.id);
+		if (!detail) return undefined;
 		return {
 			root_cause_id: '',
-			error: loopDetail.analysis.rootCause ?? '',
-			chain_length: loopDetail.analysis.errorChain.length,
-			suggested_action: loopDetail.analysis.recoveryHints[0] ?? null,
+			error: detail.analysis.rootCause ?? '',
+			chain_length: detail.analysis.errorChain.length,
+			suggested_action: detail.analysis.recoveryHints[0] ?? null,
 		};
 	});
 	router.on('POST', '/api/v1/agent-loops/{id}/pause', () => ({ ok: true }));

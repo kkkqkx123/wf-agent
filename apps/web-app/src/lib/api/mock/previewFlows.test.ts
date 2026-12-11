@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 // exercise the same mock router the preview build uses.
 vi.mock('#lib/api/client', async () => await import('../client.preview'));
 
+import { agentLoops, findAgentLoopDetail } from '#lib/fixtures/agentLoops';
 import { executionGraphs, executions } from '#lib/fixtures/executions';
 import {
 	acquireDefinitionLock,
@@ -34,6 +35,7 @@ import { listAuthProviders } from '#lib/services/auth';
 import { getSkillContent, getToolDetail, executeTool } from '#lib/services/resources';
 import { getBackendDeployJob, listBackends, planBackendDeploy } from '#lib/services/backends';
 import {
+	listLoopCheckpoints,
 	exportToWorkspace,
 	getExternalUpdateHint,
 	getReconcilePoint,
@@ -42,6 +44,15 @@ import {
 	rebaseBaseline,
 } from '#lib/services/checkpoints';
 import { deleteAllEvents } from '#lib/services/events';
+import { getUnifiedExecutionDetail, listUnifiedExecutions } from '#lib/services/executions';
+import {
+	getAgentLoop,
+	getLoopGraph,
+	listLoopIterations,
+	listLoopMessages,
+	listLoopTimeline,
+	listLoopVariables,
+} from '#lib/services/agent-loops';
 import { mentionSearch } from '#lib/services/mentions';
 import { unifiedSearch } from '#lib/services/search';
 import {
@@ -169,5 +180,34 @@ describe('preview workflow and workspace sync flows', () => {
 
 	it('clears the event store', async () => {
 		await deleteAllEvents();
+	});
+});
+
+describe('preview session list flows', () => {
+	it('resolves every listed session to its own detail data', async () => {
+		for (const loop of agentLoops) {
+			const detail = await getAgentLoop(loop.id);
+			const fixture = findAgentLoopDetail(loop.id);
+			expect(fixture).toBeDefined();
+			expect(detail.id).toBe(loop.id);
+			expect(detail.name).toBe(loop.name);
+			expect((await listLoopMessages(loop.id)).items.length).toBe(fixture?.messages.length);
+			expect((await listLoopVariables(loop.id)).length).toBe(fixture?.variables.length);
+			expect((await listLoopIterations(loop.id)).items.length).toBe(loop.iteration);
+			expect((await getLoopGraph(loop.id)).nodes.length).toBe(fixture?.graph.nodes.length);
+			await listLoopTimeline(loop.id);
+			await listLoopCheckpoints(loop.id);
+		}
+	});
+
+	it('carries the chat shape into the unified execution list and detail', async () => {
+		const page = await listUnifiedExecutions({ limit: 100 });
+		const treeRow = page.items.find((item) => item.id === 'loop-6f14b3c9');
+		expect(treeRow?.kind).toBe('chat');
+		expect(treeRow?.shape).toBe('tree');
+
+		const detail = await getUnifiedExecutionDetail('loop-6f14b3c9');
+		expect(detail.executionType).toBe('chat');
+		expect(detail.shape).toBe('tree');
 	});
 });

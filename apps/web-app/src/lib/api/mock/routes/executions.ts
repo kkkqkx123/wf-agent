@@ -175,6 +175,7 @@ export function registerExecutions(router: MockRouter): void {
 				version: e.version ?? null,
 				parent_execution_id: null,
 				error: e.error ?? null,
+				session_shape: null,
 			})),
 			...agentLoops.map((loop) => ({
 				execution_id: loop.id,
@@ -186,6 +187,7 @@ export function registerExecutions(router: MockRouter): void {
 				version: null,
 				parent_execution_id: null,
 				error: null,
+				session_shape: loop.shape ?? null,
 			})),
 		].sort((a, b) => b.start_time - a.start_time);
 		const status = typeof query.status === 'string' ? query.status : null;
@@ -211,10 +213,12 @@ export function registerExecutions(router: MockRouter): void {
 				definition_id: workflow.workflowId,
 				parent_execution_id: null,
 				error: workflow.error ?? null,
+				session_shape: null,
 				record: workflow,
 			};
 		}
-		const loop = agentLoops.find((l) => l.id === params.id) ?? agentLoops[0];
+		const loop = agentLoops.find((entry) => entry.id === params.id);
+		if (!loop) return undefined;
 		return {
 			execution_id: loop.id,
 			execution_type: loop.executionType,
@@ -224,6 +228,7 @@ export function registerExecutions(router: MockRouter): void {
 			definition_id: loop.name,
 			parent_execution_id: null,
 			error: null,
+			session_shape: loop.shape ?? null,
 			record: loop,
 		};
 	});

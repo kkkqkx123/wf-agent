@@ -56,7 +56,9 @@ class SessionStore {
 	}
 
 	label(id: string): string {
-		return this.local.label(id);
+		if (this.local.hasTitle(id)) return this.local.label(id);
+		const row = this.list.items.find((item) => item.id === id);
+		return row?.name || id;
 	}
 
 	/** Whether a display title was recorded for the session. */

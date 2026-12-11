@@ -12,10 +12,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
 use wf_integration::{
     pick_loopback_port, start_sidecar, RunningSidecar, SidecarPhase, SidecarSpec,
 };
+pub use wf_integration::{PluginBackendStatus, SharedPluginBackendStatuses};
 use wf_plugin::{
     ContributionManager, PluginError, PluginIntegrationBackend, PluginPermission, PluginRegistry,
     PluginResult, PluginType,
@@ -59,24 +59,6 @@ impl IntegrationPolicy {
     }
 }
 
-/// Point-in-time status of one supervised backend, shaped for future
-/// diagnostics surfaces. `running` means the supervised process answered
-/// readiness (subprocess) or the endpoint is configured (endpoint);
-/// `detail` carries the supervisor's trailing cause when it does not.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IntegrationBackendStatus {
-    pub plugin_id: String,
-    pub backend: String,
-    pub transport: String,
-    pub endpoint: Option<String>,
-    pub managed: bool,
-    pub running: bool,
-    pub detail: Option<String>,
-    pub tool_prefix: String,
-    pub timeout_ms: u64,
-    pub risk_level: Option<String>,
-}
-
 struct SupervisedBackend {
     backend: PluginIntegrationBackend,
     endpoint: Option<String>,
@@ -89,16 +71,35 @@ struct SupervisedBackend {
 /// records. Demand-driven only: activation ensures, deactivation shuts
 /// down, declaration reload re-syncs through the bridge. No background
 /// polling; supervised processes report through the shared sidecar status.
-#[derive(Default)]
+/// Every mutation wholesale-replaces the shared status snapshot handed in
+/// at construction, so diagnostics readers never hold a stale or
+/// half-written list.
 pub struct IntegrationSupervisor {
     inner: Mutex<HashMap<(String, String), SupervisedBackend>>,
+    statuses: SharedPluginBackendStatuses,
+}
+
+impl Default for IntegrationSupervisor {
+    fn default() -> Self {
+        Self::new(SharedPluginBackendStatuses::default())
+    }
 }
 
 impl IntegrationSupervisor {
-    pub fn new() -> Self {
+    /// Build a supervisor that publishes its status into the given shared
+    /// snapshot, typically one the bootstrap also hands to the API context.
+    pub fn new(statuses: SharedPluginBackendStatuses) -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
+            statuses,
         }
+    }
+
+    /// A clone of the shared snapshot handle this supervisor writes to, so
+    /// the bootstrap can wire diagnostics to the same instance without
+    /// threading the supervisor itself across the API boundary.
+    pub fn statuses(&self) -> SharedPluginBackendStatuses {
+        self.statuses.clone()
     }
 
     /// Ensure one backend is live and return the endpoint to reach it.
@@ -184,6 +185,9 @@ impl IntegrationSupervisor {
                     sidecar,
                 },
             );
+            // Publish the new record set while still under the map guard so
+            // the snapshot always matches the map it was computed from.
+            self.statuses.replace(statuses_from(&inner));
         }
         Ok(endpoint)
     }
@@ -211,47 +215,58 @@ impl IntegrationSupervisor {
                 sidecar.shutdown().await;
             }
         }
+        // Mirror the removals into the shared snapshot; re-lock briefly to
+        // publish the map as it stands after teardown, never across an await.
+        if let Ok(inner) = self.inner.lock() {
+            self.statuses.replace(statuses_from(&inner));
+        }
     }
 
     /// Point-in-time status for diagnostics. Endpoint backends report
     /// configured; managed backends report the supervisor phase.
-    pub fn snapshot(&self) -> Vec<IntegrationBackendStatus> {
+    pub fn snapshot(&self) -> Vec<PluginBackendStatus> {
         let inner = match self.inner.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        inner
-            .iter()
-            .map(|((plugin_id, _), supervised)| {
-                let transport = match &supervised.backend.transport {
-                    wf_plugin::PluginIntegrationTransport::Endpoint { .. } => "endpoint",
-                    wf_plugin::PluginIntegrationTransport::Subprocess { .. } => "subprocess",
-                };
-                let (running, detail) = match supervised.sidecar.as_ref() {
-                    Some(sidecar) => {
-                        let status = sidecar.status();
-                        (
-                            status.phase == SidecarPhase::Ready,
-                            status.last_error.clone(),
-                        )
-                    }
-                    None => (supervised.endpoint.is_some(), None),
-                };
-                IntegrationBackendStatus {
-                    plugin_id: plugin_id.clone(),
-                    backend: supervised.backend.name.clone(),
-                    transport: transport.to_string(),
-                    endpoint: supervised.endpoint.clone(),
-                    managed: supervised.sidecar.is_some(),
-                    running,
-                    detail,
-                    tool_prefix: supervised.backend.effective_prefix(),
-                    timeout_ms: supervised.backend.timeout_ms,
-                    risk_level: supervised.backend.risk_level.clone(),
-                }
-            })
-            .collect()
+        statuses_from(&inner)
     }
+}
+
+/// Status list computed from the current map. Endpoint backends report
+/// configured; managed backends report the supervisor phase.
+fn statuses_from(inner: &HashMap<(String, String), SupervisedBackend>) -> Vec<PluginBackendStatus> {
+    inner
+        .iter()
+        .map(|((plugin_id, _), supervised)| {
+            let transport = match &supervised.backend.transport {
+                wf_plugin::PluginIntegrationTransport::Endpoint { .. } => "endpoint",
+                wf_plugin::PluginIntegrationTransport::Subprocess { .. } => "subprocess",
+            };
+            let (running, detail) = match supervised.sidecar.as_ref() {
+                Some(sidecar) => {
+                    let status = sidecar.status();
+                    (
+                        status.phase == SidecarPhase::Ready,
+                        status.last_error.clone(),
+                    )
+                }
+                None => (supervised.endpoint.is_some(), None),
+            };
+            PluginBackendStatus {
+                plugin_id: plugin_id.clone(),
+                backend: supervised.backend.name.clone(),
+                transport: transport.to_string(),
+                endpoint: supervised.endpoint.clone(),
+                managed: supervised.sidecar.is_some(),
+                running,
+                detail,
+                tool_prefix: supervised.backend.effective_prefix(),
+                timeout_ms: supervised.backend.timeout_ms,
+                risk_level: supervised.backend.risk_level.clone(),
+            }
+        })
+        .collect()
 }
 
 type SupervisedBackendMap = HashMap<(String, String), SupervisedBackend>;
@@ -275,7 +290,7 @@ impl Default for IntegrationHost {
     fn default() -> Self {
         Self {
             policy: IntegrationPolicy::default(),
-            supervisor: Arc::new(IntegrationSupervisor::new()),
+            supervisor: Arc::new(IntegrationSupervisor::default()),
         }
     }
 }
@@ -641,7 +656,7 @@ mod tests {
                 enabled: false,
                 allow: Vec::new(),
             },
-            supervisor: Arc::new(IntegrationSupervisor::new()),
+            supervisor: Arc::new(IntegrationSupervisor::default()),
         };
         assert!(sync_integration("p1", &manager, &plugins, &host)
             .await
@@ -658,7 +673,7 @@ mod tests {
                 enabled: true,
                 allow: vec!["other".to_string()],
             },
-            supervisor: Arc::new(IntegrationSupervisor::new()),
+            supervisor: Arc::new(IntegrationSupervisor::default()),
         };
         let error = sync_integration("p1", &manager, &plugins, &host)
             .await
@@ -668,7 +683,7 @@ mod tests {
 
     #[tokio::test]
     async fn relative_subprocess_commands_fail_closed() {
-        let supervisor = IntegrationSupervisor::new();
+        let supervisor = IntegrationSupervisor::default();
         let mut backend = backend("jira");
         backend.transport = PluginIntegrationTransport::Subprocess {
             command: "relative-bridge".to_string(),
@@ -684,7 +699,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_absolute_binary_leaves_no_record() {
-        let supervisor = IntegrationSupervisor::new();
+        let supervisor = IntegrationSupervisor::default();
         let mut backend = backend("jira");
         backend.transport = PluginIntegrationTransport::Subprocess {
             command: "/nonexistent/wf-integration-backend-for-test".to_string(),
@@ -697,7 +712,7 @@ mod tests {
 
     #[tokio::test]
     async fn endpoint_backends_record_without_probing() {
-        let supervisor = IntegrationSupervisor::new();
+        let supervisor = IntegrationSupervisor::default();
         let endpoint = supervisor
             .ensure_backend("p1", &backend("jira"))
             .await
@@ -750,7 +765,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_carries_backend_facts() {
-        let supervisor = IntegrationSupervisor::new();
+        let supervisor = IntegrationSupervisor::default();
         let mut declared = backend("jira");
         declared.tool_prefix = "tickets_".into();
         declared.timeout_ms = 7_000;
@@ -765,5 +780,22 @@ mod tests {
         assert_eq!(snapshot[0].timeout_ms, 7_000);
         assert_eq!(snapshot[0].risk_level.as_deref(), Some("read_only"));
         supervisor.shutdown_plugin("p1").await;
+    }
+
+    #[tokio::test]
+    async fn shared_statuses_mirror_activation_and_teardown() {
+        let shared = SharedPluginBackendStatuses::default();
+        let supervisor = IntegrationSupervisor::new(shared.clone());
+        assert!(shared.read().is_empty());
+        supervisor
+            .ensure_backend("p1", &backend("jira"))
+            .await
+            .expect("endpoint records");
+        let statuses = shared.read();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].backend, "jira");
+        assert!(statuses[0].running);
+        supervisor.shutdown_plugin("p1").await;
+        assert!(shared.read().is_empty(), "teardown must clear the snapshot");
     }
 }

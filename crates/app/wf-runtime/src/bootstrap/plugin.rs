@@ -76,6 +76,7 @@ pub async fn init_plugins(
     llm_gateway: Arc<LlmGateway>,
     hook_registry: Arc<wf_execution_shared::hooks::HookHandlerRegistry>,
     retrieval_extensions: Arc<wf_rag::RetrievalExtensions>,
+    plugin_backend_statuses: &wf_integration::SharedPluginBackendStatuses,
 ) -> RuntimeResult<Option<wf_plugin::PluginEngine>> {
     if !config.enabled {
         return Ok(None);
@@ -106,7 +107,11 @@ pub async fn init_plugins(
             enabled: config.integration_enabled,
             allow: config.integration_allowlist.clone(),
         },
-        supervisor: Arc::new(crate::plugin_bridge::integration::IntegrationSupervisor::new()),
+        supervisor: Arc::new(
+            crate::plugin_bridge::integration::IntegrationSupervisor::new(
+                plugin_backend_statuses.clone(),
+            ),
+        ),
     };
     let bridge: Option<Arc<dyn wf_plugin::ContributionBridge>> =
         Some(Arc::new(crate::plugin_bridge::WfPluginBridge::new(

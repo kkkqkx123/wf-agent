@@ -26,7 +26,7 @@
 
 ## 宿主配置与托管
 
-部署方经 bootstrap `PluginConfig` 控制 `integration_enabled`（默认开）与 `integration_allowlist`（默认空即全放行），两者收紧时只有更明确的拒绝文案。托管器按插件加后端名持有记录，重复激活直接返回已记录端点；快照输出插件、后端、传输形态、端点、是否托管、是否就绪、尾部原因、工具前缀、单次超时与缺省风险，供诊断面未来消费。
+部署方经 bootstrap `PluginConfig` 控制 `integration_enabled`（默认开）与 `integration_allowlist`（默认空即全放行），两者收紧时只有更明确的拒绝文案。托管器按插件加后端名持有记录，重复激活直接返回已记录端点；快照输出插件、后端、传输形态、端点、是否托管、是否就绪、尾部原因、工具前缀、单次超时与缺省风险；托管器在每次激活与停用后整体替换共享快照（`wf-integration` 的 `SharedPluginBackendStatuses`），聚合诊断端点 `GET /api/v1/system/integrations` 的 `plugin_backends` 字段与 CLI、TUI、前端由此读取，不自行轮询。
 
 ## 本地扫描
 

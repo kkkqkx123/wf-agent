@@ -118,6 +118,13 @@ impl Runtime {
                 ctx = ctx.with_computer_driver(driver.clone());
             }
             ctx = ctx.with_browser_readiness(self.browser_readiness.clone());
+            // Same decision the bootstrap recorded for remote tools: an
+            // optional backend that degraded stays explainable afterwards.
+            ctx = ctx.with_remote_tool_readiness(self.remote_tool_readiness.clone());
+            // Same supervisor-published snapshot the plugin bridge writes:
+            // plugin backend diagnostics must reflect activation and teardown
+            // as they happen, not a bootstrap-time copy.
+            ctx = ctx.with_plugin_backends(self.plugin_backend_statuses.clone());
             if let Some(driver) = &self.browser_driver {
                 ctx = ctx.with_browser_driver(driver.clone());
             }

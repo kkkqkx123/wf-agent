@@ -12,6 +12,7 @@ import {
 	TREE_PREVIEW_FAIL_PREFIX,
 } from '#lib/fixtures/conversationTree';
 import type { Anchor } from '#lib/chat/anchors';
+import { createPreviewChatSession, removePreviewAgentLoop } from '#lib/fixtures/agentLoops';
 import { mockError } from './fs';
 import * as tree from '../conversation-tree-state';
 
@@ -80,7 +81,14 @@ export const CONVERSATION_TREE_ROUTES: Array<[string, string]> = [
 export function registerConversationTree(router: MockRouter): void {
 	router.on('POST', '/api/v1/chat/sessions', (_p, _q, body) => {
 		const b = (body ?? {}) as { profile_id?: string };
-		return tree.createSession(b.profile_id);
+		const created = tree.createSession(b.profile_id);
+		createPreviewChatSession({
+			id: created.session_id,
+			title: 'New tree session',
+			shape: 'tree',
+			profileId: b.profile_id ?? null,
+		});
+		return created;
 	});
 
 	router.on('GET', '/api/v1/chat/sessions/{id}', (params, query) => {
@@ -91,6 +99,7 @@ export function registerConversationTree(router: MockRouter): void {
 
 	router.on('DELETE', '/api/v1/chat/sessions/{id}', (params) => {
 		if (!tree.deleteSession(params.id)) return missing(params.id);
+		removePreviewAgentLoop(params.id);
 		return { deleted: true };
 	});
 

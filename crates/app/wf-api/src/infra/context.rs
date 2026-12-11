@@ -153,6 +153,11 @@ pub struct ApiContext {
     /// Computer-use readiness written at bootstrap. `None` keeps the
     /// diagnostics view reporting the section as absent.
     computer_readiness: Option<wf_integration::SharedComputerReadiness>,
+    /// Remote-tool readiness written by the runtime bootstrap.
+    remote_tool_readiness: Option<wf_integration::SharedRemoteToolReadiness>,
+    /// Plugin-declared integration backend statuses published by the runtime
+    /// supervisor; `None` when the host did not wire the plugin engine.
+    plugin_backend_statuses: Option<wf_integration::SharedPluginBackendStatuses>,
     /// Browser-use readiness written at bootstrap. `None` keeps the
     /// diagnostics view reporting the section as absent.
     browser_readiness: Option<wf_integration::SharedBrowserReadiness>,
@@ -227,6 +232,8 @@ impl ApiContext {
             keyword_index: None,
             code_context: None,
             computer_readiness: None,
+            remote_tool_readiness: None,
+            plugin_backend_statuses: None,
             browser_readiness: None,
             computer_driver: None,
             browser_driver: None,
@@ -539,6 +546,38 @@ impl ApiContext {
     /// callers report it as `disabled` rather than as a failure.
     pub fn browser_readiness(&self) -> Option<&wf_integration::SharedBrowserReadiness> {
         self.browser_readiness.as_ref()
+    }
+
+    /// Inject the plugin backend status snapshot the supervisor writes to.
+    pub fn with_plugin_backends(
+        mut self,
+        statuses: wf_integration::SharedPluginBackendStatuses,
+    ) -> Self {
+        self.plugin_backend_statuses = Some(statuses);
+        self
+    }
+
+    /// Plugin backend statuses shared with the runtime supervisor, when
+    /// attached. `None` means no plugin engine was wired; callers report
+    /// no plugin backends rather than a failure.
+    pub fn plugin_backends(&self) -> Option<&wf_integration::SharedPluginBackendStatuses> {
+        self.plugin_backend_statuses.as_ref()
+    }
+
+    /// Inject the remote-tool readiness handle written at bootstrap.
+    pub fn with_remote_tool_readiness(
+        mut self,
+        readiness: wf_integration::SharedRemoteToolReadiness,
+    ) -> Self {
+        self.remote_tool_readiness = Some(readiness);
+        self
+    }
+
+    /// Remote-tool readiness shared with the bootstrap, when attached.
+    /// `None` means the host did not wire a `[remote_tool]` section at all;
+    /// callers report it as `disabled` rather than as a failure.
+    pub fn remote_tool_readiness(&self) -> Option<&wf_integration::SharedRemoteToolReadiness> {
+        self.remote_tool_readiness.as_ref()
     }
 
     /// Inject the live computer driver retained at bootstrap.

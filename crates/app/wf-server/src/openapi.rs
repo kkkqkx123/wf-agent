@@ -698,6 +698,7 @@ use utoipa::OpenApi;
         crate::api::system::code_context::handle_dead_letters_retry,
         crate::api::system::code_context::handle_dead_letters_acknowledge,
         crate::api::system::code_context::handle_code_context_reindex,
+        crate::api::system::integrations::handle_integrations,
         crate::api::system::dependencies::handle_dependents,
         crate::api::system::dependencies::handle_impact,
         crate::api::system::dependencies::handle_audit,

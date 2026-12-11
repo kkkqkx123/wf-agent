@@ -1,6 +1,11 @@
 /** Mock routes: agent loops, their analysis and loop-scoped checkpoints. */
 
-import { agentLoops, findAgentLoopDetail } from '#lib/fixtures/agentLoops';
+import {
+	agentLoops,
+	findAgentLoopDetail,
+	removePreviewAgentLoop,
+	renamePreviewAgentLoop,
+} from '#lib/fixtures/agentLoops';
 import type { AgentLoopDetail, LoopMessage } from '#lib/types/models';
 import { checkpoints } from '#lib/fixtures/checkpoints';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
@@ -293,9 +298,14 @@ export function registerAgentLoops(router: MockRouter): void {
 	router.on('POST', '/api/v1/agent-loops/{id}/convert-pending', () => ({ ok: true }));
 	router.on('PATCH', '/api/v1/agent-loops/{id}/title', (params, _q, body) => {
 		const title = (body as { title?: unknown } | undefined)?.title;
-		return typeof title === 'string' && title ? title : params.id;
+		if (typeof title !== 'string' || !title) return params.id;
+		renamePreviewAgentLoop(params.id, title);
+		return title;
 	});
-	router.on('DELETE', '/api/v1/agent-loops/{id}', () => ({ ok: true }));
+	router.on('DELETE', '/api/v1/agent-loops/{id}', (params) => {
+		removePreviewAgentLoop(params.id);
+		return { ok: true };
+	});
 	router.on('GET', '/api/v1/interactions/by-execution/{executionId}', () => pageView([], 100, 0));
 	router.on('POST', '/api/v1/interactions/{id}/respond', () => ({ ok: true }));
 

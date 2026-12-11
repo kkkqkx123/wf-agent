@@ -609,6 +609,11 @@ pub enum Command {
     Health,
     /// Show full diagnostics.
     Diagnostics,
+    /// External-integration status and code-context maintenance.
+    Integration {
+        #[command(subcommand)]
+        sub: IntegrationSub,
+    },
     /// Show the resolved workspace: which directory this invocation runs
     /// in, where it came from, and what the server allows and caches.
     Directories,
@@ -628,6 +633,45 @@ pub enum Command {
     Plugin {
         #[command(subcommand)]
         sub: PluginSub,
+    },
+}
+
+/// External-integration operations over the unified status surface.
+#[derive(Debug, Clone, Subcommand)]
+pub enum IntegrationSub {
+    /// Show the unified integration status report: one row per external
+    /// integration with its enablement state, readiness and verdict.
+    Status,
+    /// Queue a full code-context reindex and print the refreshed verdict.
+    Reindex,
+    /// Code-context dead-letter operations over failed index files.
+    DeadLetters {
+        #[command(subcommand)]
+        sub: DeadLettersSub,
+    },
+}
+
+/// Code-context dead-letter operations.
+#[derive(Debug, Clone, Subcommand)]
+pub enum DeadLettersSub {
+    /// List dead-lettered files with their failed modules.
+    List,
+    /// Retry dead letters. Without `--file` every pending candidate retries.
+    Retry {
+        /// Recorded file path to retry (repeatable); omit to retry all.
+        #[arg(long = "file", value_name = "PATH")]
+        files: Vec<String>,
+    },
+    /// Acknowledge one dead-lettered file: retry passes stop touching it.
+    /// This is the operator accepting a failure, not a repair.
+    Acknowledge {
+        /// Recorded file path to acknowledge.
+        #[arg(long = "file", value_name = "PATH")]
+        file: String,
+        /// Restrict the acknowledgement to one module (relation / summary /
+        /// embedding / bm25 / export); omit for every module.
+        #[arg(long, value_name = "NAME")]
+        module: Option<String>,
     },
 }
 

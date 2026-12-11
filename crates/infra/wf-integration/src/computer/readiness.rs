@@ -24,6 +24,11 @@ pub struct ComputerReadiness {
     pub ready: bool,
     /// Transport in use, or `none` when the section is absent.
     pub backend: &'static str,
+    /// Whether an enabled but unavailable backend fails startup. Read from
+    /// the configured section so diagnostics can tell a hard dependency from
+    /// a degraded optional integration.
+    #[serde(default)]
+    pub required: bool,
     /// Number of tools actually registered.
     pub registered: usize,
     /// The failure class plus detail, present exactly when `ready` is false.
@@ -56,6 +61,7 @@ impl ComputerReadiness {
             enabled: false,
             ready: false,
             backend: "none",
+            required: false,
             registered: 0,
             reason: None,
             sessions_active: None,
@@ -73,6 +79,7 @@ impl ComputerReadiness {
             enabled: true,
             ready: true,
             backend,
+            required: false,
             registered,
             reason: None,
             sessions_active: None,
@@ -90,6 +97,7 @@ impl ComputerReadiness {
             enabled: true,
             ready: false,
             backend,
+            required: false,
             registered: 0,
             reason: Some(reason.into()),
             sessions_active: None,
@@ -99,6 +107,14 @@ impl ComputerReadiness {
             excluded: None,
             est_tokens: None,
         }
+    }
+
+    /// Record whether this backend is a hard dependency. Written once by the
+    /// bootstrap from the configured section, so diagnostics can present a
+    /// blocking failure differently from a degraded optional one.
+    pub fn with_required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
     /// Best-effort session observability for leak debugging.

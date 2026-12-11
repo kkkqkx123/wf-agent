@@ -7,6 +7,7 @@
  * other request keeps the real fetch.
  */
 
+import { createPreviewChatSession } from '#lib/fixtures/agentLoops';
 import * as tree from './conversation-tree-state';
 
 export interface MockStreamFrame {
@@ -166,8 +167,20 @@ export function streamBodyFor(method: string, path: string, body: unknown): Mock
 	}
 	if (method !== 'POST') return null;
 	const payload = typeof body === 'string' ? safeJson(body) : body;
-	const message = textOf((payload as Record<string, unknown> | null)?.message);
-	if (path === '/api/v1/chat/stream') return chatFrames(message);
+	const record = payload as Record<string, unknown> | null;
+	const message = textOf(record?.message);
+	if (path === '/api/v1/chat/stream') {
+		const sessionId = textOf(record?.session_id);
+		if (sessionId) {
+			createPreviewChatSession({
+				id: sessionId,
+				title: message.trim().split('\n', 1)[0] || 'New chat session',
+				shape: 'linear',
+				profileId: textOf(record?.profile_id) || null,
+			});
+		}
+		return chatFrames(message);
+	}
 	if (/^\/api\/v1\/agent-loops\/[^/]+\/stream$/.test(path)) return chatFrames(message);
 	if (/^\/api\/v1\/workflows\/[^/]+\/execute\/stream$/.test(path)) {
 		return {

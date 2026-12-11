@@ -135,6 +135,13 @@ pub struct Runtime {
     /// backend that degraded can still explain why no browser tools are
     /// registered.
     pub(super) browser_readiness: wf_integration::SharedBrowserReadiness,
+    /// Remote-tool readiness written by the bootstrap, so an optional
+    /// backend that degraded can still explain why only local tools serve.
+    pub(super) remote_tool_readiness: wf_integration::SharedRemoteToolReadiness,
+    /// Plugin-declared integration backend statuses, wholesale-replaced by
+    /// the runtime supervisor on activation and teardown. Shared with the
+    /// API diagnostics surface; stays empty while plugins are disabled.
+    pub(super) plugin_backend_statuses: wf_integration::SharedPluginBackendStatuses,
     /// Live computer driver retained for execution-end session release and
     /// live observability. `None` while the section is disabled or degraded.
     pub(super) computer_driver: Option<wf_tools::predefined::computer::ComputerDriver>,

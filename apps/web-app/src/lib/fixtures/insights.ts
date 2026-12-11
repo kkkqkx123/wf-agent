@@ -573,3 +573,127 @@ export const codeContextDiagnostic = {
 		sidecar: { phase: 'ready', restarts: 0, pid: 4821 },
 	},
 };
+
+/**
+ * Integration status report as `/system/integrations` reports it: one entry
+ * per external integration in the backend's fixed order. Preview keeps the
+ * browser row degraded so the UI exercises the degraded rendering, not just
+ * healthy and disabled rows.
+ */
+export const integrationReport = {
+	items: [
+		{
+			id: 'code_context',
+			name: 'Code context',
+			enabled: true,
+			ready: true,
+			degraded: false,
+			blocking: false,
+			summary: 'service is usable (project 3 state: ready)',
+		},
+		{
+			id: 'computer',
+			name: 'Computer use',
+			enabled: true,
+			ready: true,
+			degraded: false,
+			blocking: false,
+			summary: '8 computer tools registered',
+		},
+		{
+			id: 'browser',
+			name: 'Browser use',
+			enabled: true,
+			ready: false,
+			degraded: true,
+			blocking: false,
+			summary: 'enabled but degraded: continuing without browser tools',
+			detail: 'HandshakeFailed: ego-browser probe timed out after 3000 ms',
+		},
+		{
+			id: 'remote_tool',
+			name: 'Remote tool',
+			enabled: true,
+			ready: true,
+			degraded: false,
+			blocking: false,
+			summary: '12 remote tools registered (mcp-http)',
+		},
+	],
+	pluginBackends: [
+		{
+			pluginId: 'code-tools',
+			backend: 'jira',
+			transport: 'endpoint',
+			endpoint: 'https://jira.example.com',
+			managed: false,
+			running: true,
+			detail: null,
+			toolPrefix: 'jira_',
+			timeoutMs: 5000,
+			riskLevel: null,
+		},
+		{
+			pluginId: 'code-tools',
+			backend: 'legacy-bridge',
+			transport: 'subprocess',
+			endpoint: 'http://127.0.0.1:43111',
+			managed: true,
+			running: false,
+			detail: 'did not become ready within 5000 ms',
+			toolPrefix: 'legacy_',
+			timeoutMs: 5000,
+			riskLevel: 'read_only',
+		},
+	],
+	summary: 'degraded: Browser use unavailable, plugin backend legacy-bridge unavailable',
+};
+
+/**
+ * Dead-letter list for the code-context maintenance card. One acknowledged
+ * module exercises the acknowledged badge, one pending module the retry
+ * actions; the second file keeps the retry-all path meaningful.
+ */
+export const deadLetterList = {
+	project_id: 3,
+	files: [
+		{
+			file_path: 'src/lib/services/deploy.ts',
+			version: 7,
+			updated_at: minutesAgo(42),
+			modules: [
+				{
+					module: 'embedding',
+					retry_count: 3,
+					error_code: 'EMBED_TIMEOUT',
+					error_message: 'embedding request timed out',
+					truncated: false,
+					acknowledged: false,
+				},
+				{
+					module: 'summary',
+					retry_count: 2,
+					error_code: null,
+					error_message: null,
+					truncated: true,
+					acknowledged: true,
+				},
+			],
+		},
+		{
+			file_path: 'src/lib/api/workspace.ts',
+			version: 7,
+			updated_at: minutesAgo(18),
+			modules: [
+				{
+					module: 'relation',
+					retry_count: 1,
+					error_code: 'RELATION_PARSE',
+					error_message: 'symbol relation parse failed',
+					truncated: false,
+					acknowledged: false,
+				},
+			],
+		},
+	],
+};

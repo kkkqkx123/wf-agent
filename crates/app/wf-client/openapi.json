@@ -41248,6 +41248,46 @@
         ]
       }
     },
+    "/api/v1/system/integrations": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "handle_integrations",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/system/retention": {
       "get": {
         "tags": [
@@ -58047,6 +58087,10 @@
               "storage"
             ],
             "properties": {
+              "browser": {
+                "type": "object",
+                "description": "Browser-use backend state, when the host wired a `[browser]` section.\nAbsent when no section was configured; never a second probe."
+              },
               "computer": {
                 "type": "object",
                 "description": "Computer-use backend state, when the host wired a `[computer]` section.\nAbsent when no section was configured; never a second probe."
@@ -67689,6 +67733,10 @@
           "storage"
         ],
         "properties": {
+          "browser": {
+            "type": "object",
+            "description": "Browser-use backend state, when the host wired a `[browser]` section.\nAbsent when no section was configured; never a second probe."
+          },
           "computer": {
             "type": "object",
             "description": "Computer-use backend state, when the host wired a `[computer]` section.\nAbsent when no section was configured; never a second probe."

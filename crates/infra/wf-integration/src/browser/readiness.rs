@@ -24,6 +24,11 @@ pub struct BrowserReadiness {
     pub ready: bool,
     /// Number of tools actually registered.
     pub registered: usize,
+    /// Whether an enabled but unavailable backend fails startup. Read from
+    /// the configured section so diagnostics can tell a hard dependency from
+    /// a degraded optional integration.
+    #[serde(default)]
+    pub required: bool,
     /// The failure class plus detail, present exactly when `ready` is false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -42,6 +47,7 @@ impl BrowserReadiness {
             enabled: false,
             ready: false,
             registered: 0,
+            required: false,
             reason: None,
             spaces_active: None,
             last_release: None,
@@ -54,6 +60,7 @@ impl BrowserReadiness {
             enabled: true,
             ready: true,
             registered,
+            required: false,
             reason: None,
             spaces_active: None,
             last_release: None,
@@ -66,10 +73,19 @@ impl BrowserReadiness {
             enabled: true,
             ready: false,
             registered: 0,
+            required: false,
             reason: Some(reason.into()),
             spaces_active: None,
             last_release: None,
         }
+    }
+
+    /// Record whether this backend is a hard dependency. Written once by the
+    /// bootstrap from the configured section, so diagnostics can present a
+    /// blocking failure differently from a degraded optional one.
+    pub fn with_required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
     /// Best-effort space observability for leak debugging.
@@ -118,12 +134,14 @@ mod tests {
         let error = crate::BrowserError::HandshakeFailed {
             detail: "timeout".to_string(),
         };
-        let state = BrowserReadiness::failed(format!(
-            "{}: {error}",
-            BrowserReadiness::class_of(&error)
-        ));
+        let state =
+            BrowserReadiness::failed(format!("{}: {error}", BrowserReadiness::class_of(&error)));
         assert!(!state.ready);
-        assert!(state.reason.as_deref().unwrap().starts_with("HandshakeFailed"));
+        assert!(state
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("HandshakeFailed"));
     }
 
     #[test]
@@ -136,5 +154,15 @@ mod tests {
         let plain = BrowserReadiness::ready(2);
         let value = serde_json::to_value(&plain).expect("serialize");
         assert!(value.get("spacesActive").is_none());
+    }
+
+    #[test]
+    fn required_defaults_to_optional_and_can_be_marked_hard() {
+        assert!(!BrowserReadiness::ready(2).required);
+        let state = BrowserReadiness::failed("HandshakeFailed: timeout").with_required(true);
+        assert!(state.required);
+        assert!(!state.ready);
+        let value = serde_json::to_value(&state).expect("serialize");
+        assert_eq!(value["required"], true);
     }
 }

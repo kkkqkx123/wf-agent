@@ -151,6 +151,10 @@ export class SessionLocalState {
 	}
 
 	touch(id: string): void {
+		// Selecting the session that already heads the recents list must not
+		// assign a fresh array: effects call this on every selection, and a new
+		// identity would invalidate the same effect forever.
+		if (this.recents[0] === id) return;
 		const next = [id, ...this.recents.filter((entry) => entry !== id)];
 		this.recents = next.slice(0, RECENT_LIMIT);
 		write(RECENTS_KEY, this.recents);

@@ -1,5 +1,5 @@
 import { goto } from '$app/navigation';
-import { tick } from 'svelte';
+import { tick, untrack } from 'svelte';
 import { page } from '$app/state';
 import { groupToolCalls } from '#lib/utils/tool-output';
 import { preferences } from '#lib/stores/preferences.svelte';
@@ -303,8 +303,10 @@ export class ChatSessionController {
 		$effect(() => {
 			if (this.run.done && this.selectedId) {
 				void this.loopGraph.reload();
-				this.interactionFetchedAt = 0;
-				this.refreshInteractions();
+				untrack(() => {
+					this.interactionFetchedAt = 0;
+					this.refreshInteractions(true);
+				});
 			}
 		});
 
@@ -317,13 +319,16 @@ export class ChatSessionController {
 				this.transcript.data = [];
 				return;
 			}
-			sessions.touch(id);
+			untrack(() => sessions.touch(id));
 			if (this.viewKind === 'tree') {
 				this.transcript.data = [];
 				return;
 			}
 			void this.transcript.reload();
-			this.refreshInteractions();
+			untrack(() => {
+				this.interactionFetchedAt = 0;
+				this.refreshInteractions(true);
+			});
 		});
 
 		// Resolve a chat session's shape once. The list carries it for persisted

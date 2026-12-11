@@ -44,6 +44,19 @@ sidecar 只负责进程生命周期，不涉及线协议；线契约始终是普
 - **服务是最终执行者**：本 crate 侧的策略（折叠门槛、检索上限）只是调用方意图预算，服务端按自身硬限再次收敛。
 - **地址稳定、状态活**：托管模式的回环端口在进程启动前确定，因此重启不会让烘焙进工作流节点的地址失效；变化的是健康与可用性。
 
+## 控制面与可观测性
+
+外部集成（code context / computer / browser / remote tool）的开关仍只在 TOML 配置里，状态与维护通过统一只读面呈现，三端（前端、CLI、TUI）消费同一数据源，不各自拼装 `/health` 与 code-context 诊断：
+
+| 入口 | 能力 |
+|---|---|
+| `GET /api/v1/system/integrations` | 聚合状态报告（`wf-api` 诊断层计算一次）：每类集成一行，含 `enabled` / `ready` / `degraded` / `blocking` / `summary` / `detail`，外加 `plugin_backends`（插件声明的集成后端，运行时监督器在每次激活/停用后整体替换共享快照）与一条按严重度排序的全局 `summary`（不可运行的插件后端并入降级分支）；完全来自缓存活状态，不探测、不改写断路器 |
+| 前端 Insights 页「Integrations」标签 | 状态表（阻断项用降级色并写明原因）+ 插件后端卡片（仅在有后端时显示）+ code-context 维护：重新索引、死信列表/重试/确认 |
+| `wf integration status` / `reindex` / `dead-letters` | 命令行侧同一端点的透传与文本渲染；`dead-letters` 子动作 `retry --file`（缺省全部）与 `acknowledge --file [--module]` |
+| TUI Insights 屏幕「Integrations」区块 | 抓取阶段请求聚合端点，追加一张只读表（含插件后端行，`插件/后端` 为名）；报告不可达时降级为「不可用」行，不影响屏幕其余部分 |
+
+启用语义的如实呈现是设计核心：`computer` / `browser` 的 `required`（默认 `true`）进入 readiness 状态，`blocking = enabled && required && !ready` 与普通降级在所有端可区分；`code_context` 与 `remote_tool` 无硬依赖语义，永远只降级。remote tool 有 readiness 句柄但无 `required` 语义：启用但不可用永远只降级（继续只用本地工具），并在 `detail` 写明失败原因（组件缺失、版本不匹配、目录不可达等）。
+
 ## 测试
 
 各模块内联 `#[cfg(test)]`：服务端配置写入与托管文件准备、检索/导航请求与响应形状、参数校验、候选选择与结果回写、断路器跳闸/半开、健康解析与调用范围判定、服务范围门禁与启动失败短路、项目解码与路径规范化匹配、供给流程（建项目 → 首次索引 → watch → 就绪，且二次供给不重复索引）、索引期间快速失败、凭据缺失阻断、能力握手不兼容、`apply_config` 重置与重启判定、死信解码与动作请求、失败索引后的维护可用性与人工重索引恢复（脚本化服务记录失败次数）、sidecar 启动超时/二进制缺失/数据目录锁独占与释放/双流有界尾部与告警串联/读取任务取消回收（用临时 TCP 响应器模拟就绪）。

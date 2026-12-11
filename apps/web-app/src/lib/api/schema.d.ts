@@ -8271,6 +8271,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["handle_integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/retention": {
         parameters: {
             query?: never;
@@ -10688,20 +10704,33 @@ export interface components {
             filters?: unknown;
             operations?: string[];
         };
-        /** @description One user-defined folding anchor. */
+        /** @description One folding anchor. */
         Anchor: {
             /** @description Who defined the anchor (user id or surface name). */
             author?: string;
             /** Format: int64 */
             created_at: number;
             id: string;
+            /**
+             * @description Segment origin. Defaults to manual for records written before the
+             *     unified fold table.
+             */
+            origin?: components["schemas"]["AnchorOrigin"];
             position: components["schemas"]["AnchorPosition"];
             /**
-             * @description Caller-written summary of the covered segment. The model may draft
-             *     one, but only a caller-stored string lands here.
+             * @description Summary of the covered segment. Manual summaries are caller-written;
+             *     auto summaries are engine-written compaction results.
              */
             summary: string;
         };
+        /**
+         * @description Where one fold segment came from. Manual segments carry caller-written
+         *     text; auto segments carry engine summaries produced by the compaction
+         *     chain. Both share one ordered table so the read projection has a single
+         *     source of truth.
+         * @enum {string}
+         */
+        AnchorOrigin: "manual" | "auto";
         /** @description Where one anchor cuts the history. */
         AnchorPosition: {
             end_message_id: string;
@@ -11095,6 +11124,11 @@ export interface components {
                 detail: string;
                 engine?: string | null;
                 kind: string;
+                pruned_anchors?: string[];
+                /** Format: int64 */
+                tokens_after?: number | null;
+                /** Format: int64 */
+                tokens_before?: number | null;
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -11634,6 +11668,16 @@ export interface components {
         };
         ApiEnvelope_HealthView: {
             data?: {
+                /**
+                 * @description Browser-use backend state, when the host wired a `[browser]` section.
+                 *     Absent when no section was configured; never a second probe.
+                 */
+                browser?: Record<string, never>;
+                /**
+                 * @description Computer-use backend state, when the host wired a `[computer]` section.
+                 *     Absent when no section was configured; never a second probe.
+                 */
+                computer?: Record<string, never>;
                 persistence: Record<string, never>;
                 ready: boolean;
                 storage: string;
@@ -13477,6 +13521,11 @@ export interface components {
             detail: string;
             engine?: string | null;
             kind: string;
+            pruned_anchors?: string[];
+            /** Format: int64 */
+            tokens_after?: number | null;
+            /** Format: int64 */
+            tokens_before?: number | null;
         };
         ConfigEntry: {
             key: string;
@@ -14547,6 +14596,16 @@ export interface components {
             filters?: unknown;
         };
         HealthView: {
+            /**
+             * @description Browser-use backend state, when the host wired a `[browser]` section.
+             *     Absent when no section was configured; never a second probe.
+             */
+            browser?: Record<string, never>;
+            /**
+             * @description Computer-use backend state, when the host wired a `[computer]` section.
+             *     Absent when no section was configured; never a second probe.
+             */
+            computer?: Record<string, never>;
             persistence: Record<string, never>;
             ready: boolean;
             storage: string;
@@ -58212,6 +58271,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_DirectoriesResolveView"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

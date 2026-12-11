@@ -112,6 +112,9 @@
 # Remote desktops use `backend = "container"` with an already-running /mcp
 # endpoint: the framework only connects, it never provisions the desktop.
 # Live viewing stays outside the tool chain; use the remote side viewer URL.
+# The unified status surface reports this section under
+# GET /api/v1/system/integrations (also `wf integration status` and the
+# Integrations tab / insights screen).
 [computer]
 # enabled = false
 # backend = "desktop"                   # desktop (stdio) | container (HTTP /mcp)
@@ -134,6 +137,21 @@
 # call_timeout_ms = 60000               # per-call bound
 # startup_timeout_ms = 15000            # handshake + discovery share one budget
 # cost_budget_tokens = 15000            # optional: warn only when the estimate exceeds it
+
+# Browser-use backend (ego-browser). Off by default; like [computer], an
+# enabled section defaults to `required = true`, so startup fails when the
+# browser cannot come up. Set `required = false` to degrade to "no browser
+# tools" with a recorded reason. Status is visible on the same unified
+# surface: GET /api/v1/system/integrations, `wf integration status`, and the
+# Integrations tab / insights screen.
+[browser]
+# enabled = false
+# required = true                       # true fails startup; false degrades with a reason
+# binary = "ego-browser"                # absolute path pins it; bare name only falls back
+# component = "ego-browser"
+# grant_scope = "per_call"
+# call_timeout_ms = 60000
+# startup_timeout_ms = 15000
 
 # Web search backends. When this whole section is absent, one DuckDuckGo
 # HTML backend named "duckduckgo" is used with the aggregation mode "all".

@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use wf_integration::component::{probe_binary_version, version_matches};
 use wf_integration::remote_tool::{
     RemoteToolConfig, RemoteToolMcpConfig, RemoteToolMcpTransport, RemoteToolSpec,
-    SharedRemoteToolClient, SshWrapperClient,
+    SharedRemoteToolClient, SharedRemoteToolReadiness, SshWrapperClient,
 };
 use wf_types::tool::mcp_connection::{McpServerConfig, McpStdioConfig};
 
@@ -36,18 +36,26 @@ use wf_types::tool::mcp_connection::{McpServerConfig, McpStdioConfig};
 /// The executable is resolved through the component store first. A missing
 /// component or a version that disagrees with the pinned one keeps the local
 /// registry intact: remote tools are an addition, never a boot requirement.
+/// Every decision point publishes into `readiness` so the diagnostics surface
+/// reports the same call the bootstrap made, without a second probe.
 pub async fn wire_remote_tools(
     tool_registry: &Arc<wf_tools::registry::ToolRegistry>,
     config: RemoteToolConfig,
+    readiness: &SharedRemoteToolReadiness,
 ) -> Result<Option<SharedRemoteToolClient>, String> {
     if !config.enabled {
+        *readiness.write().await = wf_integration::RemoteToolReadiness::disabled();
         return Ok(None);
     }
-    config.validate()?;
+    if let Err(error) = config.validate() {
+        *readiness.write().await =
+            wf_integration::RemoteToolReadiness::failed("none", format!("Config: {error}"));
+        return Err(error);
+    }
     let mut config = config;
     let http_mcp = is_streamable_http(&config);
     if binary_required(&config) {
-        match resolve_binary(&config).await? {
+        match resolve_binary(&config, readiness).await? {
             Some(path) => config.binary = path,
             None if http_mcp => {
                 warn!(
@@ -61,6 +69,17 @@ pub async fn wire_remote_tools(
     }
     let refresh_secs = config.refresh_interval_secs;
     let mcp_on = mcp_enabled(&config);
+    // One transport label for the whole wiring: explicit transport plus
+    // proxy path, so the diagnostics row reads like the startup log.
+    let transport: &str = if mcp_on {
+        if is_streamable_http(&config) {
+            "mcp-http"
+        } else {
+            "mcp-stdio"
+        }
+    } else {
+        "subprocess"
+    };
     let mut cli_client: Option<SharedRemoteToolClient> = None;
     let mut mcp_backend: Option<wf_tools::predefined::remote_tool::McpRemoteBackend> = None;
     let mut catalogue_specs: Option<Vec<RemoteToolSpec>> = None;
@@ -82,6 +101,8 @@ pub async fn wire_remote_tools(
                     registered,
                     "Remote tools registered over MCP: explicit tools from the backend catalogue",
                 );
+                *readiness.write().await =
+                    wf_integration::RemoteToolReadiness::ready(transport, registered);
                 catalogue_specs = Some(specs);
                 mcp_backend = Some(backend);
             }
@@ -90,6 +111,8 @@ pub async fn wire_remote_tools(
                     error = %error,
                     "remote MCP backend unavailable; continuing with local tools only"
                 );
+                *readiness.write().await =
+                    wf_integration::RemoteToolReadiness::failed(transport, &error);
             }
         }
     } else {
@@ -107,6 +130,8 @@ pub async fn wire_remote_tools(
                      over the short subprocess path",
                     registered
                 );
+                *readiness.write().await =
+                    wf_integration::RemoteToolReadiness::ready(transport, registered);
                 catalogue_specs = Some(specs);
             }
             Err(error) => {
@@ -114,6 +139,8 @@ pub async fn wire_remote_tools(
                     error = %error,
                     "remote backend catalogue unavailable; continuing with local tools only"
                 );
+                *readiness.write().await =
+                    wf_integration::RemoteToolReadiness::failed(transport, error.to_string());
             }
         }
         cli_client = Some(client);
@@ -219,8 +246,20 @@ pub async fn wire_remote_tools(
 
 /// Resolve the backend binary through the component store once for every
 /// transport. Returns the resolved path, or `None` when the backend must
-/// stay disabled while keeping local tools intact.
-async fn resolve_binary(config: &RemoteToolConfig) -> Result<Option<String>, String> {
+/// stay disabled while keeping local tools intact; each `None` branch also
+/// records its own failure reason into `readiness` so the diagnostics row
+/// names the exact cause instead of a generic degradation.
+async fn resolve_binary(
+    config: &RemoteToolConfig,
+    readiness: &SharedRemoteToolReadiness,
+) -> Result<Option<String>, String> {
+    let transport = if is_streamable_http(config) {
+        "mcp-http"
+    } else if mcp_enabled(config) {
+        "mcp-stdio"
+    } else {
+        "subprocess"
+    };
     match super::component::resolve_for(config.component_request()).await {
         Ok(resolved) => {
             if let Some(expected) = resolved.requested_version.as_deref() {
@@ -241,6 +280,10 @@ async fn resolve_binary(config: &RemoteToolConfig) -> Result<Option<String>, Str
                             "Remote-tool binary version does not match the pinned version; \
                              continuing with local tools only"
                         );
+                        *readiness.write().await = wf_integration::RemoteToolReadiness::failed(
+                            transport,
+                            format!("VersionMismatch: expected {expected}, got {actual}"),
+                        );
                         return Ok(None);
                     }
                     Err(error) => {
@@ -249,6 +292,10 @@ async fn resolve_binary(config: &RemoteToolConfig) -> Result<Option<String>, Str
                             error = %error,
                             "Remote-tool binary version could not be probed; continuing with local \
                              tools only"
+                        );
+                        *readiness.write().await = wf_integration::RemoteToolReadiness::failed(
+                            transport,
+                            format!("VersionProbeFailed: {error}"),
                         );
                         return Ok(None);
                     }
@@ -260,6 +307,10 @@ async fn resolve_binary(config: &RemoteToolConfig) -> Result<Option<String>, Str
             warn!(
                 error = %error,
                 "Remote-tool component unavailable; continuing with local tools only"
+            );
+            *readiness.write().await = wf_integration::RemoteToolReadiness::failed(
+                transport,
+                format!("ComponentUnavailable: {error}"),
             );
             Ok(None)
         }

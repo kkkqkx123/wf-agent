@@ -11,6 +11,7 @@ pub mod event_persistence;
 pub mod events;
 pub mod handler_chain;
 pub mod hosts;
+pub mod integrations;
 pub mod persistence;
 pub mod reference;
 pub mod state_tracker;

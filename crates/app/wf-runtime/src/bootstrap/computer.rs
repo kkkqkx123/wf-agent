@@ -44,7 +44,8 @@ pub async fn wire_computer_tools(
     // Record a rejected config under the same vocabulary as a driver failure,
     // so diagnostics can explain why no tools were registered.
     if let Err(error) = config.validate() {
-        let state = ComputerReadiness::failed(config.backend.as_str(), format!("Config: {error}"));
+        let state = ComputerReadiness::failed(config.backend.as_str(), format!("Config: {error}"))
+            .with_required(config.required);
         *readiness.write().await = state;
         return Err(error);
     }
@@ -56,7 +57,8 @@ pub async fn wire_computer_tools(
             *readiness.write().await = ComputerReadiness::failed(
                 config.backend.as_str(),
                 format!("{}: {}", ComputerReadiness::class_of(&error), error),
-            );
+            )
+            .with_required(config.required);
             if config.required {
                 return Err(format!(
                     "computer-use backend is enabled and required but unavailable: {error}. Set \
@@ -185,6 +187,7 @@ async fn start(
         );
     }
     *readiness.write().await = ComputerReadiness::ready(config.backend.as_str(), registered)
+        .with_required(config.required)
         .with_sessions(driver.active_session_count(), driver.last_release())
         .with_cost(
             cost.direct,

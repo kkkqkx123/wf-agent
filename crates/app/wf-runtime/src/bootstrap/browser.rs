@@ -35,7 +35,8 @@ pub async fn wire_browser_tools(
         return Ok(None);
     }
     if let Err(error) = config.validate() {
-        let state = BrowserReadiness::failed(format!("Config: {error}"));
+        let state =
+            BrowserReadiness::failed(format!("Config: {error}")).with_required(config.required);
         *readiness.write().await = state;
         return Err(error);
     }
@@ -45,7 +46,8 @@ pub async fn wire_browser_tools(
             *readiness.write().await = BrowserReadiness::failed(format!(
                 "{}: {error}",
                 BrowserReadiness::class_of(&error)
-            ));
+            ))
+            .with_required(config.required);
             if config.required {
                 return Err(format!(
                     "browser backend is enabled and required but unavailable: {error}. Set \
@@ -85,8 +87,9 @@ async fn start(
         "Browser tools registered: scripts run bound to one task space per execution, \
          calls are serialized, and gated runs require approval"
     );
-    *readiness.write().await =
-        BrowserReadiness::ready(registered).with_spaces(driver.spaces_count().await, None);
+    *readiness.write().await = BrowserReadiness::ready(registered)
+        .with_required(config.required)
+        .with_spaces(driver.spaces_count().await, None);
     Ok(driver)
 }
 
@@ -130,7 +133,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_section_registers_nothing() {
-        assert!(wire(BrowserConfig::default()).await.expect("no-op").is_none());
+        assert!(wire(BrowserConfig::default())
+            .await
+            .expect("no-op")
+            .is_none());
     }
 
     #[tokio::test]

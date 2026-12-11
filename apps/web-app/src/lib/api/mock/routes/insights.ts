@@ -8,6 +8,8 @@ import {
 	dependencies,
 	diagnostics,
 	codeContextDiagnostic,
+	deadLetterList,
+	integrationReport,
 } from '#lib/fixtures/insights';
 import { agentLoops } from '#lib/fixtures/agentLoops';
 import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
@@ -74,6 +76,25 @@ export function registerInsights(router: MockRouter): void {
 	});
 	router.on('GET', '/api/v1/storage/diagnose', () => camelToSnakeDeep(diagnostics));
 	router.on('GET', '/api/v1/system/code-context', () => camelToSnakeDeep(codeContextDiagnostic));
+	router.on('GET', '/api/v1/system/integrations', () =>
+		camelToSnakeDeep(integrationReport),
+	);
+	router.on('POST', '/api/v1/system/code-context/reindex', () =>
+		camelToSnakeDeep(codeContextDiagnostic),
+	);
+	router.on('GET', '/api/v1/system/code-context/dead-letters', () =>
+		camelToSnakeDeep(deadLetterList),
+	);
+	router.on('POST', '/api/v1/system/code-context/dead-letters/retry', () => ({
+		success: true,
+		affected: 1,
+		message: 'retry queued for 1 file',
+	}));
+	router.on('POST', '/api/v1/system/code-context/dead-letters/acknowledge', () => ({
+		success: true,
+		affected: 1,
+		message: 'acknowledged every module of the file',
+	}));
 	router.on('GET', '/api/v1/storage/stats', () => ({
 		files: 128,
 		total_bytes: 4_120_000,

@@ -2,6 +2,7 @@ pub mod browser;
 pub mod code_context;
 pub mod component;
 pub mod computer;
+pub mod plugin_backend;
 pub mod remote_tool;
 pub mod transport;
 
@@ -11,6 +12,13 @@ pub use component::{
     ResolvedComponent,
 };
 
+pub use browser::{
+    browser_target, new_browser_readiness, probe_browser, BrowserConfig, BrowserError,
+    BrowserGrantScope, BrowserReadiness, BrowserTarget, SharedBrowserReadiness,
+    DEFAULT_BROWSER_BINARY, DEFAULT_BROWSER_CALL_TIMEOUT_MS, DEFAULT_BROWSER_COMPONENT,
+    DEFAULT_BROWSER_SCRIPT_MAX_CHARS, DEFAULT_BROWSER_STARTUP_TIMEOUT_MS,
+    DEFAULT_BROWSER_STDOUT_MAX_CHARS,
+};
 pub use code_context::fold::{
     apply_fold_results, build_fold_notice, file_base_name, infer_language_hint,
     select_fold_candidates, tool_call_paths, FoldBatchItem, FoldBatchRequest, FoldBatchResponse,
@@ -35,25 +43,22 @@ pub use code_context::{
     IndexSupplyMode, OperationError, ProjectPolicy, ProjectState, ProjectStatus,
     ReconfigureOutcome, RetrievalPolicy, SharedCodeContextService,
 };
-pub use browser::{
-    browser_target, new_browser_readiness, probe_browser, BrowserConfig, BrowserError,
-    BrowserGrantScope, BrowserReadiness, BrowserTarget, SharedBrowserReadiness,
-    DEFAULT_BROWSER_BINARY, DEFAULT_BROWSER_CALL_TIMEOUT_MS, DEFAULT_BROWSER_COMPONENT,
-    DEFAULT_BROWSER_SCRIPT_MAX_CHARS, DEFAULT_BROWSER_STARTUP_TIMEOUT_MS,
-    DEFAULT_BROWSER_STDOUT_MAX_CHARS,
-};
 pub use computer::{
     computer_server_config, new_readiness, resolve_computer_token, ComputerBackend, ComputerConfig,
-    ComputerError, ComputerGrantScope, ComputerPermissionMode, ComputerReadiness,
-    ComputerTextMode, SharedComputerReadiness, DEFAULT_COMPUTER_BINARY,
-    DEFAULT_COMPUTER_CALL_TIMEOUT_MS, DEFAULT_COMPUTER_COMPONENT, DEFAULT_COMPUTER_SERVER_NAME,
+    ComputerError, ComputerGrantScope, ComputerPermissionMode, ComputerReadiness, ComputerTextMode,
+    SharedComputerReadiness, DEFAULT_COMPUTER_BINARY, DEFAULT_COMPUTER_CALL_TIMEOUT_MS,
+    DEFAULT_COMPUTER_COMPONENT, DEFAULT_COMPUTER_SERVER_NAME,
     DEFAULT_COMPUTER_SESSION_IDLE_RENEWAL_MS, DEFAULT_COMPUTER_STARTUP_TIMEOUT_MS,
     DRIVER_SESSION_IDLE_TTL_MS, MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,
 };
+pub use plugin_backend::{
+    new_plugin_backend_statuses, PluginBackendStatus, SharedPluginBackendStatuses,
+};
 pub use remote_tool::{
-    namespaced_tool_id, resolve_remote_path, RemoteToolConfig, RemoteToolError, RemoteToolFailure,
-    RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport, RemoteToolOutcome,
-    RemoteToolSpec, SharedRemoteToolClient, SshWrapperClient,
+    namespaced_tool_id, new_remote_tool_readiness, resolve_remote_path, RemoteToolConfig,
+    RemoteToolError, RemoteToolFailure, RemoteToolMcpConfig, RemoteToolMcpProfile,
+    RemoteToolMcpTransport, RemoteToolOutcome, RemoteToolReadiness, RemoteToolSpec,
+    SharedRemoteToolClient, SharedRemoteToolReadiness, SshWrapperClient,
 };
 pub use transport::{
     breaker_for, get_json, http_client, origin_of, parse_health, pick_loopback_port, post_json,

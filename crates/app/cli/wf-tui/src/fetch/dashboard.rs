@@ -170,10 +170,11 @@ pub(super) async fn fetch_executions(
 
 pub(super) async fn fetch_insights(client: &WfClient) -> CliResult<ScreenData> {
     // Escape hatch: insights aggregate dynamic list payloads.
-    let (workflows, executions, sessions) = tokio::join!(
+    let (workflows, executions, sessions, integrations) = tokio::join!(
         client.get_json::<serde_json::Value>(wf_cli_shared::paths::WORKFLOWS_SUMMARIES),
         client.get_json::<serde_json::Value>(wf_cli_shared::paths::AGENT_EXECUTIONS),
         client.get_json::<serde_json::Value>(wf_cli_shared::paths::AGENT_LOOPS_SUMMARIES),
+        client.get_json::<serde_json::Value>(INTEGRATIONS_PATH),
     );
     let workflows = items_of(&workflows.unwrap_or_default());
     let executions = items_of(&executions.unwrap_or_default());
@@ -232,7 +233,225 @@ pub(super) async fn fetch_insights(client: &WfClient) -> CliResult<ScreenData> {
             .collect(),
     };
 
+    let integrations_report = integrations.unwrap_or(serde_json::Value::Null);
+    let integrations = integrations_table(&integrations_report);
+
     Ok(ScreenData::Insights(InsightsData {
-        tables: vec![overview, statuses],
+        tables: vec![overview, statuses, integrations],
     }))
+}
+
+/// Path of the unified integration status report (read-only, cached state).
+const INTEGRATIONS_PATH: &str = "/api/v1/system/integrations";
+
+/// Integration status block for the insights screen. A failed or missing
+/// report degrades to one "unavailable" row so the rest of the screen keeps
+/// its data; the block never panics on an empty item list.
+fn integrations_table(report: &serde_json::Value) -> InsightTable {
+    let mut rows = vec![vec![
+        "Integration".to_string(),
+        "State".to_string(),
+        "Verdict".to_string(),
+    ]];
+    let items = report
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() {
+        rows.push(vec![
+            "-".to_string(),
+            "unavailable".to_string(),
+            "integration report not reachable".to_string(),
+        ]);
+        return InsightTable {
+            title: "Integrations".to_string(),
+            rows,
+        };
+    }
+    for item in items {
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?")
+            .to_string();
+        let enabled = item
+            .get("enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let ready = item.get("ready").and_then(|v| v.as_bool()).unwrap_or(false);
+        let blocking = item
+            .get("blocking")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let degraded = item
+            .get("degraded")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let state = if blocking {
+            "BLOCKING"
+        } else if !enabled {
+            "disabled"
+        } else if ready {
+            "ready"
+        } else if degraded {
+            "degraded"
+        } else {
+            "unknown"
+        };
+        let summary = item
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        rows.push(vec![name, state.to_string(), summary]);
+    }
+    // Plugin-declared backends ride in the same report; each renders as one
+    // row keyed by plugin/backend so operators can see a dead managed
+    // process next to the host integrations.
+    for backend in report
+        .get("plugin_backends")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        let plugin = backend
+            .get("pluginId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?");
+        let name = backend
+            .get("backend")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?");
+        let transport = backend
+            .get("transport")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?");
+        let running = backend
+            .get("running")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let endpoint = backend
+            .get("endpoint")
+            .and_then(|v| v.as_str())
+            .unwrap_or("-");
+        let state = if running { "ready" } else { "degraded" };
+        rows.push(vec![
+            format!("{plugin}/{name}"),
+            state.to_string(),
+            format!("{transport} at {endpoint}"),
+        ]);
+    }
+    InsightTable {
+        title: "Integrations".to_string(),
+        rows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_renders_one_row_per_integration() {
+        let report = serde_json::json!({
+            "items": [
+                {
+                    "id": "computer",
+                    "name": "Computer use",
+                    "enabled": true,
+                    "ready": true,
+                    "degraded": false,
+                    "blocking": false,
+                    "summary": "8 computer tools registered"
+                },
+                {
+                    "id": "browser",
+                    "name": "Browser use",
+                    "enabled": true,
+                    "ready": false,
+                    "degraded": true,
+                    "blocking": false,
+                    "summary": "enabled but degraded: continuing without browser tools"
+                }
+            ],
+            "summary": "degraded: Browser use unavailable"
+        });
+        let table = integrations_table(&report);
+        assert_eq!(table.title, "Integrations");
+        assert_eq!(table.rows.len(), 3, "header plus two integrations");
+        assert_eq!(table.rows[1][1], "ready");
+        assert_eq!(table.rows[2][1], "degraded");
+    }
+
+    #[test]
+    fn a_blocking_entry_is_marked_in_the_state_column() {
+        let report = serde_json::json!({
+            "items": [
+                {
+                    "id": "computer",
+                    "name": "Computer use",
+                    "enabled": true,
+                    "ready": false,
+                    "degraded": true,
+                    "blocking": true,
+                    "summary": "enabled and required: this failure blocks startup"
+                }
+            ]
+        });
+        let table = integrations_table(&report);
+        assert_eq!(table.rows[1][1], "BLOCKING");
+    }
+
+    #[test]
+    fn plugin_backends_render_as_one_row_each() {
+        let report = serde_json::json!({
+            "items": [
+                {
+                    "id": "code_context",
+                    "name": "Code context",
+                    "enabled": true,
+                    "ready": true,
+                    "degraded": false,
+                    "blocking": false,
+                    "summary": "service is usable"
+                }
+            ],
+            "plugin_backends": [
+                {
+                    "pluginId": "p1",
+                    "backend": "jira",
+                    "transport": "endpoint",
+                    "endpoint": "https://tools.example.com",
+                    "running": true
+                },
+                {
+                    "pluginId": "p1",
+                    "backend": "bridge",
+                    "transport": "subprocess",
+                    "endpoint": "http://127.0.0.1:41001",
+                    "running": false
+                }
+            ]
+        });
+        let table = integrations_table(&report);
+        assert_eq!(table.rows.len(), 4, "header, host row, two backend rows");
+        assert_eq!(table.rows[1][0], "Code context");
+        assert_eq!(table.rows[2][0], "p1/jira");
+        assert_eq!(table.rows[2][1], "ready");
+        assert_eq!(table.rows[3][1], "degraded");
+    }
+
+    #[test]
+    fn a_missing_report_degrades_to_one_unavailable_row() {
+        let table = integrations_table(&serde_json::Value::Null);
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.rows[1][1], "unavailable");
+    }
+
+    #[test]
+    fn an_empty_item_list_does_not_panic() {
+        let table = integrations_table(&serde_json::json!({ "items": [] }));
+        assert_eq!(table.rows.len(), 2);
+    }
 }

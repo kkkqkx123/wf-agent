@@ -9,6 +9,7 @@
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
+	import type { PluginBackendStatusDto } from '#lib/services/insights';
 	import type { Column } from '#lib/ui/components/table';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
@@ -16,12 +17,19 @@
 	import {
 		exportQuery,
 		getQueryResult,
+		acknowledgeDeadLetter,
+		listDeadLetters,
 		listErrorAnalyses,
 		listInsightAuditReports,
+		listIntegrationStatus,
+		listPluginBackends,
 		listPerformanceNodes,
+		reindexCodeContext,
+		retryDeadLetters,
 		runQuery,
+		type DeadLetterFile,
 	} from '#lib/services/insights';
-	import type { AuditReport, ErrorAnalysis, PerfNode, QueryResult } from '#lib/types/models';
+	import type { AuditReport, Diagnostic, ErrorAnalysis, PerfNode, QueryResult } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { message, t } from '#lib/i18n';
 	import {
@@ -34,6 +42,7 @@
 
 	const TABS = [
 		{ id: 'query', label: message('config.navigation.query') },
+		{ id: 'integrations', label: message('page.insights.tabIntegrations') },
 		{ id: 'audit', label: message('config.navigation.audit') },
 		{ id: 'errors', label: message('config.navigation.errors') },
 		{ id: 'performance', label: message('config.navigation.performance') },
@@ -67,9 +76,15 @@
 	let auditReports = $state<AuditReport[]>([]);
 	let errorAnalyses = $state<ErrorAnalysis[]>([]);
 	let perfNodes = $state<PerfNode[]>([]);
+	let integrationRows = $state<Diagnostic[]>([]);
+	let pluginBackends = $state<PluginBackendStatusDto[]>([]);
+	let deadLetters = $state<DeadLetterFile[]>([]);
+	/** One flag for the operator maintenance actions; the status table is read-only. */
+	let maintenanceBusy = $state(false);
 
 	/** Segment sources already pulled, so a tab loads once. */
 	let seenQuery = $state(false);
+	let seenIntegrations = $state(false);
 	let seenAudit = $state(false);
 	let seenErrors = $state(false);
 	let seenPerf = $state(false);
@@ -83,25 +98,24 @@
 	});
 
 	async function loadTab(current: string): Promise<void> {
-		const pending =
-			current === 'query'
-				? !seenQuery
-				: current === 'audit'
-					? !seenAudit
-					: current === 'errors'
-						? !seenErrors
-						: !seenPerf;
-		if (!pending) return;
+		const seen: Record<string, boolean> = {
+			query: seenQuery,
+			integrations: seenIntegrations,
+			audit: seenAudit,
+			errors: seenErrors,
+			performance: seenPerf,
+		};
+		if (seen[current]) return;
 		// Manual refreshes keep old rows on screen while the refetch runs.
 		// The query tab owns its inline `queryBusy` state and never touches this flag.
-		const background =
-			current === 'query'
-				? queryResult.rows.length > 0
-				: current === 'audit'
-					? auditReports.length > 0
-					: current === 'errors'
-						? errorAnalyses.length > 0
-						: perfNodes.length > 0;
+		const rowCounts: Record<string, number> = {
+			query: queryResult.rows.length,
+			integrations: integrationRows.length,
+			audit: auditReports.length,
+			errors: errorAnalyses.length,
+			performance: perfNodes.length,
+		};
+		const background = rowCounts[current] > 0;
 		if (background) {
 			refreshing = true;
 		} else {
@@ -112,6 +126,30 @@
 			if (current === 'query') {
 				seenQuery = true;
 				queryResult = await getQueryResult();
+			} else if (current === 'integrations') {
+				seenIntegrations = true;
+				// Status and maintenance lists load independently: a dead-letter
+				// endpoint hiccup must not blank the status table.
+				const [status, letters, backends] = await Promise.allSettled([
+					listIntegrationStatus(),
+					listDeadLetters(),
+					listPluginBackends(),
+				]);
+				if (status.status === 'fulfilled') {
+					integrationRows = status.value;
+				} else {
+					throw status.reason;
+				}
+				deadLetters = letters.status === 'fulfilled' ? letters.value : [];
+				if (letters.status === 'rejected') {
+					console.error('Failed to load code-context dead letters:', letters.reason);
+				}
+				// A missing plugin snapshot is the normal no-plugins case, so it
+				// degrades to an empty list instead of an error toast.
+				pluginBackends = backends.status === 'fulfilled' ? backends.value : [];
+				if (backends.status === 'rejected') {
+					console.error('Failed to load plugin integration backends:', backends.reason);
+				}
 			} else if (current === 'audit') {
 				seenAudit = true;
 				auditReports = await listInsightAuditReports();
@@ -138,6 +176,7 @@
 
 	async function reload(): Promise<void> {
 		seenQuery = false;
+		seenIntegrations = false;
 		seenAudit = false;
 		seenErrors = false;
 		seenPerf = false;
@@ -165,6 +204,64 @@
 			toasts.success(t('page.insights.exportQueued'));
 		} catch (e) {
 			toasts.error(t('page.insights.exportFailed'), e instanceof Error ? e.message : undefined);
+		}
+	}
+
+	/** Reload the integration tab in place after a maintenance action lands. */
+	async function refreshIntegrations(): Promise<void> {
+		try {
+			integrationRows = await listIntegrationStatus();
+			deadLetters = await listDeadLetters();
+			pluginBackends = await listPluginBackends();
+		} catch (e) {
+			toasts.error(t('page.insights.actionFailed'), e instanceof Error ? e.message : undefined);
+		}
+	}
+
+	async function runReindex(): Promise<void> {
+		maintenanceBusy = true;
+		try {
+			const view = await reindexCodeContext();
+			toasts.success(t('page.insights.reindexQueued'), view.detail);
+			await refreshIntegrations();
+		} catch (e) {
+			toasts.error(t('page.insights.actionFailed'), e instanceof Error ? e.message : undefined);
+		} finally {
+			maintenanceBusy = false;
+		}
+	}
+
+	async function retryDeadLetterFiles(files: string[]): Promise<void> {
+		maintenanceBusy = true;
+		try {
+			const action = await retryDeadLetters(files);
+			if (action.success) {
+				toasts.success(t('page.insights.actionDone'), action.message);
+			} else {
+				toasts.warning(t('page.insights.actionRefused'), action.message);
+			}
+			await refreshIntegrations();
+		} catch (e) {
+			toasts.error(t('page.insights.actionFailed'), e instanceof Error ? e.message : undefined);
+		} finally {
+			maintenanceBusy = false;
+		}
+	}
+
+	async function acknowledgeDeadLetterFile(file: DeadLetterFile): Promise<void> {
+		maintenanceBusy = true;
+		try {
+			const action = await acknowledgeDeadLetter(file.file_path);
+			if (action.success) {
+				toasts.success(t('page.insights.actionDone'), action.message);
+			} else {
+				toasts.warning(t('page.insights.actionRefused'), action.message);
+			}
+			await refreshIntegrations();
+		} catch (e) {
+			toasts.error(t('page.insights.actionFailed'), e instanceof Error ? e.message : undefined);
+		} finally {
+			maintenanceBusy = false;
 		}
 	}
 
@@ -252,10 +349,40 @@
 		},
 	];
 
+	const integrationColumns: Column<Diagnostic>[] = [
+		{
+			key: 'name',
+			header: t('page.insights.columnIntegration'),
+			text: (row) => row.name,
+		},
+		{
+			key: 'status',
+			header: t('page.insights.columnState'),
+			cell: integrationStatusCell,
+		},
+		{
+			key: 'value',
+			header: t('page.insights.columnValue'),
+			text: (row) => row.value,
+		},
+		{
+			key: 'detail',
+			header: t('page.insights.columnDetail'),
+			text: (row) => row.detail,
+			cellClass: 'text-caption text-muted-foreground',
+		},
+	];
+
 	function emptyCopyFor(current: string): {
 		title: string;
 		description: string;
 	} {
+		if (current === 'integrations') {
+			return {
+				title: t('page.insights.noIntegrations'),
+				description: t('page.insights.noIntegrationsDesc'),
+			};
+		}
 		if (current === 'audit') {
 			return {
 				title: t('page.insights.noAuditReports'),
@@ -279,7 +406,9 @@
 			? auditReports.length === 0
 			: tab === 'errors'
 				? errorAnalyses.length === 0
-				: perfNodes.length === 0,
+				: tab === 'integrations'
+					? integrationRows.length === 0
+					: perfNodes.length === 0,
 	);
 
 	const segmentCopy = $derived(emptyCopyFor(tab));
@@ -426,6 +555,110 @@
 							</Card>
 						{/each}
 					</div>
+				{:else if tab === 'integrations'}
+					<Card
+						title={t('page.insights.integrations')}
+						description={t('page.insights.integrationsDesc')}
+						bodyClass="p-0"
+					>
+						<DataTable
+							columns={integrationColumns}
+							rows={integrationRows}
+							rowKey={(row) => row.name}
+							dense
+						/>
+					</Card>
+					{#if pluginBackends.length > 0}
+						<Card
+							title={t('page.insights.pluginBackends')}
+							description="{formatNumber(pluginBackends.length)} backends"
+							bodyClass="p-0"
+						>
+							<div class="divide-y">
+								{#each pluginBackends as backend (`${backend.plugin_id}/${backend.backend}`)}
+									<div class="flex flex-wrap items-center gap-2 p-3">
+										<span class="font-mono text-caption">
+											{backend.plugin_id}/{backend.backend}
+										</span>
+										<Badge variant={backend.running ? 'neutral' : 'warning'}>
+											{backend.running
+												? t('page.insights.pluginBackendRunning')
+												: t('page.insights.pluginBackendStopped')}
+										</Badge>
+										<span class="ml-auto truncate font-mono text-micro text-muted-foreground">
+											{backend.transport}
+											{backend.endpoint ?? ''}
+										</span>
+									</div>
+								{/each}
+							</div>
+						</Card>
+					{/if}
+					<Card
+						title={t('page.insights.deadLetters')}
+						description="{formatNumber(deadLetters.length)} files"
+						bodyClass="p-0"
+					>
+						{#if deadLetters.length === 0}
+							<p class="p-4 text-caption text-muted-foreground">
+								{t('page.insights.noDeadLetters')}
+							</p>
+						{:else}
+							<div class="divide-y">
+								{#each deadLetters as file (file.file_path)}
+									<div class="flex flex-wrap items-center gap-2 p-3">
+										<span class="truncate font-mono text-caption">{file.file_path}</span>
+										<span class="shrink-0 text-micro text-muted-foreground">
+											{formatRelativeTime(file.updated_at)} · v{file.version}
+										</span>
+										<div class="ml-auto flex flex-wrap items-center gap-1.5">
+											{#each file.modules as entry (entry.module)}
+												<Badge variant={entry.acknowledged ? 'neutral' : 'warning'}>
+													{entry.module}{entry.acknowledged ? ' · ack' : ''}
+												</Badge>
+											{/each}
+											<Button
+												variant="outline"
+												size="sm"
+												disabled={maintenanceBusy}
+												onclick={() => void retryDeadLetterFiles([file.file_path])}
+											>
+												{t('page.insights.retry')}
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												disabled={maintenanceBusy}
+												onclick={() => void acknowledgeDeadLetterFile(file)}
+											>
+												{t('page.insights.acknowledge')}
+											</Button>
+										</div>
+									</div>
+								{/each}
+							</div>
+						{/if}
+						{#snippet footer()}
+							<div class="flex items-center gap-2">
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={maintenanceBusy}
+									onclick={() => void retryDeadLetterFiles([])}
+								>
+									{t('page.insights.retryAll')}
+								</Button>
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={maintenanceBusy}
+									onclick={() => void runReindex()}
+								>
+									{t('page.insights.reindex')}
+								</Button>
+							</div>
+						{/snippet}
+					</Card>
 				{:else}
 					<Card title={t('page.insights.nodePerformance')}>
 						<ul class="space-y-3">
@@ -459,3 +692,7 @@
 		{/if}
 	</div>
 </div>
+
+{#snippet integrationStatusCell(row: Diagnostic)}
+	<StatusBadge status={row.status} size="sm" />
+{/snippet}

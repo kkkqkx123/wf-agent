@@ -168,6 +168,9 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Health) => {
             return cmd::diagnostics::run_health(&cli).await;
         }
+        Some(Command::Integration { sub }) => {
+            return cmd::integration::run(&cli, sub).await;
+        }
         Some(Command::Config { sub }) => {
             return cmd::config::run(&cli, sub).await;
         }

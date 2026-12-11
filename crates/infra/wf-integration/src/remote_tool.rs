@@ -9,6 +9,7 @@ pub mod config;
 pub mod error;
 pub mod mcp;
 pub mod path;
+pub mod readiness;
 pub mod types;
 
 pub use client::{SharedRemoteToolClient, SshWrapperClient};
@@ -19,4 +20,5 @@ pub use config::{
 pub use error::RemoteToolError;
 pub use mcp::{RemoteToolMcpConfig, RemoteToolMcpProfile, RemoteToolMcpTransport};
 pub use path::resolve_remote_path;
+pub use readiness::{new_remote_tool_readiness, RemoteToolReadiness, SharedRemoteToolReadiness};
 pub use types::{namespaced_tool_id, RemoteToolFailure, RemoteToolOutcome, RemoteToolSpec};

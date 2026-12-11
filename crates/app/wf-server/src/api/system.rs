@@ -5,6 +5,7 @@ pub mod dependencies;
 pub mod directories;
 pub mod events;
 pub mod health;
+pub mod integrations;
 #[cfg(feature = "metrics")]
 pub mod metrics;
 pub mod retention;

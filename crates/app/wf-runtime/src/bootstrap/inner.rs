@@ -395,9 +395,17 @@ impl Runtime {
         // Remote tools assemble after the local registry: explicit `remote_*`
         // tools register first, same-name proxy overrides second. A missing
         // or unreachable backend warns and continues with local tools only.
+        // The readiness handle is created unconditionally so diagnostics can
+        // always tell "no section" from "configured but degraded"; the wiring
+        // publishes into it at every decision point below.
+        let remote_tool_readiness = wf_integration::new_remote_tool_readiness();
         if let Some(remote_config) = config.tools.remote_tool.clone() {
-            if let Err(error) =
-                super::remote_tool::wire_remote_tools(&tool_registry, remote_config).await
+            if let Err(error) = super::remote_tool::wire_remote_tools(
+                &tool_registry,
+                remote_config,
+                &remote_tool_readiness,
+            )
+            .await
             {
                 warn!(
                     error = %error,
@@ -462,6 +470,10 @@ impl Runtime {
             Some(auth_registry),
         );
 
+        // Plugin backend statuses are published into this shared snapshot
+        // whether or not the plugin feature is compiled in: an empty list
+        // simply reports no plugin-declared backends.
+        let plugin_backend_statuses = wf_integration::new_plugin_backend_statuses();
         #[cfg(feature = "plugins")]
         let plugin_engine = init_plugins(
             &config.plugins,
@@ -470,6 +482,7 @@ impl Runtime {
             llm_gateway.clone(),
             hook_handler_registry.clone(),
             retrieval_extensions.clone(),
+            &plugin_backend_statuses,
         )
         .await?;
         config.resource.apply_custom_source();
@@ -816,6 +829,8 @@ impl Runtime {
             code_context_service: Some(code_context),
             computer_readiness,
             browser_readiness,
+            remote_tool_readiness,
+            plugin_backend_statuses,
             computer_driver,
             browser_driver,
             presets: config.presets.clone(),

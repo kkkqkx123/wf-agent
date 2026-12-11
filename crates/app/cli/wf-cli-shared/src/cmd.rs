@@ -29,6 +29,7 @@ pub mod execution;
 pub mod execution_logs;
 pub mod execution_stream;
 pub mod execution_view;
+pub mod integration;
 pub mod llm;
 pub mod message;
 pub mod metrics;

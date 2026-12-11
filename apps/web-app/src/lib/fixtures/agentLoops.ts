@@ -893,3 +893,62 @@ export const agentLoopDetails: AgentLoopDetail[] = [
 export function findAgentLoopDetail(id: string): AgentLoopDetail | undefined {
 	return agentLoopDetails.find((detail) => detail.id === id);
 }
+
+/** Register a session the preview created at runtime (tree or linear chat). */
+export function registerPreviewAgentLoop(detail: AgentLoopDetail): void {
+	if (agentLoops.some((loop) => loop.id === detail.id)) return;
+	agentLoops.push(detail);
+	agentLoopDetails.push(detail);
+}
+
+/** Drop one runtime session from both the list and the detail lookup. */
+export function removePreviewAgentLoop(id: string): void {
+	const summaryIndex = agentLoops.findIndex((loop) => loop.id === id);
+	if (summaryIndex !== -1) agentLoops.splice(summaryIndex, 1);
+	const detailIndex = agentLoopDetails.findIndex((detail) => detail.id === id);
+	if (detailIndex !== -1) agentLoopDetails.splice(detailIndex, 1);
+}
+
+/** Apply a rename to the list row and its detail in one place. */
+export function renamePreviewAgentLoop(id: string, title: string): void {
+	const summary = agentLoops.find((loop) => loop.id === id);
+	if (summary) summary.name = title;
+	const detail = agentLoopDetails.find((entry) => entry.id === id);
+	if (detail) detail.name = title;
+}
+
+/** Create the list row and empty detail a new preview chat session needs. */
+export function createPreviewChatSession(input: {
+	id: string;
+	title: string;
+	shape: 'linear' | 'tree';
+	profileId?: string | null;
+}): AgentLoopDetail {
+	const now = minutesAgo(0);
+	const detail: AgentLoopDetail = {
+		id: input.id,
+		name: input.title || input.id,
+		status: 'queued',
+		executionType: 'chat',
+		shape: input.shape,
+		iteration: 0,
+		maxIterations: 25,
+		model: input.profileId ?? '',
+		tokens: 0,
+		startedAt: now,
+		updatedAt: now,
+		checkpoints: 0,
+		errors: 0,
+		starred: false,
+		tags: [],
+		profileId: input.profileId ?? null,
+		summary: input.shape === 'tree' ? 'New tree session.' : 'New linear chat session.',
+		variables: [],
+		messages: [],
+		iterations: [],
+		graph: { nodes: [], edges: [] },
+		analysis: { rootCause: null, errorChain: [], recoveryHints: [], toolFrequency: [] },
+	};
+	registerPreviewAgentLoop(detail);
+	return detail;
+}

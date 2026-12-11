@@ -227,6 +227,153 @@ export async function getCodeContextDiagnostic(): Promise<Diagnostic> {
 	};
 }
 
+interface IntegrationStatusDto {
+	id?: string;
+	name?: string;
+	enabled?: boolean;
+	ready?: boolean;
+	degraded?: boolean;
+	blocking?: boolean;
+	summary?: string;
+	detail?: string | null;
+}
+
+/** One plugin-declared integration backend. Field names mirror the server
+ * payload (camelCase via serde rename). */
+export interface PluginBackendStatusDto {
+	plugin_id: string;
+	backend: string;
+	transport: string;
+	endpoint?: string | null;
+	managed: boolean;
+	running: boolean;
+	detail?: string | null;
+	tool_prefix: string;
+	timeout_ms: number;
+	risk_level?: string | null;
+}
+
+interface IntegrationReportDto {
+	plugin_backends?: PluginBackendStatusDto[];
+	items?: IntegrationStatusDto[];
+	summary?: string;
+}
+
+/**
+ * Map one server-side integration entry to the operator-facing row. A
+ * blocking hard dependency keeps the degraded color so the whole report stays
+ * scannable, but its value spells out "blocking" and the detail names the
+ * failure, per the enablement semantics the backend reports.
+ */
+export function toIntegrationDiagnostic(item: IntegrationStatusDto): Diagnostic {
+	const blocking = Boolean(item.blocking);
+	const degraded = Boolean(item.degraded) || blocking;
+	const enabled = Boolean(item.enabled);
+	const detail = [item.summary, item.detail].filter((part) => part && part.length > 0).join(' — ');
+	return {
+		name: item.name ?? item.id ?? '',
+		status: !enabled ? 'info' : degraded ? 'degraded' : 'healthy',
+		value: !enabled ? 'disabled' : item.ready ? 'ready' : blocking ? 'blocking' : 'degraded',
+		detail,
+	};
+}
+
+/**
+ * Unified external-integration status: one read over the aggregation endpoint
+ * instead of recombining /health and the code-context diagnostic.
+ */
+export async function listIntegrationStatus(): Promise<Diagnostic[]> {
+	const report = await call<IntegrationReportDto | null>(
+		client.GET('/api/v1/system/integrations'),
+	);
+	const items = Array.isArray(report?.items) ? report.items : [];
+	return items.map(toIntegrationDiagnostic);
+}
+
+/**
+ * Plugin-declared integration backends as the runtime supervisor last
+ * published them; empty while no plugin backend is active.
+ */
+export async function listPluginBackends(): Promise<PluginBackendStatusDto[]> {
+	const report = await call<IntegrationReportDto | null>(
+		client.GET('/api/v1/system/integrations'),
+	);
+	return Array.isArray(report?.plugin_backends) ? report.plugin_backends : [];
+}
+
+/** One pipeline module that gave up on a file. Field names mirror the
+ * server payload (serde snake_case), like the diagnostic DTOs above. */
+export interface DeadLetterModule {
+	module: string;
+	retry_count: number;
+	error_code?: string | null;
+	error_message?: string | null;
+	truncated: boolean;
+	acknowledged: boolean;
+}
+
+/** One dead-lettered file. */
+export interface DeadLetterFile {
+	file_path: string;
+	version: number;
+	modules: DeadLetterModule[];
+	updated_at: string;
+}
+
+/** Outcome of one operator action over dead letters. */
+export interface DeadLetterAction {
+	success: boolean;
+	affected: number;
+	message: string;
+}
+
+/**
+ * Queue a full code-context reindex. This is an explicit operator action: the
+ * server refuses it while the service is unavailable, and the toast surfaces
+ * that refusal verbatim.
+ */
+export async function reindexCodeContext(): Promise<Diagnostic> {
+	const view = await call<{
+		enabled?: boolean;
+		usable?: boolean;
+		summary?: string;
+	} | null>(client.POST('/api/v1/system/code-context/reindex'));
+	const enabled = Boolean(view?.enabled);
+	const usable = Boolean(view?.usable);
+	return {
+		name: 'Code context',
+		status: !enabled ? 'info' : usable ? 'healthy' : 'degraded',
+		value: !enabled ? 'disabled' : usable ? 'usable' : 'unavailable',
+		detail: view?.summary ?? '',
+	};
+}
+
+/** Dead-lettered files of the workspace project, newest update first. */
+export async function listDeadLetters(): Promise<DeadLetterFile[]> {
+	const data = await call<{ files?: DeadLetterFile[] } | null>(
+		client.GET('/api/v1/system/code-context/dead-letters'),
+	);
+	return Array.isArray(data?.files) ? data.files : [];
+}
+/** Retry dead letters; an empty list retries every pending candidate. */
+export async function retryDeadLetters(files: string[]): Promise<DeadLetterAction> {
+	return call<DeadLetterAction>(
+		client.POST('/api/v1/system/code-context/dead-letters/retry', { body: { files } }),
+	);
+}
+
+/** Acknowledge one dead letter; an omitted module acknowledges all of them. */
+export async function acknowledgeDeadLetter(
+	filePath: string,
+	module?: string,
+): Promise<DeadLetterAction> {
+	return call<DeadLetterAction>(
+		client.POST('/api/v1/system/code-context/dead-letters/acknowledge', {
+			body: { file_path: filePath, module: module ?? null },
+		}),
+	);
+}
+
 /** Diagnostics aggregated from health and storage probes. */
 export async function listInsightDiagnostics(): Promise<Diagnostic[]> {
 	const results = await Promise.allSettled([

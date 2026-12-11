@@ -31,6 +31,10 @@ pub use llm_codec::{
     create_codec, AnthropicCodec, GeminiNativeCodec, LlmCodec, OpenaiChatCodec, OpenaiResponseCodec,
 };
 pub use llm_codec::{LlmError, LlmResult};
+// Request assembly primitives shared with the API debug console: joining a
+// base URL with a path and injecting auth/profile headers must not be
+// reimplemented per host.
+pub use llm_codec::{apply_auth_and_headers, endpoint_url};
 pub use wf_llm_catalog::providers::{
     builtin_provider_definitions, builtin_provider_ids, register_builtin_providers,
     BUILTIN_AMAZON_BEDROCK_ID, BUILTIN_ANTHROPIC_ID, BUILTIN_ANT_LING_ID, BUILTIN_AZURE_ID,

@@ -6,6 +6,7 @@
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import ModelsPanel from '#lib/components/domain/resources/ModelsPanel.svelte';
+	import ProbeConsole from '#lib/components/domain/resources/ProbeConsole.svelte';
 	import ToolsPanel from '#lib/components/domain/resources/ToolsPanel.svelte';
 	import ScriptsPanel from '#lib/components/domain/resources/ScriptsPanel.svelte';
 	import SkillsPanel from '#lib/components/domain/resources/SkillsPanel.svelte';
@@ -35,6 +36,7 @@
 		{ id: 'tools', label: message('config.navigation.tools') },
 		{ id: 'scripts', label: message('config.navigation.scripts') },
 		{ id: 'skills', label: message('config.navigation.skills') },
+		{ id: 'probe', label: message('config.navigation.probe') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;
@@ -86,6 +88,20 @@
 	});
 
 	async function loadTab(current: string): Promise<void> {
+		// The console fetches nothing up front: every request in it is
+		// operator-triggered, so switching tabs must not show a skeleton. It
+		// still needs the profile list for its target picker.
+		if (current === 'probe') {
+			if (!seenModels) {
+				seenModels = true;
+				try {
+					modelProfiles = await listModelProfiles();
+				} catch {
+					seenModels = false;
+				}
+			}
+			return;
+		}
 		const pending =
 			current === 'models'
 				? !seenModels
@@ -275,6 +291,10 @@
 				/>
 				<ModelsPanel {modelProfiles} {providers} />
 			</div>
+		{:else if tab === 'probe'}
+			<ProbeConsole
+				profiles={modelProfiles.map((profile) => ({ id: profile.id, name: profile.name }))}
+			/>
 		{:else if tab === 'tools'}
 			<ToolsPanel
 				{tools}

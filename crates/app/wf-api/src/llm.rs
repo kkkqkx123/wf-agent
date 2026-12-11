@@ -3,9 +3,13 @@
 //!
 //! Everything runs through the shared `LlmGateway` of the context, so
 //! profiles registered via `LlmProfileApi` are resolved exactly as they are
-//! during workflow / agent executions. Requests that reference an unknown
-//! profile surface `ApiError::NotFound`; malformed parameters are rejected
-//! with `ApiError::Validation`.
+//! during workflow / agent executions. The API debug console (`probe`) is the
+//! one exception: it needs the raw status, headers and body that the gateway
+//! discards while decoding, and it must be able to send a non-chat request.
+//! Requests that reference an unknown profile surface `ApiError::NotFound`;
+//! malformed parameters are rejected with `ApiError::Validation`.
+
+pub mod probe;
 
 use futures::future::join_all;
 

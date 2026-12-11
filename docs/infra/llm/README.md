@@ -38,6 +38,7 @@ wf-llm（门面：re-export + 进程内 provider 驱动 + 插件桥接 + 指标�
 | `tool-call.md` | 工具调用协议：partial JSON 恢复、XML/JSON 文本协议解析与渲染、模板 |
 | `catalog-builtins.md` | 内置 provider 定义与 id、模型元数据解析器 |
 | `plugin-adapters.md` | 插件桥接：auth / codec / images 适配器，以及指标适配器 |
+| `probe.md` | 调试台与自定义测活：请求组装顺序、断言语法、原始响应、批量矩阵、`/llm/probe/*` 与 `wf llm-probe` |
 
 ## 模块分组
 

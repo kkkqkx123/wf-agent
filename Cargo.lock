@@ -8677,6 +8677,7 @@ dependencies = [
  "llm-suite-embedding",
  "portable-pty",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",

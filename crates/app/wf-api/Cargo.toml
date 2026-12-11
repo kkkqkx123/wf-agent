@@ -16,6 +16,9 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+# The probe console owns the raw HTTP exchange (status, headers, body),
+# which the gateway's codec path discards by design.
+reqwest.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 async-trait.workspace = true

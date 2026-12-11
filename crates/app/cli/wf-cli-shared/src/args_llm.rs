@@ -153,3 +153,64 @@ pub enum LlmAuthSub {
     /// Show declared auth surfaces and stored-credential status.
     Status,
 }
+
+/// API debug console subcommands: send an operator-written request, judge it
+/// with assertions, and inspect the raw response.
+#[derive(Debug, Clone, Subcommand)]
+pub enum LlmProbeSub {
+    /// Send one request from a case file and judge the assertions in it.
+    Run {
+        /// Path to a case JSON file.
+        #[arg(long, value_name = "PATH")]
+        file: String,
+        /// Override the model (also fills the `model` placeholder).
+        #[arg(long, value_name = "MODEL")]
+        model: Option<String>,
+        /// Extra assertion line, appended to the case file's list.
+        #[arg(long = "assert", value_name = "EXPR")]
+        assertion: Vec<String>,
+        /// Write the full report (including the raw response) to this path.
+        #[arg(long = "out", value_name = "PATH")]
+        out: Option<String>,
+    },
+    /// Run one case across a model matrix.
+    Batch {
+        /// Path to a batch JSON file (`{"case": ..., "matrix": ...}`) or a
+        /// bare case file, which is wrapped automatically.
+        #[arg(long, value_name = "PATH")]
+        file: String,
+        /// Comma-separated models written into the `model` placeholder.
+        #[arg(long = "models", value_name = "LIST")]
+        models: Option<String>,
+        /// Concurrent runs, capped at four.
+        #[arg(long, value_name = "N")]
+        concurrency: Option<usize>,
+        /// Write the full report (including the raw responses) to this path.
+        #[arg(long = "out", value_name = "PATH")]
+        out: Option<String>,
+    },
+    /// Fetch the model list of a target and print the raw response.
+    Models {
+        /// Base URL of an ad-hoc endpoint.
+        #[arg(value_name = "URL")]
+        url: Option<String>,
+        /// Registered profile id instead of a URL.
+        #[arg(long, value_name = "ID")]
+        profile: Option<String>,
+        /// API key for the ad-hoc endpoint.
+        #[arg(long, value_name = "KEY")]
+        key: Option<String>,
+        /// Discovery path below the base URL (default `models`).
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// Extra request header as `name: value` (repeatable).
+        #[arg(long = "header", value_name = "NAME: VALUE")]
+        header: Vec<String>,
+        /// JSON path applied to the body when auto-detection fails.
+        #[arg(long = "json-path", value_name = "PATH")]
+        json_path: Option<String>,
+        /// Write the full report to this path.
+        #[arg(long = "out", value_name = "PATH")]
+        out: Option<String>,
+    },
+}

@@ -90,6 +90,130 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/llm/proxy-credentials/{id}",
             delete(handle_delete_proxy_credential),
         )
+        // ── LLM probe console ──
+        .route("/llm/probe/run", post(handle_probe_run))
+        .route("/llm/probe/batch", post(handle_probe_batch))
+        .route("/llm/probe/models", post(handle_probe_models))
+        .route("/llm/probe/stream", post(handle_probe_stream))
+}
+
+// ── LLM probe console ────────────────────────────────────────────
+//
+// The console sends an operator-written request and returns the raw
+// response, so these handlers only validate the envelope and hand off. An
+// unreachable endpoint is a *result* (200 with a failed verdict), not an
+// HTTP error: the caller must be able to tell "the server broke" from "the
+// address you typed is wrong".
+
+fn decode_probe_case(value: Value) -> Result<wf_api::llm::probe::ProbeCase, Response> {
+    serde_json::from_value(value)
+        .map_err(|err| error_response(wf_api::ApiError::Validation(err.to_string())))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/llm/probe/run",
+    tag = "llm",
+    request_body = serde_json::Value,
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_probe_run(
+    State(state): State<ApiState>,
+    Json(value): Json<Value>,
+) -> Response {
+    let case = match decode_probe_case(value) {
+        Ok(case) => case,
+        Err(response) => return response,
+    };
+    match wf_api::llm::probe::run(&state.ctx, &case).await {
+        Ok(report) => ok(report).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/llm/probe/batch",
+    tag = "llm",
+    request_body = serde_json::Value,
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_probe_batch(
+    State(state): State<ApiState>,
+    Json(value): Json<Value>,
+) -> Response {
+    let request: wf_api::llm::probe::ProbeBatchRequest = match serde_json::from_value(value) {
+        Ok(request) => request,
+        Err(err) => return error_response(wf_api::ApiError::Validation(err.to_string())),
+    };
+    match wf_api::llm::probe::run_batch(&state.ctx, &request).await {
+        Ok(report) => ok(report).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/llm/probe/models",
+    tag = "llm",
+    request_body = serde_json::Value,
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_probe_models(
+    State(state): State<ApiState>,
+    Json(value): Json<Value>,
+) -> Response {
+    let request: wf_api::llm::probe::ModelsRequest = match serde_json::from_value(value) {
+        Ok(request) => request,
+        Err(err) => return error_response(wf_api::ApiError::Validation(err.to_string())),
+    };
+    match wf_api::llm::probe::list_models(&state.ctx, &request).await {
+        Ok(report) => ok(report).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/llm/probe/stream",
+    tag = "llm",
+    request_body = serde_json::Value,
+    responses(
+        (status = 200, description = "Server-sent events stream", content_type = "text/event-stream"),
+        (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_probe_stream(
+    State(state): State<ApiState>,
+    Json(value): Json<Value>,
+) -> Response {
+    let case = match decode_probe_case(value) {
+        Ok(case) => case,
+        Err(response) => return response,
+    };
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<wf_api::llm::probe::ProbeFrame>();
+    let ctx = std::sync::Arc::clone(&state.ctx);
+    let sender = tx.clone();
+    tokio::spawn(async move {
+        if let Err(err) = wf_api::llm::probe::stream(&ctx, &case, sender.clone()).await {
+            let _ = sender.send(wf_api::llm::probe::ProbeFrame::Failed {
+                error: err.to_string(),
+            });
+        }
+    });
+    let frames = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|frame| {
+            let payload = serde_json::to_string(&frame).unwrap_or_else(|_| "{}".to_string());
+            let bytes = Bytes::from(format!("data: {payload}\n\n"));
+            (Ok::<_, Infallible>(bytes), rx)
+        })
+    });
+    sse_response(frames)
 }
 
 // ── LLM generation ────────────────────────────────────────────────

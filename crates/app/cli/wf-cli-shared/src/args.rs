@@ -11,7 +11,9 @@ pub use crate::args_agent_loop::AgentLoopSub;
 pub use crate::args_checkpoint::{ApprovalSub, CheckpointDomain, CheckpointSub};
 pub use crate::args_entity::{MessageSub, SkillSub, TaskSub, VariableSub};
 pub use crate::args_execution::ExecutionSub;
-pub use crate::args_llm::{LlmAuthSub, LlmProfileSub, LlmProviderSub, LlmProxySub, LlmTemplateSub};
+pub use crate::args_llm::{
+    LlmAuthSub, LlmProbeSub, LlmProfileSub, LlmProviderSub, LlmProxySub, LlmTemplateSub,
+};
 pub use crate::args_observe::{AnalysisSub, AuditSub, EventSub, MetricsSub};
 pub use crate::args_rag::{RagSourceSub, RagSub};
 pub use crate::args_remote::RemoteSub;
@@ -490,6 +492,13 @@ pub enum Command {
     LlmProxy {
         #[command(subcommand)]
         sub: LlmProxySub,
+    },
+    /// API debug console: send a request, inspect the raw response, run
+    /// assertions, or sweep a model matrix.
+    #[command(name = "llm-probe")]
+    LlmProbe {
+        #[command(subcommand)]
+        sub: LlmProbeSub,
     },
     /// Skill management commands.
     Skill {

@@ -3,7 +3,9 @@ use std::path::Path;
 
 use wf_client::WfClient;
 
-use crate::args::{Cli, LlmAuthSub, LlmProfileSub, LlmProviderSub, LlmProxySub, LlmTemplateSub};
+use crate::args::{
+    Cli, LlmAuthSub, LlmProbeSub, LlmProfileSub, LlmProviderSub, LlmProxySub, LlmTemplateSub,
+};
 use crate::cmd::render::render_envelope;
 use crate::connection::ClientHandle;
 use crate::error::{CliError, CliResult};
@@ -247,6 +249,164 @@ pub async fn run_provider(cli: &Cli, sub: &LlmProviderSub) -> CliResult<()> {
             )
         }
     }
+}
+
+
+/// Run an `llm-probe` subcommand: one case, a model matrix, or a model list.
+///
+/// Exit codes stay inside the shared sysexits contract: a failing assertion
+/// is a business failure (`EX_DATAERR`) so a CI step can gate on it, while an
+/// unreachable server stays `EX_UNAVAILABLE`.
+pub async fn run_probe(cli: &Cli, sub: &LlmProbeSub) -> CliResult<()> {
+    let handle = ClientHandle::from_cli(cli).await?;
+    let client = handle.client();
+
+    match sub {
+        LlmProbeSub::Run {
+            file,
+            model,
+            assertion,
+            out,
+        } => {
+            let mut case = load_json_file(Path::new(file), "case")?;
+            if let Some(model) = model {
+                case["target"]["model"] = serde_json::json!(model);
+            }
+            if !assertion.is_empty() {
+                let list = case
+                    .get_mut("asserts")
+                    .and_then(|value| value.as_array_mut());
+                match list {
+                    Some(list) => {
+                        for line in assertion {
+                            list.push(serde_json::json!(line));
+                        }
+                    }
+                    None => {
+                        case["asserts"] = serde_json::json!(assertion);
+                    }
+                }
+            }
+            let data: serde_json::Value = client
+                .post_json("/api/v1/llm/probe/run", &case)
+                .await?;
+            write_report(out.as_deref(), &data)?;
+            let verdict = verdict_of(&data);
+            render_envelope(cli.output, OutputEnvelope::success("llm-probe-run", data))?;
+            require_verdict(verdict)
+        }
+        LlmProbeSub::Batch {
+            file,
+            models,
+            concurrency,
+            out,
+        } => {
+            let raw = load_json_file(Path::new(file), "batch")?;
+            let mut body = if raw.get("case").is_some() {
+                raw
+            } else {
+                serde_json::json!({ "case": raw })
+            };
+            if let Some(models) = models {
+                let list: Vec<&str> = models
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .collect();
+                body["matrix"]["models"] = serde_json::json!(list);
+            }
+            if let Some(concurrency) = concurrency {
+                body["concurrency"] = serde_json::json!(concurrency);
+            }
+            let data: serde_json::Value = client
+                .post_json("/api/v1/llm/probe/batch", &body)
+                .await?;
+            write_report(out.as_deref(), &data)?;
+            let failed = data
+                .get("summary")
+                .and_then(|summary| summary.get("failed"))
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            render_envelope(cli.output, OutputEnvelope::success("llm-probe-batch", data))?;
+            if failed == 0 {
+                Ok(())
+            } else {
+                Err(CliError::Business(format!("{failed} run(s) failed")))
+            }
+        }
+        LlmProbeSub::Models {
+            url,
+            profile,
+            key,
+            path,
+            header,
+            json_path,
+            out,
+        } => {
+            let mut headers = serde_json::Map::new();
+            for raw in header {
+                let Some((name, value)) = raw.split_once(':') else {
+                    return Err(CliError::Arguments(format!(
+                        "header '{raw}' must be 'name: value'"
+                    )));
+                };
+                headers.insert(
+                    name.trim().to_string(),
+                    serde_json::json!(value.trim()),
+                );
+            }
+            let mut body = serde_json::json!({
+                "profile_id": profile,
+                "base_url": url,
+                "api_key": key,
+                "path": path,
+                "json_path": json_path,
+                "headers": headers,
+            });
+            // Drop nulls so the server sees the same shape a client would send.
+            if let Some(map) = body.as_object_mut() {
+                map.retain(|_, value| !value.is_null());
+            }
+            let data: serde_json::Value = client
+                .post_json("/api/v1/llm/probe/models", &body)
+                .await?;
+            write_report(out.as_deref(), &data)?;
+            render_envelope(cli.output, OutputEnvelope::success("llm-probe-models", data))
+        }
+    }
+}
+
+fn verdict_of(data: &serde_json::Value) -> String {
+    data.get("verdict")
+        .and_then(|value| value.as_str())
+        .unwrap_or("failed")
+        .to_string()
+}
+
+fn require_verdict(verdict: String) -> CliResult<()> {
+    match verdict.as_str() {
+        "passed" | "observed" => Ok(()),
+        other => Err(CliError::Business(format!("probe verdict: {other}"))),
+    }
+}
+
+fn load_json_file(path: &Path, kind: &str) -> CliResult<serde_json::Value> {
+    let content = std::fs::read_to_string(path).map_err(|e| {
+        CliError::Configuration(format!("read {kind} file {} failed: {e}", path.display()))
+    })?;
+    serde_json::from_str(&content).map_err(|e| {
+        CliError::Arguments(format!("invalid {kind} JSON in {}: {e}", path.display()))
+    })
+}
+
+fn write_report(out: Option<&str>, data: &serde_json::Value) -> CliResult<()> {
+    let Some(path) = out else {
+        return Ok(());
+    };
+    let text = serde_json::to_string_pretty(data)
+        .map_err(|e| CliError::Internal(format!("serialize report failed: {e}")))?;
+    std::fs::write(path, text)
+        .map_err(|e| CliError::Configuration(format!("write report {path} failed: {e}")))
 }
 
 /// Run an `llm auth` subcommand: login (drives the host session state

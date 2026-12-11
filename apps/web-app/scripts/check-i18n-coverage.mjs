@@ -25,9 +25,21 @@ const srcDir = path.join(root, 'src');
 const strict = process.argv.includes('--strict');
 
 // Values that are intentionally not translated: the product brand, data
-// format and boolean literals, and language endonyms (shown in their own
-// language by convention).
-const VALUE_ALLOWLIST = new Set(['wf-agent', 'JSON', 'true', 'false', 'English', '中文']);
+// format and boolean literals, protocol wire tokens, metric acronyms and
+// language endonyms (shown in their own language by convention).
+const VALUE_ALLOWLIST = new Set([
+	'wf-agent',
+	'JSON',
+	'true',
+	'false',
+	'bearer',
+	'native',
+	'x-api-key',
+	'x-goog-api-key',
+	'TTFT',
+	'English',
+	'中文',
+]);
 
 // Preview fixtures and API mocks carry deliberately untranslated sample
 // content; tests assert on literal strings by design.

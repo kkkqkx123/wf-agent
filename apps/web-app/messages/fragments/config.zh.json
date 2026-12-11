@@ -33,6 +33,7 @@
   "config.navigation.audit": "审计",
   "config.navigation.errors": "错误",
   "config.navigation.performance": "性能",
+  "config.navigation.probe": "调试台",
   "config.navigation.events": "事件",
   "config.navigation.eventsDescription": "事件流、依赖关系与运行时诊断",
   "config.navigation.stream": "流",

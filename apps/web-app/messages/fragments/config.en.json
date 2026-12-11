@@ -33,6 +33,7 @@
   "config.navigation.audit": "Audit",
   "config.navigation.errors": "Errors",
   "config.navigation.performance": "Performance",
+  "config.navigation.probe": "Console",
   "config.navigation.events": "Events",
   "config.navigation.eventsDescription": "Event stream, dependencies and runtime diagnostics",
   "config.navigation.stream": "Stream",

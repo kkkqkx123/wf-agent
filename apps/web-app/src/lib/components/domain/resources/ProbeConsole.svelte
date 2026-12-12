@@ -1,6 +1,10 @@
 <script lang="ts">
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { t } from '#lib/i18n';
 	import {
 		fetchProbeModels,
@@ -208,72 +212,74 @@
 		<div class="space-y-3">
 			<div class="flex flex-wrap items-center gap-2">
 				<div class="inline-flex rounded-md border border-border p-0.5">
-					<button
-						class="rounded-md px-3 py-1 text-caption {targetMode === 'profile'
-							? 'bg-accent text-accent-foreground'
-							: 'text-muted-foreground'}"
+					<Button
+						variant="ghost"
+						size="sm"
+						class={targetMode === 'profile' ? 'bg-accent text-accent-foreground' : ''}
 						onclick={() => (targetMode = 'profile')}
 					>
 						{t('page.resources.probe.targetProfile')}
-					</button>
-					<button
-						class="rounded-md px-3 py-1 text-caption {targetMode === 'adhoc'
-							? 'bg-accent text-accent-foreground'
-							: 'text-muted-foreground'}"
+					</Button>
+					<Button
+						variant="ghost"
+						size="sm"
+						class={targetMode === 'adhoc' ? 'bg-accent text-accent-foreground' : ''}
 						onclick={() => (targetMode = 'adhoc')}
 					>
 						{t('page.resources.probe.targetAdhoc')}
-					</button>
+					</Button>
 				</div>
 				{#if targetMode === 'profile'}
-					<select
-						class="rounded-md border border-border bg-transparent px-2 py-1 text-caption"
+					<Select
+						size="sm"
 						bind:value={profileId}
-					>
-						<option value="">{t('page.resources.probe.pickProfile')}</option>
-						{#each profiles as profile (profile.id)}
-							<option value={profile.id}>{profile.name}</option>
-						{/each}
-					</select>
+						options={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
+						placeholder={t('page.resources.probe.pickProfile')}
+					/>
 				{:else}
-					<input
-						class="min-w-64 flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					<Input
+						size="sm"
+						class="min-w-64 flex-1 font-mono"
 						placeholder={t('page.resources.probe.baseUrlPlaceholder')}
 						bind:value={baseUrl}
 					/>
-					<input
-						class="w-48 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					<Input
+						size="sm"
+						class="w-48 font-mono"
 						placeholder={t('page.resources.probe.apiKeyPlaceholder')}
 						bind:value={apiKey}
 					/>
-					<select
-						class="rounded-md border border-border bg-transparent px-2 py-1 text-caption"
+					<Select
+						size="sm"
 						bind:value={authType}
-					>
-						<option value="bearer">bearer</option>
-						<option value="native">native</option>
-						<option value="x-api-key">x-api-key</option>
-						<option value="x-goog-api-key">x-goog-api-key</option>
-					</select>
+						options={['bearer', 'native', 'x-api-key', 'x-goog-api-key'].map((kind) => ({
+							value: kind,
+							label: kind
+						}))}
+						placeholder=""
+					/>
 				{/if}
-				<input
-					class="w-40 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+				<Input
+					size="sm"
+					class="w-40 font-mono"
 					placeholder={t('page.resources.probe.modelPlaceholder')}
 					bind:value={model}
 				/>
 			</div>
 
 			<div class="flex items-center gap-2">
-				<select
-					class="rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+				<Select
+					size="sm"
 					bind:value={method}
-				>
-					{#each ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as verb (verb)}
-						<option value={verb}>{verb}</option>
-					{/each}
-				</select>
-				<input
-					class="flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((verb) => ({
+						value: verb,
+						label: verb
+					}))}
+					placeholder=""
+				/>
+				<Input
+					size="sm"
+					class="flex-1 font-mono"
 					placeholder={t('page.resources.probe.pathPlaceholder')}
 					bind:value={path}
 				/>
@@ -281,20 +287,12 @@
 					<input type="checkbox" bind:checked={streamEnabled} disabled={!streamingSupported} />
 					{t('page.resources.probe.stream')}
 				</label>
-				<button
-					class="rounded-md bg-accent px-3 py-1 text-caption text-accent-foreground disabled:opacity-50"
-					disabled={busy}
-					onclick={() => void send()}
-				>
+				<Button variant="secondary" size="sm" disabled={busy} onclick={() => void send()}>
 					{busy ? t('page.resources.probe.sending') : t('page.resources.probe.send')}
-				</button>
-				<button
-					class="rounded-md border border-border px-3 py-1 text-caption disabled:opacity-50"
-					disabled={modelsBusy}
-					onclick={() => void loadModels()}
-				>
+				</Button>
+				<Button variant="outline" size="sm" disabled={modelsBusy} onclick={() => void loadModels()}>
 					{modelsBusy ? t('page.resources.probe.loadingModels') : t('page.resources.probe.loadModels')}
-				</button>
+				</Button>
 			</div>
 
 			{#if errorMsg}
@@ -306,32 +304,26 @@
 	<div class="grid gap-4 lg:grid-cols-2">
 		<Card>
 			<div class="space-y-3">
-				<label class="block text-caption text-muted-foreground" for="probe-headers">
-					{t('page.resources.probe.headers')}
-				</label>
-				<textarea
+				<Textarea
 					id="probe-headers"
-					class="h-24 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
+					label={t('page.resources.probe.headers')}
+					class="h-24 font-mono"
 					placeholder={t('page.resources.probe.headersPlaceholder')}
 					bind:value={headersText}
-				></textarea>
-				<label class="block text-caption text-muted-foreground" for="probe-body">
-					{t('page.resources.probe.body')}
-				</label>
-				<textarea
+				/>
+				<Textarea
 					id="probe-body"
-					class="h-56 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
+					label={t('page.resources.probe.body')}
+					class="h-56 font-mono"
 					bind:value={bodyText}
-				></textarea>
-				<label class="block text-caption text-muted-foreground" for="probe-asserts">
-					{t('page.resources.probe.assertions')}
-				</label>
-				<textarea
+				/>
+				<Textarea
 					id="probe-asserts"
-					class="h-24 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
+					label={t('page.resources.probe.assertions')}
+					class="h-24 font-mono"
 					placeholder={t('page.resources.probe.assertionsPlaceholder')}
 					bind:value={assertsText}
-				></textarea>
+				/>
 				<p class="text-caption text-muted-foreground">{t('page.resources.probe.assertionsHint')}</p>
 			</div>
 		</Card>
@@ -470,18 +462,15 @@
 		<div class="space-y-3">
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="text-caption font-semibold">{t('page.resources.probe.batchTitle')}</span>
-				<input
-					class="min-w-64 flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
+				<Input
+					size="sm"
+					class="min-w-64 flex-1 font-mono"
 					placeholder={t('page.resources.probe.batchPlaceholder')}
 					bind:value={batchModels}
 				/>
-				<button
-					class="rounded-md border border-border px-3 py-1 text-caption disabled:opacity-50"
-					disabled={batchBusy}
-					onclick={() => void runBatch()}
-				>
+				<Button variant="outline" size="sm" disabled={batchBusy} onclick={() => void runBatch()}>
 					{batchBusy ? t('page.resources.probe.batchRunning') : t('page.resources.probe.batchRun')}
-				</button>
+				</Button>
 			</div>
 			{#if batchReport}
 				<div class="flex flex-wrap gap-3 text-caption text-muted-foreground">
@@ -534,12 +523,8 @@
 </div>
 
 <style>
-	/* Dense console keeps its own compact sizing; only the focus ring
-	follows the shared control treatment. */
-	input:focus-visible,
-	select:focus-visible,
-	textarea:focus-visible,
-	button:focus-visible {
+	/* Only the native stream checkbox remains outside atomic controls. */
+	input[type='checkbox']:focus-visible {
 		outline: 2px solid hsl(var(--ring));
 		outline-offset: 1px;
 	}

@@ -165,14 +165,15 @@
 	</div>
 
 	<div class={cn('min-w-0 max-w-[min(46rem,88%)]', isUser && 'text-right')}>
+		<!-- Conversation voices: user filled, assistant plain, tool muted well. Plain assistant keeps tighter leading since it has no box edge. -->
 		<div
 			class={cn(
-				'w-full rounded-xl border text-left text-body',
+				'w-full rounded-xl text-left text-body',
 				isUser
-					? 'border-transparent bg-primary px-3 py-2 text-primary-foreground'
+					? 'bg-primary px-3 py-2 text-primary-foreground'
 					: message.role === 'tool'
-						? 'border-border bg-muted px-3 py-2 font-mono text-caption'
-						: 'border-transparent bg-transparent py-1 text-card-foreground',
+						? 'border border-border bg-muted px-3 py-2 font-mono text-caption'
+						: 'bg-transparent py-1 text-card-foreground',
 			)}
 		>
 			{#if message.toolName}

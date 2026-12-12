@@ -201,7 +201,10 @@ pub(super) async fn build_request(
         _ => None,
     };
     if let Some(body) = body.as_deref() {
-        if !table.keys().any(|key| key.eq_ignore_ascii_case("content-type")) {
+        if !table
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case("content-type"))
+        {
             let content_type = if looks_like_json(body) {
                 "application/json"
             } else {
@@ -253,7 +256,9 @@ pub(super) async fn build_request(
         method: method.as_str().to_string(),
         url: mask_secrets(&url, &target.secrets),
         headers: echo_headers,
-        body: body.as_deref().map(|body| mask_secrets(body, &target.secrets)),
+        body: body
+            .as_deref()
+            .map(|body| mask_secrets(body, &target.secrets)),
         masked_headers: masked,
     };
 
@@ -357,9 +362,7 @@ fn reject_blocked_host(url: &str) -> ApiResult<()> {
         Ok(std::net::IpAddr::V6(addr)) => {
             // fe80::/10 link-local; IPv4-mapped link-local reaches the same space.
             (addr.segments()[0] & 0xffc0) == 0xfe80
-                || addr
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| v4.is_link_local())
+                || addr.to_ipv4_mapped().is_some_and(|v4| v4.is_link_local())
         }
         Err(_) => {
             let name = host.trim_end_matches('.').to_ascii_lowercase();

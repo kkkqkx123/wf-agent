@@ -22,9 +22,9 @@ use crate::infra::context::ApiContext;
 use crate::infra::error::ApiResult;
 
 pub use types::{
-    AssertOutcome, BatchReport, BatchRow, BatchSummary, EndpointTarget, ModelsReport, ModelsRequest,
-    ProbeBatchRequest, ProbeCase, ProbeFrame, ProbeMatrix, ProbeRequestSpec, ProbeResponse,
-    ProbeRunReport, ProbeTarget, ProbeVerdict, RequestEcho, StreamEvent,
+    AssertOutcome, BatchReport, BatchRow, BatchSummary, EndpointTarget, ModelsReport,
+    ModelsRequest, ProbeBatchRequest, ProbeCase, ProbeFrame, ProbeMatrix, ProbeRequestSpec,
+    ProbeResponse, ProbeRunReport, ProbeTarget, ProbeVerdict, RequestEcho, StreamEvent,
 };
 
 /// One run, with matrix overrides applied by the batch path.
@@ -52,7 +52,8 @@ async fn run_case(
     }
 
     let built = request::build_request(ctx, &target, &case.request, &vars).await?;
-    let captured = response::execute(&built, case.request.stream, request::retries(&case.request)).await;
+    let captured =
+        response::execute(&built, case.request.stream, request::retries(&case.request)).await;
     let captured = response::mask_response(captured, &target.secrets);
     let outcomes = assert::evaluate(&assertions, &captured);
 
@@ -143,7 +144,12 @@ pub async fn stream(
     let mut spec: ProbeRequestSpec = case.request.clone();
     spec.stream = true;
     let built = request::build_request(ctx, &target, &spec, &vars).await?;
-    if tx.send(ProbeFrame::Meta { request: built.echo }).is_err() {
+    if tx
+        .send(ProbeFrame::Meta {
+            request: built.echo,
+        })
+        .is_err()
+    {
         return Ok(());
     }
 

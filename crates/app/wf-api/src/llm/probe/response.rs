@@ -275,7 +275,10 @@ mod tests {
         };
         let masked = mask_response(response, &[secret]);
         assert!(masked.body.contains("***"));
-        assert_eq!(masked.headers.get("x-echo").map(String::as_str), Some("***"));
+        assert_eq!(
+            masked.headers.get("x-echo").map(String::as_str),
+            Some("***")
+        );
         assert!(masked.stream_events[0].text.contains("***"));
     }
 }

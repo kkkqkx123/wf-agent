@@ -195,9 +195,9 @@ pub fn apply_overflow_metadata(
         return;
     }
     result.spill = match outcome.spilled_path.as_ref() {
-        Some(path) => wf_types::tool::execution::OverflowSpill::spilled(
-            path.to_string_lossy().to_string(),
-        ),
+        Some(path) => {
+            wf_types::tool::execution::OverflowSpill::spilled(path.to_string_lossy().to_string())
+        }
         None => wf_types::tool::execution::OverflowSpill::truncated(),
     };
 }
@@ -245,7 +245,9 @@ pub fn apply_overflow_message_metadata(
 /// Remote payloads promote only the truncation marker; their pointer stays
 /// inside the payload for backend fetch and never becomes a local path.
 /// Local payloads promote both marker and path.
-pub fn payload_spill_signal(payload: &serde_json::Value) -> wf_types::tool::execution::OverflowSpill {
+pub fn payload_spill_signal(
+    payload: &serde_json::Value,
+) -> wf_types::tool::execution::OverflowSpill {
     use wf_types::tool::execution::OverflowSpill;
     let Some(object) = payload.as_object() else {
         return OverflowSpill::default();
@@ -787,8 +789,7 @@ mod tests {
     #[test]
     fn message_from_execution_carries_overflow_metadata() {
         let mut result = execution(Value::String("truncated body".into()));
-        result.spill =
-            wf_types::tool::execution::OverflowSpill::spilled("/tmp/spill.txt".into());
+        result.spill = wf_types::tool::execution::OverflowSpill::spilled("/tmp/spill.txt".into());
         let message = message_from_execution("call_1", "demo", &result);
         let metadata = message.metadata.expect("overflow metadata");
         assert_eq!(

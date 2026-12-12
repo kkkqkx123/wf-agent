@@ -41,10 +41,9 @@ impl fmt::Display for BrowserError {
                 "browser executable '{binary}' is not usable: {detail}; install ego-lite through \
                  the component store or point [browser].binary at an absolute path"
             ),
-            BrowserError::ComponentUnavailable { id, detail } => write!(
-                f,
-                "browser component '{id}' is unavailable: {detail}"
-            ),
+            BrowserError::ComponentUnavailable { id, detail } => {
+                write!(f, "browser component '{id}' is unavailable: {detail}")
+            }
             BrowserError::HandshakeFailed { detail } => {
                 write!(f, "browser backend is unreachable: {detail}")
             }

@@ -471,10 +471,8 @@ impl AgentLoopState {
     ) {
         self.pending_tool_calls.remove(tool_call_id);
         if let Some(result) = result {
-            self.completed_tool_results.insert(
-                tool_call_id.to_string(),
-                CachedToolResult { result, spill },
-            );
+            self.completed_tool_results
+                .insert(tool_call_id.to_string(), CachedToolResult { result, spill });
         }
     }
 
@@ -1000,10 +998,7 @@ mod tests {
             .completed_tool_result_entry("tc-1")
             .expect("cached entry");
         assert!(cached.spill.is_truncated());
-        assert_eq!(
-            cached.spill.output_path.as_deref(),
-            Some("/tmp/spill.txt")
-        );
+        assert_eq!(cached.spill.output_path.as_deref(), Some("/tmp/spill.txt"));
     }
 
     #[tokio::test]

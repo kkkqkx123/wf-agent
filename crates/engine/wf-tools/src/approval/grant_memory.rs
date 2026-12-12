@@ -26,8 +26,7 @@ const BROWSER_EXECUTION_TARGET: &str = "__browser_service__";
 
 /// Grant scope advertised by one computer tool, when it opts into fewer prompts.
 pub fn computer_approval_scope(tool: Option<&Tool>) -> Option<String> {
-    tool
-        .and_then(|t| t.metadata.as_ref())
+    tool.and_then(|t| t.metadata.as_ref())
         .and_then(|m| m.custom_fields.as_ref())
         .and_then(|custom| custom.get(COMPUTER_GRANT_SCOPE_KEY))
         .and_then(|value| value.as_str())
@@ -57,7 +56,14 @@ pub fn computer_target_id(parameters: &serde_json::Value) -> Option<String> {
         }
     }
     if let Some(target) = object.get("target").and_then(|value| value.as_object()) {
-        for key in ["window_id", "windowId", "wid", "pid", "process_id", "processId"] {
+        for key in [
+            "window_id",
+            "windowId",
+            "wid",
+            "pid",
+            "process_id",
+            "processId",
+        ] {
             if let Some(value) = target.get(key) {
                 let text = parameter_text(value);
                 if !text.is_empty() {
@@ -127,7 +133,10 @@ impl GrantMemory {
     pub fn granted_count(&self, execution_id: &str) -> usize {
         let prefix = format!("{execution_id}\0");
         let granted = wf_common::lock::lock_ok(self.granted.lock());
-        granted.iter().filter(|key| key.starts_with(&prefix)).count()
+        granted
+            .iter()
+            .filter(|key| key.starts_with(&prefix))
+            .count()
     }
 }
 
@@ -152,7 +161,10 @@ pub fn computer_grant_hit(
 
 /// Target identity to record after a human approval, or `None` when the
 /// grant cannot be remembered and the next call must ask again.
-pub fn computer_grant_target(tool: Option<&Tool>, parameters: &serde_json::Value) -> Option<String> {
+pub fn computer_grant_target(
+    tool: Option<&Tool>,
+    parameters: &serde_json::Value,
+) -> Option<String> {
     match computer_approval_scope(tool).as_deref() {
         Some("per_execution") => Some(COMPUTER_EXECUTION_TARGET.to_string()),
         Some("per_target") => computer_target_id(parameters),

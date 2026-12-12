@@ -1398,7 +1398,10 @@ mod tests {
         assert!(scoped.is_tool_in_scope("jira_issue"));
         assert!(!scoped.is_tool_in_scope("jira_search"));
         assert_eq!(scoped.scoped_tools(&owned), vec!["jira_issue".to_string()]);
-        assert_eq!(scoped.allowlist_misses(&owned), vec!["jira_missing".to_string()]);
+        assert_eq!(
+            scoped.allowlist_misses(&owned),
+            vec!["jira_missing".to_string()]
+        );
         assert_eq!(
             scoped.out_of_scope_prefixed(&owned),
             vec!["jira_search".to_string()]

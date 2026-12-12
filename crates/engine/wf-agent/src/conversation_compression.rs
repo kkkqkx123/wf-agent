@@ -253,9 +253,7 @@ pub async fn apply_replacement(
 ) -> Option<(u64, Vec<String>)> {
     let mut session = conversation.write().await;
     let anchored = check_anchor(session.conversation_version(), anchor_version);
-    if !anchored
-        && !session.is_rebase_safe_for_range(replacement.start_seq, replacement.end_seq)
-    {
+    if !anchored && !session.is_rebase_safe_for_range(replacement.start_seq, replacement.end_seq) {
         debug!(
             "Stale replacement write-back at version {} (current {}), discarding",
             anchor_version,
@@ -399,9 +397,11 @@ mod tests {
             .write()
             .await
             .add_message(text_message(MessageRole::User, "newer"));
-        let rebased = apply_replacement(&conversation, stale, &replacement(0, 0))
-            .await;
-        assert!(rebased.is_some(), "tail-only append rebases instead of discarding");
+        let rebased = apply_replacement(&conversation, stale, &replacement(0, 0)).await;
+        assert!(
+            rebased.is_some(),
+            "tail-only append rebases instead of discarding"
+        );
         let session = conversation.read().await;
         assert_eq!(session.view_messages().len(), 2);
     }

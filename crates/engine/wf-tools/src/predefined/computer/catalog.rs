@@ -397,7 +397,12 @@ mod tests {
 
     #[test]
     fn session_tools_ignore_the_driver_annotations() {
-        for name in ["start_session", "get_session", "list_sessions", "end_session"] {
+        for name in [
+            "start_session",
+            "get_session",
+            "list_sessions",
+            "end_session",
+        ] {
             let policy = policy_for(name, Some(&annotations(Some(false), Some(true))));
             assert_eq!(policy.risk, ToolRiskLevel::ReadOnly, "{name}");
             assert!(!policy.manual_gate, "{name}");

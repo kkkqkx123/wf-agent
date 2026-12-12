@@ -24,7 +24,5 @@ pub use config::{
     MAX_COMPUTER_SESSION_IDLE_RENEWAL_MS,
 };
 pub use error::ComputerError;
-pub use readiness::{
-    new_readiness, ComputerReadiness, SharedComputerReadiness,
-};
+pub use readiness::{new_readiness, ComputerReadiness, SharedComputerReadiness};
 pub use resolve::{computer_server_config, resolve_computer_token};

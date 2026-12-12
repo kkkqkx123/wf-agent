@@ -251,7 +251,6 @@ pub async fn run_provider(cli: &Cli, sub: &LlmProviderSub) -> CliResult<()> {
     }
 }
 
-
 /// Run an `llm-probe` subcommand: one case, a model matrix, or a model list.
 ///
 /// Exit codes stay inside the shared sysexits contract: a failing assertion
@@ -287,9 +286,7 @@ pub async fn run_probe(cli: &Cli, sub: &LlmProbeSub) -> CliResult<()> {
                     }
                 }
             }
-            let data: serde_json::Value = client
-                .post_json("/api/v1/llm/probe/run", &case)
-                .await?;
+            let data: serde_json::Value = client.post_json("/api/v1/llm/probe/run", &case).await?;
             write_report(out.as_deref(), &data)?;
             let verdict = verdict_of(&data);
             render_envelope(cli.output, OutputEnvelope::success("llm-probe-run", data))?;
@@ -318,9 +315,8 @@ pub async fn run_probe(cli: &Cli, sub: &LlmProbeSub) -> CliResult<()> {
             if let Some(concurrency) = concurrency {
                 body["concurrency"] = serde_json::json!(concurrency);
             }
-            let data: serde_json::Value = client
-                .post_json("/api/v1/llm/probe/batch", &body)
-                .await?;
+            let data: serde_json::Value =
+                client.post_json("/api/v1/llm/probe/batch", &body).await?;
             write_report(out.as_deref(), &data)?;
             let failed = data
                 .get("summary")
@@ -350,10 +346,7 @@ pub async fn run_probe(cli: &Cli, sub: &LlmProbeSub) -> CliResult<()> {
                         "header '{raw}' must be 'name: value'"
                     )));
                 };
-                headers.insert(
-                    name.trim().to_string(),
-                    serde_json::json!(value.trim()),
-                );
+                headers.insert(name.trim().to_string(), serde_json::json!(value.trim()));
             }
             let mut body = serde_json::json!({
                 "profile_id": profile,
@@ -367,11 +360,13 @@ pub async fn run_probe(cli: &Cli, sub: &LlmProbeSub) -> CliResult<()> {
             if let Some(map) = body.as_object_mut() {
                 map.retain(|_, value| !value.is_null());
             }
-            let data: serde_json::Value = client
-                .post_json("/api/v1/llm/probe/models", &body)
-                .await?;
+            let data: serde_json::Value =
+                client.post_json("/api/v1/llm/probe/models", &body).await?;
             write_report(out.as_deref(), &data)?;
-            render_envelope(cli.output, OutputEnvelope::success("llm-probe-models", data))
+            render_envelope(
+                cli.output,
+                OutputEnvelope::success("llm-probe-models", data),
+            )
         }
     }
 }
@@ -394,9 +389,8 @@ fn load_json_file(path: &Path, kind: &str) -> CliResult<serde_json::Value> {
     let content = std::fs::read_to_string(path).map_err(|e| {
         CliError::Configuration(format!("read {kind} file {} failed: {e}", path.display()))
     })?;
-    serde_json::from_str(&content).map_err(|e| {
-        CliError::Arguments(format!("invalid {kind} JSON in {}: {e}", path.display()))
-    })
+    serde_json::from_str(&content)
+        .map_err(|e| CliError::Arguments(format!("invalid {kind} JSON in {}: {e}", path.display())))
 }
 
 fn write_report(out: Option<&str>, data: &serde_json::Value) -> CliResult<()> {

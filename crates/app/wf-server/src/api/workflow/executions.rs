@@ -1161,9 +1161,7 @@ pub(crate) async fn handle_list_execution_anchors(
     // Anchors address one array; the default array answers the plain list.
     // Views resolve ranges back to message ids.
     match wf_api::workflow::workflow_execution::list_execution_anchor_views(
-        &state.ctx,
-        &path.id,
-        None,
+        &state.ctx, &path.id, None,
     )
     .await
     {

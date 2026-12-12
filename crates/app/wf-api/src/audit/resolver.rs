@@ -237,10 +237,9 @@ pub(crate) fn live_iteration_view(
                     wf_tools::tool_output::strip_payload_spill_pointers(payload);
                 }
                 let truncated = call.spill.is_truncated()
-                    || call
-                        .result
-                        .as_ref()
-                        .is_some_and(|payload| wf_tools::tool_output::payload_spill_signal(payload).is_truncated());
+                    || call.result.as_ref().is_some_and(|payload| {
+                        wf_tools::tool_output::payload_spill_signal(payload).is_truncated()
+                    });
                 crate::audit::views::ToolCallAuditView {
                     iteration: Some(record.iteration),
                     node_id: node_id.clone(),
@@ -302,10 +301,9 @@ pub(crate) fn persisted_iteration_view(
                     wf_tools::tool_output::strip_payload_spill_pointers(payload);
                 }
                 let truncated = call.spill.is_truncated()
-                    || call
-                        .result
-                        .as_ref()
-                        .is_some_and(|payload| wf_tools::tool_output::payload_spill_signal(payload).is_truncated());
+                    || call.result.as_ref().is_some_and(|payload| {
+                        wf_tools::tool_output::payload_spill_signal(payload).is_truncated()
+                    });
                 crate::audit::views::ToolCallAuditView {
                     iteration: Some(record.iteration),
                     node_id: node_id.clone(),

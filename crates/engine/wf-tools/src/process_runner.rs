@@ -90,10 +90,13 @@ impl ScriptedProcessRunner {
                 tool_id: tool_id.to_string(),
                 reason: format!("scripted backend process could not be spawned: {error}"),
             })?;
-        let mut stdin = child.stdin.take().ok_or_else(|| ToolError::ExecutionFailed {
-            tool_id: tool_id.to_string(),
-            reason: "scripted backend process stdin is unavailable".to_string(),
-        })?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| ToolError::ExecutionFailed {
+                tool_id: tool_id.to_string(),
+                reason: "scripted backend process stdin is unavailable".to_string(),
+            })?;
         use tokio::io::AsyncWriteExt;
         stdin
             .write_all(script.as_bytes())
@@ -170,7 +173,13 @@ mod tests {
     async fn stdin_delivery_collects_stdout() {
         let runner = ScriptedProcessRunner::new();
         let output = runner
-            .run(&echo_spec(), "echo delivered-ok\n", Some(Duration::from_secs(10)), None, "test_tool")
+            .run(
+                &echo_spec(),
+                "echo delivered-ok\n",
+                Some(Duration::from_secs(10)),
+                None,
+                "test_tool",
+            )
             .await
             .expect("run");
         assert!(output.success);
@@ -182,7 +191,13 @@ mod tests {
     async fn a_failing_script_reports_nonzero_exit() {
         let runner = ScriptedProcessRunner::new();
         let output = runner
-            .run(&echo_spec(), "echo to-stderr >&2; exit 3\n", Some(Duration::from_secs(10)), None, "test_tool")
+            .run(
+                &echo_spec(),
+                "echo to-stderr >&2; exit 3\n",
+                Some(Duration::from_secs(10)),
+                None,
+                "test_tool",
+            )
             .await
             .expect("run");
         assert!(!output.success);
@@ -195,10 +210,19 @@ mod tests {
     async fn timeout_races_the_wait() {
         let runner = ScriptedProcessRunner::new();
         let result = runner
-            .run(&echo_spec(), "sleep 5\n", Some(Duration::from_millis(80)), None, "test_tool")
+            .run(
+                &echo_spec(),
+                "sleep 5\n",
+                Some(Duration::from_millis(80)),
+                None,
+                "test_tool",
+            )
             .await;
         match result {
-            Err(ToolError::Timeout { tool_id, timeout_ms }) => {
+            Err(ToolError::Timeout {
+                tool_id,
+                timeout_ms,
+            }) => {
                 assert_eq!(tool_id, "test_tool");
                 assert_eq!(timeout_ms, 80);
             }
@@ -216,7 +240,13 @@ mod tests {
             cancel.cancel();
         });
         let result = runner
-            .run(&echo_spec(), "sleep 5\n", Some(Duration::from_secs(10)), Some(token), "test_tool")
+            .run(
+                &echo_spec(),
+                "sleep 5\n",
+                Some(Duration::from_secs(10)),
+                Some(token),
+                "test_tool",
+            )
             .await;
         assert!(matches!(
             result,
@@ -232,7 +262,13 @@ mod tests {
             let runner = runner.clone();
             tokio::spawn(async move {
                 runner
-                    .run(&echo_spec(), "sleep 1\n", Some(Duration::from_secs(10)), None, "test_tool")
+                    .run(
+                        &echo_spec(),
+                        "sleep 1\n",
+                        Some(Duration::from_secs(10)),
+                        None,
+                        "test_tool",
+                    )
                     .await
                     .expect("run")
             })
@@ -244,7 +280,13 @@ mod tests {
             let runner = runner.clone();
             tokio::spawn(async move {
                 runner
-                    .run(&echo_spec(), "echo second\n", Some(Duration::from_secs(10)), None, "test_tool")
+                    .run(
+                        &echo_spec(),
+                        "echo second\n",
+                        Some(Duration::from_secs(10)),
+                        None,
+                        "test_tool",
+                    )
                     .await
                     .expect("run")
             })

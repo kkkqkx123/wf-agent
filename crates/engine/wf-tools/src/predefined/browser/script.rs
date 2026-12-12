@@ -38,9 +38,7 @@ pub fn finish_space_script(space_id: u64) -> String {
 /// `task` (and only `task`); the model script runs verbatim after it and
 /// its stdout passes through untouched.
 pub fn wrap_script(space_id: u64, user_script: &str) -> String {
-    format!(
-        "const task = await taskSpace({space_id});\n{user_script}\n"
-    )
+    format!("const task = await taskSpace({space_id});\n{user_script}\n")
 }
 
 /// Derive the execution's space name from its id. Only URL-safe characters
@@ -152,7 +150,10 @@ pub fn clip_stdout(text: &str, max_chars: usize) -> (String, bool) {
         return (text.to_string(), false);
     }
     let head: String = text.chars().take(max_chars).collect();
-    (format!("{head}\n[output truncated at {max_chars} characters]"), true)
+    (
+        format!("{head}\n[output truncated at {max_chars} characters]"),
+        true,
+    )
 }
 
 #[cfg(test)]
@@ -186,12 +187,15 @@ mod tests {
         assert!(declares_reserved_binding("globalThis.__WF_x = 1;"));
         assert!(declares_reserved_binding("x = __WF_task;"));
         assert!(!declares_reserved_binding("const task = 1;"));
-        assert!(!declares_reserved_binding("// __WF_ mentioned in a comment"));
+        assert!(!declares_reserved_binding(
+            "// __WF_ mentioned in a comment"
+        ));
     }
 
     #[test]
     fn image_paths_are_harvested_in_either_separator_style() {
-        let stdout = "saved C:/Users/a/ego-shots/before.png and \"C:\\Users\\a\\after.JPG\" plus /tmp/x.png";
+        let stdout =
+            "saved C:/Users/a/ego-shots/before.png and \"C:\\Users\\a\\after.JPG\" plus /tmp/x.png";
         let paths = harvest_image_paths(stdout);
         assert_eq!(paths.len(), 3);
         assert!(paths.iter().any(|path| path.ends_with("before.png")));

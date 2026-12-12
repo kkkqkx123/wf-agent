@@ -646,7 +646,9 @@ fn auto_replace_rejected_when_covered_by_settled_anchor() {
         .anchor_range(0, 2, "head settled".to_string(), "t".to_string())
         .expect("anchor accepted");
     let before = session.history().len();
-    assert!(session.replace_range_with_view(1, 1, user("auto"), "archive").is_none());
+    assert!(session
+        .replace_range_with_view(1, 1, user("auto"), "archive")
+        .is_none());
     assert_eq!(session.anchors().len(), 1);
     assert_eq!(session.history().len(), before);
 }

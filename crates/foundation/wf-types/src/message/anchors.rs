@@ -173,11 +173,7 @@ pub struct FoldSnap {
 /// ids for pruning, and report covering segments for rejection. Iterates to
 /// a fixpoint because expanding over one segment can reach the next.
 /// Non-sequence anchors are ignored; the input interval is assumed ordered.
-pub fn snap_fold_interval(
-    anchors: &[Anchor],
-    start_seq: u64,
-    end_seq: u64,
-) -> FoldSnap {
+pub fn snap_fold_interval(anchors: &[Anchor], start_seq: u64, end_seq: u64) -> FoldSnap {
     let mut current = (start_seq, end_seq);
     let mut absorbed: Vec<String> = Vec::new();
     for _ in 0..anchors.len().saturating_add(1) {
@@ -245,22 +241,10 @@ mod fold_tests {
 
     #[test]
     fn overlap_classifies_four_relations() {
-        assert_eq!(
-            classify_fold_overlap(0, 0, 1, 2),
-            FoldOverlap::Disjoint
-        );
-        assert_eq!(
-            classify_fold_overlap(1, 2, 0, 3),
-            FoldOverlap::Contained
-        );
-        assert_eq!(
-            classify_fold_overlap(0, 1, 1, 2),
-            FoldOverlap::Straddling
-        );
-        assert_eq!(
-            classify_fold_overlap(0, 3, 1, 2),
-            FoldOverlap::Covering
-        );
+        assert_eq!(classify_fold_overlap(0, 0, 1, 2), FoldOverlap::Disjoint);
+        assert_eq!(classify_fold_overlap(1, 2, 0, 3), FoldOverlap::Contained);
+        assert_eq!(classify_fold_overlap(0, 1, 1, 2), FoldOverlap::Straddling);
+        assert_eq!(classify_fold_overlap(0, 3, 1, 2), FoldOverlap::Covering);
     }
 
     #[test]
@@ -268,7 +252,10 @@ mod fold_tests {
         let anchors = vec![anchor("head", 0, 2), anchor("tail", 5, 6)];
         let snapped = snap_fold_interval(&anchors, 2, 5);
         assert_eq!((snapped.start_seq, snapped.end_seq), (0, 6));
-        assert_eq!(snapped.absorbed, vec!["head".to_string(), "tail".to_string()]);
+        assert_eq!(
+            snapped.absorbed,
+            vec!["head".to_string(), "tail".to_string()]
+        );
         assert!(snapped.covering.is_empty());
     }
 

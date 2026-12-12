@@ -239,8 +239,11 @@ pub fn failure_code_for_driver_code(code: Option<&str>) -> ToolFailureCode {
         // The target is gone or cannot be driven; re-observing is the fix.
         // `window_target_not_found` comes from the Windows window tools and
         // `element_disabled` from an interaction target the driver refused.
-        "target_missing" | "target_unavailable" | "capture_not_found"
-        | "window_target_not_found" | "element_disabled" => ToolFailureCode::NotFound,
+        "target_missing"
+        | "target_unavailable"
+        | "capture_not_found"
+        | "window_target_not_found"
+        | "element_disabled" => ToolFailureCode::NotFound,
         // A predicate or argument the driver cannot interpret.
         "unsupported_predicate" | "invalid_predicate" | "param_invalid" | "invalid_arguments" => {
             ToolFailureCode::ParamInvalid
@@ -511,7 +514,11 @@ mod tests {
         });
         let marker = DriverOutcome::read(&result).marker().expect("marked");
         assert!(marker.contains("..."), "{marker}");
-        assert!(marker.len() < 300, "marker grew unbounded: {}", marker.len());
+        assert!(
+            marker.len() < 300,
+            "marker grew unbounded: {}",
+            marker.len()
+        );
     }
 
     #[test]

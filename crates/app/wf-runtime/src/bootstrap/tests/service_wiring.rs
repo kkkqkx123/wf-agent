@@ -201,6 +201,7 @@ fn test_llm_gateway_registers_and_rejects_invalid_profiles() {
         identity: None,
         transport: None,
         env: None,
+        ws: None,
     }];
     let gateway = init_llm_gateway(
         &LlmConfig {
@@ -251,6 +252,7 @@ fn test_llm_gateway_registers_and_rejects_invalid_profiles() {
                 compat: None,
                 identity: None,
                 transport: None,
+                ws: None,
                 env: None,
             }],
             provider_definitions: Vec::new(),

@@ -44,6 +44,7 @@ pub fn new_llm_request(profile_id: impl Into<String>, messages: Vec<Message>) ->
         max_retries: None,
         retry_delay_ms: None,
         extra_headers: None,
+        conversation: None,
     }
 }
 

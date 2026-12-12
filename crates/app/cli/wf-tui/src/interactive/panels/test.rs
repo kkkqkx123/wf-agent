@@ -122,6 +122,7 @@ async fn the_model_selection_sets_the_session_override() {
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }];
     ctl.open_model_panel();

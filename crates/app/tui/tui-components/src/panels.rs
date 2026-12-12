@@ -79,6 +79,7 @@ mod tests {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         }
     }

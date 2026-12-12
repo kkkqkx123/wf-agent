@@ -160,6 +160,8 @@ async fn stream_emits_chunks_and_aggregates_output() {
                 completion_tokens_cost: None,
                 total_cost: None,
                 provider_total: None,
+                audio_input_seconds: None,
+                audio_output_characters: None,
             }),
             stream_stats: None,
             id: None,

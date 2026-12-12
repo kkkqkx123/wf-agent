@@ -67,6 +67,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }
@@ -103,6 +104,7 @@ fn user_request(profile_id: &str) -> LlmRequest {
         max_retries: None,
         retry_delay_ms: None,
         extra_headers: None,
+        conversation: None,
     }
 }
 

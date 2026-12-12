@@ -373,6 +373,7 @@ mod tests {
                 identity: None,
                 transport: None,
                 env: None,
+                ws: None,
             })
             .expect("mock profile registers");
         (ctx, mock)

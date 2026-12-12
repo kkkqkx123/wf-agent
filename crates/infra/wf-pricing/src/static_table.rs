@@ -113,6 +113,8 @@ impl LiteLlmModel {
                 cache_read_per_mtok,
                 cache_write_5m_per_mtok,
                 cache_write_1h_per_mtok,
+                audio_input_per_second: None,
+                audio_output_per_million_chars: None,
                 tiers,
             },
             scope,

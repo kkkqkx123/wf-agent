@@ -294,9 +294,12 @@ pub fn evaluate(assertions: &[Assertion], response: &ProbeResponse) -> Vec<Asser
 }
 
 fn evaluate_one(assertion: &Assertion, response: &ProbeResponse) -> AssertOutcome {
-    let outcome = match resolve(&assertion.source, response) {
-        Ok(values) => compare(assertion, &values),
-        Err(reason) => (false, Some(reason)),
+    // Resolve once and reuse: a jsonpath source parses the body, and doing
+    // it twice for the preview needlessly doubles that work.
+    let resolved = resolve(&assertion.source, response);
+    let outcome = match &resolved {
+        Ok(values) => compare(assertion, values),
+        Err(reason) => (false, Some(reason.clone())),
     };
     let (mut passed, reason) = outcome;
     if assertion.negated {
@@ -305,7 +308,7 @@ fn evaluate_one(assertion: &Assertion, response: &ProbeResponse) -> AssertOutcom
     AssertOutcome {
         expr: assertion.expr.clone(),
         passed,
-        actual: preview(&resolve(&assertion.source, response).unwrap_or_default()),
+        actual: preview(&resolved.unwrap_or_default()),
         reason: if passed { None } else { reason },
     }
 }

@@ -54,6 +54,8 @@ pub struct ProbeRequestSpec {
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// Retries are opt-in: a debug tool must not hide a one-off failure.
+    /// Applies to buffered runs only; a streaming run cannot replay a body
+    /// once frames have been emitted and therefore ignores this field.
     #[serde(default)]
     pub retry: Option<u32>,
 }

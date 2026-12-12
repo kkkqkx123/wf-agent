@@ -15,6 +15,8 @@ fn usage(prompt: u32, completion: u32) -> TokenUsageStats {
         completion_tokens_cost: None,
         total_cost: Some(0.01),
         provider_total: None,
+        audio_input_seconds: None,
+        audio_output_characters: None,
     }
 }
 

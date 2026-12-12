@@ -278,6 +278,13 @@ fn collect_rich_content(
                     "bytes": input_audio.data.len(),
                 }));
             }
+            MessageContent::OutputAudio { audio } => {
+                attachments.push(serde_json::json!({
+                    "type": "audio",
+                    "format": audio.format.clone(),
+                    "bytes": audio.data.len(),
+                }));
+            }
             MessageContent::FileInput { file } => {
                 let (media_type, bytes) = match &file.source {
                     FileSource::Base64 { media_type, data } => (media_type.clone(), data.len()),

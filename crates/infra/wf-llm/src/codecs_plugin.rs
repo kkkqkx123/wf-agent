@@ -201,6 +201,7 @@ mod tests {
             max_retries: None,
             retry_delay_ms: None,
             extra_headers: None,
+            conversation: None,
         };
         let profile = LlmProfile {
             id: "p1".to_string(),
@@ -235,6 +236,7 @@ mod tests {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         };
         let http = adapter.build_request(&request, &profile).unwrap();

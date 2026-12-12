@@ -184,6 +184,7 @@ pub(super) async fn build_request(
     let client = build_client(ctx, target, spec).await?;
 
     let url = compose_url(target, spec, vars)?;
+    reject_blocked_host(&url)?;
     let method = Method::from_bytes(spec.method.trim().to_ascii_uppercase().as_bytes())
         .map_err(|_| ApiError::Validation(format!("invalid HTTP method '{}'", spec.method)))?;
 
@@ -336,6 +337,43 @@ fn compose_url(
     Ok(endpoint_url(&target.base_url, &path))
 }
 
+/// Reject link-local and cloud-metadata hosts before any connection is made.
+///
+/// Loopback and RFC1918 ranges stay allowed: local inference and LAN vLLM are
+/// the primary use cases of the debug console. Only the ranges that reach
+/// instance metadata are blocked. Matching is on the literal host; DNS names
+/// are not resolved here because a probe is operator-driven and unprivileged.
+fn reject_blocked_host(url: &str) -> ApiResult<()> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| ApiError::Validation(format!("invalid target URL '{url}'")))?;
+    let Some(host) = parsed.host_str() else {
+        return Ok(());
+    };
+    // url::Url may render an IPv6 host with surrounding brackets; strip them
+    // before parsing so fe80::/10 literal addresses are still recognised.
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let blocked = match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(addr)) => addr.is_link_local(),
+        Ok(std::net::IpAddr::V6(addr)) => {
+            // fe80::/10 link-local; IPv4-mapped link-local reaches the same space.
+            (addr.segments()[0] & 0xffc0) == 0xfe80
+                || addr
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_link_local())
+        }
+        Err(_) => {
+            let name = host.trim_end_matches('.').to_ascii_lowercase();
+            name == "metadata.google.internal"
+        }
+    };
+    if blocked {
+        return Err(ApiError::Validation(format!(
+            "target host in '{url}' is a link-local or metadata address and is not allowed"
+        )));
+    }
+    Ok(())
+}
+
 /// Build the effective header table.
 ///
 /// Precedence, weakest first: identity defaults, `profile.headers`,
@@ -467,5 +505,37 @@ mod tests {
     fn content_type_is_inferred_only_when_absent() {
         assert!(looks_like_json(" {\"a\":1}"));
         assert!(!looks_like_json("a=1"));
+    }
+
+    #[test]
+    fn link_local_and_metadata_hosts_are_blocked() {
+        for url in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://metadata.google.internal/computeMetadata/v1",
+            "http://[fe80::1]/v1",
+        ] {
+            assert!(
+                reject_blocked_host(url).is_err(),
+                "{url} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_and_lan_hosts_stay_allowed() {
+        for url in [
+            "http://localhost:11434/v1/chat",
+            "http://127.0.0.1:8000/v1",
+            "http://192.168.1.10:8000/v1",
+            "http://10.0.0.5/v1",
+            "https://api.example.com/v1/chat",
+        ] {
+            assert!(reject_blocked_host(url).is_ok(), "{url} should be allowed");
+        }
+    }
+
+    #[test]
+    fn malformed_url_is_rejected() {
+        assert!(reject_blocked_host("not a url").is_err());
     }
 }

@@ -167,7 +167,7 @@ pub(super) async fn run(
             }
         }
     }))
-    .buffer_unordered(concurrency)
+    .buffered(concurrency)
     .collect()
     .await;
 

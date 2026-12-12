@@ -3758,6 +3758,7 @@ name = "llm-suite-codec"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "dashmap",
  "llm-suite-common",
  "llm-suite-message",
@@ -3777,7 +3778,9 @@ dependencies = [
 name = "llm-suite-common"
 version = "0.2.0"
 dependencies = [
+ "bytes",
  "chrono",
+ "futures",
  "llm-suite-types",
  "reqwest",
  "serde_json",
@@ -3865,7 +3868,9 @@ dependencies = [
  "llm-suite-images",
  "llm-suite-message",
  "llm-suite-proxy",
+ "llm-suite-speech",
  "llm-suite-token",
+ "llm-suite-transcription",
  "llm-suite-types",
  "reqwest",
  "serde_json",
@@ -3922,6 +3927,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "llm-suite-speech"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "eventsource-stream",
+ "futures",
+ "llm-suite-common",
+ "llm-suite-proxy",
+ "llm-suite-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "llm-suite-token"
 version = "0.2.0"
 dependencies = [
@@ -3942,6 +3968,26 @@ dependencies = [
  "llm-suite-types",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "llm-suite-transcription"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "eventsource-stream",
+ "futures",
+ "llm-suite-common",
+ "llm-suite-proxy",
+ "llm-suite-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

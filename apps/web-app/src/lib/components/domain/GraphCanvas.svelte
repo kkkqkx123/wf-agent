@@ -1127,6 +1127,7 @@
 	></div>
 	{#if editMode && !connectDrag}
 		{#each hotspots as spot (`${spot.id}:${spot.port}`)}
+			<!-- Branch ports stay square so they read apart from round input/output ports. -->
 			<button
 				type="button"
 				aria-label={spot.port === 'input'
@@ -1200,6 +1201,7 @@
 				<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
 					<path d="M2 1 L12 7 L7.5 7.8 L6.2 12 Z" fill={peer.color} />
 				</svg>
+				<!-- Presence label sits on a runtime peer color, so white keeps contrast. -->
 				<span
 					class="ml-3 rounded-full px-1.5 py-px text-micro whitespace-nowrap text-white"
 					style:background-color={peer.color}

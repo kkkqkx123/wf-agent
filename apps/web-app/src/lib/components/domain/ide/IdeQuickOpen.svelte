@@ -272,14 +272,14 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-black/35 px-4 pt-[10vh]"
+		class="fixed inset-0 z-50 flex items-start justify-center bg-overlay px-4 pt-[10vh]"
 		role="presentation"
 		onclick={(event) => {
 			if (event.target === event.currentTarget) close();
 		}}
 	>
 		<div
-			class="animate-ide-pop w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+			class="animate-ide-pop w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-popover"
 			role="dialog"
 			aria-modal="true"
 			aria-label={t('page.ide.quickOpenTitle')}

@@ -481,7 +481,7 @@
 							<li class="text-small">
 								<p class="font-medium">{step.description}</p>
 								<pre
-									class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.command}</pre>
+									class="mt-1 overflow-x-auto rounded-md bg-muted/40 p-2 font-mono text-micro">{step.command}</pre>
 							</li>
 						{/each}
 					</ol>
@@ -585,7 +585,7 @@
 								<span class="ml-2">{step.id}</span>
 								{#if step.stderr}
 									<pre
-										class="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-micro">{step.stderr}</pre>
+										class="mt-1 overflow-x-auto rounded-md bg-muted/40 p-2 font-mono text-micro">{step.stderr}</pre>
 								{/if}
 							</li>
 						{/each}

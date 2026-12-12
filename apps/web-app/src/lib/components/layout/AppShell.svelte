@@ -179,7 +179,7 @@
 	side="left"
 	width="17rem"
 >
-	<nav class="space-y-3">
+	<nav class="cursor-default space-y-3 select-none">
 		{#each NAV_GROUPS as group (group.id)}
 			<div>
 				<p class="px-2 pb-1 text-micro uppercase tracking-wide text-muted-foreground">

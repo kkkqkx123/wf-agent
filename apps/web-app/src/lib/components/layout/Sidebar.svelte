@@ -55,7 +55,7 @@
 
 {#if preferences.sidebarCollapsed}
 	<aside
-		class="flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+		class="flex shrink-0 cursor-default flex-col border-r border-sidebar-border bg-sidebar select-none"
 		style:width={RAIL_WIDTH}
 	>
 		<div class="flex h-12 items-center justify-center border-b border-sidebar-border">
@@ -113,7 +113,7 @@
 	</aside>
 {:else}
 	<aside
-		class="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+		class="relative flex shrink-0 cursor-default flex-col border-r border-sidebar-border bg-sidebar select-none"
 		style:width="{preferences.sidebarWidth}px"
 	>
 		<button

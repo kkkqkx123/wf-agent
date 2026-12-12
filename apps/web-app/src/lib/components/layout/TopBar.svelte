@@ -16,7 +16,7 @@
 	);
 </script>
 
-<header class="frost flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+<header class="frost flex h-12 shrink-0 cursor-default items-center gap-2 border-b border-border px-3 select-none">
 	<IconButton
 		icon="menu"
 		label={t('layout.topbar.toggleNavigation')}

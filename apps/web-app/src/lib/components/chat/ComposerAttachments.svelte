@@ -21,7 +21,7 @@
 					src={image.dataUrl}
 					alt={image.name}
 					title={image.name}
-					class="h-10 w-10 rounded object-cover"
+					class="h-10 w-10 rounded-md object-cover"
 				/>
 				<button
 					type="button"

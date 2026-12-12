@@ -704,7 +704,7 @@
 		<button
 			type="button"
 			aria-label={t('common.close')}
-			class="absolute inset-0 bg-black/40"
+			class="absolute inset-0 bg-overlay"
 			onclick={() => ide.setSidebarOpen(false)}
 		></button>
 		<div
@@ -720,7 +720,7 @@
 		<button
 			type="button"
 			aria-label={t('common.close')}
-			class="absolute inset-0 bg-black/40"
+			class="absolute inset-0 bg-overlay"
 			onclick={() => ide.setHistoryOpen(false)}
 		></button>
 		<div

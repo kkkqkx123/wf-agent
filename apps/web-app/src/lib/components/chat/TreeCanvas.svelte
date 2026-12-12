@@ -158,7 +158,7 @@
 		class="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm"
 	>
 		<div
-			class="flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+			class="flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
 		>
 			<div class="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
 				<Icon name="git-branch" size={14} class="text-muted-foreground" />

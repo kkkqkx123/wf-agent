@@ -131,8 +131,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_becomes_a_placeholder() {
-        let attachment =
-            read_attachment("C:/shots/x.png", Path::new("/nonexistent-dir/x.png"));
+        let attachment = read_attachment("C:/shots/x.png", Path::new("/nonexistent-dir/x.png"));
         match attachment {
             ImageAttachment::Note(text) => assert!(text.contains("not readable"), "{text}"),
             other => panic!("expected a note, got {other:?}"),
@@ -159,7 +158,10 @@ mod tests {
         let attachment = read_attachment(&file.display().to_string(), &file);
         match attachment {
             ImageAttachment::Block(block) => {
-                assert_eq!(block.get("mimeType").and_then(Value::as_str), Some("image/png"));
+                assert_eq!(
+                    block.get("mimeType").and_then(Value::as_str),
+                    Some("image/png")
+                );
                 assert!(block.get("data").and_then(Value::as_str).is_some());
             }
             other => panic!("expected an image block, got {other:?}"),
@@ -203,7 +205,9 @@ mod tests {
         });
         let blocks = cap_result_images(&result, true, MAX_IMAGES_PER_CALL);
         assert_eq!(blocks.len(), 2);
-        assert!(blocks[1].get("text").and_then(Value::as_str)
+        assert!(blocks[1]
+            .get("text")
+            .and_then(Value::as_str)
             .expect("placeholder text")
             .contains("text-only"));
     }

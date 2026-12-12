@@ -52,7 +52,10 @@ impl BrowserTarget {
 /// `binary` is `None` for the container-less browser backend only when the
 /// caller resolved nothing, which cannot happen: the browser always spawns
 /// locally.
-pub fn browser_target(config: &BrowserConfig, binary: Option<&str>) -> Result<BrowserTarget, BrowserError> {
+pub fn browser_target(
+    config: &BrowserConfig,
+    binary: Option<&str>,
+) -> Result<BrowserTarget, BrowserError> {
     let exe = binary
         .map(str::to_string)
         .unwrap_or_else(|| config.binary.trim().to_string());

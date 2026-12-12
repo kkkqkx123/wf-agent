@@ -875,12 +875,12 @@ fn parse_computer_permission_mode(
     }
 }
 
-fn parse_computer_grant_scope(
-    value: Option<&str>,
-) -> Option<wf_integration::ComputerGrantScope> {
+fn parse_computer_grant_scope(value: Option<&str>) -> Option<wf_integration::ComputerGrantScope> {
     match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
         Some("per_call") | Some("percall") => Some(wf_integration::ComputerGrantScope::PerCall),
-        Some("per_target") | Some("pertarget") => Some(wf_integration::ComputerGrantScope::PerTarget),
+        Some("per_target") | Some("pertarget") => {
+            Some(wf_integration::ComputerGrantScope::PerTarget)
+        }
         Some("per_execution") | Some("perexecution") => {
             Some(wf_integration::ComputerGrantScope::PerExecution)
         }
@@ -1098,7 +1098,10 @@ pub fn validate_browser_config(input: &BrowserConfigInput) -> ConfigResult<()> {
         }
     }
     for (label, value) in [
-        ("callTimeoutMs", input.call_timeout_ms.map(|value| value as usize)),
+        (
+            "callTimeoutMs",
+            input.call_timeout_ms.map(|value| value as usize),
+        ),
         (
             "startupTimeoutMs",
             input.startup_timeout_ms.map(|value| value as usize),

@@ -304,12 +304,11 @@ mod tests {
             tool.metadata.as_ref().and_then(|m| m.risk_level),
             Some(ToolRiskLevel::Interaction)
         );
-        assert!(
-            tool.metadata
-                .as_ref()
-                .and_then(|m| m.custom_fields.as_ref())
-                .is_none()
-        );
+        assert!(tool
+            .metadata
+            .as_ref()
+            .and_then(|m| m.custom_fields.as_ref())
+            .is_none());
     }
 
     #[test]

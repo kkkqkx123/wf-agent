@@ -244,10 +244,7 @@ mod tests {
         let server = computer_server_config(&config, None, None).expect("built");
         match server {
             McpServerConfig::StreamableHttp(http) => {
-                assert_eq!(
-                    http.proxy.as_deref(),
-                    Some("http://proxy.example:8080")
-                );
+                assert_eq!(http.proxy.as_deref(), Some("http://proxy.example:8080"));
                 assert_eq!(
                     http.no_proxy.as_deref(),
                     Some(&vec!["127.0.0.1".to_string()][..])
@@ -255,12 +252,8 @@ mod tests {
             }
             McpServerConfig::Stdio(_) => panic!("expected streamable http"),
         }
-        let plain = computer_server_config(
-            &container("http://127.0.0.1:3211/mcp"),
-            None,
-            None,
-        )
-        .expect("built");
+        let plain = computer_server_config(&container("http://127.0.0.1:3211/mcp"), None, None)
+            .expect("built");
         match plain {
             McpServerConfig::StreamableHttp(http) => {
                 assert!(http.proxy.is_none());

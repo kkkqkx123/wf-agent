@@ -152,13 +152,6 @@ pub use query::{
     ExportFormat, FilterCriteria, FilterExpression, FilterOperator, PaginationOptions,
     QueryBuilder, SortOptions,
 };
-/// Computer-use readiness state shared with the runtime bootstrap. Re-exported
-/// so the HTTP surface can expose it without depending on wf-integration.
-pub use wf_integration::{new_readiness, ComputerReadiness, SharedComputerReadiness};
-/// Browser-use readiness state with the same contract.
-pub use wf_integration::{
-    new_browser_readiness, BrowserReadiness, SharedBrowserReadiness,
-};
 pub use rag_capabilities::{RagCapabilityService, RagCapabilitySettings, RagCapabilityState};
 pub use rag_source::{
     MemoryRagSourceStateStore, RagSourceService, RagSourceState, RagSourceStateStore,
@@ -174,6 +167,11 @@ pub use trigger::template::{AgentTriggerTemplateFilter, AgentTriggerTemplateSumm
 pub use trigger::validation::TriggerValidator;
 pub use wf_chat::{ChatSession, ChatTemplate};
 pub use wf_execution_shared::{SingleShotOutcome, SingleShotToolExecution};
+/// Browser-use readiness state with the same contract.
+pub use wf_integration::{new_browser_readiness, BrowserReadiness, SharedBrowserReadiness};
+/// Computer-use readiness state shared with the runtime bootstrap. Re-exported
+/// so the HTTP surface can expose it without depending on wf-integration.
+pub use wf_integration::{new_readiness, ComputerReadiness, SharedComputerReadiness};
 pub use workflow::approval::{ApprovalResult, ApprovalStatus};
 pub use workflow::builder::WorkflowBuilder;
 pub use workflow::draft::{

@@ -128,7 +128,9 @@ impl BrowserDriver {
                 script::RESERVED_PREFIX
             )));
         }
-        let space_id = self.ensure_space(execution_id, cancellation.clone()).await?;
+        let space_id = self
+            .ensure_space(execution_id, cancellation.clone())
+            .await?;
         let wrapped = script::wrap_script(space_id, user_script);
         let timeout = timeout_ms
             .filter(|timeout| *timeout > 0)
@@ -174,7 +176,11 @@ impl BrowserDriver {
         let name = script::space_name_for(execution_id);
         let timeout = Duration::from_millis(self.config.call_timeout_ms);
         let output = self
-            .run_raw(&script::create_space_script(&name), Some(timeout), cancellation)
+            .run_raw(
+                &script::create_space_script(&name),
+                Some(timeout),
+                cancellation,
+            )
             .await?;
         if !output.success {
             return Err(ToolError::ExecutionFailed {

@@ -55,7 +55,10 @@ pub async fn create_anchor(
         .iter()
         .position(|message| message.id == end_message_id)
         .ok_or_else(|| {
-            ApiError::not_found("anchor end message", &format!("{session_id}:{end_message_id}"))
+            ApiError::not_found(
+                "anchor end message",
+                &format!("{session_id}:{end_message_id}"),
+            )
         })?;
     let start_index = match start_message_id.as_deref() {
         None => 0,

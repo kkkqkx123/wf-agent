@@ -165,8 +165,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
             }
         };
         let view = wf_types::message::MessageView::Full;
-        let fold_anchors =
-            crate::message_context::context_anchors(&ctx.variables, &target);
+        let fold_anchors = crate::message_context::context_anchors(&ctx.variables, &target);
         let call = wf_execution_shared::CompactionCall {
             execution_id: &ctx.execution_id,
             messages: &request.messages,

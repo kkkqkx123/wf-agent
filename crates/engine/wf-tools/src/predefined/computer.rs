@@ -30,8 +30,8 @@ use wf_types::tool::{Tool, ToolExposure, ToolMetadata, ToolType};
 use crate::error::{ToolError, ToolResult};
 // Screenshots forwarded per call. A batch tool can otherwise return one
 // screenshot per step and flood the context.
-use crate::image_blocks::MAX_IMAGES_PER_CALL;
 use crate::executor::StatelessAsyncHandler;
+use crate::image_blocks::MAX_IMAGES_PER_CALL;
 use crate::mcp::connection::McpConnectionManager;
 use crate::mcp::registration::convert_input_schema;
 use crate::mcp::rmcp_client::McpToolInfo;
@@ -78,10 +78,7 @@ pub struct ComputerCost {
 /// explicit allow are excluded; everything else follows the exposure table.
 /// The estimate uses the same character folding the repo already uses
 /// elsewhere, so it stays comparable without pretending to be exact.
-pub fn estimate_computer_cost(
-    tools: &[McpToolInfo],
-    config: &ComputerConfig,
-) -> ComputerCost {
+pub fn estimate_computer_cost(tools: &[McpToolInfo], config: &ComputerConfig) -> ComputerCost {
     let mut direct = 0usize;
     let mut discoverable = 0usize;
     let mut excluded = 0usize;
@@ -107,9 +104,7 @@ pub fn estimate_computer_cost(
             }
             ToolExposure::Discoverable => {
                 discoverable += 1;
-                chars += info.name.len()
-                    + info.description.as_deref().unwrap_or("").len()
-                    + 64;
+                chars += info.name.len() + info.description.as_deref().unwrap_or("").len() + 64;
             }
             ToolExposure::Hidden => {
                 excluded += 1;
@@ -846,7 +841,10 @@ mod tests {
         // re-take; its system-level risk says nothing about replay.
         for name in ["get_window_state", "get_desktop_state", "list_windows"] {
             let policy = static_policy(name).expect("observation in the table");
-            assert!(policy.replay, "{name} must be replayable after a lost session");
+            assert!(
+                policy.replay,
+                "{name} must be replayable after a lost session"
+            );
         }
         // A click is mild risk yet irreversible: only an explicit idempotency
         // claim from the driver may put it in the replay set.
@@ -864,7 +862,10 @@ mod tests {
         });
         let outcome = DriverOutcome::read(&result);
         assert!(outcome.error_code.is_none());
-        assert_eq!(failure_code_for_outcome(&outcome), ToolFailureCode::PartialFailure);
+        assert_eq!(
+            failure_code_for_outcome(&outcome),
+            ToolFailureCode::PartialFailure
+        );
     }
 
     #[test]

@@ -15,15 +15,15 @@ pub mod path_grants;
 mod tests;
 
 pub use file_policy::check_file_permission;
-pub use mcp::{check_mcp_approval, McpToolContext};
 pub use grant_memory::{
     browser_approval_scope, browser_grant_hit_for, browser_grant_target, browser_grants,
     clear_browser_grants_for_execution, clear_computer_grants_for_execution,
     computer_approval_scope, computer_grant_hit, computer_grant_hit_for, computer_grant_target,
     computer_grants, computer_target_id, invalidate_browser_grant_for,
     invalidate_computer_grant_for, record_browser_grant_for, record_computer_grant_for,
-    BROWSER_GRANT_SCOPE_KEY, COMPUTER_GRANT_SCOPE_KEY, GrantMemory,
+    GrantMemory, BROWSER_GRANT_SCOPE_KEY, COMPUTER_GRANT_SCOPE_KEY,
 };
+pub use mcp::{check_mcp_approval, McpToolContext};
 
 use std::collections::HashMap;
 

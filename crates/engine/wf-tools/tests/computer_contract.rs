@@ -210,14 +210,18 @@ async fn the_catalogue_comes_from_the_driver() {
         .and_then(|metadata| metadata.custom_fields)
         .expect("list_windows custom fields");
     assert_eq!(
-        list_custom.get("idempotent").and_then(|value| value.as_bool()),
+        list_custom
+            .get("idempotent")
+            .and_then(|value| value.as_bool()),
         Some(true)
     );
 
     // `end_session` is destructive to the driver because it tears down UI
     // state, which is not data loss and not a reason to gate every call. The
     // session tools are exempt from the merge, so it stays readable and open.
-    let end = registry.get_tool("computer_end_session").expect("end_session");
+    let end = registry
+        .get_tool("computer_end_session")
+        .expect("end_session");
     let metadata = end.metadata.as_ref().expect("metadata");
     assert_eq!(metadata.risk_level, Some(ToolRiskLevel::ReadOnly));
     assert_eq!(metadata.exposure, Some(ToolExposure::Direct));

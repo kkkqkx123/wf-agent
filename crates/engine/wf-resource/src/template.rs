@@ -181,13 +181,7 @@ pub fn render_template_with_metrics(
             }
             tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
         }
-        if deny_or_warn_unregistered_anchors(
-            id,
-            &output,
-            ResidualPolicy::Lenient,
-            metrics,
-            start,
-        ) {
+        if deny_or_warn_unregistered_anchors(id, &output, ResidualPolicy::Lenient, metrics, start) {
             return None;
         }
         if let Some(metrics) = metrics {
@@ -204,13 +198,7 @@ pub fn render_template_with_metrics(
         }
         tracing::warn!("template '{id}' rendered with unresolved placeholders ({kind})");
     }
-    if deny_or_warn_unregistered_anchors(
-        id,
-        &output,
-        ResidualPolicy::Lenient,
-        metrics,
-        start,
-    ) {
+    if deny_or_warn_unregistered_anchors(id, &output, ResidualPolicy::Lenient, metrics, start) {
         return None;
     }
     if let Some(metrics) = metrics {
@@ -678,9 +666,7 @@ fn deny_or_warn_unregistered_anchors(
         );
         return true;
     }
-    tracing::warn!(
-        "template '{id}' rendered with unregistered prompt anchors {unregistered:?}"
-    );
+    tracing::warn!("template '{id}' rendered with unregistered prompt anchors {unregistered:?}");
     false
 }
 

@@ -140,7 +140,13 @@ fn no_read_only_tool_takes_the_input_lane() {
 #[test]
 fn the_driver_cannot_lift_an_input_tool_to_the_top_of_the_ladder() {
     let tools = advertised_tools();
-    for name in ["click", "type_text", "press_key", "hotkey", "clipboard_write"] {
+    for name in [
+        "click",
+        "type_text",
+        "press_key",
+        "hotkey",
+        "clipboard_write",
+    ] {
         let policy = find(&tools, name).policy();
         assert_eq!(
             policy.risk,
@@ -235,7 +241,12 @@ fn a_snapshot_keeps_its_gate_and_its_direct_exposure() {
 #[test]
 fn session_bookkeeping_stays_ungated() {
     let tools = advertised_tools();
-    for name in ["start_session", "get_session", "list_sessions", "end_session"] {
+    for name in [
+        "start_session",
+        "get_session",
+        "list_sessions",
+        "end_session",
+    ] {
         let policy = find(&tools, name).policy();
         assert_eq!(policy.risk, ToolRiskLevel::ReadOnly, "`{name}`");
         assert!(!policy.manual_gate, "`{name}` must not ask a human");

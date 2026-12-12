@@ -101,11 +101,8 @@ impl ConversationSession {
         // Normalize the engine interval against the live fold table: absorb
         // straddling segments so the claim matches the summarized content,
         // and reject when a settled segment already covers the interval.
-        let snap = wf_types::message::anchors::snap_fold_interval(
-            &self.state.anchors,
-            start_seq,
-            end_seq,
-        );
+        let snap =
+            wf_types::message::anchors::snap_fold_interval(&self.state.anchors, start_seq, end_seq);
         if !snap.covering.is_empty() {
             tracing::warn!(
                 start_seq = start_seq,

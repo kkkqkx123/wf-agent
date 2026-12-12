@@ -38,10 +38,8 @@ pub async fn execution_array_messages(
     context_id: &str,
 ) -> ApiResult<Vec<Message>> {
     if let Some(entity) = ctx.workflow_execution(execution_id) {
-        let (history, _) = wf_workflow::message_context::history_with_seqs(
-            entity.variables(),
-            context_id,
-        );
+        let (history, _) =
+            wf_workflow::message_context::history_with_seqs(entity.variables(), context_id);
         return Ok(history);
     }
     let owned = record_variables(ctx, execution_id).await?;

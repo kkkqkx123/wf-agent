@@ -39,28 +39,25 @@ pub(super) async fn list(ctx: &ApiContext, request: &ModelsRequest) -> ApiResult
 
     let mut hint = None;
     let (models, detected_by) = match request.json_path.as_deref() {
-        Some(path) if !path.trim().is_empty() => {
-            match extract_json_path(&response.body, path) {
-                Ok(values) if !values.is_empty() => (values, Some(path.to_string())),
-                Ok(_) => {
-                    hint = Some(format!("json_path '{path}' matched nothing"));
-                    (Vec::new(), Some(path.to_string()))
-                }
-                Err(err) => {
-                    hint = Some(err);
-                    (Vec::new(), None)
-                }
+        Some(path) if !path.trim().is_empty() => match extract_json_path(&response.body, path) {
+            Ok(values) if !values.is_empty() => (values, Some(path.to_string())),
+            Ok(_) => {
+                hint = Some(format!("json_path '{path}' matched nothing"));
+                (Vec::new(), Some(path.to_string()))
             }
-        }
+            Err(err) => {
+                hint = Some(err);
+                (Vec::new(), None)
+            }
+        },
         _ => extract_ladder(&response.body, &mut hint),
     };
 
     if response.network_error.is_some() {
         hint = Some("no HTTP response; see response.network_error".to_string());
     } else if models.is_empty() && hint.is_none() {
-        hint = Some(
-            "no model list recognised; inspect the raw body or supply json_path".to_string(),
-        );
+        hint =
+            Some("no model list recognised; inspect the raw body or supply json_path".to_string());
     }
 
     Ok(ModelsReport {
@@ -102,7 +99,11 @@ async fn resolve_models_target(
     ctx: &ApiContext,
     request: &ModelsRequest,
 ) -> ApiResult<super::request::ResolvedTarget> {
-    if let Some(profile_id) = request.profile_id.as_deref().filter(|id| !id.trim().is_empty()) {
+    if let Some(profile_id) = request
+        .profile_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
         let target = ProbeTarget {
             profile_id: Some(profile_id.to_string()),
             model: None,
@@ -110,7 +111,11 @@ async fn resolve_models_target(
         };
         return resolve_target(ctx, &target).await;
     }
-    let Some(base_url) = request.base_url.as_deref().filter(|url| !url.trim().is_empty()) else {
+    let Some(base_url) = request
+        .base_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+    else {
         return Err(ApiError::Validation(
             "either profile_id or base_url is required".into(),
         ));

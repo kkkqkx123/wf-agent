@@ -451,9 +451,7 @@ fn message_text(message: &Message) -> String {
                         .map(|name| format!("[file: {name}]"))
                         .unwrap_or_else(|| "[file]".to_string()),
                 ),
-                MessageContent::RedactedThinking { .. } => {
-                    Some("[redacted thinking]".to_string())
-                }
+                MessageContent::RedactedThinking { .. } => Some("[redacted thinking]".to_string()),
                 MessageContent::Native { provider, kind, .. } => {
                     let label = [provider.as_str(), kind.as_str()]
                         .into_iter()

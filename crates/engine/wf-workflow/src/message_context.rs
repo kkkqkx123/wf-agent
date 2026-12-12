@@ -1091,11 +1091,9 @@ pub fn apply_engine_replacement(
         rebuilt_active(&history, &seqs, &anchors, Some(summary)),
     );
     let mut state = compaction_state(variables, context_id);
-    state.replacement_archives.push((
-        start_seq,
-        end_seq,
-        replacement.archive_ref.clone(),
-    ));
+    state
+        .replacement_archives
+        .push((start_seq, end_seq, replacement.archive_ref.clone()));
     state.pending_plan.clear();
     state.pending_drops.clear();
     let refreshed = get_context(variables, context_id);
@@ -1863,8 +1861,8 @@ mod anchor_tests {
                 new_tokens: 10,
             },
         };
-        let pruned = apply_engine_replacement(&vars, "array", &replacement)
-            .expect("replacement applied");
+        let pruned =
+            apply_engine_replacement(&vars, "array", &replacement).expect("replacement applied");
         assert_eq!(pruned, vec![first_id]);
         // The contained manual is gone; the auto segment joins the table and
         // the later manual composes after it in interval order.
@@ -1892,8 +1890,15 @@ mod anchor_tests {
                 msg(MessageRole::User, "three"),
             ],
         );
-        anchor_context_range(&vars, "array", 0, 2, "all settled".to_string(), "t".to_string())
-            .expect("anchor accepted");
+        anchor_context_range(
+            &vars,
+            "array",
+            0,
+            2,
+            "all settled".to_string(),
+            "t".to_string(),
+        )
+        .expect("anchor accepted");
         let replacement = wf_execution_shared::Replacement {
             start_seq: 1,
             end_seq: 1,
@@ -1937,8 +1942,7 @@ mod anchor_tests {
                 new_tokens: 10,
             },
         };
-        apply_engine_replacement(&vars, "array", &replacement)
-            .expect("replacement applied");
+        apply_engine_replacement(&vars, "array", &replacement).expect("replacement applied");
         assert!(compaction_state(&vars, "array").blocks.is_empty());
     }
 

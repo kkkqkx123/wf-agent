@@ -341,7 +341,8 @@ impl ComputerConfig {
                     Err(error) => {
                         return Err(format!(
                             "computer policyFile is not readable ({}): {}",
-                            error, path.display()
+                            error,
+                            path.display()
                         ))
                     }
                     Ok(meta) if !meta.is_file() => {
@@ -619,9 +620,15 @@ mod tests {
 
     #[test]
     fn windows_drive_paths_count_as_pinned() {
-        assert!(is_pinned_binary_path(r"C:\Users\Administrator\cua-driver.exe"));
-        assert!(is_pinned_binary_path("C:/Users/Administrator/cua-driver.exe"));
-        assert!(is_pinned_binary_path("/mnt/c/Users/Administrator/cua-driver.exe"));
+        assert!(is_pinned_binary_path(
+            r"C:\Users\Administrator\cua-driver.exe"
+        ));
+        assert!(is_pinned_binary_path(
+            "C:/Users/Administrator/cua-driver.exe"
+        ));
+        assert!(is_pinned_binary_path(
+            "/mnt/c/Users/Administrator/cua-driver.exe"
+        ));
         assert!(!is_pinned_binary_path("cua-driver"));
         assert!(!is_pinned_binary_path("  "));
         let request = ComputerConfig {

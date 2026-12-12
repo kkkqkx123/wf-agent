@@ -13,10 +13,10 @@ use futures::stream::StreamExt;
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
 
+use super::run_case;
 use super::types::{
     BatchReport, BatchRow, BatchSummary, ProbeBatchRequest, ProbeCase, ProbeMatrix, ProbeVerdict,
 };
-use super::run_case;
 
 /// Concurrent variants by default.
 const DEFAULT_CONCURRENCY: usize = 4;
@@ -101,7 +101,10 @@ pub(super) fn expand(case: &ProbeCase, matrix: &ProbeMatrix) -> ApiResult<Vec<Va
 fn case_uses_model_placeholder(case: &ProbeCase) -> bool {
     let spec = &case.request;
     spec.path.contains("{{model}}")
-        || spec.body.as_deref().is_some_and(|body| body.contains("{{model}}"))
+        || spec
+            .body
+            .as_deref()
+            .is_some_and(|body| body.contains("{{model}}"))
         || spec
             .headers
             .values()
@@ -109,10 +112,7 @@ fn case_uses_model_placeholder(case: &ProbeCase) -> bool {
 }
 
 /// Run a batch.
-pub(super) async fn run(
-    ctx: &ApiContext,
-    request: &ProbeBatchRequest,
-) -> ApiResult<BatchReport> {
+pub(super) async fn run(ctx: &ApiContext, request: &ProbeBatchRequest) -> ApiResult<BatchReport> {
     let variants = expand(&request.case, &request.matrix)?;
     let concurrency = request
         .concurrency
@@ -130,7 +130,14 @@ pub(super) async fn run(
                 return skipped_row(&variant);
             }
             let _serial = gate.enter().await;
-            let report = run_case(ctx, &case, variant.model.clone(), variant.endpoint.clone(), variant.vars.clone()).await;
+            let report = run_case(
+                ctx,
+                &case,
+                variant.model.clone(),
+                variant.endpoint.clone(),
+                variant.vars.clone(),
+            )
+            .await;
             match report {
                 Ok(report) => {
                     let status = report.response.status;
@@ -154,13 +161,13 @@ pub(super) async fn run(
                     }
                 }
                 Err(err) => BatchRow {
-                        model: variant.model.clone(),
-                        endpoint: variant.endpoint.clone(),
-                        verdict: ProbeVerdict::Failed,
-                        status: None,
-                        ttft_ms: None,
-                        elapsed_ms: None,
-                        failed_asserts: Vec::new(),
+                    model: variant.model.clone(),
+                    endpoint: variant.endpoint.clone(),
+                    verdict: ProbeVerdict::Failed,
+                    status: None,
+                    ttft_ms: None,
+                    elapsed_ms: None,
+                    failed_asserts: Vec::new(),
                     error: Some(err.to_string()),
                     response: None,
                 },
@@ -193,7 +200,11 @@ fn finish(mut rows: Vec<BatchRow>, total: usize, concurrency: usize) -> BatchRep
     let mut kept = false;
     let mut skipped = 0usize;
     for row in rows.iter_mut() {
-        if row.error.as_deref().is_some_and(|text| text.starts_with("skipped")) {
+        if row
+            .error
+            .as_deref()
+            .is_some_and(|text| text.starts_with("skipped"))
+        {
             skipped += 1;
         }
         if kept {

@@ -845,10 +845,7 @@ fn test_computer_grant_hit_respects_scope_and_target() {
     use wf_types::tool::{Tool, ToolMetadata, ToolType};
     fn scoped_tool(scope: &str) -> Tool {
         let mut custom = wf_types::Metadata::new();
-        custom.insert(
-            super::COMPUTER_GRANT_SCOPE_KEY.to_string(),
-            json!(scope),
-        );
+        custom.insert(super::COMPUTER_GRANT_SCOPE_KEY.to_string(), json!(scope));
         Tool {
             id: "computer_click".to_string(),
             name: "computer_click".to_string(),
@@ -876,17 +873,42 @@ fn test_computer_grant_hit_respects_scope_and_target() {
     let per_target = scoped_tool("per_target");
     let per_execution = scoped_tool("per_execution");
     let params = json!({"window_id": 7});
-    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_call), &params));
-    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_target), &params));
+    assert!(!super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_call),
+        &params
+    ));
+    assert!(!super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_target),
+        &params
+    ));
     memory.record("exec-a", "window:7");
-    assert!(super::computer_grant_hit(&memory, "exec-a", Some(&per_target), &params));
+    assert!(super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_target),
+        &params
+    ));
     assert!(!super::computer_grant_hit(
         &memory,
         "exec-a",
         Some(&per_target),
         &json!({"window_id": 8})
     ));
-    assert!(!super::computer_grant_hit(&memory, "exec-a", Some(&per_execution), &params));
+    assert!(!super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_execution),
+        &params
+    ));
     memory.record("exec-a", "__execution__");
-    assert!(super::computer_grant_hit(&memory, "exec-a", Some(&per_execution), &params));
+    assert!(super::computer_grant_hit(
+        &memory,
+        "exec-a",
+        Some(&per_execution),
+        &params
+    ));
 }

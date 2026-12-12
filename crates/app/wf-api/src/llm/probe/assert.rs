@@ -216,8 +216,8 @@ fn parse_expected(op: Op, raw: &str, line: &str) -> Result<Expected, AssertSynta
     // a pattern or compared as text.
     if raw.len() > 2 && raw.starts_with('/') && raw.ends_with('/') {
         let pattern = &raw[1..raw.len() - 1];
-        let regex = Regex::new(pattern)
-            .map_err(|err| syntax(line, &format!("invalid regex: {err}")))?;
+        let regex =
+            Regex::new(pattern).map_err(|err| syntax(line, &format!("invalid regex: {err}")))?;
         return Ok(Expected {
             text: pattern.to_string(),
             number: raw.parse::<f64>().ok(),
@@ -254,9 +254,7 @@ fn parse_json_path(path: &str) -> Result<Vec<Segment>, String> {
     let mut segments = Vec::new();
     while !rest.is_empty() {
         if let Some(tail) = rest.strip_prefix('.') {
-            let end = tail
-                .find(['.', '['])
-                .unwrap_or(tail.len());
+            let end = tail.find(['.', '[']).unwrap_or(tail.len());
             if end == 0 {
                 return Err("empty field name in json path".to_string());
             }

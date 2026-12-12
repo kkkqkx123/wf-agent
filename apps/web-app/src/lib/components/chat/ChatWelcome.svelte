@@ -65,7 +65,7 @@
 
 <div class="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto px-4 py-10">
 	<div
-		class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand text-brand-foreground shadow-frost"
+		class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-frost"
 	>
 		<Icon name="sparkles" size={22} />
 	</div>

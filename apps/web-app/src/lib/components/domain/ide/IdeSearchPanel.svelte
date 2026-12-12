@@ -440,7 +440,7 @@
 										{#if showReplace}
 											<button
 												type="button"
-												class="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground disabled:opacity-50"
+												class="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground disabled:opacity-50"
 												title={t('page.ide.replaceOne')}
 												aria-label={t('page.ide.replaceOne')}
 												disabled={replacing}

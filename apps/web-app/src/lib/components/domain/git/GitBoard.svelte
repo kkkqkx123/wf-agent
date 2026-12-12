@@ -220,7 +220,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
@@ -301,7 +301,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
@@ -355,7 +355,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-sm px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>

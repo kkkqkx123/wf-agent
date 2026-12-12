@@ -40,14 +40,14 @@
 		<button
 			type="button"
 			aria-label={t('common.closeDialog')}
-			class="absolute inset-0 cursor-default bg-black/70"
+			class="absolute inset-0 cursor-default bg-overlay"
 			onclick={onclose}
 		></button>
 		<div
 			role="dialog"
 			aria-modal="true"
 			aria-label={alt || t('domain.messageBubble.attachedImage')}
-			class="relative max-h-full max-w-3xl overflow-auto rounded-lg border border-border bg-card p-3 shadow-xl"
+			class="relative max-h-full max-w-3xl overflow-auto rounded-lg border border-border bg-card p-3 shadow-popover"
 		>
 			<div class="mb-2 flex items-center gap-1">
 				<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
@@ -58,7 +58,7 @@
 					onclick={download}
 					title={t('page.ide.download')}
 					aria-label={t('page.ide.download')}
-					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+					class="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
 					<Icon name="download" size={14} />
 				</button>
@@ -67,7 +67,7 @@
 					onclick={onclose}
 					title={t('common.close')}
 					aria-label={t('common.close')}
-					class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+					class="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
 					<Icon name="x" size={14} />
 				</button>

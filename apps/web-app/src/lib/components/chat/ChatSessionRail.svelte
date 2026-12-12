@@ -103,7 +103,7 @@
 
 {#if collapsed}
 	<div
-		class="hidden w-10 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2 lg:flex"
+		class="hidden w-10 shrink-0 cursor-default flex-col items-center gap-1 border-r border-border bg-card py-2 select-none lg:flex"
 	>
 		<IconButton
 			icon="plus"
@@ -118,7 +118,7 @@
 	</div>
 {:else}
 	<aside
-		class="relative hidden min-h-0 shrink-0 flex-col border-r border-border bg-card lg:flex"
+		class="relative hidden min-h-0 shrink-0 cursor-default flex-col border-r border-border bg-card select-none lg:flex"
 		style:width={`${width}px`}
 	>
 		<div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">

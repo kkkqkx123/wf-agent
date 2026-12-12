@@ -52,7 +52,7 @@
 </script>
 
 <footer
-	class="status-bar page-content flex shrink-0 items-center gap-3 border-t border-border bg-card text-micro text-muted-foreground"
+	class="status-bar page-content flex shrink-0 cursor-default items-center gap-3 border-t border-border bg-card text-micro text-muted-foreground select-none"
 	aria-label={t('layout.statusBar.connection')}
 >
 	<span class="flex shrink-0 items-center gap-1.5" title={statusLabel}>

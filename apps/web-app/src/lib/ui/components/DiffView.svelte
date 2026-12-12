@@ -113,7 +113,7 @@
 	const rows = $derived(pairedRows(lines));
 </script>
 
-<div class={cn('overflow-hidden rounded-none border border-border bg-card', className)}>
+<div class={cn('overflow-hidden rounded-lg border border-border bg-card', className)}>
 	<div class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
 		{#if title}
 			<p class="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
@@ -129,7 +129,7 @@
 				type="button"
 				title={copied ? t('common.copied') : t('common.copy')}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					'rounded-md px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
 					copied ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => void copyFileText()}
@@ -141,7 +141,7 @@
 				aria-pressed={sideBySide}
 				title={sideBySide ? t('common.diffUnifiedView') : t('common.diffSplitView')}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					'rounded-md px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
 					sideBySide ? 'bg-[hsl(var(--state-selected))] text-foreground' : 'text-muted-foreground',
 				)}
 				onclick={() => (sideBySide = !sideBySide)}
@@ -153,7 +153,7 @@
 				aria-pressed={showWhitespace}
 				title={showWhitespace ? t('common.diffHideWhitespace') : t('common.diffShowWhitespace')}
 				class={cn(
-					'rounded px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
+					'rounded-md px-1.5 py-0.5 font-mono text-micro transition-colors hover:bg-[hsl(var(--state-hover))]',
 					showWhitespace
 						? 'bg-[hsl(var(--state-selected))] text-foreground'
 						: 'text-muted-foreground',

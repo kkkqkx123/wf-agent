@@ -200,7 +200,7 @@
 					: t('chat.instancePicker.pin', { name: option.label })}
 				aria-pressed={isPinned(option.id)}
 				onclick={(event) => void togglePin(event, option.id)}
-				class="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+				class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<Icon name="star" size={13} />
 			</button>

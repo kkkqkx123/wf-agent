@@ -209,7 +209,7 @@
 			<div class="flex flex-wrap items-center gap-2">
 				<div class="inline-flex rounded-md border border-border p-0.5">
 					<button
-						class="rounded px-3 py-1 text-caption {targetMode === 'profile'
+						class="rounded-md px-3 py-1 text-caption {targetMode === 'profile'
 							? 'bg-accent text-accent-foreground'
 							: 'text-muted-foreground'}"
 						onclick={() => (targetMode = 'profile')}
@@ -217,7 +217,7 @@
 						{t('page.resources.probe.targetProfile')}
 					</button>
 					<button
-						class="rounded px-3 py-1 text-caption {targetMode === 'adhoc'
+						class="rounded-md px-3 py-1 text-caption {targetMode === 'adhoc'
 							? 'bg-accent text-accent-foreground'
 							: 'text-muted-foreground'}"
 						onclick={() => (targetMode = 'adhoc')}
@@ -227,7 +227,7 @@
 				</div>
 				{#if targetMode === 'profile'}
 					<select
-						class="rounded border border-border bg-transparent px-2 py-1 text-caption"
+						class="rounded-md border border-border bg-transparent px-2 py-1 text-caption"
 						bind:value={profileId}
 					>
 						<option value="">{t('page.resources.probe.pickProfile')}</option>
@@ -237,17 +237,17 @@
 					</select>
 				{:else}
 					<input
-						class="min-w-64 flex-1 rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+						class="min-w-64 flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 						placeholder={t('page.resources.probe.baseUrlPlaceholder')}
 						bind:value={baseUrl}
 					/>
 					<input
-						class="w-48 rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+						class="w-48 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 						placeholder={t('page.resources.probe.apiKeyPlaceholder')}
 						bind:value={apiKey}
 					/>
 					<select
-						class="rounded border border-border bg-transparent px-2 py-1 text-caption"
+						class="rounded-md border border-border bg-transparent px-2 py-1 text-caption"
 						bind:value={authType}
 					>
 						<option value="bearer">bearer</option>
@@ -257,7 +257,7 @@
 					</select>
 				{/if}
 				<input
-					class="w-40 rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					class="w-40 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 					placeholder={t('page.resources.probe.modelPlaceholder')}
 					bind:value={model}
 				/>
@@ -265,7 +265,7 @@
 
 			<div class="flex items-center gap-2">
 				<select
-					class="rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					class="rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 					bind:value={method}
 				>
 					{#each ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as verb (verb)}
@@ -273,7 +273,7 @@
 					{/each}
 				</select>
 				<input
-					class="flex-1 rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					class="flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 					placeholder={t('page.resources.probe.pathPlaceholder')}
 					bind:value={path}
 				/>
@@ -282,14 +282,14 @@
 					{t('page.resources.probe.stream')}
 				</label>
 				<button
-					class="rounded bg-accent px-3 py-1 text-caption text-accent-foreground disabled:opacity-50"
+					class="rounded-md bg-accent px-3 py-1 text-caption text-accent-foreground disabled:opacity-50"
 					disabled={busy}
 					onclick={() => void send()}
 				>
 					{busy ? t('page.resources.probe.sending') : t('page.resources.probe.send')}
 				</button>
 				<button
-					class="rounded border border-border px-3 py-1 text-caption disabled:opacity-50"
+					class="rounded-md border border-border px-3 py-1 text-caption disabled:opacity-50"
 					disabled={modelsBusy}
 					onclick={() => void loadModels()}
 				>
@@ -311,7 +311,7 @@
 				</label>
 				<textarea
 					id="probe-headers"
-					class="h-24 w-full rounded border border-border bg-transparent p-2 font-mono text-caption"
+					class="h-24 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
 					placeholder={t('page.resources.probe.headersPlaceholder')}
 					bind:value={headersText}
 				></textarea>
@@ -320,7 +320,7 @@
 				</label>
 				<textarea
 					id="probe-body"
-					class="h-56 w-full rounded border border-border bg-transparent p-2 font-mono text-caption"
+					class="h-56 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
 					bind:value={bodyText}
 				></textarea>
 				<label class="block text-caption text-muted-foreground" for="probe-asserts">
@@ -328,7 +328,7 @@
 				</label>
 				<textarea
 					id="probe-asserts"
-					class="h-24 w-full rounded border border-border bg-transparent p-2 font-mono text-caption"
+					class="h-24 w-full rounded-md border border-border bg-transparent p-2 font-mono text-caption"
 					placeholder={t('page.resources.probe.assertionsPlaceholder')}
 					bind:value={assertsText}
 				></textarea>
@@ -375,7 +375,7 @@
 						{report.request.method} {report.request.url}
 					</p>
 					{#if report.response.headers}
-						<div class="max-h-40 overflow-auto rounded border border-border p-2">
+						<div class="max-h-40 overflow-auto rounded-md border border-border p-2">
 							<table class="w-full text-caption">
 								<tbody>
 									{#each Object.entries(report.response.headers) as [name, value] (name)}
@@ -392,9 +392,9 @@
 						<p class="text-caption text-warning">{t('page.resources.probe.truncated')}</p>
 					{/if}
 					<pre
-						class="max-h-80 overflow-auto rounded border border-border p-2 font-mono text-caption whitespace-pre-wrap">{report.response.body}</pre>
+						class="max-h-80 overflow-auto rounded-md border border-border p-2 font-mono text-caption whitespace-pre-wrap">{report.response.body}</pre>
 				{:else if streamChunks.length > 0}
-					<div class="max-h-96 space-y-1 overflow-auto rounded border border-border p-2">
+					<div class="max-h-96 space-y-1 overflow-auto rounded-md border border-border p-2">
 						{#each streamChunks as chunk (chunk.seq)}
 							<div class="flex gap-2 font-mono text-caption">
 								<span class="w-16 shrink-0 text-muted-foreground"
@@ -471,12 +471,12 @@
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="text-caption font-semibold">{t('page.resources.probe.batchTitle')}</span>
 				<input
-					class="min-w-64 flex-1 rounded border border-border bg-transparent px-2 py-1 font-mono text-caption"
+					class="min-w-64 flex-1 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-caption"
 					placeholder={t('page.resources.probe.batchPlaceholder')}
 					bind:value={batchModels}
 				/>
 				<button
-					class="rounded border border-border px-3 py-1 text-caption disabled:opacity-50"
+					class="rounded-md border border-border px-3 py-1 text-caption disabled:opacity-50"
 					disabled={batchBusy}
 					onclick={() => void runBatch()}
 				>
@@ -496,7 +496,7 @@
 						<span class="text-warning">{t('page.resources.probe.truncated')}</span>
 					{/if}
 				</div>
-				<div class="max-h-72 overflow-auto rounded border border-border">
+				<div class="max-h-72 overflow-auto rounded-md border border-border">
 					<table class="w-full text-caption">
 						<thead class="text-muted-foreground">
 							<tr>
@@ -532,3 +532,15 @@
 		</div>
 	</Card>
 </div>
+
+<style>
+	/* Dense console keeps its own compact sizing; only the focus ring
+	follows the shared control treatment. */
+	input:focus-visible,
+	select:focus-visible,
+	textarea:focus-visible,
+	button:focus-visible {
+		outline: 2px solid hsl(var(--ring));
+		outline-offset: 1px;
+	}
+</style>

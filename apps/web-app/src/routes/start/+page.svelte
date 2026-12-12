@@ -121,7 +121,7 @@
 	<PageHeader title={t('page.start.title')} />
 
 	<div class="page-content space-y-4 pb-6">
-		<section class="surface relative overflow-hidden rounded-xl p-5">
+		<section class="surface relative overflow-hidden p-5">
 			<div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 				<div class="min-w-0">
 					<div

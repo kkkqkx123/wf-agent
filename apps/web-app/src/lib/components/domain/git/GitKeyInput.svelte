@@ -35,7 +35,7 @@
 <TuiPanel title={t('domain.git.keyInputTitle')} description={t('domain.git.keyInputDescription')}>
 	<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
 		<span
-			class="shrink-0 rounded-sm bg-muted px-1.5 py-1 font-mono text-micro font-semibold tracking-wider text-info uppercase"
+			class="shrink-0 rounded bg-muted px-1.5 py-1 font-mono text-micro font-semibold tracking-wider text-info uppercase"
 			aria-label={t('domain.git.activePanel')}
 		>
 			[{workbench.panel}]

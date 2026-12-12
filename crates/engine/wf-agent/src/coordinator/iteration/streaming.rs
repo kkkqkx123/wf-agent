@@ -201,7 +201,10 @@ impl AgentIterationCoordinator {
                 | Ok(MessageStreamEvent::Refusal(_))
                 | Ok(MessageStreamEvent::RedactedThinking(_))
                 | Ok(MessageStreamEvent::Annotation(_))
-                | Ok(MessageStreamEvent::NativeBlock(_)) => {}
+                | Ok(MessageStreamEvent::NativeBlock(_))
+                // Audio fragments are aggregated into the final message by
+                // the accumulator; no per-fragment text delta is emitted.
+                | Ok(MessageStreamEvent::Audio(_)) => {}
                 Err(e) => {
                     publish_stream_termination(
                         self.event_bus.as_deref(),

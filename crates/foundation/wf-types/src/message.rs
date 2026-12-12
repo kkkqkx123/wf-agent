@@ -30,6 +30,10 @@ fn text_of_block(block: &MessageContent) -> String {
         MessageContent::Text { text } => text.clone(),
         MessageContent::ImageUrl { image_url } => image_block_label(image_url),
         MessageContent::InputAudio { .. } => "[audio]".to_string(),
+        MessageContent::OutputAudio { audio } => audio
+            .transcript
+            .clone()
+            .unwrap_or_else(|| "[output audio]".to_string()),
         MessageContent::FileInput { file } => {
             let name = file.filename.as_deref().unwrap_or("attachment");
             format!("[file: {name}]")

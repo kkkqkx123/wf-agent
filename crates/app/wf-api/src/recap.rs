@@ -137,6 +137,7 @@ mod tests {
             identity: None,
             transport: None,
             env: None,
+            ws: None,
         }
     }
 

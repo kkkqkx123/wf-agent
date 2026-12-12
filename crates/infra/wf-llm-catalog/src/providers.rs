@@ -141,6 +141,7 @@ fn openai_chat_template(
         compat: legacy_max_tokens.then(legacy_max_tokens_compat),
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }
@@ -170,6 +171,7 @@ fn openai_responses_template(
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }
@@ -200,6 +202,7 @@ fn anthropic_template(
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }
@@ -255,6 +258,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -278,6 +282,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -298,6 +303,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -328,6 +334,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             }),
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -351,6 +358,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         // Responses wire format on the same OpenAI endpoint (pi's `openai`
@@ -565,6 +573,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -587,6 +596,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: Some(legacy_max_tokens_compat()),
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         LlmProviderDefinition {
@@ -609,6 +619,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         // Anthropic-protocol vendors (pi: `anthropic-messages`).
@@ -671,6 +682,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
         // Amazon Bedrock: region/credential-derived endpoint plus SigV4
@@ -697,6 +709,7 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         },
     ];

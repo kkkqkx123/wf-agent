@@ -346,6 +346,7 @@ pub(crate) fn message_text(message: &Message) -> String {
                 }
                 MessageContent::ToolUse { .. }
                 | MessageContent::InputAudio { .. }
+                | MessageContent::OutputAudio { .. }
                 | MessageContent::FileInput { .. }
                 | MessageContent::RedactedThinking { .. }
                 | MessageContent::Native { .. } => None,

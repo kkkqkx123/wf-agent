@@ -106,6 +106,7 @@ async fn context_compression_chain_end_to_end() {
                 identity: None,
                 transport: None,
                 env: None,
+                ws: None,
             })
             .expect("test profile registers");
     }
@@ -369,6 +370,7 @@ async fn no_compression_event_when_named_array_within_limit() {
                 identity: None,
                 transport: None,
                 env: None,
+                ws: None,
             })
             .expect("test profile registers");
     }

@@ -1154,6 +1154,7 @@ mod tests {
             max_retries: None,
             retry_delay_ms: None,
             extra_headers: None,
+            conversation: None,
         }
     }
 

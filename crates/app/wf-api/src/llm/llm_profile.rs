@@ -388,6 +388,7 @@ fn template_profile(
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }

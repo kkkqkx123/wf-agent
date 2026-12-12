@@ -349,6 +349,7 @@ pub(crate) fn convert_provider_definition(
             .transport
             .as_ref()
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
+        ws: None,
         env: provider.env.clone(),
     }
 }

@@ -306,6 +306,7 @@ mod tests {
             compat: None,
             identity: None,
             transport: None,
+            ws: None,
             env: None,
         }
     }
@@ -361,6 +362,7 @@ mod tests {
             max_retries: None,
             retry_delay_ms: None,
             extra_headers: None,
+            conversation: None,
         }
     }
 

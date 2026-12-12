@@ -83,8 +83,11 @@ impl TurnAccumulator {
             | MessageStreamEvent::End(_)
             | MessageStreamEvent::Connect(_)
             | MessageStreamEvent::Start(_)
-            | MessageStreamEvent::InputJson(_)
-            | MessageStreamEvent::ToolCallDelta(_) => AccumAction::None,
+            |             MessageStreamEvent::InputJson(_)
+            | MessageStreamEvent::ToolCallDelta(_)
+            // Audio fragments are output-only payloads; the final message
+            // carries the assembled audio, so no sink action is implied here.
+            | MessageStreamEvent::Audio(_) => AccumAction::None,
         }
     }
 
@@ -116,6 +119,8 @@ mod tests {
             completion_tokens_cost: None,
             total_cost: None,
             provider_total: None,
+            audio_input_seconds: None,
+            audio_output_characters: None,
         }
     }
 

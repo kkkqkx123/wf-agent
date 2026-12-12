@@ -439,6 +439,12 @@ fn message_text(message: &Message) -> String {
                 }
                 MessageContent::ToolUse { .. } => None,
                 MessageContent::InputAudio { .. } => Some("[audio]".to_string()),
+                MessageContent::OutputAudio { audio } => Some(
+                    audio
+                        .transcript
+                        .clone()
+                        .unwrap_or_else(|| "[output audio]".to_string()),
+                ),
                 MessageContent::FileInput { file } => Some(
                     file.filename
                         .as_deref()

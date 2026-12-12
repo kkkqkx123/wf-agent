@@ -152,6 +152,7 @@ async fn token_events_emitted_when_limit_crossed() {
             identity: None,
             transport: None,
             env: None,
+            ws: None,
         })
         .expect("mock profile registers");
     let coordinator = AgentLoopCoordinator::new(gateway, registry_with_echo()).with_event_bus(bus);

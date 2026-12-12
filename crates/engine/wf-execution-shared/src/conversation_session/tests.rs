@@ -219,6 +219,8 @@ fn cost_and_decision_tracks_stay_separate() {
         completion_tokens_cost: None,
         total_cost: Some(0.005),
         provider_total: None,
+        audio_input_seconds: None,
+        audio_output_characters: None,
     };
     session.update_token_usage(&stats);
     // Real usage is present, but the decision track still queues the
@@ -390,6 +392,8 @@ fn message_stream_usage_converts_to_request_usage() {
             completion_tokens_cost: None,
             total_cost: Some(0.002),
             provider_total: None,
+            audio_input_seconds: None,
+            audio_output_characters: None,
         },
     }
     .into();

@@ -109,6 +109,8 @@ mod tests {
                         cache_read_per_mtok: None,
                         cache_write_5m_per_mtok: None,
                         cache_write_1h_per_mtok: None,
+                        audio_input_per_second: None,
+                        audio_output_per_million_chars: None,
                         tiers: None,
                     },
                     scope: llm_token::CacheTokenScope::IncludedInPrompt,

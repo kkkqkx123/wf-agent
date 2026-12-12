@@ -625,6 +625,7 @@ mod tests {
             identity: None,
             transport: None,
             env: None,
+            ws: None,
         };
         let _ = ctx.llm_gateway.profile_registry().register(profile);
         ctx

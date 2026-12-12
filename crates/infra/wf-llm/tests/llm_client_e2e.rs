@@ -62,6 +62,7 @@ fn profile(base_url: String, id: &str) -> LlmProfile {
         compat: None,
         identity: None,
         transport: None,
+        ws: None,
         env: None,
     }
 }
@@ -98,6 +99,7 @@ fn request(text: &str) -> LlmRequest {
         max_retries: None,
         retry_delay_ms: None,
         extra_headers: None,
+        conversation: None,
     }
 }
 

@@ -68,6 +68,8 @@ impl From<&RequestUsage> for TokenUsageStats {
             completion_tokens_cost: None,
             total_cost: usage.total_cost,
             provider_total: None,
+            audio_input_seconds: None,
+            audio_output_characters: None,
         }
     }
 }

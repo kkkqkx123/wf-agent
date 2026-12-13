@@ -16,7 +16,7 @@
 	<div class={cn('space-y-2', className)}>
 		{#each Array.from({ length: lines }, (_, position) => position) as index (index)}
 			<div
-				class="skeleton-shimmer h-3 rounded-sm"
+				class="skeleton-shimmer h-3 rounded"
 				style:width={index === lines - 1 ? '62%' : '100%'}
 			></div>
 		{/each}
@@ -25,7 +25,7 @@
 	<div
 		class={cn(
 			'skeleton-shimmer',
-			shape === 'circle' ? 'rounded-full' : shape === 'block' ? 'rounded-lg' : 'h-3 rounded-sm',
+			shape === 'circle' ? 'rounded-full' : shape === 'block' ? 'rounded-lg' : 'h-3 rounded',
 			className,
 		)}
 		style:width={width ?? (shape === 'line' ? '100%' : undefined)}

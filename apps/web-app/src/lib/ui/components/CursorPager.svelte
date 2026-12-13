@@ -3,6 +3,7 @@
 	import Button from './Button.svelte';
 	import { formatNumber } from '../format';
 	import { cn } from '../cn';
+	import { t } from '#lib/i18n';
 
 	interface Props {
 		shown: number;
@@ -48,7 +49,7 @@
 >
 	<p class="text-caption text-muted-foreground">
 		<!-- The contract exposes `has_more` instead of a total, so no page count is rendered. -->
-		{formatNumber(shown)} loaded
+		{t('common.loaded', { count: formatNumber(shown) })}
 	</p>
 	<div class="flex items-center gap-2">
 		{#if loading}
@@ -60,7 +61,7 @@
 			disabled={!hasMore || loading}
 			onclick={() => onloadmore?.()}
 		>
-			{hasMore ? `Load next ${pageSize}` : 'End of results'}
+			{hasMore ? t('common.loadNext', { count: pageSize }) : t('common.endOfResults')}
 		</Button>
 	</div>
 </div>

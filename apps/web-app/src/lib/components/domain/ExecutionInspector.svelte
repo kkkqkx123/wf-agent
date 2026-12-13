@@ -9,6 +9,7 @@
 		ToolCallEntry,
 	} from '#lib/types/models';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Slider from '#lib/ui/components/Slider.svelte';
 	import ExecutionAnnotation from './ExecutionAnnotation.svelte';
 	import NodeTracePanel from './NodeTracePanel.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
@@ -882,7 +883,7 @@
 						}) + '?tab=graph') as ResolvedPathname}
 						class="text-micro text-foreground underline-offset-2 hover:underline"
 					>
-						View definition in the template library
+						{t('domain.executionInspector.viewDefinition')}
 					</a>
 				{/if}
 				<span class="mx-1 h-4 w-px bg-border"></span>
@@ -955,16 +956,15 @@
 						>
 							{t('domain.inspector.stepForward')}
 						</button>
-						<input
-							type="range"
+						<Slider
 							min={0}
 							max={historyNodes.length - 1}
 							value={replayIndex}
-							oninput={(event) => {
+							oninput={(value) => {
 								replayPlaying = false;
-								replayIndex = Number(event.currentTarget.value);
+								replayIndex = value;
 							}}
-							class="w-32 accent-current"
+							class="w-32"
 							aria-label={t('domain.inspector.replayPosition')}
 						/>
 						<span class="text-micro tabular-nums text-muted-foreground">
@@ -1074,7 +1074,7 @@
 						seenTimeline = '';
 						timelineError = null;
 					}}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else}
 				{#if replayScope !== null}
@@ -1099,7 +1099,7 @@
 						seenTools = '';
 						toolsError = null;
 					}}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else}
 				<div class="space-y-2">
@@ -1185,13 +1185,13 @@
 			{/if}
 		{:else if tab === 'analysis'}
 			{#if analysisLoading}
-				<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
+				<Skeleton lines={5} class="surface p-4" />
 			{:else if analysisError}
 				<ErrorState
 					title={t('domain.inspector.analysisFailedTitle')}
 					description={analysisError}
 					onretry={() => void loadAnalysis(execution.id)}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else}
 				<div class="space-y-3">
@@ -1319,7 +1319,7 @@
 					title={t('domain.inspector.hierarchyFailedTitle')}
 					description={hierarchyError}
 					onretry={() => loadHierarchy(execution.id)}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else if hierarchy && subtree}
 				<div class="space-y-4">
@@ -1327,7 +1327,7 @@
 					<ExecutionHierarchyTree {subtree} currentId={execution.id} />
 				</div>
 			{:else}
-				<Skeleton lines={6} class="rounded-lg border border-border bg-card p-4" />
+				<Skeleton lines={6} class="surface p-4" />
 			{/if}
 		{:else if tab === 'history'}
 			{#key execution.id}
@@ -1337,13 +1337,13 @@
 			{/key}
 		{:else}
 			{#if stateLoading}
-				<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
+				<Skeleton lines={5} class="surface p-4" />
 			{:else if stateError}
 				<ErrorState
 					title={t('domain.inspector.stateFailedTitle')}
 					description={stateError}
 					onretry={() => void loadState(execution.id)}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else}
 				<div class="space-y-3">

@@ -2,6 +2,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
@@ -103,14 +104,12 @@
 	{/if}
 
 	{#if selectable.length > 0}
-		<label class="mb-2 flex items-center gap-2 text-caption text-muted-foreground">
-			<input
-				type="checkbox"
-				checked={selectedPending.length === selectable.length}
-				onchange={toggleAll}
-			/>
-			{t('domain.approvals.selectAllPending', { count: selectable.length })}
-		</label>
+		<Checkbox
+			class="mb-2"
+			checked={selectedPending.length === selectable.length}
+			label={t('domain.approvals.selectAllPending', { count: selectable.length })}
+			onchange={() => toggleAll()}
+		/>
 	{/if}
 
 	<div class="space-y-2">
@@ -118,8 +117,7 @@
 			<Card title={approval.title}>
 				{#snippet actions()}
 					{#if approval.status === 'pending'}
-						<input
-							type="checkbox"
+						<Checkbox
 							aria-label={t('domain.approvals.selectApproval')}
 							checked={selected.has(approval.id)}
 							onchange={() => toggle(approval.id)}

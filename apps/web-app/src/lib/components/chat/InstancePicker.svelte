@@ -7,6 +7,7 @@
 	 */
 	import { tick } from 'svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import FloatingPanel from '#lib/ui/components/FloatingPanel.svelte';
 	import { cn } from '#lib/ui/cn';
 	import type { IconName } from '#lib/ui/icons/paths';
@@ -237,13 +238,14 @@
 	>
 		<div class="p-1">
 			<div class="mb-1 flex items-center gap-1">
-				<input
-					bind:this={filter}
+				<Input
+					bind:element={filter}
 					bind:value={query}
+					size="sm"
 					onkeydown={onFilterKeydown}
 					placeholder={filterPlaceholder}
 					aria-label={filterPlaceholder}
-					class="min-w-0 flex-1 rounded-md border border-input bg-card px-2 py-1 text-caption text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+					class="min-w-0 flex-1"
 				/>
 			</div>
 			<div class="max-h-64 overflow-y-auto">

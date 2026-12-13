@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import RefreshButton from './RefreshButton.svelte';
 	import { cn } from '#lib/ui/cn';
 
 	interface Props {
@@ -7,9 +8,12 @@
 		class?: string;
 		actions?: Snippet;
 		meta?: Snippet;
+		/** Renders the shared reload control; omit to leave it to `actions`. */
+		refreshing?: boolean;
+		onrefresh?: () => void;
 	}
 
-	let { title, class: className = '', actions, meta }: Props = $props();
+	let { title, class: className = '', actions, meta, refreshing, onrefresh }: Props = $props();
 </script>
 
 <header class={cn('page-content flex flex-wrap items-start justify-between gap-3 py-3', className)}>
@@ -23,9 +27,12 @@
 			</div>
 		{/if}
 	</div>
-	{#if actions}
-		<div class="flex shrink-0 flex-wrap items-center gap-2">
+	<div class="flex shrink-0 flex-wrap items-center gap-2">
+		{#if onrefresh}
+			<RefreshButton {refreshing} onclick={onrefresh} />
+		{/if}
+		{#if actions}
 			{@render actions()}
-		</div>
-	{/if}
+		{/if}
+	</div>
 </header>

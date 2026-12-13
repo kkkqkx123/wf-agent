@@ -1,8 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
+	import DataTable from '#lib/ui/components/DataTable.svelte';
+	import type { Column } from '#lib/ui/components/table';
 	import Input from '#lib/ui/components/Input.svelte';
 	import { ApiHttpError } from '#lib/api/envelope';
 	import { t } from '#lib/i18n';
@@ -25,7 +29,8 @@
 	let stats = $state<RagStats | null>(null);
 	let sources = $state<RagSourceStatusEntry[]>([]);
 	let unavailable = $state(false);
-	let error = $state('');
+	let loadError = $state<string | null>(null);
+	let loading = $state(true);
 
 	let query = $state('');
 	let topK = $state('5');
@@ -55,7 +60,7 @@
 	}
 
 	async function load(): Promise<void> {
-		error = '';
+		loadError = null;
 		unavailable = false;
 		const [statsResult, sourcesResult] = await Promise.allSettled([
 			ragStats(scope()),
@@ -66,15 +71,16 @@
 		} else if (isUnavailable(statsResult.reason)) {
 			unavailable = true;
 		} else {
-			error = t('page.rag.loadFailed', { message: messageOf(statsResult.reason) });
+			loadError = messageOf(statsResult.reason);
 		}
 		if (sourcesResult.status === 'fulfilled') {
 			sources = sourcesResult.value;
 		} else if (isUnavailable(sourcesResult.reason)) {
 			unavailable = true;
 		} else {
-			error = t('page.rag.loadFailed', { message: messageOf(sourcesResult.reason) });
+			loadError = messageOf(sourcesResult.reason);
 		}
+		loading = false;
 	}
 
 	function boundedInt(raw: string, fallback: number, max: number): number {
@@ -161,205 +167,213 @@
 		return deleteRagSource(refOf(entry)).then((count) => t('page.rag.deleted', { count }));
 	}
 
+	const sourceColumns: Column<RagSourceStatusEntry>[] = [
+		{
+			key: 'source',
+			header: t('page.rag.source'),
+			text: (entry) => entry.state.source,
+			cellClass: 'font-mono text-foreground',
+		},
+		{
+			key: 'kind',
+			header: t('page.rag.kind'),
+			text: (entry) => entry.state.kind,
+		},
+		{
+			key: 'uri',
+			header: t('page.rag.uri'),
+			text: (entry) => entry.state.uri,
+			cellClass: 'max-w-64 truncate font-mono',
+		},
+		{
+			key: 'status',
+			header: t('page.rag.status'),
+			cell: sourceStatusCell,
+		},
+		{
+			key: 'chunks',
+			header: t('page.rag.chunks'),
+			align: 'right',
+			text: (entry) => String(entry.state.chunks),
+			cellClass: 'tabular-nums',
+		},
+		{
+			key: 'points',
+			header: t('page.rag.points'),
+			align: 'right',
+			text: (entry) => String(entry.point_count),
+			cellClass: 'tabular-nums',
+		},
+		{
+			key: 'actions',
+			header: '',
+			card: 'actions',
+			cell: sourceActionsCell,
+		},
+	];
+
 	onMount(() => {
 		void load();
 	});
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.rag.title')}>
-		{#snippet actions()}
-			<Button variant="outline" size="sm" onclick={() => void load()}>
-				{t('page.rag.refresh')}
-			</Button>
-		{/snippet}
-	</PageHeader>
-
-	<div class="min-h-0 flex-1 space-y-4 overflow-y-auto page-content pb-6">
-		{#if unavailable}
-			<p
-				class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption text-warning"
-			>
-				{t('page.rag.unavailable')}
-			</p>
-		{:else if error}
-			<p
-				class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-caption text-destructive"
-			>
-				{error}
-			</p>
-		{/if}
-
-		<Card title={t('page.rag.scope')}>
-			<div class="flex flex-wrap items-end gap-3">
-				<div class="w-48">
-					<Input label={t('page.rag.collection')} bind:value={collection} size="sm" />
-				</div>
-				<div class="w-48">
-					<Input label={t('page.rag.namespace')} bind:value={namespace} size="sm" />
-				</div>
-				<Button size="sm" onclick={() => void load()}>{t('page.rag.refresh')}</Button>
-			</div>
-		</Card>
-
-		<div class="grid gap-4 lg:grid-cols-2">
-			<Card title={t('page.rag.stats')}>
-				{#if stats}
-					<dl class="grid grid-cols-2 gap-3 text-caption">
-						<div>
-							<dt class="text-muted-foreground">{t('page.rag.collection')}</dt>
-							<dd class="font-mono text-foreground">{stats.collection}</dd>
-						</div>
-						<div>
-							<dt class="text-muted-foreground">{t('page.rag.namespace')}</dt>
-							<dd class="font-mono text-foreground">{stats.namespace}</dd>
-						</div>
-						<div>
-							<dt class="text-muted-foreground">{t('page.rag.points')}</dt>
-							<dd class="tabular-nums text-foreground">{stats.point_count}</dd>
-						</div>
-						<div>
-							<dt class="text-muted-foreground">{t('page.rag.keywordPoints')}</dt>
-							<dd class="tabular-nums text-foreground">
-								{stats.keyword_point_count ?? '—'}
-							</dd>
-						</div>
-					</dl>
-				{:else}
-					<p class="text-caption text-muted-foreground">—</p>
-				{/if}
-			</Card>
-
-			<Card title={t('page.rag.addSource')}>
-				<div class="space-y-3">
-					<div class="grid gap-2 sm:grid-cols-2">
-						<Input label={t('page.rag.sourceId')} bind:value={source} size="sm" />
-						<Input label={t('page.rag.kind')} bind:value={kind} size="sm" />
+<PageShell title={t('page.rag.title')} onrefresh={() => void load()}>
+	<PageState
+		{loading}
+		error={unavailable ? t('page.rag.unavailable') : loadError}
+		errorTitle={t('page.rag.loadFailed')}
+		onretry={() => void load()}
+	>
+		<div class="space-y-4">
+			<Card title={t('page.rag.scope')}>
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="w-48">
+						<Input label={t('page.rag.collection')} bind:value={collection} size="sm" />
 					</div>
-					<Input label={t('page.rag.sourceUri')} bind:value={uri} size="sm" />
-					<Input label={t('page.rag.converter')} bind:value={converter} size="sm" />
-					<Input label={t('page.rag.options')} bind:value={options} size="sm" />
-					<label class="flex items-center gap-2 text-caption text-foreground">
-						<input type="checkbox" bind:checked={force} />
-						{t('page.rag.force')}
-					</label>
-					<Button
-						size="sm"
-						disabled={busy || !source.trim() || !uri.trim() || !kind.trim()}
-						onclick={() => void runAction(ingest)}
-					>
-						{busy ? t('page.rag.busy') : t('page.rag.submit')}
-					</Button>
+					<div class="w-48">
+						<Input label={t('page.rag.namespace')} bind:value={namespace} size="sm" />
+					</div>
+					<Button size="sm" onclick={() => void load()}>{t('page.rag.refresh')}</Button>
 				</div>
 			</Card>
-		</div>
 
-		<Card title={t('page.rag.sources')}>
-			{#if sources.length === 0}
-				<p class="text-caption text-muted-foreground">{t('page.rag.emptySources')}</p>
-			{:else}
-				<table class="w-full text-left text-caption">
-					<thead class="text-muted-foreground">
-						<tr>
-							<th class="py-1 pr-2">{t('page.rag.source')}</th>
-							<th class="py-1 pr-2">{t('page.rag.kind')}</th>
-							<th class="py-1 pr-2">{t('page.rag.uri')}</th>
-							<th class="py-1 pr-2">{t('page.rag.status')}</th>
-							<th class="py-1 pr-2">{t('page.rag.chunks')}</th>
-							<th class="py-1 pr-2">{t('page.rag.points')}</th>
-							<th class="py-1"></th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each sources as entry (entry.state.source)}
-							<tr class="border-t border-border align-top">
-								<td class="py-1.5 pr-2 font-mono text-foreground">{entry.state.source}</td>
-								<td class="py-1.5 pr-2">{entry.state.kind}</td>
-								<td class="max-w-64 truncate py-1.5 pr-2 font-mono">{entry.state.uri}</td>
-								<td class="py-1.5 pr-2">
-									<span class={entry.state.status === 'failed' ? 'text-destructive' : ''}>
-										{entry.state.status}
-									</span>
-									{#if entry.state.error}
-										<span class="block text-destructive">{entry.state.error}</span>
-									{/if}
-								</td>
-								<td class="py-1.5 pr-2 tabular-nums">{entry.state.chunks}</td>
-								<td class="py-1.5 pr-2 tabular-nums">{entry.point_count}</td>
-								<td class="py-1.5">
-									<div class="flex gap-1">
-										<Button
-											variant="ghost"
-											size="sm"
-											disabled={busy}
-											onclick={() => void runAction(() => reindex(entry))}
-										>
-											{t('page.rag.reindex')}
-										</Button>
-										<Button
-											variant="ghost"
-											size="sm"
-											disabled={busy}
-											onclick={() => void runAction(() => remove(entry))}
-										>
-											{t('page.rag.delete')}
-										</Button>
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{/if}
-		</Card>
-
-		<div class="grid gap-4 lg:grid-cols-2">
-			<Card title={t('page.rag.preview')}>
-				<div class="space-y-3">
-					<Input label={t('page.rag.query')} bind:value={query} size="sm" />
-					<div class="grid grid-cols-2 gap-2">
-						<Input label={t('page.rag.topK')} bind:value={topK} size="sm" />
-						<Input label={t('page.rag.excerptChars')} bind:value={excerptChars} size="sm" />
-					</div>
-					<div class="flex gap-2">
-						<Button size="sm" onclick={() => void preview()}>
-							{t('page.rag.previewAction')}
-						</Button>
-						<Button variant="outline" size="sm" onclick={() => void diagnose()}>
-							{t('page.rag.diagnoseAction')}
-						</Button>
-					</div>
-					{#if previewed && hits.length === 0}
-						<p class="text-caption text-muted-foreground">{t('page.rag.noHits')}</p>
+			<div class="grid gap-4 lg:grid-cols-2">
+				<Card title={t('page.rag.stats')}>
+					{#if stats}
+						<dl class="grid grid-cols-2 gap-3 text-caption">
+							<div>
+								<dt class="text-muted-foreground">{t('page.rag.collection')}</dt>
+								<dd class="font-mono text-foreground">{stats.collection}</dd>
+							</div>
+							<div>
+								<dt class="text-muted-foreground">{t('page.rag.namespace')}</dt>
+								<dd class="font-mono text-foreground">{stats.namespace}</dd>
+							</div>
+							<div>
+								<dt class="text-muted-foreground">{t('page.rag.points')}</dt>
+								<dd class="tabular-nums text-foreground">{stats.point_count}</dd>
+							</div>
+							<div>
+								<dt class="text-muted-foreground">{t('page.rag.keywordPoints')}</dt>
+								<dd class="tabular-nums text-foreground">
+									{stats.keyword_point_count ?? '—'}
+								</dd>
+							</div>
+						</dl>
+					{:else}
+						<p class="text-caption text-muted-foreground">—</p>
 					{/if}
-					<ul class="space-y-2">
-						{#each hits as hit (hit.chunk_id)}
-							<li class="rounded-md border border-border px-2 py-1.5 text-caption">
-								<div class="flex items-center justify-between gap-2 font-mono text-micro">
-									<span>{hit.chunk_id}</span>
-									<span class="tabular-nums">{hit.score.toFixed(3)}</span>
-								</div>
-								<p class="mt-1 break-words text-foreground">{hit.excerpt}</p>
-								<p class="mt-0.5 truncate font-mono text-micro text-muted-foreground">
-									{hit.source}
-								</p>
-							</li>
-						{/each}
-					</ul>
-				</div>
+				</Card>
+
+				<Card title={t('page.rag.addSource')}>
+					<div class="space-y-3">
+						<div class="grid gap-2 sm:grid-cols-2">
+							<Input label={t('page.rag.sourceId')} bind:value={source} size="sm" />
+							<Input label={t('page.rag.kind')} bind:value={kind} size="sm" />
+						</div>
+						<Input label={t('page.rag.sourceUri')} bind:value={uri} size="sm" />
+						<Input label={t('page.rag.converter')} bind:value={converter} size="sm" />
+						<Input label={t('page.rag.options')} bind:value={options} size="sm" />
+						<Checkbox bind:checked={force} label={t('page.rag.force')} />
+						<Button
+							size="sm"
+							disabled={busy || !source.trim() || !uri.trim() || !kind.trim()}
+							onclick={() => void runAction(ingest)}
+						>
+							{busy ? t('page.rag.busy') : t('page.rag.submit')}
+						</Button>
+					</div>
+				</Card>
+			</div>
+
+			<Card title={t('page.rag.sources')} bodyClass="p-0">
+				<DataTable
+					columns={sourceColumns}
+					rows={sources}
+					rowKey={(entry) => entry.state.source}
+					emptyTitle={t('page.rag.emptySources')}
+					virtualize={false}
+				/>
 			</Card>
 
-			<Card title={t('page.rag.diagnose')}>
-				{#if causes.length === 0}
-					<p class="text-caption text-muted-foreground">{t('page.rag.likelyCauses')}</p>
-				{:else}
-					<ul class="list-disc space-y-1 pl-4 text-caption">
-						{#each causes as cause, index (index)}
-							<li>{cause}</li>
-						{/each}
-					</ul>
-				{/if}
-			</Card>
+			<div class="grid gap-4 lg:grid-cols-2">
+				<Card title={t('page.rag.preview')}>
+					<div class="space-y-3">
+						<Input label={t('page.rag.query')} bind:value={query} size="sm" />
+						<div class="grid grid-cols-2 gap-2">
+							<Input label={t('page.rag.topK')} bind:value={topK} size="sm" />
+							<Input label={t('page.rag.excerptChars')} bind:value={excerptChars} size="sm" />
+						</div>
+						<div class="flex gap-2">
+							<Button size="sm" onclick={() => void preview()}>
+								{t('page.rag.previewAction')}
+							</Button>
+							<Button variant="outline" size="sm" onclick={() => void diagnose()}>
+								{t('page.rag.diagnoseAction')}
+							</Button>
+						</div>
+						{#if previewed && hits.length === 0}
+							<p class="text-caption text-muted-foreground">{t('page.rag.noHits')}</p>
+						{/if}
+						<ul class="space-y-2">
+							{#each hits as hit (hit.chunk_id)}
+								<li class="rounded-md border border-border px-2 py-1.5 text-caption">
+									<div class="flex items-center justify-between gap-2 font-mono text-micro">
+										<span>{hit.chunk_id}</span>
+										<span class="tabular-nums">{hit.score.toFixed(3)}</span>
+									</div>
+									<p class="mt-1 break-words text-foreground">{hit.excerpt}</p>
+									<p class="mt-0.5 truncate font-mono text-micro text-muted-foreground">
+										{hit.source}
+									</p>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				</Card>
+
+				<Card title={t('page.rag.diagnose')}>
+					{#if causes.length === 0}
+						<p class="text-caption text-muted-foreground">{t('page.rag.likelyCauses')}</p>
+					{:else}
+						<ul class="list-disc space-y-1 pl-4 text-caption">
+							{#each causes as cause, index (index)}
+								<li>{cause}</li>
+							{/each}
+						</ul>
+					{/if}
+				</Card>
+			</div>
 		</div>
+	</PageState>
+</PageShell>
+
+{#snippet sourceStatusCell(entry: RagSourceStatusEntry)}
+	<span class={entry.state.status === 'failed' ? 'text-destructive' : ''}>
+		{entry.state.status}
+	</span>
+	{#if entry.state.error}
+		<span class="block text-destructive">{entry.state.error}</span>
+	{/if}
+{/snippet}
+
+{#snippet sourceActionsCell(entry: RagSourceStatusEntry)}
+	<div class="flex gap-1">
+		<Button
+			variant="ghost"
+			size="sm"
+			disabled={busy}
+			onclick={() => void runAction(() => reindex(entry))}
+		>
+			{t('page.rag.reindex')}
+		</Button>
+		<Button
+			variant="ghost"
+			size="sm"
+			disabled={busy}
+			onclick={() => void runAction(() => remove(entry))}
+		>
+			{t('page.rag.delete')}
+		</Button>
 	</div>
-</div>
+{/snippet}

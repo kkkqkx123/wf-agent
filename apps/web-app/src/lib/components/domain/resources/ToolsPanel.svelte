@@ -22,7 +22,7 @@
 		icon="blocks"
 		title={t('page.resources.tools.noTools')}
 		description={t('page.resources.tools.noToolsDesc')}
-		class="rounded-lg border border-border bg-card"
+		class="surface"
 	/>
 {:else}
 	<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -42,8 +42,10 @@
 				<div class="mt-2 flex items-center justify-between text-micro text-muted-foreground">
 					<span class="rounded border border-border px-1.5 py-0.5">{tool.kind}</span>
 					<span class="tabular-nums">
-						{formatNumber(tool.calls)} calls ·
-						{tool.successRate === null ? '—' : formatPercent(tool.successRate, 0)} ok
+						{t('page.resources.tools.callsOk', {
+							calls: formatNumber(tool.calls),
+							rate: tool.successRate === null ? '—' : formatPercent(tool.successRate, 0),
+						})}
 					</span>
 				</div>
 				{#snippet footer()}

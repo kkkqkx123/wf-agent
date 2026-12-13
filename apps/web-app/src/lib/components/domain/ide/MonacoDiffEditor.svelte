@@ -234,7 +234,7 @@
 
 {#if loading}
 	<div class="flex h-full items-center justify-center text-caption text-muted-foreground">
-		Loading diff…
+		{t('domain.ide.loadingDiff')}
 	</div>
 {:else if failed}
 	<p class="p-4 text-caption text-muted-foreground">{t('page.ide.diffEditorUnavailable')}</p>

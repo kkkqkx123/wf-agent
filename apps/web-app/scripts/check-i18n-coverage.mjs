@@ -12,6 +12,9 @@
 // (text nodes, attributes) apply to .svelte files only; code rules (object
 // literal labels, prop defaults, toast titles) apply to all three.
 //
+// Text nodes are matched on the markup with script and style blocks removed,
+// so a literal that Prettier wrapped onto its own line is still seen.
+//
 // Known boundary (kept out deliberately, review by hand): string literals
 // inside template expressions (e.g. ternary branches), dynamic toast/detail
 // arguments that pass backend or validator messages through (e.message,
@@ -39,6 +42,10 @@ const VALUE_ALLOWLIST = new Set([
 	'TTFT',
 	'English',
 	'中文',
+	// Units and key names stay verbatim in every locale.
+	'ms',
+	'KB',
+	'px',
 ]);
 
 // Preview fixtures and API mocks carry deliberately untranslated sample
@@ -67,7 +74,8 @@ function walk(dir, out = []) {
 	return out;
 }
 
-const TEXT_NODE = />([A-Za-z][^<>{}]{2,})</g;
+const TEXT_NODE = />([^<>{}]+)</g;
+const SCRIPT_OR_STYLE = /<(script|style)\b[\s\S]*?<\/\1>/g;
 const ATTR_LITERAL = /(?:aria-label|aria-description|title|placeholder|alt|value)="([A-Z][^"]*)"/g;
 const PROP_LITERAL = /(?:label|header|title|description):\s*['"]([A-Z][^'"]*)['"]/g;
 const PROP_DEFAULT =
@@ -82,14 +90,39 @@ function report(rel, index, value) {
 	return 0;
 }
 
+function lineAt(text, offset) {
+	let line = 0;
+	for (
+		let position = text.indexOf('\n');
+		position !== -1 && position < offset;
+		position = text.indexOf('\n', position + 1)
+	) {
+		line += 1;
+	}
+	return line;
+}
+
 let errors = 0;
 for (const file of walk(srcDir)) {
 	const rel = path.relative(root, file);
 	const isMarkup = file.endsWith('.svelte');
-	const lines = readFileSync(file, 'utf8').split('\n');
-	lines.forEach((line, index) => {
+	const source = readFileSync(file, 'utf8');
+
+	if (isMarkup) {
+		const markup = source.replace(SCRIPT_OR_STYLE, (block) =>
+			'\n'.repeat(block.split('\n').length - 1),
+		);
+		for (const match of markup.matchAll(TEXT_NODE)) {
+			const value = match[1].replace(/\s+/g, ' ').trim();
+			// Only prose is a finding: symbols, numbers and units alone are data.
+			if (!/^[A-Za-z][A-Za-z0-9 ,.'\-:/()%+]{2,}$/.test(value)) continue;
+			errors += report(rel, lineAt(markup, match.index), value);
+		}
+	}
+
+	source.split('\n').forEach((line, index) => {
 		const patterns = isMarkup
-			? [TEXT_NODE, ATTR_LITERAL, PROP_LITERAL, PROP_DEFAULT, TOAST_LITERAL]
+			? [ATTR_LITERAL, PROP_LITERAL, PROP_DEFAULT, TOAST_LITERAL]
 			: [PROP_LITERAL, PROP_DEFAULT, TOAST_LITERAL];
 		for (const pattern of patterns) {
 			pattern.lastIndex = 0;

@@ -7,6 +7,7 @@
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
@@ -456,7 +457,7 @@
 			/>
 			{#if filteredDefinitions.length === 0}
 				<p class="text-caption text-muted-foreground">
-					No {executionType} definitions available.
+					{t('page.executions.noDefinitions', { type: executionType })}
 				</p>
 			{:else if selectedDefinition?.kind === 'workflow'}
 				<Select
@@ -562,29 +563,21 @@
 					{#if runtimeError}
 						<p class="mt-1 text-micro text-destructive">{runtimeError}</p>
 					{/if}
-					<button
-						type="button"
-						class="mt-2 text-micro text-muted-foreground underline"
-						onclick={() => resetRuntime()}
-					>
-						Reset to defaults
-					</button>
+					<Button variant="link" size="sm" class="mt-2 px-0" onclick={() => resetRuntime()}>
+						{t('common.resetToDefaults')}
+					</Button>
 				</details>
-				<label class="flex cursor-pointer items-start gap-2 text-caption">
-					<input type="checkbox" bind:checked={debugRun} class="mt-1 h-3.5 w-3.5 accent-current" />
-					<span>
-						Debug run of a subworkflow
-						<span class="block text-micro text-muted-foreground">
-							Subworkflows normally run via their parent; direct runs are for debugging only.
-						</span>
-					</span>
-				</label>
+				<div>
+					<Checkbox bind:checked={debugRun} label={t('page.executions.debugRun')} />
+					<p class="mt-1 text-micro text-muted-foreground">
+						{t('page.executions.debugRunDesc')}
+					</p>
+				</div>
 				{#if debugRun}
 					<p
 						class="rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-caption text-muted-foreground"
 					>
-						This direct run is a debug run. Prefer triggering the parent workflow so lineage stays
-						intact.
+						{t('page.executions.debugRunWarning')}
 					</p>
 				{/if}
 			{:else}

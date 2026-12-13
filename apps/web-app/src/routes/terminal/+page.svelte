@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import PtyPanel from '#lib/components/pty/PtyPanel.svelte';
 	import { getMeta } from '#lib/services/git';
@@ -23,13 +23,10 @@
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.terminal.title')} />
-	<div class="min-h-0 flex-1 page-content py-3">
-		<PageState {loading}>
-			<div class="h-full min-h-0">
-				<PtyPanel repo={root} cwd={root === 'ide' ? undefined : root} fill open />
-			</div>
-		</PageState>
-	</div>
-</div>
+<PageShell title={t('page.terminal.title')} contained={false} contentClass="overflow-hidden">
+	<PageState {loading}>
+		<div class="h-full min-h-0">
+			<PtyPanel repo={root} cwd={root === 'ide' ? undefined : root} fill open />
+		</div>
+	</PageState>
+</PageShell>

@@ -92,7 +92,7 @@
 				<p
 					class="px-2 pt-1 font-mono text-micro font-semibold tracking-wider text-muted-foreground uppercase"
 				>
-					global
+					{t('domain.git.globalBindings')}
 				</p>
 			{/if}
 			<button

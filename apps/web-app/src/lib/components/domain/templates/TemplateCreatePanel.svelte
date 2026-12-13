@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import Select from '#lib/ui/components/Select.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import TemplateEditPanel from '#lib/components/domain/TemplateEditPanel.svelte';
 	import { templateFormFields } from '#lib/services/templates';
 	import type { TemplateKind } from '#lib/types/models';
@@ -32,17 +33,9 @@
 			);
 		}}
 	/>
-	<input
-		bind:value={controller.createId}
-		placeholder={t('domain.template.createId')}
-		class="h-7 rounded-md border border-input bg-card px-2.5 text-small"
-	/>
+	<Input bind:value={controller.createId} size="sm" placeholder={t('domain.template.createId')} />
 </div>
-<input
-	bind:value={controller.createName}
-	placeholder={t('domain.template.createName')}
-	class="h-8 w-full rounded-md border border-input bg-card px-2.5 text-body"
-/>
+<Input bind:value={controller.createName} placeholder={t('domain.template.createName')} />
 <TemplateEditPanel
 	kind={controller.createKind}
 	tab={controller.editTab}

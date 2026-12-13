@@ -2,11 +2,12 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
 	import MetricGrid from '#lib/components/domain/MetricGrid.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
-	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import { loadDashboardStats, type DashboardStats } from '#lib/services/dashboard';
 	import { t } from '#lib/i18n';
 
@@ -33,19 +34,14 @@
 	});
 </script>
 
-<div class="page-container h-full overflow-y-auto">
-	<PageHeader title={t('page.dashboard.title')} />
-
-	<div class="page-content pb-4">
-		{#if error}
-			<ErrorState title={t('page.dashboard.loadFailed')} description={error} />
-		{:else if !stats}
-			<div class="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
-				{#each Array.from({ length: 4 }, (_, idx) => idx) as idx (idx)}
-					<div class="h-20 animate-pulse rounded-lg border border-border bg-muted"></div>
-				{/each}
-			</div>
-		{:else}
+<PageShell title={t('page.dashboard.title')}>
+	<PageState
+		loading={!stats && !error}
+		{error}
+		errorTitle={t('page.dashboard.loadFailed')}
+		skeleton="metrics"
+	>
+		{#if stats}
 			<MetricGrid metrics={stats.metrics} />
 
 			<section class="mt-6">
@@ -53,21 +49,18 @@
 					<h2 class="text-heading font-semibold">
 						{t('page.dashboard.recentExecutions')}
 					</h2>
-					<button
-						type="button"
-						class="text-body text-muted-foreground hover:text-foreground"
-						onclick={() => goto(resolve('/executions'))}
-					>
+					<Button variant="link" size="sm" href="/executions">
 						{t('page.dashboard.viewAll')}
-					</button>
+					</Button>
 				</div>
 				{#if stats.recentExecutions.length === 0}
 					<EmptyState
 						title={t('page.dashboard.noExecutions')}
 						description={t('page.dashboard.noExecutionsDesc')}
+						class="mt-2 surface"
 					/>
 				{:else}
-					<ul class="mt-2 divide-y divide-border rounded-lg border border-border bg-card">
+					<ul class="mt-2 divide-y divide-border surface">
 						{#each stats.recentExecutions as execution (execution.id)}
 							<li>
 								<button
@@ -90,5 +83,5 @@
 				{/if}
 			</section>
 		{/if}
-	</div>
-</div>
+	</PageState>
+</PageShell>

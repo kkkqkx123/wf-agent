@@ -2,6 +2,8 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { fileRowClass, markerClass } from '#lib/git/tone';
@@ -43,6 +45,12 @@
 	let checkoutTarget = $state<CommitEntry | null>(null);
 	let resetTarget = $state<CommitEntry | null>(null);
 	let resetMode = $state<'reset.soft' | 'reset.mixed' | 'reset.hard'>('reset.soft');
+
+	const RESET_MODES = [
+		{ id: 'reset.soft', label: t('page.ide.resetSoft') },
+		{ id: 'reset.mixed', label: t('page.ide.resetMixed') },
+		{ id: 'reset.hard', label: t('page.ide.resetHard') },
+	];
 	let resetConfirmInput = $state('');
 	let discardTarget = $state<GitFile | null>(null);
 	let busyAction = $state<string | null>(null);
@@ -329,12 +337,13 @@
 	{#if !loading && !error}
 		<div class="shrink-0 border-b border-border px-2 py-1.5">
 			<div class="flex items-center gap-1">
-				<input
+				<Input
 					bind:value={commitMessage}
+					size="sm"
 					placeholder={t('page.ide.commitPlaceholder')}
 					aria-label={t('page.ide.commit')}
 					disabled={busyAction !== null}
-					class="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-caption"
+					class="min-w-0 flex-1"
 					onkeydown={(e) => {
 						if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void commitStaged();
 					}}
@@ -801,47 +810,15 @@
 >
 	<div class="space-y-2 p-4">
 		<p class="text-caption text-muted-foreground">{t('page.ide.resetMode')}</p>
-		<div class="flex flex-col gap-1">
-			<label class="flex cursor-pointer items-center gap-2 text-body">
-				<input
-					type="radio"
-					name="ide-reset-mode"
-					value="reset.soft"
-					bind:group={resetMode}
-					class="accent-primary"
-				/>
-				{t('page.ide.resetSoft')}
-			</label>
-			<label class="flex cursor-pointer items-center gap-2 text-body">
-				<input
-					type="radio"
-					name="ide-reset-mode"
-					value="reset.mixed"
-					bind:group={resetMode}
-					class="accent-primary"
-				/>
-				{t('page.ide.resetMixed')}
-			</label>
-			<label class="flex cursor-pointer items-center gap-2 text-body">
-				<input
-					type="radio"
-					name="ide-reset-mode"
-					value="reset.hard"
-					bind:group={resetMode}
-					class="accent-primary"
-				/>
-				{t('page.ide.resetHard')}
-			</label>
-		</div>
+		<Segmented items={RESET_MODES} bind:value={resetMode} size="sm" class="border-b-0" />
 		{#if resetMode === 'reset.hard' && resetTarget}
 			<p class="text-caption text-destructive">
 				{t('page.ide.resetHardConfirmHint', { sha: resetTarget.shortId })}
 			</p>
-			<input
+			<Input
 				bind:value={resetConfirmInput}
 				placeholder={resetTarget.shortId}
 				aria-label={t('page.ide.resetHardConfirmHint', { sha: resetTarget.shortId })}
-				class="h-8 w-full rounded-md border border-input bg-card px-2 text-body"
 			/>
 		{/if}
 		<div class="flex justify-end gap-2 pt-1">

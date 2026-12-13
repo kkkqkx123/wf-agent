@@ -340,7 +340,10 @@
 				<pre class="mt-1 max-h-48 overflow-auto font-mono text-micro">{toolRun.output}</pre>
 			{/if}
 			<p class="mt-1 text-micro text-muted-foreground">
-				{toolRun.durationMs}ms · {toolRun.retries} retries
+				{t('page.resources.toolRun.durationRetries', {
+					ms: toolRun.durationMs,
+					retries: toolRun.retries,
+				})}
 			</p>
 		</div>
 	{/if}

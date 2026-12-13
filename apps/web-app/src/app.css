@@ -72,6 +72,7 @@
 	--text-micro: var(--text-micro);
 
 	--shadow-frost: var(--shadow-frost);
+	--shadow-card: var(--shadow-card);
 	--shadow-popover: var(--shadow-popover);
 	--shadow-island: var(--shadow-island);
 
@@ -147,6 +148,15 @@
 	background-color: hsl(var(--card));
 	border: 1px solid hsl(var(--border));
 	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-card);
+}
+
+/* Permanent workbench panels sit one step above the canvas. */
+@utility surface-island {
+	background-color: hsl(var(--card));
+	border: 1px solid hsl(var(--border));
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-island);
 }
 
 /* Split views stay flat; only floating canvas layers use this treatment. */
@@ -167,6 +177,12 @@
 /* Shared horizontal rhythm for page headers and list/form content. */
 @utility page-content {
 	padding-inline: var(--page-pad);
+}
+
+/* Scrolling page body: horizontal rhythm plus the single vertical page rhythm. */
+@utility page-body {
+	padding-inline: var(--page-pad);
+	padding-block: var(--page-pad-y);
 }
 
 @utility status-bar {

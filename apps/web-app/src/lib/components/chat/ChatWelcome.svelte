@@ -83,7 +83,7 @@
 				<button
 					type="button"
 					onclick={() => void select(suggestion)}
-					class="group flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:border-[hsl(var(--border-strong))] hover:bg-[hsl(var(--state-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					class="group flex flex-col gap-1 surface rounded-xl px-4 py-3 text-left transition-colors hover:border-[hsl(var(--border-strong))] hover:bg-[hsl(var(--state-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					<span class="flex items-center gap-2 text-body font-medium text-foreground">
 						<Icon name="sparkles" size={14} class="shrink-0 text-muted-foreground" />

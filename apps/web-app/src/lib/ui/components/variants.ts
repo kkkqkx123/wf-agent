@@ -67,8 +67,7 @@ export const INPUT_BASE =
  * utility (4px) is reserved for micro inline chips such as mention tokens,
  * kbd hints and table status fragments; do not "upgrade" those to rounded-md.
  */
-export const SURFACE_PANEL =
-	'rounded-lg border border-border bg-card text-card-foreground shadow-sm';
+export const SURFACE_PANEL = 'surface text-card-foreground';
 
 /** Floating canvas layers: half-pixel border with popover shadow. */
 export const SURFACE_FLOAT =

@@ -3,9 +3,10 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
-	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import SplitView from '#lib/components/layout/SplitView.svelte';
 	import ExecutionCard from '#lib/components/domain/ExecutionCard.svelte';
@@ -467,213 +468,184 @@
 	secondaryOpen={compareMode && compareId !== null}
 	class="h-full"
 >
-	<div class="page-container flex h-full min-h-0 flex-col">
-		<PageHeader title={t('page.executions.title')}>
-			{#snippet actions()}
-				{#if refreshing}
-					<span class="flex items-center gap-1 text-muted-foreground" role="status">
-						<Icon name="loader" size={12} class="animate-spin" />
-					</span>
-				{/if}
-				<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={() => (view = view === 'list' ? 'table' : 'list')}
-				>
-					<Icon name={view === 'list' ? 'blocks' : 'menu'} size={13} />
-					{view === 'list' ? t('page.executions.table') : t('page.executions.cards')}
-				</Button>
-				<Button variant="outline" size="sm" active={compareMode} onclick={toggleCompare}>
-					<Icon name="copy" size={13} />
-					{t('page.executions.compare')}
-				</Button>
-				<Button size="sm" active={showTaskPanel} onclick={() => (showTaskPanel = !showTaskPanel)}>
-					<Icon name="play" size={13} />
-					{t('page.executions.newTask')}
-				</Button>
-				<Button size="sm" href="/templates?tab=workflow">
-					<Icon name="blocks" size={13} />
-					{t('page.executions.startFromWorkflow')}
-				</Button>
-			{/snippet}
-		</PageHeader>
-
-		<div class="page-content min-h-0 flex-1 overflow-y-auto pb-4">
-			{#if hasUpdates}
-				<div
-					class="mb-3 flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
-				>
-					<span class="text-caption text-muted-foreground">
-						New execution activity arrived{listLiveState === 'reconnecting'
-							? ' (reconnecting)'
-							: ''}.
-					</span>
-					<span class="flex items-center gap-2">
-						<label
-							class="flex cursor-pointer items-center gap-1.5 text-caption text-muted-foreground"
-						>
-							<input type="checkbox" bind:checked={autoInsert} class="h-3.5 w-3.5 accent-current" />
-							{t('page.executions.autoInsert')}
-						</label>
-						<Button size="sm" variant="outline" onclick={() => void reload()}
-							>{t('common.refresh')}</Button
-						>
-					</span>
-				</div>
-			{/if}
-			{#if showTaskPanel}
-				<div class="mb-3">
-					<CreateTaskPanel
-						initialDefinition={requestedDefinition}
-						initialVersion={requestedVersion}
-						onstarted={(executionId) => {
-							showTaskPanel = false;
-							void goto(resolve('/executions/[id]', { id: executionId }));
-						}}
-					/>
-				</div>
-			{/if}
-			<MetricGrid metrics={overviewMetrics} class="mb-3" />
-
-			<FilterBar
-				bind:query
-				bind:status
-				statusOptions={STATUS_OPTIONS}
-				placeholder={t('page.executions.filterPlaceholder')}
-				class="mb-3"
-				onstatuschange={() => void reload()}
+	<PageShell title={t('page.executions.title')} {refreshing} onrefresh={() => void reload()}>
+		{#snippet actions()}
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={() => (view = view === 'list' ? 'table' : 'list')}
 			>
-				{#snippet trailing()}
-					<Input bind:value={versionFilter} placeholder={t('common.version')} class="w-28" />
-					<Select
-						value={timeRange}
-						options={[
-							{ value: 'all', label: t('page.executions.timeAll') },
-							{ value: 'today', label: t('page.executions.timeToday') },
-							{ value: 'last7', label: t('page.executions.timeLast7') },
-							{ value: 'last30', label: t('page.executions.timeLast30') },
-						]}
-						size="sm"
-						class="w-36"
-						onchange={(value) => {
-							timeRange =
-								value === 'today' || value === 'last7' || value === 'last30' ? value : 'all';
-						}}
-					/>
-					<Select
-						value={engine}
-						options={[
-							{ value: 'all', label: t('page.executions.engineAll') },
-							{ value: 'workflow', label: t('page.executions.engineWorkflow') },
-							{ value: 'agent', label: t('page.executions.engineAgent') },
-							{ value: 'chat', label: t('page.executions.engineChat') },
-						]}
-						size="sm"
-						class="w-36"
-						onchange={(value) => {
-							engine =
-								value === 'agent' || value === 'workflow' || value === 'chat' ? value : 'all';
-							if (engine !== 'chat') shape = 'all';
-							selectedId = null;
-							void reload();
-						}}
-					/>
-					<Select
-						value={shape}
-						options={[
-							{ value: 'all', label: t('page.executions.shapeAll') },
-							{ value: 'linear', label: t('page.executions.shapeLinear') },
-							{ value: 'tree', label: t('page.executions.shapeTree') },
-						]}
-						size="sm"
-						class="w-32"
-						onchange={(value) => {
-							shape = value === 'linear' || value === 'tree' ? value : 'all';
-							selectedId = null;
-							void reload();
-						}}
-					/>
-					<Select
-						value={lineage}
-						options={[
-							{ value: 'all', label: t('page.executions.scopeAll') },
-							{ value: 'root', label: t('page.executions.scopeRoot') },
-							{ value: 'child', label: t('page.executions.scopeChild') },
-						]}
-						size="sm"
-						class="w-32"
-						onchange={(value) => {
-							lineage = value === 'root' || value === 'child' ? value : 'all';
-						}}
-					/>
-					<span class="text-caption tabular-nums text-muted-foreground">
-						{activeFilterCount > 0
-							? t('page.executions.filterSummary', {
-									count: activeFilterCount,
-									shown: filtered.length,
-								})
-							: t('page.executions.shownSummary', { count: filtered.length })}
-					</span>
-					<label
-						class="flex cursor-pointer items-center gap-1.5 text-caption text-muted-foreground"
-						title={t('page.executions.autoInsertTitle')}
+				<Icon name={view === 'list' ? 'blocks' : 'menu'} size={13} />
+				{view === 'list' ? t('page.executions.table') : t('page.executions.cards')}
+			</Button>
+			<Button variant="outline" size="sm" active={compareMode} onclick={toggleCompare}>
+				<Icon name="copy" size={13} />
+				{t('page.executions.compare')}
+			</Button>
+			<Button size="sm" active={showTaskPanel} onclick={() => (showTaskPanel = !showTaskPanel)}>
+				<Icon name="play" size={13} />
+				{t('page.executions.newTask')}
+			</Button>
+			<Button size="sm" href="/templates?tab=workflow">
+				<Icon name="blocks" size={13} />
+				{t('page.executions.startFromWorkflow')}
+			</Button>
+		{/snippet}
+
+		{#if hasUpdates}
+			<div class="mb-3 flex items-center justify-between gap-2 surface px-3 py-2">
+				<span class="text-caption text-muted-foreground">
+					{t('page.executions.newActivity')}
+					{listLiveState === 'reconnecting' ? ` (${t('page.executions.reconnecting')})` : ''}
+				</span>
+				<span class="flex items-center gap-2">
+					<Checkbox bind:checked={autoInsert} label={t('page.executions.autoInsert')} />
+					<Button size="sm" variant="outline" onclick={() => void reload()}
+						>{t('common.refresh')}</Button
 					>
-						<input type="checkbox" bind:checked={autoInsert} class="h-3.5 w-3.5 accent-current" />
-						{t('page.executions.autoInsert')}
-					</label>
-				{/snippet}
-			</FilterBar>
-
-			{#if compareMode}
-				<div
-					class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2"
-				>
-					<span class="text-caption text-muted-foreground">
-						Compare A
-						<span class="font-mono">{selectedId?.slice(0, 8) ?? '—'}</span>
-						with B
-					</span>
-					<Select
-						value={compareId ?? ''}
-						options={compareOptions}
-						size="sm"
-						placeholder={t('page.executions.selectBPlaceholder')}
-						class="w-64"
-						onchange={(value) => (compareId = value || null)}
-					/>
-					<IconButton
-						icon="arrow-right"
-						label={t('page.executions.swap')}
-						disabled={!selectedId || !compareId}
-						onclick={swapCompare}
-					/>
-					<span class="text-micro text-muted-foreground">
-						Two full details side by side; topology merge stays single.
-					</span>
-				</div>
-			{/if}
-
-			{#if loading}
-				<div class="space-y-2">
-					<Skeleton shape="block" height="72px" class="rounded-lg" />
-					<Skeleton shape="block" height="72px" class="rounded-lg" />
-				</div>
-			{:else if error}
-				<ErrorState
-					title={t('page.executions.loadFailed')}
-					description={error}
-					onretry={() => void reload()}
+				</span>
+			</div>
+		{/if}
+		{#if showTaskPanel}
+			<div class="mb-3">
+				<CreateTaskPanel
+					initialDefinition={requestedDefinition}
+					initialVersion={requestedVersion}
+					onstarted={(executionId) => {
+						showTaskPanel = false;
+						void goto(resolve('/executions/[id]', { id: executionId }));
+					}}
 				/>
-			{:else if filtered.length === 0}
-				<EmptyState
-					icon="activity"
-					tone="brand"
-					title={t('page.executions.noMatch')}
-					description={t('page.executions.noMatchDesc')}
-					class="rounded-lg border border-border bg-card"
+			</div>
+		{/if}
+		<MetricGrid metrics={overviewMetrics} class="mb-3" />
+
+		<FilterBar
+			bind:query
+			bind:status
+			statusOptions={STATUS_OPTIONS}
+			placeholder={t('page.executions.filterPlaceholder')}
+			class="mb-3"
+			onstatuschange={() => void reload()}
+		>
+			{#snippet trailing()}
+				<Input bind:value={versionFilter} placeholder={t('common.version')} class="w-28" />
+				<Select
+					value={timeRange}
+					options={[
+						{ value: 'all', label: t('page.executions.timeAll') },
+						{ value: 'today', label: t('page.executions.timeToday') },
+						{ value: 'last7', label: t('page.executions.timeLast7') },
+						{ value: 'last30', label: t('page.executions.timeLast30') },
+					]}
+					size="sm"
+					class="w-36"
+					onchange={(value) => {
+						timeRange =
+							value === 'today' || value === 'last7' || value === 'last30' ? value : 'all';
+					}}
 				/>
-			{:else if view === 'list'}
+				<Select
+					value={engine}
+					options={[
+						{ value: 'all', label: t('page.executions.engineAll') },
+						{ value: 'workflow', label: t('page.executions.engineWorkflow') },
+						{ value: 'agent', label: t('page.executions.engineAgent') },
+						{ value: 'chat', label: t('page.executions.engineChat') },
+					]}
+					size="sm"
+					class="w-36"
+					onchange={(value) => {
+						engine = value === 'agent' || value === 'workflow' || value === 'chat' ? value : 'all';
+						if (engine !== 'chat') shape = 'all';
+						selectedId = null;
+						void reload();
+					}}
+				/>
+				<Select
+					value={shape}
+					options={[
+						{ value: 'all', label: t('page.executions.shapeAll') },
+						{ value: 'linear', label: t('page.executions.shapeLinear') },
+						{ value: 'tree', label: t('page.executions.shapeTree') },
+					]}
+					size="sm"
+					class="w-32"
+					onchange={(value) => {
+						shape = value === 'linear' || value === 'tree' ? value : 'all';
+						selectedId = null;
+						void reload();
+					}}
+				/>
+				<Select
+					value={lineage}
+					options={[
+						{ value: 'all', label: t('page.executions.scopeAll') },
+						{ value: 'root', label: t('page.executions.scopeRoot') },
+						{ value: 'child', label: t('page.executions.scopeChild') },
+					]}
+					size="sm"
+					class="w-32"
+					onchange={(value) => {
+						lineage = value === 'root' || value === 'child' ? value : 'all';
+					}}
+				/>
+				<span class="text-caption tabular-nums text-muted-foreground">
+					{activeFilterCount > 0
+						? t('page.executions.filterSummary', {
+								count: activeFilterCount,
+								shown: filtered.length,
+							})
+						: t('page.executions.shownSummary', { count: filtered.length })}
+				</span>
+				<Checkbox
+					bind:checked={autoInsert}
+					label={t('page.executions.autoInsert')}
+					title={t('page.executions.autoInsertTitle')}
+				/>
+			{/snippet}
+		</FilterBar>
+
+		{#if compareMode}
+			<div class="mb-3 flex flex-wrap items-center gap-2 surface px-3 py-2">
+				<span class="text-caption text-muted-foreground">
+					{t('page.executions.compareA')}
+					<span class="font-mono">{selectedId?.slice(0, 8) ?? '—'}</span>
+					{t('page.executions.compareWithB')}
+				</span>
+				<Select
+					value={compareId ?? ''}
+					options={compareOptions}
+					size="sm"
+					placeholder={t('page.executions.selectBPlaceholder')}
+					class="w-64"
+					onchange={(value) => (compareId = value || null)}
+				/>
+				<IconButton
+					icon="arrow-right"
+					label={t('page.executions.swap')}
+					disabled={!selectedId || !compareId}
+					onclick={swapCompare}
+				/>
+				<span class="text-micro text-muted-foreground">
+					{t('page.executions.compareHint')}
+				</span>
+			</div>
+		{/if}
+
+		<PageState
+			{loading}
+			{error}
+			errorTitle={t('page.executions.loadFailed')}
+			empty={filtered.length === 0}
+			emptyIcon="activity"
+			emptyTone="brand"
+			emptyTitle={t('page.executions.noMatch')}
+			emptyDescription={t('page.executions.noMatchDesc')}
+			skeleton="cards"
+			onretry={() => void reload()}
+		>
+			{#if view === 'list'}
 				<div
 					class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-2"
 					onkeydown={handleListKeys}
@@ -707,17 +679,17 @@
 					/>
 				</Card>
 			{/if}
+		</PageState>
 
-			<CursorPager
-				shown={filtered.length}
-				hasMore={allExecutions.hasMore}
-				loading={loadingMore}
-				pageSize={EXECUTIONS_PAGE}
-				onloadmore={() => void loadMore()}
-				class="mt-3 rounded-lg border border-border bg-card"
-			/>
-		</div>
-	</div>
+		<CursorPager
+			shown={filtered.length}
+			hasMore={allExecutions.hasMore}
+			loading={loadingMore}
+			pageSize={EXECUTIONS_PAGE}
+			onloadmore={() => void loadMore()}
+			class="mt-3 surface"
+		/>
+	</PageShell>
 
 	{#snippet inspector()}
 		{#if selectedKind === 'agent' || selectedKind === 'chat'}
@@ -745,7 +717,7 @@
 				icon="copy"
 				title={t('page.executions.selectB')}
 				description={t('page.executions.selectBDesc')}
-				class="m-3 rounded-lg border border-border bg-card"
+				class="m-3 surface"
 			/>
 		{/if}
 	{/snippet}

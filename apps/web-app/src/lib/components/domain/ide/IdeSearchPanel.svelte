@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { ide } from '#lib/stores/ide.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import { filterFsTree, getFsTreeIndex } from '#lib/utils/fs-tree-index';
 	import {
 		searchFsContent,
@@ -279,11 +281,10 @@
 	{#if ide.searchTab === 'files'}
 		<div class="flex min-h-0 flex-1 flex-col" onkeydown={onFileKey} role="presentation">
 			<div class="border-b border-border p-2">
-				<input
+				<Input
 					bind:value={fileQuery}
 					placeholder={t('page.ide.quickOpenPlaceholder')}
 					aria-label={t('page.ide.quickOpenPlaceholder')}
-					class="h-8 w-full rounded-md border border-input bg-card px-2 text-body focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 				/>
 			</div>
 			<div class="min-h-0 flex-1 overflow-y-auto p-1">
@@ -321,37 +322,27 @@
 	{:else}
 		<div class="flex min-h-0 flex-1 flex-col" onkeydown={onContentKey} role="presentation">
 			<div class="space-y-1.5 border-b border-border p-2">
-				<input
+				<Input
 					bind:value={contentQuery}
 					placeholder={t('page.ide.searchPlaceholder')}
 					aria-label={t('page.ide.searchPlaceholder')}
-					class="h-8 w-full rounded-md border border-input bg-card px-2 text-body focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 				/>
-				<input
+				<Input
 					bind:value={scope}
+					size="sm"
 					placeholder={t('page.ide.searchPathPlaceholder')}
 					aria-label={t('page.ide.searchPathPlaceholder')}
-					class="h-7 w-full rounded-md border border-input bg-card px-2 text-caption focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 				/>
-				<input
+				<Input
 					bind:value={include}
+					size="sm"
 					placeholder={t('page.ide.searchIncludePlaceholder')}
 					aria-label={t('page.ide.searchIncludePlaceholder')}
-					class="h-7 w-full rounded-md border border-input bg-card px-2 text-caption focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 				/>
-				<div class="flex flex-wrap gap-3 text-caption text-muted-foreground">
-					<label class="flex cursor-pointer items-center gap-1">
-						<input type="checkbox" bind:checked={caseSensitive} class="accent-primary" />
-						{t('page.ide.searchCaseSensitive')}
-					</label>
-					<label class="flex cursor-pointer items-center gap-1">
-						<input type="checkbox" bind:checked={wholeWord} class="accent-primary" />
-						{t('page.ide.searchWholeWord')}
-					</label>
-					<label class="flex cursor-pointer items-center gap-1">
-						<input type="checkbox" bind:checked={useRegex} class="accent-primary" />
-						{t('page.ide.searchRegex')}
-					</label>
+				<div class="flex flex-wrap gap-3">
+					<Checkbox bind:checked={caseSensitive} label={t('page.ide.searchCaseSensitive')} />
+					<Checkbox bind:checked={wholeWord} label={t('page.ide.searchWholeWord')} />
+					<Checkbox bind:checked={useRegex} label={t('page.ide.searchRegex')} />
 				</div>
 				<div class="flex items-center gap-1">
 					<button
@@ -365,11 +356,12 @@
 						<span class="text-caption font-mono">{showReplace ? '−' : '+'}</span>
 					</button>
 					{#if showReplace}
-						<input
+						<Input
 							bind:value={replaceValue}
+							size="sm"
 							placeholder={t('page.ide.replacePlaceholder')}
 							aria-label={t('page.ide.replacePlaceholder')}
-							class="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-caption focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+							class="min-w-0 flex-1"
 						/>
 						<button
 							type="button"

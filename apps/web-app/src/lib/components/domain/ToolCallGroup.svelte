@@ -22,7 +22,7 @@
 	const subtitle = $derived(groupToolNames(group));
 </script>
 
-<section class={cn('overflow-hidden rounded-lg border border-border bg-card', className)}>
+<section class={cn('overflow-hidden surface', className)}>
 	<button
 		type="button"
 		onclick={ontoggle}

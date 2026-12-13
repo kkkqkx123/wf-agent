@@ -1141,7 +1141,7 @@
 					'absolute z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border bg-card',
 					spot.port === 'input' && 'border-info hover:bg-info',
 					spot.port === 'output' && 'border-success hover:bg-success',
-					spot.port === 'branch' && 'rounded-sm border-warning hover:bg-warning',
+					spot.port === 'branch' && 'rounded-full border-warning hover:bg-warning',
 					!spot.enabled && 'cursor-not-allowed opacity-40',
 				)}
 				style:left={`${spot.x}px`}

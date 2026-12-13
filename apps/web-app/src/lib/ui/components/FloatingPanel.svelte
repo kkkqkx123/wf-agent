@@ -161,10 +161,7 @@
 		{role}
 		aria-label={ariaLabel}
 		data-floating-panel={side}
-		class={cn(
-			'animate-panel-in fixed overflow-hidden rounded-lg border border-border bg-popover text-body shadow-popover',
-			className,
-		)}
+		class={cn('animate-panel-in fixed overflow-hidden surface-float text-body', className)}
 		style:top="{top}px"
 		style:left="{left}px"
 		style:width

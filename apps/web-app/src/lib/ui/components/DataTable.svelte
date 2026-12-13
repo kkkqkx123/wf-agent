@@ -170,7 +170,7 @@
 					tabindex={0}
 					aria-pressed={selectedKey !== null ? isSelected : undefined}
 					class={cn(
-						'rounded-lg border border-border bg-card',
+						'surface',
 						cellPad,
 						'cursor-pointer',
 						isSelected
@@ -185,7 +185,7 @@
 			{:else}
 				<div
 					class={cn(
-						'rounded-lg border border-border bg-card',
+						'surface',
 						cellPad,
 						isSelected
 							? 'border-[hsl(var(--border-strong))] bg-[hsl(var(--state-selected))]'

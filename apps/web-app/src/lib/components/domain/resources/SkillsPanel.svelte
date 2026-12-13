@@ -22,7 +22,7 @@
 		icon="sparkles"
 		title={t('page.resources.skills.noSkills')}
 		description={t('page.resources.skills.noSkillsDesc')}
-		class="rounded-lg border border-border bg-card"
+		class="surface"
 	/>
 {:else}
 	<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">

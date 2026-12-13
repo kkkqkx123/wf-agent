@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
@@ -124,10 +125,11 @@
 			{:else if creatable && selectedId && !controller.busy}
 				{#if controller.anchorsState.draftFor === message.id}
 					<div class="mb-1 ml-8 flex flex-col gap-1.5">
-						<textarea
-							class="min-h-16 w-full rounded-md border border-border bg-card px-2 py-1 text-caption text-card-foreground"
+						<Textarea
+							class="min-h-16 text-caption"
 							placeholder={t('chat.anchors.summaryPlaceholder')}
-							bind:value={anchorText}></textarea>
+							bind:value={anchorText}
+						/>
 						<div class="flex gap-2">
 							<Button variant="outline" size="sm" onclick={() => saveAnchor(message.id)}>
 								{t('chat.anchors.save')}
@@ -179,21 +181,21 @@
 						: t('chat.chatTranscript.loadFailed')}
 					description={view.error}
 					onretry={() => controller.refresh()}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else if view.kind === 'tree'}
 				<EmptyState
 					icon="git-branch"
 					title={t('chat.treeTranscript.startTitle')}
 					description={t('chat.treeTranscript.startDescription')}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{:else}
 				<EmptyState
 					icon="sparkles"
 					title={t('chat.chatTranscript.emptyTitle')}
 					description={t('chat.chatTranscript.emptyDescription')}
-					class="rounded-lg border border-border bg-card"
+					class="surface"
 				/>
 			{/if}
 		</div>

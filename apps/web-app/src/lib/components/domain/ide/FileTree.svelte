@@ -645,9 +645,10 @@
 				size={14}
 				class="text-muted-foreground"
 			/>
-			<input
-				class="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-body"
-				bind:this={createInput}
+			<Input
+				size="sm"
+				class="min-w-0 flex-1"
+				bind:element={createInput}
 				bind:value={newName}
 				placeholder={creating.isDir ? t('page.ide.folderName') : t('page.ide.fileName')}
 				onblur={() => {
@@ -803,9 +804,10 @@
 
 			{#if renaming === entry.path}
 				<div class="flex items-center gap-1 py-0.5 pl-8 pr-1" data-inline-edit>
-					<input
-						class="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-body"
-						bind:this={renameInput}
+					<Input
+						size="sm"
+						class="min-w-0 flex-1"
+						bind:element={renameInput}
 						bind:value={renameValue}
 						onblur={() => {
 							if (renaming === entry.path) renaming = null;

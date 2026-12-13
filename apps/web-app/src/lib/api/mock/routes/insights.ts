@@ -76,9 +76,7 @@ export function registerInsights(router: MockRouter): void {
 	});
 	router.on('GET', '/api/v1/storage/diagnose', () => camelToSnakeDeep(diagnostics));
 	router.on('GET', '/api/v1/system/code-context', () => camelToSnakeDeep(codeContextDiagnostic));
-	router.on('GET', '/api/v1/system/integrations', () =>
-		camelToSnakeDeep(integrationReport),
-	);
+	router.on('GET', '/api/v1/system/integrations', () => camelToSnakeDeep(integrationReport));
 	router.on('POST', '/api/v1/system/code-context/reindex', () =>
 		camelToSnakeDeep(codeContextDiagnostic),
 	);

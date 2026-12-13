@@ -299,11 +299,13 @@
 </div>
 {#if lockHolder}
 	<p class="text-micro text-muted-foreground">
-		Edit lock: {lockHolder}{canWrite ? '' : ' · read-only until the lock is free.'}
+		{t('domain.templateEdit.editLock', { holder: lockHolder })}{canWrite
+			? ''
+			: t('domain.templateEdit.readOnlyUntilFree')}
 	</p>
 {/if}
 <p class="text-micro text-muted-foreground">
-	Validation gate: {describeValidationGate(kind)}
+	{t('domain.templateEdit.validationGate', { gate: describeValidationGate(kind) })}
 </p>
 {#if tab === 'form'}
 	<div class="space-y-2">
@@ -407,10 +409,10 @@
 						<span class="mb-1 block text-caption text-muted-foreground"
 							>{t('domain.templateEdit.nodeName')}</span
 						>
-						<input
+						<Input
+							size="sm"
 							value={selectedNode.label}
 							placeholder={t('domain.templateEdit.nodeName')}
-							class="h-7 w-full rounded-md border border-input bg-card px-2.5 text-small"
 							oninput={(event) => {
 								const next = (event.currentTarget as HTMLInputElement).value;
 								if (store.selectedId) {
@@ -425,10 +427,10 @@
 						<span class="mb-1 block text-caption text-muted-foreground"
 							>{t('domain.templateEdit.nodeType')}</span
 						>
-						<input
+						<Input
+							size="sm"
 							value={selectedNode.kind}
 							placeholder={t('common.stepCode')}
-							class="h-7 w-full rounded-md border border-input bg-card px-2.5 text-small"
 							oninput={(event) => {
 								const next = (event.currentTarget as HTMLInputElement).value;
 								if (store.selectedId) {

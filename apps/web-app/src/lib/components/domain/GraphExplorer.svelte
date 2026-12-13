@@ -861,14 +861,14 @@
 			title={t('domain.graph.loadFailedTitle')}
 			description={error}
 			{onretry}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else if nodes.length === 0}
 		<EmptyState
 			icon="workflow"
 			title={t('domain.graph.noDataTitle')}
 			description={t('domain.graph.noDataDescription')}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<div class="graph-split grid min-h-0 gap-2">

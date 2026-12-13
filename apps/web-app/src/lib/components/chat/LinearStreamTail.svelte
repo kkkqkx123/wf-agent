@@ -99,9 +99,7 @@
 			>
 				<Icon name="sparkles" size={13} />
 			</div>
-			<div
-				class="min-w-0 max-w-[min(46rem,88%)] rounded-lg border border-border bg-card px-3 py-2 text-card-foreground"
-			>
+			<div class="min-w-0 max-w-[min(46rem,88%)] surface px-3 py-2 text-card-foreground">
 				{#if run.executionType}
 					<p
 						class="mb-1 flex items-center gap-1.5 text-micro uppercase tracking-wide text-muted-foreground"
@@ -170,7 +168,7 @@
 	{/if}
 	{#if recapNote}
 		<p class="text-caption text-muted-foreground" role="note">
-			<span aria-hidden="true">※ recap: </span>{recapNote}
+			<span aria-hidden="true">{t('chat.chatTranscript.recap')}</span>{recapNote}
 		</p>
 	{/if}
 {/if}

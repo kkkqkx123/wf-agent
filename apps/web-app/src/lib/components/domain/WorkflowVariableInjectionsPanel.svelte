@@ -130,7 +130,7 @@
 			title={t('domain.variableInjections.failedTitle')}
 			description={error}
 			onretry={() => void load(executionId)}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<div class="space-y-3">

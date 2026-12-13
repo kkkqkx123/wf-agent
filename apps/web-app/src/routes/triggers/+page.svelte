@@ -3,11 +3,11 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
@@ -56,7 +56,6 @@
 	let hooksLoading = $state(false);
 	/** Background refetch keeps tables mounted; only the first load shows the skeleton. */
 	let refreshing = $state(false);
-	let cleanupArmed = $state(false);
 	let cleanupBusy = $state(false);
 
 	const payloadErrorLine = $derived(payloadError ? jsonErrorLine(payload, payloadError) : null);
@@ -168,7 +167,6 @@
 		try {
 			const removed = await cleanupTriggerExecutions();
 			toasts.success(t('page.triggers.cleanedUp', { count: removed }));
-			cleanupArmed = false;
 			seenRecords = false;
 			await loadTab('records');
 		} catch (e) {
@@ -237,196 +235,176 @@
 	];
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.triggers.title')}>
-		{#snippet actions()}
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-			{#if cleanupArmed}
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={cleanupBusy}
-					onclick={() => void runCleanup()}
-				>
-					{t('page.triggers.cleanupConfirm')}
-				</Button>
-				<Button variant="ghost" size="sm" onclick={() => (cleanupArmed = false)}>
-					{t('page.executionDetail.keep')}
-				</Button>
-			{:else}
-				<Button variant="outline" size="sm" onclick={() => (cleanupArmed = true)}>
-					<Icon name="trash" size={13} />
-					{t('page.triggers.cleanup')}
-				</Button>
-			{/if}
-		{/snippet}
-	</PageHeader>
+<PageShell
+	title={t('page.triggers.title')}
+	contentId="triggers-panel"
+	{refreshing}
+	onrefresh={() => void reload()}
+>
+	{#snippet actions()}
+		<ConfirmButton
+			label={t('page.triggers.cleanup')}
+			confirmLabel={t('page.triggers.cleanupConfirm')}
+			cancelLabel={t('page.executionDetail.keep')}
+			icon="trash"
+			disabled={cleanupBusy}
+			onconfirm={() => void runCleanup()}
+		/>
+	{/snippet}
 
-	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="triggers-panel" />
+	{#snippet tabs(panelId: string)}
+		<Segmented items={TABS} bind:value={tab} {panelId} />
+	{/snippet}
 
-	<div
-		id="triggers-panel"
-		role="tabpanel"
-		aria-label={t('page.triggers.sections')}
-		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
-	>
-		{#if triggerUpdates && tab === 'records'}
-			<div
-				class="mb-3 flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
+	{#if triggerUpdates && tab === 'records'}
+		<div class="mb-3 flex items-center justify-between gap-2 surface px-3 py-2">
+			<span class="text-caption text-muted-foreground">
+				{t('page.triggers.newActivity')}
+			</span>
+			<Button
+				size="sm"
+				variant="outline"
+				onclick={() => {
+					triggerUpdates = false;
+					seenRecords = false;
+					void loadTab('records');
+				}}
 			>
-				<span class="text-caption text-muted-foreground"> New trigger activity arrived. </span>
-				<Button
-					size="sm"
-					variant="outline"
-					onclick={() => {
-						triggerUpdates = false;
-						seenRecords = false;
-						void loadTab('records');
-					}}
+				{t('common.refresh')}
+			</Button>
+		</div>
+	{/if}
+	{#if tab === 'records'}
+		<PageState
+			loading={recordsLoading}
+			error={recordsError}
+			errorTitle={t('page.triggers.recordsLoadFailed')}
+			empty={triggerRecords.length === 0}
+			emptyTitle={t('page.triggers.noRecords')}
+			emptyDescription={t('page.triggers.noRecordsDesc')}
+			skeleton="table"
+			onretry={() => void reload()}
+		>
+			<Card bodyClass="p-0">
+				<DataTable
+					columns={recordColumns}
+					rows={triggerRecords}
+					rowKey={(record) => record.id}
+					virtualize={false}
+				/>
+			</Card>
+		</PageState>
+	{:else}
+		<div class="grid gap-3 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+			<Card title={t('page.triggers.hooks')}>
+				<PageState
+					loading={hooksLoading}
+					error={hooksError}
+					errorTitle={t('page.triggers.hooksLoadFailed')}
+					empty={hooks.length === 0}
+					emptyTitle={t('page.triggers.noHooks')}
+					emptyDescription={t('page.triggers.noHooksDesc')}
+					panel={false}
+					onretry={() => void reload()}
 				>
-					Refresh
-				</Button>
-			</div>
-		{/if}
-		{#if tab === 'records'}
-			<PageState
-				loading={recordsLoading}
-				error={recordsError}
-				errorTitle={t('page.triggers.recordsLoadFailed')}
-				empty={triggerRecords.length === 0}
-				emptyTitle={t('page.triggers.noRecords')}
-				emptyDescription={t('page.triggers.noRecordsDesc')}
-				onretry={() => void reload()}
-			>
-				<Card bodyClass="p-0">
-					<DataTable
-						columns={recordColumns}
-						rows={triggerRecords}
-						rowKey={(record) => record.id}
-						virtualize={false}
-					/>
-				</Card>
-			</PageState>
-		{:else}
-			<div class="grid gap-3 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-				<Card title={t('page.triggers.hooks')}>
-					<PageState
-						loading={hooksLoading}
-						error={hooksError}
-						errorTitle={t('page.triggers.hooksLoadFailed')}
-						empty={hooks.length === 0}
-						emptyTitle={t('page.triggers.noHooks')}
-						emptyDescription={t('page.triggers.noHooksDesc')}
-						onretry={() => void reload()}
-					>
-						<ul class="space-y-1">
-							{#each hooks as hook (hook.name)}
-								<li>
-									<button
-										type="button"
-										onclick={() => (hookName = hook.name)}
-										class="w-full rounded-md border px-2.5 py-2 text-left transition-colors {hookName ===
-										hook.name
-											? 'border-ring bg-[hsl(var(--state-selected))]'
-											: 'border-transparent hover:bg-[hsl(var(--state-hover))]'}"
-									>
-										<span class="block font-mono text-caption">{hook.name}</span>
-										<span class="block text-micro text-muted-foreground">{hook.description}</span>
-										<span class="mt-1 flex items-center gap-2">
-											<StatusBadge status={hook.lastStatus} size="sm" />
-											<span class="text-micro text-muted-foreground">
-												{t('page.triggers.deliveries', {
-													count: hook.deliveries,
-												})}
-											</span>
+					<ul class="space-y-1">
+						{#each hooks as hook (hook.name)}
+							<li>
+								<button
+									type="button"
+									onclick={() => (hookName = hook.name)}
+									class="w-full rounded-md border px-2.5 py-2 text-left transition-colors {hookName ===
+									hook.name
+										? 'border-ring bg-[hsl(var(--state-selected))]'
+										: 'border-transparent hover:bg-[hsl(var(--state-hover))]'}"
+								>
+									<span class="block font-mono text-caption">{hook.name}</span>
+									<span class="block text-micro text-muted-foreground">{hook.description}</span>
+									<span class="mt-1 flex items-center gap-2">
+										<StatusBadge status={hook.lastStatus} size="sm" />
+										<span class="text-micro text-muted-foreground">
+											{t('page.triggers.deliveries', {
+												count: hook.deliveries,
+											})}
 										</span>
-									</button>
-								</li>
-							{/each}
-						</ul>
-					</PageState>
-				</Card>
+									</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</PageState>
+			</Card>
 
-				<Card title={t('page.triggers.dispatchPayload')}>
-					<div class="space-y-2">
-						<label class="block">
-							<span class="mb-1 block text-caption text-muted-foreground"
-								>{t('page.triggers.hookName')}{#if hooks.length === 0}
-									<span class="ml-1 text-micro">{t('page.triggers.manualMode')}</span>{/if}</span
-							>
-							<Input
-								bind:value={hookName}
-								placeholder={hooks.length === 0
-									? t('page.triggers.hookNameManual')
-									: t('page.triggers.hookNamePick')}
-							/>
-						</label>
-						<div class="block">
-							<span class="mb-1 block text-caption text-muted-foreground"
-								>{t('page.triggers.payload')}</span
-							>
-							<JsonEditor
-								bind:this={payloadEditor}
-								bind:value={payload}
-								errorLine={payloadErrorLine}
-								placeholder={'{\n  "repo": "wf-agent"\n}'}
-								label={t('page.triggers.hookPayload')}
-								minHeight="10rem"
-							/>
-						</div>
-						{#if payloadError}
-							<div
-								class="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5"
-							>
-								<p class="text-caption text-destructive">
-									{t('page.triggers.syntaxError', {
-										line: payloadErrorLine ? ` (${payloadErrorLine})` : '',
-										error: payloadError,
-									})}
-								</p>
-								{#if payloadErrorLine}
-									<Button
-										variant="ghost"
-										size="sm"
-										onclick={() => payloadEditor?.scrollToLine(payloadErrorLine ?? 1)}
-									>
-										{t('page.resources.toolRun.goToLine')}
-									</Button>
-								{/if}
-							</div>
-						{/if}
-						<div class="flex items-center gap-2">
-							<Button
-								size="sm"
-								disabled={dispatchBusy || !hookName.trim()}
-								onclick={() => void dispatch()}
-							>
-								<Icon name="zap" size={13} />
-								{dispatchBusy ? t('page.triggers.sending') : t('page.triggers.sendTest')}
-							</Button>
-						</div>
-						{#if lastDispatch}
-							<p class="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-caption">
-								{lastDispatch}
-							</p>
-						{/if}
-						<p class="text-micro text-muted-foreground">
-							{t('page.triggers.lastDelivery')}
-							{formatDateTime(
-								hooks.find((hook) => hook.name === hookName)?.lastDeliveredAt ?? null,
-							)}
-						</p>
+			<Card title={t('page.triggers.dispatchPayload')}>
+				<div class="space-y-2">
+					<Input
+						label={t('page.triggers.hookName')}
+						bind:value={hookName}
+						placeholder={hooks.length === 0
+							? t('page.triggers.hookNameManual')
+							: t('page.triggers.hookNamePick')}
+					/>
+					{#if hooks.length === 0}
+						<p class="text-micro text-muted-foreground">{t('page.triggers.manualMode')}</p>
+					{/if}
+					<div>
+						<span class="mb-1 block text-caption text-muted-foreground"
+							>{t('page.triggers.payload')}</span
+						>
+						<JsonEditor
+							bind:this={payloadEditor}
+							bind:value={payload}
+							errorLine={payloadErrorLine}
+							placeholder={'{\n  "repo": "wf-agent"\n}'}
+							label={t('page.triggers.hookPayload')}
+							minHeight="10rem"
+						/>
 					</div>
-				</Card>
-			</div>
-		{/if}
-	</div>
-</div>
+					{#if payloadError}
+						<div
+							class="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5"
+						>
+							<p class="text-caption text-destructive">
+								{t('page.triggers.syntaxError', {
+									line: payloadErrorLine ? ` (${payloadErrorLine})` : '',
+									error: payloadError,
+								})}
+							</p>
+							{#if payloadErrorLine}
+								<Button
+									variant="ghost"
+									size="sm"
+									onclick={() => payloadEditor?.scrollToLine(payloadErrorLine ?? 1)}
+								>
+									{t('page.resources.toolRun.goToLine')}
+								</Button>
+							{/if}
+						</div>
+					{/if}
+					<div class="flex items-center gap-2">
+						<Button
+							size="sm"
+							disabled={dispatchBusy || !hookName.trim()}
+							onclick={() => void dispatch()}
+						>
+							<Icon name="zap" size={13} />
+							{dispatchBusy ? t('page.triggers.sending') : t('page.triggers.sendTest')}
+						</Button>
+					</div>
+					{#if lastDispatch}
+						<p class="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-caption">
+							{lastDispatch}
+						</p>
+					{/if}
+					<p class="text-micro text-muted-foreground">
+						{t('page.triggers.lastDelivery')}
+						{formatDateTime(hooks.find((hook) => hook.name === hookName)?.lastDeliveredAt ?? null)}
+					</p>
+				</div>
+			</Card>
+		</div>
+	{/if}
+</PageShell>
 
 {#snippet recordStatusCell(record: TriggerRecord)}
 	<StatusBadge status={record.status} size="sm" />

@@ -4,6 +4,7 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Switch from '#lib/ui/components/Switch.svelte';
@@ -366,17 +367,13 @@
 		onclose={() => (exportOpen = false)}
 	>
 		<div class="space-y-2">
-			<label class="flex items-center gap-1.5 text-caption">
-				<input
-					type="checkbox"
-					checked={exportConfirm}
-					onchange={(event: Event) => {
-						exportConfirm = (event.target as HTMLInputElement).checked;
-					}}
-					class="accent-primary"
-				/>
-				<span>{t('domain.files.syncExportConfirmLabel')}</span>
-			</label>
+			<Checkbox
+				checked={exportConfirm}
+				label={t('domain.files.syncExportConfirmLabel')}
+				onchange={(checked) => {
+					exportConfirm = checked;
+				}}
+			/>
 			<Switch label={t('domain.files.syncAutoCommit')} bind:checked={exportAutoCommit} />
 			<Input
 				label={t('domain.files.syncExportMessage')}

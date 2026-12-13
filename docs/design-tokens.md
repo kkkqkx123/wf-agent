@@ -11,7 +11,7 @@
 - 品牌色：`brand` 仅用于品牌锚点，例如主 Run 按钮、空状态图标与关键入口，不用于大面积背景。
 - 边界与输入：`border`、`input`、`ring` 用于分割线、输入边框与焦点环。
 - 侧栏：`sidebar` 系列用于导航底色与激活态。
-- 交互选中：`state-hover`、`state-selected`、`state-selected-inactive`、`state-current` 分别用于悬停、激活选中、失焦选中与当前项；`state-selected-inactive` 由自定义主题令牌白名单覆盖。IDE 的 Monaco 主题由这些令牌实时换算，语法色沿用 `code-*` 系列，编辑器与全局主题保持一致。
+- 交互选中：`state-hover`、`state-selected`、`state-selected-inactive` 分别用于悬停、激活选中与失焦选中；`state-selected-inactive` 由自定义主题令牌白名单覆盖。IDE 的 Monaco 主题由这些令牌实时换算，语法色沿用 `code-*` 系列，编辑器与全局主题保持一致。
 - 图表：`chart-1` 至 `chart-5` 用于指标与分析图表。
 - 终端：`ansi-*` 系列用于渲染 shell 输出，亮色与暗色两套。
 - 代码：`code-keyword`、`code-string`、`code-comment`、`code-number`、`code-function`、`code-type` 用于语法高亮。
@@ -21,14 +21,17 @@
 ## 字号与密度
 
 - 字号档：`text-heading`、`text-title`、`text-body`、`text-caption`、`text-small`、`text-micro`，均随 `font-scale` 缩放。
-- 密度档：`compact`、`default`、`comfortable` 三档，分别调整 `font-scale` 与 `density-scale`（圆角与间距）。偏好保存在本地并在首屏前应用，避免闪烁。
+- 密度档：`compact`、`default`、`comfortable` 三档，分别调整 `font-scale` 与 `space-scale`（间距与控件高度）。偏好保存在本地并在首屏前应用，避免闪烁。
 - 画布字号：`canvas-node-font-size`、`canvas-edge-font-size` 随界面字号流动，缩放补偿由 `canvas-zoom-compensation` 在运行时写入。
 - 内容宽度：`content-max-width` 约束列表页居中宽度，画布路由保持全幅。
+- 页面留白：`page-pad` 用于横向留白，`page-pad-y` 用于纵向节奏；`card-pad` 用于卡片内边距，三者均随 `space-scale` 缩放。
+- 控件高度：`control-h-sm`、`control-h-md`、`control-h-lg` 固定三档控件高度，`nav-row-h` 约束导航行高。
 
 ## 圆角与阴影
 
 - 圆角：`radius-sm`、`radius-md`、`radius-lg`、`radius-xl` 由基础 `radius` 与密度派生。
-- 阴影：`shadow-frost` 用于固定铬与毛玻璃，`shadow-island` 用于常驻工作台面板（侧栏、编辑区、终端），`shadow-popover` 用于瞬时浮层，`surface-float` 组合了浮层背景、边框与阴影。
+- 阴影：`shadow-card` 用于内容卡，`shadow-frost` 用于固定铬与毛玻璃，`shadow-island` 用于常驻工作台面板（侧栏、编辑区、终端），`shadow-popover` 用于瞬时浮层。所有阴影共用 `shadow-tint` 作为投影色，避免各档阴影色相不一致。
+- 表面工具类：`surface` 用于内容卡（背景、边框、圆角、`shadow-card`），`surface-island` 用于常驻工作台面板，`surface-float` 用于瞬时浮层。组件不得再手写 `rounded-lg border border-border bg-card` 这类组合。
 - 动效时长：`motion-pop`、`motion-panel`、`motion-toast` 分别统一浮层弹出、面板进入与提示进入的时长；减少动效偏好下全部降级为瞬时。
 
 ## 使用原则

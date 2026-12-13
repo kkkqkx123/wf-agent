@@ -289,7 +289,7 @@
 			disabled={checkpointStore.busy || !execId.trim() || undoPreviewLoading}
 			onclick={() => void runUndoPreview()}
 		>
-			Undo last input
+			{t('domain.checkpoint.undoLastInput')}
 		</Button>
 	</div>
 </Card>

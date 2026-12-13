@@ -43,7 +43,7 @@
 	>
 		<span
 			class={cn(
-				'pointer-events-none block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform duration-150',
+				'pointer-events-none block h-3.5 w-3.5 rounded-full bg-background shadow-card transition-transform duration-150',
 				checked ? 'translate-x-4' : 'translate-x-0',
 			)}
 		></span>

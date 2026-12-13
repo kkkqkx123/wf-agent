@@ -69,7 +69,7 @@
 			tabindex="-1"
 			style:width
 			class={cn(
-				'animate-panel-in relative max-h-[85vh] w-full overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-popover',
+				'animate-panel-in relative max-h-[85vh] w-full overflow-hidden surface-float rounded-xl',
 				className,
 			)}
 		>

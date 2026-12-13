@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import { NAV_ITEMS } from '#lib/config/navigation';
@@ -509,13 +510,13 @@
 				size={15}
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
-			<input
+			<Input
 				bind:value={query}
 				placeholder={commandMode
 					? t('layout.commandPalette.commandPlaceholder')
 					: t('layout.commandPalette.placeholder')}
 				aria-label={t('layout.commandPalette.searchLabel')}
-				class="h-9 w-full rounded-md border border-input bg-card pl-8 pr-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				class="pl-8"
 			/>
 		</div>
 

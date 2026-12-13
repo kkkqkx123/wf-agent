@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
-	import Skeleton from '#lib/ui/components/Skeleton.svelte';
+	import PageSkeleton from './PageSkeleton.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
@@ -15,11 +15,16 @@
 		emptyDescription?: string;
 		emptyIcon?: IconName;
 		emptyTone?: 'default' | 'brand';
+		emptyActions?: Snippet;
+		/** Placeholder shape for the loading state. */
+		skeleton?: 'lines' | 'cards' | 'table' | 'metrics';
 		skeletonLines?: number;
 		errorTitle?: string;
+		/** State branches render inside a panel. Turn it off when the state
+		 * already sits inside a card or another framed surface. */
+		panel?: boolean;
 		class?: string;
 		onretry?: () => void;
-		emptyActions?: Snippet;
 		children: Snippet;
 	}
 
@@ -31,11 +36,13 @@
 		emptyDescription,
 		emptyIcon,
 		emptyTone = 'default',
+		emptyActions,
+		skeleton = 'lines',
 		skeletonLines = 5,
 		errorTitle = '',
+		panel = true,
 		class: className = '',
 		onretry,
-		emptyActions,
 		children,
 	}: Props = $props();
 
@@ -46,18 +53,24 @@
 
 <!-- Loading wins over error so a retry keeps the skeleton until it settles. -->
 {#if loading}
-	<Skeleton
+	<PageSkeleton
+		variant={skeleton}
 		lines={skeletonLines}
-		class={cn('rounded-lg border border-border bg-card p-4', className)}
+		class={cn(panel && skeleton === 'lines' && 'surface p-4', className)}
 	/>
 {:else if error}
-	<ErrorState title={resolvedErrorTitle} description={error} {onretry} class={className} />
+	<ErrorState
+		title={resolvedErrorTitle}
+		description={error}
+		{onretry}
+		class={cn(panel && 'surface', className)}
+	/>
 {:else if empty}
 	<EmptyState
 		title={resolvedEmptyTitle}
 		description={emptyDescription}
 		tone={emptyTone}
-		class={className}
+		class={cn(panel && 'surface', className)}
 		{...emptyIcon ? { icon: emptyIcon } : {}}
 	>
 		{#snippet actions()}

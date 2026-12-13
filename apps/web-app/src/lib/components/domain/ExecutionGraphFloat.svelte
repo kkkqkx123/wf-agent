@@ -146,9 +146,7 @@
 		role="complementary"
 		aria-label={t('domain.float.collapsedLabel')}
 	>
-		<div
-			class="surface-float pointer-events-auto w-full rounded-lg border border-border px-2.5 py-2 shadow-popover"
-		>
+		<div class="surface-float pointer-events-auto w-full px-2.5 py-2">
 			<div class="flex items-center justify-between gap-2">
 				<StatusBadge status={execution.status} size="sm" />
 				<span class="text-micro tabular-nums text-muted-foreground">
@@ -210,9 +208,7 @@
 		role="complementary"
 		aria-label={t('domain.float.expandedLabel')}
 	>
-		<div
-			class="surface-float pointer-events-auto flex w-full min-h-0 flex-col rounded-lg border border-border shadow-popover"
-		>
+		<div class="surface-float pointer-events-auto flex w-full min-h-0 flex-col">
 			<div class="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
 				<div class="flex min-w-0 items-center gap-2">
 					<StatusBadge status={execution.status} size="sm" />

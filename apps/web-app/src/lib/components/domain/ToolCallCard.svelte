@@ -228,7 +228,7 @@
 	const tone = $derived(toneText(KIND_TONE[entry.kind]));
 </script>
 
-<article class={cn('overflow-hidden rounded-lg border border-border bg-card', className)}>
+<article class={cn('overflow-hidden surface', className)}>
 	<button
 		type="button"
 		onclick={() => (open = !open)}

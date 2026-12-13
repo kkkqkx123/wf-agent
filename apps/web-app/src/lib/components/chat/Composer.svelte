@@ -19,6 +19,8 @@
 	import ComposerQueue from '#lib/components/chat/ComposerQueue.svelte';
 	import ComposerAttachments from '#lib/components/chat/ComposerAttachments.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import ExecutionTypePicker, {
 		type ExecutionType,
 	} from '#lib/components/chat/ExecutionTypePicker.svelte';
@@ -207,6 +209,14 @@
 	let historyIndex = $state(-1);
 	let historyDraft = $state('');
 	let historyLoaded = false;
+	const IMAGE_DETAIL_OPTIONS = [
+		{ value: '', label: t('chat.composer.imageDetailDefault') },
+		{ value: 'auto', label: t('chat.composer.imageDetailAuto') },
+		{ value: 'low', label: t('chat.composer.imageDetailLow') },
+		{ value: 'high', label: t('chat.composer.imageDetailHigh') },
+		{ value: 'original', label: t('chat.composer.imageDetailOriginal') },
+	];
+
 	let clearArmed = $state(false);
 
 	$effect(() => {
@@ -938,13 +948,18 @@
 
 	{#if executionType === 'workflow' && images.length > 0}
 		<p class="text-micro text-warning">
-			Images are not sent to workflows; remove them or switch back to an agent turn.
+			{t('chat.composer.workflowImagesIgnored')}
 		</p>
 	{/if}
 	{#if stagedBudget.imageCount > 0 || stagedBudget.attachmentCount > 0}
 		<p class="text-micro text-muted-foreground">
-			Staged: {stagedBudget.imageCount}/{mediaLimits.maxImagesPerTurn} images · {stagedBudget.attachmentCount}/{mediaLimits.attachmentMaxCount}
-			files · {(stagedBudget.imageRemaining / 1024).toFixed(0)} KB image budget left
+			{t('chat.composer.stagedBudget', {
+				images: stagedBudget.imageCount,
+				maxImages: mediaLimits.maxImagesPerTurn,
+				files: stagedBudget.attachmentCount,
+				maxFiles: mediaLimits.attachmentMaxCount,
+				kilobytes: (stagedBudget.imageRemaining / 1024).toFixed(0),
+			})}
 		</p>
 	{/if}
 
@@ -1209,21 +1224,17 @@
 			compact
 			disabled={executionType === 'workflow'}
 		/>
-		<select
+		<Select
+			size="sm"
 			aria-label={t('chat.composer.imageDetail')}
 			value={imageDetail ?? ''}
-			onchange={(event) =>
-				setImageDetail((event.currentTarget.value || null) as ImageDetail | null)}
+			options={IMAGE_DETAIL_OPTIONS}
+			placeholder=""
 			disabled={executionType === 'workflow'}
 			title={t('chat.composer.imageDetailTitle')}
-			class="shrink-0 rounded-md border border-input bg-card px-1.5 py-1 text-micro text-muted-foreground"
-		>
-			<option value="">{t('chat.composer.imageDetailDefault')}</option>
-			<option value="auto">{t('chat.composer.imageDetailAuto')}</option>
-			<option value="low">{t('chat.composer.imageDetailLow')}</option>
-			<option value="high">{t('chat.composer.imageDetailHigh')}</option>
-			<option value="original">{t('chat.composer.imageDetailOriginal')}</option>
-		</select>
+			class="w-32 shrink-0"
+			onchange={(value) => setImageDetail((value || null) as ImageDetail | null)}
+		/>
 		<input bind:this={attachInput} type="file" multiple class="hidden" onchange={onAttachInput} />
 		<input
 			bind:this={imageInput}
@@ -1284,8 +1295,8 @@
 			{/if}
 		</div>
 	{/if}
-	<textarea
-		bind:this={box}
+	<Textarea
+		bind:element={box}
 		bind:value={draft}
 		oninput={onInput}
 		onkeydown={onKey}
@@ -1295,12 +1306,11 @@
 		rows={4}
 		placeholder={t('chat.composer.placeholder')}
 		aria-label={t('chat.composer.ariaLabel')}
-		class={fullscreen
-			? 'min-h-48 w-full flex-1 resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring'
-			: grow
-				? 'min-h-28 w-full flex-1 resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring'
-				: 'max-h-[32vh] min-h-28 w-full resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring'}
-	></textarea>
+		class={cn(
+			'resize-none overflow-y-auto',
+			fullscreen ? 'min-h-48 flex-1' : grow ? 'min-h-28 flex-1' : 'max-h-[32vh] min-h-28',
+		)}
+	/>
 	<div class="flex flex-wrap items-center gap-2">
 		<p class="min-w-0 flex-1 text-micro text-muted-foreground">
 			{t('chat.composer.hintsEnter')}{#if busy}

@@ -7,9 +7,10 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
+	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import ExecutionInspector from '#lib/components/domain/ExecutionInspector.svelte';
 	import SessionInspector from '#lib/components/domain/SessionInspector.svelte';
@@ -53,7 +54,6 @@
 	/** Background refetch keeps the inspector mounted; only the first load shows the skeleton. */
 	let refreshing = $state(false);
 	let controlBusy = $state(false);
-	let cancelArmed = $state(false);
 	let appendText = $state('');
 	let appendMode = $state<'steering' | 'followup'>('followup');
 	let appendBusy = $state(false);
@@ -64,7 +64,6 @@
 	let attachController: AbortController | null = null;
 	let lifecycle = $state<ExecutionLifecycle | null>(null);
 	let lifecycleBusy = $state(false);
-	let archiveButtonArmed = $state(false);
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab ?? null;
 	let tab = $state<ExecutionTab>(isExecutionTab(requestedTab) ? requestedTab : 'overview');
@@ -104,7 +103,6 @@
 		lifecycleBusy = true;
 		try {
 			lifecycle = await archiveExecution(id);
-			archiveButtonArmed = false;
 			toasts.success(t('common.saved'));
 		} catch (error) {
 			toasts.error(t('common.saveFailed'), error instanceof Error ? error.message : String(error));
@@ -123,6 +121,11 @@
 		} finally {
 			lifecycleBusy = false;
 		}
+	}
+
+	function refresh(): void {
+		const id = page.params.id;
+		if (id) void load(id);
 	}
 
 	async function load(id: string): Promise<void> {
@@ -360,267 +363,229 @@
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
-	<PageHeader title={execution?.workflowName ?? t('page.executionDetail.titleFallback')}>
-		{#snippet meta()}
-			{#if execution && unified}
-				<StatusBadge status={execution.status} size="sm" />
-				<Badge variant="outline">{unified.executionType}</Badge>
-				{#if unified.version}
-					<Badge variant="outline">v{unified.version}</Badge>
-				{/if}
-				<span class="font-mono text-caption text-muted-foreground">{execution.id}</span>
-				{#if unified.rerunOf}
-					<a
-						class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
-						href={resolve('/executions/[id]', { id: unified.rerunOf })}
-						title={t('page.executionDetail.rerunSourceTitle')}
-					>
-						{t('domain.executionCard.rerunOfLabel', { id: unified.rerunOf.slice(0, 8) })}
-					</a>
-				{/if}
-				{#if unified.debug}
-					<Badge variant="outline">{t('domain.executionCard.debugLabel')}</Badge>
-				{/if}
-				{#if unified.parentExecutionId}
-					<a
-						class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
-						href={resolve('/executions/[id]', { id: unified.parentExecutionId })}
-						title={t('page.executionDetail.parentRunTitle')}
-					>
-						{t('domain.executionCard.childOfLabel', { id: unified.parentExecutionId.slice(0, 8) })}
-					</a>
-				{/if}
+<PageShell
+	title={execution?.workflowName ?? t('page.executionDetail.titleFallback')}
+	contained={false}
+	{refreshing}
+	onrefresh={refresh}
+	contentClass="overflow-hidden"
+>
+	{#snippet meta()}
+		{#if execution && unified}
+			<StatusBadge status={execution.status} size="sm" />
+			<Badge variant="outline">{unified.executionType}</Badge>
+			{#if unified.version}
+				<Badge variant="outline">v{unified.version}</Badge>
 			{/if}
-		{/snippet}
-		{#snippet actions()}
-			{@const controls = unified ? controlsFor(unified.executionType) : null}
-			{@const currentId = page.params.id}
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
+			<span class="font-mono text-caption text-muted-foreground">{execution.id}</span>
+			{#if unified.rerunOf}
+				<a
+					class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
+					href={resolve('/executions/[id]', { id: unified.rerunOf })}
+					title={t('page.executionDetail.rerunSourceTitle')}
+				>
+					{t('domain.executionCard.rerunOfLabel', { id: unified.rerunOf.slice(0, 8) })}
+				</a>
 			{/if}
-			{#if controls}
+			{#if unified.debug}
+				<Badge variant="outline">{t('domain.executionCard.debugLabel')}</Badge>
+			{/if}
+			{#if unified.parentExecutionId}
+				<a
+					class="font-mono text-caption text-muted-foreground underline-offset-2 hover:underline"
+					href={resolve('/executions/[id]', { id: unified.parentExecutionId })}
+					title={t('page.executionDetail.parentRunTitle')}
+				>
+					{t('domain.executionCard.childOfLabel', { id: unified.parentExecutionId.slice(0, 8) })}
+				</a>
+			{/if}
+		{/if}
+	{/snippet}
+	{#snippet actions()}
+		{@const controls = unified ? controlsFor(unified.executionType) : null}
+		{@const currentId = page.params.id}
+		{#if controls}
+			<IconButton
+				icon="pause"
+				label={t('page.executionDetail.pause')}
+				disabled={controlBusy}
+				onclick={() => void runControl(t('page.executionDetail.pause'), controls.pause)}
+			/>
+			<IconButton
+				icon="play"
+				label={t('page.executionDetail.resume')}
+				disabled={controlBusy}
+				onclick={() => void runControl(t('page.executionDetail.resume'), controls.resume)}
+			/>
+			<ConfirmButton
+				label={t('page.executionDetail.cancel')}
+				confirmLabel={t('page.executionDetail.cancelArmed')}
+				cancelLabel={t('page.executionDetail.keep')}
+				icon="square"
+				disabled={controlBusy}
+				onconfirm={() => void runControl(t('page.executionDetail.cancel'), controls.cancel)}
+			/>
+		{/if}
+		{#if unified && currentId}
+			{#if unified.executionType === 'workflow'}
 				<IconButton
-					icon="pause"
-					label={t('page.executionDetail.pause')}
-					disabled={controlBusy}
-					onclick={() => void runControl(t('page.executionDetail.pause'), controls.pause)}
+					icon="refresh"
+					label={t('domain.runs.rerun')}
+					disabled={rerunning}
+					onclick={() => void rerunCurrent(currentId)}
 				/>
+			{:else}
 				<IconButton
-					icon="play"
-					label={t('page.executionDetail.resume')}
-					disabled={controlBusy}
-					onclick={() => void runControl(t('page.executionDetail.resume'), controls.resume)}
+					icon="refresh"
+					label={unified.executionType === 'agent'
+						? t('page.executionDetail.rerunUnsupportedAgent')
+						: t('page.executionDetail.rerunUnsupportedChat')}
+					disabled
+					onclick={() => {}}
 				/>
-				{#if cancelArmed}
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={controlBusy}
-						onclick={() => {
-							cancelArmed = false;
-							void runControl(t('page.executionDetail.cancel'), controls.cancel);
-						}}
-					>
-						{t('page.executionDetail.cancelArmed')}
-					</Button>
-					<Button variant="ghost" size="sm" onclick={() => (cancelArmed = false)}>
-						{t('page.executionDetail.keep')}
-					</Button>
-				{:else}
-					<Button variant="outline" size="sm" onclick={() => (cancelArmed = true)}>
-						<Icon name="square" size={13} />
-						{t('page.executionDetail.cancel')}
-					</Button>
-				{/if}
 			{/if}
-			{#if unified && unified.executionType === 'agent'}
-				<div class="flex items-center gap-2">
-					<Select
-						bind:value={appendMode}
-						size="sm"
-						class="w-32"
-						aria-label={t('page.executionDetail.appendModeLabel')}
-						options={[
-							{ value: 'followup', label: t('domain.agentLoops.modeFollowup') },
-							{ value: 'steering', label: t('domain.agentLoops.modeSteering') },
-						]}
-					/>
-					<Input
-						size="sm"
-						class="flex-1"
-						bind:value={appendText}
-						placeholder={t('common.appendInput')}
-					/>
-					<Button
-						size="sm"
-						disabled={appendBusy || !appendText.trim()}
-						onclick={() => void runAppend()}
-					>
-						append
-					</Button>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={controlBusy}
-						onclick={() => void runConvertPending()}
-					>
-						convert
-					</Button>
-				</div>
-			{/if}
-			{#if unified && currentId && unified.executionType === 'agent'}
-				<div class="flex items-center gap-2">
-					<Input
-						bind:value={dispatchPrompt}
-						placeholder={t('page.executionDetail.attachPrompt')}
-						aria-label={t('page.executionDetail.attachPrompt')}
-					/>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={dispatchBusy || !dispatchPrompt.trim() || !unified.definitionId}
-						onclick={() => unified?.definitionId && void runDispatch(unified.definitionId)}
-					>
-						{t('page.executionDetail.dispatch')}
-					</Button>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={attachBusy}
-						onclick={() => void runAttach(currentId)}
-					>
-						{t('page.executionDetail.attach')}
-					</Button>
-				</div>
-			{/if}
-			{#if unified && currentId}
-				{#if unified.executionType === 'workflow'}
-					<IconButton
-						icon="refresh"
-						label={t('domain.runs.rerun')}
-						disabled={rerunning}
-						onclick={() => void rerunCurrent(currentId)}
-					/>
-				{:else}
-					<IconButton
-						icon="refresh"
-						label={unified.executionType === 'agent'
-							? 'Agent rerun is not supported yet'
-							: 'Chat transcripts are read-only and cannot rerun'}
-						disabled={true}
-						onclick={() => {}}
-					/>
-				{/if}
-			{/if}
-			{#if lifecycle?.state === 'preserved'}
-				<Badge variant="outline">{t('page.executionDetail.lifecyclePreserved')}</Badge>
-			{:else if lifecycle?.state === 'archived'}
-				<Badge variant="outline">{t('page.executionDetail.lifecycleArchived')}</Badge>
-			{/if}
-			{#if currentId}
+		{/if}
+		{#if lifecycle?.state === 'preserved'}
+			<Badge variant="outline">{t('page.executionDetail.lifecyclePreserved')}</Badge>
+		{:else if lifecycle?.state === 'archived'}
+			<Badge variant="outline">{t('page.executionDetail.lifecycleArchived')}</Badge>
+		{/if}
+		{#if currentId}
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={lifecycleBusy}
+				onclick={() => void toggleFavorite(currentId)}
+			>
+				{t(
+					lifecycle?.state === 'preserved'
+						? 'page.executionDetail.unfavorite'
+						: 'page.executionDetail.favorite',
+				)}
+			</Button>
+			{#if lifecycle?.state === 'preserved' || lifecycle?.state === 'archived'}
 				<Button
 					size="sm"
 					variant="outline"
 					disabled={lifecycleBusy}
-					onclick={() => void toggleFavorite(currentId)}
+					onclick={() => void runRestore(currentId)}
 				>
-					{t(
-						lifecycle?.state === 'preserved'
-							? 'page.executionDetail.unfavorite'
-							: 'page.executionDetail.favorite',
-					)}
+					{t('page.executionDetail.restorePreserved')}
 				</Button>
-				{#if lifecycle?.state === 'preserved' || lifecycle?.state === 'archived'}
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={lifecycleBusy}
-						onclick={() => void runRestore(currentId)}
-					>
-						{t('page.executionDetail.restorePreserved')}
-					</Button>
-				{/if}
-				{#if lifecycle?.state !== 'preserved' && lifecycle?.state !== 'archived'}
-					{#if archiveButtonArmed}
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={lifecycleBusy}
-							onclick={() => void runArchive(currentId)}
-						>
-							{t('page.executionDetail.archiveArmed')}
-						</Button>
-						<Button size="sm" variant="ghost" onclick={() => (archiveButtonArmed = false)}>
-							{t('page.executionDetail.keep')}
-						</Button>
-					{:else}
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={lifecycleBusy}
-							onclick={() => (archiveButtonArmed = true)}
-						>
-							{t('page.executionDetail.archive')}
-						</Button>
-					{/if}
-				{/if}
-				<IconButton
-					icon="copy"
-					label={t('common.copy')}
-					onclick={() => void copyExecutionId(currentId)}
+			{/if}
+			{#if lifecycle?.state !== 'preserved' && lifecycle?.state !== 'archived'}
+				<ConfirmButton
+					label={t('page.executionDetail.archive')}
+					confirmLabel={t('page.executionDetail.archiveArmed')}
+					cancelLabel={t('page.executionDetail.keep')}
+					disabled={lifecycleBusy}
+					onconfirm={() => void runArchive(currentId)}
 				/>
 			{/if}
-			{#if unified?.executionType === 'workflow' && currentId && unified.definitionId}
-				<Button
-					variant="outline"
-					size="sm"
-					href={`/templates/workflow/${encodeURIComponent(unified.definitionId.replace(/^workflow:/, ''))}?tab=graph`}
-					title={t('page.executionDetail.openDefinitionGraph')}
-				>
-					<Icon name="workflow" size={13} />
-					{t('page.executionDetail.viewOnGraph')}
-				</Button>
-			{/if}
-			<Button variant="outline" size="sm" href="/executions">
-				<Icon name="arrow-left" size={13} />
-				{t('page.executionDetail.backToWorkbench')}
+			<IconButton
+				icon="copy"
+				label={t('common.copy')}
+				onclick={() => void copyExecutionId(currentId)}
+			/>
+		{/if}
+		{#if unified?.executionType === 'workflow' && currentId && unified.definitionId}
+			<Button
+				variant="outline"
+				size="sm"
+				href={`/templates/workflow/${encodeURIComponent(unified.definitionId.replace(/^workflow:/, ''))}?tab=graph`}
+				title={t('page.executionDetail.openDefinitionGraph')}
+			>
+				<Icon name="workflow" size={13} />
+				{t('page.executionDetail.viewOnGraph')}
 			</Button>
-		{/snippet}
-	</PageHeader>
+		{/if}
+		<Button variant="outline" size="sm" href="/executions">
+			<Icon name="arrow-left" size={13} />
+			{t('page.executionDetail.backToWorkbench')}
+		</Button>
+	{/snippet}
 
-	<div class="min-h-0 flex-1 overflow-hidden px-4 pb-4">
-		<PageState
-			{loading}
-			error={loadError}
-			errorTitle={t('page.executionDetail.errorTitle')}
-			empty={!execution && !unified}
-			emptyTitle={t('page.executionDetail.notFound')}
-			emptyDescription={t('page.executionDetail.notFoundDesc')}
-			onretry={() => {
-				const id = page.params.id;
-				if (id) void load(id);
-			}}
-			class="h-full rounded-lg border border-border bg-card"
-		>
-			<div class="h-full overflow-hidden rounded-lg border border-border bg-card">
-				{#if unified && unified.executionType === 'agent'}
-					<SessionInspector sessionId={unified.executionId} />
-				{:else if unified && unified.executionType === 'chat'}
-					<ConversationSessionDetail sessionId={unified.executionId} shape={unified.shape} />
-				{:else if execution}
-					<ExecutionInspector
-						{execution}
-						bind:tab
-						onrefresh={() => {
-							const id = page.params.id;
-							if (id) void load(id);
-						}}
-					/>
-				{/if}
+	{#snippet toolbar()}
+		{#if unified && unified.executionType === 'agent'}
+			<div class="flex flex-wrap items-center gap-2">
+				<Select
+					bind:value={appendMode}
+					size="sm"
+					class="w-32"
+					aria-label={t('page.executionDetail.appendModeLabel')}
+					options={[
+						{ value: 'followup', label: t('domain.agentLoops.modeFollowup') },
+						{ value: 'steering', label: t('domain.agentLoops.modeSteering') },
+					]}
+				/>
+				<Input
+					size="sm"
+					class="min-w-48 flex-1"
+					bind:value={appendText}
+					placeholder={t('common.appendInput')}
+				/>
+				<Button
+					size="sm"
+					disabled={appendBusy || !appendText.trim()}
+					onclick={() => void runAppend()}
+				>
+					{t('page.executionDetail.appendAction')}
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={controlBusy}
+					onclick={() => void runConvertPending()}
+				>
+					{t('page.executionDetail.convertAction')}
+				</Button>
 			</div>
-		</PageState>
-	</div>
-</div>
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<Input
+					size="sm"
+					class="min-w-48 flex-1"
+					bind:value={dispatchPrompt}
+					placeholder={t('page.executionDetail.attachPrompt')}
+					aria-label={t('page.executionDetail.attachPrompt')}
+				/>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={dispatchBusy || !dispatchPrompt.trim() || !unified.definitionId}
+					onclick={() => unified?.definitionId && void runDispatch(unified.definitionId)}
+				>
+					{t('page.executionDetail.dispatch')}
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={attachBusy}
+					onclick={() => page.params.id && void runAttach(page.params.id)}
+				>
+					{t('page.executionDetail.attach')}
+				</Button>
+			</div>
+		{/if}
+	{/snippet}
+
+	<PageState
+		{loading}
+		error={loadError}
+		errorTitle={t('page.executionDetail.errorTitle')}
+		empty={!execution && !unified}
+		emptyTitle={t('page.executionDetail.notFound')}
+		emptyDescription={t('page.executionDetail.notFoundDesc')}
+		onretry={refresh}
+		class="h-full"
+	>
+		<div class="h-full overflow-hidden surface">
+			{#if unified && unified.executionType === 'agent'}
+				<SessionInspector sessionId={unified.executionId} />
+			{:else if unified && unified.executionType === 'chat'}
+				<ConversationSessionDetail sessionId={unified.executionId} shape={unified.shape} />
+			{:else if execution}
+				<ExecutionInspector {execution} bind:tab onrefresh={refresh} />
+			{/if}
+		</div>
+	</PageState>
+</PageShell>

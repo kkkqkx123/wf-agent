@@ -4,6 +4,8 @@
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import { t } from '#lib/i18n';
 	import type { Column } from '#lib/ui/components/table';
 	import type { ModelProfile, Provider } from '#lib/types/models';
@@ -100,6 +102,10 @@
 	];
 
 	let selectedProviderId = $state<string>('');
+
+	const providerOptions = $derived(
+		providers.map((provider) => ({ value: provider.id, label: provider.name })),
+	);
 	let discoveredModels = $state<ProviderModel[]>([]);
 
 	$effect(() => {
@@ -173,26 +179,22 @@
 			/>
 		{:else}
 			<div class="mb-3 flex flex-wrap items-center gap-2">
-				<label class="text-caption text-muted-foreground" for="model-provider-select">
-					{t('page.resources.models.selectProvider')}
-				</label>
-				<select
+				<Select
 					id="model-provider-select"
-					class="rounded-md border border-border bg-background px-2 py-1 text-caption"
+					label={t('page.resources.models.selectProvider')}
+					placeholder=""
+					options={providerOptions}
 					bind:value={selectedProviderId}
-				>
-					{#each providers as provider (provider.id)}
-						<option value={provider.id}>{provider.name}</option>
-					{/each}
-				</select>
-				<button
-					type="button"
-					class="rounded-md border border-border px-2 py-1 text-caption hover:bg-muted disabled:opacity-50"
+					class="w-56"
+				/>
+				<Button
+					size="sm"
+					variant="outline"
 					disabled={loadingModels || refreshing}
 					onclick={refreshModels}
 				>
-					{refreshing ? '…' : t('page.resources.models.refresh')}
-				</button>
+					{t('page.resources.models.refresh')}
+				</Button>
 			</div>
 
 			{#if discoveryUnsupported}
@@ -246,7 +248,9 @@
 							</p>
 						</div>
 						<div class="flex shrink-0 items-center gap-2">
-							<span class="text-caption text-muted-foreground">{provider.models} models</span>
+							<span class="text-caption text-muted-foreground">
+								{t('page.resources.models.modelCount', { count: provider.models })}
+							</span>
 							<StatusBadge status={provider.status} size="sm" />
 						</div>
 					</li>

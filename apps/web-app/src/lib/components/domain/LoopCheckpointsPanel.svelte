@@ -74,7 +74,7 @@
 		title={t('domain.loopCheckpoints.failedTitle')}
 		description={error}
 		onretry={() => void load(id)}
-		class="rounded-lg border border-border bg-card"
+		class="surface"
 	/>
 {:else}
 	<div class="mb-2 flex justify-end">

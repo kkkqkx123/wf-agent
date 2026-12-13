@@ -3,8 +3,12 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
+	import DataTable from '#lib/ui/components/DataTable.svelte';
+	import type { Column } from '#lib/ui/components/table';
 	import Select from '#lib/ui/components/Select.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
+	import KeyValueList from '#lib/components/domain/KeyValueList.svelte';
 	import { t } from '#lib/i18n';
 	import {
 		fetchProbeModels,
@@ -13,11 +17,12 @@
 		streamProbe,
 		type AssertOutcomeDto,
 		type BatchReportDto,
+		type BatchRowDto,
 		type ModelsReportDto,
 		type ProbeCaseDto,
 		type ProbeRunReportDto,
 		type ProbeVerdict,
-		type RequestEchoDto
+		type RequestEchoDto,
 	} from '#lib/services/llmConsole';
 
 	interface Props {
@@ -36,7 +41,7 @@
 	let path = $state('chat/completions');
 	let headersText = $state('');
 	let bodyText = $state(
-		'{\n  "model": "{{model}}",\n  "messages": [{ "role": "user", "content": "Reply with exactly: OK" }],\n  "max_tokens": 16\n}'
+		'{\n  "model": "{{model}}",\n  "messages": [{ "role": "user", "content": "Reply with exactly: OK" }],\n  "max_tokens": 16\n}',
 	);
 	let assertsText = $state('status == 200\njsonpath $.choices[0].message.content exists');
 	// The fixture-backed preview has no byte-stream route, so streaming is
@@ -61,6 +66,56 @@
 
 	let batchModels = $state('');
 	let batchReport = $state<BatchReportDto | null>(null);
+
+	const headerItems = $derived(
+		Object.entries(report?.response.headers ?? {}).map(([key, value]) => ({ key, value })),
+	);
+
+	// Rows carry a stable key so duplicate model entries stay distinct.
+	interface BatchRowView extends BatchRowDto {
+		rowId: string;
+	}
+
+	const batchRows = $derived<BatchRowView[]>(
+		(batchReport?.rows ?? []).map((row, index) => ({
+			...row,
+			rowId: `${index}:${row.model ?? row.endpoint ?? ''}`,
+		})),
+	);
+
+	const batchColumns: Column<BatchRowView>[] = [
+		{
+			key: 'model',
+			header: t('page.resources.probe.columnModel'),
+			text: (row) => row.model ?? row.endpoint ?? '-',
+			cellClass: 'font-mono',
+		},
+		{
+			key: 'verdict',
+			header: t('page.resources.probe.columnVerdict'),
+			cell: verdictCell,
+		},
+		{
+			key: 'status',
+			header: t('page.resources.probe.columnStatus'),
+			align: 'right',
+			text: (row) => String(row.status ?? '-'),
+			cellClass: 'tabular-nums',
+		},
+		{
+			key: 'ttft',
+			header: 'TTFT',
+			align: 'right',
+			text: (row) => String(row.ttft_ms ?? '-'),
+			cellClass: 'tabular-nums',
+		},
+		{
+			key: 'note',
+			header: t('page.resources.probe.columnNote'),
+			text: (row) => row.error ?? (row.failed_asserts ?? []).join('; '),
+			cellClass: 'text-muted-foreground',
+		},
+	];
 	let batchBusy = $state(false);
 
 	const verdictClass = $derived.by(() => {
@@ -98,8 +153,8 @@
 						endpoint: {
 							base_url: baseUrl.trim(),
 							api_key: apiKey.trim() || undefined,
-							auth_type: authType
-						}
+							auth_type: authType,
+						},
 					};
 		return {
 			target,
@@ -108,12 +163,12 @@
 				path,
 				headers: parseHeaders(headersText),
 				body: bodyText.trim() ? bodyText : undefined,
-				stream: streamEnabled
+				stream: streamEnabled,
 			},
 			asserts: assertsText
 				.split('\n')
 				.map((line) => line.trim())
-				.filter((line) => line.length > 0)
+				.filter((line) => line.length > 0),
 		};
 	}
 
@@ -145,8 +200,7 @@
 			if (streamEnabled) {
 				await streamProbe(body, (frame) => {
 					if (frame.frame === 'meta') streamEcho = frame.request;
-					else if (frame.frame === 'chunk')
-						streamChunks = [...streamChunks, frame].slice(-500);
+					else if (frame.frame === 'chunk') streamChunks = [...streamChunks, frame].slice(-500);
 					else if (frame.frame === 'done') {
 						streamVerdict = frame.verdict;
 						streamStatus = frame.status;
@@ -173,7 +227,7 @@
 				profile_id: targetMode === 'profile' ? profileId.trim() || undefined : undefined,
 				base_url: targetMode === 'adhoc' ? baseUrl.trim() : undefined,
 				api_key: targetMode === 'adhoc' ? apiKey.trim() || undefined : undefined,
-				headers: parseHeaders(headersText)
+				headers: parseHeaders(headersText),
 			});
 		} catch (error) {
 			errorMsg = error instanceof Error ? error.message : String(error);
@@ -197,7 +251,7 @@
 			batchReport = await runProbeBatch({
 				case: buildCase(),
 				matrix: { models },
-				concurrency: 4
+				concurrency: 4,
 			});
 		} catch (error) {
 			errorMsg = error instanceof Error ? error.message : String(error);
@@ -254,7 +308,7 @@
 						bind:value={authType}
 						options={['bearer', 'native', 'x-api-key', 'x-goog-api-key'].map((kind) => ({
 							value: kind,
-							label: kind
+							label: kind,
 						}))}
 						placeholder=""
 					/>
@@ -273,7 +327,7 @@
 					bind:value={method}
 					options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((verb) => ({
 						value: verb,
-						label: verb
+						label: verb,
 					}))}
 					placeholder=""
 				/>
@@ -283,15 +337,18 @@
 					placeholder={t('page.resources.probe.pathPlaceholder')}
 					bind:value={path}
 				/>
-				<label class="flex items-center gap-1 text-caption text-muted-foreground">
-					<input type="checkbox" bind:checked={streamEnabled} disabled={!streamingSupported} />
-					{t('page.resources.probe.stream')}
-				</label>
+				<Checkbox
+					bind:checked={streamEnabled}
+					disabled={!streamingSupported}
+					label={t('page.resources.probe.stream')}
+				/>
 				<Button variant="secondary" size="sm" disabled={busy} onclick={() => void send()}>
 					{busy ? t('page.resources.probe.sending') : t('page.resources.probe.send')}
 				</Button>
 				<Button variant="outline" size="sm" disabled={modelsBusy} onclick={() => void loadModels()}>
-					{modelsBusy ? t('page.resources.probe.loadingModels') : t('page.resources.probe.loadModels')}
+					{modelsBusy
+						? t('page.resources.probe.loadingModels')
+						: t('page.resources.probe.loadModels')}
 				</Button>
 			</div>
 
@@ -339,21 +396,23 @@
 					{#if report}
 						<Badge>{report.response.status}</Badge>
 						<span class="text-muted-foreground"
-							>{report.response.elapsed_ms} ms</span
+							>{t('page.resources.probe.elapsedMs', { ms: report.response.elapsed_ms })}</span
 						>
 						{#if report.response.ttft_ms}
 							<span class="text-muted-foreground"
-								>TTFT {report.response.ttft_ms} ms</span
+								>{t('page.resources.probe.ttftMs', { ms: report.response.ttft_ms })}</span
 							>
 						{/if}
-						<span class="text-muted-foreground"
-							>{report.response.body_bytes} B</span
-						>
+						<span class="text-muted-foreground">{report.response.body_bytes} B</span>
 					{:else if streamStatus !== null}
 						<Badge>{streamStatus}</Badge>
-						<span class="text-muted-foreground">{streamElapsed ?? 0} ms</span>
+						<span class="text-muted-foreground">
+							{t('page.resources.probe.elapsedMs', { ms: streamElapsed ?? 0 })}
+						</span>
 						{#if streamTtft}
-							<span class="text-muted-foreground">TTFT {streamTtft} ms</span>
+							<span class="text-muted-foreground">
+								{t('page.resources.probe.ttftMs', { ms: streamTtft })}
+							</span>
 						{/if}
 					{/if}
 				</div>
@@ -364,33 +423,26 @@
 
 				{#if report}
 					<p class="break-all font-mono text-caption text-muted-foreground">
-						{report.request.method} {report.request.url}
+						{report.request.method}
+						{report.request.url}
 					</p>
 					{#if report.response.headers}
 						<div class="max-h-40 overflow-auto rounded-md border border-border p-2">
-							<table class="w-full text-caption">
-								<tbody>
-									{#each Object.entries(report.response.headers) as [name, value] (name)}
-										<tr>
-											<td class="pr-2 font-mono text-muted-foreground">{name}</td>
-											<td class="break-all font-mono">{value}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
+							<KeyValueList items={headerItems} dense />
 						</div>
 					{/if}
 					{#if report.response.body_truncated}
 						<p class="text-caption text-warning">{t('page.resources.probe.truncated')}</p>
 					{/if}
 					<pre
-						class="max-h-80 overflow-auto rounded-md border border-border p-2 font-mono text-caption whitespace-pre-wrap">{report.response.body}</pre>
+						class="max-h-80 overflow-auto rounded-md border border-border p-2 font-mono text-caption whitespace-pre-wrap">{report
+							.response.body}</pre>
 				{:else if streamChunks.length > 0}
 					<div class="max-h-96 space-y-1 overflow-auto rounded-md border border-border p-2">
 						{#each streamChunks as chunk (chunk.seq)}
 							<div class="flex gap-2 font-mono text-caption">
 								<span class="w-16 shrink-0 text-muted-foreground"
-									>{chunk.at_ms} ms</span
+									>{t('page.resources.probe.elapsedMs', { ms: chunk.at_ms })}</span
 								>
 								<span class="break-all whitespace-pre-wrap">{chunk.text}</span>
 							</div>
@@ -398,7 +450,8 @@
 					</div>
 				{:else if streamEcho}
 					<p class="break-all font-mono text-caption text-muted-foreground">
-						{streamEcho.method} {streamEcho.url}
+						{streamEcho.method}
+						{streamEcho.url}
 					</p>
 				{:else}
 					<p class="text-caption text-muted-foreground">{t('page.resources.probe.noResponse')}</p>
@@ -485,47 +538,22 @@
 						<span class="text-warning">{t('page.resources.probe.truncated')}</span>
 					{/if}
 				</div>
-				<div class="max-h-72 overflow-auto rounded-md border border-border">
-					<table class="w-full text-caption">
-						<thead class="text-muted-foreground">
-							<tr>
-								<th class="p-2 text-left">{t('page.resources.probe.columnModel')}</th>
-								<th class="p-2 text-left">{t('page.resources.probe.columnVerdict')}</th>
-								<th class="p-2 text-right">{t('page.resources.probe.columnStatus')}</th>
-								<th class="p-2 text-right">TTFT</th>
-								<th class="p-2 text-left">{t('page.resources.probe.columnNote')}</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each batchReport.rows as row, index (index)}
-								<tr class="border-t border-border">
-									<td class="p-2 font-mono">{row.model ?? row.endpoint ?? '-'}</td>
-									<td
-										class="p-2 {row.verdict === 'passed'
-											? 'text-success'
-											: 'text-destructive'}"
-									>
-										{verdictText(row.verdict)}
-									</td>
-									<td class="p-2 text-right tabular-nums">{row.status ?? '-'}</td>
-									<td class="p-2 text-right tabular-nums">{row.ttft_ms ?? '-'}</td>
-									<td class="p-2 text-muted-foreground">
-										{row.error ?? (row.failed_asserts ?? []).join('; ')}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				<Card bodyClass="max-h-72 overflow-auto p-0">
+					<DataTable
+						columns={batchColumns}
+						rows={batchRows}
+						rowKey={(row) => row.rowId}
+						dense
+						virtualize={false}
+					/>
+				</Card>
 			{/if}
 		</div>
 	</Card>
 </div>
 
-<style>
-	/* Only the native stream checkbox remains outside atomic controls. */
-	input[type='checkbox']:focus-visible {
-		outline: 2px solid hsl(var(--ring));
-		outline-offset: 1px;
-	}
-</style>
+{#snippet verdictCell(row: BatchRowView)}
+	<span class={row.verdict === 'passed' ? 'text-success' : 'text-destructive'}>
+		{verdictText(row.verdict)}
+	</span>
+{/snippet}

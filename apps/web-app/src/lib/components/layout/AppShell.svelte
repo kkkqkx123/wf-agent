@@ -20,19 +20,9 @@
 
 	interface Props {
 		children: Snippet;
-		/** Named slots mirroring n8n BaseLayout. Absent slots fall back
-		 * to the default chrome; pass an empty snippet to hide one
-		 * (e.g. immersive canvas). `overlays` is additive: HelpModal and
-		 * the mobile nav sheet always render. */
-		header?: Snippet;
-		sidebar?: Snippet;
-		aside?: Snippet;
-		footer?: Snippet;
-		banners?: Snippet;
-		overlays?: Snippet;
 	}
 
-	let { children, header, sidebar, aside, footer, banners, overlays }: Props = $props();
+	let { children }: Props = $props();
 
 	const pathname = $derived(page.url.pathname);
 
@@ -122,46 +112,15 @@
 
 <div class="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
 	<div class="flex min-h-0 flex-1">
-		{#if sidebar}
-			{@render sidebar()}
-		{:else}
-			<div class="hidden lg:flex">
-				<Sidebar />
-			</div>
-		{/if}
+		<div class="hidden lg:flex">
+			<Sidebar />
+		</div>
 
 		<div class="flex min-w-0 flex-1 flex-col">
-			{#if banners}
-				<div role="region" aria-label={t('common.banners')}>
-					{@render banners()}
-				</div>
-			{/if}
-			{#if header}
-				{@render header()}
-			{:else}
-				<TopBar />
-			{/if}
-			<div class="flex min-h-0 flex-1">
-				<main class="min-h-0 min-w-0 flex-1 overflow-hidden">
-					{@render children()}
-				</main>
-				{#if aside}
-					<aside
-						class="hidden w-80 shrink-0 flex-col overflow-hidden border-l border-border bg-card lg:flex xl:w-96"
-					>
-						<div class="min-h-0 flex-1 overflow-y-auto">
-							{@render aside()}
-						</div>
-					</aside>
-				{/if}
-			</div>
-			{#if footer}
-				<footer
-					class="flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-card"
-				>
-					{@render footer()}
-				</footer>
-			{/if}
+			<TopBar />
+			<main class="min-h-0 min-w-0 flex-1 overflow-hidden">
+				{@render children()}
+			</main>
 		</div>
 	</div>
 	<StatusBar />
@@ -170,9 +129,6 @@
 <!-- Narrow viewports swap the rail for a drawer. -->
 <HelpModal />
 <QuickSettings />
-{#if overlays}
-	{@render overlays()}
-{/if}
 <Sheet
 	bind:open={ui.mobileNavOpen}
 	title={t('layout.appShell.navigation')}

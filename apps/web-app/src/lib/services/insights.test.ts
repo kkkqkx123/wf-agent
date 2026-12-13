@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { toIntegrationDiagnostic } from './insights';
-import type { Diagnostic } from '#lib/types/models';
 
 function entry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
@@ -65,4 +64,3 @@ describe('toIntegrationDiagnostic', () => {
 		expect(row.detail).toBe('a — b');
 	});
 });
-

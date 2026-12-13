@@ -140,7 +140,7 @@
 			icon="file"
 			title={t('domain.drafts.emptyTitle')}
 			description={t('domain.drafts.emptyDescription')}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{/each}
 </div>

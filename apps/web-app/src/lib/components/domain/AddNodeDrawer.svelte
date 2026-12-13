@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import type { CanvasPosition } from '#lib/components/domain/GraphCanvas.svelte';
 	import { DEFAULT_NODE_TYPE, isBuiltinNodeType, normalizeNodeType } from '#lib/graph/node-kind';
 	import { listNodeTemplates, type NodeTemplateSummary } from '#lib/services/node-templates';
@@ -187,12 +188,12 @@
 				size={15}
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
-			<input
-				bind:this={searchInput}
+			<Input
+				bind:element={searchInput}
 				bind:value={query}
 				placeholder={t('domain.addNode.searchPlaceholder')}
 				aria-label={t('domain.addNode.searchPlaceholder')}
-				class="h-9 w-full rounded-md border border-input bg-card pl-8 pr-2 text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				class="pl-8"
 			/>
 		</div>
 		{#if position}
@@ -275,7 +276,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label={t('domain.addNode.title')}
-			class="absolute overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-popover"
+			class="absolute overflow-hidden surface-float rounded-xl"
 			style:left={`${anchored.left}px`}
 			style:top={`${anchored.top}px`}
 			style:width={`${anchored.width}px`}

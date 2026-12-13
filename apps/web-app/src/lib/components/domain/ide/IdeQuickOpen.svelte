@@ -279,7 +279,7 @@
 		}}
 	>
 		<div
-			class="animate-ide-pop w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-popover"
+			class="animate-ide-pop w-full max-w-xl overflow-hidden surface-float rounded-xl"
 			role="dialog"
 			aria-modal="true"
 			aria-label={t('page.ide.quickOpenTitle')}
@@ -303,7 +303,7 @@
 				<kbd
 					class="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground"
 				>
-					Esc
+					{t('common.esc')}
 				</kbd>
 			</div>
 

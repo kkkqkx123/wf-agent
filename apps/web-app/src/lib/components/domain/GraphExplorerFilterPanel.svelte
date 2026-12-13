@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
@@ -50,11 +51,10 @@
 			<label
 				class="flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2 py-1 text-caption"
 			>
-				<input
-					type="checkbox"
+				<Checkbox
+					hideLabel
 					checked={!filter.hiddenKinds.includes(kind)}
 					onchange={() => ontogglekind?.(kind)}
-					class="accent-current"
 				/>
 				<span class="font-mono">{kind}</span>
 			</label>

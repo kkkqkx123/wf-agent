@@ -8,6 +8,8 @@
 		size?: 'sm' | 'md';
 		label?: string;
 		placeholder?: string | (() => string);
+		/** Underlying element for imperative focus and selection. */
+		element?: HTMLInputElement | null;
 		class?: string;
 	}
 
@@ -19,6 +21,7 @@
 		label,
 		placeholder,
 		id = generatedId,
+		element = $bindable(null),
 		class: className = '',
 		...rest
 	}: Props = $props();
@@ -27,6 +30,7 @@
 {#snippet control()}
 	<input
 		{id}
+		bind:this={element}
 		bind:value
 		placeholder={typeof placeholder === 'function' ? placeholder() : placeholder}
 		class={cn(

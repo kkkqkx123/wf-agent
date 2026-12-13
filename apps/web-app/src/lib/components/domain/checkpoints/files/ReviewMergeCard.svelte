@@ -3,6 +3,7 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import {
 		submitForReview,
@@ -230,21 +231,17 @@
 				</legend>
 				<div class="mt-1 flex flex-wrap gap-x-3 gap-y-1">
 					{#each featureNames as name (name)}
-						<label class="flex items-center gap-1.5 text-caption">
-							<input
-								type="checkbox"
-								value={name}
-								checked={mergeTargets.includes(name)}
-								onchange={(event: Event) => {
-									const checked = (event.target as HTMLInputElement).checked;
-									mergeTargets = checked
-										? [...mergeTargets, name]
-										: mergeTargets.filter((item) => item !== name);
-								}}
-								class="accent-primary"
-							/>
-							<span class="font-mono">{name}</span>
-						</label>
+						<Checkbox
+							value={name}
+							checked={mergeTargets.includes(name)}
+							label={name}
+							class="font-mono"
+							onchange={(checked) => {
+								mergeTargets = checked
+									? [...mergeTargets, name]
+									: mergeTargets.filter((item) => item !== name);
+							}}
+						/>
 					{/each}
 				</div>
 			</fieldset>

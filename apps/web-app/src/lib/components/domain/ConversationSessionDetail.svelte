@@ -13,6 +13,7 @@
 	import LoopMessageAnchor from '#lib/components/domain/LoopMessageAnchor.svelte';
 	import type { LoopMessage, SessionShape } from '#lib/types/models';
 	import { TreeSessionStore } from '#lib/chat/tree-session.svelte';
+	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -31,6 +32,12 @@
 	let error = $state('');
 	let loading = $state(true);
 	let tab = $state<'overview' | 'messages' | 'tree'>('overview');
+
+	const tabItems = $derived([
+		{ id: 'overview', label: t('domain.sessionDetail.tabOverview') },
+		{ id: 'messages', label: t('domain.sessionDetail.tabMessages') },
+		...(isTree ? [{ id: 'tree', label: t('domain.sessionDetail.tabTree') }] : []),
+	]);
 
 	$effect(() => {
 		if (tab === 'overview' && isTree) tab = 'tree';
@@ -69,36 +76,13 @@
 
 <div class="flex h-full min-h-0 flex-col">
 	<div class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-		<button
-			type="button"
-			class="rounded-md px-2 py-1 text-caption {tab === 'overview'
-				? 'bg-[hsl(var(--state-selected))] font-medium'
-				: 'text-muted-foreground hover:text-foreground'}"
-			onclick={() => (tab = 'overview')}
-		>
-			Overview
-		</button>
-		<button
-			type="button"
-			class="rounded-md px-2 py-1 text-caption {tab === 'messages'
-				? 'bg-[hsl(var(--state-selected))] font-medium'
-				: 'text-muted-foreground hover:text-foreground'}"
-			onclick={() => (tab = 'messages')}
-		>
-			Messages
-		</button>
-		{#if isTree}
-			<button
-				type="button"
-				class="rounded-md px-2 py-1 text-caption {tab === 'tree'
-					? 'bg-[hsl(var(--state-selected))] font-medium'
-					: 'text-muted-foreground hover:text-foreground'}"
-				onclick={() => (tab = 'tree')}
-			>
-				Tree
-			</button>
-		{/if}
-		<span class="flex-1"></span>
+		<Segmented
+			items={tabItems}
+			value={tab}
+			size="sm"
+			class="flex-1 border-b-0"
+			onchange={(id) => (tab = id as typeof tab)}
+		/>
 		{#if loading}
 			<span class="text-caption text-muted-foreground">{t('common.loading')}</span>
 		{/if}

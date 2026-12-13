@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
@@ -144,14 +145,19 @@
 			/>
 		</div>
 		<div class="shrink-0 border-b border-border p-2">
-			<div class="flex items-center gap-1.5 rounded-md border border-input bg-card px-2">
-				<Icon name="search" size={13} class="shrink-0 text-muted-foreground" />
-				<input
-					bind:this={searchBox}
+			<div class="relative flex items-center gap-1.5">
+				<Icon
+					name="search"
+					size={13}
+					class="pointer-events-none absolute left-2 shrink-0 text-muted-foreground"
+				/>
+				<Input
+					bind:element={searchBox}
 					bind:value={query}
+					size="sm"
 					placeholder={t('chat.sessionRail.searchPlaceholder')}
 					aria-label={t('chat.sessionRail.searchPlaceholder')}
-					class="min-w-0 flex-1 bg-transparent py-1.5 text-body placeholder:text-muted-foreground focus:outline-none"
+					class="pr-7 pl-7"
 				/>
 				{#if query}
 					<button

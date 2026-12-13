@@ -3,7 +3,6 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
@@ -11,7 +10,7 @@
 	import DataTable from '#lib/ui/components/DataTable.svelte';
 	import type { PluginBackendStatusDto } from '#lib/services/insights';
 	import type { Column } from '#lib/ui/components/table';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import {
@@ -29,7 +28,13 @@
 		runQuery,
 		type DeadLetterFile,
 	} from '#lib/services/insights';
-	import type { AuditReport, Diagnostic, ErrorAnalysis, PerfNode, QueryResult } from '#lib/types/models';
+	import type {
+		AuditReport,
+		Diagnostic,
+		ErrorAnalysis,
+		PerfNode,
+		QueryResult,
+	} from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { message, t } from '#lib/i18n';
 	import {
@@ -414,284 +419,288 @@
 	const segmentCopy = $derived(emptyCopyFor(tab));
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.insights.title')}>
-		{#snippet actions()}
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-			<Button variant="outline" size="sm" onclick={() => void exportAdhocQuery()}>
-				<Icon name="download" size={13} />
-				Export
-			</Button>
-		{/snippet}
-	</PageHeader>
+<PageShell
+	title={t('page.insights.title')}
+	contentId="insights-panel"
+	{refreshing}
+	onrefresh={() => void reload()}
+>
+	{#snippet actions()}
+		<Button variant="outline" size="sm" onclick={() => void exportAdhocQuery()}>
+			<Icon name="download" size={13} />
+			{t('page.insights.export')}
+		</Button>
+	{/snippet}
 
-	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="insights-panel" />
+	{#snippet tabs(panelId: string)}
+		<Segmented items={TABS} bind:value={tab} {panelId} />
+	{/snippet}
 
-	<div
-		id="insights-panel"
-		role="tabpanel"
-		aria-label={t('page.insights.sections')}
-		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
-	>
-		{#if tab === 'query'}
-			<div class="space-y-3">
-				<Card title={t('page.insights.adhocQuery')}>
-					<Textarea bind:value={statement} class="min-h-28 font-mono text-caption" />
-					<p class="mt-1 text-micro text-muted-foreground">
-						The statement box is a local draft. The query endpoint takes structured filters, so Run
-						executes the default execution scope and reports that scope only until statement
-						execution lands.
-					</p>
-					<div class="mt-2 flex items-center gap-2">
-						<Button size="sm" disabled={queryBusy} onclick={() => void runAdhocQuery()}>
-							<Icon name="play" size={13} />
-							{queryBusy ? t('page.insights.running') : t('page.insights.runQuery')}
-						</Button>
-						<Button variant="ghost" size="sm" onclick={() => (statement = '')}
-							>{t('page.insights.clear')}</Button
-						>
-						<span class="ml-auto text-micro tabular-nums text-muted-foreground">
-							{queryResult.elapsedMs} ms
-							{queryResult.truncated ? '· truncated' : ''}
-						</span>
-					</div>
-				</Card>
-
-				<Card
-					title={t('page.insights.result')}
-					description="{formatNumber(queryResult.rows.length)} rows"
-					bodyClass="p-0"
-				>
-					<PageState
-						loading={queryBusy}
-						error={queryError}
-						empty={queryResult.rows.length === 0}
-						emptyTitle={t('page.insights.noRows')}
-						emptyDescription={t('page.insights.runDefaultScope')}
+	{#if tab === 'query'}
+		<div class="space-y-3">
+			<Card title={t('page.insights.adhocQuery')}>
+				<Textarea bind:value={statement} class="min-h-28 font-mono text-caption" />
+				<p class="mt-1 text-micro text-muted-foreground">
+					{t('page.insights.statementDraftNote')}
+				</p>
+				<div class="mt-2 flex items-center gap-2">
+					<Button size="sm" disabled={queryBusy} onclick={() => void runAdhocQuery()}>
+						<Icon name="play" size={13} />
+						{queryBusy ? t('page.insights.running') : t('page.insights.runQuery')}
+					</Button>
+					<Button variant="ghost" size="sm" onclick={() => (statement = '')}
+						>{t('page.insights.clear')}</Button
 					>
-						<DataTable
-							columns={rowColumns}
-							rows={queryResult.rows}
-							rowKey={(row) =>
-								String(row.execution_id ?? row.id ?? JSON.stringify(row).slice(0, 48))}
-							dense
-						/>
-					</PageState>
-				</Card>
-			</div>
-		{:else}
-			<PageState
-				{loading}
-				error={loadError}
-				empty={segmentEmpty}
-				emptyTitle={segmentCopy.title}
-				emptyDescription={segmentCopy.description}
-				onretry={() => void reload()}
+					<span class="ml-auto text-micro tabular-nums text-muted-foreground">
+						{t('page.insights.elapsedMs', { ms: queryResult.elapsedMs })}
+						{queryResult.truncated ? ` · ${t('page.insights.truncated')}` : ''}
+					</span>
+				</div>
+			</Card>
+
+			<Card
+				title={t('page.insights.result')}
+				description={t('page.insights.rowCount', { count: formatNumber(queryResult.rows.length) })}
+				bodyClass="p-0"
 			>
-				{#if tab === 'audit'}
-					<Card title={t('page.insights.auditReports')} bodyClass="p-0">
-						<DataTable
-							columns={auditColumns}
-							rows={auditReports}
-							rowKey={(row) => row.id}
-							emptyDescription={t('page.insights.auditNoAggregator')}
-						/>
-					</Card>
-					<div class="mt-3 flex flex-wrap gap-2">
-						{#each auditReports.slice(0, 3) as report (report.id)}
-							<Card class="min-w-56 flex-1" title={report.executionId}>
-								<div class="flex items-center justify-between gap-2">
-									<StatusBadge status={report.status} size="sm" />
-									<span class="text-micro text-muted-foreground">
-										{formatRelativeTime(report.generatedAt)}
-									</span>
-								</div>
-								<p class="mt-2 text-caption text-muted-foreground">
-									{formatNumber(report.nodes)} nodes · {formatNumber(report.toolCalls)} tool calls
-								</p>
-								{#snippet footer()}
-									<Button variant="ghost" size="sm" href="/insights"
-										>{t('page.insights.openReport')}</Button
+				<PageState
+					loading={queryBusy}
+					error={queryError}
+					empty={queryResult.rows.length === 0}
+					emptyTitle={t('page.insights.noRows')}
+					emptyDescription={t('page.insights.runDefaultScope')}
+					skeleton="table"
+					panel={false}
+				>
+					<DataTable
+						columns={rowColumns}
+						rows={queryResult.rows}
+						rowKey={(row) => String(row.execution_id ?? row.id ?? JSON.stringify(row).slice(0, 48))}
+						dense
+					/>
+				</PageState>
+			</Card>
+		</div>
+	{:else}
+		<PageState
+			{loading}
+			error={loadError}
+			empty={segmentEmpty}
+			emptyTitle={segmentCopy.title}
+			emptyDescription={segmentCopy.description}
+			skeleton="table"
+			onretry={() => void reload()}
+		>
+			{#if tab === 'audit'}
+				<Card title={t('page.insights.auditReports')} bodyClass="p-0">
+					<DataTable
+						columns={auditColumns}
+						rows={auditReports}
+						rowKey={(row) => row.id}
+						emptyDescription={t('page.insights.auditNoAggregator')}
+					/>
+				</Card>
+				<div class="mt-3 flex flex-wrap gap-2">
+					{#each auditReports.slice(0, 3) as report (report.id)}
+						<Card class="min-w-56 flex-1" title={report.executionId}>
+							<div class="flex items-center justify-between gap-2">
+								<StatusBadge status={report.status} size="sm" />
+								<span class="text-micro text-muted-foreground">
+									{formatRelativeTime(report.generatedAt)}
+								</span>
+							</div>
+							<p class="mt-2 text-caption text-muted-foreground">
+								{t('page.insights.nodeToolCalls', {
+									nodes: formatNumber(report.nodes),
+									toolCalls: formatNumber(report.toolCalls),
+								})}
+							</p>
+							{#snippet footer()}
+								<Button variant="ghost" size="sm" href="/insights"
+									>{t('page.insights.openReport')}</Button
+								>
+							{/snippet}
+						</Card>
+					{/each}
+				</div>
+			{:else if tab === 'errors'}
+				<Card title={t('page.insights.errorAnalysis')} bodyClass="p-0">
+					<DataTable
+						columns={errorColumns}
+						rows={errorAnalyses}
+						rowKey={(row) => row.id}
+						emptyDescription={t('page.insights.errorNoAggregator')}
+					/>
+				</Card>
+				<div class="mt-3 grid gap-3 lg:grid-cols-2">
+					{#each errorAnalyses.slice(0, 2) as error (error.id)}
+						<Card title={error.category}>
+							{#snippet actions()}
+								<StatusBadge status={error.status} size="sm" />
+							{/snippet}
+							<p class="text-caption">{error.rootCause}</p>
+							<div class="mt-2 flex flex-wrap items-center gap-1.5">
+								{#if error.similar.length > 0}
+									<span class="text-micro text-muted-foreground"
+										>{t('page.insights.similarLabel')}</span
 									>
-								{/snippet}
-							</Card>
-						{/each}
-					</div>
-				{:else if tab === 'errors'}
-					<Card title={t('page.insights.errorAnalysis')} bodyClass="p-0">
-						<DataTable
-							columns={errorColumns}
-							rows={errorAnalyses}
-							rowKey={(row) => row.id}
-							emptyDescription={t('page.insights.errorNoAggregator')}
-						/>
-					</Card>
-					<div class="mt-3 grid gap-3 lg:grid-cols-2">
-						{#each errorAnalyses.slice(0, 2) as error (error.id)}
-							<Card title={error.category}>
-								{#snippet actions()}
-									<StatusBadge status={error.status} size="sm" />
-								{/snippet}
-								<p class="text-caption">{error.rootCause}</p>
-								<div class="mt-2 flex flex-wrap items-center gap-1.5">
-									{#if error.similar.length > 0}
-										<span class="text-micro text-muted-foreground"
-											>{t('page.insights.similarLabel')}</span
-										>
-										{#each error.similar as id (id)}
-											<Badge variant="outline">{id}</Badge>
-										{/each}
-									{:else}
-										<span class="text-micro text-muted-foreground"
-											>{t('page.insights.noSimilarErrors')}</span
-										>
-									{/if}
-								</div>
-							</Card>
-						{/each}
-					</div>
-				{:else if tab === 'integrations'}
-					<Card
-						title={t('page.insights.integrations')}
-						description={t('page.insights.integrationsDesc')}
-						bodyClass="p-0"
-					>
-						<DataTable
-							columns={integrationColumns}
-							rows={integrationRows}
-							rowKey={(row) => row.name}
-							dense
-						/>
-					</Card>
-					{#if pluginBackends.length > 0}
-						<Card
-							title={t('page.insights.pluginBackends')}
-							description="{formatNumber(pluginBackends.length)} backends"
-							bodyClass="p-0"
-						>
-							<div class="divide-y">
-								{#each pluginBackends as backend (`${backend.plugin_id}/${backend.backend}`)}
-									<div class="flex flex-wrap items-center gap-2 p-3">
-										<span class="font-mono text-caption">
-											{backend.plugin_id}/{backend.backend}
-										</span>
-										<Badge variant={backend.running ? 'neutral' : 'warning'}>
-											{backend.running
-												? t('page.insights.pluginBackendRunning')
-												: t('page.insights.pluginBackendStopped')}
-										</Badge>
-										<span class="ml-auto truncate font-mono text-micro text-muted-foreground">
-											{backend.transport}
-											{backend.endpoint ?? ''}
-										</span>
-									</div>
-								{/each}
+									{#each error.similar as id (id)}
+										<Badge variant="outline">{id}</Badge>
+									{/each}
+								{:else}
+									<span class="text-micro text-muted-foreground"
+										>{t('page.insights.noSimilarErrors')}</span
+									>
+								{/if}
 							</div>
 						</Card>
-					{/if}
+					{/each}
+				</div>
+			{:else if tab === 'integrations'}
+				<Card
+					title={t('page.insights.integrations')}
+					description={t('page.insights.integrationsDesc')}
+					bodyClass="p-0"
+				>
+					<DataTable
+						columns={integrationColumns}
+						rows={integrationRows}
+						rowKey={(row) => row.name}
+						dense
+					/>
+				</Card>
+				{#if pluginBackends.length > 0}
 					<Card
-						title={t('page.insights.deadLetters')}
-						description="{formatNumber(deadLetters.length)} files"
+						title={t('page.insights.pluginBackends')}
+						description={t('page.insights.backendCount', {
+							count: formatNumber(pluginBackends.length),
+						})}
 						bodyClass="p-0"
 					>
-						{#if deadLetters.length === 0}
-							<p class="p-4 text-caption text-muted-foreground">
-								{t('page.insights.noDeadLetters')}
-							</p>
-						{:else}
-							<div class="divide-y">
-								{#each deadLetters as file (file.file_path)}
-									<div class="flex flex-wrap items-center gap-2 p-3">
-										<span class="truncate font-mono text-caption">{file.file_path}</span>
-										<span class="shrink-0 text-micro text-muted-foreground">
-											{formatRelativeTime(file.updated_at)} · v{file.version}
-										</span>
-										<div class="ml-auto flex flex-wrap items-center gap-1.5">
-											{#each file.modules as entry (entry.module)}
-												<Badge variant={entry.acknowledged ? 'neutral' : 'warning'}>
-													{entry.module}{entry.acknowledged ? ' · ack' : ''}
-												</Badge>
-											{/each}
-											<Button
-												variant="outline"
-												size="sm"
-												disabled={maintenanceBusy}
-												onclick={() => void retryDeadLetterFiles([file.file_path])}
-											>
-												{t('page.insights.retry')}
-											</Button>
-											<Button
-												variant="ghost"
-												size="sm"
-												disabled={maintenanceBusy}
-												onclick={() => void acknowledgeDeadLetterFile(file)}
-											>
-												{t('page.insights.acknowledge')}
-											</Button>
-										</div>
-									</div>
-								{/each}
-							</div>
-						{/if}
-						{#snippet footer()}
-							<div class="flex items-center gap-2">
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={maintenanceBusy}
-									onclick={() => void retryDeadLetterFiles([])}
-								>
-									{t('page.insights.retryAll')}
-								</Button>
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={maintenanceBusy}
-									onclick={() => void runReindex()}
-								>
-									{t('page.insights.reindex')}
-								</Button>
-							</div>
-						{/snippet}
-					</Card>
-				{:else}
-					<Card title={t('page.insights.nodePerformance')}>
-						<ul class="space-y-3">
-							{#each perfNodes as node (node.node)}
-								<li>
-									<div class="flex items-center justify-between gap-3 text-caption">
-										<span class="truncate font-mono">{node.node}</span>
-										<span class="shrink-0 tabular-nums text-muted-foreground">
-											{formatDuration(node.avgMs)} avg · {formatDuration(node.p95Ms)} p95
-										</span>
-									</div>
-									<div class="mt-1 flex items-center gap-2">
-										<span class="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-											<span
-												class="block h-full rounded-full bg-chart-1"
-												style:width="{node.share * 100}%"
-											></span>
-										</span>
-										<span
-											class="w-10 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
-										>
-											{Math.round(node.share * 100)}%
-										</span>
-									</div>
-								</li>
+						<div class="divide-y">
+							{#each pluginBackends as backend (`${backend.plugin_id}/${backend.backend}`)}
+								<div class="flex flex-wrap items-center gap-2 p-3">
+									<span class="font-mono text-caption">
+										{backend.plugin_id}/{backend.backend}
+									</span>
+									<Badge variant={backend.running ? 'neutral' : 'warning'}>
+										{backend.running
+											? t('page.insights.pluginBackendRunning')
+											: t('page.insights.pluginBackendStopped')}
+									</Badge>
+									<span class="ml-auto truncate font-mono text-micro text-muted-foreground">
+										{backend.transport}
+										{backend.endpoint ?? ''}
+									</span>
+								</div>
 							{/each}
-						</ul>
+						</div>
 					</Card>
 				{/if}
-			</PageState>
-		{/if}
-	</div>
-</div>
+				<Card
+					title={t('page.insights.deadLetters')}
+					description={t('page.insights.fileCount', {
+						count: formatNumber(deadLetters.length),
+					})}
+					bodyClass="p-0"
+				>
+					{#if deadLetters.length === 0}
+						<p class="p-4 text-caption text-muted-foreground">
+							{t('page.insights.noDeadLetters')}
+						</p>
+					{:else}
+						<div class="divide-y">
+							{#each deadLetters as file (file.file_path)}
+								<div class="flex flex-wrap items-center gap-2 p-3">
+									<span class="truncate font-mono text-caption">{file.file_path}</span>
+									<span class="shrink-0 text-micro text-muted-foreground">
+										{formatRelativeTime(file.updated_at)} · v{file.version}
+									</span>
+									<div class="ml-auto flex flex-wrap items-center gap-1.5">
+										{#each file.modules as entry (entry.module)}
+											<Badge variant={entry.acknowledged ? 'neutral' : 'warning'}>
+												{entry.module}{entry.acknowledged
+													? ` · ${t('page.insights.acknowledged')}`
+													: ''}
+											</Badge>
+										{/each}
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={maintenanceBusy}
+											onclick={() => void retryDeadLetterFiles([file.file_path])}
+										>
+											{t('page.insights.retry')}
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											disabled={maintenanceBusy}
+											onclick={() => void acknowledgeDeadLetterFile(file)}
+										>
+											{t('page.insights.acknowledge')}
+										</Button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+					{#snippet footer()}
+						<div class="flex items-center gap-2">
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={maintenanceBusy}
+								onclick={() => void retryDeadLetterFiles([])}
+							>
+								{t('page.insights.retryAll')}
+							</Button>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={maintenanceBusy}
+								onclick={() => void runReindex()}
+							>
+								{t('page.insights.reindex')}
+							</Button>
+						</div>
+					{/snippet}
+				</Card>
+			{:else}
+				<Card title={t('page.insights.nodePerformance')}>
+					<ul class="space-y-3">
+						{#each perfNodes as node (node.node)}
+							<li>
+								<div class="flex items-center justify-between gap-3 text-caption">
+									<span class="truncate font-mono">{node.node}</span>
+									<span class="shrink-0 tabular-nums text-muted-foreground">
+										{t('page.insights.avgP95', {
+											avg: formatDuration(node.avgMs),
+											p95: formatDuration(node.p95Ms),
+										})}
+									</span>
+								</div>
+								<div class="mt-1 flex items-center gap-2">
+									<span class="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+										<span
+											class="block h-full rounded-full bg-chart-1"
+											style:width="{node.share * 100}%"
+										></span>
+									</span>
+									<span
+										class="w-10 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
+									>
+										{Math.round(node.share * 100)}%
+									</span>
+								</div>
+							</li>
+						{/each}
+					</ul>
+				</Card>
+			{/if}
+		</PageState>
+	{/if}
+</PageShell>
 
 {#snippet integrationStatusCell(row: Diagnostic)}
 	<StatusBadge status={row.status} size="sm" />

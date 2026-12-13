@@ -67,7 +67,7 @@
 		title={t('domain.loopVariables.failedTitle')}
 		description={error}
 		onretry={() => void load(id)}
-		class="rounded-lg border border-border bg-card"
+		class="surface"
 	/>
 {:else}
 	<Card title={t('domain.history.variables')} bodyClass="p-0">

@@ -26,7 +26,7 @@
 	>
 		{#each toasts.items as toast (toast.id)}
 			<div
-				class="animate-toast-in pointer-events-auto flex items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 shadow-popover"
+				class="animate-toast-in pointer-events-auto flex items-start gap-2 surface-float px-3 py-2.5"
 				role="status"
 			>
 				<Icon

@@ -101,20 +101,20 @@
 
 <div class={cn('space-y-2.5', className)}>
 	{#if loading}
-		<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
+		<Skeleton lines={5} class="surface p-4" />
 	{:else if error}
 		<ErrorState
 			title={t('domain.nodeTrace.failedTitle')}
 			description={error}
 			onretry={() => onretry?.()}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else if traces.length === 0}
 		<EmptyState
 			icon="activity"
 			title={t('domain.nodeTrace.emptyTitle')}
 			description={t('domain.nodeTrace.emptyDescription')}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<div class="flex flex-wrap items-center gap-2">

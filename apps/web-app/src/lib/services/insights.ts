@@ -283,9 +283,7 @@ export function toIntegrationDiagnostic(item: IntegrationStatusDto): Diagnostic 
  * instead of recombining /health and the code-context diagnostic.
  */
 export async function listIntegrationStatus(): Promise<Diagnostic[]> {
-	const report = await call<IntegrationReportDto | null>(
-		client.GET('/api/v1/system/integrations'),
-	);
+	const report = await call<IntegrationReportDto | null>(client.GET('/api/v1/system/integrations'));
 	const items = Array.isArray(report?.items) ? report.items : [];
 	return items.map(toIntegrationDiagnostic);
 }
@@ -295,9 +293,7 @@ export async function listIntegrationStatus(): Promise<Diagnostic[]> {
  * published them; empty while no plugin backend is active.
  */
 export async function listPluginBackends(): Promise<PluginBackendStatusDto[]> {
-	const report = await call<IntegrationReportDto | null>(
-		client.GET('/api/v1/system/integrations'),
-	);
+	const report = await call<IntegrationReportDto | null>(client.GET('/api/v1/system/integrations'));
 	return Array.isArray(report?.plugin_backends) ? report.plugin_backends : [];
 }
 

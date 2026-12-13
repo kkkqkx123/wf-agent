@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import PageState from '#lib/components/layout/PageState.svelte';
+	import RefreshButton from '#lib/components/layout/RefreshButton.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
@@ -533,21 +534,13 @@
 				{ide.root || t('page.ide.title')}
 			</span>
 		</span>
-		{#if refreshing}
-			<Icon name="loader" size={12} class="shrink-0 animate-spin text-muted-foreground" />
-		{/if}
 		{#if ide.dirtyPaths.length > 0}
 			<Badge variant="warning">
 				{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}
 			</Badge>
 		{/if}
 		<div class="ml-auto flex items-center gap-0.5">
-			<IconButton
-				icon="refresh"
-				label={t('common.refresh')}
-				compact
-				onclick={() => void reload()}
-			/>
+			<RefreshButton {refreshing} compact onclick={() => void reload()} />
 			<IconButton
 				icon="panel-left"
 				label={t('page.ide.sidebarFiles')}
@@ -595,7 +588,7 @@
 				<div class="flex min-h-0 flex-1 p-1.5">
 					{#if ide.sidebarOpen}
 						<aside
-							class="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island max-md:hidden"
+							class="flex shrink-0 flex-col overflow-hidden surface-island max-md:hidden"
 							style="width: {ide.sidebarWidth}px"
 						>
 							{@render sidebar()}
@@ -610,7 +603,7 @@
 						/>
 					{/if}
 					<section
-						class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island"
+						class="flex min-w-0 flex-1 flex-col overflow-hidden surface-island"
 						role="presentation"
 						ondragover={onEditorDragOver}
 						ondrop={(e) => void onEditorDrop(e)}
@@ -675,7 +668,7 @@
 							onReset={() => ide.resetHistoryWidth()}
 						/>
 						<aside
-							class="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-island max-md:hidden"
+							class="flex shrink-0 flex-col overflow-hidden surface-island max-md:hidden"
 							style="width: {ide.historyWidth}px"
 						>
 							<IdeHistoryPanel
@@ -687,7 +680,7 @@
 				</div>
 				<!-- Keep the terminal mounted while hidden so open sessions and sockets survive toggling. -->
 				<div
-					class="mx-1.5 mb-1.5 shrink-0 overflow-hidden rounded-lg border border-border bg-card shadow-island {ide.terminalOpen
+					class="mx-1.5 mb-1.5 shrink-0 overflow-hidden surface-island {ide.terminalOpen
 						? ''
 						: 'hidden'}"
 				>

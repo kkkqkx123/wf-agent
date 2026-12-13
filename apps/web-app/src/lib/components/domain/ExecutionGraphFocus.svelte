@@ -83,9 +83,7 @@
 		aria-modal="true"
 		aria-label={title}
 	>
-		<div
-			class="surface-float flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
-		>
+		<div class="surface-float flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden">
 			<header class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
 				<h2 class="min-w-0 truncate text-title font-semibold">{title}</h2>
 				{#if status}

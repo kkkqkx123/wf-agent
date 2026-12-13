@@ -74,7 +74,7 @@
 			icon="git-commit"
 			title={t('domain.hierarchyTree.emptyTitle')}
 			description={t('domain.hierarchyTree.emptyDescription')}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<div class="flex flex-wrap items-center gap-2">
@@ -93,7 +93,7 @@
 			{/if}
 		</div>
 
-		<ul class="divide-y divide-border rounded-lg border border-border bg-card">
+		<ul class="divide-y divide-border surface">
 			{#each visible as row (row.node.executionId)}
 				{@const selected = row.node.executionId === currentId}
 				<li

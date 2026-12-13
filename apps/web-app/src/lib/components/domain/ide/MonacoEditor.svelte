@@ -21,6 +21,7 @@
 	import { ide } from '#lib/stores/ide.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import { t } from '#lib/i18n';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
 
 	interface Props {
 		filePath: string;
@@ -384,15 +385,16 @@
 
 {#if loading}
 	<div class="flex h-full items-center justify-center text-caption text-muted-foreground">
-		Loading editor…
+		{t('domain.ide.loadingEditor')}
 	</div>
 {:else if failed}
-	<textarea
-		class="h-full min-h-64 w-full resize-none rounded-md border border-input bg-card p-3 font-mono text-body"
+	<Textarea
+		class="h-full min-h-64 resize-none p-3 font-mono"
 		bind:value={textareaValue}
 		readonly={readOnly}
 		spellcheck={false}
-		oninput={(e) => onChange?.((e.target as HTMLTextAreaElement).value)}></textarea>
+		oninput={(e) => onChange?.((e.target as HTMLTextAreaElement).value)}
+	/>
 {:else}
 	<div class="flex h-full min-h-0 flex-col">
 		{#if mountError}

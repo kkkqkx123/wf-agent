@@ -3,12 +3,11 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 
 	import {
@@ -236,64 +235,57 @@
 	);
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.checkpoints.title')}>
-		{#snippet actions()}
-			<Badge variant={checkpointStore.liveState === 'open' ? 'success' : 'neutral'}>
-				{liveLabel}
-			</Badge>
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-			<Button
-				size="sm"
-				disabled={checkpointStore.busy}
-				onclick={() => {
-					if (!fileWorkspace.actor) fileWorkspace.setActor('manual');
-					createOpen = true;
-				}}
-			>
-				<Icon name="plus" size={13} />
-				{t('page.checkpoints.createCheckpoint')}
-			</Button>
-		{/snippet}
-	</PageHeader>
-
-	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="checkpoints-panel" />
-
-	<div
-		id="checkpoints-panel"
-		role="tabpanel"
-		aria-label={t('page.checkpoints.sections')}
-		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
-	>
-		<PageState
-			{loading}
-			error={loadError}
-			empty={segmentEmpty}
-			emptyTitle={segmentCopy.title}
-			emptyDescription={segmentCopy.description}
-			onretry={() => void reload()}
+<PageShell
+	title={t('page.checkpoints.title')}
+	contentId="checkpoints-panel"
+	{refreshing}
+	onrefresh={() => void reload()}
+>
+	{#snippet actions()}
+		<Badge variant={checkpointStore.liveState === 'open' ? 'success' : 'neutral'}>
+			{liveLabel}
+		</Badge>
+		<Button
+			size="sm"
+			disabled={checkpointStore.busy}
+			onclick={() => {
+				if (!fileWorkspace.actor) fileWorkspace.setActor('manual');
+				createOpen = true;
+			}}
 		>
-			{#if tab === 'chain'}
-				{#await import('#lib/components/domain/checkpoints/ChainSection.svelte') then module}
-					<module.default {chain} />
-				{/await}
-			{:else if tab === 'files'}
-				{#await import('#lib/components/domain/checkpoints/FilesSection.svelte') then module}
-					<module.default />
-				{/await}
-			{:else}
-				{#await import('#lib/components/domain/checkpoints/ApprovalsSection.svelte') then module}
-					<module.default {approvals} onremove={removeApprovals} />
-				{/await}
-			{/if}
-		</PageState>
-	</div>
-</div>
+			<Icon name="plus" size={13} />
+			{t('page.checkpoints.createCheckpoint')}
+		</Button>
+	{/snippet}
+
+	{#snippet tabs(panelId: string)}
+		<Segmented items={TABS} bind:value={tab} {panelId} />
+	{/snippet}
+
+	<PageState
+		{loading}
+		error={loadError}
+		empty={segmentEmpty}
+		emptyTitle={segmentCopy.title}
+		emptyDescription={segmentCopy.description}
+		skeleton="cards"
+		onretry={() => void reload()}
+	>
+		{#if tab === 'chain'}
+			{#await import('#lib/components/domain/checkpoints/ChainSection.svelte') then module}
+				<module.default {chain} />
+			{/await}
+		{:else if tab === 'files'}
+			{#await import('#lib/components/domain/checkpoints/FilesSection.svelte') then module}
+				<module.default />
+			{/await}
+		{:else}
+			{#await import('#lib/components/domain/checkpoints/ApprovalsSection.svelte') then module}
+				<module.default {approvals} onremove={removeApprovals} />
+			{/await}
+		{/if}
+	</PageState>
+</PageShell>
 
 <Dialog
 	bind:open={createOpen}
@@ -315,7 +307,7 @@
 			disabled={checkpointStore.busy || !fileWorkspace.actor.trim()}
 			onclick={() => void runCreateFileCheckpoint()}
 		>
-			Create
+			{t('common.create')}
 		</Button>
 	{/snippet}
 </Dialog>

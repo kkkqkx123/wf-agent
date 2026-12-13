@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import type { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
 	import { t } from '#lib/i18n';
 
@@ -30,10 +31,11 @@
 	</div>
 {:else if store.draftFor === messageId}
 	<div class="flex flex-col gap-1.5">
-		<textarea
-			class="min-h-16 w-full rounded-md border border-border bg-card px-2 py-1 text-caption text-card-foreground"
+		<Textarea
+			class="min-h-16 text-caption"
 			placeholder={t('domain.anchors.summaryPlaceholder')}
-			bind:value={draftText}></textarea>
+			bind:value={draftText}
+		/>
 		<div class="flex gap-2">
 			<Button
 				variant="outline"

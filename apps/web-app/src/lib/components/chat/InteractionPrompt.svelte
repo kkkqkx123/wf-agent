@@ -11,6 +11,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import type { BadgeVariant } from '#lib/ui/components/variants';
 	import type { InteractionAnswer, PendingInteraction } from '#lib/services/interactions';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
@@ -175,16 +176,17 @@
 				</p>
 			{/if}
 
-			<input
+			<Input
 				value={reasons[interaction.id] ?? ''}
 				oninput={(event) =>
 					(reasons = {
 						...reasons,
 						[interaction.id]: (event.currentTarget as HTMLInputElement).value,
 					})}
+				size="sm"
 				placeholder={t('chat.interactionPrompt.rejectionReasonPlaceholder')}
 				aria-label={t('chat.interactionPrompt.rejectionReason')}
-				class="mt-2 w-full rounded-md border border-input bg-card px-2 py-1 text-caption text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				class="mt-2"
 			/>
 
 			<div class="mt-2 flex items-center gap-2">
@@ -243,7 +245,7 @@
 						{/each}
 					</div>
 				{/if}
-				<input
+				<Input
 					value={customText(interaction.id, question.index)}
 					oninput={(event) =>
 						setCustom(
@@ -251,9 +253,10 @@
 							question.index,
 							(event.currentTarget as HTMLInputElement).value,
 						)}
+					size="sm"
 					placeholder={t('chat.interactionPrompt.customAnswerPlaceholder')}
 					aria-label={t('chat.interactionPrompt.customAnswer')}
-					class="mt-1 w-full rounded-md border border-input bg-card px-2 py-1 text-caption text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+					class="mt-1"
 				/>
 			{/each}
 

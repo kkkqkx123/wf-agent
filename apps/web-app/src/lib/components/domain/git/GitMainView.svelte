@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import TuiPanel from '#lib/ui/components/TuiPanel.svelte';
 	import DiffView from '#lib/ui/components/DiffView.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
@@ -218,7 +219,7 @@
 
 	{#if (workbench.panel === 'files' || workbench.panel === 'conflicts') && workbench.visibleConflicts.length > 0 && (!selectedPath || workbench.isSelectedConflicted)}
 		<div class="mb-2 rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1.5">
-			<p class="text-caption text-muted-foreground">
+			<p class="font-mono text-micro text-muted-foreground">
 				{t('domain.git.conflictDescription')}
 			</p>
 			{#if workbench.meta?.mergeHead || workbench.meta?.rebaseHead || workbench.meta?.cherryPickHead}
@@ -263,12 +264,18 @@
 						{#each blocks as block (block.index)}
 							<div class="ml-1 rounded border border-border bg-card px-1.5 py-1">
 								<p class="font-mono text-micro text-muted-foreground">
-									lines {block.startLine}-{block.endLine}
+									{t('domain.git.lineRange', {
+										start: block.startLine,
+										end: block.endLine,
+									})}
 								</p>
 								<div class="mt-1 grid gap-1 sm:grid-cols-2">
 									<div class="rounded bg-success/5 px-1 py-0.5">
 										<p class="font-mono text-micro text-muted-foreground">
-											lines {block.oursStart}-{block.oursEnd}
+											{t('domain.git.lineRange', {
+												start: block.oursStart,
+												end: block.oursEnd,
+											})}
 										</p>
 										{#each block.oursLines as line, lineIndex (lineIndex)}
 											<p class="truncate font-mono text-micro text-foreground" title={line}>
@@ -289,7 +296,10 @@
 									</div>
 									<div class="rounded bg-info/5 px-1 py-0.5">
 										<p class="font-mono text-micro text-muted-foreground">
-											lines {block.theirsStart}-{block.theirsEnd}
+											{t('domain.git.lineRange', {
+												start: block.theirsStart,
+												end: block.theirsEnd,
+											})}
 										</p>
 										{#each block.theirsLines as line, lineIndex (lineIndex)}
 											<p class="truncate font-mono text-micro text-foreground" title={line}>
@@ -332,7 +342,7 @@
 			</p>
 		{/if}
 		{#if !selectedPath}
-			<p class="text-caption text-muted-foreground">{t('domain.git.noSelectionStaging')}</p>
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.noSelectionStaging')}</p>
 		{:else}
 			{@const stagePath = selectedPath}
 			<div class="mb-2 flex flex-wrap gap-1">
@@ -374,16 +384,16 @@
 				{t('domain.git.unstaged')} · {stagePath}
 			</p>
 			{#if workbench.diff.length === 0}
-				<p class="mb-2 text-caption text-muted-foreground">{t('domain.git.pickFile')}</p>
+				<p class="mb-2 font-mono text-micro text-muted-foreground">{t('domain.git.pickFile')}</p>
 			{:else}
 				{#each workbench.diff as file (file.path)}
 					{#if file.path === stagePath}
 						{#if file.binary}
-							<p class="mb-2 text-caption text-muted-foreground">
+							<p class="mb-2 font-mono text-micro text-muted-foreground">
 								{t('domain.git.binaryOnlyFile')}
 							</p>
 						{:else if file.lines.length === 0}
-							<p class="mb-2 text-caption text-muted-foreground">
+							<p class="mb-2 font-mono text-micro text-muted-foreground">
 								{t('domain.git.pickFile')}
 							</p>
 						{:else}
@@ -393,14 +403,12 @@
 								{@const selected = workbench.selectedForHunk(file.path, hunkIndex)}
 								<div class="mb-2 rounded-md border border-border">
 									<div class="flex flex-wrap items-center gap-1 border-b border-border px-1.5 py-1">
-										<input
-											type="checkbox"
+										<Checkbox
 											aria-label={t('domain.git.hunkLabel', { number: hunkIndex + 1 })}
 											checked={selectable.length > 0 &&
 												selectable.every((v) => selected.includes(v))}
 											disabled={gitStore.busy || file.truncated || selectable.length === 0}
 											onchange={() => workbench.toggleHunk(file.path, hunkIndex, selectable)}
-											class="h-3.5 w-3.5 accent-primary"
 										/>
 										<span class="font-mono text-micro text-muted-foreground">{hunk.header}</span>
 										<span class="ml-auto flex gap-1">
@@ -466,7 +474,7 @@
 													event.stopPropagation();
 													workbench.toggleLine(file.path, hunkIndex, globalIndex);
 												}}
-												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro {row.type ===
+												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro leading-5 {row.type ===
 												'add'
 													? 'bg-success/10 text-success'
 													: row.type === 'del'
@@ -474,13 +482,12 @@
 														: 'text-foreground'}"
 											>
 												{#if isSelectable}
-													<input
-														type="checkbox"
+													<Checkbox
 														checked={workbench.isLineSelected(file.path, hunkIndex, globalIndex)}
 														disabled={gitStore.busy || file.truncated}
 														onclick={(e) =>
 															onLineClick(file.path, hunkIndex, globalIndex, selectable, e)}
-														class="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
+														class="mt-0.5"
 													/>
 												{:else}
 													<span class="w-3.5 shrink-0"></span>
@@ -524,16 +531,16 @@
 				{t('domain.git.stagedDiff')} · {stagePath}
 			</p>
 			{#if workbench.stagedDiff.length === 0}
-				<p class="mb-2 text-caption text-muted-foreground">{t('domain.git.pickFile')}</p>
+				<p class="mb-2 font-mono text-micro text-muted-foreground">{t('domain.git.pickFile')}</p>
 			{:else}
 				{#each workbench.stagedDiff as file (file.path)}
 					{#if file.path === stagePath}
 						{#if file.binary}
-							<p class="mb-2 text-caption text-muted-foreground">
+							<p class="mb-2 font-mono text-micro text-muted-foreground">
 								{t('domain.git.binaryOnlyFile')}
 							</p>
 						{:else if file.lines.length === 0}
-							<p class="mb-2 text-caption text-muted-foreground">
+							<p class="mb-2 font-mono text-micro text-muted-foreground">
 								{t('domain.git.pickFile')}
 							</p>
 						{:else}
@@ -543,14 +550,12 @@
 								{@const selected = workbench.selectedForHunk(file.path, hunkIndex)}
 								<div class="mb-2 rounded-md border border-border">
 									<div class="flex flex-wrap items-center gap-1 border-b border-border px-1.5 py-1">
-										<input
-											type="checkbox"
+										<Checkbox
 											aria-label={t('domain.git.hunkLabel', { number: hunkIndex + 1 })}
 											checked={selectable.length > 0 &&
 												selectable.every((v) => selected.includes(v))}
 											disabled={gitStore.busy || file.truncated || selectable.length === 0}
 											onchange={() => workbench.toggleHunk(file.path, hunkIndex, selectable)}
-											class="h-3.5 w-3.5 accent-primary"
 										/>
 										<span class="font-mono text-micro text-muted-foreground">{hunk.header}</span>
 										<span class="ml-auto flex gap-1">
@@ -608,7 +613,7 @@
 													event.stopPropagation();
 													workbench.toggleLine(file.path, hunkIndex, globalIndex);
 												}}
-												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro {row.type ===
+												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro leading-5 {row.type ===
 												'add'
 													? 'bg-success/10 text-success'
 													: row.type === 'del'
@@ -616,13 +621,12 @@
 														: 'text-foreground'}"
 											>
 												{#if isSelectable}
-													<input
-														type="checkbox"
+													<Checkbox
 														checked={workbench.isLineSelected(file.path, hunkIndex, globalIndex)}
 														disabled={gitStore.busy || file.truncated}
 														onclick={(e) =>
 															onLineClick(file.path, hunkIndex, globalIndex, selectable, e)}
-														class="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
+														class="mt-0.5"
 													/>
 												{:else}
 													<span class="w-3.5 shrink-0"></span>
@@ -657,13 +661,13 @@
 		{/if}
 	{:else if workbench.viewMode === 'commitFiles'}
 		{#if !selectedCommit}
-			<p class="text-caption text-muted-foreground">{t('domain.git.pickCommit')}</p>
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommit')}</p>
 		{:else}
 			<p class="mb-1 font-mono text-micro font-semibold text-muted-foreground">
 				{t('domain.git.commitFilesTitle')}
 			</p>
 			{#if workbench.commitFiles.length === 0}
-				<p class="mb-2 text-caption text-muted-foreground">
+				<p class="mb-2 font-mono text-micro text-muted-foreground">
 					{t('domain.git.pickCommitFile')}
 				</p>
 			{:else}
@@ -684,7 +688,7 @@
 				</ul>
 			{/if}
 			{#if workbench.diff.length === 0}
-				<p class="text-caption text-muted-foreground">{t('domain.git.pickCommitFile')}</p>
+				<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommitFile')}</p>
 			{:else}
 				{#each workbench.diff as file (file.path)}
 					<div class="mb-2">
@@ -702,9 +706,9 @@
 		{/if}
 	{:else if workbench.panel === 'commits'}
 		{#if !selectedCommit}
-			<p class="text-caption text-muted-foreground">{t('domain.git.pickCommit')}</p>
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommit')}</p>
 		{:else if workbench.diff.length === 0}
-			<p class="text-caption text-muted-foreground">{t('domain.git.pickCommitFile')}</p>
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommitFile')}</p>
 		{:else}
 			<p class="mb-1 font-mono text-micro text-muted-foreground">{t('domain.git.commitDiffAll')}</p>
 			{#each workbench.diff as file (file.path)}
@@ -721,23 +725,23 @@
 			{/each}
 		{/if}
 	{:else if workbench.panel === 'conflicts' && workbench.visibleConflicts.length === 0}
-		<p class="text-caption text-muted-foreground">{t('domain.git.conflictEmpty')}</p>
+		<p class="font-mono text-micro text-muted-foreground">{t('domain.git.conflictEmpty')}</p>
 	{:else if workbench.diff.length === 0}
 		{@const isUntracked =
 			selectedPath && workbench.files.find((f) => f.path === selectedPath)?.kind === 'untracked'}
 		{#if isUntracked}
-			<p class="text-caption text-muted-foreground">
+			<p class="font-mono text-micro text-muted-foreground">
 				{t('domain.git.untrackedOnlyFile')}
 			</p>
 		{:else}
-			<p class="text-caption text-muted-foreground">{t('domain.git.pickFile')}</p>
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickFile')}</p>
 		{/if}
 	{:else}
 		<p class="mb-1 font-mono text-micro text-muted-foreground">{t('domain.git.unstagedDiff')}</p>
 		{#each workbench.diff as file (file.path)}
 			<div class="mb-2">
 				{#if file.binary}
-					<p class="mb-1 text-caption text-muted-foreground">
+					<p class="mb-1 font-mono text-micro text-muted-foreground">
 						{t('domain.git.binaryOnlyFile')}
 					</p>
 				{:else}

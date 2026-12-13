@@ -1,0 +1,134 @@
+// Flags UI conventions that have a shared owner, so a page cannot quietly
+// re-introduce a parallel surface, control or type scale.
+// Usage: node scripts/check-ui-conventions.mjs
+//
+// Each rule names the owner that should be used instead. Element rules are
+// matched on whole tags (multi-line attributes included); line rules look at
+// one line at a time. Neither catches every way to hand-roll a style, only
+// the shapes that regress in review.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const srcDir = path.join(root, 'src');
+
+/** Files that own a rule, and so may legitimately use the raw form. */
+const OWNERS = new Set([
+	'src/app.css',
+	'src/lib/ui/components/Card.svelte',
+	'src/lib/ui/components/DataTable.svelte',
+	'src/lib/ui/components/Select.svelte',
+	'src/lib/ui/components/Checkbox.svelte',
+	'src/lib/ui/components/Slider.svelte',
+	'src/lib/ui/components/Input.svelte',
+	'src/lib/ui/components/NumberInput.svelte',
+	'src/lib/ui/components/Textarea.svelte',
+	'src/lib/ui/components/Segmented.svelte',
+	'src/lib/ui/components/ConfirmButton.svelte',
+	'src/lib/components/layout/PageShell.svelte',
+	'src/lib/components/layout/PageState.svelte',
+]);
+
+/** Raw elements that are the deliberate core of a bespoke widget. */
+const EXEMPT = new Map([
+	[
+		'src/lib/ui/components/JsonEditor.svelte',
+		'The textarea is an invisible input layer under the highlighted pre.',
+	],
+	[
+		'src/lib/components/domain/ide/IdeQuickOpen.svelte',
+		'The search field is transparent: the dialog row supplies the chrome.',
+	],
+	[
+		'src/lib/components/pty/PtyPanel.svelte',
+		'The rename field is transparent: the session chip supplies the chrome.',
+	],
+]);
+
+/** Rules matched against a single line. */
+const LINE_RULES = [
+	{
+		owner: 'the `surface` utility',
+		pattern: /rounded-(lg|xl) border border-border bg-(card|popover)/,
+	},
+	{ owner: 'the shared shadow tokens', pattern: /\bshadow-(sm|md|xl|2xl)\b/ },
+	{ owner: 'the radius tokens', pattern: /\brounded-sm\b/ },
+	{ owner: 'the type scale tokens', pattern: /\btext-(xs|sm|base|lg|xl|2xl|3xl)\b/ },
+	{ owner: 'the type scale tokens', pattern: /:global\(\.text-/ },
+	{
+		owner: 'the page shell',
+		pattern: /\b(page-container|page-content|page-body)\b|PageHeader\.svelte/,
+		routesOnly: true,
+	},
+];
+
+/** Rules matched against a whole element tag. */
+const ELEMENT_RULES = [
+	{ owner: 'the DataTable component', pattern: /<table\b[\s\S]*?>/ },
+	{ owner: 'the Select component', pattern: /<select\b[\s\S]*?>/ },
+	{ owner: 'the Checkbox component', pattern: /<input\b[\s\S]*?type="checkbox"/ },
+	{ owner: 'the Slider component', pattern: /<input\b[\s\S]*?type="range"/ },
+	{ owner: 'the Textarea component', pattern: /<textarea\b[\s\S]*?>/ },
+	{
+		owner: 'an input atom',
+		pattern: /<input\b(?:(?!>)[\s\S])*?>/,
+		skip: (tag) => tag.includes('type="file"'),
+	},
+];
+
+function walk(dir, out = []) {
+	for (const entry of readdirSync(dir)) {
+		const full = path.join(dir, entry);
+		if (statSync(full).isDirectory()) {
+			if (entry === 'paraglide' || entry === 'node_modules') continue;
+			walk(full, out);
+		} else if (entry.endsWith('.svelte')) {
+			out.push(full);
+		}
+	}
+	return out;
+}
+
+function lineOf(text, offset) {
+	let line = 1;
+	for (let i = text.indexOf('\n'); i !== -1 && i < offset; i = text.indexOf('\n', i + 1)) {
+		line += 1;
+	}
+	return line;
+}
+
+let errors = 0;
+for (const file of walk(srcDir)) {
+	const rel = path.relative(root, file).split(path.sep).join('/');
+	if (OWNERS.has(rel)) continue;
+	const exempt = EXEMPT.has(rel);
+	const source = readFileSync(file, 'utf8');
+	const isRoute = rel.startsWith('src/routes/');
+
+	source.split('\n').forEach((line, index) => {
+		for (const rule of LINE_RULES) {
+			if (rule.routesOnly && !isRoute) continue;
+			const match = rule.pattern.exec(line);
+			if (!match) continue;
+			errors += 1;
+			console.error(`${rel}:${index + 1}: "${match[0]}" bypasses ${rule.owner}`);
+		}
+	});
+
+	if (exempt) continue;
+	for (const rule of ELEMENT_RULES) {
+		const pattern = new RegExp(rule.pattern.source, 'g');
+		for (const match of source.matchAll(pattern)) {
+			if (rule.skip?.(match[0])) continue;
+			errors += 1;
+			const tag = match[0].split('\n')[0];
+			console.error(`${rel}:${lineOf(source, match.index)}: "${tag}" bypasses ${rule.owner}`);
+		}
+	}
+}
+
+if (errors > 0) {
+	console.error(`UI convention check FAILED: ${errors} finding(s).`);
+	process.exit(1);
+}
+console.log('UI convention check OK.');

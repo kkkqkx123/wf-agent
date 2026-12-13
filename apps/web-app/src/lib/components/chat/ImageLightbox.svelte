@@ -47,7 +47,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label={alt || t('domain.messageBubble.attachedImage')}
-			class="relative max-h-full max-w-3xl overflow-auto rounded-lg border border-border bg-card p-3 shadow-popover"
+			class="relative max-h-full max-w-3xl overflow-auto surface p-3 shadow-popover"
 		>
 			<div class="mb-2 flex items-center gap-1">
 				<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">

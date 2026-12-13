@@ -60,7 +60,6 @@
 	--state-hover: 214 20% 94%;
 	--state-selected: 24 80% 94%;
 	--state-selected-inactive: 28 20% 92%;
-	--state-current: 214 20% 92%;
 
 	--chart-1: 220 62% 52%;
 	--chart-2: 152 52% 42%;
@@ -102,6 +101,7 @@
 
 	/* Spacing tokens consumed by shared shell and control components. */
 	--page-pad: calc(1rem * var(--space-scale));
+	--page-pad-y: calc(0.75rem * var(--space-scale));
 	--card-pad: calc(1rem * var(--space-scale));
 	--control-h-sm: calc(1.75rem * var(--space-scale));
 	--control-h-md: calc(2rem * var(--space-scale));
@@ -109,10 +109,17 @@
 	--nav-row-h: calc(1.875rem * var(--space-scale));
 	--status-bar-h: 1.5rem;
 
-	--shadow-frost: 0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 8px 28px -18px hsl(220 20% 10% / 0.18);
-	--shadow-popover: 0 12px 32px -12px hsl(220 20% 12% / 0.24);
+	/* Shadow hue follows the surface preset so warm canvases do not cast
+	 * cool-tinted shadows. */
+	--shadow-tint: 220 20% 12%;
+
+	--shadow-frost:
+		0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 8px 28px -18px hsl(var(--shadow-tint) / 0.18);
+	--shadow-card: 0 1px 2px 0 hsl(var(--shadow-tint) / 0.08);
+	--shadow-popover: 0 12px 32px -12px hsl(var(--shadow-tint) / 0.24);
 	/* Permanent workbench panels sit one step above the canvas; lighter than a popover. */
-	--shadow-island: 0 1px 0 hsl(0 0% 100% / 0.7) inset, 0 2px 10px -6px hsl(220 20% 12% / 0.16);
+	--shadow-island:
+		0 1px 0 hsl(0 0% 100% / 0.7) inset, 0 2px 10px -6px hsl(var(--shadow-tint) / 0.16);
 
 	--overlay: 220 20% 10% / 0.55;
 
@@ -184,7 +191,6 @@
 	--state-hover: 217 14% 18%;
 	--state-selected: 24 45% 19%;
 	--state-selected-inactive: 220 10% 20%;
-	--state-current: 217 14% 16%;
 
 	--chart-1: 213 74% 66%;
 	--chart-2: 152 46% 56%;
@@ -218,9 +224,14 @@
 	--code-function: 215 72% 74%;
 	--code-type: 32 82% 68%;
 
-	--shadow-frost: 0 1px 0 hsl(0 0% 100% / 0.05) inset, 0 8px 28px -18px hsl(0 0% 0% / 0.6);
-	--shadow-popover: 0 12px 32px -12px hsl(0 0% 0% / 0.6);
-	--shadow-island: 0 1px 0 hsl(0 0% 100% / 0.04) inset, 0 2px 10px -6px hsl(0 0% 0% / 0.5);
+	--shadow-tint: 0 0% 0%;
+
+	--shadow-frost:
+		0 1px 0 hsl(0 0% 100% / 0.05) inset, 0 8px 28px -18px hsl(var(--shadow-tint) / 0.6);
+	--shadow-card: 0 1px 2px 0 hsl(var(--shadow-tint) / 0.4);
+	--shadow-popover: 0 12px 32px -12px hsl(var(--shadow-tint) / 0.6);
+	--shadow-island:
+		0 1px 0 hsl(0 0% 100% / 0.04) inset, 0 2px 10px -6px hsl(var(--shadow-tint) / 0.5);
 
 	--overlay: 0 0% 0% / 0.68;
 
@@ -285,9 +296,18 @@
 	--popover: 42 40% 99%;
 	--sidebar: 42 40% 99%;
 	--muted: 38 25% 92%;
+	--secondary: 38 25% 92%;
+	--secondary-foreground: 30 20% 16%;
+	--accent: 38 25% 90%;
+	--accent-foreground: 30 20% 16%;
 	--border: 35 18% 88%;
 	--border-strong: 35 18% 82%;
+	--input: 35 18% 82%;
 	--state-hover: 38 25% 92%;
+	--state-selected-inactive: 38 20% 91%;
+	--scrollbar-thumb: 35 14% 72%;
+	--scrollbar-thumb-hover: 35 14% 58%;
+	--shadow-tint: 30 20% 12%;
 }
 
 .dark[data-preset='paper'] {
@@ -296,9 +316,18 @@
 	--popover: 30 10% 13%;
 	--sidebar: 30 10% 12%;
 	--muted: 30 8% 16%;
+	--secondary: 30 8% 16%;
+	--secondary-foreground: 36 15% 88%;
+	--accent: 30 8% 18%;
+	--accent-foreground: 36 15% 88%;
 	--border: 30 8% 22%;
 	--border-strong: 30 8% 30%;
+	--input: 30 8% 30%;
 	--state-hover: 30 8% 18%;
+	--state-selected-inactive: 30 8% 20%;
+	--scrollbar-thumb: 30 8% 32%;
+	--scrollbar-thumb-hover: 30 8% 44%;
+	--shadow-tint: 0 0% 0%;
 }
 
 /* Warm surface preset: soft ivory canvas with amber-tinted edges. */
@@ -308,9 +337,18 @@
 	--popover: 40 48% 99%;
 	--sidebar: 40 44% 98%;
 	--muted: 36 30% 91%;
+	--secondary: 36 30% 91%;
+	--secondary-foreground: 28 22% 16%;
+	--accent: 36 30% 89%;
+	--accent-foreground: 28 22% 16%;
 	--border: 32 24% 84%;
 	--border-strong: 32 24% 77%;
+	--input: 32 24% 77%;
 	--state-hover: 36 32% 92%;
+	--state-selected-inactive: 34 22% 89%;
+	--scrollbar-thumb: 32 16% 70%;
+	--scrollbar-thumb-hover: 32 16% 56%;
+	--shadow-tint: 26 25% 12%;
 }
 
 .dark[data-preset='warm'] {
@@ -319,9 +357,18 @@
 	--popover: 26 10% 13%;
 	--sidebar: 26 10% 12%;
 	--muted: 26 9% 16%;
+	--secondary: 26 9% 16%;
+	--secondary-foreground: 34 15% 88%;
+	--accent: 26 9% 18%;
+	--accent-foreground: 34 15% 88%;
 	--border: 24 9% 22%;
 	--border-strong: 24 9% 30%;
+	--input: 24 9% 30%;
 	--state-hover: 26 9% 18%;
+	--state-selected-inactive: 24 8% 20%;
+	--scrollbar-thumb: 24 8% 32%;
+	--scrollbar-thumb-hover: 24 8% 44%;
+	--shadow-tint: 0 0% 0%;
 }
 
 :root[data-preset='slate'] {
@@ -330,9 +377,18 @@
 	--popover: 220 25% 99%;
 	--sidebar: 220 25% 99%;
 	--muted: 220 20% 92%;
+	--secondary: 220 20% 92%;
+	--secondary-foreground: 222 22% 16%;
+	--accent: 220 20% 90%;
+	--accent-foreground: 222 22% 16%;
 	--border: 220 16% 87%;
 	--border-strong: 220 16% 80%;
+	--input: 220 16% 80%;
 	--state-hover: 220 20% 92%;
+	--state-selected-inactive: 220 16% 90%;
+	--scrollbar-thumb: 220 14% 72%;
+	--scrollbar-thumb-hover: 220 14% 58%;
+	--shadow-tint: 220 25% 10%;
 }
 
 .dark[data-preset='slate'] {
@@ -341,9 +397,18 @@
 	--popover: 225 17% 11%;
 	--sidebar: 225 17% 10%;
 	--muted: 225 12% 15%;
+	--secondary: 225 12% 15%;
+	--secondary-foreground: 213 15% 88%;
+	--accent: 225 12% 18%;
+	--accent-foreground: 213 15% 88%;
 	--border: 225 10% 21%;
 	--border-strong: 225 10% 29%;
+	--input: 225 10% 29%;
 	--state-hover: 225 12% 17%;
+	--state-selected-inactive: 225 10% 19%;
+	--scrollbar-thumb: 225 10% 30%;
+	--scrollbar-thumb-hover: 225 10% 42%;
+	--shadow-tint: 0 0% 0%;
 }
 
 :root[data-accent='orange'] {

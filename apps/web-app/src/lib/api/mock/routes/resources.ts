@@ -57,7 +57,6 @@ export function registerResources(router: MockRouter): void {
 	router.on('POST', '/api/v1/tools/{id}/enable', () => ({ ok: true }));
 	router.on('POST', '/api/v1/tools/{id}/disable', () => ({ ok: true }));
 
-
 	// ---------- API debug console ----------
 	// Preview data only shapes the panels: assertions are not evaluated here,
 	// because the operator may type any expression and a fake verdict would

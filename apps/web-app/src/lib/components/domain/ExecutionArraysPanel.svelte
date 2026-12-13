@@ -82,7 +82,7 @@
 	emptyTitle={t('domain.executionArrays.emptyTitle')}
 	emptyDescription={t('domain.executionArrays.emptyDescription')}
 	onretry={() => void load(id)}
-	class="rounded-lg border border-border bg-card"
+	class="surface"
 >
 	<div class="mx-auto flex max-w-3xl flex-col gap-3">
 		<label class="flex items-center gap-2 text-caption text-muted-foreground">

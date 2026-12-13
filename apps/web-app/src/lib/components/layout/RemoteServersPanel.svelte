@@ -3,6 +3,7 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import { ApiHttpError } from '#lib/api/envelope';
 	import { t } from '#lib/i18n';
 	import { toasts } from '#lib/stores/toast.svelte';
@@ -406,8 +407,8 @@
 					{#if artifactKind === 'local'}
 						<label class="block text-small">
 							<span class="text-muted-foreground">{t('page.settings.remoteArtifactPath')}</span>
-							<input
-								class="mt-1 w-64 rounded-md border border-input bg-card p-2 font-mono text-small"
+							<Input
+								class="mt-1 w-64 font-mono text-small"
 								bind:value={artifactPath}
 								placeholder="/path/to/wf-server"
 							/>

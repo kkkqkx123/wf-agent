@@ -1,8 +1,10 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
 	import IssueList from '#lib/components/domain/IssueList.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import JsonEditor from '#lib/ui/components/JsonEditor.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import { t } from '#lib/i18n';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import { parseWorkflowInputText, validateWorkflowInput } from '#lib/services/run';
@@ -17,6 +19,12 @@
 	const variables = $derived(controller.workflowVariables);
 	const loading = $derived(controller.workflowVariablesLoading);
 	const strict = $derived(controller.workflowStrict);
+
+	// Wire values of a boolean variable; the labels are JSON literals.
+	const BOOLEAN_OPTIONS = [
+		{ value: 'true', label: 'true' },
+		{ value: 'false', label: 'false' },
+	];
 
 	let inputTab = $state<'form' | 'json'>('form');
 	let jsonText = $state('');
@@ -131,7 +139,7 @@
 
 {#if controller.executionType === 'workflow'}
 	{#if loading}
-		<p class="text-xs text-muted-foreground">{t('chat.workflowInput.loadingVariables')}</p>
+		<p class="text-caption text-muted-foreground">{t('chat.workflowInput.loadingVariables')}</p>
 	{:else}
 		<Segmented
 			items={[
@@ -151,69 +159,44 @@
 		/>
 		{#if inputTab === 'form'}
 			{#if variables.length > 0}
-				<div class="mt-2 grid gap-2 rounded-lg border border-border p-2.5">
+				<div class="mt-2 grid gap-2 surface p-2.5">
 					{#each variables as variable (variable.name)}
 						{@const kind = fieldKind(variable.type)}
 						{@const required = variable.required === true}
-						<label class="grid gap-1 text-xs">
-							<span class="font-medium">
-								{variable.name}
-								{#if required}<span class="text-destructive"> *</span>{/if}
-								{#if variable.type}<span class="text-muted-foreground">
-										({variable.type})</span
-									>{/if}
-							</span>
-							{#if kind === 'boolean'}
-								<select
-									value={readValue(variable.name)}
-									onchange={(event) =>
-										writeValue(
-											variable.name,
-											(event.target as HTMLSelectElement).value,
-											variable.type,
-										)}
-								>
-									<option value="">—</option>
-									<option value="true">true</option>
-									<option value="false">false</option>
-								</select>
-							{:else if kind === 'number'}
-								<input
-									type="number"
-									value={readValue(variable.name)}
-									placeholder={variable.value !== undefined && variable.value !== null
-										? String(variable.value)
+						{@const label = `${variable.name}${required ? ' *' : ''}${variable.type ? ` (${variable.type})` : ''}`}
+						{#if kind === 'boolean'}
+							<Select
+								{label}
+								size="sm"
+								value={readValue(variable.name)}
+								placeholder="—"
+								options={BOOLEAN_OPTIONS}
+								onchange={(value) => writeValue(variable.name, value, variable.type)}
+							/>
+						{:else}
+							<Input
+								{label}
+								size="sm"
+								type={kind === 'number' ? 'number' : 'text'}
+								value={readValue(variable.name)}
+								placeholder={variable.value !== undefined && variable.value !== null
+									? String(variable.value)
+									: kind === 'json'
+										? '{"key": "value"}'
 										: ''}
-									oninput={(event) =>
-										writeValue(
-											variable.name,
-											(event.target as HTMLInputElement).value,
-											variable.type,
-										)}
-								/>
-							{:else}
-								<input
-									type="text"
-									value={readValue(variable.name)}
-									placeholder={variable.value !== undefined && variable.value !== null
-										? String(variable.value)
-										: kind === 'json'
-											? '{"key": "value"}'
-											: ''}
-									oninput={(event) =>
-										writeValue(
-											variable.name,
-											(event.target as HTMLInputElement).value,
-											variable.type,
-										)}
-								/>
-							{/if}
-						</label>
+								oninput={(event) =>
+									writeValue(
+										variable.name,
+										(event.currentTarget as HTMLInputElement).value,
+										variable.type,
+									)}
+							/>
+						{/if}
 					{/each}
 				</div>
 			{:else}
-				<p class="mt-2 text-xs text-muted-foreground">
-					No declared variables; add entries in the JSON tab.
+				<p class="mt-2 text-caption text-muted-foreground">
+					{t('chat.workflowInput.noVariables')}
 				</p>
 			{/if}
 		{:else}

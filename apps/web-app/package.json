@@ -24,7 +24,9 @@
 		"lint:i18n": "node scripts/merge-fragments.mjs && node scripts/check-i18n.mjs && node scripts/check-i18n-coverage.mjs",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
-		"gen:aliases": "node scripts/generate-language-aliases.mjs"
+		"gen:aliases": "node scripts/generate-language-aliases.mjs",
+		"lint:ui": "node scripts/check-ui-conventions.mjs",
+		"lint:all": "npm run lint && npm run lint:i18n && npm run lint:ui"
 	},
 	"keywords": [
 		"web",

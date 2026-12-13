@@ -10,6 +10,7 @@
 	import ChatInspectorPanel from '#lib/components/chat/ChatInspectorPanel.svelte';
 	import { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import { parseListParams } from '#lib/utils/route';
+	import { t } from '#lib/i18n';
 
 	const initial = parseListParams(page.url as unknown as URL);
 	const controller = new ChatSessionController(initial.tab);
@@ -30,7 +31,7 @@
 </script>
 
 <SplitView
-	inspectorTitle="Session panel"
+	inspectorTitle={t('chat.inspectorTitle')}
 	inspectorOpen={panelOpen && selectedId !== null}
 	oninspectorclose={() => (panelOpen = false)}
 	class="h-full"

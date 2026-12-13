@@ -153,7 +153,7 @@
 <div class={cn('space-y-4', className)}>
 	{#each SECTIONS as section (section.id)}
 		{@const isExpanded = expanded.includes(section.id)}
-		<section class="overflow-hidden rounded-lg border border-border bg-card">
+		<section class="overflow-hidden surface">
 			<button
 				type="button"
 				onclick={() => toggle(section.id)}
@@ -213,7 +213,7 @@
 							<TimelineOutline entries={timeline} />
 						</div>
 					{:else if section.id === 'iterations'}
-						<ul class="divide-y divide-border rounded-lg border border-border bg-card">
+						<ul class="divide-y divide-border surface">
 							{#each iterations as iteration (iteration.iteration)}
 								<li class="space-y-1 px-3 py-2">
 									<div class="flex flex-wrap items-center gap-2">
@@ -251,7 +251,7 @@
 							{/each}
 						</ul>
 					{:else if section.id === 'context'}
-						<ol class="space-y-1.5 rounded-lg border border-border bg-card p-3">
+						<ol class="space-y-1.5 surface p-3">
 							{#each contextEvolution as step, index (`${step.iteration}-${index}`)}
 								<li class="flex flex-wrap items-baseline gap-2">
 									<span class="text-micro tabular-nums text-muted-foreground">
@@ -265,7 +265,7 @@
 							{/each}
 						</ol>
 					{:else if section.id === 'transitions'}
-						<ol class="space-y-1 rounded-lg border border-border bg-card p-3">
+						<ol class="space-y-1 surface p-3">
 							{#each statusTransitions as transition, index (`${transition.timestamp}-${index}`)}
 								<li class="flex flex-wrap items-center gap-2">
 									<span class="text-micro tabular-nums text-muted-foreground">
@@ -278,7 +278,7 @@
 							{/each}
 						</ol>
 					{:else}
-						<div class="rounded-lg border border-border bg-card p-3">
+						<div class="surface p-3">
 							<KeyValueList items={variables} dense />
 						</div>
 					{/if}

@@ -5,11 +5,9 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
-	import EmptyState from '#lib/ui/components/EmptyState.svelte';
-	import ErrorState from '#lib/ui/components/ErrorState.svelte';
-	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import UnsavedChangesDialog from '#lib/ui/components/UnsavedChangesDialog.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
 	import TemplateDetailPreview from '#lib/components/domain/templates/TemplateDetailPreview.svelte';
 	import TemplateCreatePanel from '#lib/components/domain/templates/TemplateCreatePanel.svelte';
 	import TemplateEditSection from '#lib/components/domain/templates/TemplateEditSection.svelte';
@@ -220,105 +218,99 @@
 		controller.pendingNavUrl = navigation.to?.url.toString() ?? null;
 		controller.unsavedOpen = true;
 	});
+
+	const stateError = $derived(
+		kind === null
+			? t('page.templateDetail.unknownKindDesc', { kind: routeKindParam })
+			: isNew
+				? null
+				: detailError,
+	);
+
+	const stateErrorTitle = $derived(
+		kind === null ? t('page.templateDetail.unknownKind') : t('page.templateDetail.loadFailed'),
+	);
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
-	<PageHeader
-		title={isNew
-			? t('page.templates.newTemplate')
-			: (detail?.template.name ?? t('page.templateDetail.titleFallback'))}
-	>
-		{#snippet actions()}
-			{#if controller.insertNodeType !== null}
-				<Select
-					value={insertTarget}
-					options={targetOptions}
-					size="sm"
-					placeholder={t('common.targetWorkflowOptional')}
-					class="w-56"
-					onchange={(value) => (insertTarget = value)}
-				/>
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={() => void controller.insertIntoCanvas(insertTarget || null)}
-				>
-					<Icon name="blocks" size={13} />
-					Insert as {controller.insertNodeType}
-				</Button>
-			{/if}
-			{#if (kind === 'workflow' || kind === 'agent') && !isNew && detail}
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={publishBusy}
-					onclick={() => void runTogglePublish()}
-				>
-					<Icon name={published ? 'archive' : 'upload'} size={13} />
-					{published ? t('page.templateDetail.unpublish') : t('page.templateDetail.publish')}
-				</Button>
-			{/if}
-			<Button variant="ghost" size="sm" href="/templates">
-				<Icon name="arrow-left" size={13} />
-				Library
-			</Button>
-		{/snippet}
-	</PageHeader>
+{#snippet viewTabs(panelId: string)}
+	<Segmented
+		items={controller.viewItems}
+		value={!controller.editMode ? 'preview' : controller.editTab === 'graph' ? 'graph' : 'edit'}
+		{panelId}
+		onchange={(id) => controller.requestView(id as DetailView)}
+	/>
+{/snippet}
 
-	{#if kind === null}
-		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-			<ErrorState
-				title={t('page.templateDetail.unknownKind')}
-				description={`Expected one of node, trigger, agent, workflow; got "${routeKindParam}".`}
+<PageShell
+	title={isNew
+		? t('page.templates.newTemplate')
+		: (detail?.template.name ?? t('page.templateDetail.titleFallback'))}
+	contained={false}
+	tabs={isNew ? undefined : viewTabs}
+>
+	{#snippet actions()}
+		{#if controller.insertNodeType !== null}
+			<Select
+				value={insertTarget}
+				options={targetOptions}
+				size="sm"
+				placeholder={t('common.targetWorkflowOptional')}
+				class="w-56"
+				onchange={(value) => (insertTarget = value)}
 			/>
-		</div>
-	{:else if detailLoading}
-		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-			<Skeleton lines={6} />
-		</div>
-	{:else if !isNew && detailError}
-		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-			<ErrorState
-				title={t('page.templateDetail.loadFailed')}
-				description={detailError ?? t('page.templateDetail.loadFailed')}
-				onretry={() => {
-					if (kind) void loadDetail(kind, routeIdParam, 'preview');
-				}}
-				class="rounded-lg border border-border bg-card"
-			/>
-		</div>
-	{:else}
-		{#if !isNew}
-			<Segmented
-				items={controller.viewItems}
-				value={!controller.editMode ? 'preview' : controller.editTab === 'graph' ? 'graph' : 'edit'}
-				class="px-4"
-				onchange={(id) => controller.requestView(id as DetailView)}
-			/>
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={() => void controller.insertIntoCanvas(insertTarget || null)}
+			>
+				<Icon name="blocks" size={13} />
+				{t('page.templateDetail.insertAs', { type: controller.insertNodeType })}
+			</Button>
 		{/if}
-		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-			<div class="space-y-3">
-				{#if isNew}
-					<TemplateCreatePanel {controller} />
-				{:else if detail && !controller.editMode && kind}
-					<TemplateDetailPreview {kind} {detail} {controller} />
-				{:else if detail && kind}
-					<TemplateEditSection {kind} {controller} />
-				{:else}
-					<EmptyState
-						icon="template"
-						title={t('page.templateDetail.notFound')}
-						description={t('page.templateDetail.notFoundDesc')}
-						class="rounded-lg border border-border bg-card"
-					/>
-				{/if}
-				{#if kind && !isNew}
-					<DefinitionCapabilities {kind} definitionId={routeIdParam} />
-				{/if}
-			</div>
+		{#if (kind === 'workflow' || kind === 'agent') && !isNew && detail}
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={publishBusy}
+				onclick={() => void runTogglePublish()}
+			>
+				<Icon name={published ? 'archive' : 'upload'} size={13} />
+				{published ? t('page.templateDetail.unpublish') : t('page.templateDetail.publish')}
+			</Button>
+		{/if}
+		<Button variant="ghost" size="sm" href="/templates">
+			<Icon name="arrow-left" size={13} />
+			{t('page.templates.library')}
+		</Button>
+	{/snippet}
+
+	<PageState
+		loading={detailLoading}
+		error={stateError}
+		errorTitle={stateErrorTitle}
+		empty={kind !== null && !isNew && !detail}
+		emptyIcon="template"
+		emptyTitle={t('page.templateDetail.notFound')}
+		emptyDescription={t('page.templateDetail.notFoundDesc')}
+		skeleton="lines"
+		onretry={kind === null
+			? undefined
+			: () => kind && void loadDetail(kind, routeIdParam, 'preview')}
+	>
+		<div class="space-y-3">
+			{#if isNew}
+				<TemplateCreatePanel {controller} />
+			{:else if detail && !controller.editMode && kind}
+				<TemplateDetailPreview {kind} {detail} {controller} />
+			{:else if detail && kind}
+				<TemplateEditSection {kind} {controller} />
+			{/if}
+			{#if kind && !isNew}
+				<DefinitionCapabilities {kind} definitionId={routeIdParam} />
+			{/if}
 		</div>
-	{/if}
-</div>
+	</PageState>
+</PageShell>
 
 <UnsavedChangesDialog
 	bind:open={controller.unsavedOpen}

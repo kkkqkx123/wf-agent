@@ -134,11 +134,6 @@
 </AppShell>
 <PtyHost />
 
-<!-- AppShell exposes header/sidebar/aside/overlays slots (n8n BaseLayout
-  pattern); this layout intentionally only injects children so every page
-  keeps the default chrome. Pages needing immersive canvas or a third rail
-  pass those slots instead of forking the shell. -->
-
 {#if ui.commandOpen}
 	{#await import('#lib/components/layout/CommandPalette.svelte') then module}
 		<module.default />

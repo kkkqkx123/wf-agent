@@ -16,10 +16,7 @@
 </script>
 
 {#if backgroundTools.length > 0}
-	<section
-		aria-label={t('domain.backgroundTasks.title')}
-		class="rounded-lg border border-border bg-card px-3 py-2"
-	>
+	<section aria-label={t('domain.backgroundTasks.title')} class="surface px-3 py-2">
 		<p class="text-micro uppercase tracking-wide text-muted-foreground">
 			{t('domain.backgroundTasks.running', { count: backgroundTools.length })}
 		</p>

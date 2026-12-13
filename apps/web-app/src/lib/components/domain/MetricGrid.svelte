@@ -21,7 +21,7 @@
 	style:--max-columns={columns}
 >
 	{#each metrics as metric (metric.label)}
-		<div class="rounded-lg border border-border bg-card px-3 py-2.5">
+		<div class="surface px-3 py-2.5">
 			<p class="text-micro uppercase tracking-wide text-muted-foreground">
 				{metric.label}
 			</p>

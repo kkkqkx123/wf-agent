@@ -2,17 +2,16 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
-	import EmptyState from '#lib/ui/components/EmptyState.svelte';
-	import ErrorState from '#lib/ui/components/ErrorState.svelte';
+	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
-	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import JsonEditor from '#lib/ui/components/JsonEditor.svelte';
 	import Switch from '#lib/ui/components/Switch.svelte';
 	import StarterEditDialog from '#lib/components/domain/StarterEditDialog.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
+	import RefreshButton from '#lib/components/layout/RefreshButton.svelte';
 	import {
 		createStarter,
 		deleteStarter,
@@ -47,7 +46,6 @@
 	let importError = $state<string | null>(null);
 	let importBusy = $state(false);
 
-	let deleteArmed = $state<string | null>(null);
 	let rowBusy = $state<string | null>(null);
 
 	async function reload(background = false): Promise<void> {
@@ -137,11 +135,6 @@
 	}
 
 	async function removeStarter(starter: ChatStarter): Promise<void> {
-		if (deleteArmed !== starter.id) {
-			deleteArmed = starter.id;
-			return;
-		}
-		deleteArmed = null;
 		rowBusy = starter.id;
 		try {
 			await deleteStarter(starter.id);
@@ -191,7 +184,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-	<div class="flex flex-wrap items-center gap-2 px-4 py-3">
+	<div class="flex flex-wrap items-center gap-2 pb-3">
 		<Input
 			bind:value={query}
 			size="sm"
@@ -209,12 +202,7 @@
 			]}
 		/>
 		<div class="ml-auto flex items-center gap-2">
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
+			<RefreshButton {refreshing} onclick={() => void reload()} />
 			<Button variant="outline" size="sm" onclick={() => (importOpen = true)}>
 				<Icon name="upload" size={13} />
 				{t('page.templates.import')}
@@ -226,92 +214,83 @@
 		</div>
 	</div>
 
-	<div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
-		{#if loading}
-			<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
-		{:else if error}
-			<ErrorState
-				title={t('page.starters.loadFailed')}
-				description={error}
-				onretry={() => void reload()}
-				class="rounded-lg border border-border bg-card"
-			/>
-		{:else if filtered.length === 0}
-			<EmptyState
-				icon="sparkles"
-				title={t('page.starters.noMatch')}
-				description={t('page.starters.noMatchDesc')}
-				class="rounded-lg border border-border bg-card"
-			/>
-		{:else}
-			<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-				{#each filtered as starter (starter.id)}
-					<Card title={starter.title}>
-						{#snippet actions()}
-							{#if starter.isSystem}
-								<Badge variant="warning">
-									{t('page.starters.builtin')}
-								</Badge>
-							{/if}
-							<Switch
-								checked={starter.enabled}
-								label={t('page.starters.enable', { name: starter.title })}
-								hideLabel
-								disabled={rowBusy === starter.id}
-								onchange={(checked) => void toggleEnabled(starter, checked)}
-							/>
-						{/snippet}
-						<p class="line-clamp-3 text-caption text-muted-foreground">
-							{starter.content}
-						</p>
-						<div class="mt-2 flex flex-wrap items-center gap-1.5">
-							<span
-								class="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
-							>
-								{starter.locale}
+	<PageState
+		{loading}
+		{error}
+		errorTitle={t('page.starters.loadFailed')}
+		empty={filtered.length === 0}
+		emptyIcon="sparkles"
+		emptyTitle={t('page.starters.noMatch')}
+		emptyDescription={t('page.starters.noMatchDesc')}
+		skeleton="cards"
+		onretry={() => void reload()}
+	>
+		<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+			{#each filtered as starter (starter.id)}
+				<Card title={starter.title}>
+					{#snippet actions()}
+						{#if starter.isSystem}
+							<Badge variant="warning">
+								{t('page.starters.builtin')}
+							</Badge>
+						{/if}
+						<Switch
+							checked={starter.enabled}
+							label={t('page.starters.enable', { name: starter.title })}
+							hideLabel
+							disabled={rowBusy === starter.id}
+							onchange={(checked) => void toggleEnabled(starter, checked)}
+						/>
+					{/snippet}
+					<p class="line-clamp-3 text-caption text-muted-foreground">
+						{starter.content}
+					</p>
+					<div class="mt-2 flex flex-wrap items-center gap-1.5">
+						<span
+							class="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
+						>
+							{starter.locale}
+						</span>
+						{#if starter.isDefault}
+							<Badge variant="outline">
+								{t('page.starters.defaultBadge')}
+							</Badge>
+						{/if}
+						{#each starter.tags as tag (tag)}
+							<Badge variant="outline">{tag}</Badge>
+						{/each}
+					</div>
+					{#snippet footer()}
+						<div class="flex items-center justify-between">
+							<span class="tabular-nums text-micro text-muted-foreground">
+								{formatNumber(starter.usageCount)}
+								{t('page.starters.uses')}
 							</span>
-							{#if starter.isDefault}
-								<Badge variant="outline">
-									{t('page.starters.defaultBadge')}
-								</Badge>
-							{/if}
-							{#each starter.tags as tag (tag)}
-								<Badge variant="outline">{tag}</Badge>
-							{/each}
-						</div>
-						{#snippet footer()}
-							<div class="flex items-center justify-between">
-								<span class="tabular-nums text-micro text-muted-foreground">
-									{formatNumber(starter.usageCount)}
-									{t('page.starters.uses')}
-								</span>
-								<div class="flex items-center gap-1">
-									<Button variant="ghost" size="sm" onclick={() => void runExport(starter)}>
-										{t('page.starters.export')}
+							<div class="flex items-center gap-1">
+								<Button variant="ghost" size="sm" onclick={() => void runExport(starter)}>
+									{t('page.starters.export')}
+								</Button>
+								{#if !starter.isSystem}
+									<Button variant="ghost" size="sm" onclick={() => startEdit(starter)}>
+										{t('page.starters.edit')}
 									</Button>
-									{#if !starter.isSystem}
-										<Button variant="ghost" size="sm" onclick={() => startEdit(starter)}>
-											{t('page.starters.edit')}
-										</Button>
-										<Button
-											variant={deleteArmed === starter.id ? 'destructive' : 'ghost'}
-											size="sm"
-											disabled={rowBusy === starter.id}
-											onclick={() => void removeStarter(starter)}
-										>
-											{deleteArmed === starter.id
-												? t('page.starters.confirmDelete')
-												: t('common.delete')}
-										</Button>
-									{/if}
-								</div>
+									<ConfirmButton
+										label={t('common.delete')}
+										confirmLabel={t('page.starters.confirmDelete')}
+										cancelLabel={t('common.cancel')}
+										variant="ghost"
+										confirmVariant="destructive"
+										disabled={rowBusy === starter.id}
+										onconfirm={() => void removeStarter(starter)}
+									/>
+								{/if}
 							</div>
-						{/snippet}
-					</Card>
-				{/each}
-			</div>
-		{/if}
-	</div>
+						</div>
+					{/snippet}
+				</Card>
+			{/each}
+		</div>
+	</PageState>
 </div>
 
 <StarterEditDialog

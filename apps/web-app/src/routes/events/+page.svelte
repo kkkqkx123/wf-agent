@@ -3,12 +3,12 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import {
@@ -167,178 +167,175 @@
 	const emptyCopy = $derived(emptyCopyFor(tab));
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.events.title')}>
-		{#snippet meta()}
-			<span class="flex items-center gap-1.5 text-caption text-muted-foreground">
-				<span class="h-1.5 w-1.5 rounded-full bg-running animate-pulse-dot" aria-hidden="true"
-				></span>
-				stream subscribed
+<PageShell
+	title={t('page.events.title')}
+	contentId="events-panel"
+	{refreshing}
+	onrefresh={() => void reload()}
+>
+	{#snippet meta()}
+		<span class="flex items-center gap-1.5 text-caption text-muted-foreground">
+			<span class="h-1.5 w-1.5 rounded-full bg-running animate-pulse-dot" aria-hidden="true"></span>
+			{t('page.events.streamSubscribed')}
+		</span>
+	{/snippet}
+	{#snippet actions()}
+		<ConfirmButton
+			label={t('page.events.deleteFiltered')}
+			confirmLabel={t('page.events.deleteFilteredConfirm')}
+			cancelLabel={t('common.cancel')}
+			icon="trash"
+			onconfirm={() => void clearEvents()}
+		/>
+	{/snippet}
+
+	{#snippet tabs(panelId: string)}
+		<Segmented items={TABS} bind:value={tab} {panelId} />
+	{/snippet}
+
+	{#if tab === 'stream'}
+		<div class="mb-3 flex items-center gap-2">
+			<div class="relative flex-1">
+				<Icon
+					name="search"
+					size={14}
+					class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+				/>
+				<Input bind:value={query} placeholder={t('page.events.filterPlaceholder')} class="pl-8" />
+			</div>
+			<span class="shrink-0 text-caption text-muted-foreground">
+				{t('page.events.eventCount', { count: filtered.length })}
 			</span>
-		{/snippet}
-		{#snippet actions()}
-			{#if refreshing}
-				<span class="flex items-center gap-1 text-muted-foreground" role="status">
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-			<Button variant="outline" size="sm" onclick={() => void clearEvents()}>
-				<Icon name="trash" size={13} />
-				Delete filtered
-			</Button>
-		{/snippet}
-	</PageHeader>
+		</div>
+	{/if}
 
-	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="events-panel" />
-
-	<div
-		id="events-panel"
-		role="tabpanel"
-		aria-label={t('page.events.sections')}
-		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
+	<PageState
+		{loading}
+		error={loadError}
+		empty={isEmpty}
+		emptyTitle={emptyCopy.title}
+		emptyDescription={emptyCopy.description}
+		skeleton={tab === 'stream' ? 'table' : tab === 'dependencies' ? 'table' : 'cards'}
+		onretry={() => void reload()}
 	>
 		{#if tab === 'stream'}
-			<div class="mb-3 flex items-center gap-2">
-				<div class="relative flex-1">
-					<Icon
-						name="search"
-						size={14}
-						class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-					/>
-					<Input bind:value={query} placeholder={t('page.events.filterPlaceholder')} class="pl-8" />
-				</div>
-				<span class="shrink-0 text-caption text-muted-foreground">{filtered.length} events</span>
-			</div>
-		{/if}
-
-		<PageState
-			{loading}
-			error={loadError}
-			empty={isEmpty}
-			emptyTitle={emptyCopy.title}
-			emptyDescription={emptyCopy.description}
-			onretry={() => void reload()}
-		>
-			{#if tab === 'stream'}
-				<Card bodyClass="p-0">
-					<ul class="divide-y divide-border">
-						{#each filtered as event (event.id)}
-							<li>
-								<button
-									type="button"
-									onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
-									class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
-								>
-									<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
-									<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-										{event.source}
-									</span>
-									{#if event.executionId}
-										<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
-									{/if}
-									<span
-										class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
-									>
-										{formatRelativeTime(event.at)}
-									</span>
-									<Icon
-										name="chevron-down"
-										size={13}
-										class="shrink-0 text-muted-foreground transition-transform {expandedId ===
-										event.id
-											? 'rotate-180'
-											: ''}"
-									/>
-								</button>
-								{#if expandedId === event.id}
-									<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
-										<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
-										<p class="mt-1 text-micro text-muted-foreground">
-											{formatDateTime(event.at)}
-										</p>
-									</div>
+			<Card bodyClass="p-0">
+				<ul class="divide-y divide-border">
+					{#each filtered as event (event.id)}
+						<li>
+							<button
+								type="button"
+								onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
+								class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
+							>
+								<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
+								<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+									{event.source}
+								</span>
+								{#if event.executionId}
+									<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
 								{/if}
-							</li>
-						{/each}
-					</ul>
-				</Card>
-			{:else if tab === 'dependencies'}
-				<Card title={t('page.events.callersImpact')}>
-					<ul class="divide-y divide-border">
-						{#each dependencies as dependency (dependency.id)}
-							<li class="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0">
-								<div class="min-w-0">
-									<p class="truncate text-caption">
-										<span class="font-mono">{dependency.caller}</span>
-										<Icon name="arrow-right" size={12} class="mx-1 inline text-muted-foreground" />
-										<span class="font-mono">{dependency.callee}</span>
-									</p>
-									<p class="mt-0.5 text-micro text-muted-foreground">
-										{dependency.kind} · {formatRelativeTime(dependency.lastCalledAt)}
+								<span
+									class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
+								>
+									{formatRelativeTime(event.at)}
+								</span>
+								<Icon
+									name="chevron-down"
+									size={13}
+									class="shrink-0 text-muted-foreground transition-transform {expandedId ===
+									event.id
+										? 'rotate-180'
+										: ''}"
+								/>
+							</button>
+							{#if expandedId === event.id}
+								<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
+									<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
+									<p class="mt-1 text-micro text-muted-foreground">
+										{formatDateTime(event.at)}
 									</p>
 								</div>
-								<span class="shrink-0 text-caption tabular-nums text-muted-foreground">
-									{formatNumber(dependency.calls)} calls
-								</span>
-							</li>
-						{/each}
-					</ul>
-				</Card>
-			{:else}
-				<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-					{#each diagnostics as diagnostic (diagnostic.name)}
-						<Card title={diagnostic.name}>
-							{#snippet actions()}
-								<StatusBadge status={diagnostic.status} size="sm" />
-							{/snippet}
-							<p class="text-heading font-semibold tabular-nums">
-								{diagnostic.value}
-							</p>
-							<p class="mt-1 text-caption text-muted-foreground">
-								{diagnostic.detail}
-							</p>
-						</Card>
+							{/if}
+						</li>
 					{/each}
-				</div>
+				</ul>
+			</Card>
+		{:else if tab === 'dependencies'}
+			<Card title={t('page.events.callersImpact')}>
+				<ul class="divide-y divide-border">
+					{#each dependencies as dependency (dependency.id)}
+						<li class="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0">
+							<div class="min-w-0">
+								<p class="truncate text-caption">
+									<span class="font-mono">{dependency.caller}</span>
+									<Icon name="arrow-right" size={12} class="mx-1 inline text-muted-foreground" />
+									<span class="font-mono">{dependency.callee}</span>
+								</p>
+								<p class="mt-0.5 text-micro text-muted-foreground">
+									{dependency.kind} · {formatRelativeTime(dependency.lastCalledAt)}
+								</p>
+							</div>
+							<span class="shrink-0 text-caption tabular-nums text-muted-foreground">
+								{t('page.events.callCount', { count: formatNumber(dependency.calls) })}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			</Card>
+		{:else}
+			<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+				{#each diagnostics as diagnostic (diagnostic.name)}
+					<Card title={diagnostic.name}>
+						{#snippet actions()}
+							<StatusBadge status={diagnostic.status} size="sm" />
+						{/snippet}
+						<p class="text-heading font-semibold tabular-nums">
+							{diagnostic.value}
+						</p>
+						<p class="mt-1 text-caption text-muted-foreground">
+							{diagnostic.detail}
+						</p>
+					</Card>
+				{/each}
+			</div>
 
-				<Card title={t('page.events.runtimeOperations')} class="mt-3">
-					<div class="flex flex-wrap gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => toasts.info(t('page.events.storageDiagnosticsQueued'))}
-						>
-							<Icon name="database" size={13} />
-							{t('page.events.storageDiagnostics')}
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => toasts.info(t('page.events.systemDiagnosticsQueued'))}
-						>
-							<Icon name="gauge" size={13} />
-							{t('page.events.systemDiagnostics')}
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => toasts.info(t('page.events.metricsSnapshotQueued'))}
-						>
-							<Icon name="chart" size={13} />
-							{t('page.events.metricsSnapshot')}
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => toasts.warning(t('page.events.expiryCleanupConfirm'))}
-						>
-							<Icon name="clock" size={13} />
-							{t('page.events.cleanExpired')}
-						</Button>
-					</div>
-				</Card>
-			{/if}
-		</PageState>
-	</div>
-</div>
+			<Card title={t('page.events.runtimeOperations')} class="mt-3">
+				<div class="flex flex-wrap gap-2">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => toasts.info(t('page.events.storageDiagnosticsQueued'))}
+					>
+						<Icon name="database" size={13} />
+						{t('page.events.storageDiagnostics')}
+					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => toasts.info(t('page.events.systemDiagnosticsQueued'))}
+					>
+						<Icon name="gauge" size={13} />
+						{t('page.events.systemDiagnostics')}
+					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => toasts.info(t('page.events.metricsSnapshotQueued'))}
+					>
+						<Icon name="chart" size={13} />
+						{t('page.events.metricsSnapshot')}
+					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => toasts.warning(t('page.events.expiryCleanupConfirm'))}
+					>
+						<Icon name="clock" size={13} />
+						{t('page.events.cleanExpired')}
+					</Button>
+				</div>
+			</Card>
+		{/if}
+	</PageState>
+</PageShell>

@@ -132,7 +132,7 @@
 <div class="pointer-events-none absolute top-2 right-2 z-20 flex flex-col items-end gap-1">
 	<button
 		type="button"
-		class="pointer-events-auto flex items-center gap-2 rounded-lg border border-border bg-card/95 px-2 py-1.5 text-caption shadow-sm backdrop-blur transition-colors hover:bg-[hsl(var(--state-hover))]"
+		class="pointer-events-auto flex items-center gap-2 surface-float px-2 py-1.5 text-caption backdrop-blur transition-colors hover:bg-[hsl(var(--state-hover))]"
 		onclick={() => (expanded = !expanded)}
 		title={expanded ? t('chat.treeCanvas.collapseTitle') : t('chat.treeCanvas.expandTitle')}
 	>
@@ -144,7 +144,7 @@
 	{#if !expanded && nodes.length > 0}
 		<button
 			type="button"
-			class="pointer-events-auto overflow-hidden rounded-lg border border-border bg-card/95 p-1 shadow-sm backdrop-blur"
+			class="pointer-events-auto overflow-hidden surface-float p-1 backdrop-blur"
 			onclick={() => (expanded = true)}
 			title={t('chat.treeCanvas.openTitle')}
 		>
@@ -157,9 +157,7 @@
 	<div
 		class="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm"
 	>
-		<div
-			class="flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
-		>
+		<div class="flex h-full w-full max-w-5xl flex-col overflow-hidden surface-float rounded-xl">
 			<div class="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
 				<Icon name="git-branch" size={14} class="text-muted-foreground" />
 				<span class="text-body font-semibold">{t('chat.treeCanvas.heading')}</span>

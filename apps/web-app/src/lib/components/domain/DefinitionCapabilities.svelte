@@ -164,13 +164,13 @@
 	</div>
 
 	{#if loading}
-		<Skeleton lines={4} class="rounded-lg border border-border bg-card p-4" />
+		<Skeleton lines={4} class="surface p-4" />
 	{:else if loadError}
 		<ErrorState
 			title={t('domain.definition.loadFailed')}
 			description={loadError}
 			onretry={() => void load()}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<Card title={t('domain.definition.draftsTitle')}>
@@ -193,8 +193,7 @@
 
 		<Card title={t('domain.definition.runsInExecutionDomain')}>
 			<p class="text-caption text-muted-foreground">
-				Runs are read-only here. The execution domain is the single center for listing, filtering,
-				re-running and inspecting runs.
+				{t('domain.definition.runsReadOnlyNote')}
 			</p>
 			<div class="mt-2">
 				<Button
@@ -202,7 +201,7 @@
 					variant="outline"
 					href={`/executions?definition=${encodeURIComponent(`${kind}:${definitionId}`)}`}
 				>
-					View runs in execution domain
+					{t('domain.definition.viewRuns')}
 				</Button>
 			</div>
 		</Card>

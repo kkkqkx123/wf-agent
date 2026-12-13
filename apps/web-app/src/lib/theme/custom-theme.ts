@@ -28,7 +28,6 @@ export const CUSTOM_THEME_TOKENS = [
 	'state-hover',
 	'state-selected',
 	'state-selected-inactive',
-	'state-current',
 ] as const;
 
 const HSL_CHANNELS = /^\d{1,3}(\.\d+)?\s+\d{1,3}(\.\d+)?%\s+\d{1,3}(\.\d+)?%$/;

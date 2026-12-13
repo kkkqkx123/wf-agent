@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Input from '#lib/ui/components/Input.svelte';
+
 	interface Props {
 		/** DOM id so keyboard handlers can focus the filter (`git-filter-<panel>`). */
 		id: string;
@@ -10,11 +12,12 @@
 	let { id, label, placeholder, value = $bindable('') }: Props = $props();
 </script>
 
-<input
+<Input
 	{id}
-	type="text"
+	type="search"
 	aria-label={label}
 	{placeholder}
+	size="sm"
 	bind:value
-	class="mb-1 w-full border border-border bg-card px-1.5 py-0.5 font-mono text-micro text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+	class="mb-1 w-full font-mono text-micro"
 />

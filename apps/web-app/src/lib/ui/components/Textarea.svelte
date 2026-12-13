@@ -7,6 +7,8 @@
 		value?: string;
 		label?: string;
 		placeholder?: string | (() => string);
+		/** Underlying element for imperative focus and selection. */
+		element?: HTMLTextAreaElement | null;
 		class?: string;
 	}
 
@@ -17,6 +19,7 @@
 		label,
 		placeholder,
 		id = generatedId,
+		element = $bindable(null),
 		class: className = '',
 		...rest
 	}: Props = $props();
@@ -25,6 +28,7 @@
 {#snippet control()}
 	<textarea
 		{id}
+		bind:this={element}
 		bind:value
 		placeholder={typeof placeholder === 'function' ? placeholder() : placeholder}
 		class={cn(INPUT_BASE, 'min-h-20 resize-y py-2 leading-relaxed', className)}

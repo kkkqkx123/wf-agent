@@ -168,20 +168,20 @@
 
 <div class={cn('space-y-2', className)}>
 	{#if loading}
-		<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
+		<Skeleton lines={5} class="surface p-4" />
 	{:else if error}
 		<ErrorState
 			title={t('domain.nodeTrace.failedTitle')}
 			description={error}
 			onretry={() => onretry?.()}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else if traces.length === 0 && timeline.length === 0}
 		<EmptyState
 			icon="activity"
 			title={t('domain.nodeTrace.emptyTitle')}
 			description={t('domain.nodeTrace.emptyDescription')}
-			class="rounded-lg border border-border bg-card"
+			class="surface"
 		/>
 	{:else}
 		<div class="relative min-w-40">
@@ -197,8 +197,11 @@
 			/>
 		</div>
 		<p class="text-micro text-muted-foreground">
-			{formatNumber(filteredTraces.length)} nodes · {formatNumber(timeline.length)} events{#if skipped > 0}
-				· {formatNumber(skipped)} skipped{/if}
+			{t('domain.inspector.nodeEventSummary', {
+				nodes: formatNumber(filteredTraces.length),
+				events: formatNumber(timeline.length),
+			})}{#if skipped > 0}
+				· {t('domain.inspector.skippedCount', { count: formatNumber(skipped) })}{/if}
 		</p>
 		<div
 			role="tree"
@@ -275,7 +278,7 @@
 								{/if}
 								<details>
 									<summary class="cursor-pointer text-micro text-muted-foreground">
-										Input / Output
+										{t('domain.inspector.inputOutput')}
 									</summary>
 									<div class="mt-1.5 space-y-2">
 										<JsonViewer value={row.trace.input} collapsed />

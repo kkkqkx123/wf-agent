@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
@@ -117,10 +117,8 @@
 	);
 </script>
 
-<div class="page-container h-full overflow-y-auto">
-	<PageHeader title={t('page.start.title')} />
-
-	<div class="page-content space-y-4 pb-6">
+<PageShell title={t('page.start.title')}>
+	<div class="space-y-4">
 		<section class="surface relative overflow-hidden p-5">
 			<div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 				<div class="min-w-0">
@@ -265,7 +263,7 @@
 			</div>
 		</div>
 	</div>
-</div>
+</PageShell>
 
 {#snippet step(done: boolean, label: string, action: () => void)}
 	<li>

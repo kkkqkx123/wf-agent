@@ -3,6 +3,8 @@
 	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { t } from '#lib/i18n';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import type { TreeNodeView, TreePoolView } from '#lib/services/conversation-tree';
@@ -17,14 +19,27 @@
 	const selected = $derived<TreeNodeView | null>(
 		tree.selectedNodeId ? (tree.nodeById.get(tree.selectedNodeId) ?? null) : null,
 	);
-	const reparentOptions = $derived(
-		tree.nodes.filter((node) => !node.deleted && node.id !== selected?.id),
-	);
+	const reparentChoices = $derived([
+		{ value: 'root', label: t('chat.treeInspector.rootOption') },
+		...tree.nodes
+			.filter((node) => !node.deleted && node.id !== selected?.id)
+			.map((node) => ({ value: node.id, label: node.label ?? node.id })),
+	]);
 	let editText = $state('');
 	let replyText = $state('');
 	let reparentTarget = $state('root');
 	let grafts = $state<TreePoolView[]>([]);
 	let graftId = $state('');
+
+	const graftChoices = $derived(
+		grafts.map((graft) => ({
+			value: graft.graft_id,
+			label: t('chat.treeInspector.graftNodes', {
+				label: graft.label ?? graft.graft_id,
+				count: graft.node_count,
+			}),
+		})),
+	);
 
 	function flatten(content: unknown): string {
 		if (typeof content === 'string') return content;
@@ -154,31 +169,29 @@
 					{selected.reply?.model_drift ? ` · ${t('chat.treeInspector.modelDrifted')}` : ''}
 				</p>
 			</div>
-			<textarea
+			<Textarea
 				bind:value={editText}
-				rows="4"
+				rows={4}
 				aria-label={t('chat.treeInspector.nodeMessageText')}
-				class="mb-2 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-caption focus:outline-none"
-			></textarea>
+				class="mb-2 text-caption"
+			/>
 			{#if selected.reply}
-				<textarea
+				<Textarea
 					bind:value={replyText}
-					rows="3"
+					rows={3}
 					aria-label={t('chat.treeInspector.nodeReplyText')}
-					class="mb-2 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-caption focus:outline-none"
-				></textarea>
+					class="mb-2 text-caption"
+				/>
 			{/if}
 			<div class="mb-2 flex items-center gap-2">
-				<select
+				<Select
 					bind:value={reparentTarget}
+					size="sm"
 					aria-label={t('chat.treeInspector.newParentNode')}
-					class="min-w-0 flex-1 rounded-md border border-input bg-card px-2 py-1 text-caption"
-				>
-					<option value="root">{t('chat.treeInspector.rootOption')}</option>
-					{#each reparentOptions as node (node.id)}
-						<option value={node.id}>{node.label ?? node.id}</option>
-					{/each}
-				</select>
+					placeholder=""
+					options={reparentChoices}
+					class="min-w-0 flex-1"
+				/>
 				<Button
 					size="sm"
 					variant="outline"
@@ -306,20 +319,14 @@
 			<p class="text-caption text-muted-foreground">{t('chat.treeInspector.noGrafts')}</p>
 		{:else}
 			<div class="flex items-center gap-2">
-				<select
+				<Select
 					bind:value={graftId}
+					size="sm"
 					aria-label={t('chat.treeInspector.detachedSubtree')}
-					class="min-w-0 flex-1 rounded-md border border-input bg-card px-2 py-1 text-caption"
-				>
-					{#each grafts as graft (graft.graft_id)}
-						<option value={graft.graft_id}>
-							{t('chat.treeInspector.graftNodes', {
-								label: graft.label ?? graft.graft_id,
-								count: graft.node_count,
-							})}
-						</option>
-					{/each}
-				</select>
+					placeholder=""
+					options={graftChoices}
+					class="min-w-0 flex-1"
+				/>
 				<Button
 					size="sm"
 					variant="outline"

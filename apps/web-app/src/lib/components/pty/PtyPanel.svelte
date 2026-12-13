@@ -2,9 +2,11 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import Input from '#lib/ui/components/Input.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Separator from '#lib/ui/components/Separator.svelte';
 	import type TerminalInstance from './TerminalInstance.svelte';
@@ -629,9 +631,7 @@
 {#snippet managerRow(session: LocalPtySession, foreign: boolean)}
 	<div class="flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
 		{#if !foreign}
-			<input
-				type="checkbox"
-				class="h-4 w-4 shrink-0 accent-primary"
+			<Checkbox
 				checked={selectedIds.has(session.id)}
 				aria-label={t('pty.ptyPanel.selectSession', { name: session.title })}
 				onchange={() => toggleSelect(session.id)}
@@ -720,9 +720,9 @@
 	>
 		<div class="flex flex-col gap-3">
 			<div class="flex flex-wrap items-center gap-2">
-				<input
+				<Input
 					type="search"
-					class="min-w-40 flex-1 rounded-md border border-border bg-background px-2 py-1 text-body outline-none"
+					class="min-w-40 flex-1"
 					placeholder={t('pty.ptyPanel.managerSearchPlaceholder')}
 					aria-label={t('pty.ptyPanel.managerSearchPlaceholder')}
 					bind:value={managerSearch}
@@ -744,16 +744,12 @@
 				/>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
-				<label class="flex cursor-pointer items-center gap-1.5 text-caption text-muted-foreground">
-					<input
-						type="checkbox"
-						class="h-4 w-4 accent-primary"
-						checked={allFilteredSelected}
-						disabled={selectableIds.length === 0}
-						onchange={(e) => toggleSelectFiltered(e.currentTarget.checked)}
-					/>
-					{t('pty.ptyPanel.selectAll')}
-				</label>
+				<Checkbox
+					checked={allFilteredSelected}
+					disabled={selectableIds.length === 0}
+					label={t('pty.ptyPanel.selectAll')}
+					onchange={(checked) => toggleSelectFiltered(checked)}
+				/>
 				<span class="text-micro text-muted-foreground">
 					{t('pty.ptyPanel.selectedCount', { count: selectedLive.length })}
 				</span>

@@ -85,7 +85,7 @@
 			title={t('page.templateDetail.startRun')}
 		>
 			<Icon name="play" size={13} />
-			Run
+			{t('page.templateDetail.run')}
 		</Button>
 	{/if}
 	<Button variant="outline" size="sm" onclick={() => controller.requestView('edit')}>

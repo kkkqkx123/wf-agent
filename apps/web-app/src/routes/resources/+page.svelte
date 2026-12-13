@@ -1,10 +1,7 @@
 <script lang="ts">
-	import Icon from '#lib/ui/icons/Icon.svelte';
-	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
-	import ErrorState from '#lib/ui/components/ErrorState.svelte';
-	import Skeleton from '#lib/ui/components/Skeleton.svelte';
-	import PageHeader from '#lib/components/layout/PageHeader.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageState from '#lib/components/layout/PageState.svelte';
 	import ModelsPanel from '#lib/components/domain/resources/ModelsPanel.svelte';
 	import ProbeConsole from '#lib/components/domain/resources/ProbeConsole.svelte';
 	import ToolsPanel from '#lib/components/domain/resources/ToolsPanel.svelte';
@@ -248,40 +245,24 @@
 	}
 </script>
 
-<div class="page-container flex h-full min-h-0 flex-col">
-	<PageHeader title={t('page.resources.title')}>
-		{#snippet actions()}
-			{#if refreshing}
-				<span
-					class="flex items-center gap-1 text-muted-foreground"
-					role="status"
-					title={t('common.refresh')}
-				>
-					<Icon name="loader" size={12} class="animate-spin" />
-				</span>
-			{/if}
-			<IconButton icon="refresh" label={t('common.refresh')} onclick={() => void reload()} />
-		{/snippet}
-	</PageHeader>
+<PageShell
+	title={t('page.resources.title')}
+	contentId="resources-panel"
+	{refreshing}
+	onrefresh={() => void reload()}
+>
+	{#snippet tabs(panelId: string)}
+		<Segmented items={TABS} bind:value={tab} {panelId} />
+	{/snippet}
 
-	<Segmented items={TABS} bind:value={tab} class="page-content" panelId="resources-panel" />
-
-	<div
-		id="resources-panel"
-		role="tabpanel"
-		aria-label={t('page.resources.sections')}
-		class="min-h-0 flex-1 overflow-y-auto page-content py-3"
+	<PageState
+		loading={tabLoading}
+		error={tabError}
+		errorTitle={t('page.resources.loadFailed')}
+		skeleton={tab === 'scripts' ? 'table' : 'cards'}
+		onretry={() => void loadTab(tab)}
 	>
-		{#if tabLoading}
-			<Skeleton lines={5} class="rounded-lg border border-border bg-card p-4" />
-		{:else if tabError}
-			<ErrorState
-				title={t('page.resources.loadFailed')}
-				description={tabError}
-				onretry={() => void loadTab(tab)}
-				class="rounded-lg border border-border bg-card"
-			/>
-		{:else if tab === 'models'}
+		{#if tab === 'models'}
 			<div class="space-y-3">
 				<AuthProvidersPanel
 					providers={authProviders}
@@ -312,8 +293,8 @@
 				onview={openSkillDialog}
 			/>
 		{/if}
-	</div>
-</div>
+	</PageState>
+</PageShell>
 
 <ToolRunDialog bind:open={toolDialogOpen} tool={activeTool} />
 

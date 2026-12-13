@@ -59,7 +59,7 @@
 	emptyTitle={t('domain.loopMessages.emptyTitle')}
 	emptyDescription={t('domain.loopMessages.emptyDescription')}
 	onretry={() => void load(id)}
-	class="rounded-lg border border-border bg-card"
+	class="surface"
 >
 	<div class="mx-auto flex max-w-3xl flex-col gap-3">
 		{#if anchorStore}

@@ -16,164 +16,21 @@
 	import WorkspaceSettings from '#lib/components/domain/settings/WorkspaceSettings.svelte';
 	import { behavior } from '#lib/stores/behavior.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { t, message, type MessageKey } from '#lib/i18n';
+	import { t } from '#lib/i18n';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { cn } from '#lib/ui/cn';
+	import {
+		SETTINGS_SECTIONS,
+		settingsSection,
+		settingsSectionFromTab,
+		type SettingsSectionId,
+	} from '#lib/settings/sections';
+	import { searchSettings } from '#lib/settings/search';
 
-	const SECTIONS = [
-		{
-			id: 'appearance',
-			label: message('page.settings.appearance'),
-			icon: 'sun',
-		},
-		{
-			id: 'shortcuts',
-			label: message('page.settings.shortcuts'),
-			icon: 'command',
-		},
-		{
-			id: 'execution',
-			label: message('page.settings.executionDefaults'),
-			icon: 'activity',
-		},
-		{
-			id: 'notifications',
-			label: message('page.settings.notifications'),
-			icon: 'bell',
-		},
-		{
-			id: 'workspace',
-			label: message('page.settings.workspace'),
-			icon: 'sliders',
-		},
-		{
-			id: 'remote',
-			label: message('page.settings.remoteServers'),
-			icon: 'monitor',
-		},
-		{
-			id: 'portability',
-			label: message('page.settings.portability'),
-			icon: 'archive',
-		},
-	] as const;
-
-	type SectionId = (typeof SECTIONS)[number]['id'];
-
-	interface SettingsTopic {
-		section: SectionId;
-		label: MessageKey;
-		keywords: string[];
-	}
-
-	const SETTINGS_TOPICS: SettingsTopic[] = [
-		{
-			section: 'appearance',
-			label: 'page.settings.theme',
-			keywords: ['theme', 'dark', 'light', 'system', '主题', '暗色', '亮色', '外观'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.themePreset',
-			keywords: ['preset', 'paper', 'slate', 'warm', '主题', '预设'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.accent',
-			keywords: ['accent', 'color', '强调色', '颜色'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.interfaceFontSize',
-			keywords: ['font size', 'text', 'type', '字号', '字体', '文字'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.interfaceDensity',
-			keywords: ['density', 'spacing', 'compact', 'comfortable', '密度', '间距', '紧凑'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.toolOutput',
-			keywords: ['tool output', 'preview', 'summary', '工具输出', '摘要'],
-		},
-		{
-			section: 'appearance',
-			label: 'page.settings.accessibility',
-			keywords: ['accessibility', 'motion', 'contrast', '无障碍', '动效'],
-		},
-		{
-			section: 'shortcuts',
-			label: 'page.settings.shortcuts',
-			keywords: ['shortcut', 'keybinding', 'hotkey', '快捷键', '键位'],
-		},
-		{
-			section: 'execution',
-			label: 'page.settings.executionDefaults',
-			keywords: ['execution', 'default', 'agent', 'workflow', '执行', '默认'],
-		},
-		{
-			section: 'execution',
-			label: 'page.settings.autoTitleMode',
-			keywords: ['auto title', 'title', '自动标题'],
-		},
-		{
-			section: 'execution',
-			label: 'page.settings.paging',
-			keywords: ['page size', 'paging', '分页', '每页'],
-		},
-		{
-			section: 'notifications',
-			label: 'page.settings.notifications',
-			keywords: ['notification', 'toast', 'alert', '通知', '提醒'],
-		},
-		{
-			section: 'workspace',
-			label: 'page.settings.collapseSidebar',
-			keywords: ['sidebar', 'workspace', 'inspector', '侧栏', '工作区', '检查器'],
-		},
-		{
-			section: 'remote',
-			label: 'page.settings.remoteServers',
-			keywords: ['remote', 'server', 'ssh', '远程', '服务器'],
-		},
-		{
-			section: 'portability',
-			label: 'page.settings.backup',
-			keywords: ['backup', 'export', 'import', '备份', '导出', '导入'],
-		},
-		{
-			section: 'portability',
-			label: 'page.settings.retention',
-			keywords: ['retention', 'cleanup', '保留', '清理'],
-		},
-	];
-
-	let settingsQuery = $state('');
-
-	const searchResults = $derived.by(() => {
-		const needle = settingsQuery.trim().toLowerCase();
-		if (!needle) return [];
-		return SETTINGS_TOPICS.filter((topic) => {
-			if (t(topic.label).toLowerCase().includes(needle)) return true;
-			return topic.keywords.some((keyword) => keyword.toLowerCase().includes(needle));
-		});
-	});
-
-	function sectionLabel(id: SectionId): string {
-		return SECTIONS.find((item) => item.id === id)?.label() ?? id;
-	}
-
-	const requestedSection = parseListParams(page.url as unknown as URL).tab;
-	let section = $state<(typeof SECTIONS)[number]['id']>(
-		requestedSection === 'shortcuts' ||
-			requestedSection === 'execution' ||
-			requestedSection === 'notifications' ||
-			requestedSection === 'workspace' ||
-			requestedSection === 'remote' ||
-			requestedSection === 'portability'
-			? requestedSection
-			: 'appearance',
+	// Section ids are addressable through `?tab=`, so an unknown value falls
+	// back to the first section instead of an empty pane.
+	let section = $state<SettingsSectionId>(
+		settingsSectionFromTab(parseListParams(page.url as unknown as URL).tab),
 	);
 
 	$effect(() => {
@@ -187,6 +44,10 @@
 	const serverSection = $derived(section === 'execution' || section === 'notifications');
 	// Server controls stay disabled until the backend document arrives.
 	const serverUnreachable = $derived(!behavior.loaded && behavior.error !== null);
+
+	let settingsQuery = $state('');
+
+	const searchResults = $derived(searchSettings(settingsQuery, (key) => t(key)));
 
 	let unsavedOpen = $state(false);
 	let unsavedBusy = $state(false);
@@ -339,19 +200,19 @@
 								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-[hsl(var(--state-hover))]"
 							>
 								<Icon
-									name={SECTIONS.find((item) => item.id === result.section)?.icon ?? 'sliders'}
+									name={settingsSection(result.section).icon}
 									size={14}
 									class="shrink-0 text-muted-foreground"
 								/>
 								<span class="min-w-0 flex-1 truncate">{t(result.label)}</span>
 								<span class="shrink-0 truncate text-micro text-muted-foreground">
-									{sectionLabel(result.section)}
+									{t(settingsSection(result.section).label)}
 								</span>
 							</button>
 						{/each}
 					{/if}
 				{:else}
-					{#each SECTIONS as item (item.id)}
+					{#each SETTINGS_SECTIONS as item (item.id)}
 						<button
 							type="button"
 							onclick={() => (section = item.id)}
@@ -363,7 +224,7 @@
 							)}
 						>
 							<Icon name={item.icon} size={15} />
-							<span class="truncate">{item.label()}</span>
+							<span class="truncate">{t(item.label)}</span>
 						</button>
 					{/each}
 				{/if}

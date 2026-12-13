@@ -11,25 +11,50 @@
 		/** Renders the shared reload control; omit to leave it to `actions`. */
 		refreshing?: boolean;
 		onrefresh?: () => void;
+		/** `bar` keeps the header on one dense row for workbench pages;
+		 * `page` stacks a heading with its metadata for document pages. */
+		density?: 'page' | 'bar';
 	}
 
-	let { title, class: className = '', actions, meta, refreshing, onrefresh }: Props = $props();
+	let {
+		title,
+		class: className = '',
+		actions,
+		meta,
+		refreshing,
+		onrefresh,
+		density = 'page',
+	}: Props = $props();
+
+	const bar = $derived(density === 'bar');
 </script>
 
-<header class={cn('page-content flex flex-wrap items-start justify-between gap-3 py-3', className)}>
-	<div class="min-w-0">
-		<h1 class="truncate text-heading font-semibold tracking-tight text-foreground">
+<header
+	class={cn(
+		'page-content flex items-center justify-between gap-3',
+		bar ? 'h-12 shrink-0 border-b border-border' : 'py-3',
+		!bar && 'flex-wrap items-start',
+		className,
+	)}
+>
+	<div class="min-w-0 flex-1">
+		<h1
+			class={cn(
+				'truncate font-semibold tracking-tight text-foreground',
+				bar ? 'text-title' : 'text-heading',
+			)}
+		>
 			{title}
 		</h1>
 		{#if meta}
-			<div class="mt-1.5 flex flex-wrap items-center gap-2">
+			<div class={cn('flex flex-wrap items-center gap-2', bar ? 'mt-0.5' : 'mt-1.5')}>
 				{@render meta()}
 			</div>
 		{/if}
 	</div>
 	<div class="flex shrink-0 flex-wrap items-center gap-2">
 		{#if onrefresh}
-			<RefreshButton {refreshing} onclick={onrefresh} />
+			<RefreshButton {refreshing} onclick={onrefresh} compact={bar} />
 		{/if}
 		{#if actions}
 			{@render actions()}

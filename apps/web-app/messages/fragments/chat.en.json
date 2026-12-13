@@ -18,7 +18,6 @@
 	"chat.chatSessionHeader.fork": "Fork session",
 	"chat.chatSessionHeader.fullDetail": "Full detail",
 	"chat.chatSessionHeader.newSession": "New session",
-	"chat.chatSessionHeader.refresh": "Refresh session",
 	"chat.chatSessionHeader.star": "Star session",
 	"chat.chatSessionHeader.unstar": "Unstar session",
 	"chat.chatTranscript.awaitingInteraction": "Waiting for your input…",

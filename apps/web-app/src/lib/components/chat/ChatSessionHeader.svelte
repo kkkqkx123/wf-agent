@@ -4,6 +4,7 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
+	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
 	import { appPath } from '#lib/utils/route';
 	import type { SessionExecutorType } from '#lib/types/models';
@@ -30,57 +31,49 @@
 
 	const session = $derived(controller.session);
 	const selectedId = $derived(controller.selectedId);
+	const title = $derived(
+		session ? sessions.label(session.id) : t('chat.chatSessionHeader.newSession'),
+	);
 	const kindLabel = $derived(
 		controller.viewKind === 'tree' ? 'Tree' : executionLabel(controller.sessionExecutor),
 	);
 </script>
 
-<div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-	<div class="min-w-0 flex-1">
+<PageHeader
+	density="bar"
+	{title}
+	refreshing={controller.busy}
+	onrefresh={() => controller.refresh()}
+>
+	{#snippet meta()}
 		{#if session}
-			<div class="flex min-w-0 items-center gap-2">
-				<h1 class="truncate text-title font-semibold">
-					{sessions.label(session.id)}
-				</h1>
-				<StatusBadge status={session.status} size="sm" />
-				<Badge variant="outline">
-					{kindLabel}
-				</Badge>
-				{#if session.profileId}
-					<Badge variant="outline" class="font-mono">
-						{session.profileId}
-					</Badge>
-				{/if}
-			</div>
-		{:else}
-			<h1 class="truncate text-title font-semibold">
-				{t('chat.chatSessionHeader.newSession')}
-			</h1>
+			<StatusBadge status={session.status} size="sm" />
+			<Badge variant="outline">{kindLabel}</Badge>
+			{#if session.profileId}
+				<Badge variant="outline" class="font-mono">{session.profileId}</Badge>
+			{/if}
 		{/if}
-	</div>
-	{#if selectedId}
-		<IconButton
-			icon="copy"
-			label={t('chat.chatSessionHeader.fork')}
-			onclick={() => void controller.forkCurrent()}
-		/>
-		<IconButton
-			icon="star"
-			label={sessions.isStarred(selectedId)
-				? t('chat.chatSessionHeader.unstar')
-				: t('chat.chatSessionHeader.star')}
-			onclick={() => void sessions.toggleStar(selectedId)}
-		/>
-	{/if}
-	<IconButton
-		icon="refresh"
-		label={t('chat.chatSessionHeader.refresh')}
-		onclick={() => controller.refresh()}
-	/>
-	{#if selectedId}
-		<Button variant="outline" size="sm" href={appPath(`/executions/${selectedId}`)}>
-			<Icon name="arrow-right" size={13} />
-			{t('chat.chatSessionHeader.fullDetail')}
-		</Button>
-	{/if}
-</div>
+	{/snippet}
+	{#snippet actions()}
+		{#if selectedId}
+			<IconButton
+				icon="copy"
+				label={t('chat.chatSessionHeader.fork')}
+				compact
+				onclick={() => void controller.forkCurrent()}
+			/>
+			<IconButton
+				icon="star"
+				label={sessions.isStarred(selectedId)
+					? t('chat.chatSessionHeader.unstar')
+					: t('chat.chatSessionHeader.star')}
+				compact
+				onclick={() => void sessions.toggleStar(selectedId)}
+			/>
+			<Button variant="outline" size="sm" href={appPath(`/executions/${selectedId}`)}>
+				<Icon name="arrow-right" size={13} />
+				{t('chat.chatSessionHeader.fullDetail')}
+			</Button>
+		{/if}
+	{/snippet}
+</PageHeader>

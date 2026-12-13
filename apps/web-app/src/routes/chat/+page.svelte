@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import SplitView from '#lib/components/layout/SplitView.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import ChatSessionHeader from '#lib/components/chat/ChatSessionHeader.svelte';
 	import Transcript from '#lib/components/chat/Transcript.svelte';
 	import TreeCanvas from '#lib/components/chat/TreeCanvas.svelte';
@@ -36,23 +37,28 @@
 	oninspectorclose={() => (panelOpen = false)}
 	class="h-full"
 >
-	<div class="relative flex h-full min-h-0">
-		<ChatSessionRail {controller} />
-		<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+	<PageShell contained={false} contentClass="overflow-hidden">
+		{#snippet header()}
 			<ChatSessionHeader {controller} />
-			{#if controller.viewKind === 'tree' && selectedId}
-				<TreeCanvas {controller} />
-			{/if}
-			{#if !composerExpanded}
-				<Transcript {controller} />
-			{/if}
-			<ChatComposerBar
-				{controller}
-				bind:fullscreen={composerExpanded}
-				onToggleFullscreen={() => (composerExpanded = !composerExpanded)}
-			/>
+		{/snippet}
+
+		<div class="flex h-full min-h-0">
+			<ChatSessionRail {controller} />
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+				{#if controller.viewKind === 'tree' && selectedId}
+					<TreeCanvas {controller} />
+				{/if}
+				{#if !composerExpanded}
+					<Transcript {controller} />
+				{/if}
+				<ChatComposerBar
+					{controller}
+					bind:fullscreen={composerExpanded}
+					onToggleFullscreen={() => (composerExpanded = !composerExpanded)}
+				/>
+			</div>
 		</div>
-	</div>
+	</PageShell>
 
 	{#snippet inspector()}
 		<ChatInspectorPanel {controller} />

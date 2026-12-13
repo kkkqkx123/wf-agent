@@ -57,7 +57,7 @@ const LINE_RULES = [
 	{ owner: 'the type scale tokens', pattern: /:global\(\.text-/ },
 	{
 		owner: 'the page shell',
-		pattern: /\b(page-container|page-content|page-body)\b|PageHeader\.svelte/,
+		pattern: /\b(page-container|page-content|page-body)\b/,
 		routesOnly: true,
 	},
 ];
@@ -116,6 +116,13 @@ for (const file of walk(srcDir)) {
 	});
 
 	if (exempt) continue;
+
+	// A route may compose a header inside the shell, but never own one alone.
+	if (isRoute && /PageHeader\.svelte/.test(source) && !/PageShell\.svelte/.test(source)) {
+		errors += 1;
+		console.error(`${rel}: route imports PageHeader without PageShell`);
+	}
+
 	for (const rule of ELEMENT_RULES) {
 		const pattern = new RegExp(rule.pattern.source, 'g');
 		for (const match of source.matchAll(pattern)) {

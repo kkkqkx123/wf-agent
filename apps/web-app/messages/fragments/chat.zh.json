@@ -18,7 +18,6 @@
 	"chat.chatSessionHeader.fork": "复刻会话",
 	"chat.chatSessionHeader.fullDetail": "完整详情",
 	"chat.chatSessionHeader.newSession": "新会话",
-	"chat.chatSessionHeader.refresh": "刷新会话",
 	"chat.chatSessionHeader.star": "收藏会话",
 	"chat.chatSessionHeader.unstar": "取消收藏会话",
 	"chat.chatTranscript.awaitingInteraction": "等待你的输入…",

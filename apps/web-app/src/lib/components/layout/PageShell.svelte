@@ -5,7 +5,7 @@
 	import { t } from '#lib/i18n';
 
 	interface Props {
-		title: string;
+		title?: string;
 		/** List and form pages center within the content width; workbench
 		 * pages (canvas, inspector, terminal) fill the available width. */
 		contained?: boolean;
@@ -15,6 +15,9 @@
 		tabs?: Snippet<[string]>;
 		/** Fixed controls between the tab strip and the scrolling content. */
 		toolbar?: Snippet;
+		/** Replaces the default title header when a workbench needs its own
+		 * row (root path, session identity, pane toggles). */
+		header?: Snippet;
 		refreshing?: boolean;
 		onrefresh?: () => void;
 		/** Stable id for the content region; defaults to a generated one that
@@ -25,12 +28,13 @@
 	}
 
 	let {
-		title,
+		title = '',
 		contained = true,
 		actions,
 		meta,
 		tabs,
 		toolbar,
+		header,
 		refreshing,
 		onrefresh,
 		contentId,
@@ -43,7 +47,11 @@
 </script>
 
 <div class={cn('flex h-full min-h-0 flex-col', contained && 'page-container')}>
-	<PageHeader {title} {actions} {meta} {refreshing} {onrefresh} />
+	{#if header}
+		{@render header()}
+	{:else}
+		<PageHeader {title} {actions} {meta} {refreshing} {onrefresh} />
+	{/if}
 
 	{#if tabs}
 		<div class="page-shell-tabs">

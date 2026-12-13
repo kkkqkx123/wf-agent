@@ -4,7 +4,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import PageState from '#lib/components/layout/PageState.svelte';
-	import RefreshButton from '#lib/components/layout/RefreshButton.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
@@ -526,56 +527,64 @@
 	</div>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-col" bind:this={ideRoot}>
-	<div class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-		<span class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-			<Icon name="folder" size={13} class="shrink-0" />
-			<span class="truncate font-mono text-micro" title={ide.root}>
-				{ide.root || t('page.ide.title')}
-			</span>
-		</span>
-		{#if ide.dirtyPaths.length > 0}
-			<Badge variant="warning">
-				{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}
-			</Badge>
-		{/if}
-		<div class="ml-auto flex items-center gap-0.5">
-			<RefreshButton {refreshing} compact onclick={() => void reload()} />
-			<IconButton
-				icon="panel-left"
-				label={t('page.ide.sidebarFiles')}
-				compact
-				active={ide.sidebarOpen}
-				aria-pressed={ide.sidebarOpen}
-				onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
-			/>
-			<IconButton
-				icon="history"
-				label={t('page.ide.historyTitle')}
-				compact
-				active={ide.historyOpen}
-				aria-pressed={ide.historyOpen}
-				onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
-			/>
-			<IconButton
-				icon="terminal"
-				label={t('page.ide.showTerminal')}
-				compact
-				active={ide.terminalOpen}
-				aria-pressed={ide.terminalOpen}
-				onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
-			/>
-			<IconButton
-				icon="check"
-				label={t('page.ide.saveAll')}
-				compact
-				disabled={ide.dirtyPaths.length === 0}
-				onclick={() => void ide.saveAll()}
-			/>
-		</div>
-	</div>
+<PageShell contained={false} contentClass="overflow-hidden">
+	{#snippet header()}
+		<PageHeader
+			density="bar"
+			title={t('page.ide.title')}
+			{refreshing}
+			onrefresh={() => void reload()}
+		>
+			{#snippet meta()}
+				<span class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+					<Icon name="folder" size={12} class="shrink-0" />
+					<span class="truncate font-mono text-micro" title={ide.root}>
+						{ide.root || t('page.ide.title')}
+					</span>
+				</span>
+				{#if ide.dirtyPaths.length > 0}
+					<Badge variant="warning">
+						{t('page.ide.unsavedCount', { count: ide.dirtyPaths.length })}
+					</Badge>
+				{/if}
+			{/snippet}
+			{#snippet actions()}
+				<IconButton
+					icon="panel-left"
+					label={t('page.ide.sidebarFiles')}
+					compact
+					active={ide.sidebarOpen}
+					aria-pressed={ide.sidebarOpen}
+					onclick={() => ide.setSidebarOpen(!ide.sidebarOpen)}
+				/>
+				<IconButton
+					icon="history"
+					label={t('page.ide.historyTitle')}
+					compact
+					active={ide.historyOpen}
+					aria-pressed={ide.historyOpen}
+					onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
+				/>
+				<IconButton
+					icon="terminal"
+					label={t('page.ide.showTerminal')}
+					compact
+					active={ide.terminalOpen}
+					aria-pressed={ide.terminalOpen}
+					onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
+				/>
+				<IconButton
+					icon="check"
+					label={t('page.ide.saveAll')}
+					compact
+					disabled={ide.dirtyPaths.length === 0}
+					onclick={() => void ide.saveAll()}
+				/>
+			{/snippet}
+		</PageHeader>
+	{/snippet}
 
-	<div class="min-h-0 flex-1">
+	<div class="h-full min-h-0" bind:this={ideRoot}>
 		<PageState
 			{loading}
 			error={loadError}
@@ -690,7 +699,7 @@
 			</div>
 		</PageState>
 	</div>
-</div>
+</PageShell>
 
 {#if ide.sidebarOpen}
 	<div class="fixed inset-0 z-30 md:hidden">

@@ -248,6 +248,8 @@
 			cancelLabel={t('page.executionDetail.keep')}
 			icon="trash"
 			disabled={cleanupBusy}
+			requireText={t('page.triggers.cleanupPhrase')}
+			requireTextLabel={t('page.triggers.cleanupPrompt')}
 			onconfirm={() => void runCleanup()}
 		/>
 	{/snippet}

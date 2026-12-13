@@ -1,0 +1,358 @@
+<script lang="ts">
+	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
+	import Textarea from '#lib/ui/components/Textarea.svelte';
+	import { cn } from '#lib/ui/cn';
+	import { SLASH_COMMANDS } from '#lib/config/commands';
+	import { isOnFirstLine, isOnLastLine } from '#lib/chat/composer-history';
+	import type { ComposerDraft } from '#lib/chat/composer-draft.svelte';
+	import type { MentionSearch } from '#lib/chat/mention-search.svelte';
+	import type { MentionCandidate } from '#lib/services/mentions';
+	import { mentionClass, mentionIcon } from '#lib/utils/mention-style';
+	import { t } from '#lib/i18n';
+
+	const MENTION_PAGE_SIZE = 5;
+
+	interface Props {
+		draft: ComposerDraft;
+		search: MentionSearch;
+		/** The caret sits behind an `@` fragment and the popup is open. */
+		mentionVisible: boolean;
+		/** Images cannot be staged for this executor. */
+		imagesBlocked: boolean;
+		busy: boolean;
+		fullscreen?: boolean;
+		grow?: boolean;
+		onsubmit: () => void;
+		onstop: () => void;
+		/** Commit a picked candidate; the composer owns the insertion. */
+		onpick: (hit: MentionCandidate) => void;
+		ondismissMentions: () => void;
+		/** A keystroke landed in the draft; the mention popup may reopen. */
+		onTyped: () => void;
+		/** Shared with the assembly layer, which owns caret reads for the
+		 * mention fragment and the picker insertion point. */
+		element?: HTMLTextAreaElement | null;
+	}
+
+	let {
+		draft,
+		search,
+		mentionVisible,
+		imagesBlocked,
+		busy,
+		fullscreen = false,
+		grow = false,
+		onsubmit,
+		onstop,
+		onpick,
+		ondismissMentions,
+		onTyped,
+		element = $bindable(null),
+	}: Props = $props();
+
+	let clearArmed = $state(false);
+
+	// Leaving history browsing disarms the clear action raised inside it.
+	$effect(() => {
+		if (!draft.historyBrowsing) clearArmed = false;
+	});
+
+	function placeCaret(offset: number | null): void {
+		if (offset === null) return;
+		element?.focus();
+		element?.setSelectionRange(offset, offset);
+	}
+
+	function scrollSelected(): void {
+		requestAnimationFrame(() => {
+			document.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+		});
+	}
+
+	function onInput(): void {
+		onTyped();
+		draft.exitHistory();
+		draft.persist();
+	}
+
+	function onPaste(event: ClipboardEvent): void {
+		const files = event.clipboardData?.files;
+		if (files && files.length > 0) {
+			event.preventDefault();
+			void draft.addFiles(files, imagesBlocked);
+		}
+	}
+
+	function onDrop(event: DragEvent): void {
+		const files = event.dataTransfer?.files;
+		if (files && files.length > 0) {
+			event.preventDefault();
+			void draft.addFiles(files, imagesBlocked);
+		}
+	}
+
+	/** Mode shortcuts stay discoverable while the popup is open. */
+	function handleMentionShortcut(event: KeyboardEvent): boolean {
+		if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false;
+		const modes = {
+			'1': 'all',
+			'2': 'files-and-dirs',
+			'3': 'directories',
+			'4': 'resources',
+		} as const;
+		const mode = modes[event.key as keyof typeof modes];
+		if (!mode) return false;
+		event.preventDefault();
+		search.setMode(mode);
+		return true;
+	}
+
+	function handleMentionKey(event: KeyboardEvent): boolean {
+		if (search.filtered.length === 0) {
+			if (event.key !== 'Escape') return false;
+		}
+		switch (event.key) {
+			case 'ArrowDown':
+				event.preventDefault();
+				search.moveBy(1);
+				scrollSelected();
+				return true;
+			case 'ArrowUp':
+				event.preventDefault();
+				search.moveBy(-1);
+				scrollSelected();
+				return true;
+			case 'PageDown':
+				event.preventDefault();
+				search.moveByPage(MENTION_PAGE_SIZE);
+				scrollSelected();
+				return true;
+			case 'PageUp':
+				event.preventDefault();
+				search.moveByPage(-MENTION_PAGE_SIZE);
+				scrollSelected();
+				return true;
+			case 'Home':
+				event.preventDefault();
+				search.moveToStart();
+				scrollSelected();
+				return true;
+			case 'End':
+				event.preventDefault();
+				search.moveToEnd();
+				scrollSelected();
+				return true;
+			case 'Enter':
+			case 'Tab':
+				event.preventDefault();
+				if (search.selected) onpick(search.selected);
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	function onKey(event: KeyboardEvent): void {
+		if (mentionVisible && handleMentionShortcut(event)) return;
+		if (mentionVisible && handleMentionKey(event)) return;
+		if (mentionVisible && event.key === 'Escape') {
+			event.preventDefault();
+			ondismissMentions();
+			return;
+		}
+		if (!mentionVisible && event.key === 'Escape' && draft.historyBrowsing) {
+			event.preventDefault();
+			clearArmed = false;
+			placeCaret(draft.abandonHistory());
+			return;
+		}
+		if (
+			!mentionVisible &&
+			event.key === 'Delete' &&
+			event.shiftKey &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			draft.historyBrowsing
+		) {
+			event.preventDefault();
+			clearArmed = false;
+			placeCaret(draft.forgetRecalled());
+			return;
+		}
+		if (
+			!mentionVisible &&
+			(event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			!event.shiftKey
+		) {
+			const cursor = element?.selectionStart ?? draft.draft.length;
+			const selectionEnd = element?.selectionEnd ?? draft.draft.length;
+			if (cursor === selectionEnd) {
+				const atEdge =
+					event.key === 'ArrowUp'
+						? isOnFirstLine(draft.draft, cursor)
+						: isOnLastLine(draft.draft, cursor);
+				if (atEdge) {
+					const offset = draft.recall(event.key === 'ArrowUp' ? -1 : 1);
+					if (offset !== null) {
+						event.preventDefault();
+						placeCaret(offset);
+						return;
+					}
+				}
+			}
+		}
+		// Delete an entire mention token when Backspace lands at its end,
+		// so a half-deleted reference cannot linger in the draft.
+		if (event.key === 'Backspace' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+			const cursor = element?.selectionStart ?? draft.draft.length;
+			const selectionEnd = element?.selectionEnd ?? draft.draft.length;
+			if (cursor === selectionEnd) {
+				const hit = draft.mentionChips.find((chip) =>
+					draft.draft.slice(0, cursor).endsWith(chip.text),
+				);
+				if (hit) {
+					event.preventDefault();
+					placeCaret(draft.removeMentionAt(cursor - hit.text.length, hit.text.length));
+					return;
+				}
+			}
+		}
+		if (event.key === 'Enter' && !event.shiftKey) {
+			event.preventDefault();
+			onsubmit();
+		}
+	}
+</script>
+
+{#if draft.mentionChips.length > 0}
+	<div class="mb-2 flex flex-wrap gap-1.5" aria-label={t('chat.composer.mentionsInDraft')}>
+		{#each draft.mentionChips as chip (chip.text)}
+			<span
+				class={cn(
+					'inline-flex items-center gap-1 rounded border border-border/70 bg-muted/60 px-1.5 text-micro font-mono text-muted-foreground',
+					mentionClass(chip.kind ?? '', chip.text),
+				)}
+				title={chip.text}
+			>
+				<button
+					type="button"
+					class="inline-flex items-center gap-1 hover:text-foreground"
+					aria-label={t('chat.composer.focusMention', { name: chip.text })}
+					onclick={() => {
+						element?.focus();
+						const offset = draft.offsetOf(chip.text);
+						if (offset >= 0) {
+							element?.setSelectionRange(offset, offset + chip.text.length);
+						}
+					}}
+				>
+					<Icon name={mentionIcon(chip.kind ?? '', chip.text)} size={11} />
+					{chip.text}
+				</button>
+				<button
+					type="button"
+					aria-label={t('chat.composer.removeMention', { name: chip.text })}
+					class="ml-0.5 hover:text-foreground"
+					onclick={(event) => {
+						event.stopPropagation();
+						placeCaret(draft.removeMention(chip.text));
+					}}
+				>
+					×
+				</button>
+			</span>
+		{/each}
+		{#if draft.mentionOverLimit > 0}
+			<p class="w-full text-micro text-muted-foreground">
+				{t('chat.composer.mentionOverLimit', { count: draft.mentionOverLimit })}
+			</p>
+		{/if}
+	</div>
+{/if}
+
+{#if draft.historyBrowsing}
+	<div
+		class="mb-1 flex flex-wrap items-center gap-2"
+		aria-label={t('chat.composer.historyBrowsing')}
+	>
+		<span class="text-micro text-muted-foreground">{t('chat.composer.historyBrowsing')}</span>
+		<button
+			type="button"
+			onclick={() => placeCaret(draft.forgetRecalled())}
+			class="px-2 text-micro text-info hover:underline"
+		>
+			{t('chat.composer.historyForget')}
+		</button>
+		{#if clearArmed}
+			<button
+				type="button"
+				onclick={() => {
+					clearArmed = false;
+					placeCaret(draft.clearHistory());
+				}}
+				class="px-2 text-micro text-warning hover:underline"
+			>
+				{t('chat.composer.historyClearConfirm')}
+			</button>
+		{:else}
+			<button
+				type="button"
+				onclick={() => (clearArmed = true)}
+				class="px-2 text-micro text-info hover:underline"
+			>
+				{t('chat.composer.historyClear')}
+			</button>
+		{/if}
+	</div>
+{/if}
+
+<Textarea
+	bind:element
+	bind:value={draft.draft}
+	oninput={onInput}
+	onkeydown={onKey}
+	onpaste={onPaste}
+	ondrop={onDrop}
+	ondragover={(event) => event.preventDefault()}
+	rows={4}
+	placeholder={t('chat.composer.placeholder')}
+	aria-label={t('chat.composer.ariaLabel')}
+	class={cn(
+		'resize-none overflow-y-auto',
+		fullscreen ? 'min-h-48 flex-1' : grow ? 'min-h-28 flex-1' : 'max-h-[32vh] min-h-28',
+	)}
+/>
+
+<div class="flex flex-wrap items-center gap-2">
+	<p class="min-w-0 flex-1 text-micro text-muted-foreground">
+		{t('chat.composer.hintsEnter')}{#if busy}
+			· {t('chat.composer.hintsQueue')}{/if} · {SLASH_COMMANDS.map(
+			(command) => `/${command.name}`,
+		).join(' ')} · {t('chat.composer.hintsMentions')} · {t('chat.composer.hintsAttach')}
+	</p>
+	{#if busy}
+		<Button size="sm" variant="outline" onclick={onstop}>
+			<Icon name="square" size={13} />
+			{t('chat.composer.stop')}
+		</Button>
+	{:else}
+		<Button
+			variant="brand"
+			size="sm"
+			disabled={!draft.hasContent && draft.queue.length === 0}
+			onclick={onsubmit}
+		>
+			<Icon name="arrow-up" size={14} />
+			{draft.queue.length > 0
+				? t('chat.composer.sendQueued', {
+						count: draft.queue.length + (draft.hasContent ? 1 : 0),
+					})
+				: t('chat.composer.send')}
+		</Button>
+	{/if}
+</div>

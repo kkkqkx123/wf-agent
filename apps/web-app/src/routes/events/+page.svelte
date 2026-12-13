@@ -117,8 +117,8 @@
 			await deleteAllEvents();
 			await reload();
 			toasts.success(t('page.events.cleared'));
-		} catch {
-			toasts.error(t('page.events.deletionRequiresConfirmation'));
+		} catch (error) {
+			toasts.error(t('page.events.clearFailed'), error instanceof Error ? error.message : '');
 		}
 	}
 
@@ -185,6 +185,8 @@
 			confirmLabel={t('page.events.deleteFilteredConfirm')}
 			cancelLabel={t('common.cancel')}
 			icon="trash"
+			requireText={t('page.events.clearPhrase')}
+			requireTextLabel={t('page.events.clearPrompt')}
 			onconfirm={() => void clearEvents()}
 		/>
 	{/snippet}

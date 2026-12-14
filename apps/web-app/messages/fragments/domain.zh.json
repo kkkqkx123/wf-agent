@@ -812,6 +812,7 @@
 	"domain.inspector.toolsFailedTitle": "工具调用加载失败",
 	"domain.inspector.tracesFailed": "节点追踪失败。",
 	"domain.inspector.trigger": "触发器",
+	"domain.triggerOrigin.title": "触发来源",
 	"domain.loopCheckpoints.createFailed": "检查点失败",
 	"domain.loopCheckpoints.created": "检查点已创建",
 	"domain.loopCheckpoints.empty": "此循环没有检查点记录。",

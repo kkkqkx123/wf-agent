@@ -27,7 +27,7 @@
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { OffsetPagedList } from '#lib/stores/paged-list.svelte';
 	import { t, message } from '#lib/i18n';
-	import { formatRelativeTime } from '#lib/utils/format';
+	import { formatDuration, formatRelativeTime } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { watchListInvalidation } from '#lib/services/list-invalidation';
 
@@ -216,26 +216,47 @@
 			cellClass: 'font-mono text-caption',
 		},
 		{
+			key: 'type',
+			header: t('page.triggers.columnType'),
+			text: (record) => record.triggerType || '—',
+			cellClass: 'text-caption text-muted-foreground',
+		},
+		{
+			key: 'event',
+			header: t('page.triggers.columnEvent'),
+			text: (record) => record.event || '—',
+			cellClass: 'font-mono text-caption text-muted-foreground',
+		},
+		{
 			key: 'workflow',
 			header: t('page.triggers.columnWorkflow'),
-			text: (record) => record.workflowName,
+			text: (record) => record.workflowId || '—',
+			cellClass: 'font-mono text-caption text-muted-foreground',
 		},
 		{
 			key: 'execution',
 			header: t('page.triggers.columnExecution'),
-			text: (record) => record.executionId,
+			text: (record) => record.executionId || '—',
 			cellClass: 'font-mono text-caption text-muted-foreground',
 		},
 		{
-			key: 'status',
-			header: t('page.triggers.columnStatus'),
+			key: 'outcome',
+			header: t('page.triggers.columnOutcome'),
 			cell: recordStatusCell,
+		},
+		{
+			key: 'duration',
+			header: t('page.triggers.columnDuration'),
+			align: 'right',
+			text: (record) =>
+				record.executionTimeMs > 0 ? formatDuration(record.executionTimeMs) : '—',
+			cellClass: 'tabular-nums text-caption text-muted-foreground',
 		},
 		{
 			key: 'fired',
 			header: t('page.triggers.columnFired'),
 			align: 'right',
-			text: (record) => formatRelativeTime(record.firedAt),
+			text: (record) => formatRelativeTime(record.triggeredAt),
 			cellClass: 'text-caption text-muted-foreground',
 		},
 	];
@@ -401,5 +422,12 @@
 </PageShell>
 
 {#snippet recordStatusCell(record: TriggerRecord)}
-	<StatusBadge status={record.status} size="sm" />
+	<div class="flex items-center gap-1.5">
+		<StatusBadge status={record.outcome} size="sm" />
+		{#if record.error}
+			<span class="max-w-40 truncate text-micro text-destructive" title={record.error}>
+				{record.error}
+			</span>
+		{/if}
+	</div>
 {/snippet}

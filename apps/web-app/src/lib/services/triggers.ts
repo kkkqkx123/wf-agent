@@ -6,39 +6,45 @@ import type { TriggerRecord } from '#lib/types/models';
 interface TriggerRecordDto {
 	id?: string;
 	trigger_name?: string;
-	workflow_name?: string;
-	execution_id?: string;
-	status?: string;
-	fired_at?: string;
-	payload?: string;
+	trigger_type?: string;
+	event?: string;
+	execution_id?: string | null;
+	workflow_id?: string | null;
+	outcome?: string;
+	action_type?: string | null;
+	execution_time_ms?: number | null;
+	error?: string | null;
+	result?: unknown;
+	triggered_at?: number | string | null;
+}
+
+function toIso(value: number | string | null | undefined): string {
+	if (value === null || value === undefined) return '';
+	if (typeof value === 'string') return value;
+	return new Date(value).toISOString();
+}
+
+/** The ledger stores the action result as JSON; render it as text. */
+function toResultText(value: unknown): string {
+	if (value === null || value === undefined) return '';
+	return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
 function toTriggerRecord(d: TriggerRecordDto): TriggerRecord {
 	return {
 		id: d.id ?? '',
 		triggerName: d.trigger_name ?? '',
-		workflowName: d.workflow_name ?? '',
+		triggerType: d.trigger_type ?? '',
+		event: d.event ?? '',
 		executionId: d.execution_id ?? '',
-		status: d.status ?? '',
-		firedAt: d.fired_at ?? '',
-		payload: d.payload ?? '',
+		workflowId: d.workflow_id ?? '',
+		outcome: d.outcome ?? '',
+		actionType: d.action_type ?? '',
+		executionTimeMs: typeof d.execution_time_ms === 'number' ? d.execution_time_ms : 0,
+		error: d.error ?? '',
+		result: toResultText(d.result),
+		triggeredAt: toIso(d.triggered_at),
 	};
-}
-
-export async function listTriggerHistory(params: {
-	execution_id: string;
-	trigger_name?: string;
-	limit?: number;
-	offset?: number;
-}): Promise<PageResult<TriggerRecord>> {
-	const data = await call<unknown>(
-		client.GET('/api/v1/triggers/history', {
-			params: { query: params },
-		}),
-	);
-	requireData(data, 'Trigger history');
-	const page = extractPage<TriggerRecordDto>(data);
-	return { ...page, items: page.items.map(toTriggerRecord) };
 }
 
 export async function listTriggerExecutions(params?: {
@@ -66,6 +72,42 @@ export async function listTriggerExecutions(params?: {
 	requireData(data, 'Trigger executions');
 	const page = extractPage<TriggerRecordDto>(data);
 	return { ...page, items: page.items.map(toTriggerRecord) };
+}
+
+/** Fires recorded for one execution. The listening ledger is execution
+ * scoped, so this is how a run's trigger origin is read. */
+export async function listExecutionTriggers(
+	executionId: string,
+	params?: { limit?: number; offset?: number },
+): Promise<PageResult<TriggerRecord>> {
+	if (executionId === '') {
+		throw new Error('Execution id must not be empty');
+	}
+	const data = await call<unknown>(
+		client.GET('/api/v1/trigger-executions/by-execution/{executionId}', {
+			params: {
+				path: { executionId },
+				query: { limit: params?.limit, offset: params?.offset },
+			},
+		}),
+	);
+	requireData(data, `Trigger records missing for execution ${executionId}`);
+	const page = extractPage<TriggerRecordDto>(data);
+	return { ...page, items: page.items.map(toTriggerRecord) };
+}
+
+/** Firing counts per outcome across the whole ledger. */
+export async function getTriggerExecutionStats(): Promise<Record<string, number>> {
+	const data = await call<Record<string, unknown> | null>(
+		client.GET('/api/v1/trigger-executions/stats'),
+	);
+	const stats: Record<string, number> = {};
+	for (const [outcome, value] of Object.entries(data ?? {})) {
+		if (typeof value === 'number') {
+			stats[outcome] = value;
+		}
+	}
+	return stats;
 }
 
 export interface WebhookFireResult {

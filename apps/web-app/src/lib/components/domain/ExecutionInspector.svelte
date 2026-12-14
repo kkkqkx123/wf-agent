@@ -11,6 +11,7 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import Slider from '#lib/ui/components/Slider.svelte';
 	import ExecutionAnnotation from './ExecutionAnnotation.svelte';
+	import ExecutionTriggerOrigin from './ExecutionTriggerOrigin.svelte';
 	import NodeTracePanel from './NodeTracePanel.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
@@ -825,6 +826,9 @@
 		{#if tab === 'overview'}
 			<div class="space-y-3">
 				<ExecutionAnnotation executionId={execution.id} />
+				{#if kind !== 'chat'}
+					<ExecutionTriggerOrigin executionId={execution.id} />
+				{/if}
 				<Card title={t('domain.inspector.context')}>
 					<KeyValueList items={contextItems} dense />
 				</Card>

@@ -2,6 +2,7 @@ import type { Execution, Metric } from '#lib/types/models';
 import { t } from '#lib/i18n';
 import { listCheckpoints } from '#lib/services/checkpoints';
 import { countUnifiedExecutions, listUnifiedExecutions } from '#lib/services/executions';
+import { getTriggerExecutionStats } from '#lib/services/triggers';
 import { listWorkflows } from '#lib/services/workflows';
 
 /** Aggregated overview metrics, mirroring the TUI DashboardData. */
@@ -10,6 +11,10 @@ export interface DashboardStats {
 	executionCount: number;
 	runningCount: number;
 	checkpointCount: number;
+	/** Trigger fires recorded across every execution. */
+	triggerFires: number;
+	/** Fires that failed or never ran because the listener stopped. */
+	triggerFailures: number;
 	recentExecutions: Execution[];
 	metrics: Metric[];
 }
@@ -17,14 +22,17 @@ export interface DashboardStats {
 /**
  * Fetch the overview numbers. The execution count is the server-side total;
  * workflow and checkpoint counts still reflect the first page because those
- * list contracts expose no count endpoint yet.
+ * list contracts expose no count endpoint yet. Trigger fires are folded in
+ * here rather than on a dedicated page, since their outcome distribution is
+ * just another cut of execution results.
  */
 export async function loadDashboardStats(): Promise<DashboardStats> {
-	const [workflows, executions, checkpoints, executionTotal] = await Promise.all([
+	const [workflows, executions, checkpoints, executionTotal, triggerStats] = await Promise.all([
 		listWorkflows({ limit: 200 }),
 		listUnifiedExecutions({ limit: 200 }),
 		listCheckpoints({ limit: 200 }).catch(() => null),
 		countUnifiedExecutions().catch(() => null),
+		getTriggerExecutionStats().catch(() => null),
 	]);
 
 	const runningCount = executions.items.filter((e) => e.status === 'running').length;
@@ -32,6 +40,10 @@ export async function loadDashboardStats(): Promise<DashboardStats> {
 	const executionCount = executionTotal ?? executions.items.length;
 	const checkpointCount = checkpoints?.items.length ?? 0;
 	const recentExecutions = executions.items.slice(0, 8);
+	const triggerFires = triggerStats
+		? Object.values(triggerStats).reduce((sum, count) => sum + count, 0)
+		: 0;
+	const triggerFailures = (triggerStats?.failed ?? 0) + (triggerStats?.abandoned ?? 0);
 
 	const metrics: Metric[] = [
 		{ label: t('page.dashboard.metricWorkflows'), value: String(workflowCount) },
@@ -42,6 +54,12 @@ export async function loadDashboardStats(): Promise<DashboardStats> {
 			tone: runningCount > 0 ? 'running' : 'neutral',
 		},
 		{ label: t('page.dashboard.metricCheckpoints'), value: String(checkpointCount) },
+		{ label: t('page.dashboard.metricTriggerFires'), value: String(triggerFires) },
+		{
+			label: t('page.dashboard.metricTriggerFailures'),
+			value: String(triggerFailures),
+			tone: triggerFailures > 0 ? 'danger' : 'neutral',
+		},
 	];
 
 	return {
@@ -49,6 +67,8 @@ export async function loadDashboardStats(): Promise<DashboardStats> {
 		executionCount,
 		runningCount,
 		checkpointCount,
+		triggerFires,
+		triggerFailures,
 		recentExecutions,
 		metrics,
 	};

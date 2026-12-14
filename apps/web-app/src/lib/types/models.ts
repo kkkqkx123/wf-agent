@@ -586,14 +586,25 @@ export interface Approval {
 	executionId: string;
 }
 
+/** One firing recorded by the event-driven trigger listener. The record is
+ * an execution-scoped ledger entry: the trigger definition lives in the
+ * template domain, while this row links a fire to the execution it started
+ * or notified. */
 export interface TriggerRecord {
 	id: string;
 	triggerName: string;
-	workflowName: string;
+	triggerType: string;
+	event: string;
 	executionId: string;
-	status: string;
-	firedAt: string;
-	payload: string;
+	workflowId: string;
+	/** Terminal state of the fire: completed, failed or abandoned. */
+	outcome: string;
+	actionType: string;
+	executionTimeMs: number;
+	error: string;
+	/** Action result serialized for display; empty when the fire carried none. */
+	result: string;
+	triggeredAt: string;
 }
 
 export interface Hook {

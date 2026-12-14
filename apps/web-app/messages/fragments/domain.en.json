@@ -812,6 +812,7 @@
 	"domain.inspector.toolsFailedTitle": "Tool calls failed to load",
 	"domain.inspector.tracesFailed": "Node traces failed.",
 	"domain.inspector.trigger": "Trigger",
+	"domain.triggerOrigin.title": "Trigger origin",
 	"domain.loopCheckpoints.createFailed": "Checkpoint failed",
 	"domain.loopCheckpoints.created": "Checkpoint created",
 	"domain.loopCheckpoints.empty": "No checkpoints recorded for this loop.",

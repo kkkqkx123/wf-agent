@@ -26,10 +26,14 @@ const LEGACY_DIRECTORY_KEY = 'wf.directory';
 const SESSION_TAB_KEY = 'wf.tabName';
 const SESSION_HOST_KEY = 'wf.host';
 const RECENT_KEY = 'wf.directories.recent';
+const BACKGROUND_KEY = 'wf.connections.background';
 const MAX_RECENT = 10;
+/** Cap on background connections: each one can hold live subscriptions. */
+const MAX_BACKGROUND = 8;
 
 const DIRECTORY_EVENT = 'wf:directory-changed';
 const LABEL_EVENT = 'wf:workspace-label-changed';
+const CONNECTIONS_EVENT = 'wf:connections-changed';
 
 /** One entry of the cross-tab recent-directory history. */
 export interface RecentDirectory {
@@ -209,6 +213,11 @@ export function setDirectory(raw: string | undefined): string | undefined {
 	writeSession(SESSION_DIRECTORY_KEY, next);
 	syncUrlParam(DIRECTORY_PARAM, next);
 	pushRecentDirectory(next);
+	// The main connection is never a background one; switching to a
+	// background directory promotes it instead of duplicating it.
+	const current = readBackgroundConnections();
+	const kept = current.filter((directory) => directory !== next);
+	if (kept.length !== current.length) writeBackgroundConnections(kept);
 	applyDocumentTitle();
 	dispatch(DIRECTORY_EVENT, next);
 	return next;
@@ -287,6 +296,86 @@ export function pushRecentDirectory(directory: string): void {
 	} catch {
 		// History is best-effort.
 	}
+}
+
+/**
+ * Simultaneously maintained background connections besides the main one.
+ *
+ * The main connection keeps the existing per-tab singleton semantics
+ * (address bar, request default, page data). Background connections are a
+ * cross-tab local list of directories the UI may query with an explicit
+ * directory override; they never change request defaults, so switching the
+ * main connection never disturbs them and vice versa.
+ */
+export function readBackgroundConnections(): string[] {
+	try {
+		if (typeof localStorage === 'undefined') return [];
+		const raw = localStorage.getItem(BACKGROUND_KEY);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		const out: string[] = [];
+		const seen = new Set<string>();
+		for (const entry of parsed) {
+			if (typeof entry !== 'string') continue;
+			const directory = normalizeDirectory(entry);
+			if (validateDirectoryFormat(directory) !== undefined) continue;
+			if (seen.has(directory)) continue;
+			seen.add(directory);
+			out.push(directory);
+			if (out.length >= MAX_BACKGROUND) break;
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+function writeBackgroundConnections(directories: string[]): void {
+	try {
+		if (typeof localStorage === 'undefined') return;
+		localStorage.setItem(BACKGROUND_KEY, JSON.stringify(directories.slice(0, MAX_BACKGROUND)));
+	} catch {
+		// Connection bookkeeping is best-effort.
+	}
+	dispatch(CONNECTIONS_EVENT, undefined);
+}
+
+/**
+ * Maintain a directory as a background connection without switching the
+ * main one. The main connection itself is never stored here. Throws on
+ * invalid spelling or when the build pins the directory.
+ */
+export function addBackgroundConnection(raw: string): string[] {
+	if (pinnedDirectory()) {
+		throw new Error('directory is pinned by the server build and cannot be switched');
+	}
+	const problem = validateDirectoryFormat(raw);
+	if (problem) throw new Error(problem);
+	const next = normalizeDirectory(raw);
+	if (next === resolveDirectory()) return readBackgroundConnections();
+	const kept = readBackgroundConnections().filter((directory) => directory !== next);
+	const out = [next, ...kept].slice(0, MAX_BACKGROUND);
+	writeBackgroundConnections(out);
+	pushRecentDirectory(next);
+	return out;
+}
+
+/** Remove one background connection. Never throws. */
+export function removeBackgroundConnection(directory: string): string[] {
+	const out = readBackgroundConnections().filter((entry) => entry !== directory);
+	writeBackgroundConnections(out);
+	return out;
+}
+
+/** Subscribe to background-connection list changes. Returns an unsubscribe function. */
+export function onConnectionsChange(listener: (directories: string[]) => void): () => void {
+	if (typeof window === 'undefined') return () => {};
+	const handler = (): void => {
+		listener(readBackgroundConnections());
+	};
+	window.addEventListener(CONNECTIONS_EVENT, handler);
+	return () => window.removeEventListener(CONNECTIONS_EVENT, handler);
 }
 
 /**

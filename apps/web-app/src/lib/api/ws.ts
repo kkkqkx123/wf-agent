@@ -17,6 +17,8 @@ export type WsSubscription =
 
 export interface WsEventOptions {
 	subscriptions: WsSubscription[];
+	/** Explicit directory for this socket. Defaults to the main connection. */
+	directory?: string;
 	onEvent: (event: EventRecord) => void;
 	onState: (state: StreamState) => void;
 }
@@ -77,15 +79,15 @@ function toEventRecord(wire: WsWireEvent): EventRecord | null {
 	};
 }
 
-function wsUrl(): string {
+function wsUrl(directory?: string): string {
 	const key = resolveApiKey();
-	const directory = resolveDirectory();
+	const resolved = directory ?? resolveDirectory();
 	const base = API_BASE_URL.replace(/^http/, 'ws');
 	const params = new URLSearchParams();
 	if (key) params.set('api_key', key);
 	// Same directory scope as the REST and SSE channels so the directory
 	// middleware validates every transport identically.
-	if (directory) params.set('directory', directory);
+	if (resolved) params.set('directory', resolved);
 	const suffix = params.toString();
 	return `${base}/api/v1/ws${suffix ? `?${suffix}` : ''}`;
 }
@@ -98,7 +100,7 @@ function wsUrl(): string {
  * replays from the last cursor so bounded server history fills the gap.
  */
 export function openWebSocket(options: WsEventOptions): () => void {
-	const { subscriptions, onEvent, onState } = options;
+	const { subscriptions, directory, onEvent, onState } = options;
 	let socket: WebSocket | null = null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -119,7 +121,7 @@ export function openWebSocket(options: WsEventOptions): () => void {
 		onState(attempt === 0 ? 'connecting' : 'reconnecting');
 		let next: WebSocket;
 		try {
-			next = new WebSocket(wsUrl());
+			next = new WebSocket(wsUrl(directory));
 		} catch {
 			scheduleReconnect();
 			return;

@@ -1,4 +1,4 @@
-import { client } from '#lib/api/client';
+import { client, directoryHeaders } from '#lib/api/client';
 import type { components } from '#lib/api/schema';
 import { openGetStream } from '#lib/api/stream';
 import type { StreamFailure } from '#lib/api/stream';
@@ -314,15 +314,19 @@ export async function getLoopGraph(id: string): Promise<WorkflowGraph> {
 	return toDecisionGraph(view);
 }
 
-export async function listAgentLoops(params?: {
-	limit?: number;
-	offset?: number;
-	status?: string;
-	q?: string;
-}): Promise<PageResult<AgentLoop>> {
+export async function listAgentLoops(
+	params?: {
+		limit?: number;
+		offset?: number;
+		status?: string;
+		q?: string;
+	},
+	directory?: string,
+): Promise<PageResult<AgentLoop>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/agent-loops/summaries', {
 			params: { query: params ?? {} },
+			...directoryHeaders(directory),
 		}),
 	);
 	requireData(data, 'Agent loop list');
@@ -452,12 +456,17 @@ export async function cancelAgentLoop(id: string): Promise<void> {
 	);
 }
 
-export async function renameAgentLoop(id: string, title: string): Promise<string> {
+export async function renameAgentLoop(
+	id: string,
+	title: string,
+	directory?: string,
+): Promise<string> {
 	const data = requireData(
 		await call<string>(
 			client.PATCH('/api/v1/agent-loops/{id}/title', {
 				params: { path: { id } },
 				body: { title },
+				...directoryHeaders(directory),
 			}),
 		),
 		`Rename for loop ${id}`,
@@ -478,11 +487,13 @@ export async function appendAgentLoopInput(
 	id: string,
 	text: string,
 	asMode?: 'steering' | 'followup',
+	directory?: string,
 ): Promise<void> {
 	await call<unknown>(
 		client.POST('/api/v1/agent-loops/{id}/append', {
 			params: { path: { id } },
 			body: { text, as_mode: asMode ?? null },
+			...directoryHeaders(directory),
 		}),
 	);
 }

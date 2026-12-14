@@ -21,7 +21,7 @@
 	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
 	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
 	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
-	import { ide } from '#lib/stores/ide.svelte';
+	import { ide, type IdeConn, connKeyOf } from '#lib/stores/ide.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { getMeta, getDiff } from '#lib/services/git';
 	import { statFs, readFsRaw, downloadFsBlob } from '#lib/services/fs';
@@ -38,7 +38,7 @@
 	let refreshing = $state(false);
 	let loadError = $state<string | null>(null);
 	let noRepo = $state(false);
-	let pendingClose = $state<string | null>(null);
+	let pendingClose = $state<{ conn: IdeConn; path: string } | null>(null);
 	let ideRoot: HTMLElement | null = $state(null);
 	let lastQueryKey = $state<string | null>(null);
 	let dropNotice = $state<string | null>(null);
@@ -63,15 +63,22 @@
 			const meta = await getMeta();
 			ide.setRoot(meta.root);
 			noRepo = false;
-			await ide.loadDir('', true);
+			await ide.loadDir(undefined, '', true);
 			void ide.refreshGitStatus();
 			const requested = parseIdeQuery(page.url.searchParams);
 			if (requested) {
-				lastQueryKey = `${requested.path}:${requested.line ?? ''}:${requested.col ?? ''}`;
-				await ide.openFile(requested.path, false, requested.line, requested.col);
+				lastQueryKey = `${requested.conn ?? ''}:${requested.path}:${requested.line ?? ''}:${requested.col ?? ''}`;
+				await ide.openFile(
+					requested.path,
+					false,
+					requested.line,
+					requested.col,
+					requested.conn ?? undefined,
+				);
 			} else {
 				lastQueryKey = null;
-				if (ide.activePath) await ide.loadFile(ide.activePath);
+				const current = ide.active();
+				if (current) await ide.loadFile(current.path, false, current.conn);
 			}
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
@@ -124,31 +131,35 @@
 	}
 
 	function refreshTree(): void {
-		void ide.loadDir('', true);
-		void ide.refreshGitStatus();
+		const conn = ide.active()?.conn;
+		void ide.loadDir(conn, '', true);
+		void ide.refreshGitStatus(conn);
 	}
 
-	function clipboardTargets(): string[] {
-		if (ide.selectedPaths.length > 0) return [...ide.selectedPaths];
+	function clipboardTargets(): { paths: string[]; conn: IdeConn | undefined } {
+		if (ide.selectedPaths.length > 0)
+			return { paths: [...ide.selectedPaths], conn: ide.selectedConn ?? undefined };
 		const active = ide.active();
-		return active ? [active.path] : [];
+		return { paths: active ? [active.path] : [], conn: active?.conn };
 	}
 
-	function pasteDestination(): string {
+	function pasteDestination(): { dir: string; conn: IdeConn | undefined } {
 		const selected = ide.selectedPaths;
+		const selectedConn = ide.selectedConn ?? undefined;
 		if (selected.length === 1) {
 			const only = selected[0] ?? '';
-			const state = ide.dirState(only);
-			if (state.entries !== null || only === '') return only;
-			return parentOf(only);
+			const state = ide.dirState(selectedConn, only);
+			if (state.entries !== null || only === '') return { dir: only, conn: selectedConn };
+			return { dir: parentOf(only), conn: selectedConn };
 		}
 		const active = ide.active();
-		return active ? parentOf(active.path) : '';
+		return { dir: active ? parentOf(active.path) : '', conn: active?.conn };
 	}
 
 	async function refreshActiveDiff(): Promise<void> {
-		const path = ide.activePath;
-		if (!path) {
+		const active = ide.active();
+		const path = active?.path;
+		if (!path || !active) {
 			gutterMarks = [];
 			changeLines = [];
 			changeIndex = -1;
@@ -156,15 +167,15 @@
 			return;
 		}
 		try {
-			const diffs = await getDiff(path);
+			const diffs = await getDiff(path, active.conn);
 			const map = diffToLineMap(diffs);
-			if (ide.activePath !== path) return;
+			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
 			gutterMarks = map.marks;
 			changeLines = map.changeLines;
 			diffOverflow = map.overflow;
 			changeIndex = map.changeLines.length > 0 ? 0 : -1;
 		} catch {
-			if (ide.activePath !== path) return;
+			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
 			gutterMarks = [];
 			changeLines = [];
 			changeIndex = -1;
@@ -179,26 +190,31 @@
 	});
 
 	function stepChange(direction: 1 | -1): void {
-		const path = ide.activePath;
-		if (!path || changeLines.length === 0) return;
+		const active = ide.active();
+		const path = active?.path;
+		if (!path || !active || changeLines.length === 0) return;
 		const next =
 			((((changeIndex < 0 ? 0 : changeIndex) + direction) % changeLines.length) +
 				changeLines.length) %
 			changeLines.length;
 		changeIndex = next;
 		const line = changeLines[next];
-		if (line !== undefined) void ide.openFile(path, false, line, 1);
+		if (line !== undefined) void ide.openFile(path, false, line, 1, active.conn);
 	}
 
-	function openDiffTab(target: DiffTarget): void {
+	function openDiffTab(target: DiffTarget & { conn?: IdeConn }): void {
 		ide.openDiff(target);
 	}
 
-	async function downloadTargets(paths: string[]): Promise<void> {
+	async function downloadTargets(targets: {
+		paths: string[];
+		conn: IdeConn | undefined;
+	}): Promise<void> {
+		const { paths, conn } = targets;
 		if (paths.length === 0) return;
 		for (const path of paths) {
 			try {
-				const raw = await readFsRaw(path);
+				const raw = await readFsRaw(path, ide.scopeOf(conn));
 				downloadFsBlob(raw.filename, raw.mime, raw.content_base64);
 			} catch (e) {
 				toasts.error(t('page.ide.download'), e instanceof Error ? e.message : undefined);
@@ -220,7 +236,7 @@
 		const active = ide.active();
 		const dir = active ? parentOf(active.path) : '';
 		dropNotice = null;
-		const outcome = await uploadFiles(dir, files, {});
+		const outcome = await uploadFiles(dir, files, {}, active?.conn);
 		if (outcome.conflicts.length > 0) {
 			dropNotice = t('page.ide.uploadPartial', {
 				ok: outcome.uploaded.length,
@@ -243,23 +259,24 @@
 			saveFile: () => {
 				const current = ide.active();
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path).then((ok) => {
+					void ide.saveFile(current.path, false, current.conn).then((ok) => {
 						if (ok) {
-							void ide.refreshGitStatus();
+							void ide.refreshGitStatus(current.conn);
 							ide.bumpGitRefresh();
 						}
 					});
 				}
 			},
 			saveAll: () => {
+				const current = ide.active();
 				void ide.saveAll().then(() => {
-					void ide.refreshGitStatus();
+					void ide.refreshGitStatus(current?.conn);
 					ide.bumpGitRefresh();
 				});
 			},
 			closeTab: () => {
 				const current = ide.active();
-				if (current) requestClose(current.path);
+				if (current) requestClose(current.conn, current.path);
 			},
 			reopenClosed: () => {
 				if (!ide.reopenClosed()) toasts.info(t('page.ide.noClosedTab'));
@@ -272,7 +289,7 @@
 			contentSearch: () => focusSearch('content'),
 			revealInTree: () => {
 				const current = ide.active();
-				if (current) ide.requestReveal(current.path);
+				if (current) ide.requestReveal(current.path, current.conn);
 			},
 			copyPath: () => {
 				const current = ide.active();
@@ -286,19 +303,20 @@
 			cut: () => {
 				if (editingFocused()) return;
 				const targets = clipboardTargets();
-				if (targets.length === 0) return;
-				ide.setClipboard({ mode: 'cut', paths: targets });
+				if (targets.paths.length === 0) return;
+				ide.setClipboard({ mode: 'cut', paths: targets.paths, conn: targets.conn });
 			},
 			copy: () => {
 				if (editingFocused()) return;
 				const targets = clipboardTargets();
-				if (targets.length === 0) return;
-				ide.setClipboard({ mode: 'copy', paths: targets });
+				if (targets.paths.length === 0) return;
+				ide.setClipboard({ mode: 'copy', paths: targets.paths, conn: targets.conn });
 			},
 			paste: () => {
 				if (editingFocused()) return;
 				if (!ide.clipboard) return;
-				void pasteClipboard(pasteDestination()).then(({ ok, failed }) => {
+				const dest = pasteDestination();
+				void pasteClipboard(dest.dir, dest.conn).then(({ ok, failed }) => {
 					if (failed.length > 0) {
 						toasts.error(
 							t('page.ide.paste'),
@@ -311,7 +329,7 @@
 			},
 			selectAll: () => {
 				if (editingFocused()) return;
-				selectAllLoaded();
+				selectAllLoaded(ide.selectedConn ?? ide.active()?.conn);
 			},
 			clearSelection: () => {
 				ide.clearSelection();
@@ -319,7 +337,7 @@
 			},
 			upload: () => {
 				const active = ide.active();
-				ide.requestUpload(active ? parentOf(active.path) : '');
+				ide.requestUpload(active ? parentOf(active.path) : '', active?.conn);
 			},
 			download: () => {
 				void downloadTargets(clipboardTargets());
@@ -328,8 +346,14 @@
 			nextChange: () => stepChange(1),
 			prevChange: () => stepChange(-1),
 			viewDiff: () => {
-				const path = ide.diffTargetPath() ?? ide.active()?.path;
-				if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
+				const active = ide.active();
+				const path = ide.diffTargetPath() ?? active?.path;
+				if (path)
+					ide.openDiff({
+						path,
+						base: { kind: 'unstaged' },
+						conn: ide.diffTargetConn() ?? active?.conn,
+					});
 			},
 			splitEditorRight: () => ide.splitPane('x'),
 			splitEditorDown: () => ide.splitPane('y'),
@@ -362,9 +386,9 @@
 				break;
 			case 'saveFile':
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path).then((ok) => {
+					void ide.saveFile(current.path, false, current.conn).then((ok) => {
 						if (ok) {
-							void ide.refreshGitStatus();
+							void ide.refreshGitStatus(current.conn);
 							ide.bumpGitRefresh();
 						}
 					});
@@ -372,12 +396,12 @@
 				break;
 			case 'saveAll':
 				void ide.saveAll().then(() => {
-					void ide.refreshGitStatus();
+					void ide.refreshGitStatus(current?.conn);
 					ide.bumpGitRefresh();
 				});
 				break;
 			case 'reveal':
-				if (current) ide.requestReveal(current.path);
+				if (current) ide.requestReveal(current.path, current.conn);
 				break;
 			case 'copyPath':
 				if (!current) break;
@@ -389,25 +413,31 @@
 				break;
 			case 'cut': {
 				const targets = clipboardTargets();
-				if (targets.length > 0) ide.setClipboard({ mode: 'cut', paths: targets });
+				if (targets.paths.length > 0)
+					ide.setClipboard({ mode: 'cut', paths: targets.paths, conn: targets.conn });
 				break;
 			}
 			case 'copy': {
 				const targets = clipboardTargets();
-				if (targets.length > 0) ide.setClipboard({ mode: 'copy', paths: targets });
+				if (targets.paths.length > 0)
+					ide.setClipboard({ mode: 'copy', paths: targets.paths, conn: targets.conn });
 				break;
 			}
-			case 'paste':
-				if (ide.clipboard) void pasteClipboard(pasteDestination());
+			case 'paste': {
+				if (ide.clipboard) {
+					const dest = pasteDestination();
+					void pasteClipboard(dest.dir, dest.conn);
+				}
 				break;
+			}
 			case 'selectAll':
-				selectAllLoaded();
+				selectAllLoaded(ide.selectedConn ?? current?.conn);
 				break;
 			case 'clearSelection':
 				ide.clearSelection();
 				break;
 			case 'upload':
-				ide.requestUpload(current ? parentOf(current.path) : '');
+				ide.requestUpload(current ? parentOf(current.path) : '', current?.conn);
 				break;
 			case 'download':
 				void downloadTargets(clipboardTargets());
@@ -423,16 +453,21 @@
 				break;
 			case 'viewDiff': {
 				const path = ide.diffTargetPath() ?? current?.path;
-				if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
+				if (path)
+					ide.openDiff({
+						path,
+						base: { kind: 'unstaged' },
+						conn: ide.diffTargetConn() ?? current?.conn,
+					});
 				break;
 			}
 			case 'newFile':
 				ide.setSidebarOpen(true);
-				ide.requestRootCreate(false);
+				ide.requestRootCreate(false, current?.conn);
 				break;
 			case 'newFolder':
 				ide.setSidebarOpen(true);
-				ide.requestRootCreate(true);
+				ide.requestRootCreate(true, current?.conn);
 				break;
 		}
 	});
@@ -444,12 +479,13 @@
 			if (!current || current.loading || current.saving) return;
 			if (current.content !== current.original || current.isBinary || current.truncated) return;
 			if (current.hash === null) {
-				void ide.loadFile(current.path, true);
+				void ide.loadFile(current.path, true, current.conn);
 				return;
 			}
-			void statFs(current.path)
+			void statFs(current.path, ide.scopeOf(current.conn))
 				.then((stat) => {
-					if (stat.hash && stat.hash !== current.hash) void ide.loadFile(current.path, true);
+					if (stat.hash && stat.hash !== current.hash)
+						void ide.loadFile(current.path, true, current.conn);
 				})
 				.catch(() => {
 					// External-change probing is best-effort.
@@ -470,28 +506,28 @@
 		return () => window.removeEventListener('keydown', onKey);
 	});
 
-	function requestClose(path: string): void {
-		if (!ide.isDirty(path)) {
-			ide.forceClose(path);
+	function requestClose(conn: IdeConn, path: string): void {
+		if (!ide.isDirty(conn, path)) {
+			ide.forceClose(path, conn);
 			return;
 		}
-		pendingClose = path;
+		pendingClose = { conn, path };
 	}
 
 	function confirmClose(save: boolean): void {
-		const path = pendingClose;
+		const pending = pendingClose;
 		pendingClose = null;
-		if (!path) return;
+		if (!pending) return;
 		if (save) {
-			void ide.saveFile(path).then((ok) => {
+			void ide.saveFile(pending.path, false, pending.conn).then((ok) => {
 				if (ok) {
-					ide.forceClose(path);
-					void ide.refreshGitStatus();
+					ide.forceClose(pending.path, pending.conn);
+					void ide.refreshGitStatus(pending.conn);
 					ide.bumpGitRefresh();
 				}
 			});
 		} else {
-			ide.forceClose(path);
+			ide.forceClose(pending.path, pending.conn);
 		}
 	}
 </script>
@@ -517,7 +553,9 @@
 		/>
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'tree' ? '' : 'hidden'}">
-		<FileTree onViewDiff={(path) => ide.openDiff({ path, base: { kind: 'unstaged' } })} />
+		<FileTree
+			onViewDiff={(conn, path) => ide.openDiff({ path, base: { kind: 'unstaged' }, conn })}
+		/>
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'search' ? '' : 'hidden'}">
 		<IdeSearchPanel />
@@ -538,8 +576,8 @@
 			{#snippet meta()}
 				<span class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
 					<Icon name="folder" size={12} class="shrink-0" />
-					<span class="truncate font-mono text-micro" title={ide.root}>
-						{ide.root || t('page.ide.title')}
+					<span class="truncate font-mono text-micro" title={ide.rootFor(ide.active()?.conn)}>
+						{ide.rootFor(ide.active()?.conn) || t('page.ide.title')}
 					</span>
 				</span>
 				{#if ide.dirtyPaths.length > 0}
@@ -657,8 +695,14 @@
 										diffOverflow={pane.id === ide.focusedPaneId ? diffOverflow : false}
 										onCursorChange={(next) => (editorCursor = next)}
 										onOpenFullDiff={() => {
-											const path = ide.diffTargetPath() ?? ide.active()?.path;
-											if (path) ide.openDiff({ path, base: { kind: 'unstaged' } });
+											const active = ide.active();
+											const path = ide.diffTargetPath() ?? active?.path;
+											if (path)
+												ide.openDiff({
+													path,
+													base: { kind: 'unstaged' },
+													conn: ide.diffTargetConn() ?? active?.conn,
+												});
 										}}
 										onOpenInGit={() => void goto(resolve('/git'))}
 									/>
@@ -693,7 +737,10 @@
 						? ''
 						: 'hidden'}"
 				>
-					<IdeTerminalPanel repo={ide.root} />
+					<IdeTerminalPanel
+						repo={ide.rootFor(ide.active()?.conn)}
+						directory={ide.directoryOf(ide.active()?.conn)}
+					/>
 				</div>
 				<IdeStatusBar cursor={editorCursor} />
 			</div>

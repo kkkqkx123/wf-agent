@@ -12,8 +12,8 @@
 	let { cursor = null }: Props = $props();
 
 	const active = $derived(ide.active());
-	const meta = $derived(ide.gitMeta);
-	const counts = $derived(ide.gitCounts);
+	const meta = $derived(ide.gitMetaFor(active?.conn));
+	const counts = $derived(ide.gitCountsFor(active?.conn));
 	const branch = $derived(counts?.branch || meta?.branch || '');
 	const changes = $derived(
 		counts ? counts.staged + counts.unstaged + counts.untracked + counts.conflicted : 0,

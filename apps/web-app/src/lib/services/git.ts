@@ -1,4 +1,4 @@
-import { client } from '#lib/api/client';
+import { client, directoryHeaders } from '#lib/api/client';
 import { call, requireData } from '#lib/api/envelope';
 import { gitHunksToDiffFile } from '#lib/types/diff';
 import type { DiffFile } from '#lib/types/diff';
@@ -131,8 +131,10 @@ export interface Fingerprint {
 	branchSummary: string;
 }
 
-export async function getMeta(): Promise<RepoMeta> {
-	const data = await call<Record<string, unknown>>(client.GET('/api/v1/git/meta'));
+export async function getMeta(directory?: string): Promise<RepoMeta> {
+	const data = await call<Record<string, unknown>>(
+		client.GET('/api/v1/git/meta', { ...directoryHeaders(directory) }),
+	);
 	const v = requireData(data, 'Git meta') as Record<string, unknown>;
 	return {
 		name: String(v.name ?? ''),
@@ -157,8 +159,10 @@ export interface StatusCounts {
 	conflicted: number;
 }
 
-export async function getStatus(): Promise<StatusCounts> {
-	const data = await call<Record<string, unknown>>(client.GET('/api/v1/git/status'));
+export async function getStatus(directory?: string): Promise<StatusCounts> {
+	const data = await call<Record<string, unknown>>(
+		client.GET('/api/v1/git/status', { ...directoryHeaders(directory) }),
+	);
 	const v = requireData(data, 'Git status') as Record<string, unknown>;
 	return {
 		branch: String(v.branch ?? ''),
@@ -169,8 +173,10 @@ export async function getStatus(): Promise<StatusCounts> {
 	};
 }
 
-export async function listFiles(): Promise<GitFile[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/files'));
+export async function listFiles(directory?: string): Promise<GitFile[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/files', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git files') as Array<Record<string, unknown>>;
 	return (Array.isArray(rows) ? rows : []).map((f) => ({
 		path: String(f.path ?? ''),
@@ -181,25 +187,36 @@ export async function listFiles(): Promise<GitFile[]> {
 	}));
 }
 
-export async function getDiff(path?: string): Promise<DiffFile[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/diff', { params: { query: { path } } }));
+export async function getDiff(path?: string, directory?: string): Promise<DiffFile[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/diff', {
+			params: { query: { path } },
+			...directoryHeaders(directory),
+		}),
+	);
 	const rows = requireData(data, 'Git diff') as DiffFileWire[];
 	return (Array.isArray(rows) ? rows : []).map(wireToDiffFile);
 }
 
-export async function getStagedDiff(path?: string): Promise<DiffFile[]> {
+export async function getStagedDiff(path?: string, directory?: string): Promise<DiffFile[]> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/git/diff/staged', { params: { query: { path } } }),
+		client.GET('/api/v1/git/diff/staged', {
+			params: { query: { path } },
+			...directoryHeaders(directory),
+		}),
 	);
 	const rows = requireData(data, 'Git staged diff') as DiffFileWire[];
 	return (Array.isArray(rows) ? rows : []).map(wireToDiffFile);
 }
 
-export async function listCommits(params?: {
-	limit?: number;
-	offset?: number;
-	branch?: string;
-}): Promise<CommitEntry[]> {
+export async function listCommits(
+	params?: {
+		limit?: number;
+		offset?: number;
+		branch?: string;
+	},
+	directory?: string,
+): Promise<CommitEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/commits', {
 			params: {
@@ -209,6 +226,7 @@ export async function listCommits(params?: {
 					branch: params?.branch,
 				},
 			},
+			...directoryHeaders(directory),
 		}),
 	);
 	const rows = requireData(data, 'Git commits') as Array<Record<string, unknown>>;
@@ -225,21 +243,31 @@ export async function listCommits(params?: {
 	}));
 }
 
-export async function listBranches(): Promise<BranchEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/branches'));
+export async function listBranches(directory?: string): Promise<BranchEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/branches', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git branches') as BranchEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
-export async function listStash(): Promise<StashEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/stash'));
+export async function listStash(directory?: string): Promise<StashEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/stash', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git stash') as StashEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
-export async function getCommitFiles(commit: string): Promise<CommitFileEntry[]> {
+export async function getCommitFiles(
+	commit: string,
+	directory?: string,
+): Promise<CommitFileEntry[]> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/git/commits/files', { params: { query: { commit } } }),
+		client.GET('/api/v1/git/commits/files', {
+			params: { query: { commit } },
+			...directoryHeaders(directory),
+		}),
 	);
 	const rows = requireData(data, 'Git commit files') as Array<Record<string, unknown>>;
 	return (Array.isArray(rows) ? rows : []).map((f) => ({
@@ -249,10 +277,16 @@ export async function getCommitFiles(commit: string): Promise<CommitFileEntry[]>
 	}));
 }
 
-export async function getDiffRange(from: string, to: string, path?: string): Promise<DiffFile[]> {
+export async function getDiffRange(
+	from: string,
+	to: string,
+	path?: string,
+	directory?: string,
+): Promise<DiffFile[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/diff/range', {
 			params: { query: { from, to, path } },
+			...directoryHeaders(directory),
 		}),
 	);
 	const rows = requireData(data, 'Git diff range') as DiffFileWire[];
@@ -272,10 +306,15 @@ export interface GitFileView {
 	exists: boolean;
 }
 
-export async function getGitFile(path: string, rev?: string): Promise<GitFileView> {
+export async function getGitFile(
+	path: string,
+	rev?: string,
+	directory?: string,
+): Promise<GitFileView> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/file', {
 			params: { query: { path, rev } },
+			...directoryHeaders(directory),
 		}),
 	);
 	const v = requireData(data, 'Git file') as Record<string, unknown>;
@@ -290,35 +329,45 @@ export async function getGitFile(path: string, rev?: string): Promise<GitFileVie
 	};
 }
 
-export async function listRemotes(): Promise<RemoteEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/remotes'));
+export async function listRemotes(directory?: string): Promise<RemoteEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/remotes', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git remotes') as RemoteEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
-export async function listTags(): Promise<TagEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/tags'));
+export async function listTags(directory?: string): Promise<TagEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/tags', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git tags') as TagEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
 /** Linked worktrees of the user repository, read-only. */
-export async function listWorktrees(): Promise<WorktreeEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/worktrees'));
+export async function listWorktrees(directory?: string): Promise<WorktreeEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/worktrees', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git worktrees') as WorktreeEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
 /** Nested submodule states of the user repository, read-only. */
-export async function listSubmodules(): Promise<SubmoduleEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/submodules'));
+export async function listSubmodules(directory?: string): Promise<SubmoduleEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/submodules', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git submodules') as SubmoduleEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
 /** Reflog entries of the user repository. */
-export async function listReflog(): Promise<ReflogEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/reflog'));
+export async function listReflog(directory?: string): Promise<ReflogEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/reflog', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git reflog') as Array<Record<string, unknown>>;
 	return (Array.isArray(rows) ? rows : []).map((r) => ({
 		id: String(r.id ?? ''),
@@ -329,14 +378,18 @@ export async function listReflog(): Promise<ReflogEntry[]> {
 	}));
 }
 
-export async function getRegistry(): Promise<RegistryEntry[]> {
-	const data = await call<unknown>(client.GET('/api/v1/git/registry'));
+export async function getRegistry(directory?: string): Promise<RegistryEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/registry', { ...directoryHeaders(directory) }),
+	);
 	const rows = requireData(data, 'Git registry') as RegistryEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
-export async function getFingerprint(): Promise<Fingerprint> {
-	const data = await call<Record<string, unknown>>(client.GET('/api/v1/git/fingerprint'));
+export async function getFingerprint(directory?: string): Promise<Fingerprint> {
+	const data = await call<Record<string, unknown>>(
+		client.GET('/api/v1/git/fingerprint', { ...directoryHeaders(directory) }),
+	);
 	const v = requireData(data, 'Git fingerprint') as Record<string, unknown>;
 	return {
 		statusHash: String(v.status_hash ?? ''),
@@ -349,9 +402,13 @@ export async function runAction(
 	action: string,
 	params: Record<string, string>,
 	confirm?: string,
+	directory?: string,
 ): Promise<{ message: string; echo: string }> {
 	const data = await call<{ message?: string; echo?: string }>(
-		client.POST('/api/v1/git/action', { body: { action, params, confirm } }),
+		client.POST('/api/v1/git/action', {
+			body: { action, params, confirm },
+			...directoryHeaders(directory),
+		}),
 	);
 	const v = requireData(data, `Git action ${action}`);
 	return { message: v.message ?? '', echo: v.echo ?? '' };

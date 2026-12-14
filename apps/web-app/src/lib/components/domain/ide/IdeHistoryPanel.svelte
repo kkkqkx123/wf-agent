@@ -67,23 +67,30 @@
 	const CHANGES_PAGE = 30;
 
 	let lastSeq = -1;
+	let lastConn: string | null = null;
+
+	/** History follows the active tab's workspace, falling back to main. */
+	const panelConn = $derived(ide.active()?.conn ?? ide.mainDir());
 
 	$effect(() => {
 		const seq = ide.gitRefreshSeq;
-		if (seq === lastSeq) return;
+		const conn = panelConn;
+		if (seq === lastSeq && conn === lastConn) return;
 		lastSeq = seq;
+		lastConn = conn;
 		void reload();
 	});
 
 	async function reload(): Promise<void> {
 		loading = true;
 		error = null;
+		const conn = panelConn || undefined;
 		try {
 			const [m, files, branchList, commitList] = await Promise.all([
-				getMeta().catch(() => null),
-				listFiles().catch(() => [] as GitFile[]),
-				listBranches().catch(() => [] as BranchEntry[]),
-				listCommits({ limit: COMMIT_PAGE }).catch(() => [] as CommitEntry[]),
+				getMeta(conn).catch(() => null),
+				listFiles(conn).catch(() => [] as GitFile[]),
+				listBranches(conn).catch(() => [] as BranchEntry[]),
+				listCommits({ limit: COMMIT_PAGE }, conn).catch(() => [] as CommitEntry[]),
 			]);
 			meta = m;
 			if (!m) {
@@ -105,7 +112,10 @@
 		if (loadingMore || !hasMore) return;
 		loadingMore = true;
 		try {
-			const more = await listCommits({ limit: COMMIT_PAGE, offset: commits.length });
+			const more = await listCommits(
+				{ limit: COMMIT_PAGE, offset: commits.length },
+				panelConn || undefined,
+			);
 			commits = [...commits, ...more];
 			hasMore = more.length >= COMMIT_PAGE;
 		} catch (e) {
@@ -124,7 +134,7 @@
 		if (filesByCommit[commit.id]) return;
 		filesLoading = true;
 		try {
-			filesByCommit[commit.id] = await getCommitFiles(commit.id);
+			filesByCommit[commit.id] = await getCommitFiles(commit.id, panelConn || undefined);
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -136,6 +146,7 @@
 		onViewFileDiff({
 			path: file.path,
 			base: group === 'staged' ? { kind: 'staged' } : { kind: 'unstaged' },
+			conn: panelConn,
 		});
 	}
 
@@ -147,6 +158,7 @@
 				commit: commit.id,
 				parent: commit.parents[0] ?? EMPTY_TREE_SHA,
 			},
+			conn: panelConn,
 		});
 	}
 
@@ -159,7 +171,7 @@
 	}
 
 	async function afterWrite(): Promise<void> {
-		await ide.refreshGitStatus();
+		await ide.refreshGitStatus(panelConn);
 		ide.bumpGitRefresh();
 		await reload();
 	}
@@ -173,7 +185,7 @@
 		busyAction = action;
 		actionError = null;
 		try {
-			await runAction(action, params, confirm);
+			await runAction(action, params, confirm, panelConn || undefined);
 			await afterWrite();
 			return true;
 		} catch (e) {
@@ -223,7 +235,7 @@
 	}
 
 	async function openFile(path: string): Promise<void> {
-		await ide.openFile(path, true);
+		await ide.openFile(path, true, null, null, panelConn);
 	}
 
 	async function switchBranch(name: string): Promise<void> {
@@ -231,8 +243,8 @@
 		busyAction = 'branch.checkout';
 		actionError = null;
 		try {
-			await runAction('branch.checkout', { branch: name });
-			await ide.refreshGitStatus();
+			await runAction('branch.checkout', { branch: name }, undefined, panelConn || undefined);
+			await ide.refreshGitStatus(panelConn);
 			ide.bumpGitRefresh();
 			await reload();
 		} catch (e) {
@@ -249,8 +261,8 @@
 		busyAction = 'checkout';
 		actionError = null;
 		try {
-			await runAction('branch.checkout', { branch: target.id });
-			await ide.refreshGitStatus();
+			await runAction('branch.checkout', { branch: target.id }, undefined, panelConn || undefined);
+			await ide.refreshGitStatus(panelConn);
 			ide.bumpGitRefresh();
 			await reload();
 		} catch (e) {
@@ -273,8 +285,8 @@
 		actionError = null;
 		try {
 			const confirm = resetMode === 'reset.hard' ? target.shortId : undefined;
-			await runAction(resetMode, { commit: target.id }, confirm);
-			await ide.refreshGitStatus();
+			await runAction(resetMode, { commit: target.id }, confirm, panelConn || undefined);
+			await ide.refreshGitStatus(panelConn);
 			ide.bumpGitRefresh();
 			await reload();
 		} catch (e) {

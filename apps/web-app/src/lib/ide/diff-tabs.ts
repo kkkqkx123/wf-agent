@@ -6,17 +6,20 @@ export type DiffBase =
 export interface DiffTarget {
 	path: string;
 	base: DiffBase;
+	/** Owning connection directory snapshot, if any. */
+	conn?: string;
 }
 
-/** Stable tab key: one tab per file per base. */
+/** Stable tab key: one tab per file per base per connection. */
 export function diffKeyFor(target: DiffTarget): string {
+	const conn = target.conn ?? '';
 	switch (target.base.kind) {
 		case 'unstaged':
-			return `unstaged:${target.path}`;
+			return `unstaged:${conn}\n${target.path}`;
 		case 'staged':
-			return `staged:${target.path}`;
+			return `staged:${conn}\n${target.path}`;
 		case 'commit':
-			return `commit:${target.base.commit}:${target.path}`;
+			return `commit:${target.base.commit}:${conn}\n${target.path}`;
 	}
 }
 

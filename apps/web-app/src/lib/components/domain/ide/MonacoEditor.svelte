@@ -12,6 +12,7 @@
 	import { resolvedTheme } from '#lib/stores/theme.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import {
+		connPathFromFileUri,
 		ensureIdeWorkers,
 		getOrCreateFileModel,
 		recallViewState,
@@ -25,6 +26,8 @@
 
 	interface Props {
 		filePath: string;
+		/** Owning connection directory; models stay isolated per connection. */
+		conn?: string;
 		/** Editor group id; scopes cursor/scroll state so panes stay independent. */
 		paneId?: number;
 		value: string;
@@ -41,6 +44,7 @@
 
 	let {
 		filePath,
+		conn = '',
 		paneId = 0,
 		value,
 		language = 'plaintext',
@@ -69,7 +73,7 @@
 	let lastEmitted = $state('');
 	let disposed = false;
 	let lastRevealedKey = '';
-	let attachedPath: string | null = null;
+	let attachedKey: string | null = null;
 
 	let monacoNs: Monaco | null = null;
 
@@ -136,12 +140,14 @@
 	 * belong to one model, so they reset on every switch and the gutter
 	 * effect repopulates them.
 	 */
-	function attachModel(targetPath: string): void {
+	function attachModel(targetConn: string, targetPath: string): void {
 		if (!monacoNs || !editor) return;
+		const targetKey = `${targetConn}\n${targetPath}`;
 		try {
-			if (attachedPath && attachedPath !== targetPath) {
+			if (attachedKey && attachedKey !== targetKey) {
 				try {
-					stashViewState(attachedPath, paneId, editor.saveViewState());
+					const [prevConn = '', ...rest] = attachedKey.split('\n');
+					stashViewState(prevConn, rest.join('\n'), paneId, editor.saveViewState());
 				} catch {
 					// View-state capture is best-effort.
 				}
@@ -149,9 +155,9 @@
 			// Keystrokes must not re-attach: the value is read untracked so
 			// this effect only depends on the file identity.
 			const currentValue = untrack(() => value);
-			const model = getOrCreateFileModel(monacoNs, targetPath, currentValue, language);
+			const model = getOrCreateFileModel(monacoNs, targetConn, targetPath, currentValue, language);
 			editor.setModel(model);
-			const recalled = recallViewState(targetPath, paneId);
+			const recalled = recallViewState(targetConn, targetPath, paneId);
 			if (recalled) {
 				try {
 					editor.restoreViewState(recalled);
@@ -160,7 +166,7 @@
 				}
 			}
 			decorationIds = [];
-			attachedPath = targetPath;
+			attachedKey = targetKey;
 			publishMarkersFor(model.uri);
 			lastEmitted = model.getValue();
 			mountError = null;
@@ -216,11 +222,12 @@
 		// Attach only when switching files: keystrokes change `value` but
 		// must never re-attach, which would reset the undo stack. Same
 		// subscription rule as above: reactive reads stay above the guards.
+		const currentConn = conn;
 		const currentPath = filePath;
 		const blocked = loading || failed;
 		void retryNonce;
 		if (!monacoNs || blocked || !editor || !editorReady) return;
-		attachModel(currentPath);
+		attachModel(currentConn, currentPath);
 	});
 
 	$effect(() => {
@@ -294,26 +301,11 @@
 		}
 	}
 
-	function pathFromFileUri(resource: { scheme: string; path: string }): string | null {
-		if (resource.scheme !== 'file') return null;
-		const parts = resource.path
-			.split('/')
-			.filter(Boolean)
-			.map((segment) => {
-				try {
-					return decodeURIComponent(segment);
-				} catch {
-					return segment;
-				}
-			});
-		if (parts.length === 0) return null;
-		return parts.join('/');
-	}
-
 	function publishMarkersFor(resource: { scheme: string; path: string }): void {
 		if (!monacoNs) return;
-		const path = pathFromFileUri(resource);
-		if (!path) return;
+		const location = connPathFromFileUri(resource);
+		if (!location) return;
+		const { conn: markerConn, path } = location;
 		let errors = 0;
 		let warnings = 0;
 		try {
@@ -330,7 +322,7 @@
 		} catch {
 			return;
 		}
-		ide.setProblems(path, errors, warnings);
+		ide.setProblems(markerConn, path, errors, warnings);
 	}
 
 	function revealAt(line: number, col?: number | null): void {
@@ -367,9 +359,10 @@
 		disposed = true;
 		// Models belong to their tabs and are released when the tab closes;
 		// only the transient view state is stashed here.
-		if (editor && attachedPath) {
+		if (editor && attachedKey) {
 			try {
-				stashViewState(attachedPath, paneId, editor.saveViewState());
+				const [prevConn = '', ...rest] = attachedKey.split('\n');
+				stashViewState(prevConn, rest.join('\n'), paneId, editor.saveViewState());
 			} catch {
 				// View-state capture is best-effort.
 			}

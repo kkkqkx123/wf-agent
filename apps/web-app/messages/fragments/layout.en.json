@@ -92,5 +92,9 @@
 	"layout.sidebar.allowedRoots": "Allowed: {roots}",
 	"layout.sidebar.allowAny": "The server allows any explicit directory.",
 	"layout.sidebar.directoriesUnavailable": "Server directory state is unavailable; manual input still applies.",
-	"layout.sidebar.pinnedWorkspace": "The directory is pinned by the build and cannot be switched."
+	"layout.sidebar.pinnedWorkspace": "The directory is pinned by the build and cannot be switched.",
+	"layout.sidebar.backgroundConnections": "Background connections",
+	"layout.sidebar.pinBackground": "Keep open in the background",
+	"layout.sidebar.unpinBackground": "Remove background connection",
+	"layout.sidebar.switchToMain": "Switch to this workspace"
 }

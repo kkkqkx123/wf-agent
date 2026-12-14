@@ -9,17 +9,18 @@ export interface FsTreeIndex {
 
 const indexCache = new Map<string, FsTreeIndex>();
 
-export async function getFsTreeIndex(root: string): Promise<FsTreeIndex> {
-	const cached = indexCache.get(root);
+export async function getFsTreeIndex(root: string, directory?: string): Promise<FsTreeIndex> {
+	const key = directory ? `${directory}\n${root}` : root;
+	const cached = indexCache.get(key);
 	if (cached) return cached;
-	const result = await listFsTree('', 6, 2000);
+	const result = await listFsTree('', 6, 2000, directory ? { directory } : undefined);
 	const index: FsTreeIndex = {
 		root,
 		entries: result.entries,
 		truncated: result.truncated,
 		fetchedAt: Date.now(),
 	};
-	indexCache.set(root, index);
+	indexCache.set(key, index);
 	return index;
 }
 
@@ -50,10 +51,14 @@ export interface RankedFsEntry extends FsTreeEntry {
 }
 
 /** Path-subsequence match with prefix and filename weighting. */
-export function filterFsTree(entries: FsTreeEntry[], query: string, limit = 10): RankedFsEntry[] {
+export function filterFsTree<T extends FsTreeEntry>(
+	entries: T[],
+	query: string,
+	limit = 10,
+): Array<T & { score: number }> {
 	const needle = query.trim().toLowerCase();
 	if (needle.length < 2) return [];
-	const ranked: RankedFsEntry[] = [];
+	const ranked: Array<T & { score: number }> = [];
 	for (const entry of entries) {
 		const target = entry.path.toLowerCase();
 		const fileName = entry.path.split('/').pop()?.toLowerCase() ?? target;

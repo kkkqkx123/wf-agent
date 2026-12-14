@@ -35,6 +35,8 @@
 		repo: string;
 		/** Working directory for newly spawned sessions. Falls back to server default when unset. */
 		cwd?: string;
+		/** Explicit directory for spawned sessions. Defaults to the main connection. */
+		directory?: string;
 		/** Environment overrides for newly spawned sessions (applied as-is server-side). */
 		env?: Record<string, string>;
 		/** Inline height for the terminal viewport; overrides the default fixed height. */
@@ -52,6 +54,7 @@
 	let {
 		repo,
 		cwd,
+		directory,
 		env,
 		viewportStyle,
 		fill = false,
@@ -402,7 +405,7 @@
 			}
 		}
 		clearFailure();
-		void store.clone(id).then(() => {
+		void store.clone(id, { directory }).then(() => {
 			void tick().then(() => focusInstance(store.activeId));
 		});
 	}
@@ -472,7 +475,7 @@
 	}
 
 	async function spawnAndFocus(command?: string): Promise<void> {
-		const session = await store.spawn({ cwd, env, command });
+		const session = await store.spawn({ cwd, env, command, directory });
 		if (session) {
 			await tick();
 			focusInstance(session.id);
@@ -484,7 +487,7 @@
 	async function restartExited(id: string): Promise<void> {
 		if (!store.byId(id)) return;
 		clearFailure();
-		await store.clone(id);
+		await store.clone(id, { directory });
 		await tick();
 		focusInstance(store.activeId);
 	}

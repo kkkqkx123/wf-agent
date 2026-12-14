@@ -7,9 +7,10 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import ContextMenu, { type ContextMenuItem } from '#lib/ui/components/ContextMenu.svelte';
-	import { ide } from '#lib/stores/ide.svelte';
+	import { connKeyOf, ide, type IdeConn } from '#lib/stores/ide.svelte';
 	import { ptyStoreFor } from '#lib/stores/pty-session.svelte';
 	import { createFsEntry, downloadFsBlob, readFsRaw, renameFsEntry } from '#lib/services/fs';
+	import { getMeta } from '#lib/services/git';
 	import { deletePaths, parentOf, pasteClipboard, uploadFiles } from '#lib/ide/clipboard';
 	import { t } from '#lib/i18n';
 	import { buildIdeUrl } from '#lib/utils/ide-url';
@@ -18,28 +19,65 @@
 	import type { GitBadgeLevel } from '#lib/utils/git-badges';
 	import type { FileDecoration } from '#lib/ide/file-decorations';
 	import { iconForEntry, iconForFile } from '#lib/ide/file-icons';
+	import {
+		onConnectionsChange,
+		onDirectoryChange,
+		readBackgroundConnections,
+		resolveDirectory,
+		shortWorkspaceName,
+	} from '#lib/api/client';
 
 	interface Props {
-		onViewDiff?: (path: string) => void;
+		onViewDiff?: (conn: IdeConn | undefined, path: string) => void;
 	}
 
 	let { onViewDiff }: Props = $props();
 
+	/** Open connection directories: main first, then backgrounds. */
+	let sections = $state<IdeConn[]>([]);
+
+	function refreshSections(): void {
+		let main = '';
+		try {
+			main = resolveDirectory() ?? '';
+		} catch {
+			main = '';
+		}
+		const rest = readBackgroundConnections().filter((dir) => dir !== main);
+		sections = [main, ...rest];
+	}
+
+	function sectionLabel(conn: IdeConn): string {
+		return shortWorkspaceName(conn) || conn || 'local';
+	}
+
+	/** Compound tree key for one entry of one connection. */
+	function keyOf(conn: IdeConn, path: string): string {
+		return connKeyOf(conn, path);
+	}
+
 	let filter = $state('');
-	let expanded = new SvelteSet<string>(['']);
-	let creating = $state<{ parent: string; isDir: boolean } | null>(null);
+	let expanded = new SvelteSet<string>([]);
+	let creating = $state<{ conn: IdeConn; parent: string; isDir: boolean } | null>(null);
 	let newName = $state('');
-	let renaming = $state<string | null>(null);
+	let renaming = $state<{ conn: IdeConn; path: string } | null>(null);
 	let renameValue = $state('');
 	let actionError = $state<string | null>(null);
 	let deleteOpen = $state(false);
-	let pendingDeletePaths = $state<string[]>([]);
+	let pendingDelete = $state<{ conn: IdeConn; paths: string[] } | null>(null);
 	let pendingDeleteIsDir = $state(false);
-	let menu = $state<{ x: number; y: number; target: string; isDir: boolean } | null>(null);
+	let menu = $state<{
+		conn: IdeConn;
+		x: number;
+		y: number;
+		target: string;
+		isDir: boolean;
+	} | null>(null);
 	let dropTarget = $state<string | null>(null);
-	let dragPaths = $state<string[]>([]);
-	let uploadDir = $state('');
+	let dragState = $state<{ conn: IdeConn; paths: string[] } | null>(null);
+	let uploadTarget = $state<{ conn: IdeConn; dir: string }>({ conn: '', dir: '' });
 	let pendingOverwrite = $state<{
+		conn: IdeConn;
 		destDir: string;
 		files: File[];
 		names: string[];
@@ -100,23 +138,55 @@
 	}
 
 	onMount(() => {
-		void ide.loadDir('');
+		refreshSections();
+		for (const conn of sections) {
+			expanded.add(keyOf(conn, ''));
+			void ide.loadDir(conn, '');
+			if (!ide.rootFor(conn)) {
+				void getMeta(ide.directoryOf(conn))
+					.then((meta) => ide.setRoot(meta.root, conn))
+					.catch(() => {});
+			}
+		}
+		void ide.refreshGitStatus();
+		const offConnections = onConnectionsChange(() => {
+			refreshSections();
+			for (const conn of sections) {
+				if (!expanded.has(keyOf(conn, ''))) expanded.add(keyOf(conn, ''));
+				void ide.loadDir(conn, '');
+				if (!ide.rootFor(conn)) {
+					void getMeta(ide.directoryOf(conn))
+						.then((meta) => ide.setRoot(meta.root, conn))
+						.catch(() => {});
+				}
+			}
+		});
+		const offDirectory = onDirectoryChange(() => {
+			refreshSections();
+			void ide.loadDir(undefined, '', true);
+			void ide.refreshGitStatus();
+		});
+		return () => {
+			offConnections();
+			offDirectory();
+		};
 	});
 
 	$effect(() => {
 		const target = ide.revealRequest;
 		if (!target) return;
-		const parts = target.split('/').filter(Boolean);
+		const conn = target.conn ?? ide.mainDir();
+		const parts = target.path.split('/').filter(Boolean);
 		let prefix = '';
 		for (let i = 0; i < parts.length - 1; i += 1) {
 			prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
-			if (!expanded.has(prefix)) {
-				expanded.add(prefix);
-				void ide.loadDir(prefix);
+			if (!expanded.has(keyOf(conn, prefix))) {
+				expanded.add(keyOf(conn, prefix));
+				void ide.loadDir(conn, prefix);
 			}
 		}
-		ide.setSelection([target]);
-		ide.anchorPath = target;
+		ide.setSelection([target.path], conn);
+		ide.anchorPath = target.path;
 		ide.consumeReveal();
 	});
 
@@ -125,11 +195,16 @@
 		// the render path: fetching during render would write reactive state
 		// while the template is being evaluated. A published listing
 		// re-triggers this effect, which then sees the loaded flag and stops.
-		const open: string[] = [''];
-		for (const dir of expanded) open.push(dir);
-		for (const dir of open) {
-			const state = ide.dirState(dir);
-			if (!state.loaded && !state.loading) void ide.loadDir(dir);
+		for (const conn of sections) {
+			const open: string[] = [keyOf(conn, '')];
+			for (const key of expanded) {
+				if (key.startsWith(`${conn}\n`) && !open.includes(key)) open.push(key);
+			}
+			for (const key of open) {
+				const path = key === conn ? '' : key.slice(conn.length + 1);
+				const state = ide.dirState(conn, path);
+				if (!state.loaded && !state.loading) void ide.loadDir(conn, path);
+			}
 		}
 	});
 
@@ -138,8 +213,9 @@
 		const request = ide.rootCreateRequest;
 		if (!request || request.nonce === handledCreateNonce) return;
 		handledCreateNonce = request.nonce;
-		if (!expanded.has('')) expanded.add('');
-		startCreate('', request.isDir);
+		const conn = request.conn ?? ide.mainDir();
+		if (!expanded.has(keyOf(conn, ''))) expanded.add(keyOf(conn, ''));
+		startCreate(conn, '', request.isDir);
 	});
 
 	let handledUploadNonce = 0;
@@ -147,19 +223,23 @@
 		const request = ide.uploadRequest;
 		if (!request || request.nonce === handledUploadNonce) return;
 		handledUploadNonce = request.nonce;
-		openUploadPicker(request.dir);
+		openUploadPicker(request.conn ?? ide.mainDir(), request.dir);
 	});
 
-	function toggle(path: string): void {
-		if (expanded.has(path)) expanded.delete(path);
+	function toggle(conn: IdeConn, path: string): void {
+		const key = keyOf(conn, path);
+		if (expanded.has(key)) expanded.delete(key);
 		else {
-			expanded.add(path);
-			void ide.loadDir(path);
+			expanded.add(key);
+			void ide.loadDir(conn, path);
 		}
 	}
 
-	function visibleEntries(path: string): { shown: typeof entries; overflow: number } {
-		const state = ide.dirState(path);
+	function visibleEntries(
+		conn: IdeConn,
+		path: string,
+	): { shown: typeof entries; overflow: number } {
+		const state = ide.dirState(conn, path);
 		const entries = state.entries ?? [];
 		const needle = filter.trim().toLowerCase();
 		const matched = needle ? entries.filter((e) => e.path.toLowerCase().includes(needle)) : entries;
@@ -167,83 +247,97 @@
 		return { shown: matched.slice(0, MAX_DIR_ENTRIES), overflow: matched.length - MAX_DIR_ENTRIES };
 	}
 
-	function flattenVisible(): string[] {
+	function flattenVisible(conn: IdeConn): string[] {
 		const out: string[] = [];
 		const walk = (dir: string): void => {
-			for (const entry of visibleEntries(dir).shown) {
+			for (const entry of visibleEntries(conn, dir).shown) {
 				out.push(entry.path);
-				if (entry.is_dir && expanded.has(entry.path)) walk(entry.path);
+				if (entry.is_dir && expanded.has(keyOf(conn, entry.path))) walk(entry.path);
 			}
 		};
 		walk('');
 		return out;
 	}
 
-	function rowDecoration(path: string, isDir: boolean): FileDecoration | null {
-		return isDir ? ide.dirDecoration(path) : ide.fileDecoration(path);
+	function rowDecoration(conn: IdeConn, path: string, isDir: boolean): FileDecoration | null {
+		return isDir ? ide.dirDecoration(conn, path) : ide.fileDecoration(conn, path);
 	}
 
-	function isCut(path: string): boolean {
-		return ide.clipboard?.mode === 'cut' && (ide.clipboard.paths.includes(path) ?? false);
+	function isCut(conn: IdeConn, path: string): boolean {
+		return (
+			ide.clipboard?.mode === 'cut' &&
+			(ide.clipboard.conn ?? ide.mainDir()) === conn &&
+			(ide.clipboard.paths.includes(path) ?? false)
+		);
 	}
 
-	function effectiveTargets(target: string): string[] {
-		if (ide.selectedPaths.includes(target) && ide.selectedPaths.length > 0) {
+	function effectiveTargets(conn: IdeConn, target: string): string[] {
+		if (
+			ide.selectedConn === conn &&
+			ide.selectedPaths.includes(target) &&
+			ide.selectedPaths.length > 0
+		) {
 			return [...ide.selectedPaths];
 		}
 		return target ? [target] : [];
 	}
 
-	function rangeSelect(anchor: string, to: string): void {
-		const flat = flattenVisible();
+	function rangeSelect(conn: IdeConn, anchor: string, to: string): void {
+		const flat = flattenVisible(conn);
 		const a = flat.indexOf(anchor);
 		const b = flat.indexOf(to);
 		if (a < 0 || b < 0) {
-			const merged = [...ide.selectedPaths];
+			const merged = ide.selectedConn === conn ? [...ide.selectedPaths] : [];
 			for (const p of [anchor, to]) if (!merged.includes(p)) merged.push(p);
-			ide.setSelection(merged);
+			ide.setSelection(merged, conn);
 			ide.anchorPath = to;
 			return;
 		}
 		const [lo, hi] = a <= b ? [a, b] : [b, a];
-		ide.setSelection(flat.slice(lo, hi + 1));
+		ide.setSelection(flat.slice(lo, hi + 1), conn);
 		ide.anchorPath = to;
 	}
 
-	async function openEntry(path: string, isDir: boolean, preview = true): Promise<void> {
+	async function openEntry(
+		conn: IdeConn,
+		path: string,
+		isDir: boolean,
+		preview = true,
+	): Promise<void> {
 		if (isDir) {
-			toggle(path);
+			toggle(conn, path);
 			return;
 		}
 		actionError = null;
 		try {
-			await ide.openFile(path, preview);
+			await ide.openFile(path, preview, null, null, conn);
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 		}
 	}
 
-	function handleRowClick(event: MouseEvent, path: string, isDir: boolean): void {
+	function handleRowClick(conn: IdeConn, event: MouseEvent, path: string, isDir: boolean): void {
 		if (event.ctrlKey || event.metaKey) {
-			const next = new SvelteSet(ide.selectedPaths);
+			const current = ide.selectedConn === conn ? ide.selectedPaths : [];
+			const next = new SvelteSet(current);
 			if (next.has(path)) next.delete(path);
 			else next.add(path);
-			ide.setSelection([...next]);
+			ide.setSelection([...next], conn);
 			ide.anchorPath = path;
 			return;
 		}
 		if (event.shiftKey) {
-			rangeSelect(ide.anchorPath ?? path, path);
+			rangeSelect(conn, ide.anchorPath ?? path, path);
 			return;
 		}
-		ide.setSelection([path]);
+		ide.setSelection([path], conn);
 		ide.anchorPath = path;
-		void openEntry(path, isDir, true);
+		void openEntry(conn, path, isDir, true);
 	}
 
-	function startCreate(parent: string, isDir: boolean): void {
+	function startCreate(conn: IdeConn, parent: string, isDir: boolean): void {
 		renaming = null;
-		creating = { parent, isDir };
+		creating = { conn, parent, isDir };
 		newName = '';
 		actionError = null;
 	}
@@ -257,26 +351,27 @@
 		const target = draft.parent ? `${draft.parent}/${newName.trim()}` : newName.trim();
 		creating = null;
 		try {
-			await createFsEntry(target, draft.isDir);
-			ide.invalidateDir(draft.parent);
+			const scope = ide.scopeOf(draft.conn);
+			await createFsEntry(target, draft.isDir, scope);
+			ide.invalidateDir(draft.conn, draft.parent);
 			invalidateFsTreeIndex();
-			await ide.loadDir(draft.parent, true);
-			void ide.refreshGitStatus();
-			if (!draft.isDir) await ide.openFile(target, false);
+			await ide.loadDir(draft.conn, draft.parent, true);
+			void ide.refreshGitStatus(draft.conn);
+			if (!draft.isDir) await ide.openFile(target, false, null, null, draft.conn);
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 		}
 	}
 
-	function startRename(path: string): void {
+	function startRename(conn: IdeConn, path: string): void {
 		creating = null;
-		renaming = path;
+		renaming = { conn, path };
 		renameValue = path.split('/').pop() ?? path;
 		actionError = null;
 	}
 
-	async function commitRename(path: string): Promise<void> {
-		if (renaming !== path) return;
+	async function commitRename(conn: IdeConn, path: string): Promise<void> {
+		if (!renaming || renaming.conn !== conn || renaming.path !== path) return;
 		renaming = null;
 		const base = parentOf(path);
 		const raw = renameValue.trim().replace(/^\.\/+/, '');
@@ -284,40 +379,43 @@
 		const target = base ? `${base}/${raw}` : raw;
 		if (target === path) return;
 		try {
-			await renameFsEntry(path, target);
-			ide.invalidateDir(base);
+			const scope = ide.scopeOf(conn);
+			await renameFsEntry(path, target, scope);
+			ide.invalidateDir(conn, base);
 			const targetBase = parentOf(target);
-			if (targetBase !== base) ide.invalidateDir(targetBase);
+			if (targetBase !== base) ide.invalidateDir(conn, targetBase);
 			invalidateFsTreeIndex();
 			// Unconditional: the invalidate above already cleared `loaded`, so a
 			// guarded reload would never run and the tree would keep the old name.
-			await ide.loadDir(base, true);
-			if (targetBase !== base) await ide.loadDir(targetBase, true);
-			void ide.refreshGitStatus();
+			await ide.loadDir(conn, base, true);
+			if (targetBase !== base) await ide.loadDir(conn, targetBase, true);
+			void ide.refreshGitStatus(conn);
 			ide.bumpGitRefresh();
-			ide.retargetPath(path, target);
-			ide.setSelection([target]);
+			ide.retargetPath(path, target, conn);
+			ide.setSelection([target], conn);
 			ide.anchorPath = target;
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 		}
 	}
 
-	function requestRemove(paths: string[], isDir: boolean): void {
-		pendingDeletePaths = [...paths];
+	function requestRemove(conn: IdeConn, paths: string[], isDir: boolean): void {
+		pendingDelete = { conn, paths: [...paths] };
 		pendingDeleteIsDir = isDir && paths.length === 1;
 		deleteOpen = true;
 		actionError = null;
 	}
 
 	function deleteDescription(): string {
-		if (pendingDeletePaths.length > 1) {
-			return t('page.ide.confirmDeleteMany', { count: pendingDeletePaths.length });
+		const pending = pendingDelete;
+		if (!pending || pending.paths.length === 0) return '';
+		if (pending.paths.length > 1) {
+			return t('page.ide.confirmDeleteMany', { count: pending.paths.length });
 		}
-		const target = pendingDeletePaths[0];
+		const target = pending.paths[0];
 		if (!target) return '';
 		if (pendingDeleteIsDir) {
-			const count = ide.dirState(target).entries?.length;
+			const count = ide.dirState(pending.conn, target).entries?.length;
 			if (typeof count === 'number') {
 				return t('page.ide.confirmDeleteDir', { path: target, count });
 			}
@@ -326,16 +424,16 @@
 	}
 
 	function cancelRemove(): void {
-		pendingDeletePaths = [];
+		pendingDelete = null;
 		deleteOpen = false;
 	}
 
 	async function confirmRemove(): Promise<void> {
-		const targets = pendingDeletePaths;
-		pendingDeletePaths = [];
+		const pending = pendingDelete;
+		pendingDelete = null;
 		deleteOpen = false;
-		if (targets.length === 0) return;
-		const { ok, failed } = await deletePaths(targets);
+		if (!pending || pending.paths.length === 0) return;
+		const { ok, failed } = await deletePaths(pending.paths, pending.conn);
 		if (failed.length > 0) {
 			actionError = t('page.ide.deletePartial', { ok, failed: failed.length });
 		} else {
@@ -343,17 +441,22 @@
 		}
 	}
 
-	function openMenu(event: MouseEvent, target: string, isDir: boolean): void {
+	function openMenu(conn: IdeConn, event: MouseEvent, target: string, isDir: boolean): void {
 		event.preventDefault();
 		event.stopPropagation();
-		menu = { x: event.clientX, y: event.clientY, target, isDir };
+		menu = { conn, x: event.clientX, y: event.clientY, target, isDir };
 	}
 
-	function openMenuKeyboard(event: KeyboardEvent, target: string, isDir: boolean): void {
+	function openMenuKeyboard(
+		conn: IdeConn,
+		event: KeyboardEvent,
+		target: string,
+		isDir: boolean,
+	): void {
 		if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
 			event.preventDefault();
 			const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-			menu = { x: rect.left + 24, y: rect.top + rect.height, target, isDir };
+			menu = { conn, x: rect.left + 24, y: rect.top + rect.height, target, isDir };
 		}
 	}
 
@@ -370,7 +473,7 @@
 			items.push({ id: 'refresh', label: t('common.refresh') });
 			return items;
 		}
-		const targets = effectiveTargets(menu.target);
+		const targets = effectiveTargets(menu.conn, menu.target);
 		const multi = targets.length > 1;
 		const items: ContextMenuItem[] = [];
 		if (!multi && !menu.isDir) {
@@ -414,7 +517,7 @@
 
 	function menuTitle(): string {
 		if (!menu || !menu.target) return t('page.ide.fileTree');
-		const targets = effectiveTargets(menu.target);
+		const targets = effectiveTargets(menu.conn, menu.target);
 		if (targets.length > 1) return t('page.ide.selectedCount', { count: targets.length });
 		return menu.target.split('/').pop() ?? menu.target;
 	}
@@ -427,36 +530,38 @@
 		}
 	}
 
-	async function openInTerminal(target: string, isDir: boolean): Promise<void> {
+	async function openInTerminal(conn: IdeConn, target: string, isDir: boolean): Promise<void> {
 		const dir = isDir ? target : parentOf(target);
-		const cwd = ide.root ? (dir ? `${ide.root}/${dir}` : ide.root) : undefined;
+		const root = ide.rootFor(conn);
+		const cwd = root ? (dir ? `${root}/${dir}` : root) : undefined;
 		try {
-			if (!ide.root) {
+			if (!root) {
 				actionError = t('page.ide.terminalFailed');
 				return;
 			}
-			const store = ptyStoreFor(ide.root);
+			const store = ptyStoreFor(root);
 			ide.setTerminalOpen(true);
-			await store.spawn({ cwd });
+			await store.spawn({ cwd, directory: conn || undefined });
 		} catch {
 			actionError = t('page.ide.terminalFailed');
 		}
 	}
 
-	async function doPaste(destDir: string): Promise<void> {
+	async function doPaste(conn: IdeConn, destDir: string): Promise<void> {
 		actionError = null;
-		const { ok, failed } = await pasteClipboard(destDir);
+		const { ok, failed } = await pasteClipboard(destDir, conn);
 		if (failed.length > 0) {
 			actionError = t('page.ide.pastePartial', { ok, failed: failed.length });
 		}
 	}
 
-	async function downloadPaths(paths: string[]): Promise<void> {
+	async function downloadPaths(conn: IdeConn, paths: string[]): Promise<void> {
 		actionError = null;
+		const scope = ide.scopeOf(conn);
 		let started = 0;
 		for (const path of paths) {
 			try {
-				const raw = await readFsRaw(path);
+				const raw = await readFsRaw(path, scope);
 				downloadFsBlob(raw.filename, raw.mime, raw.content_base64);
 				started += 1;
 			} catch (e) {
@@ -469,22 +574,24 @@
 		}
 	}
 
-	function openUploadPicker(dir: string): void {
-		uploadDir = dir;
+	function openUploadPicker(conn: IdeConn, dir: string): void {
+		uploadTarget = { conn, dir };
 		pendingOverwrite = null;
 		fileInput?.click();
 	}
 
 	async function doUploadFiles(
+		conn: IdeConn,
 		destDir: string,
 		files: File[],
 		names?: string[],
 		overwrite = false,
 	): Promise<void> {
 		actionError = null;
-		const outcome = await uploadFiles(destDir, files, { overwrite, names });
+		const outcome = await uploadFiles(destDir, files, { overwrite, names }, conn);
 		if (!overwrite && outcome.conflicts.length > 0) {
 			pendingOverwrite = {
+				conn,
 				destDir,
 				files,
 				names: names ?? files.map((f) => f.name),
@@ -512,133 +619,139 @@
 		const files = fileInput ? Array.from(fileInput.files ?? []) : [];
 		if (fileInput) fileInput.value = '';
 		if (files.length === 0) return;
-		void doUploadFiles(uploadDir, files);
+		void doUploadFiles(uploadTarget.conn, uploadTarget.dir, files);
 	}
 
 	async function confirmOverwriteAll(): Promise<void> {
 		const pending = pendingOverwrite;
 		pendingOverwrite = null;
 		if (!pending) return;
-		await doUploadFiles(pending.destDir, pending.files, pending.names, true);
+		await doUploadFiles(pending.conn, pending.destDir, pending.files, pending.names, true);
 	}
 
 	function handleMenuAction(id: string): void {
 		const current = menu;
 		menu = null;
 		if (!current) return;
+		const conn = current.conn;
 		const target = current.target;
 		if (!target) {
-			if (id === 'new-file') startCreate('', false);
-			else if (id === 'new-folder') startCreate('', true);
-			else if (id === 'upload') openUploadPicker('');
-			else if (id === 'paste') void doPaste('');
+			if (id === 'new-file') startCreate(conn, '', false);
+			else if (id === 'new-folder') startCreate(conn, '', true);
+			else if (id === 'upload') openUploadPicker(conn, '');
+			else if (id === 'paste') void doPaste(conn, '');
 			else if (id === 'refresh') {
-				void ide.loadDir('', true);
-				void ide.refreshGitStatus();
+				void ide.loadDir(conn, '', true);
+				void ide.refreshGitStatus(conn);
 			}
 			return;
 		}
-		const targets = effectiveTargets(target);
-		if (id === 'open') void openEntry(target, current.isDir, true);
-		else if (id === 'open-pinned') void openEntry(target, current.isDir, false);
+		const targets = effectiveTargets(conn, target);
+		if (id === 'open') void openEntry(conn, target, current.isDir, true);
+		else if (id === 'open-pinned') void openEntry(conn, target, current.isDir, false);
 		else if (id === 'open-new-window') {
-			if (ide.root) window.open(buildIdeUrl(target), '_blank', 'noopener');
+			window.open(buildIdeUrl(target, null, null, conn || null), '_blank', 'noopener');
 		} else if (id === 'cut') {
-			ide.setClipboard({ mode: 'cut', paths: targets });
+			ide.setClipboard({ mode: 'cut', paths: targets, conn });
 		} else if (id === 'copy') {
-			ide.setClipboard({ mode: 'copy', paths: targets });
+			ide.setClipboard({ mode: 'copy', paths: targets, conn });
 		} else if (id === 'paste') {
 			const dest = current.isDir ? target : parentOf(target);
-			void doPaste(dest);
-		} else if (id === 'download') void downloadPaths(targets);
-		else if (id === 'view-diff') onViewDiff?.(target);
-		else if (id === 'upload') openUploadPicker(current.isDir ? target : parentOf(target));
+			void doPaste(conn, dest);
+		} else if (id === 'download') void downloadPaths(conn, targets);
+		else if (id === 'view-diff') onViewDiff?.(conn, target);
+		else if (id === 'upload') openUploadPicker(conn, current.isDir ? target : parentOf(target));
 		else if (id === 'copy-path') void copyText(target);
 		else if (id === 'copy-relative-path') void copyText(target);
 		else if (id === 'new-file') {
-			if (!expanded.has(target)) {
-				expanded.add(target);
-				void ide.loadDir(target);
+			if (!expanded.has(keyOf(conn, target))) {
+				expanded.add(keyOf(conn, target));
+				void ide.loadDir(conn, target);
 			}
-			startCreate(target, false);
+			startCreate(conn, target, false);
 		} else if (id === 'new-folder') {
-			if (!expanded.has(target)) {
-				expanded.add(target);
-				void ide.loadDir(target);
+			if (!expanded.has(keyOf(conn, target))) {
+				expanded.add(keyOf(conn, target));
+				void ide.loadDir(conn, target);
 			}
-			startCreate(target, true);
+			startCreate(conn, target, true);
 		} else if (id === 'open-terminal' || id === 'terminal-file')
-			void openInTerminal(target, current.isDir);
-		else if (id === 'rename') startRename(target);
-		else if (id === 'delete') requestRemove(targets, current.isDir);
+			void openInTerminal(conn, target, current.isDir);
+		else if (id === 'rename') startRename(conn, target);
+		else if (id === 'delete') requestRemove(conn, targets, current.isDir);
 	}
 
-	function onRowDragStart(path: string, event: DragEvent): void {
-		dragPaths =
-			ide.selectedPaths.includes(path) && ide.selectedPaths.length > 0
-				? [...ide.selectedPaths]
-				: [path];
+	function onRowDragStart(conn: IdeConn, path: string, event: DragEvent): void {
+		const selected = ide.selectedConn === conn ? ide.selectedPaths : [];
+		const moving = selected.includes(path) && selected.length > 0 ? [...selected] : [path];
+		dragState = { conn, paths: moving };
 		if (event.dataTransfer) {
 			event.dataTransfer.effectAllowed = 'move';
 			try {
-				event.dataTransfer.setData('text/plain', dragPaths.join('\n'));
+				event.dataTransfer.setData('text/plain', moving.join('\n'));
 			} catch {
 				// Drag payload is best-effort.
 			}
 		}
 	}
 
-	function onRowDragOver(path: string, isDir: boolean, event: DragEvent): void {
+	function onRowDragOver(conn: IdeConn, path: string, isDir: boolean, event: DragEvent): void {
 		const dest = isDir ? path : parentOf(path);
-		if (dragPaths.length > 0) {
-			if (dragPaths.includes(dest) || dragPaths.some((p) => dest.startsWith(`${p}/`))) return;
+		const moving = dragState?.conn === conn ? (dragState?.paths ?? []) : [];
+		if (moving.length > 0) {
+			if (moving.includes(dest) || moving.some((p) => dest.startsWith(`${p}/`))) return;
 		}
 		event.preventDefault();
-		if (event.dataTransfer) event.dataTransfer.dropEffect = dragPaths.length > 0 ? 'move' : 'copy';
-		dropTarget = dest;
+		if (event.dataTransfer) event.dataTransfer.dropEffect = moving.length > 0 ? 'move' : 'copy';
+		dropTarget = keyOf(conn, dest);
 	}
 
 	function onRowDragLeave(): void {
 		dropTarget = null;
 	}
 
-	async function onRowDrop(path: string, isDir: boolean, event: DragEvent): Promise<void> {
+	async function onRowDrop(
+		conn: IdeConn,
+		path: string,
+		isDir: boolean,
+		event: DragEvent,
+	): Promise<void> {
 		event.preventDefault();
 		const dest = isDir ? path : parentOf(path);
 		dropTarget = null;
 		const external = event.dataTransfer ? Array.from(event.dataTransfer.files ?? []) : [];
 		if (external.length > 0) {
-			await doUploadFiles(dest, external);
+			await doUploadFiles(conn, dest, external);
 			return;
 		}
-		if (dragPaths.length === 0) return;
-		const moving = [...dragPaths];
-		dragPaths = [];
-		ide.setClipboard({ mode: 'cut', paths: moving });
-		await doPaste(dest);
+		const moving = dragState;
+		dragState = null;
+		if (!moving || moving.paths.length === 0) return;
+		ide.setClipboard({ mode: 'cut', paths: [...moving.paths], conn: moving.conn });
+		await doPaste(conn, dest);
 	}
 
-	function onRootDragOver(event: DragEvent): void {
+	function onRootDragOver(conn: IdeConn, event: DragEvent): void {
 		if ((event.target as HTMLElement | null)?.closest?.('[role="treeitem"]')) return;
 		if ((event.dataTransfer?.types ?? []).includes('Files')) {
 			event.preventDefault();
 			if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-			dropTarget = '';
+			dropTarget = keyOf(conn, '');
 		}
 	}
 
-	async function onRootDrop(event: DragEvent): Promise<void> {
+	async function onRootDrop(conn: IdeConn, event: DragEvent): Promise<void> {
 		if ((event.currentTarget as HTMLElement | null)?.closest?.('[role="treeitem"]')) return;
 		event.preventDefault();
 		dropTarget = null;
 		const external = event.dataTransfer ? Array.from(event.dataTransfer.files ?? []) : [];
-		if (external.length > 0) await doUploadFiles('', external);
-		dragPaths = [];
+		if (external.length > 0) await doUploadFiles(conn, '', external);
+		dragState = null;
 	}
 </script>
 
-{#snippet node(dirPath: string, level: number)}
-	{#if creating && creating.parent === dirPath}
+{#snippet node(conn: IdeConn, dirPath: string, level: number)}
+	{#if creating && creating.conn === conn && creating.parent === dirPath}
 		<div class="flex items-center gap-1 px-1 py-0.5" data-inline-edit>
 			<Icon
 				name={creating.isDir ? 'folder' : iconForFile(newName)}
@@ -661,53 +774,55 @@
 			/>
 		</div>
 	{/if}
-	{@const listed = visibleEntries(dirPath)}
+	{@const listed = visibleEntries(conn, dirPath)}
 	{#each listed.shown as entry (entry.path)}
-		{@const isOpen = expanded.has(entry.path)}
-		{@const dirty = entry.is_dir ? false : ide.isDirty(entry.path)}
-		{@const decoration = rowDecoration(entry.path, entry.is_dir)}
+		{@const isOpen = expanded.has(keyOf(conn, entry.path))}
+		{@const dirty = entry.is_dir ? false : ide.isDirty(conn, entry.path)}
+		{@const decoration = rowDecoration(conn, entry.path, entry.is_dir)}
 		{@const tooltip = decoration
 			? decorationTooltip(decoration, dirty)
 			: dirty
 				? t('page.ide.unsaved')
 				: ''}
-		{@const selected = ide.isSelected(entry.path)}
-		{@const cut = isCut(entry.path)}
-		{@const isDrop = dropTarget === entry.path}
+		{@const selected = ide.isSelected(entry.path, conn)}
+		{@const cut = isCut(conn, entry.path)}
+		{@const isDrop = dropTarget === keyOf(conn, entry.path)}
 		<div
 			role="treeitem"
-			aria-selected={selected || ide.activePath === entry.path}
+			aria-selected={selected || ide.activeKey === keyOf(conn, entry.path)}
 			aria-expanded={entry.is_dir ? isOpen : undefined}
 			aria-level={level + 1}
 			data-path={entry.path}
 			data-isdir={entry.is_dir ? 'true' : 'false'}
+			data-conn={conn}
 			tabindex={0}
 			draggable="true"
-			ondragstart={(e) => onRowDragStart(entry.path, e)}
-			ondragover={(e) => onRowDragOver(entry.path, entry.is_dir, e)}
+			ondragstart={(e) => onRowDragStart(conn, entry.path, e)}
+			ondragover={(e) => onRowDragOver(conn, entry.path, entry.is_dir, e)}
 			ondragleave={onRowDragLeave}
-			ondrop={(e) => void onRowDrop(entry.path, entry.is_dir, e)}
+			ondrop={(e) => void onRowDrop(conn, entry.path, entry.is_dir, e)}
 			onkeydown={(e) => {
-				openMenuKeyboard(e, entry.path, entry.is_dir);
+				openMenuKeyboard(conn, e, entry.path, entry.is_dir);
 				if (e.key === 'Enter' && !(e.target instanceof HTMLInputElement)) {
-					void openEntry(entry.path, entry.is_dir, true);
+					void openEntry(conn, entry.path, entry.is_dir, true);
 				} else if (e.key === ' ' && !(e.target instanceof HTMLInputElement)) {
 					e.preventDefault();
-					const next = new SvelteSet(ide.selectedPaths);
+					const current = ide.selectedConn === conn ? ide.selectedPaths : [];
+					const next = new SvelteSet(current);
 					if (next.has(entry.path)) next.delete(entry.path);
 					else next.add(entry.path);
-					ide.setSelection([...next]);
+					ide.setSelection([...next], conn);
 					ide.anchorPath = entry.path;
 				} else if (e.key === 'ArrowRight' && entry.is_dir && !isOpen) {
-					toggle(entry.path);
+					toggle(conn, entry.path);
 				} else if (e.key === 'ArrowLeft' && entry.is_dir && isOpen) {
-					toggle(entry.path);
+					toggle(conn, entry.path);
 				}
 			}}
 		>
 			<div
-				class="group relative flex h-[var(--ide-tree-row-height)] w-full items-center gap-1 rounded-md px-1 text-body hover:bg-[hsl(var(--state-hover))] {ide.activePath ===
-				entry.path
+				class="group relative flex h-[var(--ide-tree-row-height)] w-full items-center gap-1 rounded-md px-1 text-body hover:bg-[hsl(var(--state-hover))] {ide.activeKey ===
+				keyOf(conn, entry.path)
 					? 'bg-[hsl(var(--state-selected))] text-foreground'
 					: selected
 						? 'bg-[hsl(var(--state-selected))]'
@@ -717,8 +832,8 @@
 					<button
 						type="button"
 						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-						onclick={(e) => handleRowClick(e, entry.path, true)}
-						ondblclick={() => toggle(entry.path)}
+						onclick={(e) => handleRowClick(conn, e, entry.path, true)}
+						ondblclick={() => toggle(conn, entry.path)}
 					>
 						<Icon
 							name={isOpen ? 'chevron-down' : 'chevron-right'}
@@ -751,8 +866,8 @@
 					<button
 						type="button"
 						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-						onclick={(e) => handleRowClick(e, entry.path, false)}
-						ondblclick={() => void openEntry(entry.path, false, false)}
+						onclick={(e) => handleRowClick(conn, e, entry.path, false)}
+						ondblclick={() => void openEntry(conn, entry.path, false, false)}
 					>
 						<span class="w-4 shrink-0"></span>
 						<Icon
@@ -790,19 +905,19 @@
 						label={t('page.ide.rename')}
 						compact
 						variant="ghost"
-						onclick={() => startRename(entry.path)}
+						onclick={() => startRename(conn, entry.path)}
 					/>
 					<IconButton
 						icon="trash"
 						label={t('page.ide.delete')}
 						compact
 						variant="ghost"
-						onclick={() => requestRemove(effectiveTargets(entry.path), entry.is_dir)}
+						onclick={() => requestRemove(conn, effectiveTargets(conn, entry.path), entry.is_dir)}
 					/>
 				</span>
 			</div>
 
-			{#if renaming === entry.path}
+			{#if renaming && renaming.conn === conn && renaming.path === entry.path}
 				<div class="flex items-center gap-1 py-0.5 pl-8 pr-1" data-inline-edit>
 					<Input
 						size="sm"
@@ -810,10 +925,11 @@
 						bind:element={renameInput}
 						bind:value={renameValue}
 						onblur={() => {
-							if (renaming === entry.path) renaming = null;
+							if (renaming && renaming.conn === conn && renaming.path === entry.path)
+								renaming = null;
 						}}
 						onkeydown={(e) => {
-							if (e.key === 'Enter') void commitRename(entry.path);
+							if (e.key === 'Enter') void commitRename(conn, entry.path);
 							else if (e.key === 'Escape') renaming = null;
 						}}
 					/>
@@ -821,14 +937,14 @@
 			{/if}
 
 			{#if entry.is_dir && isOpen}
-				{@const childState = ide.dirState(entry.path)}
+				{@const childState = ide.dirState(conn, entry.path)}
 				<div class="ml-3 border-l border-border pl-1">
 					{#if childState.loading && !childState.entries}
 						<p class="px-2 py-1 text-micro text-muted-foreground">{t('common.loading')}</p>
 					{:else if childState.error}
 						<p class="px-2 py-1 text-micro text-destructive">{childState.error}</p>
 					{:else}
-						{@render node(entry.path, level + 1)}
+						{@render node(conn, entry.path, level + 1)}
 					{/if}
 				</div>
 			{/if}
@@ -897,23 +1013,53 @@
 		onkeydown={(e) => {
 			if (e.key === 'Escape' && (creating ?? renaming)) cancelInlineEdit();
 		}}
-		ondragover={onRootDragOver}
-		ondrop={(e) => void onRootDrop(e)}
-		oncontextmenu={(e) => {
-			e.preventDefault();
-			const item = (e.target as HTMLElement | null)?.closest?.('[data-path]');
-			if (item) {
-				openMenu(
-					e,
-					item.getAttribute('data-path') ?? '',
-					item.getAttribute('data-isdir') === 'true',
-				);
-				return;
-			}
-			openMenu(e, '', true);
-		}}
 	>
-		{@render node('', 0)}
+		{#each sections as conn (conn)}
+			<div
+				role="group"
+				aria-label={sectionLabel(conn)}
+				ondragover={(e) => onRootDragOver(conn, e)}
+				ondrop={(e) => void onRootDrop(conn, e)}
+				oncontextmenu={(e) => {
+					e.preventDefault();
+					const item = (e.target as HTMLElement | null)?.closest?.('[data-path]');
+					if (item) {
+						openMenu(
+							(item.getAttribute('data-conn') ?? conn) as IdeConn,
+							e,
+							item.getAttribute('data-path') ?? '',
+							item.getAttribute('data-isdir') === 'true',
+						);
+						return;
+					}
+					openMenu(conn, e, '', true);
+				}}
+			>
+				{#if sections.length > 1}
+					<div class="flex items-center gap-1.5 px-1 py-1">
+						<Icon name="folder" size={13} class="shrink-0 text-muted-foreground" />
+						<span class="min-w-0 flex-1 truncate text-body font-medium text-foreground">
+							{sectionLabel(conn)}
+						</span>
+						<span
+							class="min-w-0 max-w-32 truncate font-mono text-micro text-muted-foreground"
+							title={conn || sectionLabel(conn)}>{conn}</span
+						>
+						<IconButton
+							icon="refresh"
+							label={t('common.refresh')}
+							compact
+							variant="ghost"
+							onclick={() => {
+								void ide.loadDir(conn, '', true);
+								void ide.refreshGitStatus(conn);
+							}}
+						/>
+					</div>
+				{/if}
+				{@render node(conn, '', 0)}
+			</div>
+		{/each}
 	</div>
 </div>
 
@@ -933,7 +1079,7 @@
 <Dialog
 	bind:open={deleteOpen}
 	title={t('page.ide.delete')}
-	description={pendingDeletePaths.length > 0 ? deleteDescription() : undefined}
+	description={pendingDelete && pendingDelete.paths.length > 0 ? deleteDescription() : undefined}
 >
 	<div class="flex justify-end gap-2 p-4">
 		<Button size="sm" variant="ghost" onclick={cancelRemove}>

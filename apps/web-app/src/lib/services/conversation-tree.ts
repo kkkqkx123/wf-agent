@@ -111,8 +111,9 @@ async function treeRequest<T>(
 	method: 'GET' | 'POST' | 'DELETE',
 	path: string,
 	body?: unknown,
+	directory?: string,
 ): Promise<T> {
-	const res = await request(method, path, body === undefined ? undefined : { body });
+	const res = await request(method, path, { body, directory });
 	const envelope = (res.data ?? res.error) as TreeEnvelope<T> | null;
 	if (res.error || !envelope?.success || envelope.data === undefined) {
 		throw new Error(envelope?.error?.message ?? `Tree request failed (HTTP ${res.status})`);
@@ -129,35 +130,55 @@ function nodePath(sessionId: string, nodeId: string, suffix = ''): string {
 }
 
 /** Create an empty tree session pinned to the tree shape. */
-export function createTreeSession(body: {
-	profileId?: string;
-	allowedTools?: string[];
-}): Promise<{ session_id: string; tree_id: string; version: number }> {
-	return treeRequest('POST', '/api/v1/chat/sessions', {
-		...(body.profileId ? { profile_id: body.profileId } : {}),
-		...(body.allowedTools && body.allowedTools.length > 0
-			? { allowed_tools: body.allowedTools }
-			: {}),
-	});
+export function createTreeSession(
+	body: {
+		profileId?: string;
+		allowedTools?: string;
+	},
+	directory?: string,
+): Promise<{ session_id: string; tree_id: string; version: number }> {
+	return treeRequest(
+		'POST',
+		'/api/v1/chat/sessions',
+		{
+			...(body.profileId ? { profile_id: body.profileId } : {}),
+			...(body.allowedTools && body.allowedTools.length > 0
+				? { allowed_tools: body.allowedTools }
+				: {}),
+		},
+		directory,
+	);
 }
 
-export function fetchTreeSnapshot(sessionId: string, leaf?: string): Promise<TreeSnapshot> {
+export function fetchTreeSnapshot(
+	sessionId: string,
+	leaf?: string,
+	directory?: string,
+): Promise<TreeSnapshot> {
 	const query = leaf ? `?leaf=${encodeURIComponent(leaf)}` : '';
-	return treeRequest('GET', sessionPath(sessionId, query));
+	return treeRequest('GET', sessionPath(sessionId, query), undefined, directory);
 }
 
-export function fetchTreePath(sessionId: string, leaf?: string): Promise<TreePathEntry[]> {
+export function fetchTreePath(
+	sessionId: string,
+	leaf?: string,
+	directory?: string,
+): Promise<TreePathEntry[]> {
 	const query = leaf ? `?leaf=${encodeURIComponent(leaf)}` : '';
-	return treeRequest('GET', sessionPath(sessionId, `/path${query}`));
+	return treeRequest('GET', sessionPath(sessionId, `/path${query}`), undefined, directory);
 }
 
-export function fetchTreeDirty(sessionId: string, leaf?: string): Promise<TreeDirtyList> {
+export function fetchTreeDirty(
+	sessionId: string,
+	leaf?: string,
+	directory?: string,
+): Promise<TreeDirtyList> {
 	const query = leaf ? `?leaf=${encodeURIComponent(leaf)}` : '';
-	return treeRequest('GET', sessionPath(sessionId, `/dirty${query}`));
+	return treeRequest('GET', sessionPath(sessionId, `/dirty${query}`), undefined, directory);
 }
 
-export function listTreeGrafts(sessionId: string): Promise<TreePoolView[]> {
-	return treeRequest('GET', sessionPath(sessionId, '/grafts'));
+export function listTreeGrafts(sessionId: string, directory?: string): Promise<TreePoolView[]> {
+	return treeRequest('GET', sessionPath(sessionId, '/grafts'), undefined, directory);
 }
 
 /** Submit one turn; the session stream carries the answer. */
@@ -171,23 +192,35 @@ export function submitTreeTurn(
 		allowedTools?: string[];
 		ifVersion?: number;
 	},
+	directory?: string,
 ): Promise<TreeTurnHandle> {
-	return treeRequest('POST', sessionPath(sessionId, '/turns'), {
-		profile_id: body.profileId,
-		message: body.message,
-		...(body.parent ? { parent: body.parent } : {}),
-		...(body.images && body.images.length > 0 ? { images: body.images } : {}),
-		...(body.allowedTools && body.allowedTools.length > 0
-			? { allowed_tools: body.allowedTools }
-			: {}),
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		sessionPath(sessionId, '/turns'),
+		{
+			profile_id: body.profileId,
+			message: body.message,
+			...(body.parent ? { parent: body.parent } : {}),
+			...(body.images && body.images.length > 0 ? { images: body.images } : {}),
+			...(body.allowedTools && body.allowedTools.length > 0
+				? { allowed_tools: body.allowedTools }
+				: {}),
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
-export function cancelTreeTurn(sessionId: string, turnId: string): Promise<boolean> {
+export function cancelTreeTurn(
+	sessionId: string,
+	turnId: string,
+	directory?: string,
+): Promise<boolean> {
 	return treeRequest<{ cancelled: boolean }>(
 		'POST',
 		sessionPath(sessionId, `/turns/${encodeURIComponent(turnId)}/cancel`),
+		undefined,
+		directory,
 	).then((result) => result.cancelled);
 }
 
@@ -201,21 +234,33 @@ export function stepTreeSession(
 		ifVersion?: number;
 		policy?: string;
 	},
+	directory?: string,
 ): Promise<TreeStepHandle> {
-	return treeRequest('POST', sessionPath(sessionId, '/step'), {
-		mode: body.mode ?? 'single',
-		...(body.leaf ? { leaf: body.leaf } : {}),
-		...(body.nodeId ? { node_id: body.nodeId } : {}),
-		...(body.profileId ? { profile_id: body.profileId } : {}),
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-		...(body.policy ? { policy: body.policy } : {}),
-	});
+	return treeRequest(
+		'POST',
+		sessionPath(sessionId, '/step'),
+		{
+			mode: body.mode ?? 'single',
+			...(body.leaf ? { leaf: body.leaf } : {}),
+			...(body.nodeId ? { node_id: body.nodeId } : {}),
+			...(body.profileId ? { profile_id: body.profileId } : {}),
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+			...(body.policy ? { policy: body.policy } : {}),
+		},
+		directory,
+	);
 }
 
-export function cancelTreeStep(sessionId: string, jobId: string): Promise<boolean> {
+export function cancelTreeStep(
+	sessionId: string,
+	jobId: string,
+	directory?: string,
+): Promise<boolean> {
 	return treeRequest<{ cancelled: boolean }>(
 		'POST',
 		sessionPath(sessionId, `/step/${encodeURIComponent(jobId)}/cancel`),
+		undefined,
+		directory,
 	).then((result) => result.cancelled);
 }
 
@@ -223,23 +268,35 @@ export function setTreeLeaf(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<number> {
-	return treeRequest<{ version: number }>('POST', sessionPath(sessionId, '/leaf'), {
-		node_id: nodeId,
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	}).then((result) => result.version);
+	return treeRequest<{ version: number }>(
+		'POST',
+		sessionPath(sessionId, '/leaf'),
+		{
+			node_id: nodeId,
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
+	).then((result) => result.version);
 }
 
 export function detachTreeSubtree(
 	sessionId: string,
 	body: { nodeId: string; carryPrefix?: boolean; label?: string; ifVersion?: number },
+	directory?: string,
 ): Promise<{ graft_id: string; nodes: number; version: number }> {
-	return treeRequest('POST', sessionPath(sessionId, '/detach'), {
-		node_id: body.nodeId,
-		...(body.carryPrefix === undefined ? {} : { carry_prefix: body.carryPrefix }),
-		...(body.label ? { label: body.label } : {}),
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		sessionPath(sessionId, '/detach'),
+		{
+			node_id: body.nodeId,
+			...(body.carryPrefix === undefined ? {} : { carry_prefix: body.carryPrefix }),
+			...(body.label ? { label: body.label } : {}),
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function attachTreeGraft(
@@ -250,131 +307,204 @@ export function attachTreeGraft(
 		replace?: string;
 		ifVersion?: number;
 	},
+	directory?: string,
 ): Promise<{ moved: number; replaced_graft_id?: string; version: number }> {
-	return treeRequest('POST', sessionPath(sessionId, '/attach'), {
-		graft_id: body.graftId,
-		parent: body.parent,
-		...(body.replace ? { replace: body.replace } : {}),
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		sessionPath(sessionId, '/attach'),
+		{
+			graft_id: body.graftId,
+			parent: body.parent,
+			...(body.replace ? { replace: body.replace } : {}),
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function deleteTreeNode(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<TreeNodeChange> {
 	const query = ifVersion === undefined ? '' : `?if_version=${ifVersion}`;
-	return treeRequest('DELETE', nodePath(sessionId, nodeId, query));
+	return treeRequest('DELETE', nodePath(sessionId, nodeId, query), undefined, directory);
 }
 
 export function insertTreeNodeBefore(
 	sessionId: string,
 	nodeId: string,
 	body: { text: string; premise?: boolean; label?: string; ifVersion?: number },
+	directory?: string,
 ): Promise<{ node_id: string; version: number }> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/insert-before'), {
-		text: body.text,
-		...(body.premise === undefined ? {} : { premise: body.premise }),
-		...(body.label ? { label: body.label } : {}),
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/insert-before'),
+		{
+			text: body.text,
+			...(body.premise === undefined ? {} : { premise: body.premise }),
+			...(body.label ? { label: body.label } : {}),
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function spliceTreeNode(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/splice'), {
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/splice'),
+		{
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function reparentTreeNode(
 	sessionId: string,
 	nodeId: string,
 	body: { newParent: string; ifVersion?: number },
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/reparent'), {
-		new_parent: body.newParent,
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/reparent'),
+		{
+			new_parent: body.newParent,
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function writeTreeNodeContent(
 	sessionId: string,
 	nodeId: string,
 	body: { text: string; ifVersion?: number },
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/content'), {
-		text: body.text,
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/content'),
+		{
+			text: body.text,
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function editTreeNodeBranch(
 	sessionId: string,
 	nodeId: string,
 	body: { text: string; ifVersion?: number },
+	directory?: string,
 ): Promise<{ node_id: string; version: number }> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/edit'), {
-		text: body.text,
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/edit'),
+		{
+			text: body.text,
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function writeTreeNodeReply(
 	sessionId: string,
 	nodeId: string,
 	body: { text: string; ifVersion?: number },
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/reply'), {
-		text: body.text,
-		...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/reply'),
+		{
+			text: body.text,
+			...(body.ifVersion === undefined ? {} : { if_version: body.ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function discardTreeNodeReply(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/reply/discard'), {
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/reply/discard'),
+		{
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function restoreTreeNodeReply(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/reply/restore'), {
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	});
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/reply/restore'),
+		{
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
+	);
 }
 
 export function acknowledgeTreeNode(
 	sessionId: string,
 	nodeId: string,
 	ifVersion?: number,
+	directory?: string,
 ): Promise<TreeNodeChange> {
-	return treeRequest('POST', nodePath(sessionId, nodeId, '/acknowledge'), {
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	});
-}
-
-export function undoTreeSurgery(sessionId: string, ifVersion?: number): Promise<TreeNodeChange> {
-	return treeRequest('POST', sessionPath(sessionId, '/undo'), {
-		...(ifVersion === undefined ? {} : { if_version: ifVersion }),
-	});
-}
-
-export function deleteTreeSession(sessionId: string): Promise<boolean> {
-	return treeRequest<{ deleted: boolean }>('DELETE', sessionPath(sessionId)).then(
-		(result) => result.deleted,
+	return treeRequest(
+		'POST',
+		nodePath(sessionId, nodeId, '/acknowledge'),
+		{
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
 	);
+}
+
+export function undoTreeSurgery(
+	sessionId: string,
+	ifVersion?: number,
+	directory?: string,
+): Promise<TreeNodeChange> {
+	return treeRequest(
+		'POST',
+		sessionPath(sessionId, '/undo'),
+		{
+			...(ifVersion === undefined ? {} : { if_version: ifVersion }),
+		},
+		directory,
+	);
+}
+
+export function deleteTreeSession(sessionId: string, directory?: string): Promise<boolean> {
+	return treeRequest<{ deleted: boolean }>(
+		'DELETE',
+		sessionPath(sessionId),
+		undefined,
+		directory,
+	).then((result) => result.deleted);
 }
 
 /** One allow-listed tool executed during a read-only tree turn. */
@@ -584,9 +714,11 @@ export function subscribeTreeSession(
 	sessionId: string,
 	onFrame: (event: string, data: unknown) => void,
 	signal: AbortSignal,
+	directory?: string,
 ): Promise<void> {
 	return openGetStream({
 		path: sessionPath(sessionId, '/stream'),
+		directory,
 		signal,
 		onFrame,
 		onError: (failure) => {

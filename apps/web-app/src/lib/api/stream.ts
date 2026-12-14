@@ -1,4 +1,4 @@
-import { API_BASE_URL, resolveApiKey } from '#lib/api/client';
+import { API_BASE_URL, resolveApiKey, resolveDirectory } from '#lib/api/client';
 
 /**
  * Why a stream stopped. `status` and `retryAfterMs` are filled when the
@@ -15,6 +15,11 @@ export interface PostStreamOptions {
 	path: string;
 	body: unknown;
 	signal: AbortSignal;
+	/**
+	 * Explicit directory for this stream. Defaults to the main connection;
+	 * without it long-running runs execute outside any workspace scope.
+	 */
+	directory?: string;
 	onFrame: (event: string, data: unknown) => void;
 	onError: (failure: StreamFailure) => void;
 	/** Observed frame counter for replay cursors; called once per SSE frame. */
@@ -25,6 +30,8 @@ export interface GetStreamOptions {
 	path: string;
 	query?: Record<string, string>;
 	signal: AbortSignal;
+	/** Explicit directory for this stream. Defaults to the main connection. */
+	directory?: string;
 	onFrame: (event: string, data: unknown) => void;
 	onError: (failure: StreamFailure) => void;
 	/** Observed frame counter for replay cursors; called once per SSE frame. */
@@ -127,8 +134,9 @@ async function handshakeFailure(response: Response): Promise<StreamFailure> {
  * failures arrive via onError.
  */
 export async function openPostStream(options: PostStreamOptions): Promise<void> {
-	const { path, body, signal, onFrame, onError, onRawFrame } = options;
+	const { path, body, signal, directory, onFrame, onError, onRawFrame } = options;
 	const key = resolveApiKey();
+	const resolved = directory ?? resolveDirectory();
 	let response: Response;
 	try {
 		response = await fetch(`${API_BASE_URL}${path}`, {
@@ -136,6 +144,7 @@ export async function openPostStream(options: PostStreamOptions): Promise<void> 
 			headers: {
 				'Content-Type': 'application/json',
 				...(key ? { 'x-api-key': key } : {}),
+				...(resolved ? { 'x-wf-directory': resolved } : {}),
 			},
 			body: JSON.stringify(body),
 			signal,
@@ -158,10 +167,12 @@ export async function openPostStream(options: PostStreamOptions): Promise<void> 
  * so callers see identical event/data handling on both methods.
  */
 export async function openGetStream(options: GetStreamOptions): Promise<void> {
-	const { path, query, signal, onFrame, onError, onRawFrame } = options;
+	const { path, query, signal, directory, onFrame, onError, onRawFrame } = options;
 	const params = new URLSearchParams(query ?? {});
 	const key = resolveApiKey();
 	if (key) params.set('api_key', key);
+	const resolved = directory ?? resolveDirectory();
+	if (resolved && !params.has('directory')) params.set('directory', resolved);
 	const suffix = params.toString();
 	const url = `${API_BASE_URL}${path}${suffix ? `?${suffix}` : ''}`;
 	let response: Response;

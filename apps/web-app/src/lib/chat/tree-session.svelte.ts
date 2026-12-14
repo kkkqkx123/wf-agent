@@ -111,6 +111,8 @@ function toBubble(entry: TreePathEntry): LoopMessage | null {
  */
 export class TreeSessionStore {
 	sessionId = $state<string | null>(null);
+	/** Owning directory of the open session; every request carries it so parallel sessions in different workspaces stay isolated. */
+	sessionDirectory = $state<string | undefined>(undefined);
 	snapshot = $state<TreeSnapshot | null>(null);
 	path = $state<TreePathEntry[]>([]);
 	selectedNodeId = $state<string | null>(null);
@@ -169,11 +171,12 @@ export class TreeSessionStore {
 	}
 
 	/** Open one tree session and start following its events. */
-	async open(sessionId: string): Promise<void> {
+	async open(sessionId: string, directory?: string): Promise<void> {
 		if (this.sessionId === sessionId && this.snapshot) return;
 		if (this.opening?.sessionId === sessionId) return this.opening.promise;
 		this.close();
 		this.sessionId = sessionId;
+		this.sessionDirectory = directory;
 		this.error = '';
 		this.inflight = null;
 		this.tools = [];
@@ -205,6 +208,7 @@ export class TreeSessionStore {
 		this.pathToken += 1;
 		this.opening = null;
 		this.sessionId = null;
+		this.sessionDirectory = undefined;
 		this.snapshot = null;
 		this.path = [];
 		this.selectedNodeId = null;
@@ -225,6 +229,11 @@ export class TreeSessionStore {
 		await this.load(id);
 	}
 
+	/** Directory override for this session's requests (`undefined` = main connection). */
+	private dir(): string | undefined {
+		return this.sessionDirectory;
+	}
+
 	private async load(sessionId: string): Promise<void> {
 		const token = ++this.loadToken;
 		this.loading = true;
@@ -232,9 +241,11 @@ export class TreeSessionStore {
 		// snapshot instead of after it: the snapshot decides which leaf is
 		// authoritative, and a stale requested leaf simply refetches below.
 		const requested = this.selectedNodeId;
-		const pathRequest = fetchTreePath(sessionId, requested ?? undefined).catch(() => null);
+		const pathRequest = fetchTreePath(sessionId, requested ?? undefined, this.dir()).catch(
+			() => null,
+		);
 		try {
-			const snapshot = await fetchTreeSnapshot(sessionId);
+			const snapshot = await fetchTreeSnapshot(sessionId, undefined, this.dir());
 			if (token !== this.loadToken || this.sessionId !== sessionId) return;
 			this.snapshot = snapshot;
 			this.loadedVersion = snapshot.version;
@@ -279,7 +290,7 @@ export class TreeSessionStore {
 		const controller = new AbortController();
 		this.pathAbort = controller;
 		try {
-			const path = await fetchTreePath(id, leaf);
+			const path = await fetchTreePath(id, leaf, this.dir());
 			if (token !== this.pathToken || this.sessionId !== id || controller.signal.aborted) return;
 			this.path = path;
 			if (!force) this.selectedNodeId = leaf;
@@ -302,6 +313,7 @@ export class TreeSessionStore {
 				if (decoded) this.apply(decoded);
 			},
 			controller.signal,
+			this.dir(),
 		).finally(() => {
 			if (controller.signal.aborted || this.sessionId !== sessionId) return;
 			this.streamState = 'reconnecting';
@@ -477,13 +489,17 @@ export class TreeSessionStore {
 		this.error = '';
 		try {
 			const parent = body.parent ?? this.selectedNodeId ?? undefined;
-			const handle = await submitTreeTurn(id, {
-				profileId: body.profileId,
-				message: body.message,
-				...(parent ? { parent } : {}),
-				...(body.images && body.images.length > 0 ? { images: body.images } : {}),
-				...(this.version > 0 ? { ifVersion: this.version } : {}),
-			});
+			const handle = await submitTreeTurn(
+				id,
+				{
+					profileId: body.profileId,
+					message: body.message,
+					...(parent ? { parent } : {}),
+					...(body.images && body.images.length > 0 ? { images: body.images } : {}),
+					...(this.version > 0 ? { ifVersion: this.version } : {}),
+				},
+				this.dir(),
+			);
 			this.inflight = {
 				turnId: handle.turn_id,
 				nodeId: handle.node_id,
@@ -505,11 +521,11 @@ export class TreeSessionStore {
 		if (!id) return;
 		try {
 			if (this.step) {
-				await cancelTreeStep(id, this.step.jobId);
+				await cancelTreeStep(id, this.step.jobId, this.dir());
 				this.step = null;
 			}
 			if (this.inflight) {
-				await cancelTreeTurn(id, this.inflight.turnId);
+				await cancelTreeTurn(id, this.inflight.turnId, this.dir());
 				this.inflight = null;
 			}
 			await this.refresh();
@@ -524,7 +540,7 @@ export class TreeSessionStore {
 		try {
 			this.snapshot = this.snapshot ? { ...this.snapshot, active_leaf: nodeId } : this.snapshot;
 			this.selectedNodeId = nodeId;
-			await setTreeLeaf(id, nodeId, this.version);
+			await setTreeLeaf(id, nodeId, this.version, this.dir());
 			await this.refresh();
 		} catch (cause) {
 			this.error = errorText(cause);
@@ -548,11 +564,15 @@ export class TreeSessionStore {
 		const id = this.sessionId;
 		if (!id || this.busy) return;
 		try {
-			const handle: TreeStepHandle = await stepTreeSession(id, {
-				...body,
-				...(this.snapshot?.profile_id ? { profileId: this.snapshot.profile_id } : {}),
-				ifVersion: this.version,
-			});
+			const handle: TreeStepHandle = await stepTreeSession(
+				id,
+				{
+					...body,
+					...(this.snapshot?.profile_id ? { profileId: this.snapshot.profile_id } : {}),
+					ifVersion: this.version,
+				},
+				this.dir(),
+			);
 			this.step = {
 				jobId: handle.job_id,
 				mode: body.mode,
@@ -568,7 +588,7 @@ export class TreeSessionStore {
 
 	async editNode(nodeId: string, text: string): Promise<void> {
 		await this.mutate((id, version) =>
-			editTreeNodeBranch(id, nodeId, { text, ifVersion: version }).then((result) => ({
+			editTreeNodeBranch(id, nodeId, { text, ifVersion: version }, this.dir()).then((result) => ({
 				version: result.version,
 				dirty: 0,
 				restale: [],
@@ -578,33 +598,33 @@ export class TreeSessionStore {
 
 	async rewriteNode(nodeId: string, text: string): Promise<void> {
 		await this.mutate((id, version) =>
-			writeTreeNodeContent(id, nodeId, { text, ifVersion: version }),
+			writeTreeNodeContent(id, nodeId, { text, ifVersion: version }, this.dir()),
 		);
 	}
 
 	async writeReply(nodeId: string, text: string): Promise<void> {
 		await this.mutate((id, version) =>
-			writeTreeNodeReply(id, nodeId, { text, ifVersion: version }),
+			writeTreeNodeReply(id, nodeId, { text, ifVersion: version }, this.dir()),
 		);
 	}
 
 	async deleteNode(nodeId: string): Promise<void> {
-		await this.mutate((id, version) => deleteTreeNode(id, nodeId, version));
+		await this.mutate((id, version) => deleteTreeNode(id, nodeId, version, this.dir()));
 	}
 
 	async discardReply(nodeId: string): Promise<void> {
-		await this.mutate((id, version) => discardTreeNodeReply(id, nodeId, version));
+		await this.mutate((id, version) => discardTreeNodeReply(id, nodeId, version, this.dir()));
 	}
 
 	async restoreReply(nodeId: string): Promise<void> {
-		await this.mutate((id, version) => restoreTreeNodeReply(id, nodeId, version));
+		await this.mutate((id, version) => restoreTreeNodeReply(id, nodeId, version, this.dir()));
 	}
 
 	async deleteSession(): Promise<boolean> {
 		const sessionId = this.sessionId;
 		if (!sessionId) return false;
 		try {
-			await deleteTreeSession(sessionId);
+			await deleteTreeSession(sessionId, this.dir());
 			this.close();
 			return true;
 		} catch (cause) {
@@ -615,37 +635,41 @@ export class TreeSessionStore {
 
 	async insertBefore(nodeId: string, text: string, premise = false): Promise<void> {
 		await this.mutate((id, version) =>
-			insertTreeNodeBefore(id, nodeId, { text, premise, ifVersion: version }).then((result) => ({
-				version: result.version,
-				dirty: 0,
-				restale: [],
-			})),
+			insertTreeNodeBefore(id, nodeId, { text, premise, ifVersion: version }, this.dir()).then(
+				(result) => ({
+					version: result.version,
+					dirty: 0,
+					restale: [],
+				}),
+			),
 		);
 	}
 
 	async spliceNode(nodeId: string): Promise<void> {
-		await this.mutate((id, version) => spliceTreeNode(id, nodeId, version));
+		await this.mutate((id, version) => spliceTreeNode(id, nodeId, version, this.dir()));
 	}
 
 	async reparentNode(nodeId: string, newParent: string): Promise<void> {
 		await this.mutate((id, version) =>
-			reparentTreeNode(id, nodeId, { newParent, ifVersion: version }),
+			reparentTreeNode(id, nodeId, { newParent, ifVersion: version }, this.dir()),
 		);
 	}
 
 	async detachNode(nodeId: string, label?: string, carryPrefix = true): Promise<void> {
 		await this.mutate((id, version) =>
-			detachTreeSubtree(id, { nodeId, label, carryPrefix, ifVersion: version }).then((result) => ({
-				version: result.version,
-				dirty: 0,
-				restale: [],
-			})),
+			detachTreeSubtree(id, { nodeId, label, carryPrefix, ifVersion: version }, this.dir()).then(
+				(result) => ({
+					version: result.version,
+					dirty: 0,
+					restale: [],
+				}),
+			),
 		);
 	}
 
 	async attachGraft(graftId: string, parent: string): Promise<void> {
 		await this.mutate((id, version) =>
-			attachTreeGraft(id, { graftId, parent, ifVersion: version }).then((result) => ({
+			attachTreeGraft(id, { graftId, parent, ifVersion: version }, this.dir()).then((result) => ({
 				version: result.version,
 				dirty: 0,
 				restale: [],
@@ -654,18 +678,18 @@ export class TreeSessionStore {
 	}
 
 	async acknowledgeNode(nodeId: string): Promise<void> {
-		await this.mutate((id, version) => acknowledgeTreeNode(id, nodeId, version));
+		await this.mutate((id, version) => acknowledgeTreeNode(id, nodeId, version, this.dir()));
 	}
 
 	async undo(): Promise<void> {
-		await this.mutate((id, version) => undoTreeSurgery(id, version));
+		await this.mutate((id, version) => undoTreeSurgery(id, version, this.dir()));
 	}
 
 	async refreshGrafts(): Promise<TreePoolView[]> {
 		const id = this.sessionId;
 		if (!id) return [];
 		try {
-			return await listTreeGrafts(id);
+			return await listTreeGrafts(id, this.dir());
 		} catch (cause) {
 			this.error = errorText(cause);
 			return [];
@@ -676,7 +700,7 @@ export class TreeSessionStore {
 		const id = this.sessionId;
 		if (!id) return null;
 		try {
-			return await fetchTreeDirty(id, this.selectedNodeId ?? undefined);
+			return await fetchTreeDirty(id, this.selectedNodeId ?? undefined, this.dir());
 		} catch (cause) {
 			this.error = errorText(cause);
 			return null;

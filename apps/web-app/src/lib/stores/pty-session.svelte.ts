@@ -575,6 +575,7 @@ export class PtySessionStore {
 		rows?: number;
 		cols?: number;
 		env?: Record<string, string>;
+		directory?: string;
 	}): Promise<LocalPtySession | null> {
 		const previous = this.spawnQueue;
 		let release: () => void = () => {};
@@ -920,7 +921,7 @@ export class PtySessionStore {
 	 */
 	async clone(
 		id: string,
-		options?: { cwd?: string; command?: string; env?: Record<string, string> },
+		options?: { cwd?: string; command?: string; env?: Record<string, string>; directory?: string },
 	): Promise<void> {
 		if (this.cloneInFlight.has(id)) return;
 		const previous = this.byId(id);

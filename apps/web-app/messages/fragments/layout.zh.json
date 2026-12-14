@@ -92,5 +92,9 @@
 	"layout.sidebar.allowedRoots": "允许：{roots}",
 	"layout.sidebar.allowAny": "服务端允许任意显式目录。",
 	"layout.sidebar.directoriesUnavailable": "无法读取服务端目录状态；手工输入仍可保存。",
-	"layout.sidebar.pinnedWorkspace": "目录由构建固定，不可切换。"
+	"layout.sidebar.pinnedWorkspace": "目录由构建固定，不可切换。",
+	"layout.sidebar.backgroundConnections": "后台连接",
+	"layout.sidebar.pinBackground": "在后台保持打开",
+	"layout.sidebar.unpinBackground": "移除后台连接",
+	"layout.sidebar.switchToMain": "切换到此工作区"
 }

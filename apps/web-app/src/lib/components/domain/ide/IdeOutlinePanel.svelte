@@ -163,7 +163,7 @@
 
 	function jump(line: number): void {
 		if (!active) return;
-		void ide.openFile(active.path, false, line, 1);
+		void ide.openFile(active.path, false, line, 1, active.conn);
 	}
 </script>
 

@@ -20,10 +20,12 @@
 		paneId?: number;
 		path: string;
 		base: DiffBase;
+		/** Owning connection directory; isolates same-named files. */
+		conn?: string;
 		onOpenInGit?: () => void;
 	}
 
-	let { diffKey, paneId = 0, path, base, onOpenInGit }: Props = $props();
+	let { diffKey, paneId = 0, path, base, conn = '', onOpenInGit }: Props = $props();
 
 	let loading = $state(true);
 	let error = $state<string | null>(null);
@@ -56,28 +58,33 @@
 		truncated = false;
 		try {
 			if (base.kind === 'unstaged') {
-				await ide.ensureFileTab(path);
-				const tab = ide.tabs.find((entry) => entry.path === path);
+				await ide.ensureFileTab(path, conn);
+				const tab = ide.tabs.find((entry) => entry.conn === conn && entry.path === path);
 				if (tab?.isBinary) {
 					binary = true;
-					hunks = await getDiff(path);
+					hunks = await getDiff(path, conn);
 				} else {
-					const [original, rows] = await Promise.all([getGitFile(path), getDiff(path)]);
+					const [original, rows] = await Promise.all([
+						getGitFile(path, undefined, conn),
+						getDiff(path, conn),
+					]);
 					originalMissing = !original.exists;
 					originalText = original.content;
 					originalReady = true;
 					binary = original.is_binary;
 					truncated = original.truncated;
 					modifiedText =
-						tab && !tab.loading ? tab.content : ((await readFsFile(path)).content ?? '');
+						tab && !tab.loading
+							? tab.content
+							: ((await readFsFile(path, { directory: conn || undefined })).content ?? '');
 					modifiedReady = true;
 					hunks = rows.filter((row) => row.path === path);
 				}
 			} else if (base.kind === 'staged') {
 				const [original, modified, rows] = await Promise.all([
-					getGitFile(path),
-					getGitFile(path, ':staged'),
-					getStagedDiff(path),
+					getGitFile(path, undefined, conn),
+					getGitFile(path, ':staged', conn),
+					getStagedDiff(path, conn),
 				]);
 				originalMissing = !original.exists && !modified.exists;
 				originalText = original.exists ? original.content : '';
@@ -89,9 +96,9 @@
 				hunks = rows.filter((row) => row.path === path);
 			} else {
 				const [original, modified, rows] = await Promise.all([
-					getGitFile(path, base.parent),
-					getGitFile(path, base.commit),
-					getDiffRange(base.parent, base.commit, path),
+					getGitFile(path, base.parent, conn),
+					getGitFile(path, base.commit, conn),
+					getDiffRange(base.parent, base.commit, path, conn),
 				]);
 				originalMissing = !original.exists && !modified.exists;
 				originalText = original.exists ? original.content : '';
@@ -124,8 +131,8 @@
 		if (staging || (base.kind !== 'unstaged' && base.kind !== 'staged')) return;
 		staging = true;
 		try {
-			await runAction('stage.toggle', { path });
-			await ide.refreshGitStatus();
+			await runAction('stage.toggle', { path }, undefined, conn || undefined);
+			await ide.refreshGitStatus(conn);
 			ide.bumpGitRefresh();
 		} catch (e) {
 			toasts.error(stageLabel(), e instanceof Error ? e.message : undefined);
@@ -145,9 +152,9 @@
 	}
 
 	async function saveFromDiff(): Promise<void> {
-		const ok = await ide.saveFile(path);
+		const ok = await ide.saveFile(path, false, conn);
 		if (ok) {
-			await ide.refreshGitStatus();
+			await ide.refreshGitStatus(conn);
 			ide.bumpGitRefresh();
 		}
 	}
@@ -191,7 +198,11 @@
 			<div class="space-y-2 p-4">
 				<p class="text-body font-medium">{t('page.ide.diffNewFileTitle')}</p>
 				<p class="text-caption text-muted-foreground">{t('page.ide.diffNewFileDesc')}</p>
-				<Button size="sm" variant="outline" onclick={() => void ide.openFile(path, true)}>
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => void ide.openFile(path, true, null, null, conn)}
+				>
 					{t('page.ide.menuOpen')}
 				</Button>
 			</div>
@@ -200,13 +211,15 @@
 				{diffKey}
 				{paneId}
 				filePath={editable ? path : null}
+				{conn}
 				{originalText}
 				modifiedText={editable
-					? (ide.tabs.find((entry) => entry.path === path)?.content ?? modifiedText)
+					? (ide.tabs.find((entry) => entry.conn === conn && entry.path === path)?.content ??
+						modifiedText)
 					: modifiedText}
 				{language}
 				{editable}
-				onChange={(next) => ide.updateContent(path, next)}
+				onChange={(next) => ide.updateContent(path, next, conn)}
 				onSave={() => void saveFromDiff()}
 			/>
 		{:else if binary}

@@ -25,6 +25,8 @@
 		paneId?: number;
 		/** Null for transient read-only modified sides (staged/commit). */
 		filePath: string | null;
+		/** Owning connection of the modified side; isolates same-named files. */
+		conn?: string;
 		originalText: string;
 		modifiedText: string;
 		language?: string;
@@ -37,6 +39,7 @@
 		diffKey,
 		paneId = 0,
 		filePath,
+		conn = '',
 		originalText,
 		modifiedText,
 		language = 'plaintext',
@@ -122,7 +125,7 @@
 			);
 			let modified;
 			if (filePath) {
-				modified = getOrCreateFileModel(monacoNs, filePath, currentModified, currentLanguage);
+				modified = getOrCreateFileModel(monacoNs, conn, filePath, currentModified, currentLanguage);
 			} else {
 				transientModified?.dispose();
 				transientModified = monacoNs.editor.createModel(currentModified, currentLanguage);

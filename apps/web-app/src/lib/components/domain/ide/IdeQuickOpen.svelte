@@ -6,6 +6,7 @@
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
+	import { shortWorkspaceName } from '#lib/api/client';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -19,16 +20,17 @@
 		label: string;
 		hint: string;
 		icon: IconName;
+		conn?: string;
 		run: () => void;
 	}
 
 	let query = $state('');
 	let rawIndex = $state(0);
 	let inputEl: HTMLInputElement | null = $state(null);
-	let fileEntries = $state<FsTreeIndex['entries']>([]);
+	let fileEntries = $state<Array<FsTreeIndex['entries'][number] & { conn: string }>>([]);
 	let truncated = $state(false);
 	let loadingIndex = $state(false);
-	let loadedRoot = $state('');
+	let loadedKey = $state('');
 
 	const commandMode = $derived(query.trimStart().startsWith('>'));
 	const needle = $derived(commandMode ? query.trimStart().slice(1).trim() : query.trim());
@@ -49,11 +51,11 @@
 		open = false;
 	}
 
-	function openTarget(raw: string): void {
+	function openTarget(raw: string, conn?: string): void {
 		const target = parseTarget(raw);
 		if (!target.path) return;
 		close();
-		void ide.openFile(target.path, false, target.line, target.col);
+		void ide.openFile(target.path, false, target.line, target.col, conn);
 	}
 
 	const commands = $derived<QuickItem[]>([
@@ -190,21 +192,27 @@
 				.reverse()
 				.slice(0, 8)
 				.map((tab) => ({
-					id: `recent:${tab.path}`,
+					id: `recent:${tab.conn}\n${tab.path}`,
 					label: tab.path.split('/').pop() ?? tab.path,
-					hint: tab.path,
+					hint:
+						tab.conn && tab.conn !== ide.mainDir()
+							? `${shortWorkspaceName(tab.conn) || tab.conn} · ${tab.path}`
+							: tab.path,
 					icon: 'file' as IconName,
-					run: () => openTarget(tab.path),
+					run: () => openTarget(tab.path, tab.conn),
 				}));
 		}
 		return filterFsTree(fileEntries, needle, 14)
 			.filter((entry) => !entry.is_dir)
 			.map((entry) => ({
-				id: `file:${entry.path}`,
+				id: `file:${entry.conn}\n${entry.path}`,
 				label: entry.path.split('/').pop() ?? entry.path,
-				hint: entry.path,
+				hint:
+					entry.conn && entry.conn !== ide.mainDir()
+						? `${shortWorkspaceName(entry.conn) || entry.conn} · ${entry.path}`
+						: entry.path,
 				icon: 'file' as IconName,
-				run: () => openTarget(entry.path),
+				run: () => openTarget(entry.path, entry.conn),
 			}));
 	});
 
@@ -219,14 +227,22 @@
 	);
 
 	async function loadIndex(): Promise<void> {
-		const root = ide.root || 'workspace';
-		if (loadedRoot === root && fileEntries.length > 0) return;
+		const conns = ide.connectionDirs();
+		const key = conns.join('\n');
+		if (loadedKey === key && fileEntries.length > 0) return;
 		loadingIndex = true;
 		try {
-			const index = await getFsTreeIndex(root);
-			fileEntries = index.entries;
-			truncated = index.truncated;
-			loadedRoot = root;
+			const merged: Array<FsTreeIndex['entries'][number] & { conn: string }> = [];
+			let cut = false;
+			for (const conn of conns) {
+				const label = shortWorkspaceName(conn) || conn || 'workspace';
+				const index = await getFsTreeIndex(label, conn || undefined);
+				for (const entry of index.entries) merged.push({ ...entry, conn });
+				cut = cut || index.truncated;
+			}
+			fileEntries = merged;
+			truncated = cut;
+			loadedKey = key;
 		} catch {
 			fileEntries = [];
 			truncated = false;

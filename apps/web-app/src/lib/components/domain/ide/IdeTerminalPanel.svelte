@@ -8,9 +8,11 @@
 
 	interface Props {
 		repo: string;
+		/** Explicit directory for spawned sessions. Defaults to the main connection. */
+		directory?: string;
 	}
 
-	let { repo }: Props = $props();
+	let { repo, directory }: Props = $props();
 
 	let panel: PtyPanel | undefined = $state();
 	let maximizedHeight = $state(480);
@@ -76,6 +78,7 @@
 				bind:this={panel}
 				{repo}
 				{cwd}
+				{directory}
 				fill
 				embedded
 				open={ide.terminalOpen}

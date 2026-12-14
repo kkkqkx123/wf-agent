@@ -4,6 +4,8 @@
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
+	import { sessionDirectory } from '#lib/chat/session-directory';
+	import { resolveDirectory, shortWorkspaceName } from '#lib/api/client';
 	import { cn } from '#lib/ui/cn';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import { t } from '#lib/i18n';
@@ -22,7 +24,20 @@
 	let { controller }: Props = $props();
 
 	const selectedId = $derived(controller.selectedId);
-	const all = $derived(sessions.sessions);
+	const all = $derived(sessions.allSessions);
+	function dirBadge(id: string): { short: string; full: string } | null {
+		const dir = sessionDirectory(id);
+		if (!dir || dir === mainDir) return null;
+		return { short: shortWorkspaceName(dir) || dir, full: dir };
+	}
+
+	const mainDir = $derived.by(() => {
+		try {
+			return resolveDirectory() ?? '';
+		} catch {
+			return '';
+		}
+	});
 	const starred = $derived(sessions.starred);
 	const recent = $derived(sessions.recent.filter((item) => !sessions.isStarred(item.id)));
 
@@ -175,6 +190,15 @@
 						<span class="min-w-0 flex-1 truncate">
 							{sessions.label(item.id)}
 						</span>
+						{#if dirBadge(item.id)}
+							{@const badge = dirBadge(item.id)}
+							<span
+								class="shrink-0 truncate rounded border border-border px-1 font-mono text-micro text-muted-foreground"
+								title={badge?.full}
+							>
+								{badge?.short}
+							</span>
+						{/if}
 						{#if item.shape === 'tree'}
 							<Icon name="git-branch" size={12} class="shrink-0 text-info" />
 						{/if}

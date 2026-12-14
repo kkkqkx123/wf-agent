@@ -1,4 +1,7 @@
 import { listAgentLoops } from '#lib/services/agent-loops';
+import type { AgentLoop } from '#lib/types/models';
+import { recordSessionDirectory } from '#lib/chat/session-directory';
+import { resolveDirectory } from '#lib/api/client';
 import { listFavorites, removeFavorite, setFavorite } from '#lib/services/favorites';
 import { createCollection } from './collection.svelte';
 import { toasts } from './toast.svelte';
@@ -11,7 +14,21 @@ function errorMessage(e: unknown): string {
 
 /** Remote session state: the loop registry collection and the star service. */
 export class SessionRemoteState {
-	list = createCollection((params) => listAgentLoops(params));
+	list = createCollection(async (params) => {
+		const page = await listAgentLoops(params);
+		let directory: string | undefined;
+		try {
+			directory = resolveDirectory();
+		} catch {
+			directory = undefined;
+		}
+		for (const item of page.items) recordSessionDirectory(item.id, directory);
+		return page;
+	});
+
+	/** First-page rows from background connections, merged with the main list for display. */
+	backgroundItems = $state<AgentLoop[]>([]);
+	backgroundLoading = $state(false);
 
 	starredIds = $state<string[]>([]);
 	private loadingStars = false;
@@ -21,7 +38,42 @@ export class SessionRemoteState {
 	}
 
 	async refresh(): Promise<void> {
-		await Promise.all([this.list.reload(), this.refreshStars()]);
+		await Promise.all([this.list.reload(), this.refreshBackground(), this.refreshStars()]);
+	}
+
+	/**
+	 * Fetch the first page of every background connection and remember each
+	 * row's owning directory, so parallel sessions keep streaming after a
+	 * main-connection switch. Main-list pagination stays untouched.
+	 */
+	async refreshBackground(directories?: string[]): Promise<void> {
+		const dirs = (directories ?? []).filter((dir) => dir);
+		if (dirs.length === 0) {
+			this.backgroundItems = [];
+			return;
+		}
+		this.backgroundLoading = true;
+		try {
+			const pages = await Promise.all(
+				dirs.map((dir) => listAgentLoops({ limit: 50 }, dir).catch(() => null)),
+			);
+			const merged: AgentLoop[] = [];
+			const seen: string[] = [];
+			for (let index = 0; index < dirs.length; index += 1) {
+				const directory = dirs[index] as string;
+				const page = pages[index];
+				if (!page) continue;
+				for (const item of page.items) {
+					if (seen.includes(item.id)) continue;
+					seen.push(item.id);
+					recordSessionDirectory(item.id, directory);
+					merged.push(item);
+				}
+			}
+			this.backgroundItems = merged;
+		} finally {
+			this.backgroundLoading = false;
+		}
 	}
 
 	async refreshStars(): Promise<void> {

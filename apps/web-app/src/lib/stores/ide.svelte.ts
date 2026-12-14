@@ -13,10 +13,38 @@ import {
 } from '#lib/ide/file-decorations';
 import { toasts } from '#lib/stores/toast.svelte';
 import { t } from '#lib/i18n';
-import { directoryNamespace, onDirectoryChange, resolveDirectory } from '#lib/api/workspace';
+import {
+	directoryNamespace,
+	readBackgroundConnections,
+	resolveDirectory,
+} from '#lib/api/workspace';
 import type { FsEntry } from '#lib/services/fs';
 
+/**
+ * Connection identity for one IDE object: the absolute workspace directory
+ * snapshot, or `''` for directory-less mode. Tabs, listings and diagnostics
+ * carry their own snapshot, so switching the main connection never
+ * reassigns them and background connections stay usable side by side.
+ */
+export type IdeConn = string;
+
+/** Main connection snapshot for this tab right now. */
+function mainConn(): string {
+	try {
+		return resolveDirectory() ?? '';
+	} catch {
+		return '';
+	}
+}
+
+/** Compound store key namespacing one relative path under one connection. */
+export function connKeyOf(conn: IdeConn, path: string): string {
+	return `${conn}\n${path}`;
+}
+
 export interface IdeFileTab {
+	/** Owning connection directory snapshot (`''` when directory-less). */
+	conn: IdeConn;
 	path: string;
 	content: string;
 	original: string;
@@ -32,17 +60,19 @@ export interface IdeFileTab {
 
 export interface IdeDiffTab {
 	key: string;
+	/** Owning connection directory snapshot (`''` when directory-less). */
+	conn: IdeConn;
 	path: string;
 	base: DiffBase;
 }
 
-/** A view over the shared document pool. Tabs are referenced by path so the
- * same file open in two panes shares one model, one content and one dirty
- * state, matching the document/pane split of the reference editor. */
+/** A view over the shared document pool. Tabs are referenced by compound
+ * key so the same relative path open in two connections stays two tabs
+ * with one document each. */
 export interface IdePane {
 	id: number;
-	tabPaths: string[];
-	activePath: string | null;
+	tabKeys: string[];
+	activeKey: string | null;
 	diffKeys: string[];
 	activeDiffKey: string | null;
 	/** Relative flex weight used to size this pane inside the editor area. */
@@ -66,35 +96,69 @@ function storageKey(suffix: string): string {
 	return `wf.ide.v1.${suffix}`;
 }
 
-/** Namespace isolating tab state per workspace directory. Empty in
- * directory-less mode so previous single-workspace keys keep working. */
-function workspaceNs(): string {
+/** Global tab persistence: entries carry their own connection, so tabs from
+ * every open connection restore together instead of following the main one. */
+const TABS_STORAGE_KEY = 'wf.ide.v1.tabs';
+
+function readGlobalTabs(): {
+	tabs: Array<{ conn: string; path: string }>;
+	active: {
+		conn: string;
+		path: string;
+	} | null;
+} {
 	try {
-		return directoryNamespace(resolveDirectory());
+		if (typeof sessionStorage === 'undefined') return { tabs: [], active: null };
+		const raw = sessionStorage.getItem(TABS_STORAGE_KEY);
+		if (!raw) return { tabs: [], active: null };
+		const parsed = JSON.parse(raw) as {
+			tabs?: unknown;
+			active?: unknown;
+		};
+		const tabs = Array.isArray(parsed?.tabs) ? parsed.tabs : [];
+		const clean: Array<{ conn: string; path: string }> = [];
+		const seen = new SvelteSet<string>();
+		for (const entry of tabs) {
+			if (typeof entry !== 'object' || entry === null) continue;
+			const record = entry as Record<string, unknown>;
+			if (typeof record.path !== 'string' || record.path === '') continue;
+			if (typeof record.conn !== 'string') continue;
+			const key = connKeyOf(record.conn, record.path);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			clean.push({ conn: record.conn, path: record.path });
+			if (clean.length >= MAX_OPEN_TABS) break;
+		}
+		let active: { conn: string; path: string } | null = null;
+		const rawActive = parsed?.active;
+		if (typeof rawActive === 'object' && rawActive !== null) {
+			const record = rawActive as Record<string, unknown>;
+			if (typeof record.path === 'string' && typeof record.conn === 'string') {
+				active = { conn: record.conn, path: record.path };
+			}
+		}
+		return { tabs: clean, active };
+	} catch {
+		return { tabs: [], active: null };
+	}
+}
+
+/** Storage namespace for one connection's drafts. Empty in directory-less
+ * mode so previous single-workspace keys keep working. */
+function draftNs(connDir: string): string {
+	try {
+		return directoryNamespace(connDir || undefined);
 	} catch {
 		return '';
 	}
 }
 
-/** Tab-scoped keys: open files follow the active workspace directory so
- * two tabs pinned to different workspaces never share file state. */
-function tabKey(suffix: string): string {
-	return `wf.ide.v1${workspaceNs()}.${suffix}`;
-}
-
-function readTabSession<T>(suffix: string, fallback: T): T {
+/** Tab-scoped keys: open files persist globally with their own connection
+ * so every open workspace restores together. */
+function writeGlobalTabs(value: unknown): void {
 	try {
-		const raw = sessionStorage.getItem(tabKey(suffix));
-		if (!raw) return fallback;
-		return JSON.parse(raw) as T;
-	} catch {
-		return fallback;
-	}
-}
-
-function writeTabSession(suffix: string, value: unknown): void {
-	try {
-		sessionStorage.setItem(tabKey(suffix), JSON.stringify(value));
+		if (typeof sessionStorage === 'undefined') return;
+		sessionStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(value));
 	} catch {
 		// Session storage unavailable; tabs stay memory-only.
 	}
@@ -158,6 +222,8 @@ export type IdeCommand =
 export interface IdeClipboard {
 	mode: 'cut' | 'copy';
 	paths: string[];
+	/** Connection the clipped paths belong to; undefined means the main one. */
+	conn?: IdeConn | undefined;
 }
 
 export type IdeSidebarView = 'tree' | 'search' | 'outline';
@@ -170,7 +236,7 @@ export class IdeStore {
 	diffs = $state<IdeDiffTab[]>([]);
 	/** Editor panes. The first pane is always present and holds the primary view. */
 	panes = $state<IdePane[]>([
-		{ id: 1, tabPaths: [], activePath: null, diffKeys: [], activeDiffKey: null, size: 1 },
+		{ id: 1, tabKeys: [], activeKey: null, diffKeys: [], activeDiffKey: null, size: 1 },
 	]);
 	focusedPaneId = $state(1);
 	splitAxis = $state<IdeSplitAxis>('x');
@@ -185,10 +251,26 @@ export class IdeStore {
 	/** Active file of the focused pane. Kept as a getter so every existing
 	 * reader of `ide.activePath` transparently follows pane focus. */
 	get activePath(): string | null {
-		return this.focusedPane().activePath;
+		return this.active()?.path ?? null;
 	}
 	set activePath(path: string | null) {
-		this.focusedPane().activePath = path;
+		const pane = this.focusedPane();
+		if (path === null) {
+			pane.activeKey = null;
+			return;
+		}
+		const tab = this.findTab(path);
+		if (tab) this.setPaneActive(pane.id, connKeyOf(tab.conn, tab.path));
+	}
+
+	/** Compound key of the focused pane's active tab, if any. */
+	get activeKey(): string | null {
+		return this.focusedPane().activeKey;
+	}
+
+	/** Owning connection of the focused pane's active tab, if any. */
+	get activeConn(): IdeConn | null {
+		return this.active()?.conn ?? null;
 	}
 
 	get activeDiffKey(): string | null {
@@ -212,8 +294,8 @@ export class IdeStore {
 		this.nextPaneId += 1;
 		const pane: IdePane = {
 			id,
-			tabPaths: source.activePath ? [source.activePath] : [],
-			activePath: source.activePath,
+			tabKeys: source.activeKey ? [source.activeKey] : [],
+			activeKey: source.activeKey,
 			diffKeys: source.activeDiffKey ? [source.activeDiffKey] : [],
 			activeDiffKey: source.activeDiffKey,
 			size: 1,
@@ -241,8 +323,8 @@ export class IdeStore {
 	/** Close every tab of a pane without touching documents open elsewhere. */
 	closePaneTabs(): void {
 		const pane = this.focusedPane();
-		const paths = new SvelteSet(pane.tabPaths);
-		for (const path of paths) this.forceClose(path);
+		const keys = new SvelteSet(pane.tabKeys);
+		for (const key of keys) this.forceCloseKey(key);
 	}
 
 	/** Adjust the weight of a pane against its previous sibling by `delta`.
@@ -264,11 +346,11 @@ export class IdeStore {
 	}
 
 	/** Add a file tab to a pane and make it that pane's active file. */
-	setPaneActive(paneId: number, path: string): void {
+	setPaneActive(paneId: number, key: string): void {
 		const pane = this.panes.find((p) => p.id === paneId);
-		if (!pane || !this.tabs.some((t) => t.path === path)) return;
-		if (!pane.tabPaths.includes(path)) pane.tabPaths.push(path);
-		pane.activePath = path;
+		if (!pane || !this.tabs.some((t) => connKeyOf(t.conn, t.path) === key)) return;
+		if (!pane.tabKeys.includes(key)) pane.tabKeys.push(key);
+		pane.activeKey = key;
 		pane.activeDiffKey = null;
 	}
 
@@ -278,15 +360,15 @@ export class IdeStore {
 		if (!pane || !this.diffs.some((d) => d.key === key)) return;
 		if (!pane.diffKeys.includes(key)) pane.diffKeys.push(key);
 		pane.activeDiffKey = key;
-		pane.activePath = null;
+		pane.activeKey = null;
 	}
 
-	/** Drop paths from every pane, repairing any active pointer that referenced them. */
-	private dropPathsFromPanes(removed: ReadonlySet<string>): void {
+	/** Drop tab keys from every pane, repairing any active pointer that referenced them. */
+	private dropKeysFromPanes(removed: ReadonlySet<string>): void {
 		for (const pane of this.panes) {
-			pane.tabPaths = pane.tabPaths.filter((p) => !removed.has(p));
-			if (pane.activePath && removed.has(pane.activePath)) {
-				pane.activePath = pane.tabPaths[0] ?? null;
+			pane.tabKeys = pane.tabKeys.filter((k) => !removed.has(k));
+			if (pane.activeKey && removed.has(pane.activeKey)) {
+				pane.activeKey = pane.tabKeys[0] ?? null;
 			}
 		}
 	}
@@ -301,14 +383,15 @@ export class IdeStore {
 		}
 	}
 
-	/** Rewrite pane references in place after a rename. */
+	/** Rewrite pane references in place after a rename. Keys already carry
+	 * their connection, so same-named files in other workspaces are untouched. */
 	private retargetPanes(pairs: Array<{ from: string; to: string }>): void {
 		if (pairs.length === 0) return;
 		const map: Record<string, string> = Object.create(null);
 		for (const pair of pairs) map[pair.from] = pair.to;
 		for (const pane of this.panes) {
-			pane.tabPaths = pane.tabPaths.map((p) => map[p] ?? p);
-			if (pane.activePath) pane.activePath = map[pane.activePath] ?? pane.activePath;
+			pane.tabKeys = pane.tabKeys.map((k) => map[k] ?? k);
+			if (pane.activeKey) pane.activeKey = map[pane.activeKey] ?? pane.activeKey;
 		}
 	}
 
@@ -324,7 +407,9 @@ export class IdeStore {
 			}
 		}
 	}
-	root = $state<string>('');
+	/** Repo root per connection directory. The main connection entry backs
+	 * the legacy `root` accessor used by the title and terminal defaults. */
+	rootByConn = $state<SvelteMap<string, string>>(new SvelteMap());
 	terminalOpen = $state(false);
 	terminalHeight = $state(TERMINAL_HEIGHT_DEFAULT);
 	terminalMaximized = $state(false);
@@ -333,15 +418,19 @@ export class IdeStore {
 	historyWidth = $state(HISTORY_WIDTH_DEFAULT);
 	historyChangesHeight = $state(HISTORY_CHANGES_HEIGHT_DEFAULT);
 	pendingReveal = $state<IdeReveal | null>(null);
+	/** Diagnostics and git badges keyed by compound connection key. */
 	gitBadges = $state<SvelteMap<string, GitBadgeLevel>>(new SvelteMap());
-	gitBadgesAvailable = $state(true);
 	problems = $state<SvelteMap<string, ProblemSummary>>(new SvelteMap());
-	revealRequest = $state<string | null>(null);
+	revealRequest = $state<{ conn: IdeConn | undefined; path: string } | null>(null);
 	commandQueue = $state<IdeCommand[]>([]);
-	rootCreateRequest = $state<{ isDir: boolean; nonce: number } | null>(null);
-	uploadRequest = $state<{ dir: string; nonce: number } | null>(null);
+	rootCreateRequest = $state<{ conn: IdeConn | undefined; isDir: boolean; nonce: number } | null>(
+		null,
+	);
+	uploadRequest = $state<{ conn: IdeConn | undefined; dir: string; nonce: number } | null>(null);
 	clipboard = $state<IdeClipboard | null>(null);
 	selectedPaths = $state<string[]>([]);
+	/** Connection the current selection belongs to; null when nothing is selected. */
+	selectedConn = $state<IdeConn | null>(null);
 	anchorPath = $state<string | null>(null);
 	sidebarView = $state<IdeSidebarView>('tree');
 	searchTab = $state<'files' | 'content'>('files');
@@ -349,19 +438,15 @@ export class IdeStore {
 	/** Centered quick-open overlay, toggled by Mod+P. */
 	quickOpenOpen = $state(false);
 	/** Most recently closed file tabs, newest last; bounded for session use. */
-	recentlyClosed = $state<string[]>([]);
-	gitMeta = $state<RepoMeta | null>(null);
-	gitCounts = $state<StatusCounts | null>(null);
+	recentlyClosed = $state<Array<{ conn: IdeConn; path: string }>>([]);
+	/** Repo meta and status counts per connection directory. */
+	gitMetaByConn = $state<SvelteMap<string, RepoMeta | null>>(new SvelteMap());
+	gitCountsByConn = $state<SvelteMap<string, StatusCounts | null>>(new SvelteMap());
 	/** Bumped after saves and git writes so gutter and history refresh. */
 	gitRefreshSeq = $state(0);
 
 	constructor() {
 		this.restoreTabs();
-		// A directory switch drops workspace-bound state and reloads it for
-		// the new directory; layout chrome (sizes, panel flags) stays global.
-		if (typeof window !== 'undefined') {
-			onDirectoryChange(() => this.resetForDirectory());
-		}
 		if (typeof sessionStorage !== 'undefined') {
 			const terminal = sessionStorage.getItem(storageKey('terminal'));
 			this.terminalOpen = terminal === '1';
@@ -414,50 +499,80 @@ export class IdeStore {
 		this.restoreDrafts();
 	}
 
-	/** Drop workspace-bound state and reload it for the current directory. */
-	resetForDirectory(): void {
-		for (const tab of this.tabs) releaseFileModel(tab.path);
-		this.dirs = new SvelteMap();
-		this.tabs = [];
-		this.diffs = [];
-		this.panes = [
-			{ id: 1, tabPaths: [], activePath: null, diffKeys: [], activeDiffKey: null, size: 1 },
-		];
-		this.focusedPaneId = 1;
-		this.nextPaneId = 2;
-		this.pendingReveal = null;
-		this.gitBadges = new SvelteMap();
-		this.problems = new SvelteMap();
-		this.revealRequest = null;
-		this.commandQueue = [];
-		this.clipboard = null;
-		this.selectedPaths = [];
-		this.anchorPath = null;
-		this.root = '';
-		this.restoreTabs();
-		this.restoreDrafts();
+	/** Main connection directory snapshot right now (`''` when directory-less). */
+	mainDir(): IdeConn {
+		return mainConn();
+	}
+
+	/** Every open connection directory: main first, then backgrounds.
+	 * Drives the stacked file-tree sections. */
+	connectionDirs(): IdeConn[] {
+		const main = this.mainDir();
+		const rest = readBackgroundConnections().filter((dir) => dir !== main);
+		return [main, ...rest];
+	}
+
+	/** Per-call service scope for one connection. `undefined` means the
+	 * current main; every background caller passes its own directory. */
+	scopeOf(conn?: IdeConn): { directory?: string } {
+		const resolved = conn === undefined ? this.mainDir() : conn;
+		return resolved ? { directory: resolved } : {};
+	}
+
+	/** Directory header value for one connection, if any. */
+	directoryOf(conn?: IdeConn): string | undefined {
+		const resolved = conn === undefined ? this.mainDir() : conn;
+		return resolved || undefined;
+	}
+
+	/** Repo root recorded for one connection (`undefined` = current main). */
+	rootFor(conn?: IdeConn): string {
+		return this.rootByConn.get(conn === undefined ? this.mainDir() : conn) ?? '';
+	}
+
+	/** Legacy main-root accessor used by the title and terminal defaults. */
+	get root(): string {
+		return this.rootFor();
+	}
+
+	setRoot(root: string, conn?: IdeConn): void {
+		this.rootByConn.set(conn === undefined ? this.mainDir() : conn, root);
+	}
+
+	/** Repo meta recorded for one connection (`undefined` = current main). */
+	gitMetaFor(conn?: IdeConn): RepoMeta | null {
+		return this.gitMetaByConn.get(conn === undefined ? this.mainDir() : conn) ?? null;
+	}
+
+	/** Status counts recorded for one connection (`undefined` = current main). */
+	gitCountsFor(conn?: IdeConn): StatusCounts | null {
+		return this.gitCountsByConn.get(conn === undefined ? this.mainDir() : conn) ?? null;
+	}
+
+	/** Find one tab by connection and path. `undefined` connection prefers a
+	 * main-connection tab so bare-path callers keep working. */
+	findTab(path: string, conn?: IdeConn): IdeFileTab | undefined {
+		if (conn !== undefined) return this.tabs.find((t) => t.conn === conn && t.path === path);
+		const main = this.mainDir();
+		return (
+			this.tabs.find((t) => t.path === path && t.conn === main) ??
+			this.tabs.find((t) => t.path === path)
+		);
+	}
+
+	/** Find one tab by its compound pane key. */
+	tabByKey(key: string): IdeFileTab | undefined {
+		return this.tabs.find((t) => connKeyOf(t.conn, t.path) === key);
 	}
 
 	private restoreTabs(): void {
-		const saved = readTabSession<{ tabs: string[]; active: string | null }>('tabs', {
-			tabs: [],
-			active: null,
-		});
-		// Session storage is untrusted: validate the shape and drop duplicate
-		// paths so a keyed each block can never throw each_key_duplicate.
-		const savedPaths = Array.isArray(saved?.tabs) ? saved.tabs : [];
-		const seenPaths = new SvelteSet<string>();
-		const restoredPaths: string[] = [];
-		for (const candidate of savedPaths) {
-			if (typeof candidate !== 'string' || candidate === '' || seenPaths.has(candidate)) {
-				continue;
-			}
-			seenPaths.add(candidate);
-			restoredPaths.push(candidate);
-			if (restoredPaths.length >= MAX_OPEN_TABS) break;
-		}
-		if (restoredPaths.length > 0) {
-			this.tabs = restoredPaths.map((path) => ({
+		// Session storage is untrusted: entries carry their own connection and
+		// duplicates are dropped so a keyed each block can never throw
+		// each_key_duplicate.
+		const saved = readGlobalTabs();
+		if (saved.tabs.length > 0) {
+			this.tabs = saved.tabs.map(({ conn, path }) => ({
+				conn,
 				path,
 				content: '',
 				original: '',
@@ -470,33 +585,37 @@ export class IdeStore {
 				truncated: false,
 				preview: false,
 			}));
-			const savedActive = typeof saved?.active === 'string' ? saved.active : null;
-			const active =
-				savedActive && seenPaths.has(savedActive) ? savedActive : (restoredPaths[0] ?? null);
 			const primary = this.focusedPane();
-			primary.tabPaths = [...restoredPaths];
-			primary.activePath = active;
+			primary.tabKeys = this.tabs.map((t) => connKeyOf(t.conn, t.path));
+			const activeKey =
+				saved.active && primary.tabKeys.includes(connKeyOf(saved.active.conn, saved.active.path))
+					? connKeyOf(saved.active.conn, saved.active.path)
+					: (primary.tabKeys[0] ?? null);
+			primary.activeKey = activeKey;
 		}
 	}
 
 	private persistTabs(): void {
-		writeTabSession('tabs', {
-			tabs: this.tabs.map((t) => t.path),
-			active: this.activePath,
+		const active = this.active();
+		writeGlobalTabs({
+			tabs: this.tabs.map((t) => ({ conn: t.conn, path: t.path })),
+			active: active ? { conn: active.conn, path: active.path } : null,
 		});
 	}
 
-	setRoot(root: string): void {
-		this.root = root;
+	/** Resolve the effective connection directory (`undefined` = current main). */
+	private resolveConn(conn?: IdeConn): IdeConn {
+		return conn === undefined ? this.mainDir() : conn;
 	}
 
-	dirState(path: string): IdeDirState {
-		const hit = this.dirs.get(path);
+	dirState(conn: IdeConn | undefined, path: string): IdeDirState {
+		const key = connKeyOf(this.resolveConn(conn), path);
+		const hit = this.dirs.get(key);
 		if (hit) return hit;
 		// First-seen dirs are created here too: the write runs untracked so
 		// template and derived callers never throw state_unsafe_mutation.
 		return untrack(() => {
-			let state = this.dirs.get(path);
+			let state = this.dirs.get(key);
 			if (!state) {
 				state = {
 					entries: null,
@@ -506,7 +625,7 @@ export class IdeStore {
 					pending: null,
 					epoch: 0,
 				};
-				this.dirs.set(path, state);
+				this.dirs.set(key, state);
 			}
 			return state;
 		});
@@ -518,14 +637,15 @@ export class IdeStore {
 	 * notifies, so every user-visible transition replaces the entry. A
 	 * same-reference set would be a no-op, hence the snapshot copy.
 	 */
-	private publishDir(path: string, state: IdeDirState): IdeDirState {
+	private publishDir(conn: IdeConn, path: string, state: IdeDirState): IdeDirState {
 		const snapshot: IdeDirState = { ...state };
-		this.dirs.set(path, snapshot);
+		this.dirs.set(connKeyOf(conn, path), snapshot);
 		return snapshot;
 	}
 
-	async loadDir(path: string, force = false): Promise<void> {
-		let state = this.dirState(path);
+	async loadDir(conn: IdeConn | undefined, path: string, force = false): Promise<void> {
+		const resolved = this.resolveConn(conn);
+		let state = this.dirState(resolved, path);
 		if (state.loading) {
 			// A forced reload joins the in-flight fetch instead of dropping
 			// itself: structural mutations must never lose their tree refresh.
@@ -535,22 +655,23 @@ export class IdeStore {
 			} catch {
 				// A failed stale fetch must not block the fresh load below.
 			}
-			state = this.dirState(path);
+			state = this.dirState(resolved, path);
 			if (state.loaded && !force) return;
 		} else if (state.loaded && !force) {
 			return;
 		}
 		// Loop: an invalidate that lands while fetching voids the rows just
 		// read, so re-read instead of publishing a stale tree.
+		const scope = this.scopeOf(resolved);
 		for (;;) {
-			state = this.dirState(path);
+			state = this.dirState(resolved, path);
 			const seen = state.epoch;
 			state.loading = true;
 			state.error = null;
-			state = this.publishDir(path, state);
+			state = this.publishDir(resolved, path, state);
 			let entries: FsEntry[] | null = null;
 			let failure: unknown = null;
-			const pending = listFs(path).then(
+			const pending = listFs(path, scope).then(
 				(rows) => {
 					entries = rows;
 				},
@@ -560,7 +681,7 @@ export class IdeStore {
 			);
 			state.pending = pending;
 			await pending;
-			state = this.dirState(path);
+			state = this.dirState(resolved, path);
 			if (state.pending === pending) {
 				state.pending = null;
 				state.loading = false;
@@ -572,7 +693,7 @@ export class IdeStore {
 				state.entries = entries;
 				state.loaded = true;
 			}
-			this.publishDir(path, state);
+			this.publishDir(resolved, path, state);
 			return;
 		}
 	}
@@ -584,8 +705,8 @@ export class IdeStore {
 	 * visible transition. Stays silent on purpose: the reload that always
 	 * follows renders the rows without flashing an empty tree.
 	 */
-	invalidateDir(path: string): void {
-		const state = this.dirs.get(path);
+	invalidateDir(conn: IdeConn | undefined, path: string): void {
+		const state = this.dirs.get(connKeyOf(this.resolveConn(conn), path));
 		if (state) {
 			state.loaded = false;
 			state.entries = null;
@@ -596,12 +717,14 @@ export class IdeStore {
 	}
 
 	active(): IdeFileTab | null {
-		if (!this.activePath) return this.tabs[0] ?? null;
-		return this.tabs.find((t) => t.path === this.activePath) ?? null;
+		const key = this.focusedPane().activeKey;
+		if (!key) return this.tabs[0] ?? null;
+		return this.tabByKey(key) ?? null;
 	}
 
-	isDirty(path: string): boolean {
-		const tab = this.tabs.find((t) => t.path === path);
+	isDirty(conn: IdeConn | undefined, path: string): boolean {
+		const resolved = this.resolveConn(conn);
+		const tab = this.tabs.find((t) => t.conn === resolved && t.path === path);
 		return tab ? tab.content !== tab.original : false;
 	}
 
@@ -609,15 +732,16 @@ export class IdeStore {
 		return this.tabs.filter((t) => t.content !== t.original).map((t) => t.path);
 	}
 
-	/** Open one diff tab per file per base. Repeat opens focus the tab. */
-	openDiff(target: DiffTarget): void {
-		const key = diffKeyFor(target);
+	/** Open one diff tab per file per base per connection. Repeat opens focus the tab. */
+	openDiff(target: DiffTarget & { conn?: IdeConn }): void {
+		const conn = this.resolveConn(target.conn);
+		const key = diffKeyFor({ ...target, conn });
 		const hit = this.diffs.find((d) => d.key === key);
 		if (hit) {
 			this.setPaneActiveDiff(this.focusedPaneId, key);
 			return;
 		}
-		this.diffs.push({ key, path: target.path, base: { ...target.base } });
+		this.diffs.push({ key, conn, path: target.path, base: { ...target.base } });
 		while (this.diffs.length > MAX_DIFF_TABS) {
 			const victim = this.diffs.find((d) => d.key !== key);
 			if (!victim) break;
@@ -642,9 +766,16 @@ export class IdeStore {
 		return this.activeDiff()?.path ?? null;
 	}
 
-	private dropDiffsForPath(path: string): void {
+	/** Owning connection of the visible diff tab, if any. */
+	diffTargetConn(): IdeConn | null {
+		return this.activeDiff()?.conn ?? null;
+	}
+
+	private dropDiffsForPath(conn: IdeConn, path: string): void {
 		const prefix = `${path}/`;
-		const doomed = this.diffs.filter((d) => d.path === path || d.path.startsWith(prefix));
+		const doomed = this.diffs.filter(
+			(d) => d.conn === conn && (d.path === path || d.path.startsWith(prefix)),
+		);
 		if (doomed.length === 0) return;
 		const keys = new SvelteSet(doomed.map((d) => d.key));
 		this.diffs = this.diffs.filter((d) => !keys.has(d.key));
@@ -656,7 +787,9 @@ export class IdeStore {
 		preview = false,
 		line?: number | null,
 		col?: number | null,
+		conn?: IdeConn,
 	): Promise<void> {
+		const resolved = this.resolveConn(conn);
 		const lineNo = line !== undefined && line !== null && line >= 1 ? Math.floor(line) : null;
 		const colNo = col !== undefined && col !== null && col >= 1 ? Math.floor(col) : null;
 		if (lineNo !== null || colNo !== null) {
@@ -664,15 +797,16 @@ export class IdeStore {
 		} else if (this.pendingReveal?.path === path) {
 			this.pendingReveal = null;
 		}
-		const existing = this.tabs.find((t) => t.path === path);
+		const existing = this.tabs.find((t) => t.conn === resolved && t.path === path);
 		if (existing) {
-			this.setPaneActive(this.focusedPaneId, path);
+			this.setPaneActive(this.focusedPaneId, connKeyOf(existing.conn, existing.path));
 			if (!preview) existing.preview = false;
-			if (existing.loading) await this.loadFile(path);
+			if (existing.loading) await this.loadFile(existing.path, false, existing.conn);
 			this.persistTabs();
 			return;
 		}
 		const tab: IdeFileTab = {
+			conn: resolved,
 			path,
 			content: '',
 			original: '',
@@ -689,30 +823,32 @@ export class IdeStore {
 			const previewIndex = this.tabs.findIndex((t) => t.preview);
 			if (previewIndex >= 0) {
 				const [replaced] = this.tabs.splice(previewIndex, 1, tab);
-				if (replaced && replaced.path !== tab.path) {
-					releaseFileModel(replaced.path);
-					this.dropPathsFromPanes(new SvelteSet([replaced.path]));
+				if (replaced && connKeyOf(replaced.conn, replaced.path) !== connKeyOf(tab.conn, tab.path)) {
+					releaseFileModel(replaced.conn, replaced.path);
+					this.dropKeysFromPanes(new SvelteSet([connKeyOf(replaced.conn, replaced.path)]));
 				}
 			} else this.tabs.push(tab);
 		} else {
 			this.tabs.push(tab);
 		}
-		this.evictExcessTabs(path);
-		this.setPaneActive(this.focusedPaneId, path);
+		this.evictExcessTabs(connKeyOf(tab.conn, tab.path));
+		this.setPaneActive(this.focusedPaneId, connKeyOf(tab.conn, tab.path));
 		this.persistTabs();
-		await this.loadFile(path);
+		await this.loadFile(tab.path, false, tab.conn);
 	}
 
 	/** Ensure a file tab exists without focusing it. The editable diff
 	 * side reuses the file model, so unstaged diffs need the tab loaded
 	 * even when the user never opened the file. */
-	async ensureFileTab(path: string): Promise<void> {
-		const existing = this.tabs.find((t) => t.path === path);
+	async ensureFileTab(path: string, conn?: IdeConn): Promise<void> {
+		const resolved = this.resolveConn(conn);
+		const existing = this.tabs.find((t) => t.conn === resolved && t.path === path);
 		if (existing) {
-			if (existing.loading) await this.loadFile(path);
+			if (existing.loading) await this.loadFile(existing.path, false, existing.conn);
 			return;
 		}
 		const tab: IdeFileTab = {
+			conn: resolved,
 			path,
 			content: '',
 			original: '',
@@ -726,22 +862,26 @@ export class IdeStore {
 			preview: true,
 		};
 		this.tabs.push(tab);
-		this.evictExcessTabs(path);
+		this.evictExcessTabs(connKeyOf(tab.conn, tab.path));
 		this.persistTabs();
-		await this.loadFile(path);
+		await this.loadFile(tab.path, false, tab.conn);
 	}
 
-	private evictExcessTabs(keepPath: string): void {
+	private evictExcessTabs(keepKey: string): void {
 		let evicted = 0;
+		const activeKey = this.focusedPane().activeKey;
 		while (this.tabs.length > MAX_OPEN_TABS) {
 			const victim = this.tabs.find(
-				(t) => t.path !== keepPath && t.path !== this.activePath && t.content === t.original,
+				(t) =>
+					connKeyOf(t.conn, t.path) !== keepKey &&
+					connKeyOf(t.conn, t.path) !== activeKey &&
+					t.content === t.original,
 			);
 			if (!victim) return;
 			this.tabs = this.tabs.filter((t) => t !== victim);
-			this.dropPathsFromPanes(new SvelteSet([victim.path]));
-			releaseFileModel(victim.path);
-			this.problems.delete(victim.path);
+			this.dropKeysFromPanes(new SvelteSet([connKeyOf(victim.conn, victim.path)]));
+			releaseFileModel(victim.conn, victim.path);
+			this.problems.delete(connKeyOf(victim.conn, victim.path));
 			evicted += 1;
 		}
 		if (evicted > 0) {
@@ -749,21 +889,22 @@ export class IdeStore {
 		}
 	}
 
-	async loadFile(path: string, silent = false): Promise<void> {
-		const tab = this.tabs.find((t) => t.path === path);
+	async loadFile(path: string, silent = false, conn?: IdeConn): Promise<void> {
+		const tab = this.findTab(path, conn);
 		if (!tab) return;
+		const scope = this.scopeOf(tab.conn);
 		const background = silent && tab.content !== '';
 		if (!background) {
 			tab.loading = true;
 		}
 		tab.error = null;
 		try {
-			const file = await readFsFile(path);
+			const file = await readFsFile(path, scope);
 			tab.isBinary = file.is_binary;
 			tab.truncated = file.truncated ?? false;
 			tab.hash = file.hash ?? null;
 			const serverContent = file.is_binary ? '' : (file.content ?? '');
-			const drafts = this.readDrafts();
+			const drafts = this.readDrafts(tab.conn);
 			const draft = drafts[path];
 			if (
 				!tab.truncated &&
@@ -777,7 +918,7 @@ export class IdeStore {
 			} else {
 				tab.content = serverContent;
 				tab.original = tab.content;
-				this.clearDraft(path);
+				this.clearDraft(tab.conn, path);
 			}
 		} catch (e) {
 			tab.error = e instanceof Error ? e.message : String(e);
@@ -786,11 +927,11 @@ export class IdeStore {
 		}
 	}
 
-	updateContent(path: string, content: string): void {
-		const tab = this.tabs.find((t) => t.path === path);
+	updateContent(path: string, content: string, conn?: IdeConn): void {
+		const tab = this.findTab(path, conn);
 		if (tab) {
 			tab.content = content;
-			this.persistDraft(path, content, tab.original);
+			this.persistDraft(tab.conn, path, content, tab.original);
 		}
 	}
 
@@ -800,21 +941,21 @@ export class IdeStore {
 	 * are left untouched so a local draft is never silently discarded. Returns
 	 * false when the tab is dirty or absent, letting the caller warn the user.
 	 */
-	applyExternalWrite(path: string, content: string, hash: string): boolean {
-		const tab = this.tabs.find((t) => t.path === path);
+	applyExternalWrite(path: string, content: string, hash: string, conn?: IdeConn): boolean {
+		const tab = this.findTab(path, conn);
 		if (!tab || tab.content !== tab.original) return false;
 		tab.content = content;
 		tab.original = content;
 		tab.hash = hash || null;
-		this.clearDraft(path);
+		this.clearDraft(tab.conn, path);
 		return true;
 	}
 
-	moveTab(from: string, to: string): void {
-		if (from === to) return;
+	moveTab(fromKey: string, toKey: string): void {
+		if (fromKey === toKey) return;
 		const entries = [...this.tabs];
-		const fromIndex = entries.findIndex((t) => t.path === from);
-		const toIndex = entries.findIndex((t) => t.path === to);
+		const fromIndex = entries.findIndex((t) => connKeyOf(t.conn, t.path) === fromKey);
+		const toIndex = entries.findIndex((t) => connKeyOf(t.conn, t.path) === toKey);
 		if (fromIndex < 0 || toIndex < 0) return;
 		const [moved] = entries.splice(fromIndex, 1);
 		if (!moved) return;
@@ -822,24 +963,24 @@ export class IdeStore {
 		entries.splice(target, 0, moved);
 		this.tabs = entries;
 		const pane = this.focusedPane();
-		const paneFrom = pane.tabPaths.indexOf(from);
-		const paneTo = pane.tabPaths.indexOf(to);
+		const paneFrom = pane.tabKeys.indexOf(fromKey);
+		const paneTo = pane.tabKeys.indexOf(toKey);
 		if (paneFrom >= 0 && paneTo >= 0) {
-			const order = [...pane.tabPaths];
-			const [movedPath] = order.splice(paneFrom, 1);
-			if (movedPath) order.splice(paneFrom < paneTo ? paneTo - 1 : paneTo, 0, movedPath);
-			pane.tabPaths = order;
+			const order = [...pane.tabKeys];
+			const [movedKey] = order.splice(paneFrom, 1);
+			if (movedKey) order.splice(paneFrom < paneTo ? paneTo - 1 : paneTo, 0, movedKey);
+			pane.tabKeys = order;
 		}
 		this.persistTabs();
 	}
 
-	private draftKey(): string {
-		return `wf.ide.drafts.v1${workspaceNs()}`;
+	private draftKey(conn: IdeConn): string {
+		return `wf.ide.drafts.v1${draftNs(conn)}`;
 	}
 
-	private readDrafts(): Record<string, { content: string; savedAt: number }> {
+	private readDrafts(conn: IdeConn): Record<string, { content: string; savedAt: number }> {
 		try {
-			const raw = localStorage.getItem(this.draftKey());
+			const raw = localStorage.getItem(this.draftKey(conn));
 			if (!raw) return {};
 			const parsed = JSON.parse(raw) as Record<string, { content: string; savedAt: number }>;
 			if (typeof parsed !== 'object' || parsed === null) return {};
@@ -849,14 +990,14 @@ export class IdeStore {
 		}
 	}
 
-	private persistDraft(path: string, content: string, original: string): void {
+	private persistDraft(conn: IdeConn, path: string, content: string, original: string): void {
 		try {
 			if (typeof localStorage === 'undefined') return;
-			const drafts = this.readDrafts();
+			const drafts = this.readDrafts(conn);
 			if (content === original) {
 				if (path in drafts) {
 					delete drafts[path];
-					localStorage.setItem(this.draftKey(), JSON.stringify(drafts));
+					localStorage.setItem(this.draftKey(conn), JSON.stringify(drafts));
 				}
 				return;
 			}
@@ -869,7 +1010,7 @@ export class IdeStore {
 					.sort((a, b) => a.at - b.at)[0];
 				if (oldest) delete drafts[oldest.key];
 			}
-			localStorage.setItem(this.draftKey(), JSON.stringify(drafts));
+			localStorage.setItem(this.draftKey(conn), JSON.stringify(drafts));
 		} catch {
 			// Draft persistence is best-effort.
 		}
@@ -878,9 +1019,8 @@ export class IdeStore {
 	private restoreDrafts(): void {
 		try {
 			if (typeof localStorage === 'undefined') return;
-			const drafts = this.readDrafts();
 			for (const tab of this.tabs) {
-				const draft = drafts[tab.path];
+				const draft = this.readDrafts(tab.conn)[tab.path];
 				if (draft && typeof draft.content === 'string') {
 					tab.content = draft.content;
 					tab.original = '';
@@ -891,21 +1031,21 @@ export class IdeStore {
 		}
 	}
 
-	private clearDraft(path: string): void {
+	private clearDraft(conn: IdeConn, path: string): void {
 		try {
 			if (typeof localStorage === 'undefined') return;
-			const drafts = this.readDrafts();
+			const drafts = this.readDrafts(conn);
 			if (path in drafts) {
 				delete drafts[path];
-				localStorage.setItem(this.draftKey(), JSON.stringify(drafts));
+				localStorage.setItem(this.draftKey(conn), JSON.stringify(drafts));
 			}
 		} catch {
 			// Ignore storage failures.
 		}
 	}
 
-	async saveFile(path: string, force = false): Promise<boolean> {
-		const tab = this.tabs.find((t) => t.path === path);
+	async saveFile(path: string, force = false, conn?: IdeConn): Promise<boolean> {
+		const tab = this.findTab(path, conn);
 		if (!tab || tab.saving || tab.isBinary || tab.truncated) return false;
 		tab.saving = true;
 		tab.error = null;
@@ -914,10 +1054,11 @@ export class IdeStore {
 				path,
 				tab.content,
 				force ? undefined : (tab.hash ?? undefined),
+				this.scopeOf(tab.conn),
 			);
 			tab.original = tab.content;
 			tab.hash = saved.hash ?? tab.hash;
-			this.clearDraft(path);
+			this.clearDraft(tab.conn, path);
 			return true;
 		} catch (e) {
 			tab.error = e instanceof Error ? e.message : String(e);
@@ -935,67 +1076,85 @@ export class IdeStore {
 		}
 	}
 
-	private rememberClosed(path: string): void {
-		this.recentlyClosed = [...this.recentlyClosed.filter((item) => item !== path), path].slice(-10);
+	private rememberClosed(conn: IdeConn, path: string): void {
+		this.recentlyClosed = [
+			...this.recentlyClosed.filter(
+				(item) => connKeyOf(item.conn, item.path) !== connKeyOf(conn, path),
+			),
+			{ conn, path },
+		].slice(-10);
 	}
 
-	closeFile(path: string): boolean {
-		const tab = this.tabs.find((t) => t.path === path);
+	closeFile(path: string, conn?: IdeConn): boolean {
+		const tab = this.findTab(path, conn);
 		if (!tab) return true;
 		if (tab.content !== tab.original) return false;
-		this.tabs = this.tabs.filter((t) => t.path !== path);
-		this.dropPathsFromPanes(new SvelteSet([path]));
-		this.rememberClosed(path);
-		releaseFileModel(path);
-		this.problems.delete(path);
+		this.tabs = this.tabs.filter((t) => t !== tab);
+		this.dropKeysFromPanes(new SvelteSet([connKeyOf(tab.conn, tab.path)]));
+		this.rememberClosed(tab.conn, tab.path);
+		releaseFileModel(tab.conn, tab.path);
+		this.problems.delete(connKeyOf(tab.conn, tab.path));
 		this.persistTabs();
 		return true;
 	}
 
-	forceClose(path: string): void {
-		const existed = this.tabs.some((t) => t.path === path);
-		this.tabs = this.tabs.filter((t) => t.path !== path);
-		this.dropPathsFromPanes(new SvelteSet([path]));
-		if (existed) this.rememberClosed(path);
-		this.dropDiffsForPath(path);
-		releaseFileModel(path);
-		this.problems.delete(path);
-		this.clearDraft(path);
+	/** Force-close one tab by its compound pane key. */
+	forceCloseKey(key: string): void {
+		const tab = this.tabByKey(key);
+		if (tab) this.forceClose(tab.path, tab.conn);
+	}
+
+	forceClose(path: string, conn?: IdeConn): void {
+		const tab = this.findTab(path, conn);
+		if (!tab) return;
+		this.tabs = this.tabs.filter((t) => t !== tab);
+		this.dropKeysFromPanes(new SvelteSet([connKeyOf(tab.conn, tab.path)]));
+		this.rememberClosed(tab.conn, tab.path);
+		this.dropDiffsForPath(tab.conn, tab.path);
+		releaseFileModel(tab.conn, tab.path);
+		this.problems.delete(connKeyOf(tab.conn, tab.path));
+		this.clearDraft(tab.conn, tab.path);
 		this.persistTabs();
 	}
 
-	/** Close every clean tab except `path`; dirty tabs stay open. */
-	closeOtherTabs(path: string): { closed: number; kept: number } {
-		const targets = this.tabs.filter((t) => t.path !== path && t.content === t.original);
-		for (const tab of targets) this.forceClose(tab.path);
-		this.setPaneActive(this.focusedPaneId, path);
+	/** Close every clean tab of one connection except `path`; dirty tabs stay open. */
+	closeOtherTabs(path: string, conn?: IdeConn): { closed: number; kept: number } {
+		const resolved = this.resolveConn(conn);
+		const targets = this.tabs.filter(
+			(t) => t.conn === resolved && t.path !== path && t.content === t.original,
+		);
+		for (const tab of targets) this.forceClose(tab.path, tab.conn);
+		this.setPaneActive(this.focusedPaneId, connKeyOf(resolved, path));
 		this.persistTabs();
 		return {
 			closed: targets.length,
-			kept: this.tabs.filter((t) => t.path !== path).length,
+			kept: this.tabs.filter((t) => !(t.conn === resolved && t.path === path)).length,
 		};
 	}
 
-	/** Close every clean tab; dirty tabs stay open. */
-	closeAllTabs(): { closed: number; kept: number } {
-		const targets = this.tabs.filter((t) => t.content === t.original);
-		for (const tab of targets) this.forceClose(tab.path);
+	/** Close every clean tab of one connection; dirty tabs stay open. */
+	closeAllTabs(conn?: IdeConn): { closed: number; kept: number } {
+		const resolved = this.resolveConn(conn);
+		const targets = this.tabs.filter((t) => t.conn === resolved && t.content === t.original);
+		for (const tab of targets) this.forceClose(tab.path, tab.conn);
 		return { closed: targets.length, kept: this.tabs.length };
 	}
 
 	/** Restore the most recently closed tab and focus it. */
 	reopenClosed(): string | null {
 		for (let index = this.recentlyClosed.length - 1; index >= 0; index -= 1) {
-			const path = this.recentlyClosed[index];
-			if (!path) continue;
-			this.recentlyClosed = this.recentlyClosed.filter((item) => item !== path);
-			if (this.tabs.some((t) => t.path === path)) {
-				this.setPaneActive(this.focusedPaneId, path);
+			const entry = this.recentlyClosed[index];
+			if (!entry) continue;
+			this.recentlyClosed = this.recentlyClosed.filter(
+				(item) => connKeyOf(item.conn, item.path) !== connKeyOf(entry.conn, entry.path),
+			);
+			if (this.tabs.some((t) => t.conn === entry.conn && t.path === entry.path)) {
+				this.setPaneActive(this.focusedPaneId, connKeyOf(entry.conn, entry.path));
 				this.persistTabs();
-				return path;
+				return entry.path;
 			}
-			void this.openFile(path, false);
-			return path;
+			void this.openFile(entry.path, false, null, null, entry.conn);
+			return entry.path;
 		}
 		return null;
 	}
@@ -1089,8 +1248,9 @@ export class IdeStore {
 		this.clipboard = null;
 	}
 
-	setSelection(paths: string[]): void {
+	setSelection(paths: string[], conn?: IdeConn): void {
 		this.selectedPaths = [...paths];
+		this.selectedConn = paths.length > 0 ? this.resolveConn(conn) : null;
 		if (paths.length === 0) this.anchorPath = null;
 		else if (!this.anchorPath || !paths.includes(this.anchorPath)) {
 			this.anchorPath = paths[paths.length - 1] ?? null;
@@ -1099,10 +1259,14 @@ export class IdeStore {
 
 	clearSelection(): void {
 		this.selectedPaths = [];
+		this.selectedConn = null;
 		this.anchorPath = null;
 	}
 
-	isSelected(path: string): boolean {
+	isSelected(path: string, conn?: IdeConn): boolean {
+		if (conn !== undefined && this.selectedConn !== null && this.selectedConn !== conn) {
+			return false;
+		}
 		return this.selectedPaths.includes(path);
 	}
 
@@ -1110,34 +1274,40 @@ export class IdeStore {
 		this.gitRefreshSeq += 1;
 	}
 
-	/** Rewrite open tabs after a move/copy target change. */
-	retargetPath(from: string, to: string): void {
+	/** Rewrite open tabs after a move/copy target change, scoped to one connection. */
+	retargetPath(from: string, to: string, conn?: IdeConn): void {
+		const resolved = this.resolveConn(conn);
 		const prefix = `${from}/`;
-		const previousActive = this.activePath;
+		const previousActive = this.active();
 		const moved: Array<{ from: string; to: string }> = [];
 		for (const tab of this.tabs) {
+			if (tab.conn !== resolved) continue;
 			if (tab.path === from) {
-				moved.push({ from: tab.path, to });
+				moved.push({
+					from: connKeyOf(tab.conn, tab.path),
+					to: connKeyOf(tab.conn, to),
+				});
 				tab.path = to;
 				tab.language = languageForPath(to);
 			} else if (tab.path.startsWith(prefix)) {
 				const next = `${to}${tab.path.slice(from.length)}`;
-				moved.push({ from: tab.path, to: next });
+				moved.push({ from: connKeyOf(tab.conn, tab.path), to: connKeyOf(tab.conn, next) });
 				tab.path = next;
 				tab.language = languageForPath(tab.path);
 			}
 		}
 		for (const pair of moved) retargetFileModel(pair.from, pair.to);
 		this.retargetPanes(moved);
-		this.retargetProblems(from, to);
+		this.retargetProblems(resolved, from, to);
 		const diffKeyPairs: Array<{ from: string; to: string }> = [];
 		for (const tab of this.diffs) {
+			if (tab.conn !== resolved) continue;
 			const oldKey = tab.key;
 			if (tab.path === from) tab.path = to;
 			else if (tab.path.startsWith(prefix)) {
 				tab.path = `${to}${tab.path.slice(from.length)}`;
 			}
-			tab.key = diffKeyFor({ path: tab.path, base: tab.base });
+			tab.key = diffKeyFor({ conn: tab.conn, path: tab.path, base: tab.base });
 			if (oldKey !== tab.key) diffKeyPairs.push({ from: oldKey, to: tab.key });
 		}
 		this.retargetDiffPanes(diffKeyPairs);
@@ -1156,59 +1326,73 @@ export class IdeStore {
 					.filter((k) => !liveDiffKeys.has(k)),
 			),
 		);
-		// A rename onto an already-open path would duplicate a keyed-each key;
+		// A rename onto an already-open key would duplicate a keyed-each key;
 		// keep the first tab and drop the shadowed ones.
-		const seenPaths = new SvelteSet<string>();
-		const dropped: string[] = [];
+		const seenKeys = new SvelteSet<string>();
+		const droppedKeys: string[] = [];
 		this.tabs = this.tabs.filter((tab) => {
-			if (seenPaths.has(tab.path)) {
-				dropped.push(tab.path);
+			const key = connKeyOf(tab.conn, tab.path);
+			if (seenKeys.has(key)) {
+				droppedKeys.push(key);
 				return false;
 			}
-			seenPaths.add(tab.path);
+			seenKeys.add(key);
 			return true;
 		});
-		for (const path of dropped) {
-			releaseFileModel(path);
-			this.problems.delete(path);
+		for (const key of droppedKeys) {
+			const [conn = '', ...rest] = key.split('\n');
+			releaseFileModel(conn, rest.join('\n'));
+			this.problems.delete(key);
 		}
-		if (previousActive === from) this.activePath = to;
-		else if (previousActive?.startsWith(prefix)) {
-			this.activePath = `${to}${previousActive.slice(from.length)}`;
+		const active = this.active();
+		if (active && previousActive && active.conn === previousActive.conn) {
+			if (previousActive.path === from)
+				this.setPaneActive(this.focusedPaneId, connKeyOf(active.conn, to));
+			else if (previousActive.path.startsWith(prefix)) {
+				this.setPaneActive(
+					this.focusedPaneId,
+					connKeyOf(active.conn, `${to}${previousActive.path.slice(from.length)}`),
+				);
+			}
 		}
-		if (this.activePath && !this.tabs.some((t) => t.path === this.activePath)) {
-			this.activePath = this.tabs[0]?.path ?? null;
+		if (!this.active() && this.tabs.length > 0) {
+			const first = this.tabs[0]!;
+			this.setPaneActive(this.focusedPaneId, connKeyOf(first.conn, first.path));
 		}
 		this.persistTabs();
 	}
 
-	/** Close tabs whose files were removed. */
-	closePaths(paths: string[]): void {
+	/** Close tabs whose files were removed, scoped to one connection. */
+	closePaths(paths: string[], conn?: IdeConn): void {
+		const resolved = this.resolveConn(conn);
 		const doomed = new SvelteSet(paths);
 		const prefixes = paths.map((p) => `${p}/`);
 		const removed: string[] = [];
 		this.tabs = this.tabs.filter((tab) => {
+			if (tab.conn !== resolved) return true;
 			if (doomed.has(tab.path)) {
-				this.clearDraft(tab.path);
-				removed.push(tab.path);
+				this.clearDraft(tab.conn, tab.path);
+				removed.push(connKeyOf(tab.conn, tab.path));
 				return false;
 			}
 			if (prefixes.some((prefix) => tab.path.startsWith(prefix))) {
-				removed.push(tab.path);
+				removed.push(connKeyOf(tab.conn, tab.path));
 				return false;
 			}
 			return true;
 		});
-		for (const path of removed) {
-			releaseFileModel(path);
-			this.problems.delete(path);
+		for (const key of removed) {
+			const [connDir = '', ...rest] = key.split('\n');
+			releaseFileModel(connDir, rest.join('\n'));
+			this.problems.delete(key);
 		}
-		if (removed.length > 0) this.dropPathsFromPanes(new SvelteSet(removed));
-		for (const path of paths) this.dropProblemsForPath(path);
-		if (this.activePath && !this.tabs.some((t) => t.path === this.activePath)) {
-			this.activePath = this.tabs[0]?.path ?? null;
+		if (removed.length > 0) this.dropKeysFromPanes(new SvelteSet(removed));
+		for (const path of paths) this.dropProblemsForPath(resolved, path);
+		if (!this.active() && this.tabs.length > 0) {
+			const first = this.tabs[0]!;
+			this.setPaneActive(this.focusedPaneId, connKeyOf(first.conn, first.path));
 		}
-		for (const path of paths) this.dropDiffsForPath(path);
+		for (const path of paths) this.dropDiffsForPath(resolved, path);
 		this.persistTabs();
 	}
 
@@ -1221,11 +1405,11 @@ export class IdeStore {
 		}
 	}
 
-	requestReveal(path: string): void {
-		this.revealRequest = path;
+	requestReveal(path: string, conn?: IdeConn): void {
+		this.revealRequest = { conn, path };
 	}
 
-	consumeReveal(): string | null {
+	consumeReveal(): { conn: IdeConn | undefined; path: string } | null {
 		const pending = this.revealRequest;
 		this.revealRequest = null;
 		return pending;
@@ -1243,106 +1427,125 @@ export class IdeStore {
 		return next;
 	}
 
-	/** Ask the file tree to start an inline create input at the workspace root. */
-	requestRootCreate(isDir: boolean): void {
-		this.rootCreateRequest = { isDir, nonce: (this.rootCreateRequest?.nonce ?? 0) + 1 };
+	/** Ask the file tree to start an inline create input at a connection root. */
+	requestRootCreate(isDir: boolean, conn?: IdeConn): void {
+		this.rootCreateRequest = { conn, isDir, nonce: (this.rootCreateRequest?.nonce ?? 0) + 1 };
 	}
 
-	/** Ask the file tree to open the upload picker for `dir`. */
-	requestUpload(dir: string): void {
-		this.uploadRequest = { dir, nonce: (this.uploadRequest?.nonce ?? 0) + 1 };
+	/** Ask the file tree to open the upload picker for `dir` on one connection. */
+	requestUpload(dir: string, conn?: IdeConn): void {
+		this.uploadRequest = { conn, dir, nonce: (this.uploadRequest?.nonce ?? 0) + 1 };
 	}
 
-	/** Refresh the version-status table, repository meta and counts. Never throws. */
-	async refreshGitStatus(): Promise<void> {
+	/** Refresh the version-status table, repository meta and counts for one
+	 * connection (`undefined` = current main). Never throws. */
+	async refreshGitStatus(conn?: IdeConn): Promise<void> {
+		const resolved = this.resolveConn(conn);
+		const scope = this.scopeOf(resolved);
 		const [files, meta, counts] = await Promise.all([
-			listFiles().catch(() => null),
-			getMeta().catch(() => null),
-			getStatus().catch(() => null),
+			listFiles(scope.directory).catch(() => null),
+			getMeta(scope.directory).catch(() => null),
+			getStatus(scope.directory).catch(() => null),
 		]);
-		this.gitMeta = meta;
-		this.gitCounts = counts;
+		this.gitMetaByConn.set(resolved, meta);
+		this.gitCountsByConn.set(resolved, counts);
 		if (files === null) {
-			this.gitBadges = new SvelteMap<string, GitBadgeLevel>();
-			this.gitBadgesAvailable = false;
+			for (const key of [...this.gitBadges.keys()]) {
+				if (key === resolved || key.startsWith(`${resolved}\n`)) this.gitBadges.delete(key);
+			}
+			this.gitMetaByConn.set(resolved, null);
+			this.gitCountsByConn.set(resolved, null);
 			return;
 		}
-		const next = new SvelteMap<string, GitBadgeLevel>();
+		for (const key of [...this.gitBadges.keys()]) {
+			if (key === resolved || key.startsWith(`${resolved}\n`)) this.gitBadges.delete(key);
+		}
 		for (const file of files) {
 			const level = badgeForFile(file);
-			if (level) next.set(file.path, level);
+			if (level) this.gitBadges.set(connKeyOf(resolved, file.path), level);
 		}
-		this.gitBadges = next;
-		this.gitBadgesAvailable = true;
 	}
 
 	/** Record Monaco marker counts for one file. Zero counts clear the entry. */
-	setProblems(path: string, errors: number, warnings: number): void {
+	setProblems(conn: IdeConn | undefined, path: string, errors: number, warnings: number): void {
+		const key = connKeyOf(this.resolveConn(conn), path);
 		const cleanErrors = Number.isFinite(errors) ? Math.max(0, Math.floor(errors)) : 0;
 		const cleanWarnings = Number.isFinite(warnings) ? Math.max(0, Math.floor(warnings)) : 0;
 		if (cleanErrors === 0 && cleanWarnings === 0) {
-			this.problems.delete(path);
+			this.problems.delete(key);
 			return;
 		}
-		this.problems.set(path, { errors: cleanErrors, warnings: cleanWarnings });
+		this.problems.set(key, { errors: cleanErrors, warnings: cleanWarnings });
 	}
 
 	/** Drop cached diagnostics for one file. */
-	clearProblems(path: string): void {
-		this.problems.delete(path);
+	clearProblems(conn: IdeConn | undefined, path: string): void {
+		this.problems.delete(connKeyOf(this.resolveConn(conn), path));
 	}
 
 	/** Cached diagnostic counts for one file, if any. */
-	problemSummary(path: string): ProblemSummary | null {
-		return this.problems.get(path) ?? null;
+	problemSummary(conn: IdeConn | undefined, path: string): ProblemSummary | null {
+		return this.problems.get(connKeyOf(this.resolveConn(conn), path)) ?? null;
 	}
 
-	private problemCountsFor(path: string): ProblemSummary {
-		return this.problems.get(path) ?? { errors: 0, warnings: 0 };
+	private problemCountsFor(conn: IdeConn, path: string): ProblemSummary {
+		return this.problems.get(connKeyOf(conn, path)) ?? { errors: 0, warnings: 0 };
 	}
 
 	/** Merged git plus diagnostics decoration for one file. */
-	fileDecoration(path: string): FileDecoration | null {
-		const git = this.gitBadgesAvailable ? (this.gitBadges.get(path) ?? null) : null;
-		const counts = this.problemCountsFor(path);
+	fileDecoration(conn: IdeConn | undefined, path: string): FileDecoration | null {
+		const resolved = this.resolveConn(conn);
+		const key = connKeyOf(resolved, path);
+		const git = this.gitBadges.get(key) ?? null;
+		const counts = this.problemCountsFor(resolved, path);
 		return resolveFileDecoration({ git, errors: counts.errors, warnings: counts.warnings });
 	}
 
-	/** Merged decoration for a directory from changed descendants. */
-	dirDecoration(dirPath: string): FileDecoration | null {
-		const prefix = dirPath ? `${dirPath}/` : '';
+	/** Merged decoration for a directory from changed descendants of one connection. */
+	dirDecoration(conn: IdeConn | undefined, dirPath: string): FileDecoration | null {
+		const resolved = this.resolveConn(conn);
+		const base = connKeyOf(resolved, dirPath);
+		const prefix = dirPath ? `${base}/` : base;
 		const levels: GitBadgeLevel[] = [];
 		let errors = 0;
 		let warnings = 0;
-		for (const [path, level] of this.gitBadges) {
-			if (prefix && !path.startsWith(prefix)) continue;
+		for (const [key, level] of this.gitBadges) {
+			if (!key.startsWith(prefix)) continue;
 			levels.push(level);
 		}
-		for (const [path, summary] of this.problems) {
-			if (prefix && !path.startsWith(prefix)) continue;
+		for (const [key, summary] of this.problems) {
+			if (!key.startsWith(prefix)) continue;
 			errors += summary.errors;
 			warnings += summary.warnings;
 		}
 		return resolveDirDecoration({ git: aggregateBadges(levels), errors, warnings });
 	}
 
-	private retargetProblems(from: string, to: string): void {
+	private retargetProblems(conn: IdeConn, from: string, to: string): void {
 		const prefix = `${from}/`;
 		const moved: Array<{ from: string; to: string; summary: ProblemSummary }> = [];
-		for (const [path, summary] of this.problems) {
-			if (path === from) moved.push({ from: path, to, summary });
+		for (const [key, summary] of this.problems) {
+			const [keyConn = '', ...rest] = key.split('\n');
+			if (keyConn !== conn) continue;
+			const path = rest.join('\n');
+			if (path === from) moved.push({ from: key, to: connKeyOf(conn, to), summary });
 			else if (path.startsWith(prefix))
-				moved.push({ from: path, to: `${to}${path.slice(from.length)}`, summary });
+				moved.push({
+					from: key,
+					to: connKeyOf(conn, `${to}${path.slice(from.length)}`),
+					summary,
+				});
 		}
 		for (const entry of moved) this.problems.delete(entry.from);
 		for (const entry of moved) this.problems.set(entry.to, entry.summary);
 	}
 
-	private dropProblemsForPath(path: string): void {
-		const prefix = `${path}/`;
+	private dropProblemsForPath(conn: IdeConn, path: string): void {
+		const base = connKeyOf(conn, path);
+		const prefix = `${base}/`;
 		const doomed: string[] = [];
 		for (const key of this.problems.keys()) {
-			if (key === path || key.startsWith(prefix)) doomed.push(key);
+			if (key === base || key.startsWith(prefix)) doomed.push(key);
 		}
 		for (const key of doomed) this.problems.delete(key);
 	}

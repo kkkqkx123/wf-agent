@@ -11,7 +11,7 @@
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import ContextMenu from '#lib/ui/components/ContextMenu.svelte';
 	import DropdownMenu from '#lib/ui/components/DropdownMenu.svelte';
-	import { ide } from '#lib/stores/ide.svelte';
+	import { connKeyOf, ide, type IdeConn } from '#lib/stores/ide.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import type { GitBadgeLevel } from '#lib/utils/git-badges';
@@ -25,7 +25,7 @@
 	interface Props {
 		/** Pane rendered by this editor instance. Defaults to the focused pane. */
 		paneId?: number;
-		onRequestClose?: (path: string) => void;
+		onRequestClose?: (conn: IdeConn, path: string) => void;
 		gutterMarks?: GutterMark[];
 		diffOverflow?: boolean;
 		onOpenFullDiff?: () => void;
@@ -47,8 +47,8 @@
 	 * component keeps working in single-pane contexts. */
 	const pane = $derived(ide.panes.find((p) => p.id === paneId) ?? ide.focusedPane());
 	const paneTabs = $derived(
-		pane.tabPaths
-			.map((path) => ide.tabs.find((tab) => tab.path === path))
+		pane.tabKeys
+			.map((key) => ide.tabByKey(key))
 			.filter((tab): tab is NonNullable<typeof tab> => Boolean(tab)),
 	);
 	const paneDiffs = $derived(
@@ -56,7 +56,7 @@
 			.map((key) => ide.diffs.find((diff) => diff.key === key))
 			.filter((diff): diff is NonNullable<typeof diff> => Boolean(diff)),
 	);
-	const activePath = $derived(pane.activePath);
+	const activeKey = $derived(pane.activeKey);
 	const activeDiffKey = $derived(pane.activeDiffKey);
 
 	function diffTitle(path: string, kind: string, commit?: string): string {
@@ -76,6 +76,7 @@
 	let tabMenu = $state<{
 		x: number;
 		y: number;
+		conn: IdeConn | null;
 		path: string;
 		kind: 'file' | 'diff';
 		diffKey?: string;
@@ -85,12 +86,12 @@
 
 	const overflowItems = $derived.by(() => [
 		...paneTabs.map((tab) => ({
-			id: `file:${tab.path}`,
+			id: `file:${connKeyOf(tab.conn, tab.path)}`,
 			label: fileName(tab.path),
 			icon: iconForFile(tab.path),
-			selected: tab.path === activePath && activeDiffKey === null,
+			selected: connKeyOf(tab.conn, tab.path) === activeKey && activeDiffKey === null,
 			onselect: () => {
-				ide.setPaneActive(pane.id, tab.path);
+				ide.setPaneActive(pane.id, connKeyOf(tab.conn, tab.path));
 				cursor = null;
 			},
 		})),
@@ -133,12 +134,13 @@
 
 	function openTabMenu(
 		event: MouseEvent,
+		conn: IdeConn | null,
 		path: string,
 		kind: 'file' | 'diff',
 		diffKey?: string,
 	): void {
 		event.preventDefault();
-		tabMenu = { x: event.clientX, y: event.clientY, path, kind, diffKey };
+		tabMenu = { x: event.clientX, y: event.clientY, conn, path, kind, diffKey };
 	}
 
 	function copyPath(path: string): void {
@@ -157,16 +159,18 @@
 		ide.focusPane(pane.id);
 		if (id === 'close') {
 			if (menu.kind === 'diff' && menu.diffKey) ide.closeDiff(menu.diffKey);
-			else if (menu.kind === 'file') onRequestClose?.(menu.path);
+			else if (menu.kind === 'file' && menu.conn !== null) onRequestClose?.(menu.conn, menu.path);
 			return;
 		}
 		if (id === 'closeOthers') {
-			const outcome = ide.closeOtherTabs(menu.path);
+			if (menu.conn === null) return;
+			const outcome = ide.closeOtherTabs(menu.path, menu.conn);
 			if (outcome.kept > 0) toasts.warning(t('page.ide.closeOthersKept', { count: outcome.kept }));
 			return;
 		}
 		if (id === 'closeAll') {
-			const outcome = ide.closeAllTabs();
+			if (menu.conn === null) return;
+			const outcome = ide.closeAllTabs(menu.conn);
 			if (outcome.kept > 0) toasts.warning(t('page.ide.closeAllKept', { count: outcome.kept }));
 			return;
 		}
@@ -176,16 +180,17 @@
 		}
 		if (id === 'reveal') {
 			ide.setSidebarOpen(true);
-			ide.requestReveal(menu.path);
+			if (menu.conn !== null) ide.requestReveal(menu.path, menu.conn);
 			return;
 		}
 		if (id === 'viewDiff') {
-			ide.openDiff({ path: menu.path, base: { kind: 'unstaged' } });
+			if (menu.conn !== null)
+				ide.openDiff({ path: menu.path, base: { kind: 'unstaged' }, conn: menu.conn });
 		}
 	}
 
 	$effect(() => {
-		void activePath;
+		void activeKey;
 		void activeDiffKey;
 		cursor = null;
 		if (pane.id === ide.focusedPaneId) onCursorChange?.(null);
@@ -239,23 +244,23 @@
 		return lower.includes('changed on disk') || lower.includes('conflict');
 	}
 
-	async function forceSave(path: string): Promise<void> {
-		await ide.saveFile(path, true);
+	async function forceSave(conn: IdeConn, path: string): Promise<void> {
+		await ide.saveFile(path, true, conn);
 	}
 
-	function onDragStart(path: string, event: DragEvent): void {
-		dragPath = path;
+	function onDragStart(key: string, event: DragEvent): void {
+		dragPath = key;
 		if (event.dataTransfer) {
 			event.dataTransfer.effectAllowed = 'move';
 			try {
-				event.dataTransfer.setData('text/plain', path);
+				event.dataTransfer.setData('text/plain', key);
 			} catch {
 				// Drag payload is best-effort.
 			}
 		}
 	}
 
-	function onTabDrop(path: string, event: DragEvent): void {
+	function onTabDrop(key: string, event: DragEvent): void {
 		event.preventDefault();
 		const from =
 			dragPath ??
@@ -267,9 +272,9 @@
 				}
 			})();
 		dragPath = null;
-		if (!from || from === path) return;
+		if (!from || from === key) return;
 		ide.focusPane(pane.id);
-		ide.moveTab(from, path);
+		ide.moveTab(from, key);
 		void tick();
 	}
 </script>
@@ -289,21 +294,21 @@
 		>
 			{#each paneTabs as tab (tab.path)}
 				{@const dirty = tab.content !== tab.original}
-				{@const decoration = ide.fileDecoration(tab.path)}
+				{@const decoration = ide.fileDecoration(tab.conn, tab.path)}
 				{@const tooltip = tab.preview
 					? `${tab.path} (${t('page.ide.previewHint')})`
 					: tabTooltip(tab.path, decoration, dirty)}
 				<div
 					role="tab"
 					tabindex={0}
-					aria-selected={activePath === tab.path && activeDiffKey === null}
+					aria-selected={activeKey === connKeyOf(tab.conn, tab.path) && activeDiffKey === null}
 					draggable="true"
-					ondragstart={(e) => onDragStart(tab.path, e)}
+					ondragstart={(e) => onDragStart(connKeyOf(tab.conn, tab.path), e)}
 					ondragover={(e) => e.preventDefault()}
-					ondrop={(e) => onTabDrop(tab.path, e)}
-					oncontextmenu={(e) => openTabMenu(e, tab.path, 'file')}
-					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {activePath ===
-						tab.path && activeDiffKey === null
+					ondrop={(e) => onTabDrop(connKeyOf(tab.conn, tab.path), e)}
+					oncontextmenu={(e) => openTabMenu(e, tab.conn, tab.path, 'file')}
+					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {activeKey ===
+						connKeyOf(tab.conn, tab.path) && activeDiffKey === null
 						? 'border-primary bg-primary/10'
 						: 'border-border bg-muted/40'}"
 				>
@@ -336,18 +341,18 @@
 						label={t('page.ide.closeTab')}
 						compact
 						variant="ghost"
-						onclick={() => onRequestClose?.(tab.path)}
+						onclick={() => onRequestClose?.(tab.conn, tab.path)}
 					/>
 				</div>
 			{/each}
 			{#each paneDiffs as diff (diff.key)}
-				{@const dirty = diff.base.kind === 'unstaged' && ide.isDirty(diff.path)}
-				{@const diffDecoration = ide.fileDecoration(diff.path)}
+				{@const dirty = diff.base.kind === 'unstaged' && ide.isDirty(diff.conn, diff.path)}
+				{@const diffDecoration = ide.fileDecoration(diff.conn, diff.path)}
 				<div
 					role="tab"
 					tabindex={0}
 					aria-selected={activeDiffKey === diff.key}
-					oncontextmenu={(e) => openTabMenu(e, diff.path, 'diff', diff.key)}
+					oncontextmenu={(e) => openTabMenu(e, diff.conn, diff.path, 'diff', diff.key)}
 					class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-caption {activeDiffKey ===
 					diff.key
 						? 'border-primary bg-primary/10'
@@ -444,8 +449,8 @@
 				/>
 			</div>
 		{:else}
-			{@const active = activePath
-				? (paneTabs.find((tab) => tab.path === activePath) ?? null)
+			{@const active = activeKey
+				? (paneTabs.find((tab) => connKeyOf(tab.conn, tab.path) === activeKey) ?? null)
 				: null}
 			{#if active}
 				<div class="flex min-h-0 flex-1 flex-col">
@@ -455,11 +460,19 @@
 						<div class="space-y-2 p-4">
 							<p class="text-body text-destructive">{active.error}</p>
 							<div class="flex flex-wrap gap-2">
-								<Button size="sm" variant="outline" onclick={() => void ide.loadFile(active.path)}>
+								<Button
+									size="sm"
+									variant="outline"
+									onclick={() => void ide.loadFile(active.path, false, active.conn)}
+								>
 									{t('common.retry')}
 								</Button>
 								{#if isConflictError(active.error)}
-									<Button size="sm" variant="outline" onclick={() => void forceSave(active.path)}>
+									<Button
+										size="sm"
+										variant="outline"
+										onclick={() => void forceSave(active.conn, active.path)}
+									>
 										{t('page.ide.overwrite')}
 									</Button>
 								{/if}
@@ -486,14 +499,14 @@
 									<button
 										type="button"
 										class="cursor-pointer underline hover:no-underline"
-										onclick={() => void ide.loadFile(active.path)}
+										onclick={() => void ide.loadFile(active.path, false, active.conn)}
 									>
 										{t('page.ide.reloadFile')}
 									</button>
 									<button
 										type="button"
 										class="cursor-pointer underline hover:no-underline"
-										onclick={() => void forceSave(active.path)}
+										onclick={() => void forceSave(active.conn, active.path)}
 									>
 										{t('page.ide.overwrite')}
 									</button>
@@ -552,6 +565,7 @@
 						{#snippet editorPane()}
 							<MonacoEditor
 								filePath={active.path}
+								conn={active.conn}
 								paneId={pane.id}
 								value={active.content}
 								language={active.language}
@@ -564,12 +578,16 @@
 								revealCol={ide.pendingReveal?.path === active.path
 									? (ide.pendingReveal.col ?? null)
 									: null}
-								onChange={(next) => ide.updateContent(active.path, next)}
+								onChange={(next) => ide.updateContent(active.path, next, active.conn)}
 								onSave={() => {
-									if (!active.isBinary && !active.saving) void ide.saveFile(active.path);
+									if (!active.isBinary && !active.saving)
+										void ide.saveFile(active.path, false, active.conn);
 								}}
 								onCursor={(line, col) => {
-									if (pane.id === ide.focusedPaneId && activePath === active.path) {
+									if (
+										pane.id === ide.focusedPaneId &&
+										activeKey === connKeyOf(active.conn, active.path)
+									) {
 										cursor = { line, col };
 										onCursorChange?.(cursor);
 									}
@@ -621,7 +639,9 @@
 						>
 							<span class="min-w-0 flex-1 truncate">{active.path} · {active.language}</span>
 							<span class="shrink-0 tabular-nums">
-								{cursor && activePath === active.path ? `${cursor.line}:${cursor.col} · ` : ''}
+								{cursor && activeKey === connKeyOf(active.conn, active.path)
+									? `${cursor.line}:${cursor.col} · `
+									: ''}
 								{#if active.saving}
 									{t('page.ide.saving')}
 								{:else if active.content !== active.original}

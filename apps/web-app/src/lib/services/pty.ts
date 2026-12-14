@@ -1,4 +1,4 @@
-import { API_BASE_URL, client, resolveApiKey } from '#lib/api/client';
+import { API_BASE_URL, client, directoryHeaders, resolveApiKey } from '#lib/api/client';
 import { call, requireData } from '#lib/api/envelope';
 import type { components } from '#lib/api/schema';
 
@@ -20,6 +20,8 @@ export async function createPty(input?: {
 	title?: string;
 	title_source?: PtyTitleSource;
 	env?: Record<string, string>;
+	/** Explicit directory for this terminal. Defaults to the main connection. */
+	directory?: string;
 }): Promise<PtySession> {
 	const data = await call<unknown>(
 		client.POST('/api/v1/pty', {
@@ -32,6 +34,7 @@ export async function createPty(input?: {
 				title_source: input?.title_source,
 				env: input?.env,
 			},
+			...directoryHeaders(input?.directory),
 		}),
 	);
 	return requireData(data, 'PTY session') as PtySession;

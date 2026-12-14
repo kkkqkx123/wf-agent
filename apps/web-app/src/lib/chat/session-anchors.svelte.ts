@@ -34,14 +34,14 @@ export class SessionAnchors {
 		this.draftFor = null;
 	}
 
-	async refresh(sessionId: string | null): Promise<void> {
+	async refresh(sessionId: string | null, directory?: string): Promise<void> {
 		if (!sessionId) {
 			this.clear();
 			return;
 		}
 		const ticket = ++this.ticket;
 		try {
-			const anchors = await fetchChatAnchors(sessionId);
+			const anchors = await fetchChatAnchors(sessionId, directory);
 			if (ticket !== this.ticket) return;
 			this.anchors = anchors;
 		} catch {
@@ -51,7 +51,12 @@ export class SessionAnchors {
 	}
 
 	/** Anchor history through one target; returns false when the call failed. */
-	async create(sessionId: string, target: AnchorTarget, summary: string): Promise<boolean> {
+	async create(
+		sessionId: string,
+		target: AnchorTarget,
+		summary: string,
+		directory?: string,
+	): Promise<boolean> {
 		const text = summary.trim();
 		if (!text) return false;
 		try {
@@ -60,9 +65,10 @@ export class SessionAnchors {
 				target.kind === 'node'
 					? { nodeId: target.id, summary: text }
 					: { endMessageId: target.id, summary: text },
+				directory,
 			);
 			this.draftFor = null;
-			await this.refresh(sessionId);
+			await this.refresh(sessionId, directory);
 			return true;
 		} catch (error) {
 			toasts.error(
@@ -74,10 +80,10 @@ export class SessionAnchors {
 	}
 
 	/** Drop one anchor; history is untouched. */
-	async remove(sessionId: string, anchorId: string): Promise<boolean> {
+	async remove(sessionId: string, anchorId: string, directory?: string): Promise<boolean> {
 		try {
-			await deleteChatAnchor(sessionId, anchorId);
-			await this.refresh(sessionId);
+			await deleteChatAnchor(sessionId, anchorId, directory);
+			await this.refresh(sessionId, directory);
 			return true;
 		} catch (error) {
 			toasts.error(

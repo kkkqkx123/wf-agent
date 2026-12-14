@@ -39,6 +39,12 @@ export interface EventStreamOptions {
 	executionId?: string;
 	agentLoopId?: string;
 	workflowId?: string;
+	/**
+	 * Explicit directory for this stream. Defaults to the main connection;
+	 * background connections pass their own directory so one tab can
+	 * follow several workspaces at once.
+	 */
+	directory?: string;
 	/** Canonical event names to subscribe, for example debug breakpoint events. */
 	eventTypes?: string[];
 	/** Only checkpoint-domain events (excludes execution noise). */
@@ -54,14 +60,14 @@ export interface EventStreamOptions {
 /**
  * Fetch a single-use ticket for the events stream. Returns undefined when the
  * endpoint is unavailable so callers fall back to the key query parameter.
+ * The ticket is minted under the stream's directory so the handshake carries
+ * the same scope as the stream itself.
  */
-async function fetchStreamTicket(): Promise<string | undefined> {
+async function fetchStreamTicket(directory?: string): Promise<string | undefined> {
 	try {
-		const data = await call<unknown>(
-			client.POST('/api/v1/events/stream-ticket', {
-				headers: { 'x-wf-ticket': '1' },
-			}),
-		);
+		const headers: Record<string, string> = { 'x-wf-ticket': '1' };
+		if (directory) headers['x-wf-directory'] = directory;
+		const data = await call<unknown>(client.POST('/api/v1/events/stream-ticket', { headers }));
 		const ticket = (data as { ticket?: unknown })?.ticket;
 		return typeof ticket === 'string' ? ticket : undefined;
 	} catch {
@@ -89,10 +95,10 @@ export function openEventStream(options: EventStreamOptions): () => void {
 		// The handshake authenticates with a single-use ticket (the persistent
 		// key stays in the minting request's header); fall back to the key
 		// query parameter only when the endpoint is unavailable.
-		void fetchStreamTicket().then((ticket) => {
+		const directory = options.directory ?? resolveDirectory();
+		void fetchStreamTicket(directory).then((ticket) => {
 			if (closed) return;
 			const params = new URLSearchParams();
-			const directory = resolveDirectory();
 			if (directory) params.set('directory', directory);
 			if (options.executionId) params.set('execution_id', options.executionId);
 			if (options.agentLoopId) params.set('agent_loop_id', options.agentLoopId);

@@ -35,7 +35,11 @@ import {
 	setDirectory,
 	onDirectoryChange,
 	onWorkspaceLabelChange,
+	onConnectionsChange,
 	readRecentDirectories,
+	readBackgroundConnections,
+	addBackgroundConnection,
+	removeBackgroundConnection,
 	pushRecentDirectory,
 	directoryNamespace,
 	shortWorkspaceName,
@@ -59,7 +63,11 @@ export {
 	setDirectory,
 	onDirectoryChange,
 	onWorkspaceLabelChange,
+	onConnectionsChange,
 	readRecentDirectories,
+	readBackgroundConnections,
+	addBackgroundConnection,
+	removeBackgroundConnection,
 	pushRecentDirectory,
 	directoryNamespace,
 	shortWorkspaceName,
@@ -74,6 +82,15 @@ export {
 	resolveDirectory,
 };
 export type { RecentDirectory } from './workspace';
+
+/** Per-call directory header for the typed client. Absent keeps the
+ * interceptor default (main connection), so single-workspace callers pass
+ * nothing; background connections pass their own directory. */
+export function directoryHeaders(
+	directory?: string,
+): { headers: Record<string, string> } | Record<string, never> {
+	return directory ? { headers: { 'x-wf-directory': directory } } : {};
+}
 
 /** Directory rejection kinds, so the UI can tell a typo from a server
  * that is not configured to serve the path. */
@@ -144,14 +161,17 @@ export const client = createClient<paths>({
  * with the HTTP status. Endpoints that bypass the typed client (raw file
  * download, upload, copy) share this helper in both the real and the
  * fixture-backed client so the services layer needs no mode branching.
+ * `init.directory` overrides the main connection for one call: `undefined`
+ * keeps the singleton default, `null` sends no directory, a string pins
+ * the call to that directory without touching the main connection.
  */
 export async function request(
 	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 	path: string,
-	init?: { body?: unknown },
+	init?: { body?: unknown; directory?: string | null },
 ): Promise<{ data?: unknown; error?: unknown; status: number }> {
 	const key = resolveApiKey();
-	const directory = resolveDirectory();
+	const directory = init?.directory === undefined ? resolveDirectory() : init.directory;
 	const response = await fetch(`${API_BASE_URL}${path}`, {
 		method,
 		headers: {
@@ -181,10 +201,10 @@ export async function request(
 export async function downloadFile(
 	path: string,
 	fallbackFilename: string,
-	init?: { method?: 'GET' | 'POST'; body?: unknown },
+	init?: { method?: 'GET' | 'POST'; body?: unknown; directory?: string | null },
 ): Promise<void> {
 	const key = resolveApiKey();
-	const directory = resolveDirectory();
+	const directory = init?.directory === undefined ? resolveDirectory() : init.directory;
 	const response = await fetch(`${API_BASE_URL}${path}`, {
 		method: init?.method ?? 'GET',
 		headers: {
@@ -207,13 +227,19 @@ export async function downloadFile(
 	URL.revokeObjectURL(url);
 }
 
-/** Interceptor: inject x-api-key and x-wf-directory on every request. */
+/**
+ * Interceptor: inject x-api-key and the main-connection directory on every
+ * request. A per-call `x-wf-directory` header wins over the singleton so
+ * background connections can pin one call without switching the main one.
+ */
 client.use({
 	async onRequest({ request }) {
 		const key = resolveApiKey();
 		if (key) request.headers.set('x-api-key', key);
-		const directory = resolveDirectory();
-		if (directory) request.headers.set('x-wf-directory', directory);
+		if (!request.headers.get('x-wf-directory')) {
+			const directory = resolveDirectory();
+			if (directory) request.headers.set('x-wf-directory', directory);
+		}
 		return request;
 	},
 });

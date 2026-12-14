@@ -1,4 +1,4 @@
-import { API_BASE_URL, resolveApiKey } from '#lib/api/client';
+import { API_BASE_URL, resolveApiKey, resolveDirectory } from '#lib/api/client';
 
 /** Local truncation budget mirroring the session store placeholder. */
 export const TITLE_TRUNCATE_CHARS = 60;
@@ -22,14 +22,17 @@ async function postTitle(
 	path: string,
 	body: unknown,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	try {
 		const key = resolveApiKey();
+		const resolved = directory ?? resolveDirectory();
 		const response = await fetch(`${API_BASE_URL}${path}`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				...(key ? { 'x-api-key': key } : {}),
+				...(resolved ? { 'x-wf-directory': resolved } : {}),
 			},
 			body: JSON.stringify(body),
 			signal,
@@ -54,9 +57,15 @@ export function postChatTitle(
 	sessionId: string,
 	profileId: string,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	if (!sessionId.trim() || !profileId.trim()) return Promise.resolve(null);
-	return postTitle('/api/v1/chat/title', { session_id: sessionId, profile_id: profileId }, signal);
+	return postTitle(
+		'/api/v1/chat/title',
+		{ session_id: sessionId, profile_id: profileId },
+		signal,
+		directory,
+	);
 }
 
 /** Read one LLM-generated title for an agent loop. Null means silence. */
@@ -64,11 +73,13 @@ export function postLoopTitle(
 	loopId: string,
 	profileId: string,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	if (!loopId.trim() || !profileId.trim()) return Promise.resolve(null);
 	return postTitle(
 		`/api/v1/agent-loops/${encodeURIComponent(loopId)}/title`,
 		{ profile_id: profileId },
 		signal,
+		directory,
 	);
 }

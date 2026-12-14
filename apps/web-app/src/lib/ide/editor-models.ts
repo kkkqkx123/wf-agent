@@ -24,31 +24,35 @@ export type MonacoViewState = NonNullable<ReturnType<MonacoEditorInstance['saveV
 const models = new Map<string, MonacoModel>();
 const viewStates = new Map<string, MonacoViewState>();
 
-export function modelKeyFor(path: string): string {
-	return `ide:${path}`;
+export function modelKeyFor(conn: string, path: string): string {
+	return `ide:${conn}\n${path}`;
 }
 
 /**
  * View state is per editor instance, not per document: two panes showing the
  * same file keep independent cursor and scroll positions. The pane id is part
- * of the key, while content models stay shared by path.
+ * of the key, while content models stay shared by connection and path.
  */
-export function viewStateKeyFor(path: string, paneId: number): string {
-	return `${modelKeyFor(path)}::pane:${paneId}`;
+export function viewStateKeyFor(conn: string, path: string, paneId: number): string {
+	return `${modelKeyFor(conn, path)}::pane:${paneId}`;
 }
 
-/** Drop every pane's view state for a path (used on file close and rename). */
-function dropViewStatesForPath(path: string): void {
-	const key = modelKeyFor(path);
+/** Drop every pane's view state for one model key (used on file close and rename). */
+function dropViewStatesForKey(modelKey: string): void {
 	for (const entry of viewStates.keys()) {
-		if (entry === key || entry.startsWith(`${key}::pane:`)) viewStates.delete(entry);
+		if (entry === modelKey || entry.startsWith(`${modelKey}::pane:`)) viewStates.delete(entry);
 	}
 }
 
-/** Remap every pane's view state from one path to another on rename. */
-function retargetViewStates(from: string, to: string): void {
-	const fromPrefix = `${modelKeyFor(from)}::pane:`;
-	const toPrefix = `${modelKeyFor(to)}::pane:`;
+/** Drop every pane's view state for a file (used on file close and rename). */
+function dropViewStatesForPath(conn: string, path: string): void {
+	dropViewStatesForKey(modelKeyFor(conn, path));
+}
+
+/** Remap every pane's view state from one file key to another on rename. */
+function retargetViewStates(fromKey: string, toKey: string): void {
+	const fromPrefix = `${fromKey}::pane:`;
+	const toPrefix = `${toKey}::pane:`;
 	const moved: Array<[string, MonacoViewState]> = [];
 	for (const [key, state] of viewStates) {
 		if (key.startsWith(fromPrefix)) {
@@ -63,12 +67,46 @@ function retargetViewStates(from: string, to: string): void {
 	for (const [key, state] of moved) viewStates.set(key, state);
 }
 
-function uriForPath(monaco: Monaco, path: string): ReturnType<Monaco['Uri']['parse']> {
+function uriForPath(
+	monaco: Monaco,
+	conn: string,
+	path: string,
+): ReturnType<Monaco['Uri']['parse']> {
 	const encoded = path
 		.split('/')
+		.filter((segment) => segment.length > 0)
 		.map((segment) => encodeURIComponent(segment))
 		.join('/');
-	return monaco.Uri.parse(`file:///${encoded}`);
+	const suffix = conn ? `?conn=${encodeURIComponent(conn)}` : '';
+	return monaco.Uri.parse(`file:///ide/${encoded}${suffix}`);
+}
+
+/** Split a file URI back into connection and path. Inverse of uriForPath. */
+export function connPathFromFileUri(resource: {
+	scheme: string;
+	path: string;
+	query?: string;
+}): { conn: string; path: string } | null {
+	if (resource.scheme !== 'file') return null;
+	const parts = resource.path
+		.split('/')
+		.filter(Boolean)
+		.map((segment) => {
+			try {
+				return decodeURIComponent(segment);
+			} catch {
+				return segment;
+			}
+		});
+	if (parts.length === 0 || parts[0] !== 'ide') return null;
+	let conn = '';
+	try {
+		const query = new URLSearchParams(resource.query ?? '');
+		conn = query.get('conn') ?? '';
+	} catch {
+		conn = '';
+	}
+	return { conn, path: parts.slice(1).join('/') };
 }
 
 /**
@@ -78,26 +116,27 @@ function uriForPath(monaco: Monaco, path: string): ReturnType<Monaco['Uri']['par
  */
 export function getOrCreateFileModel(
 	monaco: Monaco,
+	conn: string,
 	path: string,
 	value: string,
 	language: string,
 ): MonacoModel {
-	const key = modelKeyFor(path);
+	const key = modelKeyFor(conn, path);
 	const hit = models.get(key);
 	if (hit) {
 		monaco.editor.setModelLanguage(hit, language);
 		if (hit.getValue() !== value) hit.setValue(value);
 		return hit;
 	}
-	const model = monaco.editor.createModel(value, language, uriForPath(monaco, path));
+	const model = monaco.editor.createModel(value, language, uriForPath(monaco, conn, path));
 	models.set(key, model);
 	return model;
 }
 
 /** Dispose the model and drop every pane's view state once no tab references `path`. */
-export function releaseFileModel(path: string): void {
-	const key = modelKeyFor(path);
-	dropViewStatesForPath(path);
+export function releaseFileModel(conn: string, path: string): void {
+	const key = modelKeyFor(conn, path);
+	dropViewStatesForPath(conn, path);
 	const model = models.get(key);
 	if (!model) return;
 	models.delete(key);
@@ -111,17 +150,19 @@ export function releaseFileModel(path: string): void {
 /**
  * Move a model entry across a rename. A shadowed target model is disposed
  * first so the moved model owns the target key, matching the tab store
- * which keeps the moved tab and drops the shadowed one.
+ * which keeps the moved tab and drops the shadowed one. Keys already carry
+ * the connection, so same-named files in other workspaces are untouched.
  */
-export function retargetFileModel(from: string, to: string): void {
-	const fromKey = modelKeyFor(from);
-	const toKey = modelKeyFor(to);
+export function retargetFileModel(fromKey: string, toKey: string): void {
 	if (fromKey === toKey) return;
-	dropViewStatesForPath(to);
-	retargetViewStates(from, to);
-	const shadowed = models.get(toKey);
-	const moved = models.get(fromKey);
-	models.delete(fromKey);
+	// Compound pane keys map onto model keys with the registry prefix.
+	const fromModelKey = `ide:${fromKey}`;
+	const toModelKey = `ide:${toKey}`;
+	dropViewStatesForKey(toModelKey);
+	retargetViewStates(fromModelKey, toModelKey);
+	const shadowed = models.get(toModelKey);
+	const moved = models.get(fromModelKey);
+	models.delete(fromModelKey);
 	if (shadowed && shadowed !== moved) {
 		try {
 			shadowed.dispose();
@@ -129,7 +170,7 @@ export function retargetFileModel(from: string, to: string): void {
 			// Disposal is best-effort; the cache entry is already dropped.
 		}
 	}
-	if (moved) models.set(toKey, moved);
+	if (moved) models.set(toModelKey, moved);
 }
 
 /** Diff original-side model, keyed by diff tab key. The modified side
@@ -179,9 +220,14 @@ export function releaseDiffOriginalModel(diffKey: string): void {
 	}
 }
 
-/** Remember the view state (cursor, scroll) of `path` in one pane. */
-export function stashViewState(path: string, paneId: number, state: MonacoViewState | null): void {
-	const key = viewStateKeyFor(path, paneId);
+/** Remember the view state (cursor, scroll) of one file in one pane. */
+export function stashViewState(
+	conn: string,
+	path: string,
+	paneId: number,
+	state: MonacoViewState | null,
+): void {
+	const key = viewStateKeyFor(conn, path, paneId);
 	if (!state) {
 		viewStates.delete(key);
 		return;
@@ -189,9 +235,13 @@ export function stashViewState(path: string, paneId: number, state: MonacoViewSt
 	viewStates.set(key, state);
 }
 
-/** Recall the stored view state of `path` in one pane without consuming it. */
-export function recallViewState(path: string, paneId: number): MonacoViewState | undefined {
-	return viewStates.get(viewStateKeyFor(path, paneId));
+/** Recall the stored view state of one file in one pane without consuming it. */
+export function recallViewState(
+	conn: string,
+	path: string,
+	paneId: number,
+): MonacoViewState | undefined {
+	return viewStates.get(viewStateKeyFor(conn, path, paneId));
 }
 
 const diffViewStates = new Map<string, MonacoDiffViewState>();

@@ -69,12 +69,14 @@ export function streamLoopRun(
 	body: LoopStreamBody,
 	callbacks: StreamCallbacks,
 	signal: AbortSignal,
+	directory?: string,
 ): Promise<void> {
 	const message = assertAgentMessage(body.message, body.images, body.attachments);
 	const model = assertAgentModel(body.model);
 	const fileScope = assertFileScope(body.fileScope ?? null);
 	return openPostStream({
 		path: `/api/v1/agent-loops/${id}/stream`,
+		directory,
 		body: {
 			model,
 			message,
@@ -116,9 +118,11 @@ export function streamChat(
 	callbacks: StreamCallbacks,
 	signal: AbortSignal,
 	onRawFrame?: () => void,
+	directory?: string,
 ): Promise<void> {
 	return openPostStream({
 		path: '/api/v1/chat/stream',
+		directory,
 		body: {
 			profile_id: body.profileId,
 			message: body.message,
@@ -144,10 +148,12 @@ export function streamChatResume(
 	callbacks: StreamCallbacks,
 	signal: AbortSignal,
 	onRawFrame?: () => void,
+	directory?: string,
 ): Promise<void> {
 	return openGetStream({
 		path: `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/turn-stream`,
 		query: { since: String(since) },
+		directory,
 		signal,
 		onFrame: (event, data) => handleExecutionFrame(event, data, callbacks),
 		onError: (failure) => callbacks.onError?.(failure),
@@ -161,10 +167,12 @@ export function streamWorkflowExecution(
 	body: Record<string, unknown>,
 	callbacks: StreamCallbacks,
 	signal: AbortSignal,
+	directory?: string,
 ): Promise<void> {
 	return openPostStream({
 		path: `/api/v1/workflows/${id}/execute/stream`,
 		body,
+		directory,
 		signal,
 		onFrame: (event, data) => handleExecutionFrame(event, data, callbacks),
 		onError: (failure) => callbacks.onError?.(failure),
@@ -182,9 +190,11 @@ export function streamErrorAnalysis(
 	id: string,
 	callbacks: ErrorAnalysisCallbacks,
 	signal: AbortSignal,
+	directory?: string,
 ): Promise<void> {
 	return openGetStream({
 		path: `/api/v1/executions/${id}/error-analysis/stream`,
+		directory,
 		signal,
 		onFrame: (_event, data) => {
 			const decoded = decodeErrorChainFrame(data);

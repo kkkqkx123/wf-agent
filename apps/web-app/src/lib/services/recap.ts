@@ -1,5 +1,4 @@
-import { client, resolveApiKey } from '#lib/api/client';
-import { API_BASE_URL } from '#lib/api/client';
+import { API_BASE_URL, client, resolveApiKey, resolveDirectory } from '#lib/api/client';
 
 /** Long-turn threshold mirroring the terminal `RECAP_AFTER` gate. */
 export const RECAP_AFTER_MS = 120_000;
@@ -36,14 +35,17 @@ async function postRecap(
 	path: string,
 	body: unknown,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	try {
 		const key = resolveApiKey();
+		const resolved = directory ?? resolveDirectory();
 		const response = await fetch(`${API_BASE_URL}${path}`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				...(key ? { 'x-api-key': key } : {}),
+				...(resolved ? { 'x-wf-directory': resolved } : {}),
 			},
 			body: JSON.stringify(body),
 			signal,
@@ -67,9 +69,15 @@ export function postChatRecap(
 	sessionId: string,
 	profileId: string,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	if (!sessionId.trim() || !profileId.trim()) return Promise.resolve(null);
-	return postRecap('/api/v1/chat/recap', { session_id: sessionId, profile_id: profileId }, signal);
+	return postRecap(
+		'/api/v1/chat/recap',
+		{ session_id: sessionId, profile_id: profileId },
+		signal,
+		directory,
+	);
 }
 
 /** Read one screen-only recap for an agent loop. Null means silence. */
@@ -77,12 +85,14 @@ export function postLoopRecap(
 	loopId: string,
 	profileId: string,
 	signal?: AbortSignal,
+	directory?: string,
 ): Promise<string | null> {
 	if (!loopId.trim() || !profileId.trim()) return Promise.resolve(null);
 	return postRecap(
 		`/api/v1/agent-loops/${encodeURIComponent(loopId)}/recap`,
 		{ profile_id: profileId },
 		signal,
+		directory,
 	);
 }
 

@@ -9,11 +9,15 @@
 	import { t } from '#lib/i18n';
 	import { cn } from '#lib/ui/cn';
 	import {
+		addBackgroundConnection,
 		fetchServerDirectories,
+		onConnectionsChange,
 		onDirectoryChange,
 		onWorkspaceLabelChange,
 		pinnedDirectory,
+		readBackgroundConnections,
 		readRecentDirectories,
+		removeBackgroundConnection,
 		resolveDirectory,
 		resolveTabLabel,
 		setDirectory,
@@ -40,6 +44,7 @@
 	let dirKnown = $state(false);
 	let cached = $state<Array<{ directory: string; project: string }>>([]);
 	let recentDirs = $state<RecentDirectory[]>([]);
+	let backgroundDirs = $state<string[]>([]);
 	let pinned = $state<string | undefined>(undefined);
 
 	const shortName = $derived(shortWorkspaceName(directory));
@@ -50,6 +55,7 @@
 		label = resolveTabLabel();
 		if (!open) dirInput = directory ?? '';
 		recentDirs = readRecentDirectories();
+		backgroundDirs = readBackgroundConnections();
 	}
 
 	async function loadServerState(): Promise<void> {
@@ -72,6 +78,19 @@
 		dirInput = directory ?? '';
 		recentDirs = readRecentDirectories();
 		open = true;
+	}
+
+	function pinBackground(dir: string): void {
+		dirError = null;
+		try {
+			backgroundDirs = addBackgroundConnection(dir);
+		} catch (error) {
+			dirError = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	function unpinBackground(dir: string): void {
+		backgroundDirs = removeBackgroundConnection(dir);
 	}
 
 	function applySwitch(next: string | undefined): void {
@@ -104,9 +123,11 @@
 		void loadServerState();
 		const offDirectory = onDirectoryChange(() => refresh());
 		const offLabel = onWorkspaceLabelChange(() => refresh());
+		const offConnections = onConnectionsChange(() => refresh());
 		return () => {
 			offDirectory();
 			offLabel();
+			offConnections();
 		};
 	});
 </script>
@@ -205,6 +226,50 @@
 				</div>
 			{/if}
 
+			{#if pinned === undefined && backgroundDirs.length > 0}
+				<div>
+					<p class="px-1 pb-1 text-micro uppercase tracking-wide text-muted-foreground">
+						{t('layout.sidebar.backgroundConnections')}
+					</p>
+					<div class="max-h-36 space-y-1 overflow-y-auto">
+						{#each backgroundDirs as background (background)}
+							<div
+								class="flex items-center gap-1 rounded-md border border-border bg-muted/30 px-1 py-0.5"
+							>
+								<button
+									type="button"
+									onclick={() => applySwitch(background)}
+									title={background}
+									class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
+								>
+									<Icon name="layers" size={13} class="shrink-0 text-muted-foreground" />
+									<span class="min-w-0 flex-1">
+										<span class="block truncate text-body text-foreground">
+											{shortWorkspaceName(background) || background}
+										</span>
+										<span class="block truncate font-mono text-micro text-muted-foreground">
+											{background}
+										</span>
+									</span>
+								</button>
+								<IconButton
+									icon="arrow-right"
+									label={t('layout.sidebar.switchToMain')}
+									compact
+									onclick={() => applySwitch(background)}
+								/>
+								<IconButton
+									icon="x"
+									label={t('layout.sidebar.unpinBackground')}
+									compact
+									onclick={() => unpinBackground(background)}
+								/>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
 			{#if cached.length > 0}
 				<div>
 					<p class="px-1 pb-1 text-micro uppercase tracking-wide text-muted-foreground">
@@ -212,26 +277,36 @@
 					</p>
 					<div class="max-h-36 space-y-1 overflow-y-auto">
 						{#each cached as entry (entry.directory)}
-							<button
-								type="button"
-								disabled={pinned !== undefined}
-								onclick={() => applySwitch(entry.directory)}
-								title={entry.directory}
-								class="flex w-full items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
-							>
-								<Icon name="folder" size={13} class="shrink-0 text-muted-foreground" />
-								<span class="min-w-0 flex-1">
-									<span class="block truncate text-body text-foreground">
-										{shortWorkspaceName(entry.directory) || entry.directory}
+							<div class="flex items-center gap-1">
+								<button
+									type="button"
+									disabled={pinned !== undefined}
+									onclick={() => applySwitch(entry.directory)}
+									title={entry.directory}
+									class="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
+								>
+									<Icon name="folder" size={13} class="shrink-0 text-muted-foreground" />
+									<span class="min-w-0 flex-1">
+										<span class="block truncate text-body text-foreground">
+											{shortWorkspaceName(entry.directory) || entry.directory}
+										</span>
+										<span class="block truncate font-mono text-micro text-muted-foreground">
+											{entry.directory}
+										</span>
 									</span>
-									<span class="block truncate font-mono text-micro text-muted-foreground">
-										{entry.directory}
-									</span>
-								</span>
-								{#if entry.directory === directory}
-									<Icon name="check" size={13} class="shrink-0 text-success" />
+									{#if entry.directory === directory}
+										<Icon name="check" size={13} class="shrink-0 text-success" />
+									{/if}
+								</button>
+								{#if pinned === undefined && entry.directory !== directory && !backgroundDirs.includes(entry.directory)}
+									<IconButton
+										icon="plus"
+										label={t('layout.sidebar.pinBackground')}
+										compact
+										onclick={() => pinBackground(entry.directory)}
+									/>
 								{/if}
-							</button>
+							</div>
 						{/each}
 					</div>
 				</div>
@@ -244,21 +319,31 @@
 					</p>
 					<div class="max-h-36 space-y-1 overflow-y-auto">
 						{#each recentDirs.slice(0, 6) as entry (entry.directory)}
-							<button
-								type="button"
-								disabled={pinned !== undefined}
-								onclick={() => applySwitch(entry.directory)}
-								title={entry.directory}
-								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
-							>
-								<Icon name="history" size={13} class="shrink-0 text-muted-foreground" />
-								<span class="min-w-0 flex-1 truncate font-mono text-foreground">
-									{entry.directory}
-								</span>
-								{#if entry.directory === directory}
-									<Icon name="check" size={13} class="shrink-0 text-success" />
+							<div class="flex items-center gap-1">
+								<button
+									type="button"
+									disabled={pinned !== undefined}
+									onclick={() => applySwitch(entry.directory)}
+									title={entry.directory}
+									class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
+								>
+									<Icon name="history" size={13} class="shrink-0 text-muted-foreground" />
+									<span class="min-w-0 flex-1 truncate font-mono text-foreground">
+										{entry.directory}
+									</span>
+									{#if entry.directory === directory}
+										<Icon name="check" size={13} class="shrink-0 text-success" />
+									{/if}
+								</button>
+								{#if pinned === undefined && entry.directory !== directory && !backgroundDirs.includes(entry.directory)}
+									<IconButton
+										icon="plus"
+										label={t('layout.sidebar.pinBackground')}
+										compact
+										onclick={() => pinBackground(entry.directory)}
+									/>
 								{/if}
-							</button>
+							</div>
 						{/each}
 					</div>
 				</div>

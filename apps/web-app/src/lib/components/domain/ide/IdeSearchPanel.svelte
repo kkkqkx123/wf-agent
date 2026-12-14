@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
-	import { ide } from '#lib/stores/ide.svelte';
+	import { ide, type IdeConn } from '#lib/stores/ide.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import { filterFsTree, getFsTreeIndex } from '#lib/utils/fs-tree-index';
+	import { shortWorkspaceName } from '#lib/api/client';
 	import {
 		searchFsContent,
 		replaceFsContent,
@@ -13,7 +14,7 @@
 	import { t } from '#lib/i18n';
 
 	let fileQuery = $state('');
-	let fileResults = $state<Array<{ path: string; is_dir: boolean }>>([]);
+	let fileResults = $state<Array<{ path: string; is_dir: boolean; conn: IdeConn }>>([]);
 	let fileTruncated = $state(false);
 
 	let contentQuery = $state('');
@@ -22,7 +23,7 @@
 	let caseSensitive = $state(false);
 	let wholeWord = $state(false);
 	let useRegex = $state(false);
-	let matches = $state<FsContentMatch[]>([]);
+	let matches = $state<Array<FsContentMatch & { conn: IdeConn }>>([]);
 	let contentTruncated = $state(false);
 	let searching = $state(false);
 	let contentError = $state<string | null>(null);
@@ -47,11 +48,26 @@
 		}
 		let cancelled = false;
 		const timer = setTimeout(() => {
-			void getFsTreeIndex(ide.root || 'workspace')
-				.then((index) => {
+			const conns = ide.connectionDirs();
+			void Promise.all(
+				conns.map(async (conn) => {
+					const label = shortWorkspaceName(conn) || conn || 'workspace';
+					const index = await getFsTreeIndex(label, conn || undefined);
+					return { conn, index };
+				}),
+			)
+				.then((parts) => {
 					if (cancelled) return;
-					fileTruncated = index.truncated;
-					fileResults = filterFsTree(index.entries, needle, 30).filter((e) => !e.is_dir);
+					const merged: Array<{ path: string; is_dir: boolean; conn: IdeConn }> = [];
+					let cut = false;
+					for (const { conn, index } of parts) {
+						cut = cut || index.truncated;
+						for (const entry of filterFsTree(index.entries, needle, 30)) {
+							if (!entry.is_dir) merged.push({ path: entry.path, is_dir: false, conn });
+						}
+					}
+					fileTruncated = cut;
+					fileResults = merged.slice(0, 30);
 					fileSelected = 0;
 				})
 				.catch(() => {
@@ -75,17 +91,40 @@
 		}
 		searching = true;
 		try {
-			const result = await searchFsContent(needle, {
-				path: scope.trim(),
-				include: include.trim() || undefined,
-				caseSensitive,
-				wholeWord,
-				regex: useRegex,
-				offset: append ? contentOffset : 0,
-				limit: CONTENT_LIMIT,
-			});
-			matches = append ? [...matches, ...result.matches] : result.matches;
-			contentTruncated = result.truncated;
+			const conns = ide.connectionDirs();
+			const settled = await Promise.all(
+				conns.map(async (conn) => {
+					try {
+						const result = await searchFsContent(needle, {
+							path: scope.trim(),
+							include: include.trim() || undefined,
+							caseSensitive,
+							wholeWord,
+							regex: useRegex,
+							offset: append ? contentOffset : 0,
+							limit: CONTENT_LIMIT,
+							directory: conn || undefined,
+						});
+						return { conn, result };
+					} catch (e) {
+						return { conn, error: e };
+					}
+				}),
+			);
+			const merged: Array<FsContentMatch & { conn: IdeConn }> = append ? [...matches] : [];
+			let cut = append ? contentTruncated : false;
+			let firstError: unknown = null;
+			for (const part of settled) {
+				if ('error' in part) {
+					firstError = firstError ?? part.error;
+					continue;
+				}
+				for (const hit of part.result.matches) merged.push({ ...hit, conn: part.conn });
+				cut = cut || part.result.truncated;
+			}
+			if (merged.length === 0 && firstError !== null) throw firstError;
+			matches = merged;
+			contentTruncated = cut;
 			contentOffset = matches.length;
 			contentSelected = 0;
 			contentError = null;
@@ -123,41 +162,51 @@
 	});
 
 	const grouped = $derived.by(() => {
-		const groups: Array<{ path: string; hits: FsContentMatch[] }> = [];
+		const groups: Array<{
+			conn: IdeConn;
+			path: string;
+			hits: Array<FsContentMatch & { conn: IdeConn }>;
+		}> = [];
 		for (const hit of matches) {
 			const last = groups[groups.length - 1];
-			if (last && last.path === hit.path) last.hits.push(hit);
-			else groups.push({ path: hit.path, hits: [hit] });
+			if (last && last.conn === hit.conn && last.path === hit.path) last.hits.push(hit);
+			else groups.push({ conn: hit.conn, path: hit.path, hits: [hit] });
 		}
 		return groups;
 	});
 
 	const flatContent = $derived(matches);
 
-	async function openFile(path: string, line?: number | null, col?: number | null): Promise<void> {
-		await ide.openFile(path, false, line ?? null, col ?? 1);
+	async function openFile(
+		path: string,
+		conn: IdeConn,
+		line?: number | null,
+		col?: number | null,
+	): Promise<void> {
+		await ide.openFile(path, false, line ?? null, col ?? 1, conn);
 	}
 
 	async function previewFile(
 		path: string,
+		conn: IdeConn,
 		line?: number | null,
 		col?: number | null,
 	): Promise<void> {
 		try {
-			await ide.openFile(path, true, line ?? null, col ?? 1);
+			await ide.openFile(path, true, line ?? null, col ?? 1, conn);
 		} catch {
 			// Preview is best-effort; explicit open surfaces errors.
 		}
 	}
 
 	/** Adopt freshly written disk content into open, unmodified tabs. */
-	async function syncChangedTabs(paths: string[]): Promise<string[]> {
+	async function syncChangedTabs(hits: Array<{ conn: IdeConn; path: string }>): Promise<string[]> {
 		const dirty: string[] = [];
-		for (const path of paths) {
-			if (!ide.tabs.some((tab) => tab.path === path)) continue;
+		for (const { conn, path } of hits) {
+			if (!ide.tabs.some((tab) => tab.conn === conn && tab.path === path)) continue;
 			try {
-				const file = await readFsFile(path);
-				const applied = ide.applyExternalWrite(path, file.content, file.hash ?? '');
+				const file = await readFsFile(path, { directory: conn || undefined });
+				const applied = ide.applyExternalWrite(path, file.content, file.hash ?? '', conn);
 				if (!applied) dirty.push(path);
 			} catch {
 				dirty.push(path);
@@ -166,33 +215,42 @@
 		return dirty;
 	}
 
-	async function runReplace(one?: FsContentMatch): Promise<void> {
+	async function runReplace(one?: FsContentMatch & { conn?: IdeConn }): Promise<void> {
 		const needle = contentQuery.trim();
 		if (needle.length < 2 || replacing) return;
 		replacing = true;
 		replaceNotice = null;
 		try {
-			const result = await replaceFsContent(needle, replaceValue, {
-				path: one ? one.path : scope.trim(),
-				include: one ? undefined : include.trim() || undefined,
-				caseSensitive,
-				regex: useRegex,
-				wholeWord,
-				targetLine: one?.line,
-				targetColumn: one?.column ?? undefined,
-			});
-			const changed = result.files.map((file) => file.path);
+			const targets = one?.conn !== undefined ? [one.conn] : ide.connectionDirs();
+			let total = 0;
+			const changed: Array<{ conn: IdeConn; path: string }> = [];
+			const skipped: string[] = [];
+			for (const conn of targets) {
+				const result = await replaceFsContent(needle, replaceValue, {
+					path: one ? one.path : scope.trim(),
+					include: one ? undefined : include.trim() || undefined,
+					caseSensitive,
+					regex: useRegex,
+					wholeWord,
+					targetLine: one?.line,
+					targetColumn: one?.column ?? undefined,
+					directory: conn || undefined,
+				});
+				total += result.total;
+				for (const file of result.files) changed.push({ conn, path: file.path });
+				for (const entry of result.skipped) skipped.push(entry.path);
+			}
 			const dirty = await syncChangedTabs(changed);
-			const skipped = [...result.skipped.map((s) => s.path), ...dirty];
-			if (result.total === 0) {
+			const allSkipped = [...skipped, ...dirty];
+			if (total === 0) {
 				replaceNotice = t('page.ide.replaceNoMatch');
-			} else if (skipped.length > 0) {
+			} else if (allSkipped.length > 0) {
 				replaceNotice = t('page.ide.replacePartial', {
-					count: result.total,
-					files: skipped.length,
+					count: total,
+					files: allSkipped.length,
 				});
 			} else {
-				replaceNotice = t('page.ide.replaceDone', { count: result.total });
+				replaceNotice = t('page.ide.replaceDone', { count: total });
 			}
 			await runContentSearch(false);
 		} catch (e) {
@@ -212,18 +270,18 @@
 			event.preventDefault();
 			fileSelected = fileResults.length ? (fileSelected + 1) % fileResults.length : 0;
 			const hit = fileResults[fileSelected];
-			if (hit) void previewFile(hit.path);
+			if (hit) void previewFile(hit.path, hit.conn);
 		} else if (event.key === 'ArrowUp') {
 			event.preventDefault();
 			fileSelected = fileResults.length
 				? (fileSelected - 1 + fileResults.length) % fileResults.length
 				: 0;
 			const hit = fileResults[fileSelected];
-			if (hit) void previewFile(hit.path);
+			if (hit) void previewFile(hit.path, hit.conn);
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
 			const hit = fileResults[fileSelected];
-			if (hit) void openFile(hit.path);
+			if (hit) void openFile(hit.path, hit.conn);
 		}
 	}
 
@@ -232,18 +290,18 @@
 			event.preventDefault();
 			contentSelected = flatContent.length ? (contentSelected + 1) % flatContent.length : 0;
 			const hit = flatContent[contentSelected];
-			if (hit) void previewFile(hit.path, hit.line, hit.column);
+			if (hit) void previewFile(hit.path, hit.conn, hit.line, hit.column);
 		} else if (event.key === 'ArrowUp') {
 			event.preventDefault();
 			contentSelected = flatContent.length
 				? (contentSelected - 1 + flatContent.length) % flatContent.length
 				: 0;
 			const hit = flatContent[contentSelected];
-			if (hit) void previewFile(hit.path, hit.line, hit.column);
+			if (hit) void previewFile(hit.path, hit.conn, hit.line, hit.column);
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
 			const hit = flatContent[contentSelected];
-			if (hit) void openFile(hit.path, hit.line, hit.column);
+			if (hit) void openFile(hit.path, hit.conn, hit.line, hit.column);
 		}
 	}
 </script>
@@ -293,14 +351,14 @@
 						{t('page.ide.quickOpenEmpty')}
 					</p>
 				{:else}
-					{#each fileResults as hit, index (hit.path)}
+					{#each fileResults as hit, index (`${hit.conn}\n${hit.path}`)}
 						{@const name = hit.path.split('/').pop() ?? hit.path}
 						<button
 							type="button"
-							onclick={() => void openFile(hit.path)}
+							onclick={() => void openFile(hit.path, hit.conn)}
 							onmouseenter={() => {
 								fileSelected = index;
-								void previewFile(hit.path);
+								void previewFile(hit.path, hit.conn);
 							}}
 							class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left {index ===
 							fileSelected
@@ -308,7 +366,14 @@
 								: 'hover:bg-[hsl(var(--state-hover))]'}"
 						>
 							<span class="min-w-0 flex-1 truncate text-body">{name}</span>
-							<span class="shrink-0 truncate text-micro text-muted-foreground">{hit.path}</span>
+							<span
+								title={hit.conn || hit.path}
+								class="shrink-0 truncate text-micro text-muted-foreground"
+							>
+								{hit.conn && hit.conn !== ide.mainDir()
+									? `${shortWorkspaceName(hit.conn) || hit.conn} · ${hit.path}`
+									: hit.path}
+							</span>
 						</button>
 					{/each}
 				{/if}
@@ -389,21 +454,29 @@
 						{t('page.ide.searchEmpty')}
 					</p>
 				{:else}
-					{#each grouped as group (group.path)}
-						{@const isCollapsed = collapsed.has(group.path)}
+					{#each grouped as group (`${group.conn}\n${group.path}`)}
+						{@const isCollapsed = collapsed.has(`${group.conn}\n${group.path}`)}
 						<div class="rounded-md">
 							<button
 								type="button"
-								onclick={() => toggleGroup(group.path)}
+								onclick={() => toggleGroup(`${group.conn}\n${group.path}`)}
 								class="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-caption font-medium hover:bg-[hsl(var(--state-hover))]"
 								aria-expanded={!isCollapsed}
 							>
 								<span class="text-muted-foreground">{isCollapsed ? '▸' : '▾'}</span>
-								<span class="min-w-0 flex-1 truncate">{group.path}</span>
+								<span class="min-w-0 flex-1 truncate">
+									{#if group.conn && group.conn !== ide.mainDir()}
+										<span
+											class="mr-1 rounded border border-border px-1 font-mono text-micro text-muted-foreground"
+										>
+											{shortWorkspaceName(group.conn) || group.conn}
+										</span>
+									{/if}{group.path}
+								</span>
 								<span class="shrink-0 text-micro text-muted-foreground">{group.hits.length}</span>
 							</button>
 							{#if !isCollapsed}
-								{#each group.hits as hit (hit.path + ':' + hit.line + ':' + hit.column)}
+								{#each group.hits as hit (hit.conn + ':' + hit.path + ':' + hit.line + ':' + hit.column)}
 									{@const flatIndex = flatContent.indexOf(hit)}
 									<div
 										class="group flex w-full items-center gap-1 rounded-md pl-6 pr-1 text-left {flatIndex ===
@@ -414,10 +487,10 @@
 										<button
 											type="button"
 											class="flex min-w-0 flex-1 flex-col gap-0.5 py-1 text-left"
-											onclick={() => void openFile(hit.path, hit.line, hit.column)}
+											onclick={() => void openFile(hit.path, hit.conn, hit.line, hit.column)}
 											onmouseenter={() => {
 												contentSelected = flatIndex;
-												void previewFile(hit.path, hit.line, hit.column);
+												void previewFile(hit.path, hit.conn, hit.line, hit.column);
 											}}
 										>
 											<span class="flex w-full items-baseline gap-2">

@@ -8,6 +8,8 @@ export interface IdeLocation {
 	path: string;
 	line: number | null;
 	col: number | null;
+	/** Owning connection directory; absent means the current main. */
+	conn?: string | null;
 }
 
 function toPositiveInt(value: unknown): number | null {
@@ -16,11 +18,12 @@ function toPositiveInt(value: unknown): number | null {
 	return Math.floor(n);
 }
 
-/** Build an IDE address with optional 1-based line/column. */
+/** Build an IDE address with optional 1-based line/column and connection. */
 export function buildIdeUrl(
 	path: string,
 	line?: number | null,
 	col?: number | null,
+	conn?: string | null,
 ): ResolvedPathname {
 	const clean = path.replace(/^\.?\/+/, '');
 	const params = new URLSearchParams({ path: clean });
@@ -28,6 +31,7 @@ export function buildIdeUrl(
 	const colNo = toPositiveInt(col ?? null);
 	if (lineNo !== null) params.set('line', String(lineNo));
 	if (colNo !== null) params.set('col', String(colNo));
+	if (conn) params.set('conn', conn);
 	return `${resolve('/ide')}?${params.toString()}` as ResolvedPathname;
 }
 
@@ -35,10 +39,12 @@ export function buildIdeUrl(
 export function parseIdeQuery(search: Pick<URLSearchParams, 'get'>): IdeLocation | null {
 	const path = (search.get('path') ?? '').trim().replace(/^\.?\/+/, '');
 	if (!path) return null;
+	const conn = (search.get('conn') ?? '').trim();
 	return {
 		path,
 		line: search.get('line') === null ? null : (toPositiveInt(search.get('line')) ?? null),
 		col: search.get('col') === null ? null : (toPositiveInt(search.get('col')) ?? null),
+		conn: conn ? conn : null,
 	};
 }
 
@@ -61,9 +67,10 @@ export async function gotoIde(
 	path: string,
 	line?: number | null,
 	col?: number | null,
+	conn?: string | null,
 ): Promise<void> {
 	try {
-		await goto(buildIdeUrl(path, line, col));
+		await goto(buildIdeUrl(path, line, col, conn));
 	} catch {
 		// Navigation is best-effort; the IDE shows the tab error state.
 	}

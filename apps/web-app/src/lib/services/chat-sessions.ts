@@ -56,8 +56,13 @@ export interface ChatContextStatus {
 }
 
 /** Fetch the bounded-context report; 404 means the session has no report. */
-export async function fetchChatContextStatus(sessionId: string): Promise<ChatContextStatus | null> {
-	const res = await request('GET', `/api/v1/chat/sessions/${sessionId}/context-status`);
+export async function fetchChatContextStatus(
+	sessionId: string,
+	directory?: string,
+): Promise<ChatContextStatus | null> {
+	const res = await request('GET', `/api/v1/chat/sessions/${sessionId}/context-status`, {
+		directory,
+	});
 	if (res.error) return null;
 	const data = (res.data ?? null) as { success?: boolean; data?: ChatContextStatus } | null;
 	if (!data?.success) return null;
@@ -65,8 +70,11 @@ export async function fetchChatContextStatus(sessionId: string): Promise<ChatCon
 }
 
 /** Ask the server to cancel the in-flight chat turn for one session. */
-export async function cancelChatTurn(sessionId: string): Promise<boolean> {
-	const res = await request('POST', `/api/v1/chat/sessions/${sessionId}/cancel`, {});
+export async function cancelChatTurn(sessionId: string, directory?: string): Promise<boolean> {
+	const res = await request('POST', `/api/v1/chat/sessions/${sessionId}/cancel`, {
+		body: {},
+		directory,
+	});
 	if (res.error) return false;
 	const data = (res.data ?? null) as { success?: boolean; data?: { cancelled?: boolean } } | null;
 	return data?.data?.cancelled ?? false;
@@ -91,8 +99,11 @@ interface AnchorEnvelope {
 }
 
 /** Anchors of one chat session, oldest first; empty when none or unreachable. */
-export async function fetchChatAnchors(sessionId: string): Promise<ChatAnchor[]> {
-	const res = await request('GET', `/api/v1/chat/sessions/${sessionId}/anchors`);
+export async function fetchChatAnchors(
+	sessionId: string,
+	directory?: string,
+): Promise<ChatAnchor[]> {
+	const res = await request('GET', `/api/v1/chat/sessions/${sessionId}/anchors`, { directory });
 	if (res.error) return [];
 	const envelope = (res.data ?? null) as AnchorEnvelope | null;
 	if (!envelope?.success || !Array.isArray(envelope.data)) return [];
@@ -111,6 +122,7 @@ export interface CreateChatAnchorInput {
 export async function createChatAnchor(
 	sessionId: string,
 	input: CreateChatAnchorInput,
+	directory?: string,
 ): Promise<ChatAnchor> {
 	const body: Record<string, string | null> = { summary: input.summary };
 	if (input.author) body.author = input.author;
@@ -120,7 +132,10 @@ export async function createChatAnchor(
 		body.end_message_id = input.endMessageId;
 		if (input.startMessageId) body.start_message_id = input.startMessageId;
 	}
-	const res = await request('POST', `/api/v1/chat/sessions/${sessionId}/anchors`, { body });
+	const res = await request('POST', `/api/v1/chat/sessions/${sessionId}/anchors`, {
+		body,
+		directory,
+	});
 	const envelope = (res.data ?? res.error) as AnchorEnvelope | null;
 	if (res.error || !envelope?.success || Array.isArray(envelope.data) || !envelope.data?.id) {
 		throw new Error(envelope?.error?.message ?? `Anchor failed (HTTP ${res.status})`);
@@ -129,8 +144,14 @@ export async function createChatAnchor(
 }
 
 /** Drop one chat anchor; false means it was already gone. */
-export async function deleteChatAnchor(sessionId: string, anchorId: string): Promise<boolean> {
-	const res = await request('DELETE', `/api/v1/chat/sessions/${sessionId}/anchors/${anchorId}`);
+export async function deleteChatAnchor(
+	sessionId: string,
+	anchorId: string,
+	directory?: string,
+): Promise<boolean> {
+	const res = await request('DELETE', `/api/v1/chat/sessions/${sessionId}/anchors/${anchorId}`, {
+		directory,
+	});
 	if (res.error) return false;
 	const data = (res.data ?? null) as { success?: boolean; data?: { deleted?: boolean } } | null;
 	return data?.data?.deleted ?? false;

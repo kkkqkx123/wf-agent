@@ -50,7 +50,7 @@
 	let workflows = $state<Workflow[]>([]);
 	let agentLoops = $state<AgentLoop[]>([]);
 	let remoteHits = $state<SearchHit[]>([]);
-	let fileHits = $state<Array<{ path: string; is_dir: boolean }>>([]);
+	let fileHits = $state<Array<{ path: string; is_dir: boolean; conn: string }>>([]);
 	let fileTruncated = $state(false);
 
 	$effect(() => {
@@ -84,12 +84,26 @@
 		}
 		let cancelled = false;
 		const timer = setTimeout(() => {
-			const root = ide.root || 'workspace';
-			void getFsTreeIndex(root)
-				.then((index) => {
+			const conns = ide.connectionDirs();
+			void Promise.all(
+				conns.map(async (conn) => {
+					const label = conn || 'workspace';
+					const index = await getFsTreeIndex(label, conn || undefined);
+					return { conn, index };
+				}),
+			)
+				.then((parts) => {
 					if (cancelled) return;
-					fileTruncated = index.truncated;
-					fileHits = filterFsTree(index.entries, needle, 10);
+					const merged: Array<{ path: string; is_dir: boolean; conn: string }> = [];
+					let cut = false;
+					for (const { conn, index } of parts) {
+						cut = cut || index.truncated;
+						for (const entry of filterFsTree(index.entries, needle, 10)) {
+							merged.push({ path: entry.path, is_dir: entry.is_dir, conn });
+						}
+					}
+					fileTruncated = cut;
+					fileHits = merged.slice(0, 10);
 				})
 				.catch(() => {
 					if (!cancelled) {
@@ -324,14 +338,14 @@
 		const files: CommandItem[] = fileHits
 			.filter((hit) => !hit.is_dir)
 			.map((hit) => ({
-				id: `file:${hit.path}`,
+				id: `file:${hit.conn}\n${hit.path}`,
 				label: hit.path.split('/').pop() ?? hit.path,
 				group: 'Files',
 				icon: 'file',
-				hint: hit.path,
+				hint: hit.conn ? `${hit.conn} · ${hit.path}` : hit.path,
 				run: () => {
 					ui.setCommandOpen(false);
-					void goto(buildIdeUrl(hit.path));
+					void goto(buildIdeUrl(hit.path, null, null, hit.conn || null));
 				},
 			}));
 

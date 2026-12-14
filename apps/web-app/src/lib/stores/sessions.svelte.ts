@@ -3,6 +3,7 @@ import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
 import type { AgentLoop } from '#lib/types/models';
 import { NEW_SESSION, SessionLocalState } from './session-local.svelte';
+import { readBackgroundConnections, resolveDirectory } from '#lib/api/workspace';
 import { SessionRemoteState } from './session-remote.svelte';
 
 export { NEW_SESSION };
@@ -33,9 +34,22 @@ class SessionStore {
 		return [...this.list.items].sort(byNewest);
 	}
 
+	/** Main plus background sessions, newest first. Drives the rail so parallel
+	 * workspaces stay visible; per-session directories come from the registry. */
+	get allSessions(): AgentLoop[] {
+		const seen: string[] = [];
+		const merged: AgentLoop[] = [];
+		for (const item of [...this.list.items, ...this.remote.backgroundItems]) {
+			if (seen.includes(item.id)) continue;
+			seen.push(item.id);
+			merged.push(item);
+		}
+		return merged.sort(byNewest);
+	}
+
 	/** Rows the sidebar lists, in the order the local state puts them in. */
 	private rowsFor(ids: string[]): AgentLoop[] {
-		const byId = new Map(this.list.items.map((item) => [item.id, item]));
+		const byId = new Map(this.allSessions.map((item) => [item.id, item]));
 		return ids.map((id) => byId.get(id)).filter((item): item is AgentLoop => item !== undefined);
 	}
 
@@ -131,7 +145,15 @@ class SessionStore {
 	}
 
 	async refresh(): Promise<void> {
+		let main = '';
+		try {
+			main = resolveDirectory() ?? '';
+		} catch {
+			main = '';
+		}
+		const backgrounds = readBackgroundConnections().filter((dir) => dir !== main);
 		await this.remote.refresh();
+		await this.remote.refreshBackground(backgrounds);
 	}
 
 	async refreshStars(): Promise<void> {

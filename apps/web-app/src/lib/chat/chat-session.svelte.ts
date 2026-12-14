@@ -49,6 +49,8 @@ import type { StreamFailure } from '#lib/api/stream';
 import { listModelProfiles } from '#lib/services/resources';
 import { DEFAULT_AGENT_ID, isRunnableTemplate, listTemplates } from '#lib/services/templates';
 import { pickerState } from '#lib/stores/picker-state.svelte';
+import { resolveDirectory } from '#lib/api/client';
+import { recordSessionDirectory, sessionDirectory } from '#lib/chat/session-directory';
 import {
 	cancelInteraction as cancelInteractionRequest,
 	listPendingInteractions,
@@ -377,9 +379,20 @@ export class ChatSessionController {
 				this.tree.close();
 				return;
 			}
-			void this.tree.open(id);
+			void this.tree.open(id, this.sessionDir(id));
 			return () => this.tree.close();
 		});
+	}
+
+	/** Owning directory recorded for one session; falls back to the main connection. */
+	sessionDir(sessionId: string | null | undefined): string | undefined {
+		const recorded = sessionId ? sessionDirectory(sessionId) : undefined;
+		if (recorded) return recorded;
+		try {
+			return resolveDirectory();
+		} catch {
+			return undefined;
+		}
 	}
 
 	session = $derived(
@@ -663,7 +676,7 @@ export class ChatSessionController {
 		if (hasPayload && this.run.active && this.executionType === 'agent' && this.activeAgentLoopId) {
 			if (message.attachments.length === 0 && message.images.length === 0) {
 				const loopId = this.activeAgentLoopId;
-				void appendAgentLoopInput(loopId, text, 'followup')
+				void appendAgentLoopInput(loopId, text, 'followup', this.sessionDir(this.selectedId))
 					.then(() => toasts.success(t('chat.session.inputAppended')))
 					.catch((e) =>
 						toasts.error(
@@ -709,7 +722,7 @@ export class ChatSessionController {
 		}
 		const id = this.selectedId;
 		this.run.stop();
-		if (id) void cancelChatTurn(id);
+		if (id) void cancelChatTurn(id, this.sessionDir(id));
 	}
 
 	/** Fork the open session and switch to the copy. */
@@ -717,7 +730,8 @@ export class ChatSessionController {
 		const id = this.selectedId;
 		if (!id) return;
 		try {
-			const forked = await forkChatSession(id, {});
+			const forked = await forkChatSession(id, { directory: this.sessionDir(id) });
+			recordSessionDirectory(forked.sessionId, this.sessionDir(id));
 			await sessions.refresh();
 			await sessions.open(forked.sessionId);
 		} catch (error) {
@@ -736,7 +750,7 @@ export class ChatSessionController {
 			return;
 		}
 		try {
-			const status = await fetchChatContextStatus(id);
+			const status = await fetchChatContextStatus(id, this.sessionDir(id));
 			this.contextHidden = status?.hidden_messages ?? 0;
 		} catch {
 			this.contextHidden = 0;
@@ -745,7 +759,7 @@ export class ChatSessionController {
 
 	/** Reload the folding anchors of the open session. */
 	async refreshAnchors(): Promise<void> {
-		await this.anchorsState.refresh(this.selectedId);
+		await this.anchorsState.refresh(this.selectedId, this.sessionDir(this.selectedId));
 	}
 
 	/** Anchor history through one rendered message, whichever shape renders it. */
@@ -757,14 +771,14 @@ export class ChatSessionController {
 			toasts.error(t('chat.anchors.unknownTarget'));
 			return;
 		}
-		await this.anchorsState.create(id, target, summary);
+		await this.anchorsState.create(id, target, summary, this.sessionDir(id));
 	}
 
 	/** Drop one folding anchor; history is untouched. */
 	async deleteAnchor(anchorId: string): Promise<void> {
 		const id = this.selectedId;
 		if (!id) return;
-		await this.anchorsState.remove(id, anchorId);
+		await this.anchorsState.remove(id, anchorId, this.sessionDir(id));
 	}
 
 	sendPrompt(text: string): boolean {
@@ -964,8 +978,8 @@ export class ChatSessionController {
 		this.titleAbort = controller;
 		const read =
 			this.executionType === 'chat'
-				? postChatTitle(id, profile, controller.signal)
-				: postLoopTitle(id, profile, controller.signal);
+				? postChatTitle(id, profile, controller.signal, this.sessionDir(id))
+				: postLoopTitle(id, profile, controller.signal, this.sessionDir(id));
 		void read.then((text) => {
 			if (ticket !== this.titleTicket) return;
 			if (this.selectedId !== id) return;
@@ -973,7 +987,7 @@ export class ChatSessionController {
 			sessions.applyTitle(id, text);
 			void (async () => {
 				try {
-					await renameAgentLoop(id, text);
+					await renameAgentLoop(id, text, this.sessionDir(id));
 					await sessions.refresh();
 				} catch {
 					// Best effort: the local label already shows the title;
@@ -1019,8 +1033,8 @@ export class ChatSessionController {
 		this.recapAbort = controller;
 		const read =
 			this.executionType === 'chat'
-				? postChatRecap(id, profile, controller.signal)
-				: postLoopRecap(id, profile, controller.signal);
+				? postChatRecap(id, profile, controller.signal, this.sessionDir(id))
+				: postLoopRecap(id, profile, controller.signal, this.sessionDir(id));
 		void read.then((text) => {
 			if (ticket !== this.recapTicket) return;
 			if (this.selectedId !== id) return;
@@ -1054,8 +1068,8 @@ export class ChatSessionController {
 		this.recapAbort = controller;
 		const read =
 			this.executionType === 'chat'
-				? postChatRecap(id, profile, controller.signal)
-				: postLoopRecap(id, profile, controller.signal);
+				? postChatRecap(id, profile, controller.signal, this.sessionDir(id))
+				: postLoopRecap(id, profile, controller.signal, this.sessionDir(id));
 		void read.then((text) => {
 			if (ticket !== this.recapTicket) return;
 			if (this.selectedId !== id) return;
@@ -1120,6 +1134,8 @@ export class ChatSessionController {
 		});
 		pickerState.recordUsed('agent', this.agentId.trim());
 		pickerState.recordUsed('model', this.model.trim());
+		const agentDir = this.sessionDir(this.selectedId);
+		if (this.selectedId) recordSessionDirectory(this.selectedId, agentDir);
 		await streamLoopRun(
 			this.selectedId ?? NEW_SESSION,
 			{
@@ -1146,6 +1162,7 @@ export class ChatSessionController {
 					this.run.noteSubAgent(id, name, success, details),
 			},
 			signal,
+			agentDir,
 		);
 		await this.settleRun(draft, baseline, startedAt, content);
 	}
@@ -1164,9 +1181,11 @@ export class ChatSessionController {
 		if (!this.selectedId) {
 			// The address has to carry the session before the run starts, so
 			// the live tail and the transcript address the same conversation.
+			recordSessionDirectory(sessionId, this.sessionDir(null));
 			await sessions.open(sessionId);
 			await tick();
 		}
+		const turnDir = this.sessionDir(sessionId);
 		pickerState.recordUsed('model', this.model.trim());
 		rememberImageNames(images);
 		this.beginRecapTurn();
@@ -1227,6 +1246,7 @@ export class ChatSessionController {
 							{ ...base, ...terminal },
 							signal,
 							countFrame,
+							turnDir,
 						).then(finish, () => {
 							base.onError?.(failure);
 							finish();
@@ -1235,6 +1255,7 @@ export class ChatSessionController {
 				},
 				signal,
 				countFrame,
+				turnDir,
 			);
 		});
 		await this.settleRun(false, new SvelteSet<string>(), '', content);
@@ -1252,10 +1273,12 @@ export class ChatSessionController {
 			return;
 		}
 		let sessionId = this.selectedId;
+		const createDir = this.sessionDir(null);
 		if (!sessionId) {
 			try {
-				const created = await createTreeSession({ profileId: model });
+				const created = await createTreeSession({ profileId: model }, createDir);
 				sessionId = created.session_id;
+				recordSessionDirectory(sessionId, createDir);
 				await sessions.open(sessionId);
 				await tick();
 				await sessions.refresh();
@@ -1265,7 +1288,8 @@ export class ChatSessionController {
 			}
 		}
 		if (!sessionId) return;
-		if (this.tree.sessionId !== sessionId) await this.tree.open(sessionId);
+		if (this.tree.sessionId !== sessionId)
+			await this.tree.open(sessionId, this.sessionDir(sessionId));
 		pickerState.recordUsed('model', model);
 		rememberImageNames(images);
 		if (!sessions.hasTitle(sessionId)) sessions.recordTitle(sessionId, content);

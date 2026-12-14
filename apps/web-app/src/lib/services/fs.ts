@@ -1,10 +1,23 @@
-import { client, request } from '#lib/api/client';
+import { client, directoryHeaders, request } from '#lib/api/client';
 import { call, requireData } from '#lib/api/envelope';
 import type { components } from '#lib/api/schema';
 
 export type FsEntry = components['schemas']['FsEntryView'];
 export type FsFileContent = components['schemas']['FsFileView'];
 export type FsStat = components['schemas']['FsStatView'];
+
+/**
+ * Explicit directory for one filesystem call. Absent keeps the main
+ * connection default, so single-workspace callers pass nothing.
+ */
+export interface FsScope {
+	directory?: string;
+}
+
+/** Per-call directory header for the typed client; empty when unset. */
+function dirHeaders(scope?: FsScope): { headers: Record<string, string> } | Record<string, never> {
+	return directoryHeaders(scope?.directory);
+}
 
 export interface FsTreeEntry {
 	path: string;
@@ -21,10 +34,12 @@ export async function listFsTree(
 	base?: string,
 	depth?: number,
 	limit?: number,
+	scope?: FsScope,
 ): Promise<FsTreeResult> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/fs/tree', {
 			params: { query: { path: base ?? '', depth, limit } },
+			...dirHeaders(scope),
 		}),
 	);
 	const value = requireData(data, 'FS tree') as {
@@ -39,22 +54,30 @@ export async function listFsTree(
 	return { entries, truncated: Boolean(value.truncated) };
 }
 
-export async function listFs(path?: string): Promise<FsEntry[]> {
+export async function listFs(path?: string, scope?: FsScope): Promise<FsEntry[]> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/fs/list', { params: { query: { path: path ?? '' } } }),
+		client.GET('/api/v1/fs/list', {
+			params: { query: { path: path ?? '' } },
+			...dirHeaders(scope),
+		}),
 	);
 	const rows = requireData(data, 'FS list') as FsEntry[];
 	return Array.isArray(rows) ? rows : [];
 }
 
-export async function statFs(path: string): Promise<FsStat> {
-	const data = await call<unknown>(client.GET('/api/v1/fs/stat', { params: { query: { path } } }));
+export async function statFs(path: string, scope?: FsScope): Promise<FsStat> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/fs/stat', { params: { query: { path } }, ...dirHeaders(scope) }),
+	);
 	return requireData(data, 'FS stat') as FsStat;
 }
 
-export async function readFsFile(path: string): Promise<FsFileContent> {
+export async function readFsFile(path: string, scope?: FsScope): Promise<FsFileContent> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/fs/content', { params: { query: { path } } }),
+		client.GET('/api/v1/fs/content', {
+			params: { query: { path } },
+			...dirHeaders(scope),
+		}),
 	);
 	return requireData(data, 'FS file') as FsFileContent;
 }
@@ -63,29 +86,48 @@ export async function writeFsFile(
 	path: string,
 	content: string,
 	expectedHash?: string,
+	scope?: FsScope,
 ): Promise<FsFileContent> {
 	const data = await call<unknown>(
 		client.PUT('/api/v1/fs/content', {
 			params: { query: { path } },
 			body: { content, expected_hash: expectedHash ?? null },
+			...dirHeaders(scope),
 		}),
 	);
 	return requireData(data, 'FS write') as FsFileContent;
 }
 
-export async function createFsEntry(path: string, isDir: boolean): Promise<FsEntry> {
+export async function createFsEntry(
+	path: string,
+	isDir: boolean,
+	scope?: FsScope,
+): Promise<FsEntry> {
 	const data = await call<unknown>(
-		client.POST('/api/v1/fs/entries', { body: { path, is_dir: isDir } }),
+		client.POST('/api/v1/fs/entries', {
+			body: { path, is_dir: isDir },
+			...dirHeaders(scope),
+		}),
 	);
 	return requireData(data, 'FS create') as FsEntry;
 }
 
-export async function deleteFsEntry(path: string): Promise<void> {
-	await call<unknown>(client.DELETE('/api/v1/fs/entries', { params: { query: { path } } }));
+export async function deleteFsEntry(path: string, scope?: FsScope): Promise<void> {
+	await call<unknown>(
+		client.DELETE('/api/v1/fs/entries', {
+			params: { query: { path } },
+			...dirHeaders(scope),
+		}),
+	);
 }
 
-export async function renameFsEntry(from: string, to: string): Promise<FsEntry> {
-	const data = await call<unknown>(client.PATCH('/api/v1/fs/entries/move', { body: { from, to } }));
+export async function renameFsEntry(from: string, to: string, scope?: FsScope): Promise<FsEntry> {
+	const data = await call<unknown>(
+		client.PATCH('/api/v1/fs/entries/move', {
+			body: { from, to },
+			...dirHeaders(scope),
+		}),
+	);
 	return requireData(data, 'FS rename') as FsEntry;
 }
 
@@ -103,10 +145,10 @@ interface FsEnvelope<T> {
 	error?: { code?: string; message?: string };
 }
 
-async function fsEnvelope<T>(path: string, init: RequestInit): Promise<T> {
+async function fsEnvelope<T>(path: string, init: RequestInit, scope?: FsScope): Promise<T> {
 	const method = (init.method ?? 'GET') as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 	const body = init.body === undefined ? undefined : JSON.parse(String(init.body));
-	const res = await request(method, path, { body });
+	const res = await request(method, path, { body, directory: scope?.directory });
 	if (res.error) {
 		const body = res.error as FsEnvelope<unknown> | null;
 		throw new Error(body?.error?.message ?? `FS request failed (HTTP ${res.status})`);
@@ -118,16 +160,20 @@ async function fsEnvelope<T>(path: string, init: RequestInit): Promise<T> {
 	return requireData(envelope.data, 'FS response');
 }
 
-export async function copyFsEntry(from: string, to: string): Promise<FsEntry> {
-	return fsEnvelope<FsEntry>('/api/v1/fs/entries/copy', {
-		method: 'POST',
-		body: JSON.stringify({ from, to }),
-	});
+export async function copyFsEntry(from: string, to: string, scope?: FsScope): Promise<FsEntry> {
+	return fsEnvelope<FsEntry>(
+		'/api/v1/fs/entries/copy',
+		{
+			method: 'POST',
+			body: JSON.stringify({ from, to }),
+		},
+		scope,
+	);
 }
 
-export async function readFsRaw(path: string): Promise<FsRawView> {
+export async function readFsRaw(path: string, scope?: FsScope): Promise<FsRawView> {
 	const params = new URLSearchParams({ path });
-	return fsEnvelope<FsRawView>(`/api/v1/fs/raw?${params.toString()}`, { method: 'GET' });
+	return fsEnvelope<FsRawView>(`/api/v1/fs/raw?${params.toString()}`, { method: 'GET' }, scope);
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -144,12 +190,21 @@ export async function blobToBase64(blob: Blob): Promise<string> {
 	return bytesToBase64(new Uint8Array(buffer));
 }
 
-export async function uploadFsFile(path: string, data: Blob, overwrite = false): Promise<FsEntry> {
+export async function uploadFsFile(
+	path: string,
+	data: Blob,
+	overwrite = false,
+	scope?: FsScope,
+): Promise<FsEntry> {
 	const content_base64 = await blobToBase64(data);
-	return fsEnvelope<FsEntry>('/api/v1/fs/upload', {
-		method: 'POST',
-		body: JSON.stringify({ path, content_base64, overwrite }),
-	});
+	return fsEnvelope<FsEntry>(
+		'/api/v1/fs/upload',
+		{
+			method: 'POST',
+			body: JSON.stringify({ path, content_base64, overwrite }),
+		},
+		scope,
+	);
 }
 
 export function base64ToBlob(contentBase64: string, mime: string): Blob {
@@ -191,6 +246,8 @@ export interface FsContentSearchOptions {
 	wholeWord?: boolean;
 	offset?: number;
 	limit?: number;
+	/** Explicit directory for this search. Defaults to the main connection. */
+	directory?: string;
 }
 
 export async function searchFsContent(
@@ -213,6 +270,7 @@ export async function searchFsContent(
 					limit: options?.limit ?? 100,
 				},
 			},
+			...dirHeaders(options?.directory ? { directory: options.directory } : undefined),
 		}),
 	);
 	const value = requireData(data, 'FS search') as {
@@ -237,6 +295,8 @@ export interface FsReplaceOptions {
 	dryRun?: boolean;
 	targetLine?: number;
 	targetColumn?: number;
+	/** Explicit directory for this replace. Defaults to the main connection. */
+	directory?: string;
 }
 
 export interface FsReplaceFile {
@@ -277,6 +337,7 @@ export async function replaceFsContent(
 				target_line: options?.targetLine ?? null,
 				target_column: options?.targetColumn ?? null,
 			},
+			...dirHeaders(options?.directory ? { directory: options.directory } : undefined),
 		}),
 	);
 	const value = requireData(data, 'FS replace') as {

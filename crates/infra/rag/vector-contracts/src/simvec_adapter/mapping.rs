@@ -80,8 +80,13 @@ impl SimvecVectorStore {
         if let Some(ef_construct) = hnsw.ef_construct {
             config.ef_construct = ef_construct;
         }
-        if let Some(on_disk) = hnsw.on_disk {
-            config.on_disk = Some(on_disk);
+        // The engine keeps graphs in memory and no longer carries the
+        // Qdrant-compat reservation: an explicit setting must fail loudly
+        // instead of looking configured while doing nothing.
+        if hnsw.on_disk.is_some() {
+            return Err(VectorError::InvalidInput(
+                "simvec engine keeps hnsw graphs in memory and does not accept on_disk tuning; omit it or use the qdrant backend".to_string(),
+            ));
         }
         config.validate().map_err(map_engine_error)?;
         Ok(config)

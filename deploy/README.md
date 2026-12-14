@@ -172,7 +172,7 @@ sudo ./deploy/scripts/fetch-components.sh --component code-context --version 0.1
     --root /var/lib/wf/components
 
 # 镜像或离线目录（file:// 与在线同布局；扁平制品目录用 --from-dir）
-sudo ./deploy/scripts/fetch-components.sh --component all --version 0.5.0 \
+sudo ./deploy/scripts/fetch-components.sh --component all --version 0.1.0 \
     --root /var/lib/wf/components --from-dir ./dist/components
 
 # 查看、回退、清理
@@ -181,7 +181,7 @@ sudo ./deploy/scripts/fetch-components.sh --component all --version 0.5.0 \
 ```
 
 `install-server.sh` 可用 `FETCH_COMPONENTS=yes` 加
-`COMPONENT_VERSIONS=code-context=0.1.0,ssh-wrapper=0.5.0` 一次装好；不装也能
+`COMPONENT_VERSIONS=code-context=0.1.0,ssh-wrapper=0.1.0` 一次装好；不装也能
 启动，运行时按配置决定是否允许缺失时自行下载（`auto_install` +
 `component_version`）。
 

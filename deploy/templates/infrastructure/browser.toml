@@ -22,6 +22,7 @@ binary = "ego-browser"                  # absolute path pins it; a bare name is 
 component = "ego-browser"               # component store id; "" disables the store (use "" with a host install)
 # component_version = "0.6.4.33"      # pin a version; omitted follows the store pointer
 require_component = false               # refuse the bare-name fallback
+# auto_install = false                  # fetch the pinned release when it is missing (needs component_version)
 
 # Named browser service for `--ego-server-name`. Absent uses the default
 # service. Set when several profiles or tenants share one machine.

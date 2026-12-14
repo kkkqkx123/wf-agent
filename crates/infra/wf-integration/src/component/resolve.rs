@@ -98,6 +98,95 @@ impl ComponentRequest {
             verify: false,
         }
     }
+
+    /// Request for one configured binary name: the store id, the pinned
+    /// version and the fallback policy come from configuration, while the
+    /// path override follows the configured value itself. An absolute path
+    /// pins the executable; a bare name leaves resolution to the store and
+    /// `PATH` hops. Windows drive spellings count as pinned so a value
+    /// pasted from Windows docs keeps working under WSL interop.
+    pub(crate) fn for_configured_binary(
+        id: &str,
+        version: Option<&str>,
+        binary: &str,
+        require_store: bool,
+        auto_install: bool,
+    ) -> Self {
+        Self {
+            id: id.trim().to_string(),
+            version: version
+                .map(str::trim)
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+            path_override: configured_path_override(binary),
+            fallback_binary: binary.trim().to_string(),
+            require_store,
+            auto_install,
+            verify: super::verify_from_env(),
+        }
+    }
+}
+
+/// Whether a configured binary value pins an executable path. Absolute
+/// paths and Windows drive spellings count as pinned; bare names fall back
+/// to the component store or `PATH`.
+pub(crate) fn is_pinned_binary_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if std::path::Path::new(trimmed).is_absolute() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// Translate a `C:\...` spelling to its WSL interop view when present.
+pub(crate) fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        let trimmed = raw.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            let drive = (bytes[0] as char).to_ascii_lowercase();
+            let tail = trimmed[2..].replace('\\', "/");
+            let candidate = std::path::PathBuf::from(format!("/mnt/{drive}{tail}"));
+            if candidate.is_absolute() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = raw;
+        None
+    }
+}
+
+/// Path override for one configured binary value. A pinned value wins over
+/// the store; a translated WSL view is preferred when it exists, otherwise
+/// the configured spelling itself is kept and validated at resolve time.
+/// Bare names yield no override so the store and `PATH` hops can answer.
+pub(crate) fn configured_path_override(binary: &str) -> Option<std::path::PathBuf> {
+    if !is_pinned_binary_path(binary) {
+        return None;
+    }
+    let trimmed = binary.trim();
+    if let Some(translated) = translate_windows_binary_path(trimmed) {
+        if std::fs::metadata(&translated).is_ok() {
+            return Some(translated);
+        }
+    }
+    Some(std::path::PathBuf::from(trimmed))
 }
 
 /// Resolve the request against the store.
@@ -428,5 +517,36 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("code-context"), "{text}");
         assert!(text.contains("fetch-components.sh"), "{text}");
+    }
+
+    #[test]
+    fn configured_binaries_distinguish_pins_from_bare_names() {
+        assert!(is_pinned_binary_path("/srv/bin/cce"));
+        assert!(is_pinned_binary_path(r"C:\Tools\cce.exe"));
+        assert!(!is_pinned_binary_path("cce"));
+        assert!(!is_pinned_binary_path("  "));
+
+        let bare = ComponentRequest::for_configured_binary("cce-id", None, "cce", false, false);
+        assert_eq!(bare.id, "cce-id");
+        assert!(bare.version.is_none());
+        assert!(bare.path_override.is_none());
+        assert_eq!(bare.fallback_binary, "cce");
+
+        let pinned = ComponentRequest::for_configured_binary(
+            " cce-id ",
+            Some(" 0.1.0 "),
+            " /srv/bin/cce ",
+            true,
+            true,
+        );
+        assert_eq!(pinned.id, "cce-id");
+        assert_eq!(pinned.version.as_deref(), Some("0.1.0"));
+        assert!(pinned.require_store);
+        assert!(pinned.auto_install);
+        assert_eq!(
+            pinned.path_override.as_deref(),
+            Some(std::path::Path::new("/srv/bin/cce"))
+        );
+        assert_eq!(pinned.fallback_binary, "/srv/bin/cce");
     }
 }

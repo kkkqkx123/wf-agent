@@ -7,9 +7,9 @@ pub mod remote_tool;
 pub mod transport;
 
 pub use component::{
-    plugin_component_id, resolve_component, ComponentError, ComponentInstaller, ComponentInventory,
-    ComponentRequest, ComponentSource, ComponentStatus, ComponentStore, InstallRecord,
-    ResolvedComponent,
+    plugin_component_id, resolve_component, validate_component_fields, ComponentError,
+    ComponentInstaller, ComponentInventory, ComponentRequest, ComponentSource, ComponentSpec,
+    ComponentStatus, ComponentStore, InstallRecord, ResolvedComponent,
 };
 
 pub use browser::{

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use wf_types::Metadata;
 
-use crate::component::ComponentRequest;
+use crate::component::ComponentSpec;
 
 /// Default logical MCP server name for the desktop driver.
 pub const DEFAULT_COMPUTER_SERVER_NAME: &str = "computer";
@@ -129,54 +129,6 @@ pub enum ComputerTextMode {
     Never,
 }
 
-/// Whether a configured binary path is an absolute executable path.
-///
-/// Accepts the host form plus the Windows drive-letter form so a value
-/// pasted from Windows docs (`C:\...\cua-driver.exe`) is still treated as
-/// a pinned path instead of a bare name. On Unix the Windows form is
-/// translated to its `/mnt/<drive>/...` counterpart when that file exists,
-/// which is the layout WSL interop exposes for a host install.
-pub(crate) fn is_pinned_binary_path(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if std::path::Path::new(trimmed).is_absolute() {
-        return true;
-    }
-    let bytes = trimmed.as_bytes();
-    bytes.len() > 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/')
-}
-
-pub(crate) fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
-    #[cfg(unix)]
-    {
-        let trimmed = raw.trim();
-        let bytes = trimmed.as_bytes();
-        if bytes.len() > 2
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            let drive = (bytes[0] as char).to_ascii_lowercase();
-            let tail = trimmed[2..].replace('\\', "/");
-            let candidate = std::path::PathBuf::from(format!("/mnt/{drive}{tail}"));
-            if candidate.is_absolute() {
-                return Some(candidate);
-            }
-        }
-        None
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = raw;
-        None
-    }
-}
-
 /// Validated computer-use configuration, mirrored from `[computer]`.
 ///
 /// Transport fields are owned here. The tool-surface fields (`reveal_tools`,
@@ -195,13 +147,11 @@ pub struct ComputerConfig {
     /// Driver executable. An absolute path pins the binary; a bare name is a
     /// fallback used only when the component store cannot answer.
     pub binary: String,
-    /// Component store id providing the driver. Empty disables the store.
-    pub component: String,
-    /// Pinned driver version; absent follows the store pointer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub component_version: Option<String>,
-    /// Refuse the bare-name fallback.
-    pub require_component: bool,
+    /// Which store entry provides the driver, which version is pinned, and
+    /// whether the bare-name fallback is allowed. Serialized flat so the
+    /// configuration layout is unchanged.
+    #[serde(flatten)]
+    pub component: ComponentSpec,
     /// `/mcp` endpoint for the container backend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -270,9 +220,10 @@ impl Default for ComputerConfig {
             required: true,
             backend: ComputerBackend::Desktop,
             binary: DEFAULT_COMPUTER_BINARY.to_string(),
-            component: DEFAULT_COMPUTER_COMPONENT.to_string(),
-            component_version: None,
-            require_component: false,
+            component: ComponentSpec {
+                id: DEFAULT_COMPUTER_COMPONENT.to_string(),
+                ..Default::default()
+            },
             url: None,
             token_env: None,
             token_file: None,
@@ -399,57 +350,12 @@ impl ComputerConfig {
     }
 
     fn validate_component(&self) -> Result<(), String> {
-        let component = self.component.trim();
-        if component.is_empty() {
-            if self.require_component {
-                return Err("computer requireComponent needs a component id to resolve".to_string());
-            }
-            if self.component_version.is_some() {
-                return Err("computer componentVersion needs a component id".to_string());
-            }
-            return Ok(());
-        }
-        crate::component::validate_id(component).map_err(|error| error.to_string())?;
-        if let Some(version) = self.component_version.as_deref() {
-            let trimmed = version.trim();
-            if trimmed.is_empty() {
-                return Err("computer componentVersion must not be blank".to_string());
-            }
-            crate::component::validate_version(trimmed).map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        self.component.validate("computer")
     }
 
     /// Component request describing where the driver executable comes from.
-    pub fn component_request(&self) -> ComponentRequest {
-        let binary = self.binary.trim();
-        let path_override = if is_pinned_binary_path(binary) {
-            if let Some(translated) = translate_windows_binary_path(binary) {
-                if std::fs::metadata(&translated).is_ok() {
-                    Some(translated)
-                } else {
-                    Some(std::path::PathBuf::from(binary))
-                }
-            } else {
-                Some(std::path::PathBuf::from(binary))
-            }
-        } else {
-            None
-        };
-        ComponentRequest {
-            id: self.component.trim().to_string(),
-            version: self
-                .component_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|version| !version.is_empty())
-                .map(str::to_string),
-            path_override,
-            fallback_binary: binary.to_string(),
-            require_store: self.require_component,
-            auto_install: false,
-            verify: crate::component::verify_from_env(),
-        }
+    pub fn component_request(&self) -> crate::component::ComponentRequest {
+        self.component.request(&self.binary)
     }
 
     /// Whether the driver executable must be resolved. The container backend
@@ -620,24 +526,16 @@ mod tests {
 
     #[test]
     fn windows_drive_paths_count_as_pinned() {
-        assert!(is_pinned_binary_path(
-            r"C:\Users\Administrator\cua-driver.exe"
-        ));
-        assert!(is_pinned_binary_path(
-            "C:/Users/Administrator/cua-driver.exe"
-        ));
-        assert!(is_pinned_binary_path(
-            "/mnt/c/Users/Administrator/cua-driver.exe"
-        ));
-        assert!(!is_pinned_binary_path("cua-driver"));
-        assert!(!is_pinned_binary_path("  "));
         let request = ComputerConfig {
             binary: r"C:\Users\Administrator\cua-driver.exe".to_string(),
-            component: String::new(),
+            component: crate::component::ComponentSpec::default(),
             ..ComputerConfig::default()
         }
         .component_request();
         assert!(request.path_override.is_some());
+        let request = ComputerConfig::default().component_request();
+        assert!(request.path_override.is_none());
+        assert_eq!(request.fallback_binary, "cua-driver");
     }
 
     #[test]

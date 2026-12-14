@@ -21,6 +21,7 @@ binary = "cua-driver"                   # absolute path pins it; a bare name is 
 component = "cua-driver"                # component store id; "" disables the store (use "" with a host install)
 # component_version = "0.73.7"        # pin a version; omitted follows the store pointer
 require_component = false               # refuse the bare-name fallback
+# auto_install = false                  # fetch the pinned release when it is missing (needs component_version)
 
 # Container transport: connect to an already-running /mcp endpoint.
 # The framework only connects; it never provisions the desktop, image,

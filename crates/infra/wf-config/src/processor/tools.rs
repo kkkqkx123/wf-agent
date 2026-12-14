@@ -237,14 +237,9 @@ pub struct CodeContextConfigInput {
     pub transport_mode: Option<String>,
     pub base_url: Option<String>,
     pub managed_binary: Option<String>,
-    /// Component store id providing the managed binary.
-    pub component: Option<String>,
-    /// Version pinned for the managed binary; absent follows the store.
-    pub component_version: Option<String>,
-    /// Refuse the bare-name fallback.
-    pub require_component: Option<bool>,
-    /// Fetch the release at startup when the component is missing.
-    pub auto_install: Option<bool>,
+    /// Which store entry provides the managed binary and how it resolves.
+    #[serde(flatten)]
+    pub component_keys: ComponentKeysInput,
     pub managed_port: Option<u16>,
     pub managed_startup_timeout_ms: Option<u64>,
     pub managed_max_restarts: Option<u32>,
@@ -296,7 +291,23 @@ fn parse_transport_mode(raw: Option<&str>) -> ConfigResult<wf_integration::Trans
     }
 }
 
-/// Component keys shared by both integrating sections. A blank component id
+/// Raw component keys shared by every section that spawns an external
+/// binary. Embedded flat so the `tools.toml` layout keeps the four plain
+/// keys (`component`, `component_version`, `require_component`,
+/// `auto_install`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComponentKeysInput {
+    /// Component store id providing the binary.
+    pub component: Option<String>,
+    /// Version pinned for the binary; absent follows the store.
+    pub component_version: Option<String>,
+    /// Refuse the bare-name fallback.
+    pub require_component: Option<bool>,
+    /// Fetch the release at startup when the component is missing.
+    pub auto_install: Option<bool>,
+}
+
+/// Component keys shared by every integrating section. A blank component id
 /// disables the store, which is the documented way to keep resolving by bare
 /// name; every other component key then has nothing to attach to.
 fn validate_component_keys(
@@ -306,36 +317,14 @@ fn validate_component_keys(
     require: Option<bool>,
     auto_install: Option<bool>,
 ) -> ConfigResult<()> {
-    let declared = component.is_some();
-    let component = component.map(str::trim).unwrap_or("");
-    if !component.is_empty() {
-        wf_integration::component::validate_id(component)
-            .map_err(|error| ConfigError::Validation(format!("{section} {error}")))?;
-    }
-    if let Some(version) = version {
-        let trimmed = version.trim();
-        if trimmed.is_empty() {
-            return Err(ConfigError::Validation(format!(
-                "{section} componentVersion must not be blank"
-            )));
-        }
-        wf_integration::component::validate_version(trimmed)
-            .map_err(|error| ConfigError::Validation(format!("{section} {error}")))?;
-    }
-    // An absent id keeps the section default; a declared blank id disables the
-    // store, and then the other component keys have nothing to attach to.
-    let disabled = declared && component.is_empty();
-    if disabled && (require == Some(true) || version.is_some() || auto_install == Some(true)) {
-        return Err(ConfigError::Validation(format!(
-            "{section} component keys need a component id; omit them to keep the bare-name fallback"
-        )));
-    }
-    if auto_install == Some(true) && version.is_none_or(|value| value.trim().is_empty()) {
-        return Err(ConfigError::Validation(format!(
-            "{section} autoInstall needs componentVersion: the release to fetch must be explicit"
-        )));
-    }
-    Ok(())
+    wf_integration::component::validate_component_fields(
+        section,
+        component,
+        version,
+        require,
+        auto_install,
+    )
+    .map_err(ConfigError::Validation)
 }
 
 pub fn validate_code_context_config(input: &CodeContextConfigInput) -> ConfigResult<()> {
@@ -344,10 +333,10 @@ pub fn validate_code_context_config(input: &CodeContextConfigInput) -> ConfigRes
     let mode = parse_transport_mode(input.transport_mode.as_deref())?;
     validate_component_keys(
         "code-context",
-        input.component.as_deref(),
-        input.component_version.as_deref(),
-        input.require_component,
-        input.auto_install,
+        input.component_keys.component.as_deref(),
+        input.component_keys.component_version.as_deref(),
+        input.component_keys.require_component,
+        input.component_keys.auto_install,
     )?;
     if enabled {
         match mode {
@@ -461,20 +450,13 @@ pub fn transform_code_context_config(
                     (!trimmed.is_empty()).then(|| trimmed.to_string())
                 })
                 .unwrap_or(defaults.transport.managed_binary),
-            component: input
-                .component
-                .map(|id| id.trim().to_string())
-                .unwrap_or(defaults.transport.component),
-            component_version: input.component_version.and_then(|version| {
-                let trimmed = version.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_string())
-            }),
-            require_component: input
-                .require_component
-                .unwrap_or(defaults.transport.require_component),
-            auto_install: input
-                .auto_install
-                .unwrap_or(defaults.transport.auto_install),
+            component: wf_integration::ComponentSpec::from_options(
+                input.component_keys.component,
+                input.component_keys.component_version,
+                input.component_keys.require_component,
+                input.component_keys.auto_install,
+                &defaults.transport.component.id,
+            ),
             managed_port: input
                 .managed_port
                 .unwrap_or(defaults.transport.managed_port),
@@ -543,14 +525,9 @@ pub struct RemoteToolMcpConfigInput {
 pub struct RemoteToolConfigInput {
     pub enabled: Option<bool>,
     pub binary: Option<String>,
-    /// Component store id providing the CLI.
-    pub component: Option<String>,
-    /// Version pinned for the CLI; absent follows the store.
-    pub component_version: Option<String>,
-    /// Refuse the bare-name fallback.
-    pub require_component: Option<bool>,
-    /// Fetch the release at startup when the component is missing.
-    pub auto_install: Option<bool>,
+    /// Which store entry provides the CLI and how it resolves.
+    #[serde(flatten)]
+    pub component_keys: ComponentKeysInput,
     pub default_connection: Option<String>,
     pub allowed_connections: Option<Vec<String>>,
     pub timeout_ms: Option<u64>,
@@ -567,10 +544,10 @@ pub struct RemoteToolConfigInput {
 pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResult<()> {
     validate_component_keys(
         "remote-tool",
-        input.component.as_deref(),
-        input.component_version.as_deref(),
-        input.require_component,
-        input.auto_install,
+        input.component_keys.component.as_deref(),
+        input.component_keys.component_version.as_deref(),
+        input.component_keys.require_component,
+        input.component_keys.auto_install,
     )?;
     if let Some(binary) = input.binary.as_deref() {
         if binary.trim().is_empty() {
@@ -714,15 +691,13 @@ pub fn transform_remote_tool_config(
     let config = wf_integration::RemoteToolConfig {
         enabled: input.enabled.unwrap_or(false),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
-        component: input
-            .component
-            .map(|id| id.trim().to_string())
-            .unwrap_or(defaults.component),
-        component_version: blank_to_none(input.component_version),
-        require_component: input
-            .require_component
-            .unwrap_or(defaults.require_component),
-        auto_install: input.auto_install.unwrap_or(defaults.auto_install),
+        component: wf_integration::ComponentSpec::from_options(
+            input.component_keys.component,
+            input.component_keys.component_version,
+            input.component_keys.require_component,
+            input.component_keys.auto_install,
+            &defaults.component.id,
+        ),
         default_connection: blank_to_none(input.default_connection),
         allowed_connections: input
             .allowed_connections
@@ -822,9 +797,9 @@ pub struct ComputerConfigInput {
     /// Transport: `desktop` spawns the driver, `container` connects to a URL.
     pub backend: Option<String>,
     pub binary: Option<String>,
-    pub component: Option<String>,
-    pub component_version: Option<String>,
-    pub require_component: Option<bool>,
+    /// Which store entry provides the driver and how it resolves.
+    #[serde(flatten)]
+    pub component_keys: ComponentKeysInput,
     /// MCP `/mcp` endpoint for the container backend.
     pub url: Option<String>,
     pub token_env: Option<String>,
@@ -900,10 +875,10 @@ fn parse_computer_text_mode(value: Option<&str>) -> Option<wf_integration::Compu
 pub fn validate_computer_config(input: &ComputerConfigInput) -> ConfigResult<()> {
     validate_component_keys(
         "computer",
-        input.component.as_deref(),
-        input.component_version.as_deref(),
-        input.require_component,
-        None,
+        input.component_keys.component.as_deref(),
+        input.component_keys.component_version.as_deref(),
+        input.component_keys.require_component,
+        input.component_keys.auto_install,
     )?;
     if input.backend.is_some() && parse_computer_backend(input.backend.as_deref()).is_none() {
         return Err(ConfigError::Validation(
@@ -993,14 +968,13 @@ pub fn transform_computer_config(
         required: input.required.unwrap_or(defaults.required),
         backend: parse_computer_backend(input.backend.as_deref()).unwrap_or(defaults.backend),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
-        component: input
-            .component
-            .map(|id| id.trim().to_string())
-            .unwrap_or(defaults.component),
-        component_version: blank_to_none(input.component_version),
-        require_component: input
-            .require_component
-            .unwrap_or(defaults.require_component),
+        component: wf_integration::ComponentSpec::from_options(
+            input.component_keys.component,
+            input.component_keys.component_version,
+            input.component_keys.require_component,
+            input.component_keys.auto_install,
+            &defaults.component.id,
+        ),
         url: blank_to_none(input.url),
         token_env: blank_to_none(input.token_env),
         token_file: blank_to_none(input.token_file),
@@ -1047,9 +1021,9 @@ pub struct BrowserConfigInput {
     pub enabled: Option<bool>,
     pub required: Option<bool>,
     pub binary: Option<String>,
-    pub component: Option<String>,
-    pub component_version: Option<String>,
-    pub require_component: Option<bool>,
+    /// Which store entry provides the executable and how it resolves.
+    #[serde(flatten)]
+    pub component_keys: ComponentKeysInput,
     /// Named browser service for `--ego-server-name`. Absent uses the
     /// default service.
     pub server_name: Option<String>,
@@ -1075,10 +1049,10 @@ fn parse_browser_grant_scope(value: Option<&str>) -> Option<wf_integration::Brow
 pub fn validate_browser_config(input: &BrowserConfigInput) -> ConfigResult<()> {
     validate_component_keys(
         "browser",
-        input.component.as_deref(),
-        input.component_version.as_deref(),
-        input.require_component,
-        None,
+        input.component_keys.component.as_deref(),
+        input.component_keys.component_version.as_deref(),
+        input.component_keys.require_component,
+        input.component_keys.auto_install,
     )?;
     if input.grant_scope.is_some()
         && parse_browser_grant_scope(input.grant_scope.as_deref()).is_none()
@@ -1133,14 +1107,13 @@ pub fn transform_browser_config(
         enabled: input.enabled.unwrap_or(false),
         required: input.required.unwrap_or(defaults.required),
         binary: blank_to_none(input.binary).unwrap_or(defaults.binary),
-        component: input
-            .component
-            .map(|id| id.trim().to_string())
-            .unwrap_or(defaults.component),
-        component_version: blank_to_none(input.component_version),
-        require_component: input
-            .require_component
-            .unwrap_or(defaults.require_component),
+        component: wf_integration::ComponentSpec::from_options(
+            input.component_keys.component,
+            input.component_keys.component_version,
+            input.component_keys.require_component,
+            input.component_keys.auto_install,
+            &defaults.component.id,
+        ),
         server_name: blank_to_none(input.server_name),
         grant_scope: parse_browser_grant_scope(input.grant_scope.as_deref())
             .unwrap_or(defaults.grant_scope),
@@ -1387,23 +1360,26 @@ mod tests {
     #[test]
     fn component_keys_are_validated_for_both_sections() {
         let config = transform_code_context_config(CodeContextConfigInput::default()).unwrap();
-        assert_eq!(config.transport.component, "code-context");
+        assert_eq!(config.transport.component.id, "code-context");
         assert_eq!(config.transport.managed_binary, "cce");
-        assert!(!config.transport.require_component);
-        assert!(!config.transport.auto_install);
+        assert!(!config.transport.component.require_store);
+        assert!(!config.transport.component.auto_install);
 
         let pinned = transform_code_context_config(CodeContextConfigInput {
             enabled: Some(true),
             transport_mode: Some("managed".into()),
-            component_version: Some("0.1.0".into()),
-            require_component: Some(true),
-            auto_install: Some(true),
+            component_keys: ComponentKeysInput {
+                component_version: Some("0.1.0".into()),
+                require_component: Some(true),
+                auto_install: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(pinned.transport.component_version.as_deref(), Some("0.1.0"));
-        assert!(pinned.transport.require_component);
-        assert!(pinned.transport.auto_install);
+        assert_eq!(pinned.transport.component.version.as_deref(), Some("0.1.0"));
+        assert!(pinned.transport.component.require_store);
+        assert!(pinned.transport.component.auto_install);
         assert_eq!(
             pinned.transport.component_request().version.as_deref(),
             Some("0.1.0")
@@ -1411,20 +1387,32 @@ mod tests {
 
         let cases = [
             CodeContextConfigInput {
-                component: Some("  ".into()),
-                require_component: Some(true),
+                component_keys: ComponentKeysInput {
+                    component: Some("  ".into()),
+                    require_component: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             CodeContextConfigInput {
-                auto_install: Some(true),
+                component_keys: ComponentKeysInput {
+                    auto_install: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             CodeContextConfigInput {
-                component_version: Some("   ".into()),
+                component_keys: ComponentKeysInput {
+                    component_version: Some("   ".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             CodeContextConfigInput {
-                component: Some("../escape".into()),
+                component_keys: ComponentKeysInput {
+                    component: Some("../escape".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ];
@@ -1436,9 +1424,61 @@ mod tests {
         }
 
         let remote = transform_remote_tool_config(RemoteToolConfigInput::default()).unwrap();
-        assert_eq!(remote.component, "ssh-wrapper");
+        assert_eq!(remote.component.id, "ssh-wrapper");
         assert!(transform_remote_tool_config(RemoteToolConfigInput {
-            auto_install: Some(true),
+            component_keys: ComponentKeysInput {
+                auto_install: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn desktop_and_browser_forward_auto_install() {
+        let computer = transform_computer_config(ComputerConfigInput {
+            component_keys: ComponentKeysInput {
+                component_version: Some("0.73.7".into()),
+                auto_install: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(computer.component.auto_install);
+        assert_eq!(
+            computer.component_request().version.as_deref(),
+            Some("0.73.7")
+        );
+        assert!(transform_computer_config(ComputerConfigInput {
+            component_keys: ComponentKeysInput {
+                auto_install: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .is_err());
+
+        let browser = transform_browser_config(BrowserConfigInput {
+            component_keys: ComponentKeysInput {
+                component_version: Some("0.6.4.33".into()),
+                auto_install: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(browser.component.auto_install);
+        assert_eq!(
+            browser.component_request().version.as_deref(),
+            Some("0.6.4.33")
+        );
+        assert!(transform_browser_config(BrowserConfigInput {
+            component_keys: ComponentKeysInput {
+                auto_install: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .is_err());
@@ -1488,7 +1528,8 @@ mod tests {
         assert!(config.required);
         assert_eq!(config.backend, wf_integration::ComputerBackend::Desktop);
         assert_eq!(config.server_name, "computer");
-        assert_eq!(config.component, "cua-driver");
+        assert_eq!(config.component.id, "cua-driver");
+        assert!(!config.component.auto_install);
 
         assert!(transform_computer_config(ComputerConfigInput {
             backend: Some("carrier-pigeon".into()),
@@ -1523,7 +1564,8 @@ mod tests {
         assert!(!config.enabled);
         assert!(config.required);
         assert_eq!(config.binary, "ego-browser");
-        assert_eq!(config.component, "ego-browser");
+        assert_eq!(config.component.id, "ego-browser");
+        assert!(!config.component.auto_install);
         assert_eq!(
             config.grant_scope,
             wf_integration::BrowserGrantScope::PerCall

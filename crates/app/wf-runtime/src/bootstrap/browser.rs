@@ -98,7 +98,7 @@ async fn resolve_binary(config: &BrowserConfig) -> Result<String, BrowserError> 
     let resolved = super::component::resolve_for(config.component_request())
         .await
         .map_err(|detail| BrowserError::ComponentUnavailable {
-            id: config.component.trim().to_string(),
+            id: config.component.id.trim().to_string(),
             detail,
         })?;
     if let Some(expected) = resolved.requested_version.as_deref() {
@@ -165,7 +165,7 @@ mod tests {
                 enabled: true,
                 required: false,
                 binary: "/nonexistent/ego-browser".to_string(),
-                component: String::new(),
+                component: wf_integration::ComponentSpec::default(),
                 ..BrowserConfig::default()
             },
             &readiness,
@@ -188,7 +188,7 @@ mod tests {
             enabled: true,
             required: true,
             binary: "/nonexistent/ego-browser".to_string(),
-            component: String::new(),
+            component: wf_integration::ComponentSpec::default(),
             ..BrowserConfig::default()
         })
         .await;

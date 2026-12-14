@@ -79,7 +79,7 @@
 # enabled = false
 # binary = "ssh-wrapper"                 # absolute path pins the binary; a bare name only falls back
 # component = "ssh-wrapper"
-# component_version = "0.5.0"
+# component_version = "0.1.0"
 # require_component = true
 # auto_install = true                    # needs component_version
 # default_connection = "box"             # used when a call names none
@@ -121,6 +121,9 @@
 # binary = "cua-driver"                 # absolute path pins it; bare name only falls back
                                         # WSL vs Windows host: "/mnt/c/.../bin/cua-driver.exe" (`C:\...` accepted)
 # component = "cua-driver"              # component store id; "" disables the store
+# component_version = "0.73.7"          # pin a version; omitted follows the store pointer
+# require_component = false             # true refuses the bare-name fallback
+# auto_install = false                  # true fetches the pinned release when missing (needs component_version)
 # required = true                       # true fails startup; false degrades with a reason
 # url = "http://127.0.0.1:9000/mcp"     # container only: already-running /mcp endpoint
 # token_env = "CUA_DRIVER_TOKEN"        # container only: env var holding the bearer token
@@ -148,7 +151,10 @@
 # enabled = false
 # required = true                       # true fails startup; false degrades with a reason
 # binary = "ego-browser"                # absolute path pins it; bare name only falls back
-# component = "ego-browser"
+# component = "ego-browser"             # component store id; "" disables the store
+# component_version = "0.6.4.33"        # pin a version; omitted follows the store pointer
+# require_component = false             # true refuses the bare-name fallback
+# auto_install = false                  # true fetches the pinned release when missing (needs component_version)
 # grant_scope = "per_call"
 # call_timeout_ms = 60000
 # startup_timeout_ms = 15000

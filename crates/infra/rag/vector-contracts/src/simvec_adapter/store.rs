@@ -196,8 +196,10 @@ impl VectorStorage for SimvecVectorStore {
             if let Some(hnsw) = &spec.hnsw {
                 config = config.with_hnsw(Self::map_hnsw(hnsw)?);
             }
-            if let Some(on_disk_payload) = spec.on_disk_payload {
-                config = config.with_on_disk_payload(on_disk_payload);
+            if spec.on_disk_payload.is_some() {
+                return Err(VectorError::InvalidInput(
+                    "simvec engine keeps payloads in memory and does not accept on_disk_payload; omit it or use the qdrant backend".to_string(),
+                ));
             }
             self.engine
                 .create_collection(&spec.name, &config)
@@ -238,10 +240,7 @@ impl VectorStorage for SimvecVectorStore {
         if let Some(hnsw) = &spec.hnsw {
             let requested = Self::map_hnsw(hnsw)?;
             if let simvec::IndexConfig::Hnsw(current) = &existing.index {
-                if current.m != requested.m
-                    || current.ef_construct != requested.ef_construct
-                    || current.on_disk != requested.on_disk
-                {
+                if current.m != requested.m || current.ef_construct != requested.ef_construct {
                     return Err(VectorError::InvalidInput(format!(
                         "collection '{}' uses different hnsw tuning, recreate it",
                         spec.name

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::component::ComponentRequest;
+use crate::component::ComponentSpec;
 
 /// Default browser executable, resolved through the component store before
 /// falling back to `PATH`.
@@ -62,13 +62,11 @@ pub struct BrowserConfig {
     /// Browser executable. An absolute path pins the binary; a bare name is
     /// a fallback used only when the component store cannot answer.
     pub binary: String,
-    /// Component store id providing the executable. Empty disables the store.
-    pub component: String,
-    /// Pinned executable version; absent follows the store pointer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub component_version: Option<String>,
-    /// Refuse the bare-name fallback.
-    pub require_component: bool,
+    /// Which store entry provides the executable, which version is pinned,
+    /// and whether the bare-name fallback is allowed. Serialized flat so the
+    /// configuration layout is unchanged.
+    #[serde(flatten)]
+    pub component: ComponentSpec,
     /// Named browser service for `--ego-server-name`. Absent uses the
     /// default service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,9 +89,10 @@ impl Default for BrowserConfig {
             enabled: false,
             required: true,
             binary: DEFAULT_BROWSER_BINARY.to_string(),
-            component: DEFAULT_BROWSER_COMPONENT.to_string(),
-            component_version: None,
-            require_component: false,
+            component: ComponentSpec {
+                id: DEFAULT_BROWSER_COMPONENT.to_string(),
+                ..Default::default()
+            },
             server_name: None,
             grant_scope: BrowserGrantScope::PerCall,
             call_timeout_ms: DEFAULT_BROWSER_CALL_TIMEOUT_MS,
@@ -143,102 +142,12 @@ impl BrowserConfig {
     }
 
     fn validate_component(&self) -> Result<(), String> {
-        let component = self.component.trim();
-        if component.is_empty() {
-            if self.require_component {
-                return Err("browser requireComponent needs a component id to resolve".to_string());
-            }
-            if self.component_version.is_some() {
-                return Err("browser componentVersion needs a component id".to_string());
-            }
-            return Ok(());
-        }
-        crate::component::validate_id(component).map_err(|error| error.to_string())?;
-        if let Some(version) = self.component_version.as_deref() {
-            let trimmed = version.trim();
-            if trimmed.is_empty() {
-                return Err("browser componentVersion must not be blank".to_string());
-            }
-            crate::component::validate_version(trimmed).map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        self.component.validate("browser")
     }
 
     /// Component request describing where the browser executable comes from.
-    pub fn component_request(&self) -> ComponentRequest {
-        let binary = self.binary.trim();
-        let path_override = if is_pinned_binary_path(binary) {
-            if let Some(translated) = translate_windows_binary_path(binary) {
-                if std::fs::metadata(&translated).is_ok() {
-                    Some(translated)
-                } else {
-                    Some(std::path::PathBuf::from(binary))
-                }
-            } else {
-                Some(std::path::PathBuf::from(binary))
-            }
-        } else {
-            None
-        };
-        ComponentRequest {
-            id: self.component.trim().to_string(),
-            version: self
-                .component_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|version| !version.is_empty())
-                .map(str::to_string),
-            path_override,
-            fallback_binary: binary.to_string(),
-            require_store: self.require_component,
-            auto_install: false,
-            verify: crate::component::verify_from_env(),
-        }
-    }
-}
-
-/// Whether the configured binary pins an executable path. Absolute paths
-/// and Windows drive spellings count as pinned; bare names fall back to
-/// the component store or `PATH`.
-fn is_pinned_binary_path(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if std::path::Path::new(trimmed).is_absolute() {
-        return true;
-    }
-    let bytes = trimmed.as_bytes();
-    bytes.len() > 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/')
-}
-
-/// Translate a `C:\...` spelling to its WSL interop view when present.
-fn translate_windows_binary_path(raw: &str) -> Option<std::path::PathBuf> {
-    #[cfg(unix)]
-    {
-        let trimmed = raw.trim();
-        let bytes = trimmed.as_bytes();
-        if bytes.len() > 2
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            let drive = (bytes[0] as char).to_ascii_lowercase();
-            let tail = trimmed[2..].replace('\\', "/");
-            let candidate = std::path::PathBuf::from(format!("/mnt/{drive}{tail}"));
-            if candidate.is_absolute() {
-                return Some(candidate);
-            }
-        }
-        None
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = raw;
-        None
+    pub fn component_request(&self) -> crate::component::ComponentRequest {
+        self.component.request(&self.binary)
     }
 }
 
@@ -288,7 +197,7 @@ mod tests {
         let request = BrowserConfig {
             binary: r"C:\Users\Administrator\.local\share\ego\active_version_dir\ego-browser.exe"
                 .to_string(),
-            component: String::new(),
+            component: crate::component::ComponentSpec::default(),
             ..BrowserConfig::default()
         }
         .component_request();

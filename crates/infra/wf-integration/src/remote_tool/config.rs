@@ -7,8 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::mcp::RemoteToolMcpConfig;
-use crate::component::ComponentRequest;
-use std::path::{Path, PathBuf};
+use crate::component::ComponentSpec;
 
 /// Default per-call timeout (milliseconds) when neither the caller nor the
 /// config supplies one. Matches the surrounding external-service default.
@@ -28,16 +27,11 @@ pub struct RemoteToolConfig {
     /// ssh-wrapper executable. An absolute path pins the binary; a bare name
     /// is only a fallback when the component store cannot answer.
     pub binary: String,
-    /// Component store id providing the binary. Empty disables the store.
-    pub component: String,
-    /// Version pinned by configuration; absent follows the store pointer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub component_version: Option<String>,
-    /// Refuse the bare-name fallback: the binary must come from the store or
-    /// an absolute configured path.
-    pub require_component: bool,
-    /// Fetch the release at startup when the component is not installed yet.
-    pub auto_install: bool,
+    /// Which store entry provides the binary, which version is pinned, and
+    /// whether the bare-name fallback is allowed. Serialized flat so the
+    /// configuration layout is unchanged.
+    #[serde(flatten)]
+    pub component: ComponentSpec,
     /// Default connection name used when a call names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_connection: Option<String>,
@@ -80,10 +74,10 @@ impl Default for RemoteToolConfig {
         Self {
             enabled: false,
             binary: "ssh-wrapper".to_string(),
-            component: crate::component::SSH_WRAPPER_COMPONENT.to_string(),
-            component_version: None,
-            require_component: false,
-            auto_install: false,
+            component: ComponentSpec {
+                id: crate::component::SSH_WRAPPER_COMPONENT.to_string(),
+                ..Default::default()
+            },
             default_connection: None,
             allowed_connections: None,
             timeout_ms: DEFAULT_REMOTE_TOOL_TIMEOUT_MS,
@@ -105,41 +99,7 @@ impl RemoteToolConfig {
         if self.binary.trim().is_empty() {
             return Err("remote-tool binary must not be blank".to_string());
         }
-        let component = self.component.trim();
-        if component.is_empty() {
-            if self.require_component {
-                return Err(
-                    "remote-tool requireComponent needs a component id to resolve".to_string(),
-                );
-            }
-            if self.component_version.is_some() || self.auto_install {
-                return Err(
-                    "remote-tool componentVersion and autoInstall need a component id".to_string(),
-                );
-            }
-        } else {
-            crate::component::validate_id(component).map_err(|error| error.to_string())?;
-        }
-        if let Some(version) = self.component_version.as_deref() {
-            let trimmed = version.trim();
-            if trimmed.is_empty() {
-                return Err("remote-tool componentVersion must not be blank".to_string());
-            }
-            crate::component::validate_version(trimmed).map_err(|error| error.to_string())?;
-        }
-        if self.auto_install {
-            let pinned = self
-                .component_version
-                .as_deref()
-                .is_some_and(|version| !version.trim().is_empty());
-            if !pinned {
-                return Err(
-                    "remote-tool autoInstall needs componentVersion: the release to fetch must be \
-                     explicit"
-                        .to_string(),
-                );
-            }
-        }
+        self.component.validate("remote-tool")?;
         if self.timeout_ms < 1 {
             return Err("remote-tool timeoutMs must be at least 1".to_string());
         }
@@ -178,25 +138,8 @@ impl RemoteToolConfig {
     /// Component request describing this configuration: which store entry to
     /// resolve, which version is pinned, and whether the bare-name fallback
     /// is allowed.
-    pub fn component_request(&self) -> ComponentRequest {
-        let binary = self.binary.trim();
-        let path_override = Path::new(binary)
-            .is_absolute()
-            .then(|| PathBuf::from(binary));
-        ComponentRequest {
-            id: self.component.trim().to_string(),
-            version: self
-                .component_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|version| !version.is_empty())
-                .map(str::to_string),
-            path_override,
-            fallback_binary: binary.to_string(),
-            require_store: self.require_component,
-            auto_install: self.auto_install,
-            verify: crate::component::verify_from_env(),
-        }
+    pub fn component_request(&self) -> crate::component::ComponentRequest {
+        self.component.request(&self.binary)
     }
 
     /// Whether `tool_id` stays local even when proxy mode is enabled.

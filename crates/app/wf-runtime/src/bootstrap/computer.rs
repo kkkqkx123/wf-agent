@@ -222,7 +222,7 @@ async fn resolve_binary(config: &ComputerConfig) -> Result<String, ComputerError
     let resolved = super::component::resolve_for(config.component_request())
         .await
         .map_err(|detail| ComputerError::ComponentUnavailable {
-            id: config.component.trim().to_string(),
+            id: config.component.id.trim().to_string(),
             detail,
         })?;
     if let Some(expected) = resolved.requested_version.as_deref() {
@@ -291,7 +291,7 @@ mod tests {
                 enabled: true,
                 required: false,
                 binary: "/nonexistent/cua-driver".to_string(),
-                component: String::new(),
+                component: wf_integration::ComponentSpec::default(),
                 ..ComputerConfig::default()
             },
             &readiness,
@@ -318,7 +318,7 @@ mod tests {
             enabled: true,
             required: true,
             binary: "/nonexistent/cua-driver".to_string(),
-            component: String::new(),
+            component: wf_integration::ComponentSpec::default(),
             ..ComputerConfig::default()
         })
         .await;

@@ -720,3 +720,36 @@ fn named_collection_round_trips_through_contracts() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn disk_tuning_is_rejected_instead_of_silently_ignored() {
+    let dir = std::env::temp_dir().join(format!(
+        "vector-contracts-simvec-no-disk-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    let store = SimvecVectorStore::open(&dir).expect("open store");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let spec = CollectionSpec::new("disk-kb", 3)
+            .with_hnsw(crate::types::HnswConfig::new().with_on_disk(true));
+        assert!(matches!(
+            store.ensure_collection(&spec).await,
+            Err(VectorError::InvalidInput(_))
+        ));
+        let spec = CollectionSpec::new("disk-payload-kb", 3).with_on_disk_payload(true);
+        assert!(matches!(
+            store.ensure_collection(&spec).await,
+            Err(VectorError::InvalidInput(_))
+        ));
+        let plain = CollectionSpec::new("mem-kb", 3);
+        assert!(store.ensure_collection(&plain).await.expect("ensure"));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

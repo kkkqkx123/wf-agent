@@ -67,10 +67,19 @@ function toCheckpoint(d: CheckpointDoc, index: number): Checkpoint {
 export async function listCheckpoints(params?: {
 	limit?: number;
 	offset?: number;
+	entityId?: string;
+	entityType?: string;
 }): Promise<PageResult<Checkpoint>> {
 	const data = await call<CheckpointPage | CheckpointDoc[]>(
 		client.GET('/api/v1/checkpoints', {
-			params: { query: { limit: params?.limit, offset: params?.offset } },
+			params: {
+				query: {
+					limit: params?.limit,
+					offset: params?.offset,
+					entity_id: params?.entityId,
+					entity_type: params?.entityType,
+				},
+			},
 		}),
 	);
 	const page = extractPage<CheckpointDoc>(data);

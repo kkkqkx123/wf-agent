@@ -15,6 +15,8 @@
 		trailing?: Snippet;
 		/** Raised when the status selection changes so callers can refetch. */
 		onstatuschange?: (value: string) => void;
+		/** Raised on commit (Enter or blur) so callers can refetch server-side. */
+		onquerychange?: (value: string) => void;
 	}
 
 	let {
@@ -25,6 +27,7 @@
 		class: className = '',
 		trailing,
 		onstatuschange,
+		onquerychange,
 	}: Props = $props();
 </script>
 
@@ -35,7 +38,12 @@
 			size={14}
 			class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 		/>
-		<Input bind:value={query} {placeholder} class="pl-8" />
+		<Input
+			bind:value={query}
+			{placeholder}
+			class="pl-8"
+			onchange={(event: Event) => onquerychange?.((event.currentTarget as HTMLInputElement).value)}
+		/>
 	</div>
 	<Select
 		bind:value={status}

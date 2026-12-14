@@ -96,10 +96,21 @@ function toDiagnosticFromHealth(h: HealthDto): Diagnostic[] {
 export async function listEvents(params?: {
 	limit?: number;
 	cursor?: string;
+	executionId?: string;
+	workflowId?: string;
+	agentLoopId?: string;
 }): Promise<CursorPageResult<EventRecord>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/events', {
-			params: { query: params ?? {} },
+			params: {
+				query: {
+					limit: params?.limit,
+					cursor: params?.cursor,
+					execution_id: params?.executionId,
+					workflow_id: params?.workflowId,
+					agent_loop_id: params?.agentLoopId,
+				},
+			},
 		}),
 	);
 	const page = extractCursorPage<EventDto>(data);

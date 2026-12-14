@@ -163,7 +163,7 @@ export function registerExecutions(router: MockRouter): void {
 	router.on('GET', '/api/v1/executions/{id}/audit/timeline', () => {
 		return camelToSnakeDeep(executionTimeline);
 	});
-	router.on('GET', '/api/v1/unified-executions', (_p, query) => {
+	const unifiedRows = (query: Record<string, unknown>) => {
 		const unified = [
 			...executions.map((e) => ({
 				execution_id: e.id,
@@ -193,13 +193,26 @@ export function registerExecutions(router: MockRouter): void {
 		const status = typeof query.status === 'string' ? query.status : null;
 		const executionType = typeof query.execution_type === 'string' ? query.execution_type : null;
 		const definitionId = typeof query.definition_id === 'string' ? query.definition_id : null;
-		const filtered = unified.filter(
+		const sessionShape = typeof query.session_shape === 'string' ? query.session_shape : null;
+		const startedFrom =
+			query.started_from == null || query.started_from === '' ? null : Number(query.started_from);
+		const startedTo =
+			query.started_to == null || query.started_to === '' ? null : Number(query.started_to);
+		return unified.filter(
 			(e) =>
 				(!status || e.status === status) &&
 				(!executionType || e.execution_type === executionType) &&
-				(!definitionId || e.definition_id === definitionId),
+				(!definitionId || e.definition_id === definitionId) &&
+				(!sessionShape || e.session_shape === sessionShape) &&
+				(startedFrom == null || e.start_time >= startedFrom) &&
+				(startedTo == null || e.start_time <= startedTo),
 		);
-		return cursorPageView(filtered, +(query.limit ?? 50), query.cursor);
+	};
+	router.on('GET', '/api/v1/unified-executions', (_p, query) => {
+		return cursorPageView(unifiedRows(query), +(query.limit ?? 50), query.cursor);
+	});
+	router.on('GET', '/api/v1/unified-executions/count', (_p, query) => {
+		return { count: unifiedRows(query).length };
 	});
 	router.on('GET', '/api/v1/unified-executions/{id}', (params) => {
 		const workflow = executions.find((e) => e.id === params.id);

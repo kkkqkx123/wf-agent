@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
@@ -7,6 +7,7 @@
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 
@@ -17,6 +18,7 @@
 	} from '#lib/services/checkpoints';
 	import type { Approval, Checkpoint } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { OffsetPagedList } from '#lib/stores/paged-list.svelte';
 	import { checkpoints as checkpointStore } from '#lib/stores/checkpoints.svelte';
 	import { fileWorkspace } from '#lib/stores/fileWorkspace.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
@@ -29,29 +31,52 @@
 		{ id: 'approvals', label: t('page.checkpoints.tabApprovals') },
 	];
 
-	const requestedTab = parseListParams(page.url as unknown as URL).tab;
+	const initial = parseListParams(page.url as unknown as URL);
+
+	const requestedTab = initial.tab;
 	let tab = $state(
 		requestedTab && TABS.some((item) => item.id === requestedTab) ? requestedTab : 'chain',
 	);
 
+	// ── chain tab ──
+	let chainEntityId = $state(initial.entity ?? '');
+	let chainEntityType = $state(initial.type ?? '');
+	const CHECKPOINTS_PAGE = 50;
+	const chainList = new OffsetPagedList<Checkpoint>({
+		pageSize: CHECKPOINTS_PAGE,
+		key: (checkpoint) => checkpoint.id,
+		fetch: (offset, limit) =>
+			listCheckpoints({
+				limit,
+				offset,
+				entityId: chainEntityId.trim() || undefined,
+				entityType: chainEntityType.trim() || undefined,
+			}),
+	});
+
 	$effect(() => {
-		gotoWithParams(page.url as unknown as URL, {
+		void gotoWithParams(page.url as unknown as URL, {
 			tab: tab === 'chain' ? '' : tab,
+			entity: chainEntityId.trim(),
+			type: chainEntityType.trim(),
 		});
 	});
 
-	// ── chain tab ──
-	let chain = $state<Checkpoint[]>([]);
 	// ── approvals tab ──
 	let approvals = $state<Approval[]>([]);
 
-	let loading = $state(false);
+	let segLoading = $state(false);
 	/** Background refetch in flight; content and focus stay put, unlike `loading`. */
-	let refreshing = $state(false);
-	let loadError = $state<string | null>(null);
-	let chainDirty = $state(false);
+	let segRefreshing = $state(false);
+	let segError = $state<string | null>(null);
 	let approvalsDirty = $state(false);
 	let stopLive: (() => void) | null = null;
+
+	const loading = $derived(tab === 'chain' ? chainList.initialLoading : segLoading);
+	const refreshing = $derived(tab === 'chain' ? chainList.refreshing : segRefreshing);
+	const loadError = $derived(
+		tab === 'chain' ? (chainList.items.length === 0 ? chainList.error : null) : segError,
+	);
 
 	/** Drop decided rows from the local list before the refetch lands. When
 	 * the removed row owned focus, move to the next control so key chains
@@ -72,16 +97,14 @@
 	let createOpen = $state(false);
 
 	/** Segment sources already pulled, so a tab loads once. */
-	let seenChain = $state(false);
 	let seenApprovals = $state(false);
 
 	onMount(() => {
 		stopLive = checkpointStore.subscribeLive((domain: CheckpointDomain) => {
 			// The files tab follows `filesVersion` itself inside FilesPanel.
 			if (domain === 'files') return;
-			if (loading || refreshing) {
-				if (domain === 'chain') chainDirty = true;
-				else approvalsDirty = true;
+			if (chainList.loading || segLoading || chainList.refreshing || segRefreshing) {
+				if (domain === 'approvals') approvalsDirty = true;
 				return;
 			}
 			void reloadDomain(domain);
@@ -93,54 +116,63 @@
 		stopLive = null;
 	});
 
+	// Load the active segment on each tab switch. `untrack` keeps list state
+	// writes from re-triggering the effect while a fetch is in flight.
 	$effect(() => {
-		void loadTab(tab);
+		const current = tab;
+		untrack(() => {
+			void loadTab(current);
+		});
 	});
 
 	async function loadTab(current: string): Promise<void> {
 		// The files tab owns its segment inside FilesSection; it follows the
 		// store version itself.
 		if (current === 'files') return;
-		const pending = current === 'chain' ? !seenChain : !seenApprovals;
-		if (!pending) return;
+		if (current === 'chain') {
+			await chainList.reload();
+			if (chainList.error && chainList.items.length > 0) {
+				toasts.error(t('page.checkpoints.requestFailed'), chainList.error);
+			}
+			return;
+		}
+		if (seenApprovals) return;
+		seenApprovals = true;
 		// Background refreshes keep rendered content and focus in place;
 		// only the very first load swaps in the skeleton.
-		const background = current === 'chain' ? chain.length > 0 : approvals.length > 0;
+		const background = approvals.length > 0;
 		if (background) {
-			refreshing = true;
+			segRefreshing = true;
 		} else {
-			loading = true;
-			loadError = null;
+			segLoading = true;
+			segError = null;
 		}
 		try {
-			if (current === 'chain') {
-				seenChain = true;
-				chain = (await listCheckpoints({ limit: 200 })).items;
-			} else {
-				seenApprovals = true;
-				approvals = await getApprovalRequests();
-			}
+			approvals = await getApprovalRequests();
 		} catch (e) {
 			console.error('Failed to load checkpoints segment:', e);
 			const message = e instanceof Error ? e.message : t('page.checkpoints.requestFailed');
 			if (background) {
 				toasts.error(t('page.checkpoints.requestFailed'), message);
 			} else {
-				loadError = message;
+				segError = message;
 			}
 		} finally {
-			loading = false;
-			refreshing = false;
-			if (chainDirty || approvalsDirty) {
-				const pending: CheckpointDomain | null = chainDirty
-					? 'chain'
-					: approvalsDirty
-						? 'approvals'
-						: null;
-				chainDirty = false;
+			segLoading = false;
+			segRefreshing = false;
+			if (approvalsDirty) {
 				approvalsDirty = false;
-				if (pending) void reloadDomain(pending);
+				seenApprovals = false;
+				void loadTab('approvals');
 			}
+		}
+	}
+
+	async function loadMoreChain(): Promise<void> {
+		try {
+			await chainList.loadMore();
+		} catch (e) {
+			toasts.error(t('page.checkpoints.requestFailed'), e instanceof Error ? e.message : undefined);
 		}
 	}
 
@@ -153,23 +185,19 @@
 			return;
 		}
 		if (domain === 'chain') {
-			if (tab !== 'chain') {
-				seenChain = false;
-				return;
-			}
-			seenChain = false;
-		} else {
-			if (tab !== 'approvals') {
-				seenApprovals = false;
-				return;
-			}
-			seenApprovals = false;
+			if (tab !== 'chain') return;
+			await chainList.reload();
+			return;
 		}
+		if (tab !== 'approvals') {
+			seenApprovals = false;
+			return;
+		}
+		seenApprovals = false;
 		await loadTab(tab);
 	}
 
 	async function reload(): Promise<void> {
-		seenChain = false;
 		seenApprovals = false;
 		// Bump the files domain so FilesPanel re-pulls its own segment too.
 		// Chain and approvals background-refresh through `loadTab` so the
@@ -221,7 +249,11 @@
 	}
 
 	const segmentEmpty = $derived(
-		tab === 'chain' ? chain.length === 0 : tab === 'files' ? false : approvals.length === 0,
+		tab === 'chain'
+			? chainList.items.length === 0
+			: tab === 'files'
+				? false
+				: approvals.length === 0,
 	);
 
 	const segmentCopy = $derived(emptyCopyFor(tab));
@@ -262,6 +294,26 @@
 		<Segmented items={TABS} bind:value={tab} {panelId} />
 	{/snippet}
 
+	{#if tab === 'chain'}
+		<div class="mb-3 flex flex-wrap items-center gap-2">
+			<Input
+				bind:value={chainEntityId}
+				placeholder={t('page.checkpoints.filterEntity')}
+				class="w-56"
+				onchange={() => void chainList.reload()}
+			/>
+			<Input
+				bind:value={chainEntityType}
+				placeholder={t('page.checkpoints.filterEntityType')}
+				class="w-44"
+				onchange={() => void chainList.reload()}
+			/>
+			<span class="text-caption tabular-nums text-muted-foreground">
+				{t('page.checkpoints.recordsShown', { count: chainList.items.length })}
+			</span>
+		</div>
+	{/if}
+
 	<PageState
 		{loading}
 		error={loadError}
@@ -273,7 +325,7 @@
 	>
 		{#if tab === 'chain'}
 			{#await import('#lib/components/domain/checkpoints/ChainSection.svelte') then module}
-				<module.default {chain} />
+				<module.default chain={chainList.items} />
 			{/await}
 		{:else if tab === 'files'}
 			{#await import('#lib/components/domain/checkpoints/FilesSection.svelte') then module}
@@ -285,6 +337,17 @@
 			{/await}
 		{/if}
 	</PageState>
+
+	{#if tab === 'chain'}
+		<CursorPager
+			shown={chainList.items.length}
+			hasMore={chainList.hasMore}
+			loading={chainList.loadingMore}
+			pageSize={CHECKPOINTS_PAGE}
+			onloadmore={() => void loadMoreChain()}
+			class="mt-3 surface"
+		/>
+	{/if}
 </PageShell>
 
 <Dialog

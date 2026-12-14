@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
@@ -8,6 +8,7 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
@@ -19,6 +20,7 @@
 	} from '#lib/services/events';
 	import type { Dependency, Diagnostic, EventRecord } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { CursorPagedList } from '#lib/stores/paged-list.svelte';
 	import { formatDateTime, formatNumber, formatRelativeTime } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { t } from '#lib/i18n';
@@ -29,62 +31,84 @@
 		{ id: 'operations', label: t('page.events.operations') },
 	];
 
-	const requestedTab = parseListParams(page.url as unknown as URL).tab;
+	const initial = parseListParams(page.url as unknown as URL);
+
+	const requestedTab = initial.tab;
 	let tab = $state(
 		requestedTab && TABS.some((item) => item.id === requestedTab) ? requestedTab : 'stream',
 	);
 
-	$effect(() => {
-		gotoWithParams(page.url as unknown as URL, {
-			tab: tab === 'stream' ? '' : tab,
-		});
-	});
 	let query = $state('');
 	let expandedId = $state<string | null>(null);
-	let events = $state<EventRecord[]>([]);
+	let executionFilter = $state(initial.execution ?? '');
+	let executionDraft = $state(initial.execution ?? '');
+	const EVENTS_PAGE = 100;
+
+	const eventList = new CursorPagedList<EventRecord>({
+		pageSize: EVENTS_PAGE,
+		key: (event) => event.id,
+		fetch: (cursor, limit) =>
+			listEvents({
+				limit,
+				cursor: cursor ?? undefined,
+				executionId: executionFilter.trim() || undefined,
+			}),
+	});
+
+	$effect(() => {
+		void gotoWithParams(page.url as unknown as URL, {
+			tab: tab === 'stream' ? '' : tab,
+			execution: executionFilter,
+		});
+	});
+
 	let dependencies = $state<Dependency[]>([]);
 	let diagnostics = $state<Diagnostic[]>([]);
-	let loading = $state(false);
+	let segLoading = $state(false);
 	/** Background refetch keeps the list mounted; only the first load shows the skeleton. */
-	let refreshing = $state(false);
-	let loadError = $state<string | null>(null);
+	let segRefreshing = $state(false);
+	let segError = $state<string | null>(null);
 
 	/** Segment sources already pulled, so a tab loads once. */
-	let seenStream = $state(false);
 	let seenDeps = $state(false);
 	let seenOps = $state(false);
 
-	onMount(() => {
-		void loadTab(tab);
-	});
+	const loading = $derived(tab === 'stream' ? eventList.initialLoading : segLoading);
+	const refreshing = $derived(tab === 'stream' ? eventList.refreshing : segRefreshing);
+	const loadError = $derived(
+		tab === 'stream' ? (eventList.items.length === 0 ? eventList.error : null) : segError,
+	);
 
+	// Load the active segment once per tab switch. `untrack` keeps list state
+	// writes from re-triggering this effect while the fetch is in flight.
 	$effect(() => {
-		void loadTab(tab);
+		const current = tab;
+		untrack(() => {
+			void loadTab(current);
+		});
 	});
 
 	async function loadTab(current: string): Promise<void> {
-		const pending =
-			current === 'stream' ? !seenStream : current === 'dependencies' ? !seenDeps : !seenOps;
+		if (current === 'stream') {
+			await eventList.reload();
+			if (eventList.error && eventList.items.length > 0) {
+				toasts.error(t('page.events.requestFailed'), eventList.error);
+			}
+			return;
+		}
+		const pending = current === 'dependencies' ? !seenDeps : !seenOps;
 		if (!pending) return;
 		// Manual refreshes keep old rows on screen while the refetch runs.
 		const background =
-			current === 'stream'
-				? events.length > 0
-				: current === 'dependencies'
-					? dependencies.length > 0
-					: diagnostics.length > 0;
+			current === 'dependencies' ? dependencies.length > 0 : diagnostics.length > 0;
 		if (background) {
-			refreshing = true;
+			segRefreshing = true;
 		} else {
-			loading = true;
-			loadError = null;
+			segLoading = true;
+			segError = null;
 		}
 		try {
-			if (current === 'stream') {
-				seenStream = true;
-				const eventPage = await listEvents({ limit: 200 });
-				events = eventPage.items;
-			} else if (current === 'dependencies') {
+			if (current === 'dependencies') {
 				seenDeps = true;
 				dependencies = await listDependencies();
 			} else {
@@ -97,16 +121,28 @@
 			if (background) {
 				toasts.error(t('page.events.requestFailed'), message);
 			} else {
-				loadError = message;
+				segError = message;
 			}
 		} finally {
-			loading = false;
-			refreshing = false;
+			segLoading = false;
+			segRefreshing = false;
+		}
+	}
+
+	function applyExecutionFilter(): void {
+		executionFilter = executionDraft.trim();
+		void eventList.reload();
+	}
+
+	async function loadMoreEvents(): Promise<void> {
+		try {
+			await eventList.loadMore();
+		} catch (e) {
+			toasts.error(t('page.events.requestFailed'), e instanceof Error ? e.message : undefined);
 		}
 	}
 
 	async function reload(): Promise<void> {
-		seenStream = false;
 		seenDeps = false;
 		seenOps = false;
 		await loadTab(tab);
@@ -123,7 +159,7 @@
 	}
 
 	const filtered = $derived(
-		events.filter((event) => {
+		eventList.items.filter((event) => {
 			const needle = query.trim().toLowerCase();
 			return (
 				!needle ||
@@ -158,7 +194,7 @@
 
 	const isEmpty = $derived(
 		tab === 'stream'
-			? filtered.length === 0
+			? filtered.length === 0 && !eventList.hasMore
 			: tab === 'dependencies'
 				? dependencies.length === 0
 				: diagnostics.length === 0,
@@ -181,8 +217,8 @@
 	{/snippet}
 	{#snippet actions()}
 		<ConfirmButton
-			label={t('page.events.deleteFiltered')}
-			confirmLabel={t('page.events.deleteFilteredConfirm')}
+			label={t('page.events.clearAll')}
+			confirmLabel={t('page.events.clearAllConfirm')}
 			cancelLabel={t('common.cancel')}
 			icon="trash"
 			requireText={t('page.events.clearPhrase')}
@@ -196,8 +232,8 @@
 	{/snippet}
 
 	{#if tab === 'stream'}
-		<div class="mb-3 flex items-center gap-2">
-			<div class="relative flex-1">
+		<div class="mb-3 flex flex-wrap items-center gap-2">
+			<div class="relative min-w-64 flex-1">
 				<Icon
 					name="search"
 					size={14}
@@ -205,6 +241,12 @@
 				/>
 				<Input bind:value={query} placeholder={t('page.events.filterPlaceholder')} class="pl-8" />
 			</div>
+			<Input
+				bind:value={executionDraft}
+				placeholder={t('page.events.executionFilterPlaceholder')}
+				class="w-56"
+				onchange={applyExecutionFilter}
+			/>
 			<span class="shrink-0 text-caption text-muted-foreground">
 				{t('page.events.eventCount', { count: filtered.length })}
 			</span>
@@ -222,47 +264,61 @@
 	>
 		{#if tab === 'stream'}
 			<Card bodyClass="p-0">
-				<ul class="divide-y divide-border">
-					{#each filtered as event (event.id)}
-						<li>
-							<button
-								type="button"
-								onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
-								class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
-							>
-								<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
-								<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-									{event.source}
-								</span>
-								{#if event.executionId}
-									<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
-								{/if}
-								<span
-									class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
+				{#if filtered.length === 0}
+					<p class="px-3 py-4 text-caption text-muted-foreground">
+						{t('page.events.noMatchingDesc')}
+					</p>
+				{:else}
+					<ul class="divide-y divide-border">
+						{#each filtered as event (event.id)}
+							<li>
+								<button
+									type="button"
+									onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
+									class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 								>
-									{formatRelativeTime(event.at)}
-								</span>
-								<Icon
-									name="chevron-down"
-									size={13}
-									class="shrink-0 text-muted-foreground transition-transform {expandedId ===
-									event.id
-										? 'rotate-180'
-										: ''}"
-								/>
-							</button>
-							{#if expandedId === event.id}
-								<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
-									<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
-									<p class="mt-1 text-micro text-muted-foreground">
-										{formatDateTime(event.at)}
-									</p>
-								</div>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+									<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
+									<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+										{event.source}
+									</span>
+									{#if event.executionId}
+										<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
+									{/if}
+									<span
+										class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
+									>
+										{formatRelativeTime(event.at)}
+									</span>
+									<Icon
+										name="chevron-down"
+										size={13}
+										class="shrink-0 text-muted-foreground transition-transform {expandedId ===
+										event.id
+											? 'rotate-180'
+											: ''}"
+									/>
+								</button>
+								{#if expandedId === event.id}
+									<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
+										<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
+										<p class="mt-1 text-micro text-muted-foreground">
+											{formatDateTime(event.at)}
+										</p>
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</Card>
+			<CursorPager
+				shown={filtered.length}
+				hasMore={eventList.hasMore}
+				loading={eventList.loadingMore}
+				pageSize={EVENTS_PAGE}
+				onloadmore={() => void loadMoreEvents()}
+				class="mt-3 surface"
+			/>
 		{:else if tab === 'dependencies'}
 			<Card title={t('page.events.callersImpact')}>
 				<ul class="divide-y divide-border">

@@ -22,6 +22,7 @@
 	import TimelineOutline from './TimelineOutline.svelte';
 	import ToolCallCard from './ToolCallCard.svelte';
 	import ToolCallGroup from './ToolCallGroup.svelte';
+	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import { groupToolCalls } from '#lib/utils/tool-output';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import ExecutionHierarchyBreadcrumb from './ExecutionHierarchyBreadcrumb.svelte';
@@ -107,6 +108,10 @@
 
 	let toolCalls = $state<ToolCallEntry[]>([]);
 	let toolsError = $state<string | null>(null);
+	let toolsHasMore = $state(false);
+	let toolsLoadingMore = $state(false);
+	let toolsRequest = 0;
+	const TOOLS_PAGE = 100;
 	let timeline = $state<TimelineEntry[]>([]);
 	let timelineError = $state<string | null>(null);
 
@@ -590,6 +595,41 @@
 		}
 	}
 
+	async function loadToolCalls(id: string, append: boolean): Promise<void> {
+		const request = ++toolsRequest;
+		if (!append) {
+			toolCalls = [];
+			toolsHasMore = false;
+			toolsLoadingMore = false;
+		}
+		toolsError = null;
+		if (append) toolsLoadingMore = true;
+		try {
+			const page = await getExecutionToolCalls(id, {
+				limit: TOOLS_PAGE,
+				offset: append ? toolCalls.length : 0,
+			});
+			if (request !== toolsRequest) return;
+			toolCalls = append ? [...toolCalls, ...page.items] : page.items;
+			toolsHasMore = page.hasMore;
+		} catch (e) {
+			if (request !== toolsRequest) return;
+			if (!append) {
+				seenTools = '';
+				toolCalls = [];
+			}
+			toolsError = e instanceof Error ? e.message : t('domain.inspector.toolsFailed');
+		} finally {
+			if (request === toolsRequest) toolsLoadingMore = false;
+		}
+	}
+
+	async function loadMoreToolCalls(): Promise<void> {
+		const id = execution.id;
+		if (!id) return;
+		await loadToolCalls(id, true);
+	}
+
 	async function expandNeighborhood(id: string): Promise<void> {
 		try {
 			const neighbors = await getExecutionGraphNeighbors(execution.id, id);
@@ -608,16 +648,7 @@
 		if (!id) return;
 		if (tab === 'tools' && seenTools !== id) {
 			seenTools = id;
-			toolsError = null;
-			void getExecutionToolCalls(id)
-				.then((rows) => {
-					toolCalls = rows;
-				})
-				.catch((e: unknown) => {
-					seenTools = '';
-					toolCalls = [];
-					toolsError = e instanceof Error ? e.message : t('domain.inspector.toolsFailed');
-				});
+			void loadToolCalls(id, false);
 		}
 		if (tab === 'timeline' && seenTimeline !== id) {
 			seenTimeline = id;
@@ -1180,6 +1211,16 @@
 									: t('domain.inspector.noToolCallsMatch')}
 							</p>
 						{/each}
+					{/if}
+					{#if toolCalls.length > 0}
+						<CursorPager
+							shown={toolCalls.length}
+							hasMore={toolsHasMore}
+							loading={toolsLoadingMore}
+							pageSize={TOOLS_PAGE}
+							onloadmore={() => void loadMoreToolCalls()}
+							class="surface"
+						/>
 					{/if}
 				</div>
 			{/if}

@@ -391,13 +391,13 @@
 		if (current === 'audit') {
 			return {
 				title: t('page.insights.noAuditReports'),
-				description: t('page.insights.noAuditReportsDesc'),
+				description: t('page.insights.auditNoAggregator'),
 			};
 		}
 		if (current === 'errors') {
 			return {
 				title: t('page.insights.noErrorAnalysis'),
-				description: t('page.insights.noErrorAnalysisDesc'),
+				description: t('page.insights.errorNoAggregator'),
 			};
 		}
 		return {

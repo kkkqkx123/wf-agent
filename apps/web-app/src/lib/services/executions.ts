@@ -2,7 +2,7 @@ import { client } from '#lib/api/client';
 import { t } from '#lib/i18n';
 import type { components } from '#lib/api/schema';
 import { ApiHttpError, call, extractCursorPage, extractPage, requireData } from '#lib/api/envelope';
-import type { CursorPageResult } from '#lib/api/envelope';
+import type { CursorPageResult, PageResult } from '#lib/api/envelope';
 import type {
 	Execution,
 	ExecutionHierarchy,
@@ -122,16 +122,22 @@ function toToolCall(d: ToolCallDto, index: number, executionId: string): ToolCal
 	};
 }
 
-/** Tool calls for an execution from the unified audit view. */
-export async function getExecutionToolCalls(executionId: string): Promise<ToolCallEntry[]> {
+/** Tool calls for an execution from the unified audit view, one page at a time. */
+export async function getExecutionToolCalls(
+	executionId: string,
+	params?: { limit?: number; offset?: number },
+): Promise<PageResult<ToolCallEntry>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/executions/{id}/audit/tool-calls', {
-			params: { path: { id: executionId } },
+			params: {
+				path: { id: executionId },
+				query: { limit: params?.limit, offset: params?.offset },
+			},
 		}),
 	);
 	requireData(data, `Tool calls missing for execution ${executionId}`);
 	const page = extractPage<ToolCallDto>(data);
-	return page.items.map((d, index) => toToolCall(d, index, executionId));
+	return { ...page, items: page.items.map((d, index) => toToolCall(d, index, executionId)) };
 }
 
 /** Spilled full output of a truncated tool call, or null when no spill
@@ -214,6 +220,9 @@ export async function listUnifiedExecutions(params?: {
 	status?: string;
 	executionType?: string;
 	definitionId?: string;
+	sessionShape?: string;
+	startedFrom?: number;
+	startedTo?: number;
 }): Promise<CursorPageResult<Execution>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/unified-executions', {
@@ -224,12 +233,41 @@ export async function listUnifiedExecutions(params?: {
 					status: params?.status,
 					execution_type: params?.executionType,
 					definition_id: params?.definitionId,
+					session_shape: params?.sessionShape,
+					started_from: params?.startedFrom,
+					started_to: params?.startedTo,
 				},
 			},
 		}),
 	);
 	const page = extractCursorPage<UnifiedExecutionDto>(requireData(data, 'Unified execution list'));
 	return { ...page, items: page.items.map(toUnifiedExecution) };
+}
+
+/** Total executions matching the same filters as the unified listing. */
+export async function countUnifiedExecutions(params?: {
+	status?: string;
+	executionType?: string;
+	definitionId?: string;
+	sessionShape?: string;
+	startedFrom?: number;
+	startedTo?: number;
+}): Promise<number> {
+	const data = await call<{ count?: number } | null>(
+		client.GET('/api/v1/unified-executions/count', {
+			params: {
+				query: {
+					status: params?.status,
+					execution_type: params?.executionType,
+					definition_id: params?.definitionId,
+					session_shape: params?.sessionShape,
+					started_from: params?.startedFrom,
+					started_to: params?.startedTo,
+				},
+			},
+		}),
+	);
+	return Number(data?.count ?? 0);
 }
 
 interface UnifiedExecutionDetailDto {

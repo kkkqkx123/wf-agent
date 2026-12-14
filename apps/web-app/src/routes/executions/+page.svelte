@@ -49,13 +49,29 @@
 		{ value: 'timeout', label: t('domain.runs.statusTimeout') },
 	];
 
-	let query = $state('');
-	let status = $state('');
-	let engine = $state<'all' | 'workflow' | 'agent' | 'chat'>('all');
+	const initial = parseListParams(page.url as unknown as URL);
+
+	function engineFrom(value: string | undefined): 'all' | 'workflow' | 'agent' | 'chat' {
+		return value === 'workflow' || value === 'agent' || value === 'chat' ? value : 'all';
+	}
+
+	function shapeFrom(value: string | undefined): 'all' | 'linear' | 'tree' {
+		return value === 'linear' || value === 'tree' ? value : 'all';
+	}
+
+	function rangeFrom(value: string | undefined): 'all' | 'today' | 'last7' | 'last30' {
+		return value === 'today' || value === 'last7' || value === 'last30' ? value : 'all';
+	}
+
+	let query = $state(initial.q ?? '');
+	let status = $state(
+		STATUS_OPTIONS.some((option) => option.value === initial.status) ? (initial.status ?? '') : '',
+	);
+	let engine = $state<'all' | 'workflow' | 'agent' | 'chat'>(engineFrom(initial.engine));
 	/** Chat-only narrowing; tree sessions are chat executions with a shape. */
-	let shape = $state<'all' | 'linear' | 'tree'>('all');
-	let versionFilter = $state('');
-	let timeRange = $state<'all' | 'today' | 'last7' | 'last30'>('all');
+	let shape = $state<'all' | 'linear' | 'tree'>(shapeFrom(initial.shape));
+	let versionFilter = $state(initial.version ?? '');
+	let timeRange = $state<'all' | 'today' | 'last7' | 'last30'>(rangeFrom(initial.range));
 	let lineage = $state<'all' | 'root' | 'child'>('all');
 	let autoInsert = $state(false);
 	let insertedIds = $state<Set<string>>(new Set());
@@ -63,10 +79,10 @@
 	// Deep links restore the selection; otherwise nothing is selected
 	// until the user picks a row. The effect below writes the selection
 	// back to `?id=`.
-	let selectedId = $state<string | null>(parseListParams(page.url as unknown as URL).id ?? null);
+	let selectedId = $state<string | null>(initial.id ?? null);
 	let compareMode = $state(false);
-	let requestedDefinition = $state(parseListParams(page.url as unknown as URL).definition ?? null);
-	let requestedVersion = $state(parseListParams(page.url as unknown as URL).version ?? null);
+	let requestedDefinition = $state(initial.definition ?? null);
+	let requestedVersion = $state(initial.version ?? null);
 	let showTaskPanel = $state(requestedDefinition !== null);
 	let compareId = $state<string | null>(null);
 	let compareDetail = $state<Execution | null>(null);
@@ -88,6 +104,28 @@
 	let stopListLive: (() => void) | null = null;
 
 	const EXECUTIONS_PAGE = 200;
+
+	/** Server-side filters shared by the first page, load-more and inserts. */
+	function listFilters(): {
+		status?: string;
+		executionType?: string;
+		sessionShape?: string;
+		startedFrom?: number;
+	} {
+		return {
+			status: status || undefined,
+			executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
+			sessionShape: shape === 'all' ? undefined : shape,
+			startedFrom: rangeStart(timeRange),
+		};
+	}
+
+	function rangeStart(range: 'all' | 'today' | 'last7' | 'last30'): number | undefined {
+		if (range === 'all') return undefined;
+		const dayMs = 24 * 60 * 60 * 1000;
+		const days = range === 'today' ? 1 : range === 'last7' ? 7 : 30;
+		return Date.now() - days * dayMs;
+	}
 
 	onMount(() => {
 		void reload();
@@ -142,11 +180,7 @@
 			// Unified execution view only: the old workflow-view list is frozen
 			// and draining, so every engine filter goes through one endpoint.
 			const [page, metrics] = await Promise.all([
-				listUnifiedExecutions({
-					limit: EXECUTIONS_PAGE,
-					status: status || undefined,
-					executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
-				}),
+				listUnifiedExecutions({ limit: EXECUTIONS_PAGE, ...listFilters() }),
 				getUnifiedExecutionStats(),
 			]);
 			allExecutions = { items: page.items, hasMore: page.hasMore };
@@ -182,8 +216,7 @@
 			const page = await listUnifiedExecutions({
 				limit: EXECUTIONS_PAGE,
 				cursor: nextCursor ?? undefined,
-				status: status || undefined,
-				executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
+				...listFilters(),
 			});
 			nextCursor = 'nextCursor' in page ? page.nextCursor : null;
 			allExecutions = {
@@ -201,11 +234,7 @@
 	/** Optional incremental insert: prepend only unseen rows with a flash. */
 	async function insertLatest(): Promise<void> {
 		try {
-			const page = await listUnifiedExecutions({
-				limit: 50,
-				status: status || undefined,
-				executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
-			});
+			const page = await listUnifiedExecutions({ limit: 50, ...listFilters() });
 			const known = new Set(allExecutions.items.map((item) => item.id));
 			const fresh = page.items.filter((item) => !known.has(item.id));
 			if (fresh.length === 0) return;
@@ -259,8 +288,9 @@
 	});
 	// The status travels to the server; the free-text query only narrows the
 	// page already fetched, which is why it filters names/ids instead of payloads.
-	// Version, time range and lineage narrow client-side: the list endpoint
-	// has no dedicated fields for them, so they refine what is loaded.
+	// Version, lineage and free text narrow the loaded page: the list endpoint
+	// has no dedicated fields for them yet. Status, engine, chat shape and the
+	// time range are pushed to the server by `listFilters`.
 	const filtered = $derived(
 		allExecutions.items.filter((execution) => {
 			const needle = query.trim().toLowerCase();
@@ -271,23 +301,13 @@
 			const versionNeedle = versionFilter.trim().toLowerCase();
 			const matchesVersion =
 				!versionNeedle || (execution.version ?? '').toLowerCase().includes(versionNeedle);
-			const matchesTime = (() => {
-				if (timeRange === 'all') return true;
-				const at = Date.parse(execution.startedAt);
-				if (!Number.isFinite(at)) return true;
-				const ageMs = Date.now() - at;
-				const dayMs = 24 * 60 * 60 * 1000;
-				if (timeRange === 'today') return ageMs <= dayMs;
-				if (timeRange === 'last7') return ageMs <= 7 * dayMs;
-				return ageMs <= 30 * dayMs;
-			})();
 			const matchesLineage =
 				lineage === 'all' ||
 				(lineage === 'root' && !execution.parentExecutionId) ||
 				(lineage === 'child' && !!execution.parentExecutionId);
 			const matchesShape =
 				shape === 'all' || (execution.kind === 'chat' && execution.shape === shape);
-			return matchesQuery && matchesVersion && matchesTime && matchesLineage && matchesShape;
+			return matchesQuery && matchesVersion && matchesLineage && matchesShape;
 		}),
 	);
 
@@ -301,9 +321,19 @@
 			(query.trim() ? 1 : 0),
 	);
 
-	// Keep the selection linkable: list state survives reloads and shares.
+	// Keep list state linkable: selection and the server-side filters survive
+	// reloads and shares. Client-only filters are carried too so a refresh
+	// never changes what the user sees.
 	$effect(() => {
-		void gotoWithParams(page.url as unknown as URL, { id: selectedId ?? '' });
+		void gotoWithParams(page.url as unknown as URL, {
+			id: selectedId ?? '',
+			q: query.trim(),
+			status,
+			engine: engine === 'all' ? '' : engine,
+			shape: shape === 'all' ? '' : shape,
+			range: timeRange === 'all' ? '' : timeRange,
+			version: versionFilter.trim(),
+		});
 	});
 
 	function focusCard(id: string): void {
@@ -557,6 +587,8 @@
 					onchange={(value) => {
 						timeRange =
 							value === 'today' || value === 'last7' || value === 'last30' ? value : 'all';
+						selectedId = null;
+						void reload();
 					}}
 				/>
 				<Select

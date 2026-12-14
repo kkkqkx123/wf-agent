@@ -1,7 +1,7 @@
 import { client } from '#lib/api/client';
 import { call, extractPage, requireData } from '#lib/api/envelope';
 import type { PageResult } from '#lib/api/envelope';
-import type { Hook, TriggerRecord } from '#lib/types/models';
+import type { TriggerRecord } from '#lib/types/models';
 
 interface TriggerRecordDto {
 	id?: string;
@@ -44,20 +44,28 @@ export async function listTriggerHistory(params: {
 export async function listTriggerExecutions(params?: {
 	limit?: number;
 	offset?: number;
+	triggerName?: string;
+	executionId?: string;
+	workflowId?: string;
+	outcome?: string;
 }): Promise<PageResult<TriggerRecord>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/trigger-executions', {
-			params: { query: params ?? {} },
+			params: {
+				query: {
+					limit: params?.limit,
+					offset: params?.offset,
+					trigger_name: params?.triggerName,
+					execution_id: params?.executionId,
+					workflow_id: params?.workflowId,
+					outcome: params?.outcome,
+				},
+			},
 		}),
 	);
 	requireData(data, 'Trigger executions');
 	const page = extractPage<TriggerRecordDto>(data);
 	return { ...page, items: page.items.map(toTriggerRecord) };
-}
-
-export async function listHooks(): Promise<Hook[]> {
-	// Hooks are registered one-by-one. There is no bulk list endpoint.
-	return [];
 }
 
 export interface WebhookFireResult {

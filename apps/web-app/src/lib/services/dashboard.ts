@@ -1,7 +1,7 @@
 import type { Execution, Metric } from '#lib/types/models';
 import { t } from '#lib/i18n';
 import { listCheckpoints } from '#lib/services/checkpoints';
-import { listUnifiedExecutions } from '#lib/services/executions';
+import { countUnifiedExecutions, listUnifiedExecutions } from '#lib/services/executions';
 import { listWorkflows } from '#lib/services/workflows';
 
 /** Aggregated overview metrics, mirroring the TUI DashboardData. */
@@ -15,20 +15,21 @@ export interface DashboardStats {
 }
 
 /**
- * Fetch the overview numbers. Counts reflect the loaded page rather than a
- * server total (the list contract exposes no total), so limits are set high
- * enough for an overview to read as a count.
+ * Fetch the overview numbers. The execution count is the server-side total;
+ * workflow and checkpoint counts still reflect the first page because those
+ * list contracts expose no count endpoint yet.
  */
 export async function loadDashboardStats(): Promise<DashboardStats> {
-	const [workflows, executions, checkpoints] = await Promise.all([
+	const [workflows, executions, checkpoints, executionTotal] = await Promise.all([
 		listWorkflows({ limit: 200 }),
 		listUnifiedExecutions({ limit: 200 }),
 		listCheckpoints({ limit: 200 }).catch(() => null),
+		countUnifiedExecutions().catch(() => null),
 	]);
 
 	const runningCount = executions.items.filter((e) => e.status === 'running').length;
 	const workflowCount = workflows.items.length;
-	const executionCount = executions.items.length;
+	const executionCount = executionTotal ?? executions.items.length;
 	const checkpointCount = checkpoints?.items.length ?? 0;
 	const recentExecutions = executions.items.slice(0, 8);
 

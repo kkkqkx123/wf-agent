@@ -34,16 +34,10 @@ export type ChatExecutionPreference = 'agent' | 'workflow' | 'chat' | 'tree';
 export const SIDEBAR_WIDTH_MIN = 200;
 export const SIDEBAR_WIDTH_MAX = 360;
 
-/** Inspector width presets, cycled in order by the split view header. */
-export const INSPECTOR_WIDTH_STEPS = [
-	{ width: 280, label: 'narrow' },
-	{ width: 360, label: 'default' },
-	{ width: 460, label: 'wide' },
-	{ width: 720, label: 'extra wide' },
-] as const;
-
+/** The inspector pane is resized by dragging its edge; this is its floor and
+ * ceiling, and the ceiling is wide enough to host the execution graph while
+ * leaving the list usable. */
 export const INSPECTOR_WIDTH_MIN = 240;
-/** Wide enough to host the execution graph, while leaving the list usable. */
 export const INSPECTOR_WIDTH_MAX = 720;
 export const INSPECTOR_WIDTH_DEFAULT = 360;
 
@@ -290,26 +284,9 @@ class PreferencesStore {
 		this.persist();
 	}
 
-	/** Preset name for the current inspector width, used for the button label. */
-	get inspectorWidthLabel(): string {
-		return (
-			INSPECTOR_WIDTH_STEPS.find((step) => step.width === this.inspectorWidth)?.label ??
-			`${Math.round(this.inspectorWidth)}px`
-		);
-	}
-
 	setInspectorWidth(width: number): void {
 		this.inspectorWidth = clampInspectorWidth(width);
 		this.persist();
-	}
-
-	/** Steps through the width presets, wrapping back to the first one. */
-	cycleInspectorWidth(): void {
-		const current = INSPECTOR_WIDTH_STEPS.findIndex((step) => step.width === this.inspectorWidth);
-		const next =
-			INSPECTOR_WIDTH_STEPS[(current + 1) % INSPECTOR_WIDTH_STEPS.length] ??
-			INSPECTOR_WIDTH_STEPS[1];
-		this.setInspectorWidth(next.width);
 	}
 
 	toggleInspectorPinned(): void {

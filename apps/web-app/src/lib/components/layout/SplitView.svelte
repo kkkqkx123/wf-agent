@@ -2,17 +2,22 @@
 	import type { Snippet } from 'svelte';
 	import Sheet from '#lib/ui/components/Sheet.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
-	import Separator from '#lib/ui/components/Separator.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
+	import { buttonClass } from '#lib/ui/components/variants';
+	import { resolveHref } from '#lib/ui/link';
 	import { ui } from '#lib/stores/ui.svelte';
-	import { INSPECTOR_WIDTH_MAX, preferences } from '#lib/stores/preferences.svelte';
+	import { preferences, INSPECTOR_WIDTH_DEFAULT } from '#lib/stores/preferences.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
 	interface Props {
 		inspectorTitle?: string;
-		/** Pixel override; falls back to the width remembered in preferences. */
-		inspectorWidth?: number;
+		/** Route of the full-page view of the same detail. When set, the pane
+		 * header offers a link that leaves the split layout, which is the only
+		 * way to reach the detail's full tab strip and wide canvas. */
+		inspectorHref?: string;
+		secondaryHref?: string;
 		inspectorOpen?: boolean;
 		oninspectorclose?: () => void;
 		/** Dual compare: a second inspector pane beside the first.
@@ -28,7 +33,8 @@
 
 	let {
 		inspectorTitle = '',
-		inspectorWidth,
+		inspectorHref,
+		secondaryHref,
 		inspectorOpen = false,
 		oninspectorclose,
 		dual = false,
@@ -44,44 +50,15 @@
 	const resolvedInspectorTitle = $derived(inspectorTitle || t('layout.splitView.details'));
 	const resolvedSecondaryTitle = $derived(secondaryTitle || t('layout.splitView.compare'));
 
-	// Temporary override for the header expand toggle; dragging clears it and
-	// writes the size back to preferences instead.
-	let expandedWidth = $state<number | null>(null);
-
-	const widthCss = $derived(`${inspectorWidth ?? expandedWidth ?? preferences.inspectorWidth}px`);
+	// The pane width is one persisted value: dragging its edge is the only way
+	// to change it, so the divider needs no separate toggle.
+	const widthCss = $derived(`${preferences.inspectorWidth}px`);
 
 	let collapsed = $state(false);
 
 	$effect(() => {
 		if (!inspectorOpen) collapsed = false;
 	});
-
-	// Two panes side by side cannot both take the expanded width.
-	$effect(() => {
-		if (dual) expandedWidth = null;
-	});
-
-	function startResize(event: PointerEvent): void {
-		const handle = event.currentTarget as HTMLElement | null;
-		if (!handle) return;
-		// Dragging replaces the temporary expand override with a persisted size.
-		expandedWidth = null;
-		event.preventDefault();
-		handle.setPointerCapture(event.pointerId);
-		const onMove = (moveEvent: PointerEvent): void => {
-			const width = window.innerWidth - moveEvent.clientX;
-			preferences.setInspectorWidth(width);
-		};
-		const onUp = (upEvent: PointerEvent): void => {
-			handle.releasePointerCapture(upEvent.pointerId);
-			handle.removeEventListener('pointermove', onMove);
-			handle.removeEventListener('pointerup', onUp);
-			handle.removeEventListener('pointercancel', onUp);
-		};
-		handle.addEventListener('pointermove', onMove);
-		handle.addEventListener('pointerup', onUp);
-		handle.addEventListener('pointercancel', onUp);
-	}
 
 	// Wide viewports dock the inspector; narrower ones overlay it as a sheet.
 	const docked = $derived(ui.inspectorDocked && inspectorOpen && !collapsed);
@@ -123,17 +100,8 @@
 	{/if}
 
 	{#if inspector && docked}
-		<Separator orientation="vertical" />
-		<aside
-			style:width={widthCss}
-			class="relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-card"
-		>
-			<button
-				type="button"
-				aria-label={t('layout.splitView.resizeDetails')}
-				class="absolute left-0 top-0 z-10 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-primary/20"
-				onpointerdown={startResize}
-			></button>
+		{@render divider()}
+		<aside style:width={widthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
 			<div class="flex h-full min-h-0 flex-col">
 				<div
 					class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3"
@@ -142,13 +110,15 @@
 						{resolvedInspectorTitle}
 					</h2>
 					<span class="flex shrink-0 items-center gap-1">
-						{#if inspectorWidth === undefined && !dual}
-							<IconButton
-								icon={expandedWidth === null ? 'maximize' : 'minimize'}
-								label={t('layout.splitView.resizeDetails')}
-								onclick={() =>
-									(expandedWidth = expandedWidth === null ? INSPECTOR_WIDTH_MAX : null)}
-							/>
+						{#if inspectorHref}
+							<a
+								href={resolveHref(inspectorHref)}
+								class={buttonClass('ghost', 'icon-sm')}
+								aria-label={t('layout.splitView.openFullPage')}
+								title={t('layout.splitView.openFullPage')}
+							>
+								<Icon name="external-link" size={14} />
+							</a>
 						{/if}
 						<IconButton
 							icon="chevron-right"
@@ -164,17 +134,8 @@
 		</aside>
 	{/if}
 	{#if secondary && dockedSecondary}
-		<Separator orientation="vertical" />
-		<aside
-			style:width={widthCss}
-			class="relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-card"
-		>
-			<button
-				type="button"
-				aria-label={t('layout.splitView.resizeDetails')}
-				class="absolute left-0 top-0 z-10 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-primary/20"
-				onpointerdown={startResize}
-			></button>
+		{@render divider()}
+		<aside style:width={widthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
 			<div class="flex h-full min-h-0 flex-col">
 				<div
 					class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3"
@@ -182,6 +143,16 @@
 					<h2 class="truncate text-title font-semibold">
 						{resolvedSecondaryTitle}
 					</h2>
+					{#if secondaryHref}
+						<a
+							href={resolveHref(secondaryHref)}
+							class={buttonClass('ghost', 'icon-sm')}
+							aria-label={t('layout.splitView.openFullPage')}
+							title={t('layout.splitView.openFullPage')}
+						>
+							<Icon name="external-link" size={14} />
+						</a>
+					{/if}
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto">
 					{@render secondary()}
@@ -202,6 +173,18 @@
 			oninspectorclose?.();
 		}}
 	>
+		{#snippet action()}
+			{#if inspectorHref}
+				<a
+					href={resolveHref(inspectorHref)}
+					class={buttonClass('ghost', 'icon-sm')}
+					aria-label={t('layout.splitView.openFullPage')}
+					title={t('layout.splitView.openFullPage')}
+				>
+					<Icon name="external-link" size={14} />
+				</a>
+			{/if}
+		{/snippet}
 		{#if inspector}
 			{@render inspector()}
 		{/if}
@@ -215,3 +198,15 @@
 		{/if}
 	</Sheet>
 {/if}
+
+{#snippet divider()}
+	<ResizeHandle
+		label={t('layout.splitView.resizeDetails')}
+		axis="x"
+		invert
+		class="w-2 shrink-0 text-muted-foreground hover:text-foreground"
+		pillClass="h-16 w-1 bg-border"
+		onResize={(delta) => preferences.setInspectorWidth(preferences.inspectorWidth + delta)}
+		onReset={() => preferences.setInspectorWidth(INSPECTOR_WIDTH_DEFAULT)}
+	/>
+{/snippet}

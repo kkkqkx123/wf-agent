@@ -1647,6 +1647,7 @@
 	"layout.splitView.compare": "Compare",
 	"layout.splitView.details": "Details",
 	"layout.splitView.hideDetails": "Hide details",
+	"layout.splitView.openFullPage": "Open full page",
 	"layout.splitView.resizeDetails": "Resize details",
 	"layout.splitView.showDetails": "Show details",
 	"layout.statusBar.apiChecking": "Checking API",

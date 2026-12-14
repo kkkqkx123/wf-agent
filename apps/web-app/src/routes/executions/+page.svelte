@@ -60,8 +60,9 @@
 	let autoInsert = $state(false);
 	let insertedIds = $state<Set<string>>(new Set());
 	let view = $state<'list' | 'table'>('list');
-	// Deep links restore the selection; otherwise the first row is picked on
-	// load. The effect below writes the selection back to `?id=`.
+	// Deep links restore the selection; otherwise nothing is selected
+	// until the user picks a row. The effect below writes the selection
+	// back to `?id=`.
 	let selectedId = $state<string | null>(parseListParams(page.url as unknown as URL).id ?? null);
 	let compareMode = $state(false);
 	let requestedDefinition = $state(parseListParams(page.url as unknown as URL).definition ?? null);
@@ -151,13 +152,14 @@
 			allExecutions = { items: page.items, hasMore: page.hasMore };
 			nextCursor = 'nextCursor' in page ? page.nextCursor : null;
 			overviewMetrics = metrics;
-			if (page.items.length > 0) {
+			// No auto-select: the inspector only opens for an explicit
+			// pick or a deep link. Drop a stale selection instead of
+			// inventing a new one so filtering never jumps the detail.
+			if (selectedId !== null) {
 				const ids = new Set(page.items.map((item) => item.id));
-				if (!selectedId || !ids.has(selectedId)) {
-					selectedId = page.items[0].id;
+				if (!ids.has(selectedId)) {
+					selectedId = null;
 				}
-			} else {
-				selectedId = null;
 			}
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
@@ -370,6 +372,15 @@
 		filtered.find((execution) => execution.id === selectedId)?.kind ?? 'workflow',
 	);
 
+	/** Full-page detail routes: the split pane only previews the overview, so
+	 * the header link is how a user reaches the tab strip and wide canvas. */
+	const inspectorHref = $derived(
+		selectedId ? resolve('/executions/[id]', { id: selectedId }) : undefined,
+	);
+	const secondaryHref = $derived(
+		compareMode && compareId ? resolve('/executions/[id]', { id: compareId }) : undefined,
+	);
+
 	// Compare candidates exclude the primary selection so A/B never render
 	// the same run twice. Labels stay short: the full id remains in detail.
 	// Only workflow runs are comparable: the compare view is the run
@@ -463,6 +474,9 @@
 <SplitView
 	inspectorTitle={t('page.executionDetail.titleFallback')}
 	inspectorOpen={selectedId !== null}
+	oninspectorclose={() => (selectedId = null)}
+	{inspectorHref}
+	{secondaryHref}
 	dual={compareMode}
 	secondaryTitle={t('page.executions.compare')}
 	secondaryOpen={compareMode && compareId !== null}

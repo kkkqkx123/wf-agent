@@ -1647,6 +1647,7 @@
 	"layout.splitView.compare": "对比",
 	"layout.splitView.details": "详情",
 	"layout.splitView.hideDetails": "隐藏详情",
+	"layout.splitView.openFullPage": "全页面打开",
 	"layout.splitView.resizeDetails": "调整详情宽度",
 	"layout.splitView.showDetails": "显示详情",
 	"layout.statusBar.apiChecking": "正在检查 API",

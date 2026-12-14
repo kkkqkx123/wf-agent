@@ -13,6 +13,8 @@
 		height?: string;
 		class?: string;
 		onclose?: () => void;
+		/** Extra header affordances placed before the close button. */
+		action?: Snippet;
 		children: Snippet;
 		footer?: Snippet;
 	}
@@ -25,6 +27,7 @@
 		height = '70vh',
 		class: className = '',
 		onclose,
+		action,
 		children,
 		footer,
 	}: Props = $props();
@@ -86,7 +89,12 @@
 					<h2 id={`${titleId}-title`} class="truncate text-title font-semibold">
 						{title}
 					</h2>
-					<IconButton icon="x" label={t('common.close')} compact onclick={close} />
+					<span class="flex shrink-0 items-center gap-1">
+						{#if action}
+							{@render action()}
+						{/if}
+						<IconButton icon="x" label={t('common.close')} compact onclick={close} />
+					</span>
 				</header>
 			{/if}
 			<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">

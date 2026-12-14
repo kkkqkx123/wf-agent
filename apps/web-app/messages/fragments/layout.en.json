@@ -51,6 +51,7 @@
 	"layout.splitView.showDetails": "Show details",
 	"layout.splitView.hideDetails": "Hide details",
 	"layout.splitView.resizeDetails": "Resize details",
+	"layout.splitView.openFullPage": "Open full page",
 	"layout.toaster.notifications": "Notifications",
 	"layout.toaster.dismiss": "Dismiss",
 	"layout.shortcuts.title": "Keyboard shortcuts",

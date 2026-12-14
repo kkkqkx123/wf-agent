@@ -4,6 +4,7 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
+	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import GitBoard from '#lib/components/domain/git/GitBoard.svelte';
 	import GitCommandLog from '#lib/components/domain/git/GitCommandLog.svelte';
 	import GitMainView from '#lib/components/domain/git/GitMainView.svelte';
@@ -72,6 +73,13 @@
 		min: 0.2,
 		max: 0.5,
 	});
+	let boardLayout: HTMLElement | null = $state(null);
+
+	/** Pixel deltas from the shared handle become board-width proportions. */
+	function onBoardResize(delta: number): void {
+		const containerWidth = boardLayout?.getBoundingClientRect().width ?? 0;
+		if (containerWidth > 0) boardResize.nudge(delta / containerWidth);
+	}
 
 	function focusBoardRow(panel: PanelId, id: string): void {
 		document
@@ -165,6 +173,7 @@
 		onretry={() => void workbench.reload()}
 	>
 		<div
+			bind:this={boardLayout}
 			class="git-layout flex min-h-0 flex-1 flex-col gap-2 xl:h-full xl:flex-row"
 			data-layout-focus={workbench.layoutFocus}
 			style:--git-board-width={boardResize.cssValue}
@@ -172,21 +181,15 @@
 			<div class="git-board-pane min-h-0 shrink-0 xl:overflow-y-auto">
 				<GitBoard {workbench} />
 			</div>
-			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div
-				role="separator"
-				aria-orientation="vertical"
-				aria-label={t('layout.sidebar.resize')}
-				tabindex="0"
-				title={t('layout.sidebar.resize')}
-				class="git-board-separator hidden w-2 shrink-0 cursor-col-resize items-stretch justify-center xl:flex"
-				onpointerdown={(event) => boardResize.startDrag(event)}
-				onkeydown={(event) => boardResize.onKeydown(event)}
-				ondblclick={() => boardResize.reset()}
-			>
-				<span class="w-px bg-border transition-colors hover:bg-primary/40"></span>
-			</div>
+			<ResizeHandle
+				label={t('layout.sidebar.resize')}
+				axis="x"
+				step={20}
+				class="hidden w-2 shrink-0 {workbench.layoutFocus === 'main' ? '' : 'xl:flex'}"
+				pillClass="h-full w-px bg-border"
+				onResize={onBoardResize}
+				onReset={() => boardResize.reset()}
+			/>
 			<div class="git-main-pane min-h-0 min-w-0 flex-1 xl:overflow-y-auto">
 				<GitMainView {workbench} />
 			</div>
@@ -223,8 +226,7 @@
 		.git-layout[data-layout-focus='board'] .git-board-pane {
 			width: min(45%, calc(var(--git-board-width, 33.333%) * 1.4));
 		}
-		.git-layout[data-layout-focus='main'] .git-board-pane,
-		.git-layout[data-layout-focus='main'] .git-board-separator {
+		.git-layout[data-layout-focus='main'] .git-board-pane {
 			display: none;
 		}
 	}

@@ -722,7 +722,7 @@
 	"page.settings.paging": "分页",
 	"page.settings.pagingDesc": "游标分页没有总数；此处设置每次请求的页大小。存储在服务端。",
 	"page.settings.persistentNote": "跨会话保留。",
-	"page.settings.portability": "可移植性",
+	"page.settings.portability": "移植",
 	"page.settings.preferenceApplied": "偏好已生效",
 	"page.settings.prefsSaveFailed": "偏好保存失败",
 	"page.settings.prefsSaved": "偏好已保存",

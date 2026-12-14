@@ -58,40 +58,4 @@ export class BoardResize {
 		this.width = this.clamp(this.width + delta);
 		this.persist();
 	}
-
-	/** Pointer-drag handler for the divider; converts pixel movement to a ratio. */
-	startDrag(event: PointerEvent): void {
-		const handle = event.currentTarget as HTMLElement | null;
-		if (!handle) return;
-		event.preventDefault();
-		handle.setPointerCapture(event.pointerId);
-		const containerWidth = handle.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
-		if (!(containerWidth > 0)) return;
-		const startX = event.clientX;
-		const startWidth = this.width;
-		const onMove = (moveEvent: PointerEvent): void => {
-			this.width = this.clamp(startWidth + (moveEvent.clientX - startX) / containerWidth);
-		};
-		const onUp = (upEvent: PointerEvent): void => {
-			this.persist();
-			handle.releasePointerCapture(upEvent.pointerId);
-			handle.removeEventListener('pointermove', onMove);
-			handle.removeEventListener('pointerup', onUp);
-			handle.removeEventListener('pointercancel', onUp);
-		};
-		handle.addEventListener('pointermove', onMove);
-		handle.addEventListener('pointerup', onUp);
-		handle.addEventListener('pointercancel', onUp);
-	}
-
-	/** Divider keyboard support: arrow keys resize, Home restores the default. */
-	onKeydown(event: KeyboardEvent): void {
-		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-			event.preventDefault();
-			this.nudge(event.key === 'ArrowRight' ? 0.02 : -0.02);
-		} else if (event.key === 'Home') {
-			event.preventDefault();
-			this.reset();
-		}
-	}
 }

@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { browser } from '$app/env';
 	import Sidebar from './Sidebar.svelte';
+	import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
 	import TopBar from './TopBar.svelte';
 	import StatusBar from './StatusBar.svelte';
 	import HelpModal from './HelpModal.svelte';
@@ -136,6 +137,7 @@
 	width="17rem"
 >
 	<nav class="cursor-default space-y-3 select-none">
+		<WorkspaceSwitcher />
 		{#each NAV_GROUPS as group (group.id)}
 			<div>
 				<p class="px-2 pb-1 text-micro uppercase tracking-wide text-muted-foreground">

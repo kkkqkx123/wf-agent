@@ -3,38 +3,74 @@
 	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
+	import WorkspaceSwitcher from '#lib/components/layout/WorkspaceSwitcher.svelte';
 	import Tooltip from '#lib/ui/components/Tooltip.svelte';
 	import { NAV_FOOTER, NAV_GROUPS, navItemFor } from '#lib/config/navigation';
 	import { resolveAppPath } from '#lib/utils/route';
-	import { preferences } from '#lib/stores/preferences.svelte';
+	import {
+		SIDEBAR_WIDTH_MAX,
+		SIDEBAR_WIDTH_MIN,
+		preferences,
+	} from '#lib/stores/preferences.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
+	import { tick } from 'svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
 	const RAIL_WIDTH = '3.5rem';
 	const SIDEBAR_DEFAULT_WIDTH = 212;
+	// Fixed horizontal chrome around a nav label, in CSS px: nav px-2 (16)
+	// + row px-2 (16) + icon (15) + gap-2 (8) + aside border-r (1).
+	const SIDEBAR_LABEL_CHROME = 56;
+	// Breathing room after the longest label so text never kisses the edge.
+	const SIDEBAR_CONTENT_FUDGE = 8;
 
-	let sidebarDragging = $state(false);
+	let navElement: HTMLElement | null = $state(null);
+	let headerElement: HTMLElement | null = $state(null);
+	// Widest rendered nav label, in CSS px. Labels are static for the page
+	// lifetime (a locale switch reloads the tab), so this is measured on mount
+	// and when the font scale changes, not on every width change.
+	let widestLabel = $state(0);
+	// The brand title drops out instead of truncating once the header itself
+	// overflows; brandNeed caches the width required to show it again.
+	let brandHidden = $state(false);
+	let brandNeed = $state(0);
 
-	function startSidebarResize(event: PointerEvent): void {
-		const handle = event.currentTarget as HTMLElement | null;
-		if (!handle) return;
-		sidebarDragging = true;
-		event.preventDefault();
-		handle.setPointerCapture(event.pointerId);
-		const onMove = (moveEvent: PointerEvent): void => {
-			preferences.setSidebarWidth(moveEvent.clientX);
-		};
-		const onUp = (upEvent: PointerEvent): void => {
-			sidebarDragging = false;
-			handle.releasePointerCapture(upEvent.pointerId);
-			handle.removeEventListener('pointermove', onMove);
-			handle.removeEventListener('pointerup', onUp);
-			handle.removeEventListener('pointercancel', onUp);
-		};
-		handle.addEventListener('pointermove', onMove);
-		handle.addEventListener('pointerup', onUp);
-		handle.addEventListener('pointercancel', onUp);
+	function measureLabels(): void {
+		if (!navElement) return;
+		let widest = 0;
+		for (const node of navElement.querySelectorAll('[data-nav-label]')) {
+			if (node instanceof HTMLElement) widest = Math.max(widest, node.scrollWidth);
+		}
+		widestLabel = widest;
+	}
+
+	/** Narrowest width that still fits the longest label without truncation. */
+	function sidebarFloor(): number {
+		const content = Math.ceil(widestLabel) + SIDEBAR_LABEL_CHROME + SIDEBAR_CONTENT_FUDGE;
+		return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, content));
+	}
+
+	function syncBrandVisibility(): void {
+		if (!headerElement) return;
+		if (brandHidden) {
+			if (preferences.sidebarWidth < brandNeed) return;
+			brandHidden = false;
+			// The title renders on the next flush; verify the fit afterwards.
+			void tick().then(() => {
+				const header = headerElement;
+				if (!brandHidden && header && header.scrollWidth > header.clientWidth + 1) {
+					brandNeed = Math.ceil(header.scrollWidth) + 4;
+					brandHidden = true;
+				}
+			});
+			return;
+		}
+		if (headerElement.scrollWidth > headerElement.clientWidth + 1) {
+			brandNeed = Math.ceil(headerElement.scrollWidth) + 4;
+			brandHidden = true;
+		}
 	}
 
 	function resetSidebarWidth(): void {
@@ -42,6 +78,22 @@
 	}
 
 	const activeItem = $derived(navItemFor(page.url.pathname));
+
+	$effect(() => {
+		// Text metrics follow the font scale; chrome (rem padding, fixed icons)
+		// does not, so re-measure labels only when type changes.
+		void preferences.fontSize;
+		void preferences.density;
+		measureLabels();
+		syncBrandVisibility();
+	});
+
+	$effect(() => {
+		// The brand title drops out or returns as the width crosses its need.
+		void preferences.sidebarWidth;
+		void preferences.sidebarCollapsed;
+		syncBrandVisibility();
+	});
 
 	function isActive(href: string): boolean {
 		const item = activeItem;
@@ -67,6 +119,9 @@
 		</div>
 
 		<nav class="flex flex-1 flex-col items-center gap-1 overflow-y-auto py-2 scrollbar-none">
+			<div class="w-full px-1.5">
+				<WorkspaceSwitcher compact />
+			</div>
 			{#each NAV_GROUPS as group (group.id)}
 				<div class="mb-1 w-full px-1.5">
 					<div class="mb-1 h-px bg-sidebar-border"></div>
@@ -116,34 +171,32 @@
 		class="relative flex shrink-0 cursor-default flex-col border-r border-sidebar-border bg-sidebar select-none"
 		style:width="{preferences.sidebarWidth}px"
 	>
-		<button
-			type="button"
-			aria-label={t('layout.sidebar.resize')}
-			class="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-primary/20 {sidebarDragging
-				? 'bg-primary/20'
-				: ''}"
-			onpointerdown={startSidebarResize}
-			ondblclick={resetSidebarWidth}
-			onkeydown={(event) => {
-				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-					event.preventDefault();
-					preferences.setSidebarWidth(
-						preferences.sidebarWidth + (event.key === 'ArrowRight' ? 8 : -8),
-					);
-				} else if (event.key === 'Home') {
-					event.preventDefault();
-					resetSidebarWidth();
-				}
-			}}
-		></button>
-		<div class="flex h-12 items-center justify-between gap-2 border-b border-sidebar-border px-3">
+		<ResizeHandle
+			label={t('layout.sidebar.resize')}
+			axis="x"
+			step={8}
+			class="absolute top-0 right-0 z-10 h-full w-1.5"
+			pillClass="h-full w-full bg-transparent hover:bg-primary/20"
+			pillActiveClass="bg-primary/20"
+			onResize={(delta) =>
+				preferences.setSidebarWidth(Math.max(sidebarFloor(), preferences.sidebarWidth + delta))}
+			onReset={resetSidebarWidth}
+		/>
+		<div
+			bind:this={headerElement}
+			class="flex h-12 items-center justify-between gap-2 border-b border-sidebar-border px-3"
+		>
 			<a href={resolve('/')} class="flex min-w-0 items-center gap-2" onclick={navigate}>
 				<span
 					class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-brand text-brand-foreground"
 				>
 					<Icon name="workflow" size={14} />
 				</span>
-				<span class="truncate text-title font-semibold text-sidebar-foreground">wf-agent</span>
+				{#if !brandHidden}
+					<span class="min-w-0 truncate text-title font-semibold text-sidebar-foreground"
+						>wf-agent</span
+					>
+				{/if}
 			</a>
 			<IconButton
 				icon="panel-left"
@@ -153,7 +206,11 @@
 			/>
 		</div>
 
-		<nav class="flex-1 overflow-y-auto px-2 py-2">
+		<div class="px-2 pt-2">
+			<WorkspaceSwitcher />
+		</div>
+
+		<nav bind:this={navElement} class="flex-1 overflow-x-hidden overflow-y-auto px-2 py-2">
 			{#each NAV_GROUPS as group (group.id)}
 				<div class="mb-3">
 					<p class="px-2 pb-1 text-micro uppercase tracking-wide text-muted-foreground">
@@ -173,7 +230,7 @@
 								)}
 							>
 								<Icon name={item.icon} size={15} class="shrink-0" />
-								<span class="truncate">{item.label()}</span>
+								<span data-nav-label class="min-w-0 truncate">{item.label()}</span>
 							</a>
 						{/each}
 					</div>
@@ -193,7 +250,7 @@
 						)}
 					>
 						<Icon name={item.icon} size={15} class="shrink-0" />
-						<span class="truncate">{item.label()}</span>
+						<span data-nav-label class="min-w-0 truncate">{item.label()}</span>
 					</a>
 				</div>
 			{/each}

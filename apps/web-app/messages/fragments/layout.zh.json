@@ -80,5 +80,17 @@
 	"layout.commandPalette.commandSaveAll": "保存全部文件",
 	"layout.commandPalette.commandToggleTheme": "切换亮色与暗色主题",
 	"layout.commandPalette.commandHelp": "显示帮助",
-	"layout.commandPalette.commandSettings": "打开设置"
+	"layout.commandPalette.commandSettings": "打开设置",
+	"layout.sidebar.workspace": "工作区",
+	"layout.sidebar.switchWorkspace": "切换工作区",
+	"layout.sidebar.noWorkspace": "未选择工作区",
+	"layout.sidebar.workspacePlaceholder": "/srv/wf/projects/acme",
+	"layout.sidebar.switchAction": "切换",
+	"layout.sidebar.clearWorkspace": "清除",
+	"layout.sidebar.knownWorkspaces": "服务端已知",
+	"layout.sidebar.recentWorkspaces": "最近",
+	"layout.sidebar.allowedRoots": "允许：{roots}",
+	"layout.sidebar.allowAny": "服务端允许任意显式目录。",
+	"layout.sidebar.directoriesUnavailable": "无法读取服务端目录状态；手工输入仍可保存。",
+	"layout.sidebar.pinnedWorkspace": "目录由构建固定，不可切换。"
 }

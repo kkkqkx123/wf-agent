@@ -5,6 +5,7 @@
 	import Input from '#lib/ui/components/Input.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
 	import { cn } from '#lib/ui/cn';
+	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import { t } from '#lib/i18n';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 
@@ -71,26 +72,6 @@
 
 	function resetWidth(): void {
 		persistWidth(DEFAULT_WIDTH);
-	}
-
-	function startResize(event: PointerEvent): void {
-		const handle = event.currentTarget as HTMLElement | null;
-		if (!handle) return;
-		event.preventDefault();
-		handle.setPointerCapture(event.pointerId);
-		const onMove = (moveEvent: PointerEvent): void => {
-			const rect = (handle.parentElement as HTMLElement | null)?.getBoundingClientRect();
-			if (rect) persistWidth(moveEvent.clientX - rect.left);
-		};
-		const onUp = (upEvent: PointerEvent): void => {
-			handle.releasePointerCapture(upEvent.pointerId);
-			handle.removeEventListener('pointermove', onMove);
-			handle.removeEventListener('pointerup', onUp);
-			handle.removeEventListener('pointercancel', onUp);
-		};
-		handle.addEventListener('pointermove', onMove);
-		handle.addEventListener('pointerup', onUp);
-		handle.addEventListener('pointercancel', onUp);
 	}
 
 	const filtered = $derived.by(() => {
@@ -270,21 +251,15 @@
 				{/if}
 			{/if}
 		</div>
-		<button
-			type="button"
-			aria-label={t('layout.sidebar.resize')}
-			class="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-primary/20"
-			onpointerdown={startResize}
-			ondblclick={resetWidth}
-			onkeydown={(event) => {
-				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-					event.preventDefault();
-					persistWidth(width + (event.key === 'ArrowRight' ? 8 : -8));
-				} else if (event.key === 'Home') {
-					event.preventDefault();
-					resetWidth();
-				}
-			}}
-		></button>
+		<ResizeHandle
+			label={t('layout.sidebar.resize')}
+			axis="x"
+			step={8}
+			class="absolute top-0 right-0 z-10 h-full w-1.5"
+			pillClass="h-full w-full bg-transparent hover:bg-primary/20"
+			pillActiveClass="bg-primary/20"
+			onResize={(delta) => persistWidth(width + delta)}
+			onReset={resetWidth}
+		/>
 	</aside>
 {/if}

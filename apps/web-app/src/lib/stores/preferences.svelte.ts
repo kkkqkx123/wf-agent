@@ -31,7 +31,13 @@ export type AutoTitleMode = 'off' | 'truncate' | 'llm';
 /** Default composer executor for new chat sessions. Tree shares the chat executor. */
 export type ChatExecutionPreference = 'agent' | 'workflow' | 'chat' | 'tree';
 
-export const SIDEBAR_WIDTH_MIN = 200;
+/**
+ * Absolute floor for programmatic widths. Interactive resizing floors higher,
+ * at the measured label width (see Sidebar), so this only binds explicit
+ * keyboard steps: chrome (56) plus room for a few CJK characters. Anything
+ * narrower should use the collapsed rail instead.
+ */
+export const SIDEBAR_WIDTH_MIN = 120;
 export const SIDEBAR_WIDTH_MAX = 360;
 
 /** The inspector pane is resized by dragging its edge; this is its floor and

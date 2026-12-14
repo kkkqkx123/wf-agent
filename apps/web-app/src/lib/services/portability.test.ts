@@ -82,6 +82,21 @@ describe('settings backup rejection', () => {
 		expect(() => validateBackupDocument(raw)).toThrow(/shortcut/i);
 	});
 
+	it('accepts the absolute sidebar floor but rejects anything below it', () => {
+		const narrow = validBackup();
+		const narrowRaw = {
+			...narrow,
+			preferences: { ...narrow.preferences, sidebarWidth: 120 },
+		};
+		expect(validateBackupDocument(narrowRaw).preferences.sidebarWidth).toBe(120);
+		const tooNarrow = validBackup();
+		const tooNarrowRaw = {
+			...tooNarrow,
+			preferences: { ...tooNarrow.preferences, sidebarWidth: 80 },
+		};
+		expect(() => validateBackupDocument(tooNarrowRaw)).toThrow(/sidebarWidth/);
+	});
+
 	it('rejects non-JSON text', () => {
 		expect(() => parseBackupDocument('not json {')).toThrow(/JSON/);
 	});

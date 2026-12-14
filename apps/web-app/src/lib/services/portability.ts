@@ -132,7 +132,7 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	if (
 		typeof sidebarWidth !== 'number' ||
 		!Number.isFinite(sidebarWidth) ||
-		sidebarWidth < 200 ||
+		sidebarWidth < 120 ||
 		sidebarWidth > 360
 	) {
 		reject('Invalid preferences.sidebarWidth');

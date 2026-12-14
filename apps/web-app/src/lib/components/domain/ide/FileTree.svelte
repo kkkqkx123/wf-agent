@@ -716,7 +716,7 @@
 				{#if entry.is_dir}
 					<button
 						type="button"
-						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-14 text-left"
+						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
 						onclick={(e) => handleRowClick(e, entry.path, true)}
 						ondblclick={() => toggle(entry.path)}
 					>
@@ -750,7 +750,7 @@
 				{:else}
 					<button
 						type="button"
-						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-14 text-left"
+						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
 						onclick={(e) => handleRowClick(e, entry.path, false)}
 						ondblclick={() => void openEntry(entry.path, false, false)}
 					>
@@ -783,7 +783,7 @@
 					</button>
 				{/if}
 				<span
-					class="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-[hsl(var(--card))] opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+					class="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-[hsl(var(--card))] px-0.5 shadow-sm opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
 				>
 					<IconButton
 						icon="pencil"

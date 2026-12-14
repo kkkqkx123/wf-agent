@@ -80,5 +80,17 @@
 	"layout.commandPalette.commandSaveAll": "Save all files",
 	"layout.commandPalette.commandToggleTheme": "Toggle light and dark theme",
 	"layout.commandPalette.commandHelp": "Show help",
-	"layout.commandPalette.commandSettings": "Open settings"
+	"layout.commandPalette.commandSettings": "Open settings",
+	"layout.sidebar.workspace": "Workspace",
+	"layout.sidebar.switchWorkspace": "Switch workspace",
+	"layout.sidebar.noWorkspace": "No workspace",
+	"layout.sidebar.workspacePlaceholder": "/srv/wf/projects/acme",
+	"layout.sidebar.switchAction": "Switch",
+	"layout.sidebar.clearWorkspace": "Clear",
+	"layout.sidebar.knownWorkspaces": "Known on server",
+	"layout.sidebar.recentWorkspaces": "Recent",
+	"layout.sidebar.allowedRoots": "Allowed: {roots}",
+	"layout.sidebar.allowAny": "The server allows any explicit directory.",
+	"layout.sidebar.directoriesUnavailable": "Server directory state is unavailable; manual input still applies.",
+	"layout.sidebar.pinnedWorkspace": "The directory is pinned by the build and cannot be switched."
 }

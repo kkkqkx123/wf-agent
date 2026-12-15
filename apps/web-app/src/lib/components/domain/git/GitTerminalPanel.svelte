@@ -37,16 +37,13 @@
 		<Button
 			size="sm"
 			variant="ghost"
-				onclick={() => {
+			onclick={() => {
 				const command = workbench.pendingTerminalCommand;
-				if (command) void copyPlainText(command).then((ok) => ok && toasts.success(t('common.copied')));
-			}}
-			>{t('common.copy')}</Button
+				if (command)
+					void copyPlainText(command).then((ok) => ok && toasts.success(t('common.copied')));
+			}}>{t('common.copy')}</Button
 		>
-		<Button
-			size="sm"
-			variant="ghost"
-			onclick={() => (workbench.pendingTerminalCommand = null)}
+		<Button size="sm" variant="ghost" onclick={() => (workbench.pendingTerminalCommand = null)}
 			>{t('common.dismiss')}</Button
 		>
 	</div>

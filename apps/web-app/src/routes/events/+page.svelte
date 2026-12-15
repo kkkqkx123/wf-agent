@@ -234,11 +234,7 @@
 	{/snippet}
 
 	{#if tab === 'stream'}
-		<FilterBar
-			bind:query
-			placeholder={t('page.events.filterPlaceholder')}
-			class="mb-3"
-		>
+		<FilterBar bind:query placeholder={t('page.events.filterPlaceholder')} class="mb-3">
 			{#snippet trailing()}
 				<Input
 					bind:value={executionDraft}
@@ -265,44 +261,44 @@
 		{#if tab === 'stream'}
 			<Card bodyClass="p-0">
 				<ul class={ROW_LIST}>
-						{#each filtered as event (event.id)}
-							<li>
-								<button
-									type="button"
-									onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
-									class={ROW_ITEM_BUTTON}
-								>
-									<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
-									<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-										{event.source}
-									</span>
-									{#if event.executionId}
-										<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
-									{/if}
-									<span
-										class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
-									>
-										{formatRelativeTime(event.at)}
-									</span>
-									<Icon
-										name="chevron-down"
-										size={13}
-										class="shrink-0 text-muted-foreground transition-transform {expandedId ===
-										event.id
-											? 'rotate-180'
-											: ''}"
-									/>
-								</button>
-								{#if expandedId === event.id}
-									<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
-										<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
-										<p class="mt-1 text-micro text-muted-foreground">
-											{formatDateTime(event.at)}
-										</p>
-									</div>
+					{#each filtered as event (event.id)}
+						<li>
+							<button
+								type="button"
+								onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
+								class={ROW_ITEM_BUTTON}
+							>
+								<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
+								<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+									{event.source}
+								</span>
+								{#if event.executionId}
+									<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
 								{/if}
-							</li>
-						{/each}
+								<span
+									class="w-28 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
+								>
+									{formatRelativeTime(event.at)}
+								</span>
+								<Icon
+									name="chevron-down"
+									size={13}
+									class="shrink-0 text-muted-foreground transition-transform {expandedId ===
+									event.id
+										? 'rotate-180'
+										: ''}"
+								/>
+							</button>
+							{#if expandedId === event.id}
+								<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
+									<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
+									<p class="mt-1 text-micro text-muted-foreground">
+										{formatDateTime(event.at)}
+									</p>
+								</div>
+							{/if}
+						</li>
+					{/each}
 				</ul>
 			</Card>
 			<CursorPager

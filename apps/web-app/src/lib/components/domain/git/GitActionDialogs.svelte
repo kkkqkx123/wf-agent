@@ -106,7 +106,12 @@
 			{t('domain.git.navBody')}
 		</p>
 		<div class="px-2 pb-1">
-			<Input label={t('domain.git.helpSearch')} size="sm" bind:value={helpQuery} placeholder="rebase" />
+			<Input
+				label={t('domain.git.helpSearch')}
+				size="sm"
+				bind:value={helpQuery}
+				placeholder="rebase"
+			/>
 		</div>
 		{#each scopedBindings as binding, index (binding.id)}
 			{#if helpQuery.trim() === '' && index === 0 && localBindings.length > 0}
@@ -157,11 +162,7 @@
 	title={t('domain.git.todoTitle')}
 	description={t('domain.git.todoDescription')}
 >
-	<Input
-		label={t('domain.git.todoBase')}
-		size="sm"
-		bind:value={workbench.todoBase}
-	/>
+	<Input label={t('domain.git.todoBase')} size="sm" bind:value={workbench.todoBase} />
 	<ul class="mt-2 max-h-[40vh] space-y-1 overflow-y-auto">
 		{#each workbench.todoRows as row, rowIndex (row.commit)}
 			<li class="flex items-center gap-2">
@@ -174,10 +175,7 @@
 					{row.subject}
 				</span>
 				{#if rowIndex === 0}
-					<Button
-						size="sm"
-						variant="ghost"
-						onclick={() => workbench.removeTodoRow(row.commit)}
+					<Button size="sm" variant="ghost" onclick={() => workbench.removeTodoRow(row.commit)}
 						>{t('common.delete')}</Button
 					>
 				{/if}
@@ -200,14 +198,14 @@
 			size="sm"
 			onclick={() => {
 				workbench.todoOpen = false;
-			}}
-			>{t('common.cancel')}</Button
+			}}>{t('common.cancel')}</Button
 		>
 		<Button
 			size="sm"
-			disabled={gitStore.busy || workbench.todoRows.length === 0 || workbench.todoBase.trim() === ''}
-			onclick={() => void workbench.submitTodo()}
-			>{t('common.confirm')}</Button
+			disabled={gitStore.busy ||
+				workbench.todoRows.length === 0 ||
+				workbench.todoBase.trim() === ''}
+			onclick={() => void workbench.submitTodo()}>{t('common.confirm')}</Button
 		>
 	{/snippet}
 </Dialog>

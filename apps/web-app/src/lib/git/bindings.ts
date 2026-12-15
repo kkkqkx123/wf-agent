@@ -969,11 +969,7 @@ export function bindingsFor(context: string): BindingItem[] {
 	);
 }
 
-export function visibleControls(
-	context: string,
-	limit = 6,
-	includeMidOp = false,
-): BindingItem[] {
+export function visibleControls(context: string, limit = 6, includeMidOp = false): BindingItem[] {
 	const scoped = bindingsFor(context).filter((b) => includeMidOp || !MID_OP_ACTIONS.has(b.id));
 	const nonPrintable = scoped
 		.filter((b) => b.nonPrintable)
@@ -1021,9 +1017,7 @@ export function gitKeyConflicts(id: string, key: string): BindingItem[] {
 	if (!target) return [];
 	return BINDINGS.filter(
 		(b) =>
-			b.id !== id &&
-			sharesDispatchScope(target, b) &&
-			effectiveKeys(b.id, b.aliases).includes(key),
+			b.id !== id && sharesDispatchScope(target, b) && effectiveKeys(b.id, b.aliases).includes(key),
 	);
 }
 

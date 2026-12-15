@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { gitKeyConflicts } from './bindings';
-import {
-	effectiveKeys,
-	gitKeyOverride,
-	loadGitKeymap,
-	setGitKeyOverride,
-} from './keymap';
+import { effectiveKeys, gitKeyOverride, loadGitKeymap, setGitKeyOverride } from './keymap';
 
 function installStorage(): Map<string, string> {
 	const store = new Map<string, string>();

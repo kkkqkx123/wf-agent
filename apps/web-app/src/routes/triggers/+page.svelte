@@ -248,8 +248,7 @@
 			key: 'duration',
 			header: t('page.triggers.columnDuration'),
 			align: 'right',
-			text: (record) =>
-				record.executionTimeMs > 0 ? formatDuration(record.executionTimeMs) : '—',
+			text: (record) => (record.executionTimeMs > 0 ? formatDuration(record.executionTimeMs) : '—'),
 			cellClass: 'tabular-nums text-caption text-muted-foreground',
 		},
 		{

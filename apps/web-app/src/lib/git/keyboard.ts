@@ -154,9 +154,7 @@ export function createPageKeyHandler(
 					? delta > 0
 						? focusables[0]
 						: focusables[focusables.length - 1]
-					: focusables[
-							Math.min(focusables.length - 1, Math.max(0, index + delta))
-						];
+					: focusables[Math.min(focusables.length - 1, Math.max(0, index + delta))];
 			next?.focus();
 			return;
 		}
@@ -288,8 +286,8 @@ export function createPageKeyHandler(
 				// it instead of running the panel Space binding.
 				const boardRow = target?.closest?.('[data-board-row]') as HTMLElement | null;
 				if (panel === 'files' && boardRow?.dataset.boardId?.startsWith('dir:')) {
-				event.preventDefault();
-				await workbench.stageDirectory(boardRow.dataset.boardId.slice(4));
+					event.preventDefault();
+					await workbench.stageDirectory(boardRow.dataset.boardId.slice(4));
 					return;
 				}
 				if (target?.closest?.('[data-board-row]')) {

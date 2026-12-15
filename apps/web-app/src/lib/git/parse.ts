@@ -88,7 +88,9 @@ export function parseToken(input: string, context: string): TokenResult {
 		const candidates = GIT_BINDINGS.filter((b) => b.id.startsWith(text)).map((b) => b.id);
 		return { kind: 'prefix', candidates };
 	}
-	const aliasHit = scopedBindings(context).find((b) => effectiveKeys(b.id, b.aliases).includes(text));
+	const aliasHit = scopedBindings(context).find((b) =>
+		effectiveKeys(b.id, b.aliases).includes(text),
+	);
 	if (aliasHit) {
 		return {
 			kind: 'action',

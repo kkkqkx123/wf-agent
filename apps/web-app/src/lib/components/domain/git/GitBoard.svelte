@@ -37,9 +37,7 @@
 			const file = workbench.files.find((entry) => entry.path === row.path);
 			return {
 				id: row.id,
-				label: row.path.includes('/')
-					? row.path.slice(row.path.lastIndexOf('/') + 1)
-					: row.path,
+				label: row.path.includes('/') ? row.path.slice(row.path.lastIndexOf('/') + 1) : row.path,
 				depth: row.depth,
 				labelClass: file ? fileRowClass(file) : undefined,
 				detail: file?.renamedFrom ? `\u2192 ${file.renamedFrom}` : undefined,
@@ -54,73 +52,73 @@
 	);
 	let conflictRows = $derived<BoardRow[]>(
 		workbench.visibleConflicts.map((file) => ({
-				id: file.path,
-				label: file.path,
-				labelClass: fileRowClass(file),
-				markers: [{ text: '!!', class: 'text-destructive' }],
-			})),
+			id: file.path,
+			label: file.path,
+			labelClass: fileRowClass(file),
+			markers: [{ text: '!!', class: 'text-destructive' }],
+		})),
 	);
 	let worktreeRows = $derived<BoardRow[]>(
 		workbench.visibleWorktrees.map((entry) => ({
-				id: entry.path,
-				label: entry.path,
-				detail: `${entry.branch || '(detached)'}${entry.bare ? ' · bare' : ''}`,
-			})),
+			id: entry.path,
+			label: entry.path,
+			detail: `${entry.branch || '(detached)'}${entry.bare ? ' · bare' : ''}`,
+		})),
 	);
 	let submoduleRows = $derived<BoardRow[]>(
 		workbench.visibleSubmodules.map((entry) => ({
-				id: entry.path,
-				label: entry.path,
-				detail: entry.commit,
-			})),
+			id: entry.path,
+			label: entry.path,
+			detail: entry.commit,
+		})),
 	);
 	let branchRows = $derived<BoardRow[]>(
 		workbench.visibleBranches.map((branch) => ({
-				id: branch.name,
-				label: branch.name,
-				labelClass: branchRowClass(branch),
-				markers: [{ text: branch.current ? '*' : ' ' }],
-				badge: branch.upstream ? `+${branch.ahead}/-${branch.behind}` : undefined,
-			})),
+			id: branch.name,
+			label: branch.name,
+			labelClass: branchRowClass(branch),
+			markers: [{ text: branch.current ? '*' : ' ' }],
+			badge: branch.upstream ? `+${branch.ahead}/-${branch.behind}` : undefined,
+		})),
 	);
 	let remoteRows = $derived<BoardRow[]>(
 		workbench.visibleRemotes.map((remote) => ({
-				id: remote.name,
-				label: remote.name,
-				detail: remote.url,
-			})),
+			id: remote.name,
+			label: remote.name,
+			detail: remote.url,
+		})),
 	);
 	let tagRows = $derived<BoardRow[]>(
 		workbench.visibleTags.map((tag) => ({
-				id: tag.name,
-				label: tag.name,
-				detail: tag.commit,
-			})),
+			id: tag.name,
+			label: tag.name,
+			detail: tag.commit,
+		})),
 	);
 	let commitRows = $derived<BoardRow[]>(
 		workbench.visibleCommits.map((commit) => ({
-				id: commit.id,
-				label: commit.subject,
-				labelClass: commitRowClass(commit),
-				markers: [{ text: commit.shortId, class: 'text-info' }],
-				badge: commit.refs.length > 0 ? commit.refs.join(' ') : undefined,
-			})),
+			id: commit.id,
+			label: commit.subject,
+			labelClass: commitRowClass(commit),
+			markers: [{ text: commit.shortId, class: 'text-info' }],
+			badge: commit.refs.length > 0 ? commit.refs.join(' ') : undefined,
+		})),
 	);
 	let reflogRows = $derived<BoardRow[]>(
 		workbench.visibleReflogs.map((entry) => ({
-				id: entry.selector,
-				label: entry.message,
-				markers: [{ text: entry.shortId, class: 'text-info' }],
-				detail: entry.selector,
-			})),
+			id: entry.selector,
+			label: entry.message,
+			markers: [{ text: entry.shortId, class: 'text-info' }],
+			detail: entry.selector,
+		})),
 	);
 	let stashRows = $derived<BoardRow[]>(
 		workbench.visibleStash.map((entry) => ({
-				id: entry.name,
-				label: entry.message,
-				labelClass: stashRowClass(),
-				markers: [{ text: entry.name }],
-			})),
+			id: entry.name,
+			label: entry.message,
+			labelClass: stashRowClass(),
+			markers: [{ text: entry.name }],
+		})),
 	);
 
 	let lanes = $derived(
@@ -220,10 +218,7 @@
 				{/if}
 				{#if workbench.filters.files.trim() !== '' && fileRows.length > 0}
 					<div class="mt-1 px-1">
-						<Button
-							variant="ghost"
-							size="sm"
-							onclick={() => void workbench.stageVisibleFiles()}
+						<Button variant="ghost" size="sm" onclick={() => void workbench.stageVisibleFiles()}
 							>{t('domain.git.stageVisible')} ({fileRows.length})</Button
 						>
 					</div>

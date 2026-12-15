@@ -393,22 +393,16 @@ export class GitWorkbench {
 		),
 	);
 	visibleReflogs = $derived(
-		this.reflogs.filter((r) =>
-			matchesFilter(this.filterQuery, r.message, r.shortId, r.selector),
-		),
+		this.reflogs.filter((r) => matchesFilter(this.filterQuery, r.message, r.shortId, r.selector)),
 	);
 	visibleStash = $derived(
-		this.stash.filter((s) =>
-			matchesFilter(this.filterQuery, s.message, s.name, String(s.index)),
-		),
+		this.stash.filter((s) => matchesFilter(this.filterQuery, s.message, s.name, String(s.index))),
 	);
 	visibleWorktrees = $derived(
 		this.worktrees.filter((w) => matchesFilter(this.filterQuery, w.path, w.branch, w.commit)),
 	);
 	visibleSubmodules = $derived(
-		this.submodules.filter((s) =>
-			matchesFilter(this.filterQuery, s.path, s.commit, s.status),
-		),
+		this.submodules.filter((s) => matchesFilter(this.filterQuery, s.path, s.commit, s.status)),
 	);
 	/** Board rows for the files panel: flat paths, or directory-grouped
 	 * rows when the tree is on. Directory rows carry `dir:` ids; a dir (or
@@ -431,17 +425,22 @@ export class GitWorkbench {
 			const dir = slash < 0 ? '' : file.path.slice(0, slash);
 			if (dir !== '') {
 				const parts = dir.split('/');
-			for (let i = 1; i <= parts.length; i += 1) {
-				const sub = parts.slice(0, i).join('/');
-				if (seen.has(sub)) continue;
-				seen.add(sub);
-				const parent = sub.includes('/') ? sub.slice(0, sub.lastIndexOf('/')) : '';
-				if (parent !== '' && hidden(parent)) continue;
-				rows.push({ id: `dir:${sub}`, depth: i - 1, isDir: true, path: sub });
+				for (let i = 1; i <= parts.length; i += 1) {
+					const sub = parts.slice(0, i).join('/');
+					if (seen.has(sub)) continue;
+					seen.add(sub);
+					const parent = sub.includes('/') ? sub.slice(0, sub.lastIndexOf('/')) : '';
+					if (parent !== '' && hidden(parent)) continue;
+					rows.push({ id: `dir:${sub}`, depth: i - 1, isDir: true, path: sub });
+				}
+				if (hidden(dir)) continue;
 			}
-			if (hidden(dir)) continue;
-		}
-		rows.push({ id: file.path, depth: dir === '' ? 0 : dir.split('/').length, isDir: false, path: file.path });
+			rows.push({
+				id: file.path,
+				depth: dir === '' ? 0 : dir.split('/').length,
+				isDir: false,
+				path: file.path,
+			});
 		}
 		return rows;
 	});
@@ -519,7 +518,9 @@ export class GitWorkbench {
 					.map((entry) => entry.path);
 			case 'branches':
 				return this.branches
-					.filter((branch) => match(branch.name, branch.commit, branch.subject, branch.upstream ?? ''))
+					.filter((branch) =>
+						match(branch.name, branch.commit, branch.subject, branch.upstream ?? ''),
+					)
 					.map((branch) => branch.name);
 			case 'remotes':
 				return this.remotes
@@ -560,7 +561,7 @@ export class GitWorkbench {
 	async selectRow(panel: PanelId, id: string): Promise<void> {
 		if (panel === 'files' && id.startsWith('dir:')) {
 			this.toggleDir(id.slice(4));
-		return;
+			return;
 		}
 		if (panel === 'files' || panel === 'conflicts') await this.selectFile(id, false);
 		else if (panel === 'commits') await this.selectCommit(id, false);
@@ -794,13 +795,15 @@ export class GitWorkbench {
 					const drift = checkDrift(
 						this.registry.filter((entry) => entry.available).map((entry) => entry.id),
 					);
-					this.registryDrift =
-						drift.unknown.length > 0 || drift.missing.length > 0 ? drift : null;
+					this.registryDrift = drift.unknown.length > 0 || drift.missing.length > 0 ? drift : null;
 					if (drift.unknown.length > 0) {
 						toasts.warning(t('domain.git.bindingsDrifted'), drift.unknown.slice(0, 3).join(', '));
 					}
 					if (drift.missing.length > 0) {
-						toasts.warning(t('domain.git.bindingsIncomplete'), drift.missing.slice(0, 3).join(', '));
+						toasts.warning(
+							t('domain.git.bindingsIncomplete'),
+							drift.missing.slice(0, 3).join(', '),
+						);
 					}
 				}
 			} catch {
@@ -981,7 +984,7 @@ export class GitWorkbench {
 		for (const key of Object.keys(byHunk)) {
 			if (key.startsWith(prefix)) {
 				delete byHunk[key];
-			changed = true;
+				changed = true;
 			}
 		}
 		if (!changed) return;
@@ -1238,9 +1241,7 @@ export class GitWorkbench {
 			toasts.error(t('domain.git.emptySelection'));
 			return;
 		}
-		const jobs = paths.map((path) =>
-			this.dispatchAction('stage.path', { path }, undefined, false),
-		);
+		const jobs = paths.map((path) => this.dispatchAction('stage.path', { path }, undefined, false));
 		await Promise.all(jobs);
 		await this.afterBatchAction();
 	}
@@ -1435,9 +1436,7 @@ export class GitWorkbench {
 		if (row?.dataset?.path !== undefined) {
 			return { path: row.dataset.path, hunk: row.dataset.hunk, line: row.dataset.line };
 		}
-		const actionButton = active.closest(
-				'button[data-path][data-hunk]',
-		) as HTMLElement | null;
+		const actionButton = active.closest('button[data-path][data-hunk]') as HTMLElement | null;
 		if (actionButton) {
 			return { path: actionButton.dataset.path, hunk: actionButton.dataset.hunk };
 		}
@@ -1477,11 +1476,11 @@ export class GitWorkbench {
 				return this.firstSelectedHunk(path, side)?.hunkIndex ?? '';
 			}
 			const selected = this.firstSelectedHunk(path, side);
-				if (selected) return selected.lines;
-				if (focusedMatches && focused?.hunk !== undefined && focused?.line !== undefined) {
-					return focused.line;
-				}
-				return '';
+			if (selected) return selected.lines;
+			if (focusedMatches && focused?.hunk !== undefined && focused?.line !== undefined) {
+				return focused.line;
+			}
+			return '';
 		}
 		return this.paramDefault(action, key);
 	}
@@ -1503,13 +1502,11 @@ export class GitWorkbench {
 	/** Open the interactive rebase plan editor over the newest commits. Rows run oldest-first to match the `rebase -i` todo order; short histories rebase from the root. */
 	openTodoDialog(): void {
 		const picked = this.commits.slice(0, 10);
-		const rows = [...picked]
-			.reverse()
-			.map((commit) => ({
-				commit: commit.id,
-				subject: commit.subject,
-				command: 'pick',
-			}));
+		const rows = [...picked].reverse().map((commit) => ({
+			commit: commit.id,
+			subject: commit.subject,
+			command: 'pick',
+		}));
 		this.todoRows = rows;
 		this.todoBase = this.commits[picked.length]?.id ?? 'ROOT';
 		this.todoMessage = '';

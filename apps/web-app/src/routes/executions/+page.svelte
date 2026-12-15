@@ -693,11 +693,7 @@
 			onretry={() => void reload()}
 		>
 			{#if view === 'list'}
-				<div
-					class={LIST_GRID_DENSE}
-					onkeydown={handleListKeys}
-					role="presentation"
-				>
+				<div class={LIST_GRID_DENSE} onkeydown={handleListKeys} role="presentation">
 					{#each filtered as execution (execution.id)}
 						<ExecutionCard
 							{execution}

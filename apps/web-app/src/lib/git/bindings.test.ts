@@ -159,12 +159,7 @@ describe('git bindings', () => {
 
 	it('offers undo only for reversible history writes', () => {
 		expect([...UNDO_TOAST_ACTIONS]).toEqual(
-			expect.arrayContaining([
-				'commit',
-				'commit.revert',
-				'branch.merge',
-				'branch.fast-forward',
-			]),
+			expect.arrayContaining(['commit', 'commit.revert', 'branch.merge', 'branch.fast-forward']),
 		);
 		expect(UNDO_TOAST_ACTIONS.has('branch.checkout')).toBe(false);
 		expect(UNDO_TOAST_ACTIONS.has('reset.soft')).toBe(false);

@@ -179,7 +179,7 @@
 </script>
 
 <div id="git-board" tabindex="-1" class="flex flex-col gap-2">
-	<div class={boardVisibility('status')} onfocusin={() => (workbench.panel = 'status')}>
+	<div class={boardVisibility('status')}>
 		<TuiPanel title={t('domain.git.panelStatus')} focused={workbench.panel === 'status'}>
 			{#if workbench.status}
 				<ul class="mt-1 font-mono text-micro">

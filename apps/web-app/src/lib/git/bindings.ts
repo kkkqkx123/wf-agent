@@ -17,14 +17,19 @@ export interface BindingItem {
 
 type RawBinding = Omit<BindingItem, 'legacyKey' | 'nonPrintable' | 'controlPriority'>;
 
-const SPACE_CONTROLS: Record<string, { legacyKey: string; controlPriority: number }> = {
-	'stage.toggle': { legacyKey: '<space>', controlPriority: 95 },
+const SPACE_CONTROLS: Record<string, { legacyKey: string | null; controlPriority: number }> = {
+	// Single-space actions show the space copy only; the extra key note would
+	// duplicate it. Checkout keeps the second entry because it really has two
+	// triggers. Submodule entry is a typed token, not the Enter key.
+	'stage.toggle': { legacyKey: null, controlPriority: 95 },
 	'branch.checkout': { legacyKey: '<space>', controlPriority: 85 },
-	'worktree.switch': { legacyKey: '<space>', controlPriority: 65 },
-	'submodule.enter': { legacyKey: '<enter>', controlPriority: 60 },
+	'worktree.switch': { legacyKey: null, controlPriority: 65 },
+	'submodule.enter': { legacyKey: null, controlPriority: 60 },
 };
 
-/** Recoverable history moves that the reflog undo stack can reverse. */
+/** History writes whose reflog undo restores HEAD without worktree loss.
+ * Checkout only switches HEAD and hard reset destroys work, so neither
+ * offers an Undo toast; history rewrites stay confirm-guarded without one. */
 export const UNDO_TOAST_ACTIONS: ReadonlySet<string> = new Set([
 	'commit',
 	'commit.direct',
@@ -33,7 +38,6 @@ export const UNDO_TOAST_ACTIONS: ReadonlySet<string> = new Set([
 	'pull',
 	'branch.merge',
 	'branch.fast-forward',
-	'branch.checkout',
 ]);
 
 const RAW_BINDINGS: RawBinding[] = [
@@ -74,23 +78,12 @@ const RAW_BINDINGS: RawBinding[] = [
 	{
 		id: 'focus',
 		name: 'Focus filter',
-		aliases: ['/'],
+		aliases: ['/', 'f'],
 		hint: '/',
 		hidden: true,
 		weight: 10,
 		danger: 'readonly',
-		params: ['path'],
-		contexts: ['global'],
-	},
-	{
-		id: 'filter',
-		name: 'Filter',
-		aliases: ['f'],
-		hint: 'f',
-		hidden: true,
-		weight: 9,
-		danger: 'readonly',
-		params: ['query'],
+		params: [],
 		contexts: ['global'],
 	},
 	// files
@@ -241,7 +234,7 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'discard.unstaged',
 		name: 'Discard unstaged',
 		aliases: [],
-		hint: 'discard',
+		hint: 'discard.unstaged',
 		hidden: true,
 		weight: 60,
 		danger: 'destructive',
@@ -409,7 +402,7 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'commit.reword',
 		name: 'Reword',
 		aliases: ['w'],
-		hint: 'r',
+		hint: 'w',
 		hidden: false,
 		weight: 55,
 		danger: 'history_rewrite',
@@ -431,7 +424,7 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'commit.fixup',
 		name: 'Fixup',
 		aliases: ['F'],
-		hint: 'f',
+		hint: 'F',
 		hidden: false,
 		weight: 45,
 		danger: 'history_rewrite',
@@ -508,10 +501,21 @@ const RAW_BINDINGS: RawBinding[] = [
 	{
 		id: 'push',
 		name: 'Push',
-		aliases: ['p'],
-		hint: 'p',
+		aliases: ['P'],
+		hint: 'P',
 		hidden: false,
 		weight: 55,
+		danger: 'destructive',
+		params: ['remote', 'branch'],
+		contexts: ['branches'],
+	},
+	{
+		id: 'push.force',
+		name: 'Force push (lease)',
+		aliases: [],
+		hint: 'push.force',
+		hidden: true,
+		weight: 20,
 		danger: 'history_rewrite',
 		params: ['remote', 'branch'],
 		contexts: ['branches'],
@@ -519,8 +523,8 @@ const RAW_BINDINGS: RawBinding[] = [
 	{
 		id: 'pull',
 		name: 'Pull',
-		aliases: ['l'],
-		hint: 'l',
+		aliases: ['p'],
+		hint: 'p',
 		hidden: false,
 		weight: 50,
 		danger: 'recoverable',
@@ -576,79 +580,79 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'remote.add',
 		name: 'Add remote',
 		aliases: ['a'],
-		hint: 'n',
+		hint: 'a',
 		hidden: false,
 		weight: 60,
 		danger: 'recoverable',
 		params: ['name', 'url'],
-		contexts: ['branches'],
+		contexts: ['remotes'],
 	},
 	{
 		id: 'remote.remove',
 		name: 'Remove remote',
 		aliases: ['D'],
-		hint: 'd',
+		hint: 'D',
 		hidden: false,
 		weight: 55,
 		danger: 'destructive',
 		params: ['name'],
-		contexts: ['branches'],
+		contexts: ['remotes'],
 	},
 	{
 		id: 'remote.set-url',
 		name: 'Set remote URL',
 		aliases: ['E'],
-		hint: 'e',
+		hint: 'E',
 		hidden: true,
 		weight: 30,
 		danger: 'recoverable',
 		params: ['name', 'url'],
-		contexts: ['branches'],
+		contexts: ['remotes'],
 	},
 	{
 		id: 'fetch',
 		name: 'Fetch',
 		aliases: ['G'],
-		hint: 'f',
+		hint: 'G',
 		hidden: false,
 		weight: 70,
 		danger: 'recoverable',
 		params: ['remote'],
-		contexts: ['branches'],
+		contexts: ['remotes'],
 	},
 	// tags
 	{
 		id: 'tag.delete',
 		name: 'Delete tag',
 		aliases: ['x'],
-		hint: 'd',
+		hint: 'x',
 		hidden: false,
 		weight: 55,
 		danger: 'destructive',
 		params: ['tag'],
-		contexts: ['branches'],
+		contexts: ['tags'],
 	},
 	{
 		id: 'tag.push',
 		name: 'Push tag',
 		aliases: ['P'],
-		hint: 'p',
+		hint: 'P',
 		hidden: false,
 		weight: 50,
-		danger: 'history_rewrite',
+		danger: 'destructive',
 		params: ['tag', 'remote'],
-		contexts: ['branches'],
+		contexts: ['tags'],
 	},
 	{
 		id: 'tag.checkout',
 		name: 'Checkout tag',
 		aliases: ['O'],
-		hint: 'o',
+		hint: 'O',
 		hidden: false,
 		weight: 45,
 		danger: 'recoverable',
 		params: ['tag'],
-		contexts: ['branches'],
+		contexts: ['tags'],
 	},
 	// stash
 	{
@@ -699,7 +703,7 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'stash.rename',
 		name: 'Rename stash',
 		aliases: [],
-		hint: 'r',
+		hint: 'stash.rename',
 		hidden: false,
 		weight: 60,
 		danger: 'recoverable',
@@ -709,35 +713,35 @@ const RAW_BINDINGS: RawBinding[] = [
 	{
 		id: 'reset.soft',
 		name: 'Reset soft',
-		aliases: ['g'],
-		hint: 'g',
+		aliases: [],
+		hint: 'reset.soft',
 		hidden: true,
 		weight: 45,
 		danger: 'history_rewrite',
 		params: ['commit'],
-		contexts: ['commits', 'branches'],
+		contexts: ['commits', 'branches', 'reflog'],
 	},
 	{
 		id: 'reset.mixed',
 		name: 'Reset mixed',
 		aliases: [],
-		hint: 'G',
+		hint: 'reset.mixed',
 		hidden: true,
 		weight: 40,
 		danger: 'history_rewrite',
 		params: ['commit'],
-		contexts: ['commits', 'branches'],
+		contexts: ['commits', 'branches', 'reflog'],
 	},
 	{
 		id: 'reset.hard',
 		name: 'Reset hard',
 		aliases: [],
-		hint: 'hard',
+		hint: 'reset.hard',
 		hidden: true,
 		weight: 30,
 		danger: 'destructive',
 		params: ['commit'],
-		contexts: ['commits', 'branches'],
+		contexts: ['commits', 'branches', 'reflog'],
 	},
 	{
 		id: 'branch.set-upstream',
@@ -754,7 +758,7 @@ const RAW_BINDINGS: RawBinding[] = [
 		id: 'branch.unset-upstream',
 		name: 'Unset upstream',
 		aliases: [],
-		hint: 'unset',
+		hint: 'branch.unset-upstream',
 		hidden: true,
 		weight: 35,
 		danger: 'recoverable',
@@ -802,7 +806,7 @@ function hydrate(raw: RawBinding): BindingItem {
 		return { ...raw, nonPrintable: true, ...space };
 	}
 	if (raw.aliases.length === 0) {
-		return { ...raw, nonPrintable: true, legacyKey: raw.hint, controlPriority: raw.weight };
+		return { ...raw, nonPrintable: true, legacyKey: null, controlPriority: raw.weight };
 	}
 	return { ...raw, nonPrintable: false, legacyKey: null, controlPriority: 0 };
 }

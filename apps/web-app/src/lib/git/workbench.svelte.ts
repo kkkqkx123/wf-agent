@@ -37,6 +37,7 @@ import {
 import { checkDrift, UNDO_TOAST_ACTIONS, visibleControls } from '#lib/git/bindings';
 import type { DiffFile, DiffLine } from '#lib/types/diff';
 import { CLIENT_ONLY_ACTIONS, confirmTarget, parseToken } from '#lib/git/parse';
+import { copyPlainText } from '#lib/utils/clipboard';
 
 export const PANELS = [
 	{ id: 'status', label: t('domain.git.panelStatus') },
@@ -59,17 +60,20 @@ export interface PanelGroup {
 	panels: PanelId[];
 }
 
-/** Side panel groups mirroring the lazygit default sidebar layout. */
+/** Side panel groups mirroring the lazygit default sidebar layout. Conflicts
+ * shares the file selection and sits right after files. */
 export const PANEL_GROUPS: PanelGroup[] = [
 	{ id: 'status', panels: ['status'] },
-	{ id: 'workspace', panels: ['files', 'worktrees', 'submodules'] },
+	{ id: 'workspace', panels: ['files', 'conflicts', 'worktrees', 'submodules'] },
 	{ id: 'refs', panels: ['branches', 'remotes', 'tags'] },
 	{ id: 'history', panels: ['commits', 'reflog'] },
 	{ id: 'stash', panels: ['stash'] },
 ];
 
-/** Keyboard panel cycling order for Tab navigation across the board. */
-export const PANEL_ORDER: PanelId[] = PANELS.map((entry) => entry.id);
+/** Keyboard panel cycling order for Tab navigation across the board. Status stays visible but never takes panel focus. */
+export const PANEL_ORDER: PanelId[] = PANELS.map((entry) => entry.id).filter(
+	(id) => id !== 'status',
+);
 
 export function groupForPanel(panel: PanelId): PanelGroup {
 	return PANEL_GROUPS.find((group) => group.panels.includes(panel)) ?? PANEL_GROUPS[0];
@@ -119,6 +123,7 @@ export const PARAM_LABELS: Record<string, string> = {
 
 export const PARAM_DEFAULTS: Record<string, Record<string, string>> = {
 	push: { remote: 'origin' },
+	'push.force': { remote: 'origin' },
 	pull: { remote: 'origin' },
 };
 
@@ -139,6 +144,17 @@ const STAGING_REVERSE: Record<string, string> = {
 	'unstage.hunk': 'stage.hunk',
 	'unstage.lines': 'stage.lines',
 };
+
+/** Rejection text git emits when the remote tip has moved past the local one. */
+function isNonFastForward(message: string): boolean {
+	const text = message.toLowerCase();
+	return (
+		text.includes('non-fast-forward') ||
+		text.includes('[rejected]') ||
+		text.includes('fetch first') ||
+		text.includes('behind')
+	);
+}
 
 /** Split flattened diff rows back into per-hunk content rows (meta rows are boundaries). */
 export function hunksOfDiffFile(file: DiffFile): DiffLine[][] {
@@ -166,7 +182,7 @@ export function selectableIndices(rows: DiffLine[]): number[] {
 }
 
 export class GitWorkbench {
-	panel = $state<PanelId>('status');
+	panel = $state<PanelId>('files');
 	viewMode = $state<MainViewMode>('diff');
 	meta = $state<RepoMeta | null>(null);
 	status = $state<StatusCounts | null>(null);
@@ -196,8 +212,6 @@ export class GitWorkbench {
 
 	/** Line selection: file path -> hunk index -> sorted content line indices. */
 	lineSelection = $state<Record<string, Record<number, number[]>>>({});
-	selectedRemote = $state<string | null>(null);
-	selectedTag = $state<string | null>(null);
 	actionLog = $state<ActionLogEntry[]>([]);
 	private actionSeq = 0;
 	private diffRequest = 0;
@@ -380,22 +394,20 @@ export class GitWorkbench {
 	/** Currently selected row id for a panel, including panel-specific fallbacks. */
 	selectedIdFor(panel: PanelId): string | null {
 		if (panel === 'files' || panel === 'conflicts') return gitStore.selectedFile;
-		if (panel === 'commits' || panel === 'reflog')
-			return gitStore.selectedCommit ?? gitStore.selectionFor('commits');
-		if (panel === 'remotes') return this.selectedRemote;
-		if (panel === 'tags') return this.selectedTag;
+		if (panel === 'commits') return gitStore.selectedCommit;
+		if (panel === 'reflog') return gitStore.selectedReflog;
 		return gitStore.selectionFor(panel);
 	}
 
 	/** Apply the selection for a board row, routing to the right panel state. */
 	async selectRow(panel: PanelId, id: string): Promise<void> {
 		if (panel === 'files' || panel === 'conflicts') await this.selectFile(id, false);
-		else if (panel === 'commits' || panel === 'reflog') await this.selectCommit(id, false);
-		else if (panel === 'remotes') this.selectedRemote = id;
+		else if (panel === 'commits') await this.selectCommit(id, false);
+		else if (panel === 'reflog') await this.selectReflog(id, false);
 		else if (panel === 'tags') {
-			this.selectedTag = id;
+			gitStore.select('tags', id);
 			const tag = this.tags.find((entry) => entry.name === id);
-			if (tag) await this.selectCommit(tag.commit, false);
+			if (tag) await this.showCommitDiff(tag.commit, false);
 		} else gitStore.select(panel, id);
 	}
 
@@ -551,10 +563,16 @@ export class GitWorkbench {
 				}
 				this.clearSelection();
 			}
-			if (gitStore.selectedCommit) {
+			if (gitStore.selectedCommit && this.panel !== 'reflog') {
 				this.commitFiles = await getCommitFiles(gitStore.selectedCommit).catch(() => []);
 				if (this.viewMode === 'diff' && this.panel === 'commits') {
 					await this.showCommitDiff(gitStore.selectedCommit, false);
+				}
+			}
+			if (gitStore.selectedReflog && this.panel === 'reflog') {
+				this.commitFiles = await getCommitFiles(gitStore.selectedReflog).catch(() => []);
+				if (this.viewMode === 'diff') {
+					await this.showCommitDiff(gitStore.selectedReflog, false);
 				}
 			}
 		} catch (e) {
@@ -886,6 +904,17 @@ export class GitWorkbench {
 		if (focusInput) this.focusKeyInput();
 	}
 
+	async selectReflog(id: string, focusInput = true): Promise<void> {
+		gitStore.select('reflog', id);
+		this.diff = [];
+		this.commitFileDiffPath = null;
+		const request = ++this.diffRequest;
+		this.commitFiles = await getCommitFiles(id).catch(() => []);
+		if (request !== this.diffRequest) return;
+		await this.showCommitDiff(id, false);
+		if (focusInput) this.focusKeyInput();
+	}
+
 	async showCommitDiff(commit: string, focusInput = false): Promise<void> {
 		const request = ++this.diffRequest;
 		try {
@@ -924,12 +953,14 @@ export class GitWorkbench {
 			return;
 		}
 		if (result.kind === 'command') {
+			const command = result.preview ?? '';
 			this.token = '';
 			this.terminalOpen = true;
 			this.layoutFocus = 'terminal';
+			if (command) await copyPlainText(command).catch(() => false);
 			toasts.info(
 				t('domain.git.terminalOpened'),
-				t('domain.git.terminalOpenedDetail', { command: result.preview ?? '' }),
+				t('domain.git.terminalOpenedDetail', { command }),
 			);
 			return;
 		}
@@ -944,18 +975,24 @@ export class GitWorkbench {
 			toasts.error(t('domain.git.actionUnavailable'), spec.reason ?? action);
 			return;
 		}
+		if (action.startsWith('conflict.') && !this.isSelectedConflicted) {
+			toasts.error(t('domain.git.noFileSelected'), t('domain.git.filesPanelHint'));
+			return;
+		}
 		if (CLIENT_ONLY_ACTIONS.has(action)) {
 			this.focusFilter();
 			return;
 		}
 		if (spec && (spec.params.length > 0 || CONFIRM_DANGERS.has(spec.danger))) {
 			// Lazygit-style single-key path: every param resolves from the
-			// current selection and the action needs no confirmation, so run
-			// it directly instead of opening the param dialog.
+			// current selection, the focused staging row or the line selection,
+			// and the action needs no confirmation, so run it directly instead
+			// of opening the param dialog. Destructive hunk actions still open
+			// the dialog, but with the inferred hunk prefilled.
 			if (!CONFIRM_DANGERS.has(spec.danger)) {
 				const filled: Record<string, string> = {};
 				const allResolved = spec.params.every((key) => {
-					const value = this.paramDefault(action, key).trim();
+					const value = this.paramValue(action, key).trim();
 					if (!value) return false;
 					filled[key] = value;
 					return true;
@@ -981,22 +1018,93 @@ export class GitWorkbench {
 			const entry = this.stash.find((s) => s.name === gitStore.selectedStash);
 			return entry ? String(entry.index) : '';
 		}
-		if (key === 'commit') return gitStore.selectedCommit ?? '';
+		if (key === 'commit') {
+			if (this.panel === 'reflog') return gitStore.selectedReflog ?? '';
+			return gitStore.selectedCommit ?? '';
+		}
 		if (key === 'branch' && this.panel === 'branches') return gitStore.selectedBranch ?? '';
 		if (key === 'from' && this.panel === 'branches') return gitStore.selectedBranch ?? '';
-		if (key === 'remote') return this.selectedRemote ?? PARAM_DEFAULTS[action]?.[key] ?? '';
-		if (key === 'name' && action !== 'remote.add') return this.selectedRemote ?? '';
-		if (key === 'tag') return this.selectedTag ?? '';
+		if (key === 'remote') {
+			if (this.panel === 'remotes') return gitStore.selectedRemote ?? '';
+			if (this.panel === 'branches') return gitStore.selectedRemote ?? '';
+			return gitStore.selectedRemote ?? PARAM_DEFAULTS[action]?.[key] ?? '';
+		}
+		if (key === 'name' && action !== 'remote.add') return gitStore.selectedRemote ?? '';
+		if (key === 'tag') return gitStore.selectedTag ?? '';
 		return PARAM_DEFAULTS[action]?.[key] ?? '';
+	}
+
+	/** Focused staging row, including hunk buttons carrying path/hunk datasets. */
+	private focusedStageContext(): { path?: string; hunk?: string; line?: string } | null {
+		const active = document.activeElement as HTMLElement | null;
+		if (!active || typeof active.closest !== 'function') return null;
+		const row = active.closest('[data-stage-row]') as HTMLElement | null;
+		if (row?.dataset?.path !== undefined) {
+			return { path: row.dataset.path, hunk: row.dataset.hunk, line: row.dataset.line };
+		}
+		const actionButton = active.closest(
+				'button[data-path][data-hunk]',
+		) as HTMLElement | null;
+		if (actionButton) {
+			return { path: actionButton.dataset.path, hunk: actionButton.dataset.hunk };
+		}
+		return null;
+	}
+
+	/** First hunk with a line selection for a path, used for single-key hunk actions. */
+	private firstSelectedHunk(path: string): { hunkIndex: string; lines: string } | null {
+		const byHunk = this.lineSelection[path];
+		if (!byHunk) return null;
+		const keys = Object.keys(byHunk)
+			.map((key) => Number(key))
+			.filter((key) => Number.isInteger(key) && (byHunk[key]?.length ?? 0) > 0)
+			.sort((a, b) => a - b);
+		if (keys.length === 0) return null;
+		const hunkIndex = keys[0];
+		return { hunkIndex: String(hunkIndex), lines: [...byHunk[hunkIndex]].join(',') };
+	}
+
+	/** Param resolution with staging focus and line selection for hunk actions. */
+	paramValue(action: string, key: string): string {
+		if (key === 'hunkIndex' || key === 'lines') {
+			const path = this.paramDefault(action, 'path');
+			if (!path) return '';
+			const focused = this.focusedStageContext();
+			const focusedMatches = focused?.path === undefined || focused.path === path;
+			if (key === 'hunkIndex') {
+				if (focusedMatches && focused?.hunk !== undefined && focused.hunk !== '') {
+					return focused.hunk;
+				}
+				return this.firstSelectedHunk(path)?.hunkIndex ?? '';
+			}
+			const selected = this.firstSelectedHunk(path);
+				if (selected) return selected.lines;
+				if (focusedMatches && focused?.hunk !== undefined && focused?.line !== undefined) {
+					return focused.line;
+				}
+				return '';
+		}
+		return this.paramDefault(action, key);
 	}
 
 	openParamDialog(action: string, params: string[]): void {
 		const values: Record<string, string> = {};
 		for (const key of params) {
-			values[key] = this.paramDefault(action, key);
+			values[key] = this.paramValue(action, key);
 		}
 		this.dialogAction = action;
 		this.dialogValues = values;
+		this.dialogConfirm = '';
+		this.dialogOpen = true;
+	}
+
+	/** Failure-driven entry to force push: prefilled from the rejected push. */
+	openForcePush(params: Record<string, string>): void {
+		this.dialogAction = 'push.force';
+		this.dialogValues = {
+			remote: (params.remote ?? '').trim() || 'origin',
+			branch: (params.branch ?? '').trim() || this.paramDefault('push.force', 'branch'),
+		};
 		this.dialogConfirm = '';
 		this.dialogOpen = true;
 	}
@@ -1059,7 +1167,14 @@ export class GitWorkbench {
 			if (reload) {
 				const panel = this.panel;
 				const actedId =
-					params.path ?? params.branch ?? params.commit ?? this.selectedIdFor(panel) ?? undefined;
+					params.path ??
+					params.branch ??
+					params.commit ??
+					params.tag ??
+					params.name ??
+					params.index ??
+					this.selectedIdFor(panel) ??
+					undefined;
 				// Only take focus back when the action stole it: keyboard flow from
 				// the board, or a destroyed control (dialog confirm, removed row).
 				// A surviving main-view button keeps its own focus for repeat clicks.
@@ -1074,18 +1189,24 @@ export class GitWorkbench {
 			const message = e instanceof Error ? e.message : 'Git action failed';
 			this.pushActionLog(action, params, `failed: ${message}`);
 			gitStore.endAction(message);
+			const offerForcePush = action === 'push' && isNonFastForward(message);
 			toasts.push({
 				title: t('domain.git.actionFailedTitle'),
 				description: message,
 				tone: 'danger',
 				timeout: 8000,
-				action: {
-					label: t('domain.git.openTerminal'),
-					run: () => {
-						this.terminalOpen = true;
-						this.layoutFocus = 'terminal';
-					},
-				},
+				action: offerForcePush
+					? {
+							label: t('domain.git.forcePushLease'),
+							run: () => this.openForcePush(params),
+						}
+					: {
+							label: t('domain.git.openTerminal'),
+							run: () => {
+								this.terminalOpen = true;
+								this.layoutFocus = 'terminal';
+							},
+						},
 			});
 			return;
 		}

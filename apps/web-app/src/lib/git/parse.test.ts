@@ -68,6 +68,24 @@ describe('parseToken', () => {
 		expect(result.kind).toBe('action');
 		expect(result.action).toBe('branch.checkout');
 	});
+
+	it('resolves remote and tag keys inside their own panels', () => {
+		expect(parseToken('a', 'remotes').action).toBe('remote.add');
+		expect(parseToken('G', 'remotes').action).toBe('fetch');
+		expect(parseToken('x', 'tags').action).toBe('tag.delete');
+		expect(parseToken('reset.soft', 'reflog').action).toBe('reset.soft');
+	});
+
+	it('aligns push and pull with lazygit casing', () => {
+		expect(parseToken('P', 'branches').action).toBe('push');
+		expect(parseToken('p', 'branches').action).toBe('pull');
+		expect(parseToken('g', 'reflog').kind).toBe('prefix');
+	});
+
+	it('resolves the force push full id and its confirm target', () => {
+		expect(parseToken('push.force', 'branches').action).toBe('push.force');
+		expect(confirmTarget('push.force', { remote: 'origin', branch: 'main' })).toBe('origin main');
+	});
 });
 
 describe('confirmTarget', () => {
@@ -98,7 +116,6 @@ describe('confirmTarget', () => {
 describe('CLIENT_ONLY_ACTIONS', () => {
 	it('holds the view-only actions that never reach the server', () => {
 		expect(CLIENT_ONLY_ACTIONS.has('focus')).toBe(true);
-		expect(CLIENT_ONLY_ACTIONS.has('filter')).toBe(true);
 		expect(CLIENT_ONLY_ACTIONS.has('commit')).toBe(false);
 	});
 });

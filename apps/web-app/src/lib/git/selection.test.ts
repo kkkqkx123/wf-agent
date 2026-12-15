@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { hunksOfDiffFile, selectableIndices } from './workbench.svelte';
+import {
+	groupForPanel,
+	hunksOfDiffFile,
+	PANEL_GROUPS,
+	PANEL_ORDER,
+	selectableIndices,
+} from './workbench.svelte';
+import { git } from '#lib/stores/git.svelte';
 import type { DiffFile } from '#lib/types/diff';
 
 function fileWith(lines: DiffFile['lines']): DiffFile {
@@ -42,5 +49,30 @@ describe('staging selection helpers', () => {
 		const file = fileWith([]);
 		file.binary = true;
 		expect(hunksOfDiffFile(file)).toEqual([]);
+	});
+});
+
+describe('conflicts panel membership', () => {
+	it('lives in the workspace group right after files', () => {
+		const workspace = PANEL_GROUPS.find((group) => group.id === 'workspace');
+		expect(workspace?.panels).toEqual(['files', 'conflicts', 'worktrees', 'submodules']);
+		expect(groupForPanel('conflicts').id).toBe('workspace');
+	});
+
+	it('stays in the keyboard cycle while status stays out', () => {
+		expect(PANEL_ORDER).toContain('conflicts');
+		expect(PANEL_ORDER).not.toContain('status');
+	});
+});
+
+describe('conflicts selection mapping', () => {
+	it('shares the file selection with the files panel', () => {
+		git.select('files', null);
+		git.select('conflicts', 'a.txt');
+		expect(git.selectionFor('conflicts')).toBe('a.txt');
+		expect(git.selectionFor('files')).toBe('a.txt');
+		git.select('files', 'b.txt');
+		expect(git.selectionFor('conflicts')).toBe('b.txt');
+		git.select('files', null);
 	});
 });

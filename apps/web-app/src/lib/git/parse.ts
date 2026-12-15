@@ -9,7 +9,7 @@ export interface TokenResult {
 }
 
 /** Actions that only touch client view state; they never reach the server. */
-export const CLIENT_ONLY_ACTIONS: ReadonlySet<string> = new Set(['focus', 'filter']);
+export const CLIENT_ONLY_ACTIONS: ReadonlySet<string> = new Set(['focus']);
 
 /**
  * Confirmation token the server expects for guarded actions: the client must
@@ -19,6 +19,7 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 	const value = (key: string): string => (params[key] ?? '').trim();
 	switch (action) {
 		case 'push':
+		case 'push.force':
 			return [value('remote') || 'origin', value('branch')].filter(Boolean).join(' ');
 		case 'stash.drop':
 			return `stash@{${value('index') || '0'}}`;

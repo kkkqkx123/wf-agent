@@ -50,10 +50,16 @@
 				onkeydown={(event) => {
 					if (event.key === 'Enter') void workbench.submitToken();
 					else if (event.key === 'Escape') {
-						// An empty key input hands focus back to the board so
-						// single-key shortcuts work again without clicking.
-						if (workbench.token === '') (event.target as HTMLInputElement | null)?.blur?.();
-						else workbench.token = '';
+						// Clear first; an already-empty input leaves the field in one
+						// step by returning focus to the board selection, matching
+						// the window-level Esc fallback without a second keypress.
+						if (workbench.token === '') {
+							(event.target as HTMLInputElement | null)?.blur?.();
+							workbench.focusBoardRowOrFirst(
+								workbench.panel,
+								workbench.selectedIdFor(workbench.panel) ?? undefined,
+							);
+						} else workbench.token = '';
 					}
 				}}
 			/>

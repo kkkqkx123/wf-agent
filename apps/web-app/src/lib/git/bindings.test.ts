@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { GIT_BINDINGS, bindingsFor, checkDrift, findBinding, visibleControls } from './bindings';
+import {
+	GIT_BINDINGS,
+	UNDO_TOAST_ACTIONS,
+	bindingsFor,
+	checkDrift,
+	findBinding,
+	visibleControls,
+} from './bindings';
 
 describe('git bindings', () => {
 	it('keeps action ids unique', () => {
@@ -49,13 +56,16 @@ describe('git bindings', () => {
 	it('marks space and enter bindings as non-printable controls', () => {
 		const toggle = findBinding('stage.toggle');
 		expect(toggle?.nonPrintable).toBe(true);
-		expect(toggle?.legacyKey).toBe('<space>');
+		expect(toggle?.legacyKey).toBeNull();
 		const checkout = findBinding('branch.checkout');
 		expect(checkout?.nonPrintable).toBe(true);
 		expect(checkout?.legacyKey).toBe('<space>');
+		const switchEntry = findBinding('worktree.switch');
+		expect(switchEntry?.nonPrintable).toBe(true);
+		expect(switchEntry?.legacyKey).toBeNull();
 		const enter = findBinding('submodule.enter');
 		expect(enter?.nonPrintable).toBe(true);
-		expect(enter?.legacyKey).toBe('<enter>');
+		expect(enter?.legacyKey).toBeNull();
 		const emptyAlias = findBinding('stash.rename');
 		expect(emptyAlias?.nonPrintable).toBe(true);
 		expect(emptyAlias?.controlPriority).toBeGreaterThan(0);
@@ -66,6 +76,64 @@ describe('git bindings', () => {
 		expect(findBinding('refresh')?.legacyKey).toBeNull();
 	});
 
+	it('keeps single-key display honest without duplicated key notes', () => {
+		// Single-space actions display the space copy only; only checkout
+		// really has two triggers and keeps the second note.
+		expect(findBinding('stage.toggle')?.legacyKey).toBeNull();
+		expect(findBinding('worktree.switch')?.legacyKey).toBeNull();
+		expect(findBinding('branch.checkout')?.legacyKey).toBe('<space>');
+		// `enter` is a typed token, not the Enter key.
+		expect(findBinding('submodule.enter')?.legacyKey).toBeNull();
+	});
+
+	it('shows the actual key: hint matches the bound alias', () => {
+		for (const binding of GIT_BINDINGS) {
+			if (binding.aliases.length === 1 && binding.aliases[0] === ' ') {
+				expect(binding.hint).toBe('space');
+				continue;
+			}
+			if (binding.aliases.length > 0) {
+				expect(
+					binding.aliases.includes(binding.hint),
+					`${binding.id} shows ${binding.hint} but binds ${binding.aliases.join(',')}`,
+				).toBe(true);
+			} else {
+				expect(binding.hint).toBe(binding.id);
+				expect(binding.legacyKey).toBeNull();
+			}
+		}
+	});
+
+	it('gives remotes, tags and reflog their own panel bindings', () => {
+		for (const panel of ['remotes', 'tags', 'reflog'] as const) {
+			const local = bindingsFor(panel).filter((b) => b.contexts.includes(panel));
+			expect(local.length, `${panel} has no local bindings`).toBeGreaterThan(0);
+		}
+		expect(findBinding('remote.add')?.contexts).toContain('remotes');
+		expect(findBinding('remote.add')?.contexts).not.toContain('branches');
+		expect(findBinding('tag.delete')?.contexts).toContain('tags');
+		expect(findBinding('tag.delete')?.contexts).not.toContain('branches');
+		expect(findBinding('fetch')?.contexts).toContain('remotes');
+		expect(findBinding('reset.soft')?.contexts).toContain('reflog');
+	});
+
+	it('keeps force push dialog-only in the typed tier', () => {
+		const spec = findBinding('push.force');
+		expect(spec?.aliases).toEqual([]);
+		expect(spec?.danger).toBe('history_rewrite');
+		expect(spec?.contexts).toContain('branches');
+		expect(spec?.hint).toBe('push.force');
+	});
+
+	it('aligns push and pull with lazygit casing and keeps reset typed', () => {
+		expect(findBinding('push')?.aliases).toEqual(['P']);
+		expect(findBinding('push')?.hint).toBe('P');
+		expect(findBinding('pull')?.aliases).toEqual(['p']);
+		expect(findBinding('pull')?.hint).toBe('p');
+		expect(findBinding('reset.soft')?.aliases).toEqual([]);
+		expect(findBinding('reset.soft')?.hint).toBe('reset.soft');
+	});
+
 	it('reports drift in both directions', () => {
 		const drift = checkDrift(['refresh', 'unknown.action']);
 		expect(drift.unknown).toEqual(['unknown.action']);
@@ -74,7 +142,26 @@ describe('git bindings', () => {
 	});
 
 	it('finds a binding by id', () => {
-		expect(findBinding('push')?.danger).toBe('history_rewrite');
+		expect(findBinding('push')?.danger).toBe('destructive');
 		expect(findBinding('nope')).toBeUndefined();
+	});
+
+	it('keeps view-only focus actions parameter-free', () => {
+		expect(findBinding('focus')?.params).toEqual([]);
+	});
+
+	it('offers undo only for reversible history writes', () => {
+		expect([...UNDO_TOAST_ACTIONS]).toEqual(
+			expect.arrayContaining([
+				'commit',
+				'commit.revert',
+				'branch.merge',
+				'branch.fast-forward',
+			]),
+		);
+		expect(UNDO_TOAST_ACTIONS.has('branch.checkout')).toBe(false);
+		expect(UNDO_TOAST_ACTIONS.has('reset.soft')).toBe(false);
+		expect(UNDO_TOAST_ACTIONS.has('reset.mixed')).toBe(false);
+		expect(UNDO_TOAST_ACTIONS.has('reset.hard')).toBe(false);
 	});
 });

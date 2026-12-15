@@ -223,6 +223,14 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         id: "push",
+        danger: DangerLevel::Destructive,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "push.force",
         danger: DangerLevel::HistoryRewrite,
         params: &["remote", "branch"],
         available: true,
@@ -447,7 +455,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         id: "tag.push",
-        danger: DangerLevel::HistoryRewrite,
+        danger: DangerLevel::Destructive,
         params: &["tag", "remote"],
         available: true,
         unavailable_reason: None,

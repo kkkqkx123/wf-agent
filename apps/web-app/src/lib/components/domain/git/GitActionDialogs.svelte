@@ -80,6 +80,14 @@
 	description={t('domain.git.actionsDescription', { panel: workbench.panel })}
 >
 	<div class="space-y-1">
+		<p
+			class="px-2 pt-1 font-mono text-micro font-semibold tracking-wider text-muted-foreground uppercase"
+		>
+			{t('domain.git.navTitle')}
+		</p>
+		<p class="px-2 pb-1 font-mono text-micro text-muted-foreground">
+			{t('domain.git.navBody')}
+		</p>
 		{#each scopedBindings as binding, index (binding.id)}
 			{#if index === 0 && localBindings.length > 0}
 				<p

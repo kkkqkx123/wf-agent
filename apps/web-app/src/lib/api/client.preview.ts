@@ -16,7 +16,8 @@
  * wired in registration order by `mock/registry.ts`), wire adapters
  * (`mock/wire.ts`) and the fixture SSE stream (`mock/event-stream.ts`).
  * This facade keeps the public surface (`client`, `request`,
- * `downloadFile`, `API_BASE_URL`, `resolveApiKey`, `resolveDirectory`,
+ * `downloadFile`, `API_BASE_URL`, `resolveApiKey`, `directoryHeaders`,
+ * `resolveDirectory`,
  * `validateDirectoryFormat`, `setDirectory`, `classifyDirectoryError`,
  * `fetchServerDirectories`) that shared code
  * imports, so the two clients stay drop-in interchangeable.
@@ -257,6 +258,15 @@ export {
 export type { RecentDirectory } from './workspace';
 
 export type DirectoryProblem = 'not-found' | 'not-served' | 'validation';
+
+/** Per-call directory header for the typed client. Fixture routes ignore
+ * the directory header, but the shape must match the real client so
+ * services spread it unchanged in preview builds. */
+export function directoryHeaders(
+	directory?: string,
+): { headers: Record<string, string> } | Record<string, never> {
+	return directory ? { headers: { 'x-wf-directory': directory } } : {};
+}
 
 export function classifyDirectoryError(
 	body: unknown,

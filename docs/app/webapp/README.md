@@ -15,3 +15,4 @@
 |------|------|
 | [01-browser-reserved-keys 浏览器保留键清单与替换建议](./01-browser-reserved-keys.md) | 三档保留键清单、与 lazygit 缺省键位的冲突对照、重映射原则与建议、用户自定义禁区 |
 | [02-rag 知识库界面](./02-rag.md) | `/rag` 页面结构、服务层与错误语义、预览固件、工具引用展示 |
+| [03-git-key-bindings Git 按键绑定清单与 lazygit 对照](./03-git-key-bindings.md) | Git 页面当前按键清单、直达映射、与 lazygit 的差异取舍 |

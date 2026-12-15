@@ -248,6 +248,7 @@
 								size="sm"
 								variant="outline"
 								disabled={gitStore.busy}
+								data-main-focus="conflict-resolve"
 								onclick={() => void workbench.acceptOurs(conflict.path)}
 							>
 								{t('domain.git.acceptOurs')}
@@ -350,6 +351,7 @@
 					size="sm"
 					variant="outline"
 					disabled={gitStore.busy || workbench.selectionSize === 0}
+					data-main-focus="stage-selected"
 					onclick={() => void workbench.stageSelected(stagePath)}
 				>
 					{t('domain.git.stageSelected')}
@@ -425,6 +427,8 @@
 												size="sm"
 												variant="ghost"
 												disabled={gitStore.busy}
+												data-path={file.path}
+												data-hunk={hunkIndex}
 												onclick={() => void workbench.stageHunk(file.path, hunkIndex)}
 											>
 												{t('domain.git.stageHunk', { number: hunkIndex + 1 })}
@@ -433,6 +437,8 @@
 												size="sm"
 												variant="ghost"
 												disabled={gitStore.busy}
+												data-path={file.path}
+												data-hunk={hunkIndex}
 												onclick={() => void workbench.discardHunk(file.path, hunkIndex)}
 											>
 												{t('domain.git.discardHunk')}
@@ -572,6 +578,8 @@
 												size="sm"
 												variant="ghost"
 												disabled={gitStore.busy}
+												data-path={file.path}
+												data-hunk={hunkIndex}
 												onclick={() => void workbench.unstageHunk(file.path, hunkIndex)}
 											>
 												{t('domain.git.unstageHunk')}
@@ -753,6 +761,8 @@
 									size="sm"
 									variant="outline"
 									disabled={gitStore.busy}
+									data-path={file.path}
+									data-hunk={i}
 									onclick={() => void workbench.stageHunk(file.path, i)}
 								>
 									{t('domain.git.stageHunk', { number: i + 1 })}
@@ -761,6 +771,8 @@
 									size="sm"
 									variant="ghost"
 									disabled={gitStore.busy}
+									data-path={file.path}
+									data-hunk={i}
 									onclick={() => void workbench.discardHunk(file.path, i)}
 								>
 									{t('domain.git.discardHunk')}

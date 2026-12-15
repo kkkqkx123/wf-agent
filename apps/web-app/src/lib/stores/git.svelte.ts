@@ -26,6 +26,9 @@ class GitStore {
 	selectedStash = $state<string | null>(null);
 	selectedWorktree = $state<string | null>(null);
 	selectedSubmodule = $state<string | null>(null);
+	selectedRemote = $state<string | null>(null);
+	selectedTag = $state<string | null>(null);
+	selectedReflog = $state<string | null>(null);
 
 	action = $state<string | null>(null);
 	actionError = $state<string | null>(null);
@@ -86,21 +89,27 @@ class GitStore {
 	}
 
 	select(panel: GitPanel, id: string | null): void {
-		if (panel === 'files') this.selectedFile = id;
+		if (panel === 'files' || panel === 'conflicts') this.selectedFile = id;
 		else if (panel === 'commits') this.selectedCommit = id;
+		else if (panel === 'reflog') this.selectedReflog = id;
 		else if (panel === 'branches') this.selectedBranch = id;
 		else if (panel === 'stash') this.selectedStash = id;
 		else if (panel === 'worktrees') this.selectedWorktree = id;
 		else if (panel === 'submodules') this.selectedSubmodule = id;
+		else if (panel === 'remotes') this.selectedRemote = id;
+		else if (panel === 'tags') this.selectedTag = id;
 	}
 
 	selectionFor(panel: GitPanel): string | null {
-		if (panel === 'files') return this.selectedFile;
+		if (panel === 'files' || panel === 'conflicts') return this.selectedFile;
 		if (panel === 'commits') return this.selectedCommit;
+		if (panel === 'reflog') return this.selectedReflog;
 		if (panel === 'branches') return this.selectedBranch;
 		if (panel === 'stash') return this.selectedStash;
 		if (panel === 'worktrees') return this.selectedWorktree;
 		if (panel === 'submodules') return this.selectedSubmodule;
+		if (panel === 'remotes') return this.selectedRemote;
+		if (panel === 'tags') return this.selectedTag;
 		return null;
 	}
 

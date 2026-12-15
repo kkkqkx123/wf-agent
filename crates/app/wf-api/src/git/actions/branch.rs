@@ -19,7 +19,12 @@ pub fn handle(
         "branch.delete" => Some(branch_delete(ctx, action, request, root)),
         "branch.rename" => Some(branch_rename(ctx, action, request, root)),
         "branch.merge" => Some(branch_merge(ctx, action, request, root)),
+        "merge.continue" => Some(merge_continue(ctx, action, request, root)),
+        "merge.abort" => Some(merge_abort(ctx, action, request, root)),
         "branch.rebase" => Some(branch_rebase(ctx, action, request, root)),
+        "rebase.continue" => Some(rebase_continue(ctx, action, request, root)),
+        "rebase.abort" => Some(rebase_abort(ctx, action, request, root)),
+        "rebase.skip" => Some(rebase_skip(ctx, action, request, root)),
         "branch.fast-forward" => Some(branch_fast_forward(ctx, action, request, root)),
         "branch.set-upstream" => Some(branch_set_upstream(ctx, action, request, root)),
         "branch.unset-upstream" => Some(branch_unset_upstream(ctx, action, request, root)),
@@ -124,6 +129,74 @@ fn branch_rebase(
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("rebased onto {onto}"), echo))
+}
+
+fn merge_continue(
+    ctx: &ApiContext,
+    action: &str,
+    _request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let argv = vec!["merge".to_string(), "--continue".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "merge continued".to_string(), echo))
+}
+
+fn merge_abort(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "abort-merge", action)?;
+    let argv = vec!["merge".to_string(), "--abort".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "merge aborted".to_string(), echo))
+}
+
+fn rebase_continue(
+    ctx: &ApiContext,
+    action: &str,
+    _request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let argv = vec!["rebase".to_string(), "--continue".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "rebase continued".to_string(), echo))
+}
+
+fn rebase_abort(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "abort-rebase", action)?;
+    let argv = vec!["rebase".to_string(), "--abort".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "rebase aborted".to_string(), echo))
+}
+
+fn rebase_skip(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "skip-rebase", action)?;
+    let argv = vec!["rebase".to_string(), "--skip".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "rebase skipped".to_string(), echo))
 }
 
 fn branch_fast_forward(

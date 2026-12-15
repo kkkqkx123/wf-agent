@@ -27,6 +27,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/git/submodules", get(handle_git_submodules))
         .route("/git/worktrees", get(handle_git_worktrees))
         .route("/git/reflog", get(handle_git_reflog))
+        .route("/git/blame", get(handle_git_blame))
         .route("/git/fingerprint", get(handle_git_fingerprint))
         .route("/git/registry", get(handle_git_registry))
 }
@@ -261,6 +262,30 @@ pub(crate) async fn handle_git_reflog(
 ) -> impl IntoResponse {
     match wf_api::git::reflog(&state.ctx, scope_dir(&scope), 100) {
         Ok(entries) => ok(entries).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct BlameQuery {
+    path: String,
+    rev: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/git/blame", operation_id = "get_git_blame", tag = "git", params(BlameQuery), responses((status = 200, description = "Line attribution for one file", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_blame(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Query(query): Query<BlameQuery>,
+) -> impl IntoResponse {
+    match wf_api::git::blame(
+        &state.ctx,
+        scope_dir(&scope),
+        &query.path,
+        query.rev.as_deref(),
+    ) {
+        Ok(lines) => ok(lines).into_response(),
         Err(err) => error_response(err.into()),
     }
 }

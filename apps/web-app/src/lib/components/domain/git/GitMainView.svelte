@@ -13,6 +13,8 @@
 	import type { DiffFile, DiffLine } from '#lib/types/diff';
 	import { copyPlainText } from '#lib/utils/clipboard';
 	import { diffFilesToText, diffHunkToText } from '#lib/types/diff';
+	import { buildIdeUrl } from '#lib/utils/ide-url';
+	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -26,6 +28,7 @@
 			return [
 				{ id: 'diff', label: t('domain.git.viewDiff') },
 				{ id: 'staging', label: t('domain.git.viewStaging') },
+				{ id: 'blame', label: t('domain.git.viewBlame') },
 			];
 		}
 		if (workbench.panel === 'commits') {
@@ -79,7 +82,7 @@
 		return out;
 	}
 
-	let lastAnchor = $state<{ path: string; hunk: number; index: number } | null>(null);
+	let lastAnchor = $state<{ path: string; side: 'unstaged' | 'staged'; hunk: number; index: number } | null>(null);
 
 	let copiedHunkKey = $state<string | null>(null);
 	let hunkCopyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -161,16 +164,23 @@
 
 	function onLineClick(
 		path: string,
+		side: 'unstaged' | 'staged',
 		hunkIndex: number,
 		lineIndex: number,
 		selectable: number[],
 		event: MouseEvent,
 	): void {
-		if (event.shiftKey && lastAnchor && lastAnchor.path === path && lastAnchor.hunk === hunkIndex) {
-			workbench.selectRange(path, hunkIndex, lastAnchor.index, lineIndex, selectable);
+		if (
+			event.shiftKey &&
+			lastAnchor &&
+			lastAnchor.path === path &&
+			lastAnchor.side === side &&
+			lastAnchor.hunk === hunkIndex
+		) {
+			workbench.selectRange(path, side, hunkIndex, lastAnchor.index, lineIndex, selectable);
 		} else {
-			workbench.toggleLine(path, hunkIndex, lineIndex);
-			lastAnchor = { path, hunk: hunkIndex, index: lineIndex };
+			workbench.toggleLine(path, side, hunkIndex, lineIndex);
+			lastAnchor = { path, side, hunk: hunkIndex, index: lineIndex };
 		}
 	}
 </script>
@@ -200,11 +210,53 @@
 		/>
 	{/snippet}
 	{#if workbench.isMidOperation}
-		<p
-			class="mb-2 rounded-md border border-warning/40 bg-warning/5 px-2 py-1 font-mono text-micro text-warning"
+		<div
+			class="mb-2 flex flex-wrap items-center gap-1 rounded-md border border-warning/40 bg-warning/5 px-2 py-1 font-mono text-micro text-warning"
 		>
-			{t('page.git.midOperation')} · {t('domain.git.conflictPending')}
-		</p>
+			<span class="mr-1"
+				>{t('page.git.midOperation')} · {t('domain.git.conflictPending')}</span
+			>
+			{#if workbench.midOperationKind === 'merge'}
+				<Button size="sm" variant="outline" onclick={() => void workbench.runActionId('merge.continue')}
+					>{t('domain.git.continueMerge')}</Button
+				>
+				<Button size="sm" variant="ghost" onclick={() => void workbench.runActionId('merge.abort')}
+					>{t('domain.git.abortMerge')}</Button
+				>
+			{:else if workbench.midOperationKind === 'rebase'}
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => void workbench.runActionId('rebase.continue')}
+					>{t('domain.git.continueRebase')}</Button
+				>
+				<Button size="sm" variant="ghost" onclick={() => void workbench.runActionId('rebase.skip')}
+					>{t('domain.git.skipRebase')}</Button
+				>
+				<Button size="sm" variant="ghost" onclick={() => void workbench.runActionId('rebase.abort')}
+					>{t('domain.git.abortRebase')}</Button
+				>
+			{:else if workbench.midOperationKind === 'cherry-pick'}
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => void workbench.runActionId('cherry-pick.continue')}
+					>{t('domain.git.continueCherryPick')}</Button
+				>
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => void workbench.runActionId('cherry-pick.skip')}
+					>{t('domain.git.skipCherryPick')}</Button
+				>
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => void workbench.runActionId('cherry-pick.abort')}
+					>{t('domain.git.abortCherryPick')}</Button
+				>
+			{/if}
+		</div>
 	{/if}
 	{#if modeItems.length > 1}
 		<div class="mb-2">
@@ -261,6 +313,14 @@
 							>
 								{t('domain.git.acceptTheirs')}
 							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								disabled={gitStore.busy}
+								title={t('page.git.openInIde')}
+								onclick={() => void goto(buildIdeUrl(conflict.path, blocks[0]?.startLine ?? null))}
+								>{t('page.git.openInIde')}</Button
+							>
 						</div>
 						{#each blocks as block (block.index)}
 							<div class="ml-1 rounded border border-border bg-card px-1.5 py-1">
@@ -271,6 +331,21 @@
 									})}
 								</p>
 								<div class="mt-1 grid gap-1 sm:grid-cols-2">
+									{#if block.hasBase}
+										<div class="rounded bg-muted/40 px-1 py-0.5 sm:col-span-2">
+											<p class="font-mono text-micro text-muted-foreground">
+												{t('domain.git.conflictBase')} · {t('domain.git.lineRange', {
+													start: block.baseStart,
+													end: block.baseEnd,
+												})}
+											</p>
+											{#each block.baseLines as line, lineIndex (lineIndex)}
+												<p class="truncate font-mono text-micro text-muted-foreground" title={line}>
+													{line}
+												</p>
+											{/each}
+										</div>
+									{/if}
 									<div class="rounded bg-success/5 px-1 py-0.5">
 										<p class="font-mono text-micro text-muted-foreground">
 											{t('domain.git.lineRange', {
@@ -402,7 +477,7 @@
 							{@const hunks = splitHunks(file)}
 							{#each hunks as hunk, hunkIndex (hunkIndex)}
 								{@const selectable = selectableIndices(hunk.rows)}
-								{@const selected = workbench.selectedForHunk(file.path, hunkIndex)}
+								{@const selected = workbench.selectedForHunk(file.path, 'unstaged', hunkIndex)}
 								<div class="mb-2 rounded-md border border-border">
 									<div class="flex flex-wrap items-center gap-1 border-b border-border px-1.5 py-1">
 										<Checkbox
@@ -410,7 +485,7 @@
 											checked={selectable.length > 0 &&
 												selectable.every((v) => selected.includes(v))}
 											disabled={gitStore.busy || file.truncated || selectable.length === 0}
-											onchange={() => workbench.toggleHunk(file.path, hunkIndex, selectable)}
+											onchange={() => workbench.toggleHunk(file.path, 'unstaged', hunkIndex, selectable)}
 										/>
 										<span class="font-mono text-micro text-muted-foreground">{hunk.header}</span>
 										<span class="ml-auto flex gap-1">
@@ -462,14 +537,14 @@
 												data-line={isSelectable ? globalIndex : undefined}
 												role={isSelectable ? 'button' : undefined}
 												aria-pressed={isSelectable
-													? workbench.isLineSelected(file.path, hunkIndex, globalIndex)
+													? workbench.isLineSelected(file.path, 'unstaged', hunkIndex, globalIndex)
 													: undefined}
 												tabindex={isSelectable ? 0 : undefined}
 												onclick={(event) => {
 													if (!isSelectable) return;
 													const origin = event.target as HTMLElement | null;
 													if (origin?.closest?.('input, button')) return;
-													workbench.toggleLine(file.path, hunkIndex, globalIndex);
+													workbench.toggleLine(file.path, 'unstaged', hunkIndex, globalIndex);
 												}}
 												onkeydown={(event) => {
 													if (!isSelectable) return;
@@ -478,7 +553,7 @@
 													// The row owns Space/Enter; keep the window-level
 													// page handler from running a second toggle.
 													event.stopPropagation();
-													workbench.toggleLine(file.path, hunkIndex, globalIndex);
+													workbench.toggleLine(file.path, 'unstaged', hunkIndex, globalIndex);
 												}}
 												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro leading-5 {row.type ===
 												'add'
@@ -489,10 +564,10 @@
 											>
 												{#if isSelectable}
 													<Checkbox
-														checked={workbench.isLineSelected(file.path, hunkIndex, globalIndex)}
+														checked={workbench.isLineSelected(file.path, 'unstaged', hunkIndex, globalIndex)}
 														disabled={gitStore.busy || file.truncated}
 														onclick={(e) =>
-															onLineClick(file.path, hunkIndex, globalIndex, selectable, e)}
+															onLineClick(file.path, 'unstaged', hunkIndex, globalIndex, selectable, e)}
 														class="mt-0.5"
 													/>
 												{:else}
@@ -553,7 +628,7 @@
 							{@const hunks = splitHunks(file)}
 							{#each hunks as hunk, hunkIndex (hunkIndex)}
 								{@const selectable = selectableIndices(hunk.rows)}
-								{@const selected = workbench.selectedForHunk(file.path, hunkIndex)}
+								{@const selected = workbench.selectedForHunk(file.path, 'staged', hunkIndex)}
 								<div class="mb-2 rounded-md border border-border">
 									<div class="flex flex-wrap items-center gap-1 border-b border-border px-1.5 py-1">
 										<Checkbox
@@ -561,7 +636,7 @@
 											checked={selectable.length > 0 &&
 												selectable.every((v) => selected.includes(v))}
 											disabled={gitStore.busy || file.truncated || selectable.length === 0}
-											onchange={() => workbench.toggleHunk(file.path, hunkIndex, selectable)}
+											onchange={() => workbench.toggleHunk(file.path, 'staged', hunkIndex, selectable)}
 										/>
 										<span class="font-mono text-micro text-muted-foreground">{hunk.header}</span>
 										<span class="ml-auto flex gap-1">
@@ -603,14 +678,14 @@
 												data-line={isSelectable ? globalIndex : undefined}
 												role={isSelectable ? 'button' : undefined}
 												aria-pressed={isSelectable
-													? workbench.isLineSelected(file.path, hunkIndex, globalIndex)
+													? workbench.isLineSelected(file.path, 'staged', hunkIndex, globalIndex)
 													: undefined}
 												tabindex={isSelectable ? 0 : undefined}
 												onclick={(event) => {
 													if (!isSelectable) return;
 													const origin = event.target as HTMLElement | null;
 													if (origin?.closest?.('input, button')) return;
-													workbench.toggleLine(file.path, hunkIndex, globalIndex);
+													workbench.toggleLine(file.path, 'staged', hunkIndex, globalIndex);
 												}}
 												onkeydown={(event) => {
 													if (!isSelectable) return;
@@ -619,7 +694,7 @@
 													// The row owns Space/Enter; keep the window-level
 													// page handler from running a second toggle.
 													event.stopPropagation();
-													workbench.toggleLine(file.path, hunkIndex, globalIndex);
+													workbench.toggleLine(file.path, 'staged', hunkIndex, globalIndex);
 												}}
 												class="flex items-start gap-1.5 px-1.5 py-0.5 font-mono text-micro leading-5 {row.type ===
 												'add'
@@ -630,10 +705,10 @@
 											>
 												{#if isSelectable}
 													<Checkbox
-														checked={workbench.isLineSelected(file.path, hunkIndex, globalIndex)}
+														checked={workbench.isLineSelected(file.path, 'staged', hunkIndex, globalIndex)}
 														disabled={gitStore.busy || file.truncated}
 														onclick={(e) =>
-															onLineClick(file.path, hunkIndex, globalIndex, selectable, e)}
+															onLineClick(file.path, 'staged', hunkIndex, globalIndex, selectable, e)}
 														class="mt-0.5"
 													/>
 												{:else}
@@ -666,6 +741,30 @@
 					{/if}
 				{/each}
 			{/if}
+		{/if}
+	{:else if workbench.viewMode === 'blame'}
+		{#if !selectedPath}
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.noFileSelected')}</p>
+		{:else if workbench.blameLoading}
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.loading')}</p>
+		{:else if workbench.blameLines.length === 0}
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.blameEmpty')}</p>
+		{:else}
+			<p class="mb-1 font-mono text-micro font-semibold text-muted-foreground">
+				{selectedPath} · {t('domain.git.viewBlame')}
+			</p>
+			<ul class="font-mono text-micro leading-5">
+				{#each workbench.blameLines as line (line.lineNo)}
+					<li class="flex gap-2 px-1 py-px hover:bg-[hsl(var(--state-hover))]">
+						<span class="w-10 shrink-0 text-right text-muted-foreground">{line.lineNo}</span>
+						<span class="w-16 shrink-0 truncate text-info" title={line.commit}>{line.shortCommit}</span>
+						<span class="w-24 shrink-0 truncate text-muted-foreground" title={line.author}>
+							{line.author}
+						</span>
+						<span class="min-w-0 flex-1 whitespace-pre-wrap break-all">{line.content}</span>
+					</li>
+				{/each}
+			</ul>
 		{/if}
 	{:else if workbench.viewMode === 'commitFiles'}
 		{#if !selectedCommit}

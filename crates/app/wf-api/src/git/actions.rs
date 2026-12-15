@@ -33,6 +33,11 @@ pub struct ActionOutcome {
     pub ok: bool,
     pub message: String,
     pub echo: String,
+    /// Absolute workspace directory the client should switch to, when the
+    /// action moves the working context (worktree switch, submodule enter).
+    /// Absent for every other action; old clients ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 pub(crate) fn param(request: &ActionRequest, key: &str) -> GitResult<String> {
@@ -88,6 +93,19 @@ pub(crate) fn finish(action: &str, message: String, echo: String) -> ActionOutco
         ok: true,
         message,
         echo,
+        directory: None,
+    }
+}
+
+/// Outcome variant that moves the client working context to `directory`.
+/// The path must already be validated and absolute by the caller.
+pub(crate) fn finish_in(action: &str, message: String, echo: String, directory: String) -> ActionOutcome {
+    ActionOutcome {
+        action: action.to_string(),
+        ok: true,
+        message,
+        echo,
+        directory: Some(directory),
     }
 }
 
@@ -116,6 +134,7 @@ pub fn execute_action(
                 ok: true,
                 message: "refreshed".to_string(),
                 echo: "git status --porcelain=v2 --branch".to_string(),
+                directory: None,
             }),
             Err(e) => Err(GitError::Command(e.to_string())),
         };

@@ -187,6 +187,38 @@ export async function listFiles(directory?: string): Promise<GitFile[]> {
 	}));
 }
 
+export interface BlameLine {
+	commit: string;
+	shortCommit: string;
+	author: string;
+	timestamp: number;
+	lineNo: number;
+	content: string;
+}
+
+export async function getBlame(
+	path: string,
+	rev?: string,
+	directory?: string,
+): Promise<BlameLine[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/blame', {
+			params: { query: { path, rev } },
+			...directoryHeaders(directory),
+		}),
+	);
+	const rows = requireData(data, 'Git blame') as Array<Record<string, unknown>>;
+	if (!Array.isArray(rows)) return [];
+	return rows.map((row) => ({
+		commit: String(row.commit ?? ''),
+		shortCommit: String(row.short_commit ?? row.shortCommit ?? ''),
+		author: String(row.author ?? ''),
+		timestamp: Number(row.timestamp ?? 0),
+		lineNo: Number(row.line_no ?? row.lineNo ?? 0),
+		content: String(row.content ?? ''),
+	}));
+}
+
 export async function getDiff(path?: string, directory?: string): Promise<DiffFile[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/diff', {
@@ -403,13 +435,19 @@ export async function runAction(
 	params: Record<string, string>,
 	confirm?: string,
 	directory?: string,
-): Promise<{ message: string; echo: string }> {
-	const data = await call<{ message?: string; echo?: string }>(
+	options?: { progressKey?: string },
+): Promise<{ message: string; echo: string; directory?: string }> {
+	const bodyParams: Record<string, string> = { ...params };
+	if (options?.progressKey) {
+		bodyParams.progress_key = options.progressKey;
+	}
+	const body = { action, params: bodyParams, confirm };
+	const data = await call<{ message?: string; echo?: string; directory?: string }>(
 		client.POST('/api/v1/git/action', {
-			body: { action, params, confirm },
+			body,
 			...directoryHeaders(directory),
 		}),
 	);
 	const v = requireData(data, `Git action ${action}`);
-	return { message: v.message ?? '', echo: v.echo ?? '' };
+	return { message: v.message ?? '', echo: v.echo ?? '', directory: v.directory };
 }

@@ -1,3 +1,5 @@
+import { effectiveKeys, gitKeyOverride } from './keymap';
+
 export type DangerLevel = 'readonly' | 'recoverable' | 'destructive' | 'history_rewrite';
 
 export interface BindingItem {
@@ -253,6 +255,28 @@ const RAW_BINDINGS: RawBinding[] = [
 		contexts: ['files'],
 	},
 	{
+		id: 'file.blame',
+		name: 'Blame lines',
+		aliases: ['e'],
+		hint: 'e',
+		hidden: false,
+		weight: 55,
+		danger: 'readonly',
+		params: ['path'],
+		contexts: ['files'],
+	},
+	{
+		id: 'file.tree',
+		name: 'Toggle file tree',
+		aliases: ['T'],
+		hint: 'T',
+		hidden: false,
+		weight: 50,
+		danger: 'readonly',
+		params: [],
+		contexts: ['files'],
+	},
+	{
 		id: 'discard.lines',
 		name: 'Discard lines',
 		aliases: ['X'],
@@ -443,6 +467,17 @@ const RAW_BINDINGS: RawBinding[] = [
 		contexts: ['commits'],
 	},
 	{
+		id: 'rebase.interactive',
+		name: 'Edit rebase plan',
+		aliases: [],
+		hint: 'rebase.interactive',
+		hidden: false,
+		weight: 38,
+		danger: 'history_rewrite',
+		params: ['base', 'todo', 'message'],
+		contexts: ['commits'],
+	},
+	{
 		id: 'commit.to-branch',
 		name: 'Branch at commit',
 		aliases: ['b'],
@@ -541,6 +576,94 @@ const RAW_BINDINGS: RawBinding[] = [
 		danger: 'recoverable',
 		params: ['branch'],
 		contexts: ['branches'],
+	},
+	{
+		id: 'merge.continue',
+		name: 'Continue merge',
+		aliases: [],
+		hint: 'merge.continue',
+		hidden: false,
+		weight: 46,
+		danger: 'recoverable',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'merge.abort',
+		name: 'Abort merge',
+		aliases: [],
+		hint: 'merge.abort',
+		hidden: false,
+		weight: 44,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'rebase.continue',
+		name: 'Continue rebase',
+		aliases: [],
+		hint: 'rebase.continue',
+		hidden: false,
+		weight: 46,
+		danger: 'recoverable',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'rebase.abort',
+		name: 'Abort rebase',
+		aliases: [],
+		hint: 'rebase.abort',
+		hidden: false,
+		weight: 44,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'rebase.skip',
+		name: 'Skip rebase commit',
+		aliases: [],
+		hint: 'rebase.skip',
+		hidden: true,
+		weight: 30,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'cherry-pick.continue',
+		name: 'Continue cherry-pick',
+		aliases: [],
+		hint: 'cherry-pick.continue',
+		hidden: false,
+		weight: 46,
+		danger: 'recoverable',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'cherry-pick.abort',
+		name: 'Abort cherry-pick',
+		aliases: [],
+		hint: 'cherry-pick.abort',
+		hidden: false,
+		weight: 44,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'cherry-pick.skip',
+		name: 'Skip cherry-pick commit',
+		aliases: [],
+		hint: 'cherry-pick.skip',
+		hidden: true,
+		weight: 30,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
 	},
 	{
 		id: 'branch.rename',
@@ -815,14 +938,32 @@ const BINDINGS: BindingItem[] = RAW_BINDINGS.map(hydrate);
 
 export const GIT_BINDINGS: BindingItem[] = BINDINGS;
 
+/** Merge/rebase/cherry-pick lifecycle actions. They only make sense while
+ * a merge, rebase or cherry-pick is in progress, so the control strip hides
+ * them otherwise; the mid-operation banner and the key input still expose them. */
+export const MID_OP_ACTIONS: ReadonlySet<string> = new Set([
+	'merge.continue',
+	'merge.abort',
+	'rebase.continue',
+	'rebase.abort',
+	'rebase.skip',
+	'cherry-pick.continue',
+	'cherry-pick.abort',
+	'cherry-pick.skip',
+]);
+
 export function bindingsFor(context: string): BindingItem[] {
 	return BINDINGS.filter((b) => b.contexts.includes(context) || b.contexts.includes('global')).sort(
 		(a, b) => b.weight - a.weight,
 	);
 }
 
-export function visibleControls(context: string, limit = 6): BindingItem[] {
-	const scoped = bindingsFor(context);
+export function visibleControls(
+	context: string,
+	limit = 6,
+	includeMidOp = false,
+): BindingItem[] {
+	const scoped = bindingsFor(context).filter((b) => includeMidOp || !MID_OP_ACTIONS.has(b.id));
 	const nonPrintable = scoped
 		.filter((b) => b.nonPrintable)
 		.sort((a, b) => b.controlPriority - a.controlPriority)
@@ -843,6 +984,29 @@ export function visibleControls(context: string, limit = 6): BindingItem[] {
 
 export function findBinding(id: string): BindingItem | undefined {
 	return BINDINGS.find((b) => b.id === id);
+}
+
+/** Display key for a binding: the user override wins over the catalog hint. */
+export function effectiveHint(binding: BindingItem): string {
+	const override = gitKeyOverride(binding.id);
+	if (override === undefined) return binding.hint;
+	return override === ' ' ? 'space' : override;
+}
+
+/**
+ * Bindings that would collide with `key` for `id` in a shared panel
+ * context. Space is structural and never remappable, so it is excluded.
+ */
+export function gitKeyConflicts(id: string, key: string): BindingItem[] {
+	if (key === ' ') return [];
+	const target = findBinding(id);
+	if (!target) return [];
+	return BINDINGS.filter(
+		(b) =>
+			b.id !== id &&
+			b.contexts.some((context) => target.contexts.includes(context)) &&
+			effectiveKeys(b.id, b.aliases).includes(key),
+	);
 }
 
 export function checkDrift(registryIds: string[]): {

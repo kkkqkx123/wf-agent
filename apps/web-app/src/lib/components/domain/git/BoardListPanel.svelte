@@ -17,6 +17,8 @@
 		markers?: BoardMarker[];
 		/** Trailing muted detail text (url, commit, selector, branch). */
 		detail?: string;
+		/** Tree indentation level; absent means flat. */
+		depth?: number;
 		/** Trailing badge text (refs, ahead/behind counts). */
 		badge?: string;
 	}
@@ -78,6 +80,7 @@
 					data-board-id={row.id}
 					onclick={() => void workbench.selectRow(panel, row.id)}
 					aria-pressed={selectedId === row.id}
+					style={row.depth ? `padding-left: calc(0.25rem + ${row.depth * 0.9}rem)` : undefined}
 					class="flex w-full items-center gap-1.5 px-1 py-0.5 text-left font-mono text-micro leading-5 hover:bg-[hsl(var(--state-hover))] {selectedId ===
 					row.id
 						? 'bg-[hsl(var(--state-selected))]'

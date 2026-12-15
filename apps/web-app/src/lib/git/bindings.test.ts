@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	GIT_BINDINGS,
+	MID_OP_ACTIONS,
 	UNDO_TOAST_ACTIONS,
 	bindingsFor,
 	checkDrift,
@@ -163,5 +164,12 @@ describe('git bindings', () => {
 		expect(UNDO_TOAST_ACTIONS.has('reset.soft')).toBe(false);
 		expect(UNDO_TOAST_ACTIONS.has('reset.mixed')).toBe(false);
 		expect(UNDO_TOAST_ACTIONS.has('reset.hard')).toBe(false);
+	});
+
+	it('hides mid-operation actions from the control strip unless excluded', () => {
+		const plain = visibleControls('files').map((b) => b.id);
+		for (const id of MID_OP_ACTIONS) expect(plain).not.toContain(id);
+		const midOp = visibleControls('files', 6, true).map((b) => b.id);
+		expect(midOp).toContain('merge.continue');
 	});
 });

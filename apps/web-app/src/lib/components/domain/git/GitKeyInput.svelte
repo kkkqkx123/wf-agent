@@ -4,6 +4,7 @@
 	import TuiPanel from '#lib/ui/components/TuiPanel.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import { git as gitStore } from '#lib/stores/git.svelte';
+	import { effectiveHint } from '#lib/git/bindings';
 	import { CONFIRM_DANGERS } from '#lib/git/workbench.svelte';
 	import type { GitWorkbench } from '#lib/git/workbench.svelte';
 	import { t } from '#lib/i18n';
@@ -105,7 +106,7 @@
 		</div>
 	{:else if workbench.tokenResult.kind === 'empty' && hintControls.length > 0}
 		<p class="mt-1 truncate font-mono text-micro text-muted-foreground">
-			{hintControls.map((entry) => `${entry.hint} ${entry.name}`).join(' · ')}
+			{hintControls.map((entry) => `${effectiveHint(entry)} ${entry.name}`).join(' · ')}
 		</p>
 	{/if}
 	{#if shownControls.length > 0}
@@ -120,12 +121,12 @@
 					variant={control.id === shownControls[0].id ? 'outline' : 'ghost'}
 					disabled={gitStore.busy}
 					title={control.legacyKey
-						? `${control.name} (${control.hint} · ${control.legacyKey})`
-						: `${control.name} (${control.hint})`}
+						? `${control.name} (${effectiveHint(control)} · ${control.legacyKey})`
+						: `${control.name} (${effectiveHint(control)})`}
 					onclick={() => void workbench.runActionId(control.id)}
 					class={CONFIRM_DANGERS.has(control.danger) ? 'text-destructive' : ''}
 				>
-					<span class="text-muted-foreground">{control.hint}</span>
+					<span class="text-muted-foreground">{effectiveHint(control)}</span>
 					{control.name}
 				</Button>
 			{/each}

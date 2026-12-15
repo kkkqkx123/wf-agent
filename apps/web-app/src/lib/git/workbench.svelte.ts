@@ -2,7 +2,10 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { toasts } from '#lib/stores/toast.svelte';
 import { t } from '#lib/i18n';
 import { git as gitStore } from '#lib/stores/git.svelte';
+import { live } from '#lib/stores/live.svelte';
+import { setDirectory } from '#lib/api/workspace';
 import {
+	getBlame,
 	getCommitFiles,
 	getDiff,
 	getDiffRange,
@@ -20,6 +23,7 @@ import {
 	listTags,
 	listWorktrees,
 	runAction,
+	type BlameLine,
 	type BranchEntry,
 	type CommitEntry,
 	type CommitFileEntry,
@@ -79,7 +83,10 @@ export function groupForPanel(panel: PanelId): PanelGroup {
 	return PANEL_GROUPS.find((group) => group.panels.includes(panel)) ?? PANEL_GROUPS[0];
 }
 
-export type MainViewMode = 'diff' | 'staging' | 'commitFiles';
+/** Actions whose stderr streams as GitProgress events while the call is in flight. */
+const STREAMED_ACTIONS: ReadonlySet<string> = new Set(['push', 'push.force', 'pull', 'fetch']);
+
+export type MainViewMode = 'diff' | 'staging' | 'commitFiles' | 'blame';
 
 /** Focus-driven screen mode for the git layout. */
 export type GitLayoutFocus = 'none' | 'board' | 'main' | 'terminal';
@@ -90,7 +97,8 @@ export function defaultViewModeForPanel(panel: PanelId): MainViewMode {
 }
 
 export function isViewModeValidForPanel(mode: MainViewMode, panel: PanelId): boolean {
-	if (panel === 'files' || panel === 'conflicts') return mode === 'diff' || mode === 'staging';
+	if (panel === 'files' || panel === 'conflicts')
+		return mode === 'diff' || mode === 'staging' || mode === 'blame';
 	if (panel === 'commits') return mode === 'diff' || mode === 'commitFiles';
 	return mode === 'diff';
 }
@@ -172,6 +180,13 @@ export function hunksOfDiffFile(file: DiffFile): DiffLine[][] {
 	return hunks;
 }
 
+/** Case-insensitive substring match across one or more fields. */
+export function matchesFilter(query: string, ...values: string[]): boolean {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return true;
+	return values.some((value) => value.toLowerCase().includes(needle));
+}
+
 /** Selectable content indices inside one hunk (added or removed rows only). */
 export function selectableIndices(rows: DiffLine[]): number[] {
 	const out: number[] = [];
@@ -180,6 +195,8 @@ export function selectableIndices(rows: DiffLine[]): number[] {
 	});
 	return out;
 }
+
+export type StagingSide = 'unstaged' | 'staged';
 
 export class GitWorkbench {
 	panel = $state<PanelId>('files');
@@ -210,8 +227,84 @@ export class GitWorkbench {
 	liveDirty = $state(false);
 	private stopLive: (() => void) | null = null;
 
-	/** Line selection: file path -> hunk index -> sorted content line indices. */
-	lineSelection = $state<Record<string, Record<number, number[]>>>({});
+	/** Line selection keyed by path then side:hunk, keeping unstaged and staged hunk indices independent. */
+	lineSelection = $state<Record<string, Record<string, number[]>>>({});
+	/** Blame rows for the selected file; loaded when the blame view opens. */
+	blameLines = $state<BlameLine[]>([]);
+	blameLoading = $state(false);
+	/** File tree presentation for the files panel; collapsed dirs hide children. */
+	treeEnabled = $state(false);
+	collapsedDirs = $state<string[]>([]);
+	/** Network progress stream state, keyed by the in-flight operation. */
+	progressKey = $state<string | null>(null);
+	progressLines = $state<string[]>([]);
+	private stopProgress: (() => void) | null = null;
+
+	/** Latest streamed line while a network action runs; null otherwise. */
+	progressLatest = $derived(
+		this.progressKey && this.progressLines.length > 0
+			? this.progressLines[this.progressLines.length - 1]
+			: null,
+	);
+
+	/** Subscribe to GitProgress bus events for one network operation. */
+	private startProgress(action: string): string {
+		this.stopProgress?.();
+		const key = `${action}-${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffff).toString(36)}`;
+		this.progressKey = key;
+		this.progressLines = [];
+		this.stopProgress = live.subscribe((event) => {
+			if (event.type !== 'GIT_PROGRESS' || this.progressKey !== key) return;
+			let meta: { progress_key?: unknown; line?: unknown; done?: unknown } = {};
+			try {
+				meta = JSON.parse(event.payload) as typeof meta;
+			} catch {
+				return;
+			}
+			if (meta.progress_key !== key) return;
+			if (typeof meta.line === 'string' && meta.line !== '') {
+				this.progressLines = [...this.progressLines, meta.line].slice(-30);
+			}
+			if (meta.done === true) this.finishProgress(key);
+		});
+		return key;
+	}
+
+	/** Stop the progress stream; the tail stays in the command log. */
+	private finishProgress(key: string): void {
+		if (this.progressKey !== key) return;
+		this.stopProgress?.();
+		this.stopProgress = null;
+		this.progressKey = null;
+		if (this.progressLines.length > 0) {
+			this.pushActionLog('progress', {}, this.progressLines.slice(-5).join(' | '));
+		}
+	}
+
+	/** Switch the whole app workspace after a context-moving action. */
+	private switchWorkspace(directory: string, action: string): void {
+		try {
+			setDirectory(directory);
+		} catch (e) {
+			toasts.error(
+				t('domain.git.actionFailedTitle'),
+				e instanceof Error ? e.message : String(directory),
+			);
+			return;
+		}
+		toasts.push({
+			title: t('domain.git.switchedDirectory'),
+			description: directory,
+			tone: 'success',
+			timeout: 5000,
+		});
+		this.pushActionLog(action, {}, directory);
+	}
+	/** Interactive rebase plan dialog state. */
+	todoOpen = $state(false);
+	todoBase = $state('');
+	todoRows = $state<{ commit: string; subject: string; command: string }[]>([]);
+	todoMessage = $state('');
 	actionLog = $state<ActionLogEntry[]>([]);
 	private actionSeq = 0;
 	private diffRequest = 0;
@@ -234,6 +327,8 @@ export class GitWorkbench {
 	token = $state('');
 	terminalOpen = $state(false);
 	layoutFocus = $state<GitLayoutFocus>('none');
+	/** Last colon command copied for manual terminal paste; shown as a hint bar. */
+	pendingTerminalCommand = $state<string | null>(null);
 
 	dialogAction = $state<string | null>(null);
 	dialogOpen = $state(false);
@@ -242,53 +337,95 @@ export class GitWorkbench {
 	helpOpen = $state(false);
 
 	tokenResult = $derived(parseToken(this.token, this.panel));
-	controls = $derived(visibleControls(this.panel));
+	isMidOperation = $derived(
+		Boolean(this.meta?.mergeHead || this.meta?.rebaseHead || this.meta?.cherryPickHead),
+	);
+	midOperationKind = $derived(
+		this.meta?.mergeHead
+			? ('merge' as const)
+			: this.meta?.rebaseHead
+				? ('rebase' as const)
+				: this.meta?.cherryPickHead
+					? ('cherry-pick' as const)
+					: null,
+	);
+	controls = $derived(visibleControls(this.panel, 6, this.isMidOperation));
 	filterQuery = $derived(this.filters[this.panel]);
-	visibleFiles = $derived(this.files.filter((f) => f.path.includes(this.filterQuery)));
+	visibleFiles = $derived(this.files.filter((f) => matchesFilter(this.filterQuery, f.path)));
 	visibleConflicts = $derived(
 		this.files
 			.filter((f) => f.kind === 'conflicted')
-			.filter((f) => f.path.includes(this.filterQuery)),
+			.filter((f) => matchesFilter(this.filterQuery, f.path)),
 	);
-	visibleBranches = $derived(this.branches.filter((b) => b.name.includes(this.filterQuery)));
-	visibleRemotes = $derived(
-		this.remotes.filter(
-			(r) => r.name.includes(this.filterQuery) || r.url.includes(this.filterQuery),
+	visibleBranches = $derived(
+		this.branches.filter((b) =>
+			matchesFilter(this.filterQuery, b.name, b.commit, b.subject, b.upstream ?? ''),
 		),
+	);
+	visibleRemotes = $derived(
+		this.remotes.filter((r) => matchesFilter(this.filterQuery, r.name, r.url)),
 	);
 	visibleTags = $derived(
-		this.tags.filter(
-			(t) => t.name.includes(this.filterQuery) || t.commit.includes(this.filterQuery),
-		),
+		this.tags.filter((t) => matchesFilter(this.filterQuery, t.name, t.commit, t.message)),
 	);
 	visibleCommits = $derived(
-		this.commits.filter(
-			(c) => c.subject.includes(this.filterQuery) || c.shortId.includes(this.filterQuery),
+		this.commits.filter((c) =>
+			matchesFilter(this.filterQuery, c.subject, c.shortId, c.author, c.body, c.id),
 		),
 	);
 	visibleReflogs = $derived(
-		this.reflogs.filter(
-			(r) =>
-				r.message.includes(this.filterQuery) ||
-				r.shortId.includes(this.filterQuery) ||
-				r.selector.includes(this.filterQuery),
+		this.reflogs.filter((r) =>
+			matchesFilter(this.filterQuery, r.message, r.shortId, r.selector),
 		),
 	);
 	visibleStash = $derived(
-		this.stash.filter(
-			(s) => s.message.includes(this.filterQuery) || s.name.includes(this.filterQuery),
+		this.stash.filter((s) =>
+			matchesFilter(this.filterQuery, s.message, s.name, String(s.index)),
 		),
 	);
 	visibleWorktrees = $derived(
-		this.worktrees.filter(
-			(w) => w.path.includes(this.filterQuery) || w.branch.includes(this.filterQuery),
-		),
+		this.worktrees.filter((w) => matchesFilter(this.filterQuery, w.path, w.branch, w.commit)),
 	);
 	visibleSubmodules = $derived(
-		this.submodules.filter(
-			(s) => s.path.includes(this.filterQuery) || s.commit.includes(this.filterQuery),
+		this.submodules.filter((s) =>
+			matchesFilter(this.filterQuery, s.path, s.commit, s.status),
 		),
 	);
+	/** Board rows for the files panel: flat paths, or directory-grouped
+	 * rows when the tree is on. Directory rows carry `dir:` ids; a dir (or
+	 * any ancestor) in `collapsedDirs` hides its children. */
+	fileTreeRows = $derived.by((): { id: string; depth: number; isDir: boolean; path: string }[] => {
+		const files = [...this.visibleFiles].sort((a, b) => (a.path < b.path ? -1 : 1));
+		if (!this.treeEnabled) {
+			return files.map((f) => ({ id: f.path, depth: 0, isDir: false, path: f.path }));
+		}
+		const collapsed = new SvelteSet(this.collapsedDirs);
+		const hidden = (dir: string): boolean => {
+			if (collapsed.has(dir)) return true;
+			const slash = dir.lastIndexOf('/');
+			return slash > 0 ? hidden(dir.slice(0, slash)) : false;
+		};
+		const rows: { id: string; depth: number; isDir: boolean; path: string }[] = [];
+		const seen = new SvelteSet<string>();
+		for (const file of files) {
+			const slash = file.path.lastIndexOf('/');
+			const dir = slash < 0 ? '' : file.path.slice(0, slash);
+			if (dir !== '') {
+				const parts = dir.split('/');
+			for (let i = 1; i <= parts.length; i += 1) {
+				const sub = parts.slice(0, i).join('/');
+				if (seen.has(sub)) continue;
+				seen.add(sub);
+				const parent = sub.includes('/') ? sub.slice(0, sub.lastIndexOf('/')) : '';
+				if (parent !== '' && hidden(parent)) continue;
+				rows.push({ id: `dir:${sub}`, depth: i - 1, isDir: true, path: sub });
+			}
+			if (hidden(dir)) continue;
+		}
+		rows.push({ id: file.path, depth: dir === '' ? 0 : dir.split('/').length, isDir: false, path: file.path });
+		}
+		return rows;
+	});
 	dialogSpec = $derived(
 		this.dialogAction ? this.registry.find((entry) => entry.id === this.dialogAction) : undefined,
 	);
@@ -322,9 +459,6 @@ export class GitWorkbench {
 			0,
 		),
 	);
-	isMidOperation = $derived(
-		Boolean(this.meta?.mergeHead || this.meta?.rebaseHead || this.meta?.cherryPickHead),
-	);
 
 	/** Attach the live subscription and do the initial load. Initial keyboard
 	 * focus belongs to the board (see +page.svelte); the key input is focused
@@ -350,33 +484,37 @@ export class GitWorkbench {
 	 */
 	rowIdsFor(panel: PanelId): string[] {
 		const query = this.filters[panel];
-		const match = (...values: string[]): boolean => values.some((value) => value.includes(query));
+		const match = (...values: string[]): boolean => matchesFilter(query, ...values);
 		switch (panel) {
 			case 'files':
-				return this.files.filter((file) => match(file.path)).map((file) => file.path);
+				return this.fileTreeRows.map((row) => row.id);
 			case 'conflicts':
-				return this.files
-					.filter((file) => file.kind === 'conflicted' && match(file.path))
-					.map((file) => file.path);
+				return this.visibleConflicts.map((file) => file.path);
 			case 'worktrees':
 				return this.worktrees
-					.filter((entry) => match(entry.path, entry.branch))
+					.filter((entry) => match(entry.path, entry.branch, entry.commit))
 					.map((entry) => entry.path);
 			case 'submodules':
 				return this.submodules
-					.filter((entry) => match(entry.path, entry.commit))
+					.filter((entry) => match(entry.path, entry.commit, entry.status))
 					.map((entry) => entry.path);
 			case 'branches':
-				return this.branches.filter((branch) => match(branch.name)).map((branch) => branch.name);
+				return this.branches
+					.filter((branch) => match(branch.name, branch.commit, branch.subject, branch.upstream ?? ''))
+					.map((branch) => branch.name);
 			case 'remotes':
 				return this.remotes
 					.filter((remote) => match(remote.name, remote.url))
 					.map((remote) => remote.name);
 			case 'tags':
-				return this.tags.filter((tag) => match(tag.name, tag.commit)).map((tag) => tag.name);
+				return this.tags
+					.filter((tag) => match(tag.name, tag.commit, tag.message))
+					.map((tag) => tag.name);
 			case 'commits':
 				return this.commits
-					.filter((commit) => match(commit.subject, commit.shortId))
+					.filter((commit) =>
+						match(commit.subject, commit.shortId, commit.author, commit.body, commit.id),
+					)
 					.map((commit) => commit.id);
 			case 'reflog':
 				return this.reflogs
@@ -384,7 +522,7 @@ export class GitWorkbench {
 					.map((entry) => entry.selector);
 			case 'stash':
 				return this.stash
-					.filter((entry) => match(entry.message, entry.name))
+					.filter((entry) => match(entry.message, entry.name, String(entry.index)))
 					.map((entry) => entry.name);
 			default:
 				return [];
@@ -401,6 +539,10 @@ export class GitWorkbench {
 
 	/** Apply the selection for a board row, routing to the right panel state. */
 	async selectRow(panel: PanelId, id: string): Promise<void> {
+		if (panel === 'files' && id.startsWith('dir:')) {
+			this.toggleDir(id.slice(4));
+		return;
+		}
 		if (panel === 'files' || panel === 'conflicts') await this.selectFile(id, false);
 		else if (panel === 'commits') await this.selectCommit(id, false);
 		else if (panel === 'reflog') await this.selectReflog(id, false);
@@ -453,6 +595,22 @@ export class GitWorkbench {
 		}
 		if (mode === 'commitFiles' && gitStore.selectedCommit) {
 			void this.selectCommit(gitStore.selectedCommit, false);
+		}
+		if (mode === 'blame' && gitStore.selectedFile) {
+			void this.loadBlame(gitStore.selectedFile);
+		}
+	}
+
+	/** Load line attribution for the blame view; stale responses are dropped. */
+	async loadBlame(path: string): Promise<void> {
+		const request = ++this.diffRequest;
+		this.blameLoading = true;
+		try {
+			const lines = await getBlame(path).catch(() => []);
+			if (request !== this.diffRequest) return;
+			this.blameLines = lines;
+		} finally {
+			if (request === this.diffRequest) this.blameLoading = false;
 		}
 	}
 
@@ -597,6 +755,11 @@ export class GitWorkbench {
 		this.clearSelection();
 		this.commitFileDiffPath = null;
 		const request = ++this.diffRequest;
+		if (this.viewMode === 'blame') {
+			await this.loadBlame(path);
+			if (focusInput) this.focusKeyInput();
+			return;
+		}
 		if (this.viewMode === 'staging') {
 			const [unstaged, staged] = await Promise.all([
 				getDiff(path).catch(() => []),
@@ -696,35 +859,60 @@ export class GitWorkbench {
 		this.clearSelection(path);
 	}
 
-	clearSelection(path?: string): void {
+	clearSelection(path?: string, side?: StagingSide): void {
 		if (!path) {
 			this.lineSelection = {};
 			return;
 		}
 		if (!(path in this.lineSelection)) return;
-		const next = { ...this.lineSelection };
-		delete next[path];
-		this.lineSelection = next;
+		if (!side) {
+			const next = { ...this.lineSelection };
+			delete next[path];
+			this.lineSelection = next;
+			return;
+		}
+		const prefix = `${side}:`;
+		const byHunk = { ...this.lineSelection[path] };
+		let changed = false;
+		for (const key of Object.keys(byHunk)) {
+			if (key.startsWith(prefix)) {
+				delete byHunk[key];
+			changed = true;
+			}
+		}
+		if (!changed) return;
+		const all = { ...this.lineSelection };
+		if (Object.keys(byHunk).length === 0) {
+			delete all[path];
+		} else {
+			all[path] = byHunk;
+		}
+		this.lineSelection = all;
 	}
 
-	selectedForHunk(path: string, hunkIndex: number): number[] {
-		return this.lineSelection[path]?.[hunkIndex] ?? [];
+	private sideKey(side: StagingSide, hunkIndex: number): string {
+		return `${side}:${hunkIndex}`;
 	}
 
-	isLineSelected(path: string, hunkIndex: number, lineIndex: number): boolean {
-		return this.selectedForHunk(path, hunkIndex).includes(lineIndex);
+	selectedForHunk(path: string, side: StagingSide, hunkIndex: number): number[] {
+		return this.lineSelection[path]?.[this.sideKey(side, hunkIndex)] ?? [];
 	}
 
-	toggleLine(path: string, hunkIndex: number, lineIndex: number): void {
-		const current = this.selectedForHunk(path, hunkIndex);
+	isLineSelected(path: string, side: StagingSide, hunkIndex: number, lineIndex: number): boolean {
+		return this.selectedForHunk(path, side, hunkIndex).includes(lineIndex);
+	}
+
+	toggleLine(path: string, side: StagingSide, hunkIndex: number, lineIndex: number): void {
+		const key = this.sideKey(side, hunkIndex);
+		const current = this.selectedForHunk(path, side, hunkIndex);
 		const next = current.includes(lineIndex)
 			? current.filter((v) => v !== lineIndex)
 			: [...current, lineIndex].sort((a, b) => a - b);
 		const byHunk = { ...(this.lineSelection[path] ?? {}) };
 		if (next.length === 0) {
-			delete byHunk[hunkIndex];
+			delete byHunk[key];
 		} else {
-			byHunk[hunkIndex] = next;
+			byHunk[key] = next;
 		}
 		const all = { ...this.lineSelection };
 		if (Object.keys(byHunk).length === 0) {
@@ -735,14 +923,15 @@ export class GitWorkbench {
 		this.lineSelection = all;
 	}
 
-	toggleHunk(path: string, hunkIndex: number, selectable: number[]): void {
-		const current = this.selectedForHunk(path, hunkIndex);
+	toggleHunk(path: string, side: StagingSide, hunkIndex: number, selectable: number[]): void {
+		const key = this.sideKey(side, hunkIndex);
+		const current = this.selectedForHunk(path, side, hunkIndex);
 		const allSelected = selectable.length > 0 && selectable.every((v) => current.includes(v));
 		const byHunk = { ...(this.lineSelection[path] ?? {}) };
 		if (allSelected) {
-			delete byHunk[hunkIndex];
+			delete byHunk[key];
 		} else {
-			byHunk[hunkIndex] = [...selectable].sort((a, b) => a - b);
+			byHunk[key] = [...selectable].sort((a, b) => a - b);
 		}
 		const all = { ...this.lineSelection };
 		if (Object.keys(byHunk).length === 0) {
@@ -755,6 +944,7 @@ export class GitWorkbench {
 
 	selectRange(
 		path: string,
+		side: StagingSide,
 		hunkIndex: number,
 		anchor: number,
 		target: number,
@@ -764,37 +954,40 @@ export class GitWorkbench {
 		const hi = Math.max(anchor, target);
 		const inRange = selectable.filter((v) => v >= lo && v <= hi);
 		if (inRange.length === 0) return;
-		const current = new SvelteSet(this.selectedForHunk(path, hunkIndex));
+		const key = this.sideKey(side, hunkIndex);
+		const current = new SvelteSet(this.selectedForHunk(path, side, hunkIndex));
 		for (const v of inRange) current.add(v);
 		const next = [...current].sort((a, b) => a - b);
 		const byHunk = { ...(this.lineSelection[path] ?? {}) };
-		byHunk[hunkIndex] = next;
+		byHunk[key] = next;
 		this.lineSelection = { ...this.lineSelection, [path]: byHunk };
 	}
 
-	selectAllForFile(path: string): void {
-		const byHunk: Record<number, number[]> = {};
-		const collect = (files: DiffFile[]) => {
+	selectAllForFile(path: string, side?: StagingSide): void {
+		const merged = { ...(this.lineSelection[path] ?? {}) };
+		const collect = (files: DiffFile[], collectSide: StagingSide) => {
 			for (const file of files) {
 				if (file.path !== path) continue;
 				const hunks = hunksOfDiffFile(file);
 				hunks.forEach((rows, hunkIndex) => {
 					const selectable = selectableIndices(rows);
 					if (selectable.length === 0) return;
-					const existing = new SvelteSet([...(byHunk[hunkIndex] ?? []), ...selectable]);
-					byHunk[hunkIndex] = [...existing].sort((a, b) => a - b);
+					const key = this.sideKey(collectSide, hunkIndex);
+					const existing = new SvelteSet([...(merged[key] ?? []), ...selectable]);
+					merged[key] = [...existing].sort((a, b) => a - b);
 				});
 			}
 		};
-		collect(this.diff);
-		collect(this.stagedDiff);
-		if (Object.keys(byHunk).length === 0) return;
-		this.lineSelection = { ...this.lineSelection, [path]: byHunk };
+		if (!side || side === 'unstaged') collect(this.diff, 'unstaged');
+		if (!side || side === 'staged') collect(this.stagedDiff, 'staged');
+		if (Object.keys(merged).length === 0) return;
+		this.lineSelection = { ...this.lineSelection, [path]: merged };
 	}
 
 	private hunksForAction(
 		files: DiffFile[],
 		path: string,
+		side: StagingSide,
 	): Map<number, { selectable: number[]; selected: number[] }> {
 		const out = new SvelteMap<number, { selectable: number[]; selected: number[] }>();
 		for (const file of files) {
@@ -803,7 +996,7 @@ export class GitWorkbench {
 			hunks.forEach((rows, hunkIndex) => {
 				out.set(hunkIndex, {
 					selectable: selectableIndices(rows),
-					selected: this.selectedForHunk(path, hunkIndex),
+					selected: this.selectedForHunk(path, side, hunkIndex),
 				});
 			});
 		}
@@ -811,7 +1004,7 @@ export class GitWorkbench {
 	}
 
 	async stageSelected(path: string): Promise<void> {
-		const hunks = this.hunksForAction(this.diff, path);
+		const hunks = this.hunksForAction(this.diff, path, 'unstaged');
 		const jobs: Array<Promise<void>> = [];
 		for (const [hunkIndex, info] of hunks) {
 			const relevant = info.selected.filter((v) => info.selectable.includes(v));
@@ -849,7 +1042,7 @@ export class GitWorkbench {
 	}
 
 	async unstageSelected(path: string): Promise<void> {
-		const hunks = this.hunksForAction(this.stagedDiff, path);
+		const hunks = this.hunksForAction(this.stagedDiff, path, 'staged');
 		const jobs: Array<Promise<void>> = [];
 		for (const [hunkIndex, info] of hunks) {
 			const relevant = info.selected.filter((v) => info.selectable.includes(v));
@@ -889,6 +1082,48 @@ export class GitWorkbench {
 	private async afterBatchAction(): Promise<void> {
 		this.clearSelection();
 		await this.reload();
+	}
+
+	/** Stage every file under a tree directory that is currently visible. */
+	async stageDirectory(dir: string): Promise<void> {
+		const prefix = `${dir}/`;
+		const paths = this.visibleFiles
+			.filter((file) => file.path.startsWith(prefix))
+			.map((file) => file.path);
+		if (paths.length === 0) {
+			toasts.error(t('domain.git.emptySelection'));
+		return;
+		}
+		await Promise.all(
+			paths.map((path) => this.dispatchAction('stage.toggle', { path }, undefined, false)),
+		);
+		await this.afterBatchAction();
+	}
+
+	/** Toggle one tree directory between expanded and collapsed. */
+	toggleDir(dir: string): void {
+		this.collapsedDirs = this.collapsedDirs.includes(dir)
+			? this.collapsedDirs.filter((entry) => entry !== dir)
+			: [...this.collapsedDirs, dir];
+	}
+
+	/** Switch the files panel between a flat list and the directory tree. */
+	toggleTree(): void {
+		this.treeEnabled = !this.treeEnabled;
+	}
+
+	/** Stage every file currently visible under the files filter. */
+	async stageVisibleFiles(): Promise<void> {
+		const paths = this.rowIdsFor('files');
+		if (paths.length === 0) {
+			toasts.error(t('domain.git.emptySelection'));
+			return;
+		}
+		const jobs = paths.map((path) =>
+				this.dispatchAction('stage.toggle', { path }, undefined, false),
+		);
+		await Promise.all(jobs);
+		await this.afterBatchAction();
 	}
 
 	async selectCommit(id: string, focusInput = true): Promise<void> {
@@ -955,6 +1190,7 @@ export class GitWorkbench {
 		if (result.kind === 'command') {
 			const command = result.preview ?? '';
 			this.token = '';
+			this.pendingTerminalCommand = command || null;
 			this.terminalOpen = true;
 			this.layoutFocus = 'terminal';
 			if (command) await copyPlainText(command).catch(() => false);
@@ -981,6 +1217,24 @@ export class GitWorkbench {
 		}
 		if (CLIENT_ONLY_ACTIONS.has(action)) {
 			this.focusFilter();
+			return;
+		}
+		if (action === 'file.tree' && this.panel === 'files') {
+			this.toggleTree();
+			return;
+		}
+		if (action === 'file.blame' && this.panel === 'files') {
+			const path = this.paramValue(action, 'path');
+			if (!path) {
+				toasts.error(t('domain.git.noFileSelected'), t('domain.git.filesPanelHint'));
+				return;
+			}
+			this.setViewMode('blame');
+			await this.loadBlame(path);
+			return;
+		}
+		if (action === 'rebase.interactive' && this.panel === 'commits') {
+			this.openTodoDialog();
 			return;
 		}
 		if (spec && (spec.params.length > 0 || CONFIRM_DANGERS.has(spec.danger))) {
@@ -1051,17 +1305,22 @@ export class GitWorkbench {
 		return null;
 	}
 
-	/** First hunk with a line selection for a path, used for single-key hunk actions. */
-	private firstSelectedHunk(path: string): { hunkIndex: string; lines: string } | null {
+	/** First hunk with a line selection for a path and side, used for single-key hunk actions. */
+	private firstSelectedHunk(
+		path: string,
+		side: StagingSide,
+	): { hunkIndex: string; lines: string } | null {
 		const byHunk = this.lineSelection[path];
 		if (!byHunk) return null;
+		const prefix = `${side}:`;
 		const keys = Object.keys(byHunk)
-			.map((key) => Number(key))
-			.filter((key) => Number.isInteger(key) && (byHunk[key]?.length ?? 0) > 0)
+			.filter((key) => key.startsWith(prefix))
+			.map((key) => Number(key.slice(prefix.length)))
+			.filter((key) => Number.isInteger(key) && (byHunk[`${side}:${key}`]?.length ?? 0) > 0)
 			.sort((a, b) => a - b);
 		if (keys.length === 0) return null;
 		const hunkIndex = keys[0];
-		return { hunkIndex: String(hunkIndex), lines: [...byHunk[hunkIndex]].join(',') };
+		return { hunkIndex: String(hunkIndex), lines: [...byHunk[`${side}:${hunkIndex}`]].join(',') };
 	}
 
 	/** Param resolution with staging focus and line selection for hunk actions. */
@@ -1069,15 +1328,16 @@ export class GitWorkbench {
 		if (key === 'hunkIndex' || key === 'lines') {
 			const path = this.paramDefault(action, 'path');
 			if (!path) return '';
+			const side: StagingSide = action.startsWith('unstage.') ? 'staged' : 'unstaged';
 			const focused = this.focusedStageContext();
 			const focusedMatches = focused?.path === undefined || focused.path === path;
 			if (key === 'hunkIndex') {
 				if (focusedMatches && focused?.hunk !== undefined && focused.hunk !== '') {
 					return focused.hunk;
 				}
-				return this.firstSelectedHunk(path)?.hunkIndex ?? '';
+				return this.firstSelectedHunk(path, side)?.hunkIndex ?? '';
 			}
-			const selected = this.firstSelectedHunk(path);
+			const selected = this.firstSelectedHunk(path, side);
 				if (selected) return selected.lines;
 				if (focusedMatches && focused?.hunk !== undefined && focused?.line !== undefined) {
 					return focused.line;
@@ -1096,6 +1356,43 @@ export class GitWorkbench {
 		this.dialogValues = values;
 		this.dialogConfirm = '';
 		this.dialogOpen = true;
+	}
+
+	/** Todo commands offered per row in the interactive rebase plan editor. */
+	todoCommands = ['pick', 'reword', 'edit', 'squash', 'fixup', 'drop'];
+
+	/** Open the interactive rebase plan editor over the newest commits. */
+	openTodoDialog(): void {
+		const rows = this.commits.slice(0, 10).map((commit) => ({
+			commit: commit.id,
+			subject: commit.subject,
+			command: 'pick',
+		}));
+		this.todoRows = rows;
+		this.todoBase = this.commits[rows.length]?.id ?? '';
+		this.todoMessage = '';
+		this.todoOpen = true;
+	}
+
+	/** Remove one row from the rebase plan (shrinks the rebased range). */
+	removeTodoRow(commit: string): void {
+		this.todoRows = this.todoRows.filter((row) => row.commit !== commit);
+	}
+
+	/** Submit the edited plan: single reword may carry the message. */
+	async submitTodo(): Promise<void> {
+		const base = this.todoBase.trim();
+		if (!base || this.todoRows.length === 0) {
+			toasts.error(t('domain.git.emptySelection'));
+			return;
+		}
+		const todo = JSON.stringify(
+			this.todoRows.map((row) => ({ command: row.command, commit: row.commit })),
+		);
+		const rewords = this.todoRows.filter((row) => row.command === 'reword').length;
+		const message = rewords === 1 ? this.todoMessage.trim() : '';
+		this.todoOpen = false;
+		await this.dispatchAction('rebase.interactive', { base, todo, message }, base);
 	}
 
 	/** Failure-driven entry to force push: prefilled from the rejected push. */
@@ -1161,9 +1458,22 @@ export class GitWorkbench {
 			params = { ...params, path: selected };
 		}
 		gitStore.beginAction(action);
+		const progressKey = STREAMED_ACTIONS.has(action) ? this.startProgress(action) : null;
 		try {
-			const outcome = await runAction(action, params, confirm);
+			const outcome = await runAction(
+				action,
+				params,
+				confirm,
+				undefined,
+				progressKey ? { progressKey } : undefined,
+			);
+			if (progressKey) this.finishProgress(progressKey);
 			this.reportOutcome(action, spec, outcome.message || action, outcome.echo, params);
+			if (outcome.directory) {
+				this.switchWorkspace(outcome.directory, action);
+				if (reload) await this.reload();
+				return;
+			}
 			if (reload) {
 				const panel = this.panel;
 				const actedId =
@@ -1186,6 +1496,7 @@ export class GitWorkbench {
 				if (takeFocusBack) this.focusBoardRowOrFirst(panel, actedId);
 			}
 		} catch (e) {
+			if (progressKey) this.finishProgress(progressKey);
 			const message = e instanceof Error ? e.message : 'Git action failed';
 			this.pushActionLog(action, params, `failed: ${message}`);
 			gitStore.endAction(message);

@@ -192,7 +192,10 @@ export function createPageKeyHandler(
 				workbench.clearSelection();
 				return;
 			}
-			if ((panel === 'files' || panel === 'conflicts') && workbench.viewMode === 'staging') {
+			if (
+				(panel === 'files' || panel === 'conflicts') &&
+				(workbench.viewMode === 'staging' || workbench.viewMode === 'blame')
+			) {
 				workbench.setViewMode('diff');
 				workbench.layoutFocus = 'board';
 			} else if (panel === 'commits' && workbench.viewMode === 'commitFiles') {
@@ -276,6 +279,14 @@ export function createPageKeyHandler(
 				// would only re-select it, so run the panel Space binding
 				// (stage.toggle / branch.checkout / worktree.switch) instead. Other buttons keep
 				// native activation. Panels without a Space binding leave Space alone.
+				// In tree mode a focused directory row stages everything under
+				// it instead of running the panel Space binding.
+				const boardRow = target?.closest?.('[data-board-row]') as HTMLElement | null;
+				if (panel === 'files' && boardRow?.dataset.boardId?.startsWith('dir:')) {
+				event.preventDefault();
+				await workbench.stageDirectory(boardRow.dataset.boardId.slice(4));
+					return;
+				}
 				if (target?.closest?.('[data-board-row]')) {
 					const result = parseToken(' ', panel);
 					if (result.kind === 'action' && result.action) {

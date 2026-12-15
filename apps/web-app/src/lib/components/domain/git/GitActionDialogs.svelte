@@ -3,8 +3,9 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import { git as gitStore } from '#lib/stores/git.svelte';
-	import { bindingsFor } from '#lib/git/bindings';
+	import { bindingsFor, effectiveHint } from '#lib/git/bindings';
 	import { CONFIRM_DANGERS, PARAM_LABELS } from '#lib/git/workbench.svelte';
 	import type { GitWorkbench } from '#lib/git/workbench.svelte';
 	import { t } from '#lib/i18n';
@@ -21,7 +22,23 @@
 	let globalBindings = $derived(
 		bindingsFor(workbench.panel).filter((binding) => !binding.contexts.includes(workbench.panel)),
 	);
-	let scopedBindings = $derived([...localBindings, ...globalBindings]);
+	let helpQuery = $state('');
+	$effect(() => {
+		if (workbench.helpOpen) helpQuery = '';
+	});
+	let scopedBindings = $derived(
+		[...localBindings, ...globalBindings].filter((binding) => {
+			const needle = helpQuery.trim().toLowerCase();
+			if (!needle) return true;
+			return (
+				binding.id.toLowerCase().includes(needle) ||
+				binding.name.toLowerCase().includes(needle) ||
+				binding.hint.toLowerCase() === needle ||
+				effectiveHint(binding).toLowerCase() === needle ||
+				binding.aliases.some((alias) => alias.toLowerCase() === needle)
+			);
+		}),
+	);
 </script>
 
 <Dialog
@@ -88,15 +105,18 @@
 		<p class="px-2 pb-1 font-mono text-micro text-muted-foreground">
 			{t('domain.git.navBody')}
 		</p>
+		<div class="px-2 pb-1">
+			<Input label={t('domain.git.helpSearch')} size="sm" bind:value={helpQuery} placeholder="rebase" />
+		</div>
 		{#each scopedBindings as binding, index (binding.id)}
-			{#if index === 0 && localBindings.length > 0}
+			{#if helpQuery.trim() === '' && index === 0 && localBindings.length > 0}
 				<p
 					class="px-2 pt-1 font-mono text-micro font-semibold tracking-wider text-muted-foreground uppercase"
 				>
 					{workbench.panel}
 				</p>
 			{/if}
-			{#if index === localBindings.length && localBindings.length > 0 && globalBindings.length > 0}
+			{#if helpQuery.trim() === '' && index === localBindings.length && localBindings.length > 0 && globalBindings.length > 0}
 				<p
 					class="px-2 pt-1 font-mono text-micro font-semibold tracking-wider text-muted-foreground uppercase"
 				>
@@ -122,10 +142,70 @@
 						<Badge variant="neutral">{binding.danger}</Badge>
 					{/if}
 					<span class="font-mono text-micro text-muted-foreground"
-						>{binding.legacyKey ? `${binding.hint} · ${binding.legacyKey}` : binding.hint}</span
+						>{binding.legacyKey
+							? `${effectiveHint(binding)} · ${binding.legacyKey}`
+							: effectiveHint(binding)}</span
 					>
 				</span>
 			</button>
 		{/each}
 	</div>
+</Dialog>
+
+<Dialog
+	bind:open={workbench.todoOpen}
+	title={t('domain.git.todoTitle')}
+	description={t('domain.git.todoDescription')}
+>
+	<Input
+		label={t('domain.git.todoBase')}
+		size="sm"
+		bind:value={workbench.todoBase}
+	/>
+	<ul class="mt-2 max-h-[40vh] space-y-1 overflow-y-auto">
+		{#each workbench.todoRows as row (row.commit)}
+			<li class="flex items-center gap-2">
+				<Select
+					size="sm"
+					bind:value={row.command}
+					options={workbench.todoCommands.map((command) => ({ value: command, label: command }))}
+				/>
+				<span class="min-w-0 flex-1 truncate font-mono text-micro" title={row.commit}>
+					{row.subject}
+				</span>
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => workbench.removeTodoRow(row.commit)}
+					>{t('common.delete')}</Button
+				>
+			</li>
+		{/each}
+	</ul>
+	{#if workbench.todoRows.filter((row) => row.command === 'reword').length === 1}
+		<div class="mt-2">
+			<Input
+				label={t('domain.git.todoMessage')}
+				size="sm"
+				bind:value={workbench.todoMessage}
+				placeholder={t('domain.git.todoMessageHint')}
+			/>
+		</div>
+	{/if}
+	{#snippet footer()}
+		<Button
+			variant="ghost"
+			size="sm"
+			onclick={() => {
+				workbench.todoOpen = false;
+			}}
+			>{t('common.cancel')}</Button
+		>
+		<Button
+			size="sm"
+			disabled={gitStore.busy || workbench.todoRows.length === 0 || workbench.todoBase.trim() === ''}
+			onclick={() => void workbench.submitTodo()}
+			>{t('common.confirm')}</Button
+		>
+	{/snippet}
 </Dialog>

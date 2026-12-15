@@ -206,6 +206,13 @@ pub enum EventType {
     /// name. Pushes only carry the transition; the fingerprint stays the
     /// cheap change guard over REST.
     GitChanged,
+    /// A git network operation emitted one progress line. Metadata carries
+    /// `source` (action-progress), the triggering `action`, the client
+    /// `progress_key` correlating the stream, the raw `line` text and
+    /// whether the command finished (`done`). Progress is observable-only:
+    /// never persisted, never replayed; completion is still announced by
+    /// the action response and a GitChanged transition.
+    GitProgress,
     /// A conversation-tree turn started generating: the user node is already
     /// in the tree, the reply is `Pending`. Metadata carries `turn_id`,
     /// `node_id` and the parent node.
@@ -389,6 +396,7 @@ impl EventType {
             EventType::PtyExited => "PTY_EXITED",
             EventType::DefinitionLockChanged => "DEFINITION_LOCK_CHANGED",
             EventType::GitChanged => "GIT_CHANGED",
+            EventType::GitProgress => "GIT_PROGRESS",
             EventType::ConversationTurnStarted => "CONVERSATION_TURN_STARTED",
             EventType::ConversationTurnCompleted => "CONVERSATION_TURN_COMPLETED",
             EventType::ConversationTurnFailed => "CONVERSATION_TURN_FAILED",

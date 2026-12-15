@@ -4,10 +4,14 @@ export interface ConflictBlock {
 	endLine: number;
 	oursStart: number;
 	oursEnd: number;
+	baseStart: number;
+	baseEnd: number;
 	theirsStart: number;
 	theirsEnd: number;
 	oursLines: string[];
+	baseLines: string[];
 	theirsLines: string[];
+	hasBase: boolean;
 }
 
 type SourceLine = string | { text: string };
@@ -69,6 +73,7 @@ export function parseConflictBlocks(lines: SourceLine[]): ConflictBlock[] {
 		}
 		const oursEnd = base ?? mid;
 		const oursLines = texts.slice(start + 1, oursEnd);
+		const baseLines = base === null ? [] : texts.slice(base + 1, mid);
 		const theirsLines = texts.slice(mid + 1, end);
 		blocks.push({
 			index: blocks.length,
@@ -76,10 +81,14 @@ export function parseConflictBlocks(lines: SourceLine[]): ConflictBlock[] {
 			endLine: end + 1,
 			oursStart: oursLines.length > 0 ? start + 2 : start + 1,
 			oursEnd: Math.max(start + 1, oursEnd),
+			baseStart: baseLines.length > 0 ? (base ?? mid) + 2 : (base ?? mid) + 1,
+			baseEnd: Math.max((base ?? mid) + 1, mid),
 			theirsStart: theirsLines.length > 0 ? mid + 2 : mid + 1,
 			theirsEnd: Math.max(mid + 1, end),
 			oursLines,
+			baseLines,
 			theirsLines,
+			hasBase: base !== null,
 		});
 		index = end + 1;
 	}

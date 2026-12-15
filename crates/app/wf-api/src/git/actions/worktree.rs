@@ -1,10 +1,12 @@
 use crate::git::config::command_timeout_ms;
+use crate::git::queries::worktrees;
 use crate::git::runner::run_git;
-use crate::git::types::GitResult;
+use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    echo_of, finish, param, require_confirm, validate_branch_name, ActionOutcome, ActionRequest,
+    echo_of, finish, finish_in, param, require_confirm, validate_branch_name, ActionOutcome,
+    ActionRequest,
 };
 
 pub fn handle(
@@ -16,7 +18,7 @@ pub fn handle(
     match action {
         "worktree.add" => Some(worktree_add(ctx, action, request, root)),
         "worktree.remove" => Some(worktree_remove(ctx, action, request, root)),
-        "worktree.switch" => Some(worktree_switch(action, request)),
+        "worktree.switch" => Some(worktree_switch(ctx, action, request, root)),
         "worktree.open" => Some(worktree_open(action, request)),
         _ => None,
     }
@@ -58,13 +60,26 @@ fn worktree_remove(
     Ok(finish(action, format!("removed worktree {path}"), echo))
 }
 
-fn worktree_switch(action: &str, request: &ActionRequest) -> GitResult<ActionOutcome> {
-    let path = param(request, "path")?;
-    Ok(finish(
-        action,
-        format!("switch to worktree {path}"),
-        format!("cd {path}"),
-    ))
+fn worktree_switch(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let wanted = param(request, "path")?;
+    let entries = worktrees(ctx, Some(root))?;
+    let hit = entries.iter().find(|e| e.path == wanted || e.branch == wanted);
+    match hit {
+        Some(entry) => Ok(finish_in(
+            action,
+            format!("switch to worktree {}", entry.path),
+            format!("cd {}", entry.path),
+            entry.path.clone(),
+        )),
+        None => Err(GitError::Precondition(format!(
+            "'{wanted}' is not a registered worktree of this repository"
+        ))),
+    }
 }
 
 fn worktree_open(action: &str, request: &ActionRequest) -> GitResult<ActionOutcome> {

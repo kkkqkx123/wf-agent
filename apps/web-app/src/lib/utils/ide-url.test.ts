@@ -22,7 +22,7 @@ describe('buildIdeUrl', () => {
 describe('parseIdeQuery', () => {
 	it('parses path with line and column', () => {
 		const parsed = parseIdeQuery(new URLSearchParams('path=src%2Fa.ts&line=10&col=4'));
-		expect(parsed).toEqual({ path: 'src/a.ts', line: 10, col: 4 });
+		expect(parsed).toEqual({ path: 'src/a.ts', line: 10, col: 4, conn: null });
 	});
 
 	it('returns null without a path', () => {

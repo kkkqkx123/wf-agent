@@ -23,6 +23,11 @@
 	<span class="text-muted-foreground"
 		>{t('domain.git.controlsCount', { count: workbench.controls.length })}</span
 	>
+	{#if workbench.progressLatest}
+		<span class="max-w-96 truncate text-info" role="status" title={workbench.progressLatest}>
+			{workbench.progressLatest}
+		</span>
+	{/if}
 	{#if workbench.refreshing}
 		<span
 			class="flex items-center gap-1 text-muted-foreground"

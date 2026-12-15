@@ -116,6 +116,16 @@ pub struct CommitFileEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BlameLine {
+    pub commit: String,
+    pub short_commit: String,
+    pub author: String,
+    pub timestamp: i64,
+    pub line_no: u32,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BranchEntry {
     pub name: String,
     pub current: bool,

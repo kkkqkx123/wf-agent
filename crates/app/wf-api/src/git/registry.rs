@@ -174,6 +174,46 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
         needs_confirm: false,
     },
     ActionSpec {
+        id: "merge.continue",
+        danger: DangerLevel::Recoverable,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "merge.abort",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "rebase.continue",
+        danger: DangerLevel::Recoverable,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "rebase.abort",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "rebase.skip",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
         id: "branch.rebase",
         danger: DangerLevel::HistoryRewrite,
         params: &["onto"],
@@ -206,6 +246,30 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
         needs_confirm: false,
     },
     ActionSpec {
+        id: "cherry-pick.continue",
+        danger: DangerLevel::Recoverable,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "cherry-pick.abort",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "cherry-pick.skip",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
         id: "commit.to-branch",
         danger: DangerLevel::Recoverable,
         params: &["commit", "branch"],
@@ -224,7 +288,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "push",
         danger: DangerLevel::Destructive,
-        params: &["remote", "branch"],
+        params: &["remote", "branch", "progress_key"],
         available: true,
         unavailable_reason: None,
         needs_confirm: true,
@@ -232,7 +296,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "push.force",
         danger: DangerLevel::HistoryRewrite,
-        params: &["remote", "branch"],
+        params: &["remote", "branch", "progress_key"],
         available: true,
         unavailable_reason: None,
         needs_confirm: true,
@@ -240,7 +304,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "pull",
         danger: DangerLevel::Recoverable,
-        params: &["remote", "branch"],
+        params: &["remote", "branch", "progress_key"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -248,7 +312,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "fetch",
         danger: DangerLevel::Recoverable,
-        params: &["remote"],
+        params: &["remote", "progress_key"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -304,9 +368,9 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "rebase.interactive",
         danger: DangerLevel::HistoryRewrite,
-        params: &[],
-        available: false,
-        unavailable_reason: Some("interactive rebase editor is terminal-only"),
+        params: &["base", "todo", "message"],
+        available: true,
+        unavailable_reason: None,
         needs_confirm: true,
     },
     ActionSpec {
@@ -688,6 +752,31 @@ mod tests {
         assert!(redo.available);
         let ws = action_spec("workspace.write").unwrap();
         assert!(!ws.available);
+    }
+
+    #[test]
+    fn mid_operation_lifecycle_actions_are_wired() {
+        for id in [
+            "merge.continue",
+            "rebase.continue",
+            "cherry-pick.continue",
+        ] {
+            let spec = action_spec(id).unwrap();
+            assert!(spec.available, "{id} must be marked available");
+            assert!(!spec.needs_confirm, "{id} continues without a confirm gate");
+        }
+        for id in [
+            "merge.abort",
+            "rebase.abort",
+            "rebase.skip",
+            "cherry-pick.abort",
+            "cherry-pick.skip",
+            "rebase.interactive",
+        ] {
+            let spec = action_spec(id).unwrap();
+            assert!(spec.available, "{id} must be marked available");
+            assert!(spec.needs_confirm, "{id} must stay confirm-gated");
+        }
     }
 
     #[test]

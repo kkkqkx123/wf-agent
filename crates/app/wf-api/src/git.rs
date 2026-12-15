@@ -20,13 +20,14 @@ pub use parse::{
     parse_porcelain_v2_files, parse_stash_list, parse_tags,
 };
 pub use queries::{
-    branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged, file_entries,
+    blame, branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged, file_entries,
     fingerprint, git_file, meta, reflog, remotes, stash_list, status, submodule_status, tags,
     worktrees,
 };
 pub use registry::{action_registry, registry_snapshot};
 pub use types::{
-    BranchEntry, CommitEntry, CommitFileEntry, DangerLevel, DiffFileView, DiffHunk, FileEntry,
-    FileKind, Fingerprint, GitError, GitFileView, GitResult, ReflogEntry, RegistryEntry,
-    RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry, TagEntry, WorktreeEntry,
+    BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DangerLevel, DiffFileView, DiffHunk,
+    FileEntry, FileKind, Fingerprint, GitError, GitFileView, GitResult, ReflogEntry,
+    RegistryEntry, RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry, TagEntry,
+    WorktreeEntry,
 };

@@ -3,7 +3,7 @@ use crate::git::runner::run_git;
 use crate::git::types::GitResult;
 use crate::infra::context::ApiContext;
 
-use super::{echo_of, finish, param, require_confirm, ActionOutcome, ActionRequest};
+use super::{echo_of, finish, finish_in, param, require_confirm, ActionOutcome, ActionRequest};
 
 pub fn handle(
     ctx: &ApiContext,
@@ -17,7 +17,7 @@ pub fn handle(
         "submodule.add" => Some(submodule_add(ctx, action, request, root)),
         "submodule.set-url" => Some(submodule_set_url(ctx, action, request, root)),
         "submodule.remove" => Some(submodule_remove(ctx, action, request, root)),
-        "submodule.enter" => Some(submodule_enter(action)),
+        "submodule.enter" => Some(submodule_enter(action, request, root)),
         _ => None,
     }
 }
@@ -126,10 +126,26 @@ fn submodule_remove(
     Ok(finish(action, format!("removed submodule {path}"), echo))
 }
 
-fn submodule_enter(action: &str) -> GitResult<ActionOutcome> {
-    Ok(finish(
+fn submodule_enter(
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let path = param(request, "path")?;
+    let joined = validate_repo_path(root, &path)?;
+    if !joined.is_dir() {
+        return Err(crate::git::types::GitError::Precondition(format!(
+            "submodule '{path}' is not checked out"
+        )));
+    }
+    let absolute = joined
+        .canonicalize()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| joined.to_string_lossy().into_owned());
+    Ok(finish_in(
         action,
-        "enter submodule context".to_string(),
-        "cd <submodule>".to_string(),
+        format!("enter submodule {path}"),
+        format!("cd {absolute}"),
+        absolute,
     ))
 }

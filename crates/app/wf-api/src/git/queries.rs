@@ -9,8 +9,8 @@ use super::parse::{
 };
 use super::runner::{run_git, run_git_bytes};
 use super::types::{
-    BranchEntry, CommitEntry, CommitFileEntry, DiffFileView, FileEntry, Fingerprint, GitError,
-    GitFileView, GitResult, ReflogEntry, RemoteEntry, RepoMeta, StashEntry, StatusView,
+    BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DiffFileView, FileEntry, Fingerprint,
+    GitError, GitFileView, GitResult, ReflogEntry, RemoteEntry, RepoMeta, StashEntry, StatusView,
     SubmoduleEntry, TagEntry, WorktreeEntry,
 };
 use crate::infra::context::ApiContext;
@@ -233,6 +233,86 @@ pub fn diff_refs(
     Ok(parse_diff_unified(&out.stdout))
 }
 
+/// Line attribution for one file via `git blame --porcelain`. `rev` is
+/// optional and travels as a single argv element; it accepts commit
+/// expressions but rejects whitespace and shell metacharacters.
+pub fn blame(
+    ctx: &ApiContext,
+    dir: Option<&std::path::Path>,
+    path: &str,
+    rev: Option<&str>,
+) -> GitResult<Vec<BlameLine>> {
+    let root = repo_root_for(ctx, dir)?;
+    validate_repo_path(&root, path)?;
+    if let Some(rev) = rev {
+        let rev = rev.trim();
+        if rev.is_empty()
+            || rev.len() > 256
+            || !rev
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "^~_-./".contains(c))
+        {
+            return Err(GitError::Precondition("invalid blame rev".to_string()));
+        }
+    }
+    let timeout = command_timeout_ms(ctx, false);
+    let mut args: Vec<&str> = vec!["blame", "--porcelain"];
+    let owned_rev;
+    if let Some(rev) = rev {
+        let trimmed = rev.trim();
+        if !trimmed.is_empty() {
+            owned_rev = trimmed.to_string();
+            args.push(&owned_rev);
+        }
+    }
+    args.push("--");
+    args.push(path);
+    let out = run_git(&root, &args, timeout)?;
+    Ok(parse_blame_porcelain(&out.stdout))
+}
+
+/// Parse `git blame --porcelain` into per-line attribution. Boundary
+/// commits (`^sha`) are stripped to the bare id; author defaults to the
+/// commit id when the author stanza is absent.
+pub(crate) fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
+    let mut lines = Vec::new();
+    let mut commit = String::new();
+    let mut author = String::new();
+    let mut timestamp = 0i64;
+    for raw in text.lines() {
+        if let Some(content) = raw.strip_prefix('\t') {
+            let bare = commit.trim_start_matches('^');
+            let line_no = lines.len() as u32 + 1;
+            lines.push(BlameLine {
+                short_commit: short_commit(bare),
+                commit: bare.to_string(),
+                author: if author.is_empty() {
+                    bare.to_string()
+                } else {
+                    std::mem::take(&mut author)
+                },
+                timestamp,
+                line_no,
+                content: content.to_string(),
+            });
+            continue;
+        }
+        let mut parts = raw.splitn(2, ' ');
+        let key = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("");
+        let hex = key.trim_start_matches('^');
+        if hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            commit = key.to_string();
+            author.clear();
+            timestamp = 0;
+        } else if key == "author" {
+            author = rest.to_string();
+        } else if key == "author-time" {
+            timestamp = rest.parse().unwrap_or(0);
+        }
+    }
+    lines
+}
 /// Normalize the `rev` parameter for blob reads. Empty means `HEAD`;
 /// `:staged` addresses the index. Anything that could escape into option
 /// injection or range syntax is rejected; the value travels as one argv
@@ -602,7 +682,7 @@ pub fn reflog(
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_blob_rev;
+    use super::{normalize_blob_rev, parse_blame_porcelain};
 
     #[test]
     fn blob_rev_defaults_to_head() {
@@ -622,6 +702,27 @@ mod tests {
         assert_eq!(normalize_blob_rev(Some("abc1234")).unwrap(), "abc1234");
         assert_eq!(normalize_blob_rev(Some("HEAD~1")).unwrap(), "HEAD~1");
         assert_eq!(normalize_blob_rev(Some("main")).unwrap(), "main");
+    }
+
+    #[test]
+    fn blame_porcelain_attributes_lines() {
+        let text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 1 1\nauthor Ada\nauthor-time 1700000000\n\tfirst\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 2 2 1\nauthor Bo\nauthor-time 1700000100\n\tsecond\n";
+        let lines = parse_blame_porcelain(text);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].line_no, 1);
+        assert_eq!(lines[0].author, "Ada");
+        assert_eq!(lines[0].timestamp, 1700000000);
+        assert_eq!(lines[0].short_commit, "aaaaaaa");
+        assert_eq!(lines[1].content, "second");
+    }
+
+    #[test]
+    fn blame_porcelain_strips_boundary_markers() {
+        let text = "^cccccccccccccccccccccccccccccccccccccccc 1 1 1\n\tuncommitted\n";
+        let lines = parse_blame_porcelain(text);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].commit, "cccccccccccccccccccccccccccccccccccccccc");
+        assert_eq!(lines[0].author, "cccccccccccccccccccccccccccccccccccccccc");
     }
 
     #[test]

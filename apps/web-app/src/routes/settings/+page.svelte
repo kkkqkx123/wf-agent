@@ -12,6 +12,7 @@
 	import UnsavedChangesDialog from '#lib/ui/components/UnsavedChangesDialog.svelte';
 	import AppearanceSettings from '#lib/components/domain/settings/AppearanceSettings.svelte';
 	import PortabilitySettings from '#lib/components/domain/settings/PortabilitySettings.svelte';
+	import GitShortcutsSettings from '#lib/components/domain/settings/GitShortcutsSettings.svelte';
 	import ServerSettings from '#lib/components/domain/settings/ServerSettings.svelte';
 	import WorkspaceSettings from '#lib/components/domain/settings/WorkspaceSettings.svelte';
 	import { behavior } from '#lib/stores/behavior.svelte';
@@ -237,6 +238,7 @@
 			{:else if section === 'shortcuts'}
 				<div class="space-y-3">
 					<ShortcutsSettings />
+					<GitShortcutsSettings />
 				</div>
 			{:else if section === 'remote'}
 				<div class="space-y-3">

@@ -303,6 +303,24 @@ export function registerGit(router: MockRouter): void {
 		{ name: 'v1-preview', commit: 'previ3w', message: 'preview tag' },
 	]);
 	router.on('GET', '/api/v1/git/stash', () => liveStash);
+	router.on('GET', '/api/v1/git/blame', () => [
+		{
+			commit: 'previ3w0aaa00000000000000000000000000000000',
+			short_commit: 'previ3w',
+			author: 'Preview Author',
+			timestamp: 1700000000,
+			line_no: 1,
+			content: 'preview blame line one',
+		},
+		{
+			commit: 'previ3w0bbb00000000000000000000000000000000',
+			short_commit: 'previ3w',
+			author: 'Preview Author',
+			timestamp: 1700000100,
+			line_no: 2,
+			content: 'preview blame line two',
+		},
+	]);
 	router.on('GET', '/api/v1/git/reflog', () => gitReflog);
 	router.on('GET', '/api/v1/git/submodules', () => []);
 	router.on('GET', '/api/v1/git/worktrees', () => [

@@ -1,0 +1,12 @@
+# Web 前端 Git 页面
+
+> 范围：`apps/web-app` 的 `/git` 仓库工作台（页面结构、交互逻辑、状态模型）
+> 按键速查：[../webapp/03-git-key-bindings.md](../webapp/03-git-key-bindings.md)（按键清单与 lazygit 键位对照）
+
+Git 页是仓库的可视工作台：左侧面板浏览文件、分支、提交等对象，右侧主视图预览 diff 并执行暂存与冲突解决，底部按键输入与状态条提供 lazygit 风格的单键操作。页面只经 `services/git.ts` 与后端 `wf-api` 的 git 域交互，不直接拼装命令。
+
+## 文档索引
+
+| 文档 | 内容 |
+|------|------|
+| [git-page-ux Git 页面交互逻辑](./git-page-ux.md) | 布局、导航、选择模型、暂存、冲突解决、动作下发、合并流程、过滤、终端、实时刷新，以及与 lazygit 的设计取舍 |

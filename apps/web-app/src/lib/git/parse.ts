@@ -1,4 +1,5 @@
 import { GIT_BINDINGS } from './bindings';
+import { effectiveKeys } from './keymap';
 
 export interface TokenResult {
 	kind: 'empty' | 'action' | 'command' | 'help' | 'prefix';
@@ -25,6 +26,16 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 			return `stash@{${value('index') || '0'}}`;
 		case 'commit.amend':
 			return 'amend';
+		case 'merge.abort':
+			return 'abort-merge';
+		case 'rebase.abort':
+			return 'abort-rebase';
+		case 'rebase.skip':
+			return 'skip-rebase';
+		case 'cherry-pick.abort':
+			return 'abort-cherry-pick';
+		case 'cherry-pick.skip':
+			return 'skip-cherry-pick';
 		default:
 			return value('branch') || value('path') || value('commit') || value('base') || value('onto');
 	}
@@ -65,7 +76,7 @@ export function parseToken(input: string, context: string): TokenResult {
 		return { kind: 'command', preview: text.slice(1) };
 	}
 	if (text.length === 1) {
-		const hit = scopedBindings(context).find((b) => b.aliases.includes(text));
+		const hit = scopedBindings(context).find((b) => effectiveKeys(b.id, b.aliases).includes(text));
 		if (hit) {
 			return {
 				kind: 'action',
@@ -77,7 +88,7 @@ export function parseToken(input: string, context: string): TokenResult {
 		const candidates = GIT_BINDINGS.filter((b) => b.id.startsWith(text)).map((b) => b.id);
 		return { kind: 'prefix', candidates };
 	}
-	const aliasHit = scopedBindings(context).find((b) => b.aliases.includes(text));
+	const aliasHit = scopedBindings(context).find((b) => effectiveKeys(b.id, b.aliases).includes(text));
 	if (aliasHit) {
 		return {
 			kind: 'action',

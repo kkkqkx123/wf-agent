@@ -1,6 +1,9 @@
 <script lang="ts">
+	import Button from '#lib/ui/components/Button.svelte';
 	import PtyPanel from '#lib/components/pty/PtyPanel.svelte';
 	import type { GitWorkbench } from '#lib/git/workbench.svelte';
+	import { copyPlainText } from '#lib/utils/clipboard';
+	import { toasts } from '#lib/stores/toast.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -24,6 +27,30 @@
 >
 	{t('domain.git.terminalWarning', { root: workbench.meta?.root ?? 'unknown root' })}
 </div>
+{#if workbench.pendingTerminalCommand}
+	<div
+		class="mb-2 flex flex-wrap items-center gap-1 rounded-md border border-info/40 bg-info/5 px-2 py-1 font-mono text-micro"
+	>
+		<span class="min-w-0 flex-1 truncate text-foreground" title={workbench.pendingTerminalCommand}>
+			{t('domain.git.pendingCommand')}: {workbench.pendingTerminalCommand}
+		</span>
+		<Button
+			size="sm"
+			variant="ghost"
+				onclick={() => {
+				const command = workbench.pendingTerminalCommand;
+				if (command) void copyPlainText(command).then((ok) => ok && toasts.success(t('common.copied')));
+			}}
+			>{t('common.copy')}</Button
+		>
+		<Button
+			size="sm"
+			variant="ghost"
+			onclick={() => (workbench.pendingTerminalCommand = null)}
+			>{t('common.dismiss')}</Button
+		>
+	</div>
+{/if}
 <PtyPanel
 	repo={workbench.meta?.root ?? ''}
 	cwd={workbench.meta?.root}

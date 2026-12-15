@@ -28,6 +28,7 @@
 	"common.diffViewOptions": "差异视图选项",
 	"common.diffWhitespaceShort": "空白",
 	"common.discardChanges": "放弃更改",
+	"common.dismiss": "不再提示",
 	"common.edit": "编辑",
 	"common.emptyUsesDefault": "留空使用默认",
 	"common.emptyUsesTemplateDefault": "留空使用模板默认",

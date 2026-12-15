@@ -21,24 +21,39 @@
 	let { workbench }: Props = $props();
 
 	let fileRows = $derived<BoardRow[]>(
-		workbench.files
-			.filter((file) => file.path.includes(workbench.filters.files))
-			.map((file) => ({
-				id: file.path,
-				label: file.renamedFrom ? `${file.path} → ${file.renamedFrom}` : file.path,
-				labelClass: fileRowClass(file),
-				markers: [
-					{ text: file.staged, class: markerClass(file.staged, 'staged') },
-					{ text: file.unstaged, class: markerClass(file.unstaged, 'unstaged') },
-				],
-			})),
+		workbench.fileTreeRows.map((row) => {
+			if (row.isDir) {
+				const collapsed = workbench.collapsedDirs.includes(row.path);
+				const name = row.path.includes('/')
+					? row.path.slice(row.path.lastIndexOf('/') + 1)
+					: row.path;
+				return {
+					id: row.id,
+					label: `${collapsed ? '\u25b8' : '\u25be'} ${name}`,
+					depth: row.depth,
+					labelClass: 'text-muted-foreground',
+				};
+			}
+			const file = workbench.files.find((entry) => entry.path === row.path);
+			return {
+				id: row.id,
+				label: row.path.includes('/')
+					? row.path.slice(row.path.lastIndexOf('/') + 1)
+					: row.path,
+				depth: row.depth,
+				labelClass: file ? fileRowClass(file) : undefined,
+				detail: file?.renamedFrom ? `\u2192 ${file.renamedFrom}` : undefined,
+				markers: file
+					? [
+							{ text: file.staged, class: markerClass(file.staged, 'staged') },
+							{ text: file.unstaged, class: markerClass(file.unstaged, 'unstaged') },
+						]
+					: undefined,
+			};
+		}),
 	);
 	let conflictRows = $derived<BoardRow[]>(
-		workbench.files
-			.filter(
-				(file) => file.kind === 'conflicted' && file.path.includes(workbench.filters.conflicts),
-			)
-			.map((file) => ({
+		workbench.visibleConflicts.map((file) => ({
 				id: file.path,
 				label: file.path,
 				labelClass: fileRowClass(file),
@@ -46,35 +61,21 @@
 			})),
 	);
 	let worktreeRows = $derived<BoardRow[]>(
-		workbench.worktrees
-			.filter(
-				(entry) =>
-					entry.path.includes(workbench.filters.worktrees) ||
-					entry.branch.includes(workbench.filters.worktrees),
-			)
-			.map((entry) => ({
+		workbench.visibleWorktrees.map((entry) => ({
 				id: entry.path,
 				label: entry.path,
 				detail: `${entry.branch || '(detached)'}${entry.bare ? ' · bare' : ''}`,
 			})),
 	);
 	let submoduleRows = $derived<BoardRow[]>(
-		workbench.submodules
-			.filter(
-				(entry) =>
-					entry.path.includes(workbench.filters.submodules) ||
-					entry.commit.includes(workbench.filters.submodules),
-			)
-			.map((entry) => ({
+		workbench.visibleSubmodules.map((entry) => ({
 				id: entry.path,
 				label: entry.path,
 				detail: entry.commit,
 			})),
 	);
 	let branchRows = $derived<BoardRow[]>(
-		workbench.branches
-			.filter((branch) => branch.name.includes(workbench.filters.branches))
-			.map((branch) => ({
+		workbench.visibleBranches.map((branch) => ({
 				id: branch.name,
 				label: branch.name,
 				labelClass: branchRowClass(branch),
@@ -83,38 +84,21 @@
 			})),
 	);
 	let remoteRows = $derived<BoardRow[]>(
-		workbench.remotes
-			.filter(
-				(remote) =>
-					remote.name.includes(workbench.filters.remotes) ||
-					remote.url.includes(workbench.filters.remotes),
-			)
-			.map((remote) => ({
+		workbench.visibleRemotes.map((remote) => ({
 				id: remote.name,
 				label: remote.name,
 				detail: remote.url,
 			})),
 	);
 	let tagRows = $derived<BoardRow[]>(
-		workbench.tags
-			.filter(
-				(tag) =>
-					tag.name.includes(workbench.filters.tags) || tag.commit.includes(workbench.filters.tags),
-			)
-			.map((tag) => ({
+		workbench.visibleTags.map((tag) => ({
 				id: tag.name,
 				label: tag.name,
 				detail: tag.commit,
 			})),
 	);
 	let commitRows = $derived<BoardRow[]>(
-		workbench.commits
-			.filter(
-				(commit) =>
-					commit.subject.includes(workbench.filters.commits) ||
-					commit.shortId.includes(workbench.filters.commits),
-			)
-			.map((commit) => ({
+		workbench.visibleCommits.map((commit) => ({
 				id: commit.id,
 				label: commit.subject,
 				labelClass: commitRowClass(commit),
@@ -123,14 +107,7 @@
 			})),
 	);
 	let reflogRows = $derived<BoardRow[]>(
-		workbench.reflogs
-			.filter(
-				(entry) =>
-					entry.message.includes(workbench.filters.reflog) ||
-					entry.shortId.includes(workbench.filters.reflog) ||
-					entry.selector.includes(workbench.filters.reflog),
-			)
-			.map((entry) => ({
+		workbench.visibleReflogs.map((entry) => ({
 				id: entry.selector,
 				label: entry.message,
 				markers: [{ text: entry.shortId, class: 'text-info' }],
@@ -138,13 +115,7 @@
 			})),
 	);
 	let stashRows = $derived<BoardRow[]>(
-		workbench.stash
-			.filter(
-				(entry) =>
-					entry.message.includes(workbench.filters.stash) ||
-					entry.name.includes(workbench.filters.stash),
-			)
-			.map((entry) => ({
+		workbench.visibleStash.map((entry) => ({
 				id: entry.name,
 				label: entry.message,
 				labelClass: stashRowClass(),
@@ -154,11 +125,8 @@
 
 	let lanes = $derived(
 		assignGraphLanes(
-			commitRows.map((row) => {
-				const commit = workbench.commits.find((entry) => entry.id === row.id);
-				return { id: row.id, parents: commit?.parents ?? [] };
-			}),
-		),
+			workbench.commits.map((commit) => ({ id: commit.id, parents: commit.parents ?? [] })),
+		).rows,
 	);
 	let laneById = $derived(new Map(lanes.map((row) => [row.id, row] as const)));
 
@@ -246,6 +214,16 @@
 						{workbench.status.unstaged} · {t('domain.git.untracked')}: {workbench.status.untracked}
 						· {t('domain.git.conflicted')}: {workbench.status.conflicted}
 					</span>
+				{/if}
+				{#if workbench.filters.files.trim() !== '' && fileRows.length > 0}
+					<div class="mt-1 px-1">
+						<Button
+							variant="ghost"
+							size="sm"
+							onclick={() => void workbench.stageVisibleFiles()}
+							>{t('domain.git.stageVisible')} ({fileRows.length})</Button
+						>
+					</div>
 				{/if}
 			{/snippet}
 		</BoardListPanel>

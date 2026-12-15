@@ -14,12 +14,17 @@ export interface GraphRow {
  * Greedy lane assignment for the commit graph column.
  *
  * The server list order is kept as-is; clock skew is treated as an
- * approximate topology and no strict sort is applied here. Pagination
- * windows are assigned independently, so lanes at a window edge may not
- * join up with the next page. Callers render the result as window-local.
+ * approximate topology and no strict sort is applied here. A page can
+ * start from the previous page trailing lane state (`seed`) so lanes at
+ * a window edge join up with the next page; the returned `tail` feeds the
+ * following page. Without a seed the first window is assigned
+ * independently and callers render it as window-local.
  */
-export function assignGraphLanes(commits: GraphInput[]): GraphRow[] {
-	const active: Array<string | null> = [];
+export function assignGraphLanes(
+	commits: GraphInput[],
+	seed: Array<string | null> = [],
+): { rows: GraphRow[]; tail: Array<string | null> } {
+	const active: Array<string | null> = [...seed];
 	const rows: GraphRow[] = [];
 	for (const commit of commits) {
 		const parents = commit.parents ?? [];
@@ -54,5 +59,5 @@ export function assignGraphLanes(commits: GraphInput[]): GraphRow[] {
 		flags[lane] = true;
 		rows.push({ id: commit.id, lane, laneCount, active: flags });
 	}
-	return rows;
+	return { rows, tail: active };
 }

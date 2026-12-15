@@ -54,10 +54,10 @@
 			}
 			const conflicts = gitKeyConflicts(id, key).filter((entry) => entry.id !== id);
 			if (conflicts.length > 0) {
-				message = t('domain.git.keymapConflict', {
-					key,
-					action: conflicts[0].name,
-				});
+				const globalHit = conflicts.find((entry) => entry.contexts.includes('global'));
+				message = globalHit
+					? t('domain.git.keymapConflictGlobal', { key, action: globalHit.name })
+					: t('domain.git.keymapConflict', { key, action: conflicts[0].name });
 				refresh();
 				return;
 			}

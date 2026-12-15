@@ -1005,9 +1005,16 @@ export function effectiveHint(binding: BindingItem): string {
 }
 
 /**
- * Bindings that would collide with `key` for `id` in a shared panel
- * context. Space is structural and never remappable, so it is excluded.
+ * Bindings that would collide with `key` for `id` when keys are dispatched.
+ * Global bindings are injected into every panel by `parseToken`, so two
+ * actions compete whenever their context sets intersect or either is global.
+ * Space is structural and never remappable, so it is excluded.
  */
+function sharesDispatchScope(a: BindingItem, b: BindingItem): boolean {
+	if (a.contexts.includes('global') || b.contexts.includes('global')) return true;
+	return a.contexts.some((context) => b.contexts.includes(context));
+}
+
 export function gitKeyConflicts(id: string, key: string): BindingItem[] {
 	if (key === ' ') return [];
 	const target = findBinding(id);
@@ -1015,7 +1022,7 @@ export function gitKeyConflicts(id: string, key: string): BindingItem[] {
 	return BINDINGS.filter(
 		(b) =>
 			b.id !== id &&
-			b.contexts.some((context) => target.contexts.includes(context)) &&
+			sharesDispatchScope(target, b) &&
 			effectiveKeys(b.id, b.aliases).includes(key),
 	);
 }

@@ -319,6 +319,8 @@ export class GitWorkbench {
 	private diffRequest = 0;
 
 	registry = $state<RegistryEntry[]>([]);
+	/** Registry/binding drift from the first registry load, kept for a persistent status hint. */
+	registryDrift = $state<{ unknown: string[]; missing: string[] } | null>(null);
 	filters = $state<Record<PanelId, string>>({
 		status: '',
 		files: '',
@@ -741,6 +743,8 @@ export class GitWorkbench {
 					const drift = checkDrift(
 						this.registry.filter((entry) => entry.available).map((entry) => entry.id),
 					);
+					this.registryDrift =
+						drift.unknown.length > 0 || drift.missing.length > 0 ? drift : null;
 					if (drift.unknown.length > 0) {
 						toasts.warning(t('domain.git.bindingsDrifted'), drift.unknown.slice(0, 3).join(', '));
 					}

@@ -989,6 +989,7 @@
 	"domain.git.keyInputTitle": "按键输入",
 	"domain.git.keyLabel": "Git 按键",
 	"domain.git.keymapConflict": "按键 {key} 已在共享面板中被 {action} 占用。",
+	"domain.git.keymapConflictGlobal": "按键 {key} 被全局动作 {action} 占用，面板级覆盖会被抢先命中而不生效。",
 	"domain.git.keymapDescription": "Git 页面的单键覆盖。覆盖仅在其面板上下文内生效；空格、回车与 g 前缀保持固定。",
 	"domain.git.keymapPressHint": "按下一个单键，或按 Esc 取消。",
 	"domain.git.keymapRecord": "录制",

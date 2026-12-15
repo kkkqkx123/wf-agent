@@ -56,4 +56,22 @@ describe('git keymap overrides', () => {
 		// Space is structural and never conflicts.
 		expect(gitKeyConflicts('push', ' ')).toEqual([]);
 	});
+
+	it('rejects a panel action taking a global key, because global wins dispatch', () => {
+		// `refresh` is global (r) and would shadow a files-panel override.
+		const hits = gitKeyConflicts('stage.all', 'r').map((b) => b.id);
+		expect(hits).toContain('refresh');
+	});
+
+	it('rejects a global action taking a panel key', () => {
+		// `commit` is files-only (c); overriding global `refresh` to c collides.
+		const hits = gitKeyConflicts('refresh', 'c').map((b) => b.id);
+		expect(hits).toContain('commit');
+	});
+
+	it('allows two panel actions in disjoint contexts to share a key', () => {
+		// `stage.all` is files-only, `stash.pop` is stash-only; no overlap.
+		const hits = gitKeyConflicts('stage.all', 'p').map((b) => b.id);
+		expect(hits).not.toContain('stash.pop');
+	});
 });

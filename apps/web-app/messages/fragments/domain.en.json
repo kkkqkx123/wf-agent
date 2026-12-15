@@ -512,6 +512,7 @@
 	"domain.git.keyInputTitle": "Key input",
 	"domain.git.keyLabel": "Git key",
 	"domain.git.keymapConflict": "Key {key} is already used by {action} in a shared panel.",
+	"domain.git.keymapConflictGlobal": "Key {key} is taken by the global action {action}; a panel override would be shadowed.",
 	"domain.git.keymapDescription": "Single-key overrides for the git page. Overrides apply within their panel contexts; Space, Enter and the g prefix stay fixed.",
 	"domain.git.keymapPressHint": "Press a single key, or Escape to cancel.",
 	"domain.git.keymapRecord": "Record",

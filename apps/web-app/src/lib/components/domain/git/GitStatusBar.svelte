@@ -20,6 +20,24 @@
 	{#if workbench.pendingJump}
 		<span class="rounded bg-info/15 px-1 font-semibold text-info" role="status">g…</span>
 	{/if}
+	{#if workbench.registryDrift}
+		{@const drift = workbench.registryDrift}
+		{@const parts = [
+			drift.unknown.length > 0
+				? `${t('domain.git.bindingsDrifted')}: ${drift.unknown.slice(0, 3).join(', ')}`
+				: '',
+			drift.missing.length > 0
+				? `${t('domain.git.bindingsIncomplete')}: ${drift.missing.slice(0, 3).join(', ')}`
+				: '',
+		].filter(Boolean)}
+		<span
+			class="rounded bg-warning/15 px-1 font-semibold text-warning"
+			role="status"
+			title={parts.join(' · ')}
+		>
+			{t('domain.git.bindingsDrifted')}
+		</span>
+	{/if}
 	{#if workbench.selection}
 		<span class="max-w-64 truncate text-muted-foreground">{workbench.selection}</span>
 	{/if}

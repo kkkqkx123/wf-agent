@@ -142,6 +142,12 @@ describe('git bindings', () => {
 		expect(drift.missing).not.toContain('refresh');
 	});
 
+	it('reports an empty drift when the registry matches the bindings', () => {
+		const drift = checkDrift(GIT_BINDINGS.map((b) => b.id));
+		expect(drift.unknown).toEqual([]);
+		expect(drift.missing).toEqual([]);
+	});
+
 	it('finds a binding by id', () => {
 		expect(findBinding('push')?.danger).toBe('destructive');
 		expect(findBinding('nope')).toBeUndefined();

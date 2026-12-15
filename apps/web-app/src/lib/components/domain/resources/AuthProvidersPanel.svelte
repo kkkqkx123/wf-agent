@@ -2,6 +2,7 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import { ROW_LIST } from '#lib/ui/components/variants';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import { t } from '#lib/i18n';
@@ -30,7 +31,7 @@
 			class="py-6"
 		/>
 	{:else}
-		<ul class="divide-y divide-border">
+		<ul class={ROW_LIST}>
 			{#each providers as provider (provider.id)}
 				<li class="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
 					<div class="min-w-0">

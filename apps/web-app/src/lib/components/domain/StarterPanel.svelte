@@ -11,6 +11,7 @@
 	import Switch from '#lib/ui/components/Switch.svelte';
 	import StarterEditDialog from '#lib/components/domain/StarterEditDialog.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
+	import { LIST_GRID } from '#lib/ui/components/variants';
 	import RefreshButton from '#lib/components/layout/RefreshButton.svelte';
 	import {
 		createStarter,
@@ -225,7 +226,7 @@
 		skeleton="cards"
 		onretry={() => void reload()}
 	>
-		<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+		<div class={LIST_GRID}>
 			{#each filtered as starter (starter.id)}
 				<Card title={starter.title}>
 					{#snippet actions()}

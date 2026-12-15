@@ -6,6 +6,7 @@
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import FilterBar from '#lib/ui/components/FilterBar.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
@@ -295,23 +296,24 @@
 	{/snippet}
 
 	{#if tab === 'chain'}
-		<div class="mb-3 flex flex-wrap items-center gap-2">
-			<Input
-				bind:value={chainEntityId}
-				placeholder={t('page.checkpoints.filterEntity')}
-				class="w-56"
-				onchange={() => void chainList.reload()}
-			/>
-			<Input
-				bind:value={chainEntityType}
-				placeholder={t('page.checkpoints.filterEntityType')}
-				class="w-44"
-				onchange={() => void chainList.reload()}
-			/>
-			<span class="text-caption tabular-nums text-muted-foreground">
-				{t('page.checkpoints.recordsShown', { count: chainList.items.length })}
-			</span>
-		</div>
+		<FilterBar
+			bind:query={chainEntityId}
+			placeholder={t('page.checkpoints.filterEntity')}
+			class="mb-3"
+			onquerychange={() => void chainList.reload()}
+		>
+			{#snippet trailing()}
+				<Input
+					bind:value={chainEntityType}
+					placeholder={t('page.checkpoints.filterEntityType')}
+					class="w-44"
+					onchange={() => void chainList.reload()}
+				/>
+				<span class="text-caption tabular-nums text-muted-foreground">
+					{t('page.checkpoints.recordsShown', { count: chainList.items.length })}
+				</span>
+			{/snippet}
+		</FilterBar>
 	{/if}
 
 	<PageState

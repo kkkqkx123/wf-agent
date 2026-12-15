@@ -3,7 +3,7 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import CursorPager from '#lib/ui/components/CursorPager.svelte';
-	import { toneText } from '#lib/ui/components/variants';
+	import { ROW_LIST, toneText } from '#lib/ui/components/variants';
 	import type { StatusTone } from '#lib/ui/status';
 	import { getFileChangesPage } from '#lib/services/checkpoints';
 	import type { FileChange } from '#lib/types/models';
@@ -87,7 +87,7 @@
 			{t('common.retry')}
 		</Button>
 	{:else}
-		<ul class="divide-y divide-border">
+		<ul class={ROW_LIST}>
 			{#each changes as change (change.id)}
 				<li class="py-2 first:pt-0">
 					<button

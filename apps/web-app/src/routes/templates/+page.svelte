@@ -7,6 +7,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import { LIST_GRID } from '#lib/ui/components/variants';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
@@ -221,7 +222,7 @@
 			skeleton="cards"
 			onretry={() => void reload()}
 		>
-			<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+			<div class={LIST_GRID}>
 				{#each filtered as template (template.id)}
 					<Card title={template.name}>
 						{#snippet actions()}

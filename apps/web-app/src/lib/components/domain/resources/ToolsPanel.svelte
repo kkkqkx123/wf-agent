@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Card from '#lib/ui/components/Card.svelte';
+	import { LIST_GRID } from '#lib/ui/components/variants';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Switch from '#lib/ui/components/Switch.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
@@ -25,7 +26,7 @@
 		class="surface"
 	/>
 {:else}
-	<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+	<div class={LIST_GRID}>
 		{#each tools as tool (tool.id)}
 			<Card title={tool.name}>
 				{#snippet actions()}

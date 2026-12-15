@@ -11,6 +11,7 @@
 	import type { PluginBackendStatusDto } from '#lib/services/insights';
 	import type { Column } from '#lib/ui/components/table';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { ROW_LIST } from '#lib/ui/components/variants';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import {
@@ -577,9 +578,9 @@
 						})}
 						bodyClass="p-0"
 					>
-						<div class="divide-y">
+						<div class={ROW_LIST}>
 							{#each pluginBackends as backend (`${backend.plugin_id}/${backend.backend}`)}
-								<div class="flex flex-wrap items-center gap-2 p-3">
+								<div class="flex flex-wrap items-center gap-2 px-3 py-2">
 									<span class="font-mono text-caption">
 										{backend.plugin_id}/{backend.backend}
 									</span>
@@ -605,13 +606,13 @@
 					bodyClass="p-0"
 				>
 					{#if deadLetters.length === 0}
-						<p class="p-4 text-caption text-muted-foreground">
+						<p class="px-3 py-4 text-caption text-muted-foreground">
 							{t('page.insights.noDeadLetters')}
 						</p>
 					{:else}
-						<div class="divide-y">
+						<div class={ROW_LIST}>
 							{#each deadLetters as file (file.file_path)}
-								<div class="flex flex-wrap items-center gap-2 p-3">
+								<div class="flex flex-wrap items-center gap-2 px-3 py-2">
 									<span class="truncate font-mono text-caption">{file.file_path}</span>
 									<span class="shrink-0 text-micro text-muted-foreground">
 										{formatRelativeTime(file.updated_at)} · v{file.version}

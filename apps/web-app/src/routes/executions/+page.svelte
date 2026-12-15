@@ -17,6 +17,7 @@
 	import DataTable from '#lib/ui/components/DataTable.svelte';
 	import type { Column } from '#lib/ui/components/table';
 	import CursorPager from '#lib/ui/components/CursorPager.svelte';
+	import { LIST_GRID_DENSE } from '#lib/ui/components/variants';
 	import CreateTaskPanel from '#lib/components/domain/CreateTaskPanel.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
@@ -693,7 +694,7 @@
 		>
 			{#if view === 'list'}
 				<div
-					class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-2"
+					class={LIST_GRID_DENSE}
 					onkeydown={handleListKeys}
 					role="presentation"
 				>

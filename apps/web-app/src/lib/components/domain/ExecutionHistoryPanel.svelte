@@ -15,6 +15,7 @@
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import Timeline from './Timeline.svelte';
 	import TimelineOutline from './TimelineOutline.svelte';
+	import { ROW_LIST } from '#lib/ui/components/variants';
 	import { getExecutionHistory } from '#lib/services/executions';
 	import { formatDateTime, formatDuration, formatNumber } from '#lib/utils/format';
 	import { cn } from '#lib/ui/cn';
@@ -213,7 +214,7 @@
 							<TimelineOutline entries={timeline} />
 						</div>
 					{:else if section.id === 'iterations'}
-						<ul class="divide-y divide-border surface">
+						<ul class={cn(ROW_LIST, 'surface')}>
 							{#each iterations as iteration (iteration.iteration)}
 								<li class="space-y-1 px-3 py-2">
 									<div class="flex flex-wrap items-center gap-2">

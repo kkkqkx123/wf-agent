@@ -8,8 +8,8 @@
 
 	interface Props {
 		query: string;
-		status: string;
-		statusOptions: Array<{ value: string; label: string | (() => string) }>;
+		status?: string;
+		statusOptions?: Array<{ value: string; label: string | (() => string) }>;
 		placeholder?: string | (() => string);
 		class?: string;
 		trailing?: Snippet;
@@ -22,7 +22,7 @@
 	let {
 		query = $bindable(''),
 		status = $bindable(''),
-		statusOptions,
+		statusOptions = [],
 		placeholder = message('common.filterPlaceholder'),
 		class: className = '',
 		trailing,
@@ -45,13 +45,15 @@
 			onchange={(event: Event) => onquerychange?.((event.currentTarget as HTMLInputElement).value)}
 		/>
 	</div>
-	<Select
-		bind:value={status}
-		options={statusOptions}
-		placeholder={message('common.allStatuses')}
-		class="w-40"
-		onchange={(value) => onstatuschange?.(value)}
-	/>
+	{#if statusOptions.length > 0}
+		<Select
+			bind:value={status}
+			options={statusOptions}
+			placeholder={message('common.allStatuses')}
+			class="w-40"
+			onchange={(value) => onstatuschange?.(value)}
+		/>
+	{/if}
 	{#if trailing}
 		<div class="flex items-center gap-2">{@render trailing()}</div>
 	{/if}

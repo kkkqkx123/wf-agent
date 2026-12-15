@@ -7,9 +7,11 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import FilterBar from '#lib/ui/components/FilterBar.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { LIST_GRID, ROW_ITEM_BUTTON, ROW_LIST } from '#lib/ui/components/variants';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import {
@@ -232,25 +234,23 @@
 	{/snippet}
 
 	{#if tab === 'stream'}
-		<div class="mb-3 flex flex-wrap items-center gap-2">
-			<div class="relative min-w-64 flex-1">
-				<Icon
-					name="search"
-					size={14}
-					class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+		<FilterBar
+			bind:query
+			placeholder={t('page.events.filterPlaceholder')}
+			class="mb-3"
+		>
+			{#snippet trailing()}
+				<Input
+					bind:value={executionDraft}
+					placeholder={t('page.events.executionFilterPlaceholder')}
+					class="w-56"
+					onchange={applyExecutionFilter}
 				/>
-				<Input bind:value={query} placeholder={t('page.events.filterPlaceholder')} class="pl-8" />
-			</div>
-			<Input
-				bind:value={executionDraft}
-				placeholder={t('page.events.executionFilterPlaceholder')}
-				class="w-56"
-				onchange={applyExecutionFilter}
-			/>
-			<span class="shrink-0 text-caption text-muted-foreground">
-				{t('page.events.eventCount', { count: filtered.length })}
-			</span>
-		</div>
+				<span class="shrink-0 text-caption text-muted-foreground">
+					{t('page.events.eventCount', { count: filtered.length })}
+				</span>
+			{/snippet}
+		</FilterBar>
 	{/if}
 
 	<PageState
@@ -264,18 +264,13 @@
 	>
 		{#if tab === 'stream'}
 			<Card bodyClass="p-0">
-				{#if filtered.length === 0}
-					<p class="px-3 py-4 text-caption text-muted-foreground">
-						{t('page.events.noMatchingDesc')}
-					</p>
-				{:else}
-					<ul class="divide-y divide-border">
+				<ul class={ROW_LIST}>
 						{#each filtered as event (event.id)}
 							<li>
 								<button
 									type="button"
 									onclick={() => (expandedId = expandedId === event.id ? null : event.id)}
-									class="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
+									class={ROW_ITEM_BUTTON}
 								>
 									<span class="w-40 shrink-0 truncate font-mono text-caption">{event.type}</span>
 									<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
@@ -308,8 +303,7 @@
 								{/if}
 							</li>
 						{/each}
-					</ul>
-				{/if}
+				</ul>
 			</Card>
 			<CursorPager
 				shown={filtered.length}
@@ -321,7 +315,7 @@
 			/>
 		{:else if tab === 'dependencies'}
 			<Card title={t('page.events.callersImpact')}>
-				<ul class="divide-y divide-border">
+				<ul class={ROW_LIST}>
 					{#each dependencies as dependency (dependency.id)}
 						<li class="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0">
 							<div class="min-w-0">
@@ -342,7 +336,7 @@
 				</ul>
 			</Card>
 		{:else}
-			<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+			<div class={LIST_GRID}>
 				{#each diagnostics as diagnostic (diagnostic.name)}
 					<Card title={diagnostic.name}>
 						{#snippet actions()}

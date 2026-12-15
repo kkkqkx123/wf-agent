@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ExecutionSubtree, ExecutionSubtreeNode } from '#lib/types/models';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
+	import { ROW_LIST } from '#lib/ui/components/variants';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -93,7 +94,7 @@
 			{/if}
 		</div>
 
-		<ul class="divide-y divide-border surface">
+		<ul class={cn(ROW_LIST, 'surface')}>
 			{#each visible as row (row.node.executionId)}
 				{@const selected = row.node.executionId === currentId}
 				<li

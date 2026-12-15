@@ -4,6 +4,8 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { ROW_ITEM_BUTTON, ROW_LIST } from '#lib/ui/components/variants';
+	import { cn } from '#lib/ui/cn';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import MetricGrid from '#lib/components/domain/MetricGrid.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
@@ -60,12 +62,12 @@
 						class="mt-2 surface"
 					/>
 				{:else}
-					<ul class="mt-2 divide-y divide-border surface">
+					<ul class={cn(ROW_LIST, 'mt-2 surface')}>
 						{#each stats.recentExecutions as execution (execution.id)}
 							<li>
 								<button
 									type="button"
-									class="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
+									class={ROW_ITEM_BUTTON}
 									onclick={() => goto(resolve('/executions/[id]', { id: execution.id }))}
 								>
 									<Icon name="activity" size={15} class="shrink-0 text-muted-foreground" />

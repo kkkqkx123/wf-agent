@@ -69,6 +69,22 @@ export const INPUT_BASE =
  */
 export const SURFACE_PANEL = 'surface text-card-foreground';
 
+/** Standard card grid for browse lists (templates, tools, skills, diagnostics). */
+export const LIST_GRID = 'grid gap-2 sm:grid-cols-2 xl:grid-cols-3';
+
+/** Dense auto-fill grid for large selectable collections (executions). */
+export const LIST_GRID_DENSE =
+	'grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]';
+
+/** Standard row list container. Pair with Card bodyClass="p-0" for
+ * clickable rows with their own padding, or with default Card padding
+ * for static info rows that only need vertical dividers. */
+export const ROW_LIST = 'divide-y divide-border';
+
+/** Clickable row inside a p-0 Card or a standalone surface list. */
+export const ROW_ITEM_BUTTON =
+	'flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]';
+
 /** Floating canvas layers: half-pixel border with popover shadow. */
 export const SURFACE_FLOAT =
 	'rounded-lg border border-border bg-popover text-popover-foreground shadow-md';

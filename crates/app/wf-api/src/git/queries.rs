@@ -9,9 +9,9 @@ use super::parse::{
 };
 use super::runner::{run_git, run_git_bytes};
 use super::types::{
-    BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DiffFileView, FileEntry, Fingerprint,
-    GitError, GitFileView, GitResult, ReflogEntry, RemoteEntry, RepoMeta, StashEntry, StatusView,
-    SubmoduleEntry, TagEntry, WorktreeEntry,
+    BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DiffFileView, DiffHunk, FileEntry,
+    Fingerprint, GitError, GitFileView, GitResult, ReflogEntry, RemoteEntry, RepoMeta, StashEntry,
+    StatusView, SubmoduleEntry, TagEntry, WorktreeEntry,
 };
 use crate::infra::context::ApiContext;
 
@@ -169,7 +169,56 @@ pub fn diff_unstaged(
         args.push(&owned);
     }
     let out = run_git(&root, &args, timeout)?;
-    Ok(parse_diff_unified(&out.stdout))
+    let files = parse_diff_unified(&out.stdout);
+    if !files.is_empty() || path.is_none() {
+        return Ok(files);
+    }
+    let requested = path.unwrap_or("");
+    // `git diff` stays silent for unmerged paths, which would leave
+    // conflict-block resolution and first-conflict jumps without data.
+    // Fall back to the worktree content (where the markers live) only
+    // for paths the index actually reports as unmerged.
+    if requested.is_empty() {
+        return Ok(files);
+    }
+    let unmerged = run_git(&root, &["ls-files", "--unmerged", "--", requested], timeout)?;
+    if unmerged.stdout.trim().is_empty() {
+        return Ok(files);
+    }
+    let bytes = match std::fs::read(root.join(requested)) {
+        Ok(bytes) => bytes,
+        Err(_) => return Ok(files),
+    };
+    if crate::fs::is_binary_bytes(&bytes[..bytes.len().min(crate::fs::MAX_READ_BYTES)]) {
+        return Ok(vec![DiffFileView {
+            path: requested.to_string(),
+            kind: "modified".to_string(),
+            hunks: Vec::new(),
+            additions: 0,
+            deletions: 0,
+            binary: true,
+            truncated: false,
+        }]);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let total = text.lines().count();
+    let lines: Vec<String> = text
+        .lines()
+        .take(super::types::MAX_DIFF_LINES)
+        .map(|line| format!(" {line}"))
+        .collect();
+    Ok(vec![DiffFileView {
+        path: requested.to_string(),
+        kind: "modified".to_string(),
+        hunks: vec![DiffHunk {
+            header: "@@ conflicted worktree @@".to_string(),
+            lines,
+        }],
+        additions: 0,
+        deletions: 0,
+        binary: false,
+        truncated: total > super::types::MAX_DIFF_LINES,
+    }])
 }
 
 pub fn diff_staged(

@@ -31,6 +31,7 @@ export function createPageKeyHandler(
 	let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 	const clearPendingJump = (): void => {
 		pendingPanelJump = false;
+		workbench.pendingJump = false;
 		if (pendingTimer) {
 			clearTimeout(pendingTimer);
 			pendingTimer = null;
@@ -180,6 +181,10 @@ export function createPageKeyHandler(
 						workbench.setViewMode('staging');
 					} else if (rowPanel === 'commits' && workbench.viewMode === 'diff') {
 						workbench.setViewMode('commitFiles');
+					} else if (rowPanel === 'submodules') {
+						await workbench.runActionId('submodule.enter');
+					} else if (rowPanel === 'worktrees') {
+						await workbench.runActionId('worktree.switch');
 					}
 				}
 				return;
@@ -254,6 +259,7 @@ export function createPageKeyHandler(
 			if (event.key === 'g') {
 				event.preventDefault();
 				pendingPanelJump = true;
+				workbench.pendingJump = true;
 				if (pendingTimer) clearTimeout(pendingTimer);
 				pendingTimer = setTimeout(clearPendingJump, 800);
 				return;

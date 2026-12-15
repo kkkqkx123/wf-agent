@@ -332,7 +332,14 @@ fn rebase_interactive(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let base = param(request, "base")?;
-    if base.is_empty() || base.len() > 256 || base.contains([' ', '\'', '"', ';', '&', '|', '$', '`', '\\']) {
+    // The sentinel selects a root rebase for short histories that have no
+    // parent commit to name as the base. It travels as one argv element.
+    let from_root = base == "ROOT";
+    if !from_root
+        && (base.is_empty()
+            || base.len() > 256
+            || base.contains([' ', '\'', '"', ';', '&', '|', '$', '`', '\\']))
+    {
         return Err(GitError::Precondition("invalid rebase base".to_string()));
     }
     require_confirm(request, &base, action)?;
@@ -418,12 +425,21 @@ fn rebase_interactive(
     } else {
         vec![("GIT_SEQUENCE_EDITOR", seq_path.to_str().unwrap_or("true"))]
     };
-    let result = run_git_with_env(
-        root,
-        &["rebase", "-i", &base],
-        command_timeout_ms(ctx, false),
-        &envs,
-    );
+    let result = if from_root {
+        run_git_with_env(
+            root,
+            &["rebase", "-i", "--root"],
+            command_timeout_ms(ctx, false),
+            &envs,
+        )
+    } else {
+        run_git_with_env(
+            root,
+            &["rebase", "-i", &base],
+            command_timeout_ms(ctx, false),
+            &envs,
+        )
+    };
     let _ = std::fs::remove_file(&seq_path);
     let _ = std::fs::remove_file(&editor_path);
     result?;

@@ -74,10 +74,9 @@ export const PANEL_GROUPS: PanelGroup[] = [
 	{ id: 'stash', panels: ['stash'] },
 ];
 
-/** Keyboard panel cycling order for Tab navigation across the board. Status stays visible but never takes panel focus. */
-export const PANEL_ORDER: PanelId[] = PANELS.map((entry) => entry.id).filter(
-	(id) => id !== 'status',
-);
+/** Keyboard panel cycling order across the board. Status stays visible but never takes panel focus. Secondary panels (worktrees, submodules, remotes, tags, reflog) stay reachable through `g` jumps and pointer selection. */
+export const PRIMARY_PANELS: PanelId[] = ['files', 'conflicts', 'branches', 'commits', 'stash'];
+export const PANEL_ORDER: PanelId[] = [...PRIMARY_PANELS];
 
 export function groupForPanel(panel: PanelId): PanelGroup {
 	return PANEL_GROUPS.find((group) => group.panels.includes(panel)) ?? PANEL_GROUPS[0];
@@ -141,6 +140,16 @@ export const PARAM_DEFAULTS: Record<string, Record<string, string>> = {
 export const CONFIRM_DANGERS = new SvelteSet(['destructive', 'history_rewrite']);
 /** Actions that additionally require typing the exact target. */
 export const GUARDED_DANGERS = new SvelteSet(['history_rewrite']);
+
+/** Hunk and line actions whose target resolves from staging focus or the line selection. */
+const HUNK_GUIDED_ACTIONS: ReadonlySet<string> = new Set([
+	'stage.hunk',
+	'unstage.hunk',
+	'stage.lines',
+	'unstage.lines',
+	'discard.hunk',
+	'discard.lines',
+]);
 
 /** Reverse staging actions for toast shortcuts; history undo does not apply to the index. */
 const STAGING_REVERSE: Record<string, string> = {
@@ -325,6 +334,8 @@ export class GitWorkbench {
 	});
 
 	token = $state('');
+	/** Whether a `g` panel jump is awaiting its second key. */
+	pendingJump = $state(false);
 	terminalOpen = $state(false);
 	layoutFocus = $state<GitLayoutFocus>('none');
 	/** Last colon command copied for manual terminal paste; shown as a hint bar. */
@@ -586,7 +597,7 @@ export class GitWorkbench {
 		if (!isViewModeValidForPanel(mode, this.panel)) return;
 		if (this.viewMode === mode) return;
 		this.viewMode = mode;
-		this.clearSelection();
+		this.pruneLineSelection();
 		if (mode === 'staging' && gitStore.selectedFile) {
 			void this.refreshStagingForFile(gitStore.selectedFile);
 		}
@@ -599,6 +610,36 @@ export class GitWorkbench {
 		if (mode === 'blame' && gitStore.selectedFile) {
 			void this.loadBlame(gitStore.selectedFile);
 		}
+	}
+
+	/** Drop line selections that no longer resolve against the loaded diffs. */
+	private pruneLineSelection(): void {
+		if (Object.keys(this.lineSelection).length === 0) return;
+		const next: Record<string, Record<string, number[]>> = {};
+		for (const [path, byHunk] of Object.entries(this.lineSelection)) {
+			const kept: Record<string, number[]> = {};
+			for (const [key, rows] of Object.entries(byHunk)) {
+				const sep = key.indexOf(':');
+				if (sep < 0) continue;
+				const side = key.slice(0, sep) as StagingSide;
+				if (side !== 'unstaged' && side !== 'staged') continue;
+				const hunkIndex = Number(key.slice(sep + 1));
+				if (!Number.isInteger(hunkIndex)) continue;
+				const files = side === 'staged' ? this.stagedDiff : this.diff;
+				const selectable = new Set<number>();
+				for (const file of files) {
+					if (file.path !== path) continue;
+					const hunks = hunksOfDiffFile(file);
+					const hunkRows = hunks[hunkIndex];
+					if (!hunkRows) continue;
+					for (const v of selectableIndices(hunkRows)) selectable.add(v);
+				}
+				const filtered = rows.filter((v) => selectable.has(v));
+				if (filtered.length > 0) kept[key] = filtered;
+			}
+			if (Object.keys(kept).length > 0) next[path] = kept;
+		}
+		this.lineSelection = next;
 	}
 
 	/** Load line attribution for the blame view; stale responses are dropped. */
@@ -693,15 +734,19 @@ export class GitWorkbench {
 			this.remotes = rm;
 			this.tags = tg;
 			try {
-				this.registry = await getRegistry();
-				const drift = checkDrift(
-					this.registry.filter((entry) => entry.available).map((entry) => entry.id),
-				);
-				if (drift.unknown.length > 0) {
-					toasts.warning(t('domain.git.bindingsDrifted'), drift.unknown.slice(0, 3).join(', '));
-				}
-				if (drift.missing.length > 0) {
-					toasts.warning(t('domain.git.bindingsIncomplete'), drift.missing.slice(0, 3).join(', '));
+				// The registry is static per backend version; later refreshes
+				// reuse the first load instead of refetching every cycle.
+				if (this.registry.length === 0) {
+					this.registry = await getRegistry();
+					const drift = checkDrift(
+						this.registry.filter((entry) => entry.available).map((entry) => entry.id),
+					);
+					if (drift.unknown.length > 0) {
+						toasts.warning(t('domain.git.bindingsDrifted'), drift.unknown.slice(0, 3).join(', '));
+					}
+					if (drift.missing.length > 0) {
+						toasts.warning(t('domain.git.bindingsIncomplete'), drift.missing.slice(0, 3).join(', '));
+					}
 				}
 			} catch {
 				// Registry drift is advisory only.
@@ -719,7 +764,10 @@ export class GitWorkbench {
 					this.diff = await getDiff(path).catch(() => []);
 					this.stagedDiff = [];
 				}
-				this.clearSelection();
+				if (this.viewMode === 'blame') {
+					await this.loadBlame(path);
+				}
+				this.pruneLineSelection();
 			}
 			if (gitStore.selectedCommit && this.panel !== 'reflog') {
 				this.commitFiles = await getCommitFiles(gitStore.selectedCommit).catch(() => []);
@@ -786,6 +834,7 @@ export class GitWorkbench {
 		if (request !== this.diffRequest) return;
 		this.diff = unstaged;
 		this.stagedDiff = staged;
+		this.pruneLineSelection();
 	}
 
 	async stageHunk(path: string, hunkIndex: number): Promise<void> {
@@ -1084,18 +1133,28 @@ export class GitWorkbench {
 		await this.reload();
 	}
 
+	/** Whether a file entry still has worktree content waiting to be staged. */
+	private needsStaging(file: { kind: string; unstaged: string }): boolean {
+		if (file.kind === 'conflicted') return false;
+		return file.unstaged !== '.' && file.unstaged !== ' ' && file.unstaged !== '';
+	}
+
 	/** Stage every file under a tree directory that is currently visible. */
 	async stageDirectory(dir: string): Promise<void> {
 		const prefix = `${dir}/`;
-		const paths = this.visibleFiles
-			.filter((file) => file.path.startsWith(prefix))
-			.map((file) => file.path);
+		const byPath = new Map(this.files.map((file) => [file.path, file]));
+		const paths = this.rowIdsFor('files').filter((id) => {
+			if (id.startsWith('dir:')) return false;
+			if (!id.startsWith(prefix)) return false;
+			const file = byPath.get(id);
+			return file ? this.needsStaging(file) : true;
+		});
 		if (paths.length === 0) {
 			toasts.error(t('domain.git.emptySelection'));
-		return;
+			return;
 		}
 		await Promise.all(
-			paths.map((path) => this.dispatchAction('stage.toggle', { path }, undefined, false)),
+			paths.map((path) => this.dispatchAction('stage.path', { path }, undefined, false)),
 		);
 		await this.afterBatchAction();
 	}
@@ -1114,13 +1173,18 @@ export class GitWorkbench {
 
 	/** Stage every file currently visible under the files filter. */
 	async stageVisibleFiles(): Promise<void> {
-		const paths = this.rowIdsFor('files');
+		const byPath = new Map(this.files.map((file) => [file.path, file]));
+		const paths = this.rowIdsFor('files').filter((id) => {
+			if (id.startsWith('dir:')) return false;
+			const file = byPath.get(id);
+			return file ? this.needsStaging(file) : true;
+		});
 		if (paths.length === 0) {
 			toasts.error(t('domain.git.emptySelection'));
 			return;
 		}
 		const jobs = paths.map((path) =>
-				this.dispatchAction('stage.toggle', { path }, undefined, false),
+			this.dispatchAction('stage.path', { path }, undefined, false),
 		);
 		await Promise.all(jobs);
 		await this.afterBatchAction();
@@ -1235,6 +1299,25 @@ export class GitWorkbench {
 		}
 		if (action === 'rebase.interactive' && this.panel === 'commits') {
 			this.openTodoDialog();
+			return;
+		}
+		if (
+			HUNK_GUIDED_ACTIONS.has(action) &&
+			(this.panel === 'files' || this.panel === 'conflicts') &&
+			this.viewMode === 'diff' &&
+			gitStore.selectedFile &&
+			this.paramValue(action, 'hunkIndex').trim() === ''
+		) {
+			// Keyboard hunk keys need staging focus or a line selection;
+			// without either, point at the staging view instead of an
+			// empty param dialog. Second Enter on the file gets there.
+			if (action.startsWith('unstage.')) {
+				toasts.error(t('domain.git.nothingToUnstage'), t('domain.git.stagedViewHint'));
+			} else if (action.startsWith('discard.')) {
+				toasts.error(t('domain.git.emptySelection'), t('domain.git.selectLinesHint'));
+			} else {
+				toasts.error(t('domain.git.nothingToStage'), t('domain.git.unstagedViewHint'));
+			}
 			return;
 		}
 		if (spec && (spec.params.length > 0 || CONFIRM_DANGERS.has(spec.danger))) {
@@ -1361,20 +1444,23 @@ export class GitWorkbench {
 	/** Todo commands offered per row in the interactive rebase plan editor. */
 	todoCommands = ['pick', 'reword', 'edit', 'squash', 'fixup', 'drop'];
 
-	/** Open the interactive rebase plan editor over the newest commits. */
+	/** Open the interactive rebase plan editor over the newest commits. Rows run oldest-first to match the `rebase -i` todo order; short histories rebase from the root. */
 	openTodoDialog(): void {
-		const rows = this.commits.slice(0, 10).map((commit) => ({
-			commit: commit.id,
-			subject: commit.subject,
-			command: 'pick',
-		}));
+		const picked = this.commits.slice(0, 10);
+		const rows = [...picked]
+			.reverse()
+			.map((commit) => ({
+				commit: commit.id,
+				subject: commit.subject,
+				command: 'pick',
+			}));
 		this.todoRows = rows;
-		this.todoBase = this.commits[rows.length]?.id ?? '';
+		this.todoBase = this.commits[picked.length]?.id ?? 'ROOT';
 		this.todoMessage = '';
 		this.todoOpen = true;
 	}
 
-	/** Remove one row from the rebase plan (shrinks the rebased range). */
+	/** Remove the oldest plan row (shrinks the rebased range from below). Deeper rows use the drop command instead of deletion. */
 	removeTodoRow(commit: string): void {
 		this.todoRows = this.todoRows.filter((row) => row.commit !== commit);
 	}

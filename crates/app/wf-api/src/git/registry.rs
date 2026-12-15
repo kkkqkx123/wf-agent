@@ -30,6 +30,14 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
         needs_confirm: false,
     },
     ActionSpec {
+        id: "stage.path",
+        danger: DangerLevel::Recoverable,
+        params: &["path"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
         id: "stage.all",
         danger: DangerLevel::Recoverable,
         params: &[],

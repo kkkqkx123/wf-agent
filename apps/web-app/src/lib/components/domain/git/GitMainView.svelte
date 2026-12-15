@@ -43,6 +43,16 @@
 	let selectedPath = $derived(gitStore.selectedFile);
 	let selectedCommit = $derived(gitStore.selectedCommit);
 
+	/** Conflict headers stay navigable as a list, but the selected file leads. */
+	let orderedConflicts = $derived.by(() => {
+		const list = workbench.visibleConflicts;
+		if (!selectedPath || !workbench.isSelectedConflicted) return list;
+		const head = list.filter((entry) => entry.path === selectedPath);
+		if (head.length === 0) return list;
+		const rest = list.filter((entry) => entry.path !== selectedPath);
+		return [...head, ...rest];
+	});
+
 	let showWhitespace = $state(false);
 
 	let blockChoices = $state<Record<string, Record<number, 'ours' | 'theirs'>>>({});
@@ -284,7 +294,7 @@
 				</p>
 			{/if}
 			<ul class="mt-1 space-y-2">
-				{#each workbench.visibleConflicts as conflict (conflict.path)}
+			{#each orderedConflicts as conflict (conflict.path)}
 					{@const blocks = blocksFor(conflict.path)}
 					<li class="space-y-1">
 						<div class="flex flex-wrap items-center gap-1">

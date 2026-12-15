@@ -14,6 +14,7 @@ pub fn handle(
 ) -> Option<GitResult<ActionOutcome>> {
     match action {
         "stage.toggle" => Some(stage_toggle(ctx, action, request, root)),
+        "stage.path" => Some(stage_path(ctx, action, request, root)),
         "stage.all" => Some(stage_all(ctx, action, root)),
         "unstage.all" => Some(unstage_all(ctx, action, root)),
         "discard" => Some(discard(ctx, action, request, root)),
@@ -55,6 +56,21 @@ fn stage_toggle(
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("toggled {path}"), echo))
+}
+
+fn stage_path(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let path = param(request, "path")?;
+    validate_repo_path(root, &path)?;
+    let argv = vec!["add".to_string(), "--".to_string(), path.clone()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, format!("staged {path}"), echo))
 }
 
 fn stage_all(ctx: &ApiContext, action: &str, root: &std::path::Path) -> GitResult<ActionOutcome> {

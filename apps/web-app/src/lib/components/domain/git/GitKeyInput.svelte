@@ -77,7 +77,9 @@
 			{t('domain.git.selected', { selection: workbench.selection })}
 		</p>
 	{/if}
-	{#if workbench.tokenResult.kind === 'action'}
+	{#if workbench.pendingJump}
+		<p class="mt-1 font-mono text-micro text-info" role="status">g…</p>
+	{:else if workbench.tokenResult.kind === 'action'}
 		<p class="mt-1 font-mono text-micro text-muted-foreground">
 			{t('domain.git.willRun')}
 			<span class="font-mono">{workbench.tokenResult.action}</span>

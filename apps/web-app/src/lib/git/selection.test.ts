@@ -60,8 +60,10 @@ describe('conflicts panel membership', () => {
 	});
 
 	it('stays in the keyboard cycle while status stays out', () => {
+		expect(PANEL_ORDER).toEqual(['files', 'conflicts', 'branches', 'commits', 'stash']);
 		expect(PANEL_ORDER).toContain('conflicts');
 		expect(PANEL_ORDER).not.toContain('status');
+		expect(PANEL_ORDER).not.toContain('remotes');
 	});
 });
 

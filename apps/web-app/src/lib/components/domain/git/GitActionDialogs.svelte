@@ -163,7 +163,7 @@
 		bind:value={workbench.todoBase}
 	/>
 	<ul class="mt-2 max-h-[40vh] space-y-1 overflow-y-auto">
-		{#each workbench.todoRows as row (row.commit)}
+		{#each workbench.todoRows as row, rowIndex (row.commit)}
 			<li class="flex items-center gap-2">
 				<Select
 					size="sm"
@@ -173,12 +173,14 @@
 				<span class="min-w-0 flex-1 truncate font-mono text-micro" title={row.commit}>
 					{row.subject}
 				</span>
-				<Button
-					size="sm"
-					variant="ghost"
-					onclick={() => workbench.removeTodoRow(row.commit)}
-					>{t('common.delete')}</Button
-				>
+				{#if rowIndex === 0}
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() => workbench.removeTodoRow(row.commit)}
+						>{t('common.delete')}</Button
+					>
+				{/if}
 			</li>
 		{/each}
 	</ul>

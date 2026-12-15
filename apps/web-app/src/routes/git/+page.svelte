@@ -126,6 +126,22 @@
 		const currentPanel = workbench.panel;
 		if (currentPanel !== lastPanel) {
 			lastPanel = currentPanel;
+			if (
+				currentPanel === 'branches' ||
+				currentPanel === 'remotes' ||
+				currentPanel === 'worktrees' ||
+				currentPanel === 'submodules' ||
+				currentPanel === 'stash' ||
+				currentPanel === 'status'
+			) {
+				// Panels without a dedicated main view must not keep
+				// showing the previous file or commit diff as their own.
+				workbench.diff = [];
+				workbench.stagedDiff = [];
+				workbench.commitFiles = [];
+				workbench.commitFileDiffPath = null;
+				workbench.blameLines = [];
+			}
 			workbench.setViewMode(defaultViewModeForPanel(currentPanel));
 		}
 	});

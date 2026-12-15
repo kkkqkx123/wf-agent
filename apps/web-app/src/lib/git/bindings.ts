@@ -101,6 +101,17 @@ const RAW_BINDINGS: RawBinding[] = [
 		contexts: ['files'],
 	},
 	{
+		id: 'stage.path',
+		name: 'Stage path',
+		aliases: [],
+		hint: 'stage.path',
+		hidden: true,
+		weight: 35,
+		danger: 'recoverable',
+		params: ['path'],
+		contexts: ['files'],
+	},
+	{
 		id: 'stage.all',
 		name: 'Stage all',
 		aliases: ['a'],

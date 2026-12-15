@@ -17,6 +17,9 @@
 	aria-label={t('domain.git.keyHints')}
 >
 	<span class="font-semibold tracking-wider text-info uppercase">[{workbench.panel}]</span>
+	{#if workbench.pendingJump}
+		<span class="rounded bg-info/15 px-1 font-semibold text-info" role="status">g…</span>
+	{/if}
 	{#if workbench.selection}
 		<span class="max-w-64 truncate text-muted-foreground">{workbench.selection}</span>
 	{/if}

@@ -197,6 +197,7 @@
 
 <TuiPanel
 	id="git-main"
+	class="min-h-full"
 	title={t('domain.git.mainViewTitle')}
 	description={workbench.selection
 		? t('domain.git.selected', { selection: workbench.selection })
@@ -206,6 +207,12 @@
 		workbench.panel === 'conflicts'}
 >
 	{#snippet actions()}
+		<IconButton
+			icon="chevron-left"
+			label={t('domain.git.backToBoard')}
+			class="lg:hidden"
+			onclick={() => workbench.hideDetail(true)}
+		/>
 		<IconButton
 			icon="copy"
 			label={t('domain.git.copyDiff')}

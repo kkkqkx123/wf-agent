@@ -52,7 +52,7 @@
 			</div>
 		{/if}
 	</div>
-	<div class="flex shrink-0 flex-wrap items-center gap-2">
+	<div class="flex min-w-0 flex-wrap items-center justify-end gap-2">
 		{#if onrefresh}
 			<RefreshButton {refreshing} onclick={onrefresh} compact={bar} />
 		{/if}

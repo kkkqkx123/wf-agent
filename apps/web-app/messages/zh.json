@@ -945,6 +945,7 @@
 	"domain.git.actionsTitle": "Git 操作",
 	"domain.git.activePanel": "活动面板",
 	"domain.git.allActions": "所有操作",
+	"domain.git.backToBoard": "返回列表",
 	"domain.git.binaryOnlyFile": "二进制文件：仅支持文件级操作。",
 	"domain.git.bindingsDrifted": "Git 绑定已漂移",
 	"domain.git.bindingsIncomplete": "Git 绑定不完整",

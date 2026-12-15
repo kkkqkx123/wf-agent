@@ -144,9 +144,12 @@
 	function boardVisibility(panel: PanelId): string {
 		return shownPanel(groupForPanel(panel).id) === panel ? '' : 'hidden';
 	}
+
+	const tabClass =
+		'rounded-md px-1.5 py-0.5 font-mono text-micro max-lg:min-h-8 max-lg:px-2 max-lg:text-small';
 </script>
 
-<div id="git-board" tabindex="-1" class="flex flex-col gap-2">
+<div id="git-board" tabindex="-1" class="flex flex-col gap-2 pt-2">
 	<div class={boardVisibility('status')}>
 		<TuiPanel title={t('domain.git.panelStatus')} focused={workbench.panel === 'status'}>
 			{#if workbench.status}
@@ -188,7 +191,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="{tabClass} {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
@@ -279,7 +282,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="{tabClass} {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>
@@ -333,7 +336,7 @@
 				role="tab"
 				onclick={() => (workbench.panel = id)}
 				aria-selected={workbench.panel === id}
-				class="rounded-md px-1.5 py-0.5 font-mono text-micro {workbench.panel === id
+				class="{tabClass} {workbench.panel === id
 					? 'bg-[hsl(var(--state-selected))] font-semibold text-foreground'
 					: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))]'}"
 			>

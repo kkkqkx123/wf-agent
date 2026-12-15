@@ -56,6 +56,7 @@
 	cwd={workbench.meta?.root}
 	env={GIT_ENV}
 	{viewportStyle}
+	embedded
 	open={workbench.terminalOpen}
 	onClose={() => {
 		workbench.terminalOpen = false;

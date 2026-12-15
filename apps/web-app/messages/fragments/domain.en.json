@@ -473,6 +473,7 @@
 	"domain.git.actionsTitle": "Git actions",
 	"domain.git.activePanel": "Active panel",
 	"domain.git.allActions": "All actions",
+	"domain.git.backToBoard": "Back to list",
 	"domain.git.binaryOnlyFile": "Binary file: file-level actions only.",
 	"domain.git.bindingsDrifted": "Git bindings drifted",
 	"domain.git.bindingsIncomplete": "Git bindings incomplete",

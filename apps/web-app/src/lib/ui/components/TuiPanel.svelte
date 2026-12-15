@@ -12,6 +12,8 @@
 		title: string;
 		id?: string;
 		description?: string;
+		/** Extra classes for the description line, e.g. to hide it at narrow widths. */
+		descriptionClass?: string;
 		count?: number;
 		focused?: boolean;
 		collapsible?: boolean;
@@ -28,6 +30,7 @@
 		title,
 		id,
 		description,
+		descriptionClass = '',
 		count,
 		focused = false,
 		collapsible = false,
@@ -82,7 +85,9 @@
 	{/if}
 	{#if !collapsed}
 		{#if description}
-			<p class="px-2 pt-2.5 font-mono text-micro text-muted-foreground">{description}</p>
+			<p class={cn('px-2 pt-2.5 font-mono text-micro text-muted-foreground', descriptionClass)}>
+				{description}
+			</p>
 		{/if}
 		<div class={cn('min-h-0 px-2 py-1.5', bodyClass)}>
 			{@render children()}

@@ -1,8 +1,11 @@
+import { tick } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { toasts } from '#lib/stores/toast.svelte';
+import { ui } from '#lib/stores/ui.svelte';
 import { t } from '#lib/i18n';
 import { git as gitStore } from '#lib/stores/git.svelte';
 import { live } from '#lib/stores/live.svelte';
+import { hasDetailView, isNarrowWidth } from '#lib/git/narrow';
 import { setDirectory } from '#lib/api/workspace';
 import {
 	getBlame,
@@ -340,6 +343,9 @@ export class GitWorkbench {
 	pendingJump = $state(false);
 	terminalOpen = $state(false);
 	layoutFocus = $state<GitLayoutFocus>('none');
+	/** Narrow layouts show the board and the detail pane one at a time. */
+	detailPane = $state(false);
+	narrowLayout = $derived(isNarrowWidth(ui.viewportWidth));
 	/** Last colon command copied for manual terminal paste; shown as a hint bar. */
 	pendingTerminalCommand = $state<string | null>(null);
 
@@ -566,6 +572,33 @@ export class GitWorkbench {
 		} else gitStore.select(panel, id);
 	}
 
+	/** Activate a board row: select it and, on narrow layouts, open its detail pane. */
+	async activateRow(panel: PanelId, id: string): Promise<void> {
+		if (panel === 'files' && id.startsWith('dir:')) {
+			this.toggleDir(id.slice(4));
+			return;
+		}
+		await this.selectRow(panel, id);
+		if (this.narrowLayout && hasDetailView(panel) && this.selectedIdFor(panel) !== null) {
+			this.detailPane = true;
+			void tick().then(() => this.focusMainControl());
+		}
+	}
+
+	/** Open the narrow detail pane; leaves the wide two-pane layout untouched. */
+	showDetail(): void {
+		if (this.narrowLayout) this.detailPane = true;
+	}
+
+	/** Leave the narrow detail pane, optionally returning focus to the acted row. */
+	hideDetail(focusBoard = false): void {
+		this.detailPane = false;
+		if (!focusBoard) return;
+		const panel = this.panel;
+		const id = this.selectedIdFor(panel) ?? undefined;
+		void tick().then(() => this.focusBoardRowOrFirst(panel, id));
+	}
+
 	/** Move the panel selection by one visible row; returns the row id to focus. */
 	async stepSelection(delta: number): Promise<string | null> {
 		const ids = this.rowIdsFor(this.panel);
@@ -672,6 +705,24 @@ export class GitWorkbench {
 
 	focusKeyInput(): void {
 		document.getElementById('git-input')?.focus();
+	}
+
+	/** Focus the first actionable control in the main view. */
+	focusMainControl(): void {
+		const preferred =
+			document.querySelector<HTMLElement>('#git-main [data-main-focus]:not([disabled])') ??
+			document.querySelector<HTMLElement>(
+				'#git-main button:not([disabled]), #git-main input:not([disabled])',
+			);
+		const visible =
+			preferred && preferred.offsetParent !== null
+				? preferred
+				: Array.from(
+						document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+							'#git-main button, #git-main input',
+						),
+					).find((el) => !el.disabled && el.offsetParent !== null);
+		visible?.focus();
 	}
 
 	/**
@@ -1298,6 +1349,7 @@ export class GitWorkbench {
 				return;
 			}
 			this.setViewMode('blame');
+			this.showDetail();
 			await this.loadBlame(path);
 			return;
 		}

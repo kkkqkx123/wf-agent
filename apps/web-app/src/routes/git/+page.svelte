@@ -57,11 +57,9 @@
 	// live sessions instead of rebuilding the panel from persistence.
 	let terminalMounted = $state(false);
 
-	// Terminal focus gives the viewport half the window height; the panel
-	// keeps its own fixed height in every other mode.
-	const terminalViewportStyle = $derived(
-		workbench.layoutFocus === 'terminal' ? 'height: min(50vh, 480px)' : undefined,
-	);
+	// The terminal docks over the lower part of the workbench so opening it
+	// never reflows the panes behind it; the height stays capped on short screens.
+	const terminalViewportStyle = 'height: min(38dvh, 380px)';
 
 	$effect(() => {
 		if (workbench.terminalOpen) terminalMounted = true;
@@ -142,6 +140,7 @@
 				workbench.commitFileDiffPath = null;
 				workbench.blameLines = [];
 			}
+			workbench.detailPane = false;
 			workbench.setViewMode(defaultViewModeForPanel(currentPanel));
 		}
 	});
@@ -156,7 +155,8 @@
 
 <PageShell
 	title={t('page.git.title')}
-	contentClass="xl:overflow-hidden"
+	contained={false}
+	contentClass="relative flex flex-col overflow-y-hidden"
 	onrefresh={() => void workbench.reload()}
 >
 	{#snippet actions()}
@@ -190,59 +190,82 @@
 	>
 		<div
 			bind:this={boardLayout}
-			class="git-layout flex min-h-0 flex-1 flex-col gap-2 xl:h-full xl:flex-row"
+			class="git-layout flex min-h-0 flex-1 flex-col gap-2 lg:flex-row"
 			data-layout-focus={workbench.layoutFocus}
+			data-narrow-pane={workbench.detailPane ? 'detail' : 'board'}
 			style:--git-board-width={boardResize.cssValue}
 		>
-			<div class="git-board-pane min-h-0 shrink-0 xl:overflow-y-auto">
+			<div class="git-board-pane flex min-h-0 min-w-0 flex-1 flex-col lg:flex-none">
 				<GitBoard {workbench} />
 			</div>
 			<ResizeHandle
 				label={t('layout.sidebar.resize')}
 				axis="x"
 				step={20}
-				class="hidden w-2 shrink-0 {workbench.layoutFocus === 'main' ? '' : 'xl:flex'}"
+				class="hidden w-2 shrink-0 {workbench.layoutFocus === 'main' ? '' : 'lg:flex'}"
 				pillClass="h-full w-px bg-border"
 				onResize={onBoardResize}
 				onReset={() => boardResize.reset()}
 			/>
-			<div class="git-main-pane min-h-0 min-w-0 flex-1 xl:overflow-y-auto">
+			<div class="git-main-pane min-h-0 min-w-0 flex-1">
 				<GitMainView {workbench} />
 			</div>
 		</div>
-		<div class="git-bottom mt-2 shrink-0 space-y-2 border-t border-border pt-2">
+		<div class="git-bottom flex shrink-0 flex-col gap-2 border-t border-border pt-2">
 			<GitKeyInput {workbench} />
-			<GitStatusBar {workbench} />
-			{#if terminalMounted}
-				<div class={workbench.terminalOpen ? '' : 'hidden'}>
-					{#await import('#lib/components/domain/git/GitTerminalPanel.svelte') then module}
-						<module.default {workbench} viewportStyle={terminalViewportStyle} />
-					{/await}
-				</div>
-			{/if}
+			<div class="max-lg:hidden">
+				<GitStatusBar {workbench} />
+			</div>
 			{#if workbench.actionLog.length > 0}
 				<GitCommandLog {workbench} />
 			{/if}
 		</div>
+		{#if terminalMounted}
+			<div
+				class="absolute inset-x-0 bottom-0 z-30 max-h-full overflow-y-auto border-t border-border bg-card px-[var(--page-pad)] pt-2 pb-[var(--page-pad-y)] shadow-popover {workbench.terminalOpen
+					? ''
+					: 'hidden'}"
+			>
+				{#await import('#lib/components/domain/git/GitTerminalPanel.svelte') then module}
+					<module.default {workbench} viewportStyle={terminalViewportStyle} />
+				{/await}
+			</div>
+		{/if}
 	</PageState>
 </PageShell>
 
 <GitActionDialogs {workbench} />
 
 <style>
-	/* Board width follows the drag handle; the focus mode widens the board
-	 * or hands the whole row to the main view. */
-	.git-board-pane {
-		width: auto;
+	/* Both panes own their scrolling; the page itself never scrolls. At the
+	 * desktop split the board width follows the drag handle and the focus
+	 * mode widens the board or hands the whole row to the main view. */
+	.git-board-pane,
+	.git-main-pane {
+		overflow-y: auto;
 	}
-	@media (min-width: 1280px) {
+	/* TuiPanel titles sit half outside the panel edge; keep that strip
+	 * inside the scrolling pane so the title is not clipped. */
+	.git-main-pane {
+		padding-top: 0.5rem;
+	}
+	@media (min-width: 1024px) {
 		.git-board-pane {
-			width: var(--git-board-width, 33.333%);
+			width: clamp(15rem, var(--git-board-width, 33.333%), 60%);
 		}
 		.git-layout[data-layout-focus='board'] .git-board-pane {
 			width: min(45%, calc(var(--git-board-width, 33.333%) * 1.4));
 		}
 		.git-layout[data-layout-focus='main'] .git-board-pane {
+			display: none;
+		}
+	}
+	/* Narrow viewports swap the board and the detail pane instead of stacking them. */
+	@media (max-width: 1023px) {
+		.git-layout[data-narrow-pane='board'] .git-main-pane {
+			display: none;
+		}
+		.git-layout[data-narrow-pane='detail'] .git-board-pane {
 			display: none;
 		}
 	}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import TuiPanel from '#lib/ui/components/TuiPanel.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import { git as gitStore } from '#lib/stores/git.svelte';
@@ -33,8 +34,12 @@
 	});
 </script>
 
-<TuiPanel title={t('domain.git.keyInputTitle')} description={t('domain.git.keyInputDescription')}>
-	<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+<TuiPanel
+	title={t('domain.git.keyInputTitle')}
+	description={t('domain.git.keyInputDescription')}
+	descriptionClass="max-lg:hidden"
+>
+	<div class="flex items-end gap-2">
 		<span
 			class="shrink-0 rounded bg-muted px-1.5 py-1 font-mono text-micro font-semibold tracking-wider text-info uppercase"
 			aria-label={t('domain.git.activePanel')}
@@ -68,17 +73,24 @@
 		<Button size="sm" disabled={gitStore.busy} onclick={() => void workbench.submitToken()}
 			>{t('domain.git.run')}</Button
 		>
-		<Button size="sm" variant="ghost" onclick={() => (workbench.helpOpen = true)}>
+		<Button
+			size="sm"
+			variant="ghost"
+			class="hidden sm:inline-flex"
+			onclick={() => (workbench.helpOpen = true)}
+		>
 			{t('domain.git.pressForAll')}
 		</Button>
+		<IconButton
+			icon="info"
+			compact
+			label={t('domain.git.allActions')}
+			class="sm:hidden"
+			onclick={() => (workbench.helpOpen = true)}
+		/>
 	</div>
-	{#if workbench.selection}
-		<p class="mt-1 truncate font-mono text-micro text-muted-foreground">
-			{t('domain.git.selected', { selection: workbench.selection })}
-		</p>
-	{/if}
 	{#if workbench.pendingJump}
-		<p class="mt-1 font-mono text-micro text-info" role="status">g…</p>
+		<p class="mt-1 font-mono text-micro text-info max-lg:hidden" role="status">g…</p>
 	{:else if workbench.tokenResult.kind === 'action'}
 		<p class="mt-1 font-mono text-micro text-muted-foreground">
 			{t('domain.git.willRun')}
@@ -107,13 +119,13 @@
 			{/each}
 		</div>
 	{:else if workbench.tokenResult.kind === 'empty' && hintControls.length > 0}
-		<p class="mt-1 truncate font-mono text-micro text-muted-foreground">
+		<p class="mt-1 truncate font-mono text-micro text-muted-foreground max-lg:hidden">
 			{hintControls.map((entry) => `${effectiveHint(entry)} ${entry.name}`).join(' · ')}
 		</p>
 	{/if}
 	{#if shownControls.length > 0}
 		<div
-			class="mt-2 flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-border pt-2"
+			class="mt-2 flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-border pt-2 max-lg:mt-1 max-lg:pt-1"
 			role="group"
 			aria-label={t('domain.git.panelControls')}
 		>

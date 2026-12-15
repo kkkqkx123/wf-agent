@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import type { GitWorkbench, PanelId } from './workbench.svelte';
 import { parseToken } from './parse';
 
@@ -99,7 +100,8 @@ export function createPageKeyHandler(
 			if (jumped) {
 				event.preventDefault();
 				workbench.panel = jumped;
-				actions.focusFirstBoardRow(jumped);
+				if (workbench.narrowLayout && workbench.detailPane) workbench.hideDetail(true);
+				else actions.focusFirstBoardRow(jumped);
 				return;
 			}
 		}
@@ -112,7 +114,9 @@ export function createPageKeyHandler(
 		// [ and ] cycle panels; Tab is left native for focus escape.
 		if (event.key === '[' || event.key === ']') {
 			event.preventDefault();
-			actions.focusFirstBoardRow(workbench.cyclePanel(event.key === ']' ? 1 : -1));
+			const next = workbench.cyclePanel(event.key === ']' ? 1 : -1);
+			if (workbench.narrowLayout && workbench.detailPane) workbench.hideDetail(true);
+			else actions.focusFirstBoardRow(next);
 			return;
 		}
 		if (
@@ -175,7 +179,13 @@ export function createPageKeyHandler(
 				const rowId = boardRow.dataset.boardId;
 				if (!rowId) return;
 				const alreadySelected = workbench.selectedIdFor(rowPanel) === rowId;
-				await workbench.selectRow(rowPanel, rowId);
+				await workbench.activateRow(rowPanel, rowId);
+				// Narrow layouts swap the board for the detail pane; the
+				// workbench moves focus with it, so stop before the
+				// second-Enter detail gesture.
+				if (workbench.narrowLayout && workbench.detailPane) {
+					return;
+				}
 				if (alreadySelected && rowPanel === workbench.panel) {
 					if ((rowPanel === 'files' || rowPanel === 'conflicts') && workbench.viewMode === 'diff') {
 						workbench.setViewMode('staging');
@@ -195,6 +205,12 @@ export function createPageKeyHandler(
 			if (workbench.selectionSize > 0) {
 				event.preventDefault();
 				workbench.clearSelection();
+				return;
+			}
+			if (workbench.narrowLayout && workbench.detailPane) {
+				event.preventDefault();
+				workbench.layoutFocus = 'board';
+				workbench.hideDetail(true);
 				return;
 			}
 			if (
@@ -224,32 +240,15 @@ export function createPageKeyHandler(
 		if (event.key === '1') {
 			event.preventDefault();
 			workbench.layoutFocus = 'board';
-			const fallback =
-				document.querySelector<HTMLButtonElement>(
-					`#git-board [data-board-panel="${CSS.escape(panel)}"]`,
-				) ??
-				document.getElementById(`git-filter-${CSS.escape(panel)}`) ??
-				document.querySelector<HTMLElement>('#git-board');
-			fallback?.focus();
+			workbench.hideDetail(true);
 			return;
 		}
 		if (event.key === '2') {
 			event.preventDefault();
 			workbench.layoutFocus = 'main';
-			const preferred =
-				document.querySelector<HTMLElement>('#git-main [data-main-focus]:not([disabled])') ??
-				document.querySelector<HTMLElement>(
-					'#git-main button:not([disabled]), #git-main input:not([disabled])',
-				);
-			const visible =
-				preferred && preferred.offsetParent !== null
-					? preferred
-					: Array.from(
-							document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
-								'#git-main button, #git-main input',
-							),
-						).find((el) => !el.disabled && el.offsetParent !== null);
-			visible?.focus();
+			workbench.showDetail();
+			await tick();
+			workbench.focusMainControl();
 			return;
 		}
 		// Printable keys run the bound panel action. Staging rows own their own

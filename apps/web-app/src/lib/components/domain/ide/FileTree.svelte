@@ -898,7 +898,7 @@
 					</button>
 				{/if}
 				<span
-					class="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-[hsl(var(--card))] px-0.5 shadow-sm opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+					class="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center rounded-md bg-[hsl(var(--card))] px-0.5 shadow-card opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
 				>
 					<IconButton
 						icon="pencil"

@@ -99,7 +99,7 @@ export function connPathFromFileUri(resource: {
 			}
 		});
 	if (parts.length === 0 || parts[0] !== 'ide') return null;
-	let conn = '';
+	let conn: string;
 	try {
 		const query = new URLSearchParams(resource.query ?? '');
 		conn = query.get('conn') ?? '';

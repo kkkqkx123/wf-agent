@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setContext } from 'svelte';
 	import type { Snippet } from 'svelte';
 	import { browser } from '$app/env';
 	import Sidebar from './Sidebar.svelte';
@@ -18,12 +19,17 @@
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import { effectiveHotkey, isShortcutDisabled } from '#lib/shortcuts/registry';
 	import { t } from '#lib/i18n';
+	import { PAGE_BAR_KEY, PageBar } from './page-bar.svelte';
 
 	interface Props {
 		children: Snippet;
 	}
 
 	let { children }: Props = $props();
+
+	// Workbench pages lift their title-row controls into the top bar.
+	const pageBar = new PageBar();
+	setContext(PAGE_BAR_KEY, pageBar);
 
 	const pathname = $derived(page.url.pathname);
 

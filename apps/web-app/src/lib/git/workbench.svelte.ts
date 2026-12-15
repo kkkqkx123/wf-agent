@@ -661,7 +661,7 @@ export class GitWorkbench {
 				const hunkIndex = Number(key.slice(sep + 1));
 				if (!Number.isInteger(hunkIndex)) continue;
 				const files = side === 'staged' ? this.stagedDiff : this.diff;
-				const selectable = new Set<number>();
+				const selectable = new SvelteSet<number>();
 				for (const file of files) {
 					if (file.path !== path) continue;
 					const hunks = hunksOfDiffFile(file);
@@ -1197,7 +1197,7 @@ export class GitWorkbench {
 	/** Stage every file under a tree directory that is currently visible. */
 	async stageDirectory(dir: string): Promise<void> {
 		const prefix = `${dir}/`;
-		const byPath = new Map(this.files.map((file) => [file.path, file]));
+		const byPath = new SvelteMap(this.files.map((file) => [file.path, file]));
 		const paths = this.rowIdsFor('files').filter((id) => {
 			if (id.startsWith('dir:')) return false;
 			if (!id.startsWith(prefix)) return false;
@@ -1228,7 +1228,7 @@ export class GitWorkbench {
 
 	/** Stage every file currently visible under the files filter. */
 	async stageVisibleFiles(): Promise<void> {
-		const byPath = new Map(this.files.map((file) => [file.path, file]));
+		const byPath = new SvelteMap(this.files.map((file) => [file.path, file]));
 		const paths = this.rowIdsFor('files').filter((id) => {
 			if (id.startsWith('dir:')) return false;
 			const file = byPath.get(id);

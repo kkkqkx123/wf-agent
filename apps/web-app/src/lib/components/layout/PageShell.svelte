@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import type { Snippet } from 'svelte';
 	import PageHeader from './PageHeader.svelte';
+	import { getPageBar } from './page-bar.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
@@ -18,6 +20,14 @@
 		/** Replaces the default title header when a workbench needs its own
 		 * row (root path, session identity, pane toggles). */
 		header?: Snippet;
+		/** Density of the in-page header; workbench pages use `bar`. */
+		headerDensity?: 'page' | 'bar';
+		/** Full-bleed workbench: the content region owns its own gutter. */
+		bleed?: boolean;
+		/** Wide viewports render the default header's meta and actions in the
+		 * top bar so the page keeps the row's height for content; narrow
+		 * viewports fall back to the in-page header row. */
+		mergeHeader?: boolean;
 		refreshing?: boolean;
 		onrefresh?: () => void;
 		/** Stable id for the content region; defaults to a generated one that
@@ -35,6 +45,9 @@
 		tabs,
 		toolbar,
 		header,
+		headerDensity = 'page',
+		bleed = false,
+		mergeHeader = false,
 		refreshing,
 		onrefresh,
 		contentId,
@@ -44,13 +57,49 @@
 
 	const generatedId = $props.id();
 	const panelId = $derived(contentId ?? generatedId);
+
+	// A custom header owns its layout, so only the default header can lift.
+	const lifted = $derived(mergeHeader && !header);
+	const pageBar = getPageBar();
+	const token = Symbol('page-bar-owner');
+
+	function chrome(): {
+		meta: Snippet | null;
+		actions: Snippet | null;
+		refreshing: boolean;
+		onrefresh: (() => void) | null;
+	} {
+		return {
+			meta: meta ?? null,
+			actions: actions ?? null,
+			refreshing: refreshing ?? false,
+			onrefresh: onrefresh ?? null,
+		};
+	}
+
+	$effect(() => {
+		if (!pageBar) return;
+		if (lifted) pageBar.show(token, chrome());
+		else pageBar.release(token);
+	});
+
+	onDestroy(() => pageBar?.release(token));
 </script>
 
 <div class={cn('flex h-full min-h-0 flex-col', contained && 'page-container')}>
 	{#if header}
 		{@render header()}
 	{:else}
-		<PageHeader {title} {actions} {meta} {refreshing} {onrefresh} />
+		<PageHeader
+			{title}
+			{actions}
+			{meta}
+			{refreshing}
+			{onrefresh}
+			density={headerDensity}
+			inlineMeta={headerDensity === 'bar'}
+			class={lifted ? 'lg:hidden' : ''}
+		/>
 	{/if}
 
 	{#if tabs}
@@ -69,7 +118,7 @@
 		id={tabs ? panelId : undefined}
 		role={tabs ? 'tabpanel' : undefined}
 		aria-label={tabs ? t('common.sections') : undefined}
-		class={cn('page-body min-h-0 flex-1 overflow-y-auto', contentClass)}
+		class={cn('page-body min-h-0 flex-1 overflow-y-auto', bleed && '!p-0', contentClass)}
 	>
 		{@render children()}
 	</div>

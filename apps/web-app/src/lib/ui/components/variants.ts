@@ -52,7 +52,7 @@ export type BadgeVariant = keyof typeof BADGE_VARIANT;
 
 export function badgeClass(variant: BadgeVariant = 'neutral', extra?: string): string {
 	return cn(
-		'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium leading-5',
+		'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro leading-5 font-medium whitespace-nowrap',
 		BADGE_VARIANT[variant],
 		extra,
 	);

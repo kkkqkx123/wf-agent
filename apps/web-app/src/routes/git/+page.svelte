@@ -156,21 +156,29 @@
 <PageShell
 	title={t('page.git.title')}
 	contained={false}
+	mergeHeader
+	headerDensity="bar"
 	contentClass="relative flex flex-col overflow-y-hidden"
 	onrefresh={() => void workbench.reload()}
 >
-	{#snippet actions()}
+	{#snippet meta()}
 		{#if workbench.meta}
-			<Badge variant="neutral">{workbench.meta.branch || t('page.git.noBranch')}</Badge>
+			<Badge variant="neutral" class="hidden sm:inline-flex"
+				>{workbench.meta.branch || t('page.git.noBranch')}</Badge
+			>
 			{#if workbench.meta.upstream}
-				<Badge variant="neutral"
+				<Badge variant="neutral" class="hidden sm:inline-flex lg:hidden xl:inline-flex"
 					>{workbench.meta.upstream} +{workbench.meta.ahead}/-{workbench.meta.behind}</Badge
 				>
 			{/if}
 			{#if workbench.meta.mergeHead || workbench.meta.rebaseHead || workbench.meta.cherryPickHead}
-				<Badge variant="warning">{t('page.git.midOperation')}</Badge>
+				<Badge variant="warning" class="hidden sm:inline-flex lg:hidden xl:inline-flex"
+					>{t('page.git.midOperation')}</Badge
+				>
 			{/if}
 		{/if}
+	{/snippet}
+	{#snippet actions()}
 		<Button size="sm" variant="outline" onclick={() => void workbench.toggleTerminal()}>
 			{workbench.terminalOpen ? t('page.git.hideTerminal') : t('page.git.terminal')}
 		</Button>

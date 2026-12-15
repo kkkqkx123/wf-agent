@@ -14,6 +14,9 @@
 		/** `bar` keeps the header on one dense row for workbench pages;
 		 * `page` stacks a heading with its metadata for document pages. */
 		density?: 'page' | 'bar';
+		/** Bar headers that show metadata inline after the title instead of
+		 * stacking it underneath; used when the row must stay one line. */
+		inlineMeta?: boolean;
 	}
 
 	let {
@@ -24,9 +27,11 @@
 		refreshing,
 		onrefresh,
 		density = 'page',
+		inlineMeta = false,
 	}: Props = $props();
 
 	const bar = $derived(density === 'bar');
+	const inline = $derived(bar && inlineMeta);
 </script>
 
 <header
@@ -37,17 +42,23 @@
 		className,
 	)}
 >
-	<div class="min-w-0 flex-1">
+	<div class={cn('min-w-0 flex-1', inline && 'flex items-center gap-2')}>
 		<h1
 			class={cn(
 				'truncate font-semibold tracking-tight text-foreground',
 				bar ? 'text-title' : 'text-heading',
+				inline && 'min-w-0',
 			)}
 		>
 			{title}
 		</h1>
 		{#if meta}
-			<div class={cn('flex flex-wrap items-center gap-2', bar ? 'mt-0.5' : 'mt-1.5')}>
+			<div
+				class={cn(
+					'flex items-center gap-2',
+					inline ? 'min-w-0 overflow-hidden' : `flex-wrap ${bar ? 'mt-0.5' : 'mt-1.5'}`,
+				)}
+			>
 				{@render meta()}
 			</div>
 		{/if}

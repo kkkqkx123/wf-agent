@@ -31,6 +31,7 @@
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { t } from '#lib/i18n';
 	import { getToolCallSpillText } from '#lib/services/executions';
+	import { copyPlainText } from '#lib/utils/clipboard';
 
 	interface Props {
 		entry: ToolCallEntry;
@@ -51,21 +52,61 @@
 	let spillState = $state<'idle' | 'loading' | 'loaded' | 'gone'>('idle');
 	let spillText = $state('');
 
-	async function loadSpill() {
-		if (!entry.spillRef || spillState === 'loading') return;
+	async function loadSpill(): Promise<string | null> {
+		if (spillState === 'loaded') return spillText;
+		if (!entry.spillRef || spillState === 'loading' || spillState === 'gone') return null;
 		spillState = 'loading';
 		try {
 			const text = await getToolCallSpillText(entry.spillRef);
 			if (text === null) {
 				spillState = 'gone';
-				return;
+				return null;
 			}
 			spillText = text;
 			spillState = 'loaded';
+			return text;
 		} catch {
 			toasts.error(t('domain.toolCall.spillGone'));
 			spillState = 'gone';
+			return null;
 		}
+	}
+
+	// Copy sources are the stored strings: display collapsing and pretty
+	// printing shape reading, never what reaches the clipboard.
+	let copiedTarget = $state<'input' | 'output' | null>(null);
+	let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function flashCopied(target: 'input' | 'output'): void {
+		copiedTarget = target;
+		if (copyTimer) clearTimeout(copyTimer);
+		copyTimer = setTimeout(() => (copiedTarget = null), 1200);
+	}
+
+	async function copyInput(): Promise<void> {
+		if (!(await copyPlainText(entry.input))) {
+			toasts.error(t('common.copyFailed'));
+			return;
+		}
+		flashCopied('input');
+	}
+
+	async function copyOutput(): Promise<void> {
+		if (spillState === 'loading') return;
+		let text = entry.output;
+		if (entry.truncated && entry.spillRef) {
+			const full = spillState === 'loaded' ? spillText : await loadSpill();
+			if (full === null) {
+				toasts.error(t('domain.toolCall.spillGone'));
+				return;
+			}
+			text = full;
+		}
+		if (!(await copyPlainText(text))) {
+			toasts.error(t('common.copyFailed'));
+			return;
+		}
+		flashCopied('output');
 	}
 
 	const PREVIEW_PRE =
@@ -136,6 +177,7 @@
 		showFullOutput = false;
 		spillState = 'idle';
 		spillText = '';
+		copiedTarget = null;
 	});
 
 	/** Outputs beyond this length open in a dialog instead of inline. */
@@ -348,9 +390,22 @@
 				</div>
 			{/if}
 			<div>
-				<p class="mb-1 text-micro uppercase tracking-wide text-muted-foreground">
-					{t('domain.nodeTrace.input')}
-				</p>
+				<div class="mb-1 flex items-center justify-between gap-2">
+					<p class="text-micro uppercase tracking-wide text-muted-foreground">
+						{t('domain.nodeTrace.input')}
+					</p>
+					{#if entry.input}
+						<button
+							type="button"
+							onclick={() => void copyInput()}
+							aria-label={t('domain.toolCall.copyInput')}
+							class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+						>
+							<Icon name={copiedTarget === 'input' ? 'check' : 'copy'} size={12} />
+							{copiedTarget === 'input' ? t('common.copied') : t('common.copy')}
+						</button>
+					{/if}
+				</div>
 				<JsonViewer value={entry.input} collapsed />
 			</div>
 			{#if failureHint}
@@ -359,25 +414,39 @@
 				</p>
 			{/if}
 			<div>
-				<p class="mb-1 text-micro uppercase tracking-wide text-muted-foreground">
-					{t('domain.nodeTrace.output')}
-					{#if failureCode}
-						<span
-							class="ml-1 rounded bg-destructive/10 px-1.5 py-0.5 font-mono normal-case tracking-normal text-destructive"
+				<div class="mb-1 flex items-center justify-between gap-2">
+					<p class="text-micro uppercase tracking-wide text-muted-foreground">
+						{t('domain.nodeTrace.output')}
+						{#if failureCode}
+							<span
+								class="ml-1 rounded bg-destructive/10 px-1.5 py-0.5 font-mono normal-case tracking-normal text-destructive"
+							>
+								{failureCode}
+							</span>
+						{/if}
+						{#if previews && !hiddenBody && preview.overflow}
+							<span class="ml-1 font-mono normal-case tabular-nums">
+								{#if preview.hiddenLines > 0}
+									{t('domain.toolCall.moreLines', { count: preview.hiddenLines })}
+								{:else}
+									{t('domain.toolCall.more')}
+								{/if}
+							</span>
+						{/if}
+					</p>
+					{#if entry.output || entry.spillRef}
+						<button
+							type="button"
+							onclick={() => void copyOutput()}
+							disabled={spillState === 'loading'}
+							aria-label={t('domain.toolCall.copyOutput')}
+							class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground disabled:opacity-60"
 						>
-							{failureCode}
-						</span>
+							<Icon name={copiedTarget === 'output' ? 'check' : 'copy'} size={12} />
+							{copiedTarget === 'output' ? t('common.copied') : t('common.copy')}
+						</button>
 					{/if}
-					{#if previews && !hiddenBody && preview.overflow}
-						<span class="ml-1 font-mono normal-case tabular-nums">
-							{#if preview.hiddenLines > 0}
-								{t('domain.toolCall.moreLines', { count: preview.hiddenLines })}
-							{:else}
-								{t('domain.toolCall.more')}
-							{/if}
-						</span>
-					{/if}
-				</p>
+				</div>
 				{#if entry.truncated && entry.spillRef}
 					{#if spillState === 'loaded'}
 						<pre data-scrollable="true" class={PREVIEW_PRE}>{spillText}</pre>

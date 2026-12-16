@@ -20,6 +20,8 @@
 		previewFor,
 	} from '#lib/utils/tool-output';
 	import { preferences } from '#lib/stores/preferences.svelte';
+	import { copyPlainText } from '#lib/utils/clipboard';
+	import { toasts } from '#lib/stores/toast.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
@@ -51,11 +53,41 @@
 			: 'rounded border border-border/70 bg-muted/60 px-1.5 text-micro text-muted-foreground',
 	);
 	const isAssistant = $derived(message.role === 'assistant');
-	const showActions = $derived(isAssistant && (onretry || oncontinue || onfeedback));
 	const body = $derived(
 		isUser ? splitAttachments(message.content) : { text: message.content, attachments: [] },
 	);
 	const runs = $derived(textRuns(body.text));
+	// The copy source is the stored text, never a capped preview or rendered
+	// markup: users copy a message to reuse its exact wording and, for
+	// assistant messages, its Markdown source.
+	const copyText = $derived(isUser ? body.text : message.content);
+	const canCopy = $derived(copyText.length > 0);
+	const showActions = $derived(canCopy || (isAssistant && (onretry || oncontinue || onfeedback)));
+	let copied = $state(false);
+	let attachmentCopied = $state(false);
+	let messageCopyTimer: ReturnType<typeof setTimeout> | null = null;
+	let attachmentCopyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	async function copyMessage(): Promise<void> {
+		if (!(await copyPlainText(copyText))) {
+			toasts.error(t('common.copyFailed'));
+			return;
+		}
+		copied = true;
+		if (messageCopyTimer) clearTimeout(messageCopyTimer);
+		messageCopyTimer = setTimeout(() => (copied = false), 1200);
+	}
+
+	async function copyAttachment(): Promise<void> {
+		if (!expanded?.content) return;
+		if (!(await copyPlainText(expanded.content))) {
+			toasts.error(t('common.copyFailed'));
+			return;
+		}
+		attachmentCopied = true;
+		if (attachmentCopyTimer) clearTimeout(attachmentCopyTimer);
+		attachmentCopyTimer = setTimeout(() => (attachmentCopied = false), 1200);
+	}
 
 	function badgeHref(text: string, kind: string): ResolvedPathname | null {
 		const target = resolveMentionFileTarget(text, kind);
@@ -145,6 +177,8 @@
 	$effect(() => {
 		void message.id;
 		toolExpanded = false;
+		copied = false;
+		attachmentCopied = false;
 	});
 </script>
 
@@ -294,6 +328,17 @@
 				{/each}
 			</div>
 			{#if expanded}
+				<div class="mt-1 flex justify-end">
+					<button
+						type="button"
+						onclick={() => void copyAttachment()}
+						aria-label={t('domain.messageBubble.copyAttachment')}
+						class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+					>
+						<Icon name={attachmentCopied ? 'check' : 'copy'} size={12} />
+						{attachmentCopied ? t('common.copied') : t('domain.messageBubble.copyAttachment')}
+					</button>
+				</div>
 				<pre
 					data-scrollable="true"
 					class="mt-1 max-h-56 overflow-auto rounded-md border border-border bg-muted px-2 py-1.5 text-left font-mono text-micro text-foreground">{expanded.content}</pre>
@@ -311,6 +356,14 @@
 					? 'justify-end'
 					: ''}"
 			>
+				{#if canCopy}
+					<IconButton
+						icon={copied ? 'check' : 'copy'}
+						label={copied ? t('common.copied') : t('domain.messageBubble.copyMessage')}
+						compact
+						onclick={() => void copyMessage()}
+					/>
+				{/if}
 				{#if onretry}
 					<IconButton
 						icon="refresh"

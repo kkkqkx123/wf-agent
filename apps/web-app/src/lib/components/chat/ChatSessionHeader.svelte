@@ -6,6 +6,9 @@
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
+	import { toasts } from '#lib/stores/toast.svelte';
+	import { copyPlainText } from '#lib/utils/clipboard';
+	import { transcriptCopyText } from '#lib/chat/transcript-copy';
 	import { appPath } from '#lib/utils/route';
 	import type { SessionExecutorType } from '#lib/types/models';
 	import { t, type MessageKey } from '#lib/i18n';
@@ -37,6 +40,21 @@
 	const kindLabel = $derived(
 		controller.viewKind === 'tree' ? 'Tree' : executionLabel(controller.sessionExecutor),
 	);
+	const canCopyTranscript = $derived(controller.transcriptView.messages.length > 0);
+	let copied = $state(false);
+	let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+	async function copyTranscript(): Promise<void> {
+		// Serialized from the stored messages, so windowed rendering cannot
+		// truncate the copied history.
+		if (!(await copyPlainText(transcriptCopyText(controller.transcriptView.messages)))) {
+			toasts.error(t('common.copyFailed'));
+			return;
+		}
+		copied = true;
+		if (copyTimer) clearTimeout(copyTimer);
+		copyTimer = setTimeout(() => (copied = false), 1200);
+	}
 </script>
 
 <PageHeader
@@ -56,8 +74,16 @@
 	{/snippet}
 	{#snippet actions()}
 		{#if selectedId}
+			{#if canCopyTranscript}
+				<IconButton
+					icon={copied ? 'check' : 'copy'}
+					label={copied ? t('common.copied') : t('chat.chatSessionHeader.copyTranscript')}
+					compact
+					onclick={() => void copyTranscript()}
+				/>
+			{/if}
 			<IconButton
-				icon="copy"
+				icon="git-branch"
 				label={t('chat.chatSessionHeader.fork')}
 				compact
 				onclick={() => void controller.forkCurrent()}

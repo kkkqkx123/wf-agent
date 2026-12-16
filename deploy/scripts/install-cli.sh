@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install wf-agent CLI binaries for the current user (no root required).
 #
-# Installs wf, wf-mini, wf-headless and wf-debug to $PREFIX/bin.
+# Installs wf, wf-headless and wf-debug to $PREFIX/bin.
 # This script never touches services or system directories; personal
 # settings and project config keep using render-config.sh
 # (--to settings / --to project) and bootstrap-dev.sh separately.
@@ -24,7 +24,7 @@ PREFIX="$(normalize "$PREFIX")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-CLI_BINS=(wf wf-mini wf-headless wf-debug)
+CLI_BINS=(wf wf-headless wf-debug)
 
 FETCH_DEST=""
 if [[ "$FETCH" == "yes" ]]; then

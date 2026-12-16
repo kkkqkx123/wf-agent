@@ -154,39 +154,14 @@ fn rejects_session_and_resume_together() {
 }
 
 #[test]
-fn history_file_and_no_history_are_exclusive() {
-    let cli = parse(&["--history-file", "/tmp/h", "--no-history"]).unwrap();
-    let err = cli.validate().unwrap_err();
-    assert!(err.contains("mutually exclusive"), "{err}");
-
-    let cli = parse(&["--history-file", "/tmp/h"]).unwrap();
-    assert!(cli.validate().is_ok());
-
-    let cli = parse(&["--no-history"]).unwrap();
-    assert!(cli.validate().is_ok());
-}
-
-#[test]
-fn mini_display_flags_parse() {
-    let cli = parse(&[
-        "--markdown",
-        "plain",
-        "--no-reasoning",
-        "--no-usage",
-        "--quiet-tools",
-    ])
-    .unwrap();
-    assert_eq!(cli.markdown, Some(MarkdownMode::Plain));
+fn run_display_flags_parse() {
+    let cli = parse(&["--no-reasoning", "--no-usage", "--quiet-tools"]).unwrap();
     assert!(cli.no_reasoning);
     assert!(cli.no_usage);
     assert!(cli.quiet_tools);
     assert!(cli.validate().is_ok());
 
-    let cli = parse(&["--markdown", "styled"]).unwrap();
-    assert_eq!(cli.markdown, Some(MarkdownMode::Styled));
-
     let cli = parse(&[]).unwrap();
-    assert!(cli.markdown.is_none());
     assert!(!cli.no_reasoning);
 }
 

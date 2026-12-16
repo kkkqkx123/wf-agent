@@ -1,6 +1,6 @@
 # CLI 退出码契约（单一来源）
 
-本文件是全部 wf 命令行工具退出码语义的唯一权威来源，覆盖 `wf`、`wf-headless`、`wf-mini` 以及离线调试器 `wf-debug`。代码中对应的常量定义在 `crates/foundation/wf-common/src/exit_code.rs`，任何工具不得硬编码退出码数字。
+本文件是全部 wf 命令行工具退出码语义的唯一权威来源，覆盖 `wf`、`wf-headless` 以及离线调试器 `wf-debug`。代码中对应的常量定义在 `crates/foundation/wf-common/src/exit_code.rs`，任何工具不得硬编码退出码数字。
 
 ## 设计原则
 

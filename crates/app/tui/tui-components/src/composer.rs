@@ -1,7 +1,7 @@
 //! Multiline prompt composer.
 //!
-//! [`Composer`] is the TUI footer prompt view's text entry (inline form,
-//! unrelated to the `wf-mini` binary): a multiline buffer with a
+//! [`Composer`] is the TUI footer prompt view's text entry (inline form):
+//! a multiline buffer with a
 //! grapheme-aware cursor, soft wrapping on grapheme boundaries, vertical
 //! moves keeping the display column, a bounded history (200 entries,
 //! oldest-first) with linear recall (Up stops at the oldest entry, Down

@@ -29,7 +29,7 @@ wf-client = { version = "0.1.0", path = "../../wf-client" }
 wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
 wf-config = { version = "0.1.0", path = "../../../infra/wf-config" }
 # Low-level TUI implementation crates (crates/app/tui/). The `wf-tui` facade
-# depends on them; `wf-mini` may also depend on them directly.
+# depends on them directly.
 tui-clock = { version = "0.1.0", path = "../../tui/tui-clock" }
 tui-terminal = { version = "0.1.0", path = "../../tui/tui-terminal" }
 tui-style = { version = "0.1.0", path = "../../tui/tui-style" }

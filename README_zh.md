@@ -102,7 +102,7 @@ Agent 循环是对话式、迭代式的。引擎初始化消息历史、调用�
 | **Engine** | `wf-tools`、`wf-resource`、`wf-execution-shared`、`wf-agent`、`wf-workflow` | 工具执行与 MCP、资源注册表与渲染、共享执行基础设施、Agent 循环引擎、工作流引擎 |
 | **App** | `wf-api`、`wf-server`、`wf-runtime`、`debugger`、CLI crate、TUI crate | 应用门面、HTTP 传输、运行时引导、调试与用户界面 |
 
-App 层把前端归入 `cli/`，把底层终端构建块归入 `tui/`，使完整 TUI（`wf-tui`）与轻量 TUI（`wf-mini`）能够复用同一套组件。
+App 层把前端归入 `cli/`，把底层终端构建块归入 `tui/`，使完整 TUI（`wf-tui`）能够复用同一套组件。
 
 ### 依赖关系图
 
@@ -120,7 +120,7 @@ engine:      wf-tools ← wf-resource ← wf-execution-shared ← wf-agent ← w
 
 app:         wf-api  wf-server  wf-runtime
 
-cli:         wf-cli-shared ← wf-headless / wf-mini / wf-tui ← wf-cli-demo
+cli:         wf-cli-shared ← wf-headless / wf-tui ← wf-cli-demo
 tui:         tui-clock ← tui-style ← tui-markdown
              tui-terminal → wf-cli-shared
              tui-core → tui-clock / tui-style / tui-markdown / tui-terminal / wf-api
@@ -171,7 +171,7 @@ Wasm 同时支持核心模块与组件模型，可使用 Rust、Go 或 Python �
 - **`wf-api`**——面向应用的 API 门面。它持有组合根（`ApiContext`），包含引擎句柄、存储、事件总线、指标、LLM 网关、工具注册表、沙箱与实时注册表，并对外暴露供所有前端使用的函数式 API。
 - **`wf-server`**——纯 HTTP 传输层（axum），把请求映射到 `wf-api` 调用。它提供带版本的 REST 接口、用于执行与事件流的 Server-Sent Events、WebSocket 订阅端点、Prometheus 指标端点，以及日志、CORS、API Key 认证与限流中间件。
 - **`wf-runtime`**——引导运行时：注册表、存储、LLM、沙箱与 MCP 的装配。
-- **CLI 与 TUI**——`wf-headless` 面向脚本与自动化，`wf-mini` 提供轻量终端界面，`wf-tui` 提供完整 ratatui 界面。执行跟踪统一覆盖工作流与 Agent 执行，并支持阻塞、前台与后台三种模式。
+- **CLI 与 TUI**——`wf-headless` 面向脚本与自动化，`wf-tui` 提供完整 ratatui 界面。执行跟踪统一覆盖工作流与 Agent 执行，并支持阻塞、前台与后台三种模式。
 - **Web 应用**——SvelteKit 前端，用于工作流管理、执行监控、Agent 交互、资源管理与事件流。
 - **VS Code 扩展**——为 Agent 执行提供动态编辑器上下文（当前编辑器、打开的标签页、诊断信息）。
 
@@ -191,7 +191,7 @@ Wasm 同时支持核心模块与组件模型，可使用 Rust、Go 或 Python �
 │       ├── wf-server/       # HTTP 传输层
 │       ├── wf-runtime/      # 运行时引导
 │       ├── debugger/        # 执行调试
-│       ├── cli/             # 无头、轻量、完整 TUI、共享逻辑、示例
+│       ├── cli/             # 无头、完整 TUI、共享逻辑、示例
 │       └── tui/             # 底层终端构建块
 ├── apps/
 │   ├── web-app/             # SvelteKit Web 前端

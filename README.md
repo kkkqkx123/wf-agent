@@ -102,7 +102,7 @@ The workspace is organized into four layers. Each layer depends only on layers b
 | **Engine** | `wf-tools`, `wf-resource`, `wf-execution-shared`, `wf-agent`, `wf-workflow` | Tool execution and MCP, resource registries and rendering, shared execution infrastructure, agent loop engine, workflow engine |
 | **App** | `wf-api`, `wf-server`, `wf-runtime`, `debugger`, CLI crates, TUI crates | Application facade, HTTP transport, runtime bootstrap, debugging, and user interfaces |
 
-The app layer groups frontends under `cli/` and low-level terminal building blocks under `tui/`, allowing the full TUI (`wf-tui`) and the lightweight TUI (`wf-mini`) to reuse the same components.
+The app layer groups frontends under `cli/` and low-level terminal building blocks under `tui/`, allowing the full TUI (`wf-tui`) to reuse the shared components.
 
 ### Dependency Graph
 
@@ -120,7 +120,7 @@ engine:      wf-tools ← wf-resource ← wf-execution-shared ← wf-agent ← w
 
 app:         wf-api  wf-server  wf-runtime
 
-cli:         wf-cli-shared ← wf-headless / wf-mini / wf-tui ← wf-cli-demo
+cli:         wf-cli-shared ← wf-headless / wf-tui ← wf-cli-demo
 tui:         tui-clock ← tui-style ← tui-markdown
              tui-terminal → wf-cli-shared
              tui-core → tui-clock / tui-style / tui-markdown / tui-terminal / wf-api
@@ -171,7 +171,7 @@ Unknown strategies and missing gates fail closed. Strict mode rejects violations
 - **`wf-api`** — the application-facing facade. It holds the composition root (`ApiContext`) with engine handles, storage, event bus, metrics, LLM gateway, tool registry, sandbox, and live registries, and exposes functional APIs used by all frontends.
 - **`wf-server`** — a pure HTTP transport layer (axum) that maps requests onto `wf-api` calls. It provides a versioned REST surface, Server-Sent Events for execution and event streams, a WebSocket subscription endpoint, a Prometheus metrics endpoint, and middleware for logging, CORS, API-key authentication, and rate limiting.
 - **`wf-runtime`** — bootstraps the runtime: registries, storage, LLM, sandbox, and MCP wiring.
-- **CLI and TUI** — `wf-headless` for scripts and automation, `wf-mini` for a lightweight terminal interface, and `wf-tui` for the full ratatui interface. Execution tracking is unified across workflow and agent executions and supports blocking, foreground, and background modes.
+- **CLI and TUI** — `wf-headless` for scripts and automation and `wf-tui` for the full ratatui interface. Execution tracking is unified across workflow and agent executions and supports blocking, foreground, and background modes.
 - **Web app** — a SvelteKit frontend for workflow management, execution monitoring, agent interaction, resource management, and event streaming.
 - **VS Code extension** — contributes dynamic editor context (active editor, open tabs, diagnostics) to agent execution.
 
@@ -191,7 +191,7 @@ Unknown strategies and missing gates fail closed. Strict mode rejects violations
 │       ├── wf-server/       # HTTP transport layer
 │       ├── wf-runtime/      # runtime bootstrap
 │       ├── debugger/        # execution debugging
-│       ├── cli/             # headless, mini, full TUI, shared logic, demos
+│       ├── cli/             # headless, full TUI, shared logic, demos
 │       └── tui/             # low-level terminal building blocks
 ├── apps/
 │   ├── web-app/             # SvelteKit web frontend

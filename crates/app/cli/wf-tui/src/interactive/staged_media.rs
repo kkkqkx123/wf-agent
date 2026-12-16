@@ -297,7 +297,7 @@ impl InteractiveController {
 
     /// Whether pasted text is solely stageable image references.
     /// Terminal drag-drop lands as path text; the shared quote-aware
-    /// parser lives in wf-cli-shared so mini stages pastes identically.
+    /// parser lives in wf-cli-shared.
     pub fn paste_image_specs(text: &str) -> Option<Vec<String>> {
         wf_cli_shared::paste_paths::paste_image_specs(text)
     }

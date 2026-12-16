@@ -71,7 +71,7 @@ pub struct RunOptions {
     /// Show usage lines on stderr (`--show-usage`).
     pub show_usage: bool,
     /// Show successful tool lifecycle lines on stderr. Failures always
-    /// show. Mirrors the mini `show_tools` master switch.
+    /// show.
     pub show_tools: bool,
     /// Return the execution id immediately through the server background
     /// endpoint instead of streaming to the terminal event (workflow only).

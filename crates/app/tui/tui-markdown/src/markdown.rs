@@ -37,7 +37,7 @@ pub mod render_options;
 pub mod stream;
 pub mod styled;
 
-pub use dialect::{has_reference_definition, has_table_risk, parser_options};
+pub use dialect::{has_reference_definition, parser_options};
 
 pub use stream::{
     settled_boundary, MarkdownFrame, MarkdownStream, ParseMetrics, DEFAULT_MAX_SOURCE_BYTES,

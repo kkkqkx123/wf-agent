@@ -3,7 +3,7 @@
 //!
 //! Precedence is explicit flag, then the positional directory, then the
 //! `WF_DIRECTORY` environment entry, then the process working directory.
-//! Every form (headless, mini, full TUI) resolves through here so local
+//! Every form (headless, full TUI) resolves through here so local
 //! affordances (prompt completion, mention scanning, keymap project layer)
 //! and the transmitted `x-wf-directory` header cannot disagree.
 //!

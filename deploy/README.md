@@ -90,7 +90,7 @@ deploy/
 
 1. 建系统用户/组 `wf`（shell 为 nologin，家目录在数据目录）。
 2. 建目录 `/etc/wf`、`/var/lib/wf`，属主 `wf:wf`，`0750`；umask 027。
-3. 装二进制：`wf-server` 必装；`INSTALL_CLI=yes` 时连带 `wf`、`wf-mini`、
+3. 装二进制：`wf-server` 必装；`INSTALL_CLI=yes` 时连带 `wf`、
    `wf-headless`、`wf-debug`。来源按 `BIN_SRC_DIR` → `./bin` →
    仓库 `target/release` → 当前目录 → 已安装路径查找；`FETCH=yes` 时先经
    `fetch-package.sh` 下载。`START_SERVICE=yes` 时缺失直接失败，否则仅警告。

@@ -1475,10 +1475,9 @@ pub fn slash_suggestions_with(typed: &str, limit: usize, plugins: &CommandRegist
 
 /// One plugin completion suggestion for the composer ghost line: the first
 /// source in merge order whose trigger prefix matches `buffer` wins, and
-/// ambiguous items resolve to their longest common prefix. Mirrors the
-/// `wf-mini` first-hit pipeline so both shells sort identically; every
-/// result is a strict prefix extension of `buffer`, and whitespace in the
-/// buffer disables completion so paths with spaces never half-complete.
+/// ambiguous items resolve to their longest common prefix. Every result is a
+/// strict prefix extension of `buffer`, and whitespace in the buffer disables
+/// completion so paths with spaces never half-complete.
 pub fn plugin_completion_suggestion(
     buffer: &str,
     sources: &[wf_types::cli::CliCompletionSource],
@@ -2214,7 +2213,7 @@ mod tests {
     }
 
     #[test]
-    fn plugin_completion_first_hit_matches_mini_order() {
+    fn plugin_completion_first_hit_follows_source_order() {
         let sources = vec![
             wf_types::cli::CliCompletionSource {
                 id: "review.paths".to_string(),

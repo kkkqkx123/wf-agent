@@ -1,5 +1,5 @@
 //! Transcript primitives shared by the TUI footer prompt view (inline form)
-//! and the full-screen TUI. Unrelated to the `wf-mini` binary.
+//! and the full-screen TUI.
 //!
 //! The core type is [`HistoryLine`]: it holds the **source text** (never a
 //! width-fixed render cache) so that `display_lines(width)` recomputes the

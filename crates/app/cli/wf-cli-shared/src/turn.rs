@@ -33,7 +33,7 @@ pub enum TurnKind {
     },
 }
 
-/// Parameters for a turn, shared between headless and mini forms.
+/// Parameters for a turn, shared by headless runs and the TUI.
 #[derive(Debug, Clone)]
 pub struct TurnParams {
     pub agent: Option<String>,
@@ -52,7 +52,7 @@ pub struct TurnParams {
     /// template declares one; empty maps skip that gate.
     pub context: serde_json::Map<String, Value>,
     /// Prior conversation seeding the run. Headless single-shot turns leave
-    /// this empty; the mini session fills it from its transcript.
+    /// this empty; interactive sessions fill it from their transcript.
     pub conversation: Vec<wf_types::message::Message>,
     pub kind: TurnKind,
 }

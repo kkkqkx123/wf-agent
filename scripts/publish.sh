@@ -71,7 +71,6 @@ CRATES=(
     "crates/app/debugger"
     # cli
     "crates/app/cli/wf-headless"
-    "crates/app/cli/wf-mini"
     "crates/app/cli/wf-tui"
     "crates/app/cli/wf-cli-demo"
 )

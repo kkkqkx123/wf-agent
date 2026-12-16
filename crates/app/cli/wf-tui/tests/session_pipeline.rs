@@ -9,7 +9,7 @@ use wf_tui::approval_overlay::ApprovalView;
 use wf_tui::footer::{Footer, FooterView};
 use wf_tui::keymap::KeymapContext;
 use wf_tui::question_overlay::QuestionView;
-use wf_tui::reducer::{MiniCommit, Phase, SessionReducer};
+use wf_tui::reducer::{SessionCommit, Phase, SessionReducer};
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::interaction::tool_approval::ToolApprovalRequestData;
 
@@ -86,11 +86,11 @@ fn markdown_script_reduces_to_text_and_completion() {
     let commits = reducer.push_batch(&markdown_script());
     assert!(commits.iter().any(|c| matches!(
         c,
-        MiniCommit::AssistantText { content } if content.contains("demo reply")
+        SessionCommit::AssistantText { content } if content.contains("demo reply")
     )));
     assert!(commits
         .iter()
-        .any(|c| matches!(c, MiniCommit::Completed { iterations: 1 })));
+        .any(|c| matches!(c, SessionCommit::Completed { iterations: 1 })));
     // After Completed the footer falls back to Idle.
     assert_eq!(reducer.footer().phase, Phase::Idle);
     assert!(reducer.footer().message_count > 0);
@@ -102,16 +102,16 @@ fn tool_script_reduces_tool_lifecycle() {
     let commits = reducer.push_batch(&tool_script());
     assert!(commits.iter().any(|c| matches!(
         c,
-        MiniCommit::ToolStart { tool_name } if tool_name == "list_files"
+        SessionCommit::ToolStart { tool_name } if tool_name == "list_files"
     )));
     assert!(commits.iter().any(|c| matches!(
         c,
-        MiniCommit::ToolEnd { tool_name, success, .. }
+        SessionCommit::ToolEnd { tool_name, success, .. }
             if tool_name == "list_files" && *success
     )));
     assert!(commits
         .iter()
-        .any(|c| matches!(c, MiniCommit::Completed { iterations: 2 })));
+        .any(|c| matches!(c, SessionCommit::Completed { iterations: 2 })));
 }
 
 #[test]

@@ -18,8 +18,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::display::MarkdownMode;
-
 /// Application configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -29,9 +27,6 @@ pub struct AppConfig {
     /// Terminal channel settings (clipboard copy target and terminal UX).
     #[serde(default)]
     pub terminal: TerminalConfig,
-    /// Mini interactive-form display settings.
-    #[serde(default)]
-    pub mini: MiniConfig,
     /// Tool-output detail settings shared by the TUI frontends.
     #[serde(default)]
     pub tool_output: ToolOutputFileConfig,
@@ -154,37 +149,6 @@ pub enum PasteModeName {
 pub enum CopyTargetName {
     Message,
     Code,
-}
-
-/// Mini display settings from the config file. Every field is optional so a
-/// missing file or missing key falls back to the built-in default; the
-/// resolution order is CLI flag, environment, config file, default.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct MiniConfig {
-    /// Assistant markdown presentation (`raw`, `plain`, `styled`).
-    #[serde(default)]
-    pub markdown: Option<MarkdownMode>,
-    /// Show reasoning deltas on stderr. Defaults to shown.
-    #[serde(default)]
-    pub show_reasoning: Option<bool>,
-    /// Show usage lines on stderr. Defaults to shown.
-    #[serde(default)]
-    pub show_usage: Option<bool>,
-    /// Show tool lifecycle lines on stderr. Defaults to shown; failures
-    /// are always shown regardless of this setting.
-    #[serde(default)]
-    pub show_tools: Option<bool>,
-    /// Approval prompt timeout in seconds. Defaults to 120 when unset.
-    #[serde(default)]
-    pub approval_timeout_secs: Option<u64>,
-    /// Maximum number of characters of a ghost suggestion that is painted
-    /// on the terminal before an ellipsis. Defaults to 30 when unset.
-    #[serde(default)]
-    pub suggestion_display_limit: Option<usize>,
-    /// Maximum number of prompt history entries retained in memory and on
-    /// disk tail. Defaults to 200 when unset.
-    #[serde(default)]
-    pub history_limit: Option<usize>,
 }
 
 /// Detail level name for the config file. Lowercase in TOML.

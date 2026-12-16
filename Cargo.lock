@@ -8809,12 +8809,9 @@ name = "wf-cli-demo"
 version = "0.1.0"
 dependencies = [
  "crossterm",
- "pulldown-cmark",
  "ratatui",
  "serde_json",
- "unicode-width",
  "wf-cli-shared",
- "wf-mini",
  "wf-tui",
  "wf-types",
 ]
@@ -9063,29 +9060,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "wf-common",
- "wf-types",
-]
-
-[[package]]
-name = "wf-mini"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "crossterm",
- "futures",
- "libc",
- "pulldown-cmark",
- "regex",
- "serde_json",
- "tokio",
- "tui-core",
- "tui-markdown",
- "tui-terminal",
- "unicode-width",
- "wf-cli-shared",
- "wf-client",
  "wf-common",
  "wf-types",
 ]

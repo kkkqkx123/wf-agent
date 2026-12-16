@@ -38,7 +38,7 @@ impl TerminalModes {
     /// Typical TUI inline session: inline viewport, no alt screen.
     /// Input capabilities stay off so the byte behavior matches the legacy
     /// baseline; callers opt in via [`Self::with_input_modes`].
-    pub const MINI: Self = Self {
+    pub const INLINE: Self = Self {
         raw: true,
         alt_screen: false,
         bracketed_paste: true,

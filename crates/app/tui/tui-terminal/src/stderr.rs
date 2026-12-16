@@ -165,7 +165,7 @@ mod tests {
             assert!(stderr_guard.is_suppressing());
 
             let mut guard = TerminalGuard::new(FakeControl::default());
-            guard.enter(TerminalModes::MINI).expect("enter works");
+            guard.enter(TerminalModes::INLINE).expect("enter works");
             guard
                 .with_restored(Some(&mut stderr_guard), || ())
                 .expect("window works");

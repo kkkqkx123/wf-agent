@@ -77,8 +77,8 @@ pub enum PendingWatchStep {
     Ready(Vec<Value>),
 }
 
-/// Event-driven pending-interaction watcher shared by headless runs, the
-/// mini approver and the TUI turn task.
+/// Event-driven pending-interaction watcher shared by headless runs and the
+/// TUI turn task.
 ///
 /// The watcher holds one `GET /api/v1/events/stream` subscription and only
 /// reads the pending list after a relevant bus event or a (re)connect.

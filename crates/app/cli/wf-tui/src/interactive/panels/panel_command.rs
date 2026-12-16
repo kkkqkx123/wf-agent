@@ -492,9 +492,9 @@ impl InteractiveController {
                 return Some(InteractiveAction::Continue);
             }
             "/context" => {
-                // Per-key edits mirror the mini session: whole-object
-                // replacement stays for copy flows, set/remove cover
-                // single entries. Edits apply to later turns only.
+                // Per-key edits: whole-object replacement stays for copy
+                // flows, set/remove cover single entries. Edits apply to
+                // later turns only.
                 let tokens: Vec<&str> = argument.split_whitespace().collect();
                 match tokens.as_slice() {
                     [] => {

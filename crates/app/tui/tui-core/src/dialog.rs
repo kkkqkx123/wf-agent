@@ -1,10 +1,10 @@
 //! Host-mediated dialogs for plugins: confirm, select, text input and multiline edit.
 //!
 //! A plugin describes the question as data; the shell presents it with its
-//! own widgets (`wf-tui`), the stdin line reader (`wf-mini`) or the
-//! structured stdio protocol (`wf-headless`) and returns the answer.
-//! Sandboxed backends never touch the terminal directly, and every prompt
-//! fails closed on timeout or EOF so a missing answer never hangs a turn.
+//! own widgets (`wf-tui`) or the structured stdio protocol (`wf-headless`)
+//! and returns the answer. Sandboxed backends never touch the terminal
+//! directly, and every prompt fails closed on timeout or EOF so a missing
+//! answer never hangs a turn.
 
 use serde::{Deserialize, Serialize};
 
@@ -37,8 +37,8 @@ pub enum DialogRequest {
         secret: bool,
     },
     /// Multiline edit; `initial` prefills the buffer, `language` hints
-    /// syntax highlighting where the shell can. Headless and mini shells
-    /// degrade to a single-line answer without hanging the turn.
+    /// syntax highlighting where the shell can. Headless shells degrade to
+    /// a single-line answer without hanging the turn.
     Edit {
         title: String,
         message: String,
@@ -72,44 +72,6 @@ pub fn dialog_title(request: &DialogRequest) -> &str {
         | DialogRequest::Select { title, .. }
         | DialogRequest::Input { title, .. }
         | DialogRequest::Edit { title, .. } => title,
-    }
-}
-
-/// One-line stderr prompt text for the mini shell: title, message and the
-/// expected answer shape. The host owns focus; this text never executes.
-pub fn mini_prompt_text(request: &DialogRequest, timeout_secs: u64) -> String {
-    match request {
-        DialogRequest::Confirm { title, message, .. } => {
-            format!("{title}: {message} [y/N] (default N, {timeout_secs}s timeout)")
-        }
-        DialogRequest::Select {
-            title,
-            message,
-            options,
-        } => {
-            let mut line = format!("{title}: {message}");
-            for (index, option) in options.iter().enumerate() {
-                line.push_str(&format!(" [{}] {option}", index + 1));
-            }
-            line.push_str(" (reply number)");
-            line
-        }
-        DialogRequest::Input {
-            title,
-            message,
-            placeholder,
-            ..
-        } => {
-            let hint = placeholder.as_deref().unwrap_or("");
-            if hint.is_empty() {
-                format!("{title}: {message}")
-            } else {
-                format!("{title}: {message} ({hint})")
-            }
-        }
-        DialogRequest::Edit { title, message, .. } => {
-            format!("{title}: {message} (single line; empty cancels)")
-        }
     }
 }
 
@@ -263,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn mini_prompts_name_the_permission_on_denial() {
+    fn denial_names_the_permission_and_plugin() {
         assert!(deny_dialog_without_permission("review.bot").contains("review.bot"));
         assert!(deny_dialog_without_permission("review.bot").contains(dialog_permission_id()));
         let confirm = DialogRequest::Confirm {
@@ -271,7 +233,6 @@ mod tests {
             message: "delete?".to_string(),
             danger: false,
         };
-        assert!(mini_prompt_text(&confirm, 5).contains("[y/N]"));
         assert_eq!(dialog_title(&confirm), "rm?");
     }
 }

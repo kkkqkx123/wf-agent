@@ -39,7 +39,7 @@
 | `WF_KEYWORD_*` | keyword 索引的启用、后端、路径、分词器、ES 连接与批量参数 |
 | `WF_BACKEND_*` | 后端注册、探测、备份与远端地址；`WF_BACKEND_REMOTE_API_KEY` 只从环境读取 |
 | `WF_REMOTE`、`WF_REMOTE_TUNNEL_PORT`、`WF_API_KEY` | CLI 远端连接配置 |
-| `WF_MINI_*`、`WF_TUI_*`、`WF_REASONING`、`WF_USAGE`、`WF_QUIET_TOOLS`、`CLI_OUTPUT_FORMAT` | CLI/TUI 显示、历史、审批超时、动画与输出模式 |
+| `WF_TUI_*`、`WF_REASONING`、`WF_USAGE`、`WF_QUIET_TOOLS`、`CLI_OUTPUT_FORMAT` | CLI/TUI 显示、审批超时、动画与输出模式 |
 | `WF_PLUGIN_*` | 插件扫描路径、工件与启用开关 |
 
 具体变量名以各模块中的常量定义为准；没有对应文件字段的纯前端旋钮不进入基础设施装配链。

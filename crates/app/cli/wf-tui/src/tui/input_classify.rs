@@ -392,15 +392,11 @@ pub(crate) fn load_theme_choice() -> Option<crate::app_config::ThemeChoice> {
 }
 
 #[allow(dead_code)]
-/// Best-effort approval timeout from behavior config or mini config.
+/// Best-effort approval timeout from behavior config.
 pub(crate) fn load_approval_timeout_secs() -> Option<u64> {
     let path = crate::app_config::config_file_path()?;
     let manager = crate::app_config::ConfigManager::load(&path).ok()?;
-    manager
-        .config()
-        .behavior
-        .approval_timeout_secs
-        .or(manager.config().mini.approval_timeout_secs)
+    manager.config().behavior.approval_timeout_secs
 }
 
 pub(super) fn map_key(key: crossterm::event::KeyEvent) -> Key {

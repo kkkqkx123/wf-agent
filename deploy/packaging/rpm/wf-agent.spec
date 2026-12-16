@@ -42,7 +42,6 @@ fi
 %dir %attr(0750,wf,wf) /var/lib/wf
 %{_bindir}/wf-server
 %{_bindir}/wf
-%{_bindir}/wf-mini
 %{_bindir}/wf-headless
 %{_bindir}/wf-debug
 /usr/share/wf/web
@@ -51,6 +50,6 @@ fi
 
 %changelog
 * Sat Nov 07 2026 wf-agent Contributors <wf-agent@example.com> - 0.1.0-1
-- Ship wf-server plus the wf/wf-mini/wf-headless/wf-debug CLIs, the web
+- Ship wf-server plus the wf/wf-headless/wf-debug CLIs, the web
   static dir, deploy templates and the managed-config render script.
 - Managed config is rendered on first install, never overwritten.

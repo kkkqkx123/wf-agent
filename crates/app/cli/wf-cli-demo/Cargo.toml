@@ -4,14 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Demo examples for wf-agent CLI implementations (headless, mini, full TUI)"
+description = "Demo examples for wf-agent CLI implementations (headless, full TUI)"
 
 [dependencies]
 crossterm.workspace = true
 ratatui.workspace = true
-pulldown-cmark.workspace = true
-unicode-width.workspace = true
-wf-mini = { version = "0.1.0", path = "../wf-mini" }
 wf-types = { workspace = true }
 serde_json.workspace = true
 wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
@@ -82,26 +79,6 @@ path = "examples/tui/tool_compact_showcase.rs"
 [[example]]
 name = "tui_extension_slots_showcase"
 path = "examples/tui/extension_slots_showcase.rs"
-
-[[example]]
-name = "mini_markdown"
-path = "examples/mini/markdown.rs"
-
-[[example]]
-name = "mini_stream"
-path = "examples/mini/stream.rs"
-
-[[example]]
-name = "mini_turn"
-path = "examples/mini/turn.rs"
-
-[[example]]
-name = "mini_input"
-path = "examples/mini/input.rs"
-
-[[example]]
-name = "mini_session"
-path = "examples/mini/session.rs"
 
 [[example]]
 name = "headless_formats"

@@ -272,7 +272,7 @@ pub async fn replay_scrollack_page(
 
 /// Find the most recent session id (by start time descending). Considers
 /// completed, failed, running and any status, live and persisted. Scoped
-/// to the handle's workspace directory, like the mini resume path.
+/// to the handle's workspace directory.
 pub async fn latest_session_id(client: &WfClient) -> CliResult<Option<String>> {
     if let Ok(value) = client
         .get_json::<serde_json::Value>(

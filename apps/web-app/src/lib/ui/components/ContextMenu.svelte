@@ -78,7 +78,7 @@
 	role="menu"
 	aria-label={title}
 	tabindex={-1}
-	class="fixed z-50 w-52 surface-float p-1 outline-none"
+	class="fixed z-50 w-52 surface-float p-1 outline-none select-none"
 	style:left={`${Math.max(4, Math.min(x, window.innerWidth - 216))}px`}
 	style:top={`${Math.max(4, Math.min(y, window.innerHeight - 40 - items.length * 32))}px`}
 	onkeydown={onKey}

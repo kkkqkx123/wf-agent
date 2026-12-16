@@ -55,7 +55,7 @@
 {#snippet diagram(box: typeof PREVIEW_BOX, interactive: boolean)}
 	<svg
 		viewBox={`0 0 ${layout.width} ${layout.height}`}
-		{...interactive ? {} : { class: 'h-24 w-44' }}
+		{...interactive ? { class: 'select-none' } : { class: 'h-24 w-44 select-none' }}
 		{...interactive ? { width: layout.width * zoom, height: layout.height * zoom } : {}}
 		role="img"
 		aria-label={interactive ? t('chat.treeCanvas.treeLabel') : t('chat.treeCanvas.previewLabel')}

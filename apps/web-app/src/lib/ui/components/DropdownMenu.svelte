@@ -134,7 +134,7 @@
 					disabled={item.disabled}
 					onclick={() => select(item)}
 					class={cn(
-						'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors disabled:opacity-50',
+						'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left select-none transition-colors disabled:opacity-50',
 						item.danger
 							? 'text-destructive hover:bg-destructive/10'
 							: 'text-foreground hover:bg-[hsl(var(--state-hover))]',

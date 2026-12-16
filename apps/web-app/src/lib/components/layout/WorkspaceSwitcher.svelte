@@ -150,7 +150,7 @@
 			aria-expanded={open}
 			title={triggerTitle || t('layout.sidebar.switchWorkspace')}
 			class={cn(
-				'flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors',
+				'flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left select-none transition-colors',
 				open
 					? 'border-primary/40 bg-[hsl(var(--state-selected))]'
 					: 'border-border bg-card/40 hover:bg-[hsl(var(--state-hover))]',
@@ -193,7 +193,7 @@
 				<p class="rounded-md border border-warning/40 bg-warning/10 p-2 text-caption text-warning">
 					{t('layout.sidebar.pinnedWorkspace')}
 				</p>
-				<p class="truncate font-mono text-caption text-foreground" title={pinned}>{pinned}</p>
+				<p class="truncate font-mono text-caption text-foreground select-text" title={pinned}>{pinned}</p>
 			{:else}
 				<Input
 					bind:value={dirInput}
@@ -203,9 +203,9 @@
 					onkeydown={onInputKeydown}
 				/>
 				{#if dirError}
-					<p class="text-caption text-destructive">{dirError}</p>
+					<p class="text-caption text-destructive select-text">{dirError}</p>
 				{/if}
-				<p class="text-caption text-muted-foreground">
+				<p class="text-caption text-muted-foreground select-text">
 					{#if dirKnown}
 						{#if allowedRoots !== null && allowedRoots.length > 0}
 							{t('layout.sidebar.allowedRoots', { roots: allowedRoots.join(', ') })}

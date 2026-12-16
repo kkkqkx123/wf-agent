@@ -28,7 +28,7 @@
 </script>
 
 <header
-	class="frost flex h-12 shrink-0 cursor-default items-center gap-2 border-b border-border px-3 select-none"
+	class="frost flex h-12 shrink-0 cursor-default items-center gap-2 border-b border-border px-3"
 >
 	<IconButton
 		icon="menu"
@@ -39,7 +39,7 @@
 
 	<nav
 		aria-label={t('layout.topbar.breadcrumb')}
-		class="flex min-w-0 items-center gap-1.5 text-body"
+		class="flex min-w-0 items-center gap-1.5 text-body select-none"
 	>
 		{#if activeGroup}
 			<span class="truncate text-muted-foreground">{activeGroup.label()}</span>

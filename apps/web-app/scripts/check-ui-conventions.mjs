@@ -29,6 +29,35 @@ const OWNERS = new Set([
 	'src/lib/components/layout/PageState.svelte',
 ]);
 
+/** Files that own text-selection semantics: shared atoms, pure shell
+ * chrome, floating layers, dialog and sheet frames, canvas and SVG
+ * surfaces, and the diff / JSON-editor gutters. Pages and domain
+ * components must not add selection classes of their own. */
+const SELECTION_OWNERS = new Set([
+	'src/lib/ui/components/DataTable.svelte',
+	'src/lib/ui/components/Dialog.svelte',
+	'src/lib/ui/components/DiffView.svelte',
+	'src/lib/ui/components/DropdownMenu.svelte',
+	'src/lib/ui/components/FloatingPanel.svelte',
+	'src/lib/ui/components/JsonEditor.svelte',
+	'src/lib/ui/components/Segmented.svelte',
+	'src/lib/ui/components/Select.svelte',
+	'src/lib/ui/components/Sheet.svelte',
+	'src/lib/ui/components/ContextMenu.svelte',
+	'src/lib/components/layout/AppShell.svelte',
+	'src/lib/components/layout/CommandPalette.svelte',
+	'src/lib/components/layout/Sidebar.svelte',
+	'src/lib/components/layout/StatusBar.svelte',
+	'src/lib/components/layout/TopBar.svelte',
+	'src/lib/components/layout/WorkspaceSwitcher.svelte',
+	'src/lib/components/chat/ChatSessionRail.svelte',
+	'src/lib/components/chat/TreeCanvas.svelte',
+	'src/lib/components/domain/GraphCanvas.svelte',
+	'src/lib/components/domain/GraphOverview.svelte',
+	'src/lib/components/domain/git/GitStatusBar.svelte',
+	'src/lib/components/domain/ide/IdeStatusBar.svelte',
+]);
+
 /** Raw elements that are the deliberate core of a bespoke widget. */
 const EXEMPT = new Map([
 	[
@@ -59,6 +88,11 @@ const LINE_RULES = [
 		owner: 'the page shell',
 		pattern: /\b(page-container|page-content|page-body)\b/,
 		routesOnly: true,
+	},
+	{
+		owner: 'the shared chrome and atom selection rules',
+		pattern: /\b(select-none|select-text|select-all|select-auto)\b|user-select\s*:/,
+		selectionOwned: true,
 	},
 ];
 
@@ -108,6 +142,7 @@ for (const file of walk(srcDir)) {
 	source.split('\n').forEach((line, index) => {
 		for (const rule of LINE_RULES) {
 			if (rule.routesOnly && !isRoute) continue;
+			if (rule.selectionOwned && SELECTION_OWNERS.has(rel)) continue;
 			const match = rule.pattern.exec(line);
 			if (!match) continue;
 			errors += 1;

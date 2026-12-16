@@ -1115,7 +1115,7 @@
 	role="application"
 	aria-label={t('domain.canvas.workspace')}
 	style:--canvas-zoom-compensation={String(zoomCompensation)}
-	class={cn('relative overflow-hidden rounded-lg border border-border bg-muted/30', className)}
+	class={cn('relative overflow-hidden rounded-lg border border-border bg-muted/30 select-none', className)}
 	oncontextmenu={(event) => event.preventDefault()}
 	onpointermove={reportCursorMove}
 >

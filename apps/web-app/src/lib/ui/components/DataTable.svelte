@@ -80,6 +80,12 @@
 	);
 
 	function selectRow(row: T): void {
+		// A finished text drag inside a cell keeps its selection; releasing
+		// the pointer over the row must not also trigger the row action.
+		if (typeof document !== 'undefined') {
+			const selection = document.getSelection?.();
+			if (selection && !selection.isCollapsed) return;
+		}
 		onrowclick?.(row);
 	}
 
@@ -106,7 +112,7 @@
 							scope="col"
 							style:width={column.width}
 							class={cn(
-								'px-3 py-2 text-micro font-medium uppercase tracking-wide text-muted-foreground',
+								'px-3 py-2 text-micro font-medium uppercase tracking-wide text-muted-foreground select-none',
 								ALIGN[column.align ?? 'left'],
 								active && 'bg-card',
 							)}
@@ -225,7 +231,7 @@
 		<dl class="mt-1.5 space-y-1">
 			{#each detailColumns as column (column.key)}
 				<div class="flex items-baseline justify-between gap-3">
-					<dt class="shrink-0 text-micro text-muted-foreground">
+					<dt class="shrink-0 text-micro text-muted-foreground select-none">
 						{column.header}
 					</dt>
 					<dd class={cn('min-w-0 text-right text-caption', column.cellClass)}>

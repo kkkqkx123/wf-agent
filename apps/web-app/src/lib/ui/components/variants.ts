@@ -4,7 +4,7 @@ import { cn } from '../cn';
 export type Size = 'sm' | 'md' | 'lg';
 
 const BASE_FOCUS =
-	'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
+	'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors select-none duration-150 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
 
 const BUTTON_VARIANT = {
 	default: 'bg-primary text-primary-foreground hover:bg-primary/90',
@@ -52,14 +52,14 @@ export type BadgeVariant = keyof typeof BADGE_VARIANT;
 
 export function badgeClass(variant: BadgeVariant = 'neutral', extra?: string): string {
 	return cn(
-		'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro leading-5 font-medium whitespace-nowrap',
+		'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro leading-5 font-medium whitespace-nowrap select-none',
 		BADGE_VARIANT[variant],
 		extra,
 	);
 }
 
 export const INPUT_BASE =
-	'w-full rounded-md border border-input bg-card px-2.5 text-body text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60';
+	'w-full rounded-md border border-input bg-card px-2.5 text-body text-foreground select-text placeholder:text-muted-foreground transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
  * Radius convention. Panels and floating layers use rounded-lg, controls

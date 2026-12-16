@@ -85,7 +85,7 @@
 			)}
 		>
 			{#if title}
-				<header class="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+				<header class="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5 select-none">
 					<h2 id={`${titleId}-title`} class="truncate text-title font-semibold">
 						{title}
 					</h2>
@@ -101,7 +101,7 @@
 				{@render children()}
 			</div>
 			{#if footer}
-				<footer class="flex items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+				<footer class="flex items-center justify-end gap-2 border-t border-border px-4 py-2.5 select-none">
 					{@render footer()}
 				</footer>
 			{/if}

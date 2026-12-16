@@ -12,7 +12,7 @@
 </script>
 
 <div
-	class="flex flex-wrap items-center gap-x-3 gap-y-1 border border-border bg-card px-2 py-1 font-mono text-micro"
+	class="flex flex-wrap items-center gap-x-3 gap-y-1 border border-border bg-card px-2 py-1 font-mono text-micro select-none"
 	role="status"
 	aria-label={t('domain.git.keyHints')}
 >

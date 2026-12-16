@@ -70,7 +70,7 @@
 				onclick={() => select(item.id)}
 				onkeydown={onKeyDown}
 				class={cn(
-					'relative inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors duration-150',
+					'relative inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium select-none transition-colors duration-150',
 					size === 'sm'
 						? 'h-[var(--control-h-sm)] text-small'
 						: 'h-[var(--control-h-md)] text-body',

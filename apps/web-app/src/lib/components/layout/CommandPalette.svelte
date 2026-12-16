@@ -534,7 +534,7 @@
 			/>
 		</div>
 
-		<div class="mt-2 max-h-80 overflow-y-auto">
+		<div class="mt-2 max-h-80 overflow-y-auto select-none">
 			{#if flat.length === 0}
 				<p class="px-2 py-6 text-center text-caption text-muted-foreground">
 					{commandMode

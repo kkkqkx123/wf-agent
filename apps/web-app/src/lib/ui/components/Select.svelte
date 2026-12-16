@@ -44,7 +44,7 @@
 		bind:value
 		onchange={() => onchange?.(value)}
 		class={cn(
-			'w-full appearance-none rounded-md border border-input bg-card pl-2.5 pr-7 text-body text-foreground transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60',
+			'w-full appearance-none rounded-md border border-input bg-card pl-2.5 pr-7 text-body text-foreground select-text transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60',
 			size === 'sm' ? 'h-[var(--control-h-sm)] text-small' : 'h-[var(--control-h-md)]',
 		)}
 		{...rest}

@@ -161,7 +161,7 @@
 		{role}
 		aria-label={ariaLabel}
 		data-floating-panel={side}
-		class={cn('animate-panel-in fixed overflow-hidden surface-float text-body', className)}
+		class={cn('animate-panel-in fixed overflow-hidden surface-float text-body select-none', className)}
 		style:top="{top}px"
 		style:left="{left}px"
 		style:width

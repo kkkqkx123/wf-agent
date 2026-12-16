@@ -106,7 +106,7 @@
 	<div class="min-h-0 overflow-hidden rounded-lg border border-border bg-muted/30">
 		<svg
 			{viewBox}
-			class="block h-64 w-full"
+			class="block h-64 w-full select-none"
 			preserveAspectRatio="xMidYMid meet"
 			role="img"
 			aria-label={t('domain.graph.overview')}

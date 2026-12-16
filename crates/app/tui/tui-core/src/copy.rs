@@ -7,7 +7,7 @@
 //! [`resolve_copy_text`]) is a pure function over source text, so every
 //! branch is unit-testable without a terminal.
 
-use tui_terminal::capabilities::{osc52_override, TerminalCapabilities};
+use tui_terminal::capabilities::{TerminalCapabilities, osc52_override};
 
 /// Default copy target from configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,7 +15,7 @@ pub enum CopyDefaultTarget {
     /// The whole last assistant message.
     #[default]
     Message,
-    /// The last fenced code block of the last assistant message.
+    /// The last fenced code block of the transcript.
     Code,
 }
 
@@ -157,56 +157,22 @@ pub fn success_notice(label: &str, text: &str) -> String {
     format!("copied {label} ({lines} lines / {chars} chars)")
 }
 
-/// One scrollback row for assistant-segment extraction. The caller maps
-/// its own line roles onto `is_assistant` so this crate never imports
-/// transcript types.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CopySourceLine {
-    pub text: String,
-    pub is_assistant: bool,
-}
-
-impl CopySourceLine {
-    pub fn assistant(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_assistant: true,
-        }
-    }
-
-    pub fn other(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_assistant: false,
-        }
-    }
-}
-
-/// Extract the last contiguous assistant segment, joined by newlines.
-/// Returns `None` when no assistant row exists.
-pub fn last_assistant_text(lines: &[CopySourceLine]) -> Option<String> {
-    let last = lines.iter().rposition(|line| line.is_assistant)?;
-    let mut start = last;
-    while start > 0 && lines[start - 1].is_assistant {
-        start -= 1;
-    }
-    Some(
-        lines[start..=last]
-            .iter()
-            .map(|line| line.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
-}
-
-/// Explicit copy target: the `message` / `code [N]` / `all` / `id` family.
+/// Explicit copy target: the `message` / `code` / `tool` / `user` /
+/// `reasoning` family, each counting from the end of the transcript
+/// (`from_end` 1 is the most recent entry), plus `all` and `id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyTargetSpec {
-    /// The whole last assistant message.
-    Message,
-    /// One fenced code block (`None` is the last block).
-    Code { index: Option<u32> },
-    /// Every fenced code block, joined by a blank line.
+    /// The `from_end`-th assistant message.
+    Message { from_end: u32 },
+    /// The `from_end`-th fenced code block of the whole transcript.
+    Code { from_end: u32 },
+    /// The `from_end`-th copyable tool output.
+    Tool { from_end: u32 },
+    /// The `from_end`-th user prompt.
+    User { from_end: u32 },
+    /// The `from_end`-th contiguous reasoning segment.
+    Reasoning { from_end: u32 },
+    /// Every fenced code block of the last message, joined by a blank line.
     All,
     /// The session / execution identifier.
     Id,
@@ -220,39 +186,63 @@ pub fn spec_or_default(
     let trimmed = arg.trim();
     if trimmed.is_empty() {
         return Ok(match default {
-            CopyDefaultTarget::Message => CopyTargetSpec::Message,
-            CopyDefaultTarget::Code => CopyTargetSpec::Code { index: None },
+            CopyDefaultTarget::Message => CopyTargetSpec::Message { from_end: 1 },
+            CopyDefaultTarget::Code => CopyTargetSpec::Code { from_end: 1 },
         });
     }
     parse_explicit_spec(trimmed)
 }
 
-/// Parse an explicit `/copy` argument.
+/// Parse an explicit `/copy` argument: a kind word plus an optional
+/// from-end count (`message`, `code 2`, `tool`, `user`, `reasoning`,
+/// `all`, `id`). A count of zero or any extra token is unknown.
 pub fn parse_explicit_spec(arg: &str) -> Result<CopyTargetSpec, CopyResolveError> {
-    let trimmed = arg.trim();
-    if trimmed.eq_ignore_ascii_case("message") || trimmed.eq_ignore_ascii_case("msg") {
-        return Ok(CopyTargetSpec::Message);
+    let mut parts = arg.trim().split_whitespace();
+    let Some(kind) = parts.next() else {
+        return Err(CopyResolveError::UnknownTarget);
+    };
+    let rest: Vec<&str> = parts.collect();
+    let from_end = || -> Result<u32, CopyResolveError> {
+        match rest.as_slice() {
+            [] => Ok(1),
+            [num] => num
+                .parse::<u32>()
+                .ok()
+                .filter(|count| *count >= 1)
+                .ok_or(CopyResolveError::UnknownTarget),
+            _ => Err(CopyResolveError::UnknownTarget),
+        }
+    };
+    if kind.eq_ignore_ascii_case("message") || kind.eq_ignore_ascii_case("msg") {
+        return Ok(CopyTargetSpec::Message {
+            from_end: from_end()?,
+        });
     }
-    if trimmed.eq_ignore_ascii_case("all") {
+    if kind.eq_ignore_ascii_case("code") {
+        return Ok(CopyTargetSpec::Code {
+            from_end: from_end()?,
+        });
+    }
+    if kind.eq_ignore_ascii_case("tool") {
+        return Ok(CopyTargetSpec::Tool {
+            from_end: from_end()?,
+        });
+    }
+    if kind.eq_ignore_ascii_case("user") {
+        return Ok(CopyTargetSpec::User {
+            from_end: from_end()?,
+        });
+    }
+    if kind.eq_ignore_ascii_case("reasoning") {
+        return Ok(CopyTargetSpec::Reasoning {
+            from_end: from_end()?,
+        });
+    }
+    if rest.is_empty() && kind.eq_ignore_ascii_case("all") {
         return Ok(CopyTargetSpec::All);
     }
-    if trimmed.eq_ignore_ascii_case("id") {
+    if rest.is_empty() && kind.eq_ignore_ascii_case("id") {
         return Ok(CopyTargetSpec::Id);
-    }
-    if trimmed.eq_ignore_ascii_case("code") {
-        return Ok(CopyTargetSpec::Code { index: None });
-    }
-    let mut parts = trimmed.split_whitespace();
-    if let Some(first) = parts.next() {
-        if first.eq_ignore_ascii_case("code") {
-            if let Some(num) = parts.next() {
-                if parts.next().is_none() {
-                    if let Ok(index) = num.parse::<u32>() {
-                        return Ok(CopyTargetSpec::Code { index: Some(index) });
-                    }
-                }
-            }
-        }
     }
     Err(CopyResolveError::UnknownTarget)
 }
@@ -262,12 +252,22 @@ pub fn parse_explicit_spec(arg: &str) -> Result<CopyTargetSpec, CopyResolveError
 pub enum CopyResolveError {
     /// No assistant row in the scrollback.
     NoAssistantMessage,
-    /// The last message holds only whitespace.
+    /// The selected entry holds only whitespace.
     EmptyReply,
-    /// The last message holds no fenced code blocks.
+    /// The transcript holds no fenced code blocks.
     NoCodeBlocks,
-    /// `code N` outside `1..=total`.
-    IndexOutOfRange { requested: u32, total: usize },
+    /// No copyable tool output in this view.
+    NoToolOutput,
+    /// No user prompt in the scrollback.
+    NoUserPrompt,
+    /// No reasoning segment in this view.
+    NoReasoning,
+    /// From-end count outside `1..=total` for its kind.
+    OutOfRange {
+        kind: &'static str,
+        requested: u32,
+        total: usize,
+    },
     /// Unparseable `/copy` argument.
     UnknownTarget,
     /// `id` with no session attached yet.
@@ -279,97 +279,215 @@ impl CopyResolveError {
     pub fn notice(&self) -> String {
         match self {
             CopyResolveError::NoAssistantMessage => "copy: no assistant message yet".to_string(),
-            CopyResolveError::EmptyReply => "copy: last reply is empty".to_string(),
-            CopyResolveError::NoCodeBlocks => {
-                "copy: no code blocks in the last message".to_string()
+            CopyResolveError::EmptyReply => "copy: that entry is empty".to_string(),
+            CopyResolveError::NoCodeBlocks => "copy: no code blocks in the transcript".to_string(),
+            CopyResolveError::NoToolOutput => {
+                "copy: no tool output recorded in this view".to_string()
             }
-            CopyResolveError::IndexOutOfRange { requested, total } => {
-                format!("copy: code block {requested} out of range (1..={total})")
+            CopyResolveError::NoUserPrompt => "copy: no user prompt yet".to_string(),
+            CopyResolveError::NoReasoning => "copy: no reasoning recorded in this view".to_string(),
+            CopyResolveError::OutOfRange {
+                kind,
+                requested,
+                total,
+            } => {
+                format!("copy: {kind} {requested} out of range (1..={total})")
             }
             CopyResolveError::UnknownTarget => {
-                "copy: unknown target (message | code [N] | all | id)".to_string()
+                "copy: unknown target (message | code | tool | user | reasoning | all | id) [N]"
+                    .to_string()
             }
             CopyResolveError::NoSessionId => "copy: no session id yet".to_string(),
         }
     }
 }
 
-/// Extract fenced code blocks from markdown: an opening fence starts a
-/// block, its closing fence ends it, and a trailing unclosed fence still
-/// counts so partial streams stay copyable.
-pub fn extract_code_blocks(markdown: &str) -> Vec<String> {
+/// One fenced code block plus the inclusive source-line range it spans
+/// (opening fence line to closing fence line, or to the last line for an
+/// unclosed trailing fence). Line indices count `markdown.lines()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeBlockSpan {
+    pub text: String,
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+/// Extract fenced code blocks with their source-line spans: an opening
+/// fence starts a block, its closing fence ends it, and a trailing
+/// unclosed fence still counts so partial streams stay copyable.
+pub fn extract_code_blocks_with_lines(markdown: &str) -> Vec<CodeBlockSpan> {
     let mut blocks = Vec::new();
-    let mut current: Option<Vec<&str>> = None;
-    for line in markdown.lines() {
+    let mut current: Option<(usize, Vec<&str>)> = None;
+    let mut last_line = 0usize;
+    for (index, line) in markdown.lines().enumerate() {
+        last_line = index;
         if line.trim_start().starts_with("```") {
-            if let Some(body) = current.take() {
-                blocks.push(body.join("\n"));
+            if let Some((start_line, body)) = current.take() {
+                blocks.push(CodeBlockSpan {
+                    text: body.join("\n"),
+                    start_line,
+                    end_line: index,
+                });
             } else {
-                current = Some(Vec::new());
+                current = Some((index, Vec::new()));
             }
-        } else if let Some(body) = current.as_mut() {
+        } else if let Some((_, body)) = current.as_mut() {
             body.push(line);
         }
     }
-    if let Some(body) = current.take() {
-        blocks.push(body.join("\n"));
+    if let Some((start_line, body)) = current.take() {
+        blocks.push(CodeBlockSpan {
+            text: body.join("\n"),
+            start_line,
+            end_line: last_line,
+        });
     }
     blocks
 }
 
-/// Resolve a target against the already-extracted last message text and
-/// session id. The caller owns scrollback extraction; this stays pure.
-pub fn resolve_copy_text(
+/// Extract fenced code blocks from markdown (texts only).
+pub fn extract_code_blocks(markdown: &str) -> Vec<String> {
+    extract_code_blocks_with_lines(markdown)
+        .into_iter()
+        .map(|span| span.text)
+        .collect()
+}
+
+/// Everything a copy resolution needs, extracted once from the
+/// transcript by the caller. Lists are oldest first; `tool_count`
+/// counts the copyable tool outputs in the same order the caller keeps
+/// their identities for server-side full-text fetches.
+#[derive(Debug, Default)]
+pub struct CopySources {
+    pub messages: Vec<String>,
+    pub code_blocks: Vec<String>,
+    pub tool_count: usize,
+    pub users: Vec<String>,
+    pub reasoning: Vec<String>,
+    pub session_id: Option<String>,
+}
+
+/// Outcome of resolving a target: ready clipboard text, or a tool
+/// output the caller must fetch in full before copying. `position` in
+/// the fetch variant indexes the caller's copyable-tool list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyResolution {
+    Ready { text: String, label: String },
+    ToolFetch { position: usize, label: String },
+}
+
+fn pick_from_end<'a>(
+    items: &'a [String],
+    from_end: u32,
+    kind: &'static str,
+    empty: CopyResolveError,
+) -> Result<(&'a String, usize), CopyResolveError> {
+    if items.is_empty() {
+        return Err(empty);
+    }
+    let total = items.len();
+    let requested = usize::try_from(from_end).unwrap_or(usize::MAX);
+    if requested == 0 || requested > total {
+        return Err(CopyResolveError::OutOfRange {
+            kind,
+            requested: from_end,
+            total,
+        });
+    }
+    let index = total - requested;
+    Ok((&items[index], index))
+}
+
+fn ready_entry(
+    items: &[String],
+    from_end: u32,
+    kind: &'static str,
+    label: &str,
+    empty: CopyResolveError,
+) -> Result<CopyResolution, CopyResolveError> {
+    let (text, _) = pick_from_end(items, from_end, kind, empty)?;
+    if text.trim().is_empty() {
+        return Err(CopyResolveError::EmptyReply);
+    }
+    Ok(CopyResolution::Ready {
+        text: text.clone(),
+        label: label.to_string(),
+    })
+}
+
+/// Resolve a target against extracted transcript sources. Pure: the
+/// caller owns scrollback extraction and any server fetches.
+pub fn resolve_copy(
     spec: CopyTargetSpec,
-    assistant_text: Option<&str>,
-    session_id: Option<&str>,
-) -> Result<(String, String), CopyResolveError> {
+    sources: &CopySources,
+) -> Result<CopyResolution, CopyResolveError> {
     match spec {
         CopyTargetSpec::Id => {
-            let id = session_id.unwrap_or("").trim();
+            let id = sources.session_id.as_deref().unwrap_or("").trim();
             if id.is_empty() {
                 return Err(CopyResolveError::NoSessionId);
             }
-            Ok((id.to_string(), "session id".to_string()))
+            Ok(CopyResolution::Ready {
+                text: id.to_string(),
+                label: "session id".to_string(),
+            })
         }
-        CopyTargetSpec::Message => {
-            let text = assistant_text.ok_or(CopyResolveError::NoAssistantMessage)?;
-            if text.trim().is_empty() {
-                return Err(CopyResolveError::EmptyReply);
-            }
-            Ok((text.to_string(), "message".to_string()))
+        CopyTargetSpec::Message { from_end } => ready_entry(
+            &sources.messages,
+            from_end,
+            "message",
+            "message",
+            CopyResolveError::NoAssistantMessage,
+        ),
+        CopyTargetSpec::Code { from_end } => {
+            let (text, index) = pick_from_end(
+                &sources.code_blocks,
+                from_end,
+                "code block",
+                CopyResolveError::NoCodeBlocks,
+            )?;
+            Ok(CopyResolution::Ready {
+                text: text.clone(),
+                label: format!("code block {}/{}", index + 1, sources.code_blocks.len()),
+            })
         }
-        CopyTargetSpec::Code { index } => {
-            let text = assistant_text.ok_or(CopyResolveError::NoAssistantMessage)?;
-            if text.trim().is_empty() {
-                return Err(CopyResolveError::EmptyReply);
-            }
-            let blocks = extract_code_blocks(text);
-            let total = blocks.len();
+        CopyTargetSpec::Tool { from_end } => {
+            let total = sources.tool_count;
             if total == 0 {
-                return Err(CopyResolveError::NoCodeBlocks);
+                return Err(CopyResolveError::NoToolOutput);
             }
-            match index {
-                None => blocks
-                    .into_iter()
-                    .last()
-                    .map_or(Err(CopyResolveError::NoCodeBlocks), |block| {
-                        Ok((block, format!("code block {total}/{total}")))
-                    }),
-                Some(requested) => {
-                    if requested == 0 || usize::try_from(requested).unwrap_or(usize::MAX) > total {
-                        return Err(CopyResolveError::IndexOutOfRange { requested, total });
-                    }
-                    let idx = usize::try_from(requested).unwrap_or(1).saturating_sub(1);
-                    Ok((
-                        blocks[idx].clone(),
-                        format!("code block {requested}/{total}"),
-                    ))
-                }
+            let requested = usize::try_from(from_end).unwrap_or(usize::MAX);
+            if requested == 0 || requested > total {
+                return Err(CopyResolveError::OutOfRange {
+                    kind: "tool output",
+                    requested: from_end,
+                    total,
+                });
             }
+            Ok(CopyResolution::ToolFetch {
+                position: total - requested,
+                label: "tool output".to_string(),
+            })
         }
+        CopyTargetSpec::User { from_end } => ready_entry(
+            &sources.users,
+            from_end,
+            "user prompt",
+            "user prompt",
+            CopyResolveError::NoUserPrompt,
+        ),
+        CopyTargetSpec::Reasoning { from_end } => ready_entry(
+            &sources.reasoning,
+            from_end,
+            "reasoning",
+            "reasoning",
+            CopyResolveError::NoReasoning,
+        ),
         CopyTargetSpec::All => {
-            let text = assistant_text.ok_or(CopyResolveError::NoAssistantMessage)?;
+            let text = sources
+                .messages
+                .last()
+                .ok_or(CopyResolveError::NoAssistantMessage)?;
             if text.trim().is_empty() {
                 return Err(CopyResolveError::EmptyReply);
             }
@@ -378,7 +496,10 @@ pub fn resolve_copy_text(
                 return Err(CopyResolveError::NoCodeBlocks);
             }
             let total = blocks.len();
-            Ok((blocks.join("\n\n"), format!("{total} code blocks")))
+            Ok(CopyResolution::Ready {
+                text: blocks.join("\n\n"),
+                label: format!("{total} code blocks"),
+            })
         }
     }
 }
@@ -477,9 +598,11 @@ mod tests {
 
     #[test]
     fn deny_and_success_notices() {
-        assert!(CopyDenyReason::Disabled
-            .notice()
-            .contains("WF_TUI_OSC52_CLIPBOARD"));
+        assert!(
+            CopyDenyReason::Disabled
+                .notice()
+                .contains("WF_TUI_OSC52_CLIPBOARD")
+        );
         assert_eq!(
             success_notice("message", "a\nb\nc"),
             "copied message (3 lines / 5 chars)"
@@ -487,42 +610,42 @@ mod tests {
     }
 
     #[test]
-    fn last_segment_covers_the_trailing_assistant_run() {
-        let lines = vec![
-            CopySourceLine::assistant("first"),
-            CopySourceLine::assistant("second"),
-            CopySourceLine::other("tool row"),
-            CopySourceLine::assistant("third"),
-            CopySourceLine::assistant("fourth"),
-        ];
-        assert_eq!(
-            last_assistant_text(&lines).as_deref(),
-            Some("third\nfourth")
-        );
-        let none: Vec<CopySourceLine> =
-            vec![CopySourceLine::other("x"), CopySourceLine::other("y")];
-        assert_eq!(last_assistant_text(&none), None);
-    }
-
-    #[test]
     fn spec_parsing_covers_the_family() {
         assert_eq!(
             spec_or_default("", CopyDefaultTarget::Message),
-            Ok(CopyTargetSpec::Message)
+            Ok(CopyTargetSpec::Message { from_end: 1 })
         );
         assert_eq!(
             spec_or_default("", CopyDefaultTarget::Code),
-            Ok(CopyTargetSpec::Code { index: None })
+            Ok(CopyTargetSpec::Code { from_end: 1 })
         );
-        assert_eq!(parse_explicit_spec("message"), Ok(CopyTargetSpec::Message));
-        assert_eq!(parse_explicit_spec("msg"), Ok(CopyTargetSpec::Message));
+        assert_eq!(
+            parse_explicit_spec("message"),
+            Ok(CopyTargetSpec::Message { from_end: 1 })
+        );
+        assert_eq!(
+            parse_explicit_spec("msg 2"),
+            Ok(CopyTargetSpec::Message { from_end: 2 })
+        );
         assert_eq!(
             parse_explicit_spec("code"),
-            Ok(CopyTargetSpec::Code { index: None })
+            Ok(CopyTargetSpec::Code { from_end: 1 })
         );
         assert_eq!(
             parse_explicit_spec("code 2"),
-            Ok(CopyTargetSpec::Code { index: Some(2) })
+            Ok(CopyTargetSpec::Code { from_end: 2 })
+        );
+        assert_eq!(
+            parse_explicit_spec("tool"),
+            Ok(CopyTargetSpec::Tool { from_end: 1 })
+        );
+        assert_eq!(
+            parse_explicit_spec("USER 3"),
+            Ok(CopyTargetSpec::User { from_end: 3 })
+        );
+        assert_eq!(
+            parse_explicit_spec("reasoning"),
+            Ok(CopyTargetSpec::Reasoning { from_end: 1 })
         );
         assert_eq!(parse_explicit_spec("all"), Ok(CopyTargetSpec::All));
         assert_eq!(parse_explicit_spec("id"), Ok(CopyTargetSpec::Id));
@@ -532,6 +655,18 @@ mod tests {
         );
         assert_eq!(
             parse_explicit_spec("code nope"),
+            Err(CopyResolveError::UnknownTarget)
+        );
+        assert_eq!(
+            parse_explicit_spec("code 0"),
+            Err(CopyResolveError::UnknownTarget)
+        );
+        assert_eq!(
+            parse_explicit_spec("code 1 extra"),
+            Err(CopyResolveError::UnknownTarget)
+        );
+        assert_eq!(
+            parse_explicit_spec("all 2"),
             Err(CopyResolveError::UnknownTarget)
         );
     }
@@ -546,52 +681,111 @@ mod tests {
         assert!(extract_code_blocks("no fences").is_empty());
     }
 
+    fn ready(resolution: CopyResolution) -> (String, String) {
+        match resolution {
+            CopyResolution::Ready { text, label } => (text, label),
+            CopyResolution::ToolFetch { .. } => panic!("expected ready text"),
+        }
+    }
+
     #[test]
     fn resolve_enumerates_targets_and_failures() {
-        let text = "see:\n```rust\nlet a = 1;\n```\nand:\n```\nb\n```\n";
+        let first = "see:\n```rust\nlet a = 1;\n```\nand:\n```\nb\n```\n";
+        let sources = CopySources {
+            messages: vec![first.to_string(), "latest".to_string()],
+            code_blocks: vec!["let a = 1;".to_string(), "b".to_string()],
+            tool_count: 3,
+            users: vec!["first prompt".to_string(), "second prompt".to_string()],
+            reasoning: vec!["think one".to_string(), "think two".to_string()],
+            session_id: Some("sess-9".to_string()),
+        };
         let (body, label) =
-            resolve_copy_text(CopyTargetSpec::Message, Some(text), None).expect("message");
-        assert_eq!(body, text);
+            ready(resolve_copy(CopyTargetSpec::Message { from_end: 2 }, &sources).expect("msg 2"));
+        assert_eq!(body, first);
         assert_eq!(label, "message");
         let (body, label) =
-            resolve_copy_text(CopyTargetSpec::Code { index: None }, Some(text), None)
-                .expect("last block");
+            ready(resolve_copy(CopyTargetSpec::Code { from_end: 1 }, &sources).expect("last"));
         assert_eq!(body, "b");
         assert_eq!(label, "code block 2/2");
         let (body, _) =
-            resolve_copy_text(CopyTargetSpec::Code { index: Some(1) }, Some(text), None)
-                .expect("first block");
+            ready(resolve_copy(CopyTargetSpec::Code { from_end: 2 }, &sources).expect("prev"));
         assert_eq!(body, "let a = 1;");
-        let (body, label) = resolve_copy_text(CopyTargetSpec::All, Some(text), None).expect("all");
-        assert_eq!(body, "let a = 1;\n\nb");
-        assert_eq!(label, "2 code blocks");
+        assert_eq!(
+            resolve_copy(CopyTargetSpec::All, &sources),
+            Err(CopyResolveError::NoCodeBlocks)
+        );
         let (body, label) =
-            resolve_copy_text(CopyTargetSpec::Id, Some(text), Some("sess-9")).expect("id");
+            ready(resolve_copy(CopyTargetSpec::User { from_end: 1 }, &sources).expect("user"));
+        assert_eq!(body, "second prompt");
+        assert_eq!(label, "user prompt");
+        let (body, _) = ready(
+            resolve_copy(CopyTargetSpec::Reasoning { from_end: 2 }, &sources).expect("reason"),
+        );
+        assert_eq!(body, "think one");
+        assert_eq!(
+            resolve_copy(CopyTargetSpec::Tool { from_end: 1 }, &sources),
+            Ok(CopyResolution::ToolFetch {
+                position: 2,
+                label: "tool output".to_string()
+            })
+        );
+        let (body, label) = ready(resolve_copy(CopyTargetSpec::Id, &sources).expect("id"));
         assert_eq!(body, "sess-9");
         assert_eq!(label, "session id");
 
+        let empty = CopySources::default();
         assert_eq!(
-            resolve_copy_text(CopyTargetSpec::Message, None, None),
+            resolve_copy(CopyTargetSpec::Message { from_end: 1 }, &empty),
             Err(CopyResolveError::NoAssistantMessage)
         );
         assert_eq!(
-            resolve_copy_text(CopyTargetSpec::Message, Some("  \n "), None),
-            Err(CopyResolveError::EmptyReply)
+            resolve_copy(CopyTargetSpec::Tool { from_end: 1 }, &empty),
+            Err(CopyResolveError::NoToolOutput)
         );
         assert_eq!(
-            resolve_copy_text(CopyTargetSpec::Code { index: None }, Some("plain"), None),
-            Err(CopyResolveError::NoCodeBlocks)
+            resolve_copy(CopyTargetSpec::User { from_end: 1 }, &empty),
+            Err(CopyResolveError::NoUserPrompt)
         );
         assert_eq!(
-            resolve_copy_text(CopyTargetSpec::Code { index: Some(5) }, Some(text), None),
-            Err(CopyResolveError::IndexOutOfRange {
+            resolve_copy(CopyTargetSpec::Reasoning { from_end: 1 }, &empty),
+            Err(CopyResolveError::NoReasoning)
+        );
+        assert_eq!(
+            resolve_copy(CopyTargetSpec::Code { from_end: 5 }, &sources),
+            Err(CopyResolveError::OutOfRange {
+                kind: "code block",
                 requested: 5,
                 total: 2
             })
         );
         assert_eq!(
-            resolve_copy_text(CopyTargetSpec::Id, Some(text), None),
+            resolve_copy(CopyTargetSpec::Id, &empty),
             Err(CopyResolveError::NoSessionId)
         );
+    }
+
+    #[test]
+    fn resolve_all_uses_only_the_last_message() {
+        let sources = CopySources {
+            messages: vec![
+                "```\nold\n```".to_string(),
+                "see:\n```rust\nlet a = 1;\n```\nand:\n```\nb\n```\n".to_string(),
+            ],
+            ..CopySources::default()
+        };
+        let (body, label) = ready(resolve_copy(CopyTargetSpec::All, &sources).expect("all"));
+        assert_eq!(body, "let a = 1;\n\nb");
+        assert_eq!(label, "2 code blocks");
+    }
+
+    #[test]
+    fn code_block_spans_track_source_lines() {
+        let text = "intro\n```rust\nlet x = 1;\n```\nmiddle\n```\nplain\n";
+        let spans = extract_code_blocks_with_lines(text);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].text, "let x = 1;");
+        assert_eq!((spans[0].start_line, spans[0].end_line), (1, 3));
+        assert_eq!(spans[1].text, "plain");
+        assert_eq!((spans[1].start_line, spans[1].end_line), (5, 6));
     }
 }

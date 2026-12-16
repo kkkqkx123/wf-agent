@@ -377,3 +377,177 @@ fn terminal_failures_are_suppressed_after_graceful_exit() {
     };
     assert!(InteractiveController::should_render_terminal(true, &llm));
 }
+
+fn allow_copy(ctl: &mut InteractiveController) {
+    ctl.apply_copy_policy(tui_core::copy::CopyPolicy {
+        default_target: tui_core::copy::CopyDefaultTarget::Message,
+        allowed: true,
+        deny: None,
+    });
+}
+
+#[tokio::test]
+async fn copy_payloads_read_source_segments() {
+    use crate::interactive::copy::CopyPayload;
+    use crate::transcript::Role;
+    let mut ctl = started_controller().await;
+    ctl.last_layout_width = 40;
+    ctl.last_layout_height = 8;
+    ctl.last_scroll_area = Some(ratatui::layout::Rect::new(0, 0, 40, 8));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("❯ first question", Role::Accent));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("💭 think ", Role::Muted));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("💭more", Role::Muted));
+    ctl.pending_scroll
+        .push(HistoryLine::markdown("intro\n```rust\nlet a = 1;\n```"));
+    ctl.pending_scroll
+        .push(HistoryLine::markdown("second message"));
+    ctl.settle_scrollback();
+    ctl.sync_transcript_layout();
+    match ctl.copy_payload_at_index(0) {
+        Some(CopyPayload::Ready { text, label }) => {
+            assert_eq!(text, "first question");
+            assert_eq!(label, "user prompt");
+        }
+        _ => panic!("user payload expected"),
+    }
+    match ctl.copy_payload_at_index(1) {
+        Some(CopyPayload::Ready { text, label }) => {
+            assert_eq!(text, "think more");
+            assert_eq!(label, "reasoning");
+        }
+        _ => panic!("reasoning payload expected"),
+    }
+    match ctl.copy_payload_at_index(3) {
+        Some(CopyPayload::Ready { text, label }) => {
+            assert_eq!(text, "let a = 1;");
+            assert_eq!(label, "code block");
+        }
+        _ => panic!("code payload expected"),
+    }
+    match ctl.copy_payload_at_index(4) {
+        Some(CopyPayload::Ready { text, .. }) => {
+            assert_eq!(text, "intro\n```rust\nlet a = 1;\n```\nsecond message");
+        }
+        _ => panic!("message payload expected"),
+    }
+    // Keyboard parity reaches the same segments by from-end counts.
+    allow_copy(&mut ctl);
+    ctl.request_copy_with_arg("message");
+    assert_eq!(
+        ctl.take_pending_copy().expect("message queued").text,
+        "intro\n```rust\nlet a = 1;\n```\nsecond message"
+    );
+    ctl.request_copy_with_arg("user");
+    assert_eq!(
+        ctl.take_pending_copy().expect("user queued").text,
+        "first question"
+    );
+    ctl.request_copy_with_arg("reasoning");
+    assert_eq!(
+        ctl.take_pending_copy().expect("reasoning queued").text,
+        "think more"
+    );
+    ctl.request_copy_with_arg("code 1");
+    assert_eq!(
+        ctl.take_pending_copy().expect("code queued").text,
+        "let a = 1;"
+    );
+    ctl.request_copy_with_arg("message 9");
+    let notice = ctl.take_copy_notice().expect("range notice");
+    assert!(notice.contains("out of range"), "{notice}");
+}
+
+#[tokio::test]
+async fn selection_text_carries_no_glyph_marker() {
+    let mut ctl = seeded_controller(40, 4, &["abc", "def"]).await;
+    ctl.hover_cell = Some((39, 0));
+    assert!(ctl.select_all_transcript());
+    let selection = ctl.transcript_selection().expect("selection exists");
+    assert_eq!(
+        ctl.selected_transcript_text(selection),
+        Some("abc\ndef".into())
+    );
+}
+
+fn tool_end(id: &str, name: &str, result: &str) -> ExecutionStreamEvent {
+    ExecutionStreamEvent::ToolEnd {
+        tool_call_id: id.to_string(),
+        tool_name: name.to_string(),
+        success: true,
+        result: result.to_string(),
+        error: None,
+        error_code: None,
+        display: None,
+        background: None,
+    }
+}
+
+#[tokio::test]
+async fn tool_blocks_record_spill_coordinates_and_fetch_lands() {
+    let mut ctl = started_controller().await;
+    allow_copy(&mut ctl);
+    ctl.tool_config.block_max_bytes = 4;
+    ctl.handle_turn_event(ExecutionStreamEvent::IterationStart {
+        iteration: 3,
+        message_count: 0,
+        array_version: 0,
+    });
+    ctl.handle_turn_event(tool_end("t1", "bash", "0123456789"));
+    ctl.handle_turn_event(tool_end("t2", "bash", "abcdefghij"));
+    assert_eq!(
+        ctl.tool_blocks.get("t1").and_then(|b| b.spill_ref()),
+        Some((3, 0))
+    );
+    assert_eq!(
+        ctl.tool_blocks.get("t2").and_then(|b| b.spill_ref()),
+        Some((3, 1))
+    );
+    ctl.handle_turn_event(ExecutionStreamEvent::IterationStart {
+        iteration: 4,
+        message_count: 0,
+        array_version: 0,
+    });
+    ctl.tool_config.block_max_bytes = 64;
+    ctl.handle_turn_event(tool_end("t3", "bash", "short"));
+    assert_eq!(
+        ctl.tool_blocks.get("t3").and_then(|b| b.spill_ref()),
+        Some((4, 0))
+    );
+    // The uncapped last tool copies its stored text immediately.
+    ctl.request_copy_with_arg("tool 1");
+    assert_eq!(
+        ctl.take_pending_copy().expect("excerpt queued").text,
+        "short"
+    );
+    // The capped first tool arms a server fetch instead of queueing.
+    ctl.request_copy_with_arg("tool 3");
+    assert!(ctl.take_pending_copy().is_none());
+    let (ticket, pending_id, _) = ctl.pending_tool_spill.clone().expect("fetch armed");
+    assert_eq!(pending_id, "t1");
+    ctl.apply_tool_spill_ready(ticket, Ok(Some("full t1".to_string())));
+    assert_eq!(
+        ctl.take_pending_copy().expect("full queued").text,
+        "full t1"
+    );
+    assert_eq!(
+        ctl.tool_blocks
+            .get("t1")
+            .and_then(|b| b.cached_full_output()),
+        Some("full t1")
+    );
+    // A gone spill falls back to the excerpt with an explicit label.
+    ctl.request_copy_with_arg("tool 2");
+    let (ticket, pending_id, _) = ctl.pending_tool_spill.clone().expect("fetch armed");
+    assert_eq!(pending_id, "t2");
+    ctl.apply_tool_spill_ready(ticket, Ok(None));
+    let queued = ctl.take_pending_copy().expect("excerpt queued");
+    assert!(queued.text.contains("ghij"), "{}", queued.text);
+    assert!(
+        queued.label.contains("full output gone"),
+        "{}",
+        queued.label
+    );
+}

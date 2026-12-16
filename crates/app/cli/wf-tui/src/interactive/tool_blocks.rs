@@ -12,16 +12,16 @@
 //! truncation; per-tool presentation knowledge lives in `wf-tools`.
 
 use tui_core::tool_output::{
-    cap_block_bytes, collapse_output, collapse_shell_tail, format_tool_summary_with, infer_kind,
-    is_exploration_tool_name, preview_tone, summarize_activity, Collapsed, DetailLevel,
-    PreviewTone, ToolOutputConfig,
+    Collapsed, DetailLevel, PreviewTone, ToolOutputConfig, cap_block_bytes, collapse_output,
+    collapse_shell_tail, format_tool_summary_with, infer_kind, is_exploration_tool_name,
+    preview_tone, summarize_activity,
 };
 use wf_types::tool::{DisplayKind, DisplayPayload};
 
 use crate::transcript::{HistoryLine, Role};
 
-use super::anchors::{first_line_label, AnchorKind};
 use super::InteractiveController;
+use super::anchors::{AnchorKind, first_line_label};
 
 /// Capped excerpt of one finished tool call plus its row bookkeeping.
 /// `summary_seq` locates the summary row after scrollback trims shift
@@ -32,6 +32,11 @@ pub(crate) struct ToolBlock {
     success: bool,
     output: String,
     output_capped: bool,
+    /// Server coordinates (iteration, per-iteration position) for
+    /// fetching the full spilled output on demand.
+    spill_ref: Option<(u32, usize)>,
+    /// Full output fetched from the server, cached after first fetch.
+    spill_text: Option<String>,
     error: Option<String>,
     kind: DisplayKind,
     /// Tool-side preview text, when the server provided a display payload.
@@ -93,6 +98,60 @@ impl ToolBlock {
     /// with or without a protocol display payload so live and replay agree.
     pub(crate) fn hides_body(&self) -> bool {
         self.kind == DisplayKind::Count && self.success
+    }
+
+    /// Server coordinates for the full-output fetch, when assigned.
+    pub(crate) fn spill_ref(&self) -> Option<(u32, usize)> {
+        self.spill_ref
+    }
+
+    /// Whether the stored output is a byte-capped excerpt.
+    pub(crate) fn output_capped(&self) -> bool {
+        self.output_capped
+    }
+
+    /// Full output already fetched from the server, when cached.
+    pub(crate) fn cached_full_output(&self) -> Option<&str> {
+        self.spill_text.as_deref()
+    }
+
+    /// Cache a fetched full output for later copies.
+    pub(crate) fn store_full_output(&mut self, text: String) {
+        self.spill_text = Some(text);
+    }
+
+    /// Copy payload from the stored excerpt: the complete error leads on
+    /// failure, mirroring the viewer composition without its extra
+    /// omission marker (the excerpt already carries one when capped).
+    pub(crate) fn copy_excerpt(&self) -> String {
+        self.compose_copy_text(None)
+    }
+
+    /// Copy payload from fetched full output text.
+    pub(crate) fn copy_full_text(&self, full: &str) -> String {
+        self.compose_copy_text(Some(full))
+    }
+
+    fn compose_copy_text(&self, full: Option<&str>) -> String {
+        let mut content = String::new();
+        if !self.success {
+            if let Some(error) = self.error.as_deref() {
+                if !error.trim().is_empty() {
+                    content.push_str(error);
+                    if !content.ends_with('\n') {
+                        content.push('\n');
+                    }
+                }
+            }
+        }
+        content.push_str(full.unwrap_or(&self.output));
+        content
+    }
+
+    /// Whether a copy action has something authoritative to send: a
+    /// fetchable spill or a nonblank excerpt.
+    pub(crate) fn has_copyable_output(&self) -> bool {
+        self.spill_ref.is_some() || !self.copy_excerpt().trim().is_empty()
     }
 }
 
@@ -172,6 +231,7 @@ fn build_block(
     error: Option<String>,
     kind: DisplayKind,
     display: Option<&DisplayPayload>,
+    spill_ref: Option<(u32, usize)>,
     config: &ToolOutputConfig,
 ) -> (ToolBlock, Collapsed) {
     let mut block = ToolBlock {
@@ -180,6 +240,8 @@ fn build_block(
         success,
         output,
         output_capped,
+        spill_ref,
+        spill_text: None,
         error,
         kind,
         display_preview: display.map(|payload| payload.preview.clone()),
@@ -280,6 +342,7 @@ impl InteractiveController {
         error: Option<&str>,
         display: Option<&DisplayPayload>,
         elapsed_ms: Option<u64>,
+        spill_ref: Option<(u32, usize)>,
     ) {
         // The sidebar Todos section tracks the latest todo list regardless of
         // how tool output is configured, so the snapshot updates before any
@@ -330,6 +393,7 @@ impl InteractiveController {
             error_text,
             kind,
             display,
+            spill_ref,
             &self.tool_config,
         );
         // Low level folds consecutive read-only exploration tools into one

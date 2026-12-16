@@ -100,12 +100,18 @@ pub(crate) enum ClickTarget {
 }
 
 /// Hover affordance target for one terminal cell: the badge, one clickable
-/// content row, or nothing. Mirrors the click routing so the highlight
-/// never promises an action the release path would refuse.
+/// content row, a copy-glyph row, or nothing. Mirrors the click routing so
+/// the highlight never promises an action the release path would refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HoverTarget {
     Badge,
     Content(ClickTarget),
+    /// Row carries the copy glyph; `index` is the scrollback entry the
+    /// payload resolution starts from.
+    Copy {
+        kind: super::copy::CopyTargetKind,
+        index: usize,
+    },
     None,
 }
 
@@ -113,6 +119,11 @@ impl HoverTarget {
     /// Whether the target paints an underline.
     pub(crate) fn is_clickable(&self) -> bool {
         !matches!(self, HoverTarget::None)
+    }
+
+    /// Whether this target paints the row-end copy glyph.
+    pub(crate) fn is_copy(&self) -> bool {
+        matches!(self, HoverTarget::Copy { .. })
     }
 }
 
@@ -134,6 +145,27 @@ pub(crate) fn hover_frame_needed(
         return true;
     }
     new_target.is_clickable() && old_cell.map(|(_, row)| row) != Some(new_row)
+}
+
+/// Minimum effective text width for the copy glyph: below it the row-end
+/// cell stays ordinary text so narrow terminals never lose content to
+/// the affordance.
+pub(crate) const COPY_GLYPH_MIN_TEXT_WIDTH: u16 = 24;
+
+/// Rectangle of the one-cell copy glyph at the end of a hovered row:
+/// the last text cell of the scroll area, left of the scrollbar gutter
+/// when shown. Pure overlay geometry over the published scroll area;
+/// `None` when the text width is too narrow to spare the cell.
+pub(crate) fn copy_glyph_rect(area: Rect, show_bar: bool, row: u16) -> Option<Rect> {
+    let text_width = if show_bar {
+        area.width.saturating_sub(1)
+    } else {
+        area.width
+    };
+    if text_width < COPY_GLYPH_MIN_TEXT_WIDTH {
+        return None;
+    }
+    Some(Rect::new(area.x.saturating_add(text_width - 1), row, 1, 1))
 }
 
 /// Auto-scroll direction for a drag cell vertically outside the scroll
@@ -180,8 +212,8 @@ pub(crate) fn word_at_col(text: &str, col: usize) -> Option<String> {
     None
 }
 
-use super::anchors::AnchorKind;
 use super::InteractiveController;
+use super::anchors::AnchorKind;
 
 impl InteractiveController {
     /// Sequence number and scrollback position for a viewport-relative row.
@@ -265,10 +297,50 @@ impl InteractiveController {
             return HoverTarget::None;
         }
         let display_row = row.saturating_sub(area.y) as usize;
+        let show_bar = self.session_gutter_rect().is_some();
+        if copy_glyph_rect(area, show_bar, row).is_some() {
+            if let Some((kind, index)) = self.copy_target_at_display_row(display_row) {
+                return HoverTarget::Copy { kind, index };
+            }
+        }
         match self.content_click_target(display_row) {
             Some(target) => HoverTarget::Content(target),
             None => HoverTarget::None,
         }
+    }
+
+    /// Copy classification for a viewport-relative row: the payload kind
+    /// and its scrollback entry. Returns `None` for streaming rows,
+    /// outside rows and rows with no copyable segment or tool block.
+    pub(crate) fn copy_target_at_display_row(
+        &self,
+        display_row: usize,
+    ) -> Option<(super::copy::CopyTargetKind, usize)> {
+        let (_, index) = self.seq_at_display_row(display_row)?;
+        let kind = self.copy_target_at_index(index)?;
+        Some((kind, index))
+    }
+
+    /// Whether a terminal cell lands on the copy glyph as painted for
+    /// its row. The badge keeps priority on the shared corner cell, so
+    /// a glyph that would sit under the badge does not hit.
+    pub(crate) fn copy_glyph_contains(&self, col: u16, row: u16) -> bool {
+        let Some(area) = self.last_scroll_area else {
+            return false;
+        };
+        if row < area.y || row >= area.y.saturating_add(area.height) {
+            return false;
+        }
+        if let Some(badge) = self.last_badge_rect {
+            if badge_contains(&badge, col, row) {
+                return false;
+            }
+        }
+        let show_bar = self.session_gutter_rect().is_some();
+        let Some(rect) = copy_glyph_rect(area, show_bar, row) else {
+            return false;
+        };
+        col == rect.x && row == rect.y
     }
 
     /// Handle one content click: toggle the tool block or jump to the sub
@@ -436,6 +508,35 @@ mod tests {
         assert!(hover_frame_needed(Some((5, 5)), &tool, 5, 6, &tool));
         assert!(!hover_frame_needed(Some((5, 5)), &tool, 6, 5, &tool));
         assert!(hover_frame_needed(Some((5, 5)), &tool, 6, 5, &badge));
+        let copy = HoverTarget::Copy {
+            kind: crate::interactive::copy::CopyTargetKind::Message,
+            index: 0,
+        };
+        let copy_next = HoverTarget::Copy {
+            kind: crate::interactive::copy::CopyTargetKind::Code,
+            index: 1,
+        };
+        assert!(!hover_frame_needed(Some((5, 5)), &copy, 20, 5, &copy));
+        assert!(hover_frame_needed(Some((5, 5)), &copy, 5, 6, &copy_next));
+        assert!(hover_frame_needed(Some((5, 5)), &copy, 6, 5, &plain));
+    }
+
+    #[test]
+    pub(crate) fn copy_glyph_rect_anchors_row_end_and_hides_when_narrow() {
+        let area = Rect::new(0, 0, 30, 10);
+        assert_eq!(
+            copy_glyph_rect(area, false, 4),
+            Some(Rect::new(29, 4, 1, 1))
+        );
+        assert_eq!(copy_glyph_rect(area, true, 4), Some(Rect::new(28, 4, 1, 1)));
+        let placed = Rect::new(5, 2, 30, 10);
+        assert_eq!(
+            copy_glyph_rect(placed, false, 7),
+            Some(Rect::new(34, 7, 1, 1))
+        );
+        assert!(copy_glyph_rect(Rect::new(0, 0, 24, 10), false, 0).is_some());
+        assert_eq!(copy_glyph_rect(Rect::new(0, 0, 23, 10), false, 0), None);
+        assert_eq!(copy_glyph_rect(Rect::new(0, 0, 24, 10), true, 0), None);
     }
 
     pub(crate) async fn hover_controller(rows: usize) -> InteractiveController {
@@ -456,13 +557,19 @@ mod tests {
     }
 
     #[tokio::test]
-    pub(crate) async fn hover_badge_wins_and_plain_rows_stay_dark() {
+    pub(crate) async fn hover_badge_wins_and_plain_rows_carry_copy() {
         let mut ctl = hover_controller(5).await;
         let area = Rect::new(0, 0, 30, 10);
         ctl.last_scroll_area = Some(area);
         ctl.last_badge_rect = Some(Rect::new(22, 9, 7, 1));
         assert_eq!(ctl.hover_target_at(23, 9), HoverTarget::Badge);
-        assert_eq!(ctl.hover_target_at(2, 0), HoverTarget::None);
+        assert!(matches!(
+            ctl.hover_target_at(2, 0),
+            HoverTarget::Copy {
+                kind: crate::interactive::copy::CopyTargetKind::Message,
+                index: 0
+            }
+        ));
         assert_eq!(ctl.hover_target_at(2, 40), HoverTarget::None);
     }
 
@@ -475,7 +582,10 @@ mod tests {
         assert!(ctl.scrollbar_currently_visible(area));
         let gutter = ctl.session_gutter_rect().expect("bar shows");
         assert_eq!(ctl.hover_target_at(gutter.x, 2), HoverTarget::None);
-        assert_eq!(ctl.hover_target_at(area.x, 2), HoverTarget::None);
+        assert!(matches!(
+            ctl.hover_target_at(area.x, 2),
+            HoverTarget::Copy { .. }
+        ));
     }
 
     #[tokio::test]
@@ -499,5 +609,47 @@ mod tests {
             ctl.hover_target_at(area.x, area.y),
             HoverTarget::Content(ClickTarget::Subagent { .. })
         ));
+    }
+
+    #[tokio::test]
+    pub(crate) async fn hover_copy_targets_follow_row_kinds() {
+        use crate::interactive::copy::CopyTargetKind;
+        use crate::transcript::{HistoryLine, Role};
+        let mut ctl = hover_controller(0).await;
+        ctl.pending_scroll
+            .push(HistoryLine::new_role("❯ ask", Role::Accent));
+        ctl.pending_scroll.push(HistoryLine::markdown("intro"));
+        ctl.pending_scroll.push(HistoryLine::markdown("```rust"));
+        ctl.pending_scroll.push(HistoryLine::markdown("let a = 1;"));
+        ctl.pending_scroll.push(HistoryLine::markdown("```"));
+        ctl.pending_scroll.push(HistoryLine::markdown("tail"));
+        ctl.pending_scroll
+            .push(HistoryLine::new_role("💭 thinking", Role::Muted));
+        ctl.settle_scrollback();
+        ctl.content_version = ctl.content_version.wrapping_add(1);
+        let scrollback = std::mem::take(&mut ctl.scrollback);
+        ctl.prep.sync_replace(&scrollback, 30, ctl.content_version);
+        ctl.scrollback = scrollback;
+        let area = Rect::new(0, 0, 30, 10);
+        ctl.last_scroll_area = Some(area);
+        let kind_at = |ctl: &InteractiveController, row: u16| match ctl.hover_target_at(2, row) {
+            HoverTarget::Copy { kind, .. } => Some(kind),
+            _ => None,
+        };
+        assert_eq!(kind_at(&ctl, 0), Some(CopyTargetKind::User));
+        assert_eq!(kind_at(&ctl, 1), Some(CopyTargetKind::Message));
+        assert_eq!(kind_at(&ctl, 3), Some(CopyTargetKind::Code));
+        // Markdown rendering can add display rows after the fence, so
+        // the reasoning entry is checked by scrollback index instead
+        // of a fixed display row.
+        let last = ctl.scrollback.len() - 1;
+        assert_eq!(
+            ctl.copy_target_at_index(last),
+            Some(CopyTargetKind::Reasoning)
+        );
+        // The glyph rect is the last text cell only: hits elsewhere on
+        // the row still resolve to the same copy target.
+        assert!(ctl.copy_glyph_contains(29, 3));
+        assert!(!ctl.copy_glyph_contains(2, 3));
     }
 }

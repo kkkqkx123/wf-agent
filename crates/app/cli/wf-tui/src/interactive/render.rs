@@ -13,13 +13,13 @@
 //! repaint the footer/input rows and the recorded animation cells. Only the
 //! visible window is ever cloned out of the preparation cache.
 
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
-use crate::interactive::mouse_hit;
 use crate::interactive::InteractiveController;
+use crate::interactive::mouse_hit;
 use crate::redraw::{AnimationArea, RedrawScope};
 use crate::theme::Theme;
 use tui_components::scrollbar;
@@ -302,7 +302,7 @@ impl InteractiveController {
             frame.render_widget(Paragraph::new(visible), full_area);
         }
         self.paint_transcript_selection(frame, full_area, show_bar);
-        self.paint_hover_cell(frame, full_area, show_bar);
+        self.paint_hover_cell(frame, full_area, show_bar, theme);
     }
 
     /// Snapshot variant pinned to the draw size so width or height drift
@@ -549,9 +549,19 @@ impl InteractiveController {
 
     /// Paint the hover affordance for the last motion cell. Full frames
     /// only: hover never requests a frame itself. The badge paints its own
-    /// rectangle and clickable content rows paint the text width; anything
-    /// else stays plain. Stale cells simply resolve to no target.
-    pub(crate) fn paint_hover_cell(&self, frame: &mut Frame, area: Rect, show_bar: bool) {
+    /// rectangle, clickable content rows paint the text width underlined,
+    /// and copyable rows paint a single accent `c` at the row end; anything
+    /// else stays plain. The glyph overwrites one frame cell after the
+    /// selection paint, so it never joins selection highlighting; logical
+    /// copy extraction never reads the frame buffer. Stale cells simply
+    /// resolve to no target.
+    pub(crate) fn paint_hover_cell(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        show_bar: bool,
+        theme: &Theme,
+    ) {
         use ratatui::style::{Modifier, Style};
         let Some((col, row)) = self.hover_cell else {
             return;
@@ -566,6 +576,20 @@ impl InteractiveController {
                 if let Some(rect) = self.last_badge_rect {
                     buf.set_style(rect, underline);
                 }
+            }
+            mouse_hit::HoverTarget::Copy { .. } => {
+                let Some(rect) = mouse_hit::copy_glyph_rect(area, show_bar, row) else {
+                    return;
+                };
+                if let Some(badge) = self.last_badge_rect {
+                    if mouse_hit::badge_contains(&badge, rect.x, rect.y) {
+                        return;
+                    }
+                }
+                let style = theme
+                    .style_for_role(tui_style::theme::ColorRole::Accent)
+                    .add_modifier(Modifier::BOLD);
+                buf.set_string(rect.x, rect.y, "c", style);
             }
             mouse_hit::HoverTarget::Content(_) => {
                 let text_width = Self::effective_text_width(area.width, show_bar);
@@ -672,8 +696,8 @@ mod tests {
 
     #[tokio::test]
     pub(crate) async fn render_open_vs_closed_frames_share_text_and_gutter() {
-        use ratatui::backend::TestBackend;
         use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
         let theme = crate::theme::Theme::dark_default();
         let make = |enabled: bool| async move {
             let client =

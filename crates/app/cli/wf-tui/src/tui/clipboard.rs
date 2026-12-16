@@ -6,8 +6,8 @@ use std::io;
 
 use crate::terminal::{CrosstermControl, TerminalControl, TerminalGuard};
 
-use super::input_classify::{classify_paste, PasteTarget};
 use super::TuiApp;
+use super::input_classify::{PasteTarget, classify_paste};
 
 impl TuiApp {
     /// Flush one queued copy request. Local clipboard tools run first and
@@ -187,6 +187,12 @@ impl TuiApp {
     /// Queue one sanitized selection payload for the post-frame flush.
     /// Denials surface as a notice; an empty sanitized result copies nothing.
     pub(crate) fn queue_selection_copy(&mut self, text: String) -> bool {
+        self.queue_selection_copy_labeled(text, "selection")
+    }
+
+    /// Queue one sanitized payload under a semantic label so the success
+    /// notice names what was copied (message, code block, tool output).
+    pub(crate) fn queue_selection_copy_labeled(&mut self, text: String, label: &str) -> bool {
         if !self.copy_policy.allowed {
             self.app
                 .notice
@@ -196,7 +202,7 @@ impl TuiApp {
         let Some(clean) = crate::terminal::sanitize_copy_text(&text) else {
             return false;
         };
-        self.pending_copy = Some(crate::copy::PendingCopy::new(clean, "selection"));
+        self.pending_copy = Some(crate::copy::PendingCopy::new(clean, label));
         true
     }
 }

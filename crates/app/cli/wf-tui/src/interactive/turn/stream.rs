@@ -112,8 +112,12 @@ impl InteractiveController {
                 // synchronously through the stream path on the next poll.
                 self.pacer.push_text(content);
             }
-            ExecutionStreamEvent::IterationStart { .. }
-            | ExecutionStreamEvent::IterationEnd { .. } => {
+            ExecutionStreamEvent::IterationStart { iteration, .. } => {
+                self.flush_stream_tail();
+                self.current_iteration = Some(*iteration);
+                self.tool_index_in_iteration = 0;
+            }
+            ExecutionStreamEvent::IterationEnd { .. } => {
                 self.flush_stream_tail();
             }
             ExecutionStreamEvent::ToolStart {
@@ -144,6 +148,10 @@ impl InteractiveController {
                     .tool_started_at
                     .remove(tool_call_id)
                     .map(|s| self.now_ms().saturating_sub(s));
+                let spill_ref = self
+                    .current_iteration
+                    .map(|iteration| (iteration, self.tool_index_in_iteration));
+                self.tool_index_in_iteration = self.tool_index_in_iteration.saturating_add(1);
                 self.push_tool_end_block(
                     tool_call_id,
                     tool_name,
@@ -152,6 +160,7 @@ impl InteractiveController {
                     error.as_deref(),
                     display.as_ref(),
                     elapsed_ms,
+                    spill_ref,
                 );
             }
             ExecutionStreamEvent::ReasoningDelta { content } => {

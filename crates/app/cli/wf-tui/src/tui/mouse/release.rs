@@ -6,10 +6,10 @@ use crate::interactive::TranscriptSelection;
 use crate::overlay::OverlayMode;
 use crate::screens::ScreenKind;
 
-use super::super::input_classify::{
-    click_kind_for_count, mouse_is_left_button, mouse_is_right_button, next_click_count, ClickKind,
-};
 use super::super::TuiApp;
+use super::super::input_classify::{
+    ClickKind, click_kind_for_count, mouse_is_left_button, mouse_is_right_button, next_click_count,
+};
 use super::*;
 
 impl TuiApp {
@@ -261,6 +261,32 @@ impl TuiApp {
         let Some(display_row) = display_row else {
             return false;
         };
+        // The row-end copy glyph wins over the multi-click chain and the
+        // row's own click action: the press targeted the glyph cell, so
+        // its payload copies instead of toggling or jumping.
+        if self
+            .sessions
+            .active()
+            .is_some_and(|session| session.copy_glyph_contains(mouse.column, mouse.row))
+        {
+            self.clear_click_chain();
+            let payload = self.sessions.active().and_then(|session| {
+                let (_, index) = session.copy_target_at_display_row(display_row)?;
+                session.copy_payload_at_index(index)
+            });
+            match payload {
+                Some(crate::interactive::copy::CopyPayload::Ready { text, label }) => {
+                    return self.queue_selection_copy_labeled(text, &label);
+                }
+                Some(crate::interactive::copy::CopyPayload::Tool { tool_call_id }) => {
+                    if let Some(session) = self.sessions.active_mut() {
+                        session.request_tool_output_copy(&tool_call_id, "tool output".to_string());
+                    }
+                    return true;
+                }
+                None => {}
+            }
+        }
         let now_ms = crate::clock::now_ms();
         let count = next_click_count(
             self.last_click_count,

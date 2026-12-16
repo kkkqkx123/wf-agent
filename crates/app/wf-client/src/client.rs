@@ -13,10 +13,10 @@
 //! - terminal streams and file downloads (non-envelope transports);
 //! - forward-compatibility and debug probes.
 
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use crate::error::{from_status_body, map_progenitor, map_typed_error, ClientError, ClientResult};
+use crate::error::{ClientError, ClientResult, from_status_body, map_progenitor, map_typed_error};
 use crate::generated;
 
 /// Default local server address when neither `--remote` nor `WF_REMOTE` is set.
@@ -132,7 +132,7 @@ pub fn with_directory_query(path: &str, directory: Option<&str>) -> String {
 /// matches RFC 3986 unreserved marks; the server query decoder accepts both
 /// this spelling and the browser `URLSearchParams` spelling.
 fn encode_directory(raw: &str) -> String {
-    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
     utf8_percent_encode(raw, NON_ALPHANUMERIC)
         .to_string()
         .replace("%2D", "-")
@@ -782,6 +782,55 @@ impl WfClient {
         self.get(path).await
     }
 
+    /// Plain-text GET outside the JSON envelope. A 404 answer maps to
+    /// `Ok(None)` so callers can treat a cleaned-up resource as an
+    /// ordinary miss; other failures keep the shared status mapping.
+    /// The success body is read as lossy UTF-8, mirroring the server's
+    /// own spill-file decoding.
+    pub async fn get_plain_text(&self, path: &str) -> ClientResult<Option<String>> {
+        let url = format!("{}{}", self.config.base_url, path);
+        let resp = self
+            .http
+            .request(reqwest::Method::GET, &url)
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| ClientError::Http(e.to_string()))?;
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Ok(None);
+        }
+        if status == 401 {
+            return Err(ClientError::Unauthorized);
+        }
+        if !(200..300).contains(&status) {
+            let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+            return Err(from_status_body(status, &body));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| ClientError::Http(e.to_string()))?;
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// Full text of a spilled tool-call output, or `None` when the spill
+    /// was never retained or has since been cleaned. The endpoint
+    /// answers in plain text outside the JSON envelope, so this bypasses
+    /// the envelope helpers on purpose.
+    pub async fn get_tool_call_spill_text(
+        &self,
+        execution_id: &str,
+        iteration: u32,
+        index: usize,
+    ) -> ClientResult<Option<String>> {
+        let path = format!(
+            "/api/v1/executions/{}/iterations/{iteration}/tool-calls/{index}/spill",
+            encode_path_segment(execution_id)
+        );
+        self.get_plain_text(&path).await
+    }
+
     /// JSON escape hatch for POST; prefer a typed helper for new call sites.
     pub async fn post_json<B, T>(&self, path: &str, body: &B) -> ClientResult<T>
     where
@@ -940,6 +989,20 @@ where
     let value = serde_json::to_value(&envelope)
         .map_err(|e| ClientError::Invalid(format!("envelope encode: {e}")))?;
     unwrap_envelope(&value)
+}
+
+/// Percent-encode one URL path segment: everything outside the
+/// unreserved set is escaped so an id can never reshape the route.
+fn encode_path_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 async fn read_envelope<T>(resp: reqwest::Response) -> ClientResult<T>

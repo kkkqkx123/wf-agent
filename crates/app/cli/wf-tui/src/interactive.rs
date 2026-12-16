@@ -232,6 +232,13 @@ pub enum InteractiveEvent {
         ticket: u64,
         result: Result<crate::clipboard::ClipboardRead, String>,
     },
+    /// A spilled tool-output fetch landed. `None` means the server no
+    /// longer retains the full text; the ticket must match the pending
+    /// fetch or the result is stale and dropped.
+    ToolSpillReady {
+        ticket: u64,
+        result: Result<Option<String>, String>,
+    },
 }
 
 /// What the caller should do after a key press.
@@ -597,6 +604,18 @@ pub struct InteractiveController {
     /// Whether the pending read has been dispatched to a worker. The
     /// shell drains exactly once per read; landing clears the flag.
     clipboard_read_dispatched: bool,
+    /// Iteration currently streaming, recorded from iteration-start
+    /// events so finished tool calls can be addressed by their server
+    /// coordinates (iteration plus per-iteration position) for spill
+    /// fetches. `None` outside counted iterations.
+    current_iteration: Option<u32>,
+    /// Tools finished so far in the current iteration, in stream order.
+    tool_index_in_iteration: usize,
+    /// In-flight full-output fetch for one tool block: ticket, tool call
+    /// id and the copy label to queue with the landed text.
+    pending_tool_spill: Option<(u64, String, String)>,
+    /// Ticket source for tool spill fetches.
+    tool_spill_ticket: u64,
     /// Key resolution table for the footer panel routes.
     keymap: tui_core::keymap::Keymap,
     /// Whether the user asked to edit the composer draft in `$EDITOR`.

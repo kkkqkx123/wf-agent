@@ -13,53 +13,27 @@ use wf_types::llm::{LlmProfile, LlmProviderDefinition, ModelInfo};
 use crate::infra::context::ApiContext;
 use crate::infra::error::{not_found, ApiError, ApiResult};
 
-/// Catalog thinking-level constraint for a profile: `Some` when the
-/// model catalog has an entry for the profile's model (a found entry
-/// without reasoning restricts support to thinking-off), `None` when no
-/// entry matches and only the codec wire capability constrains.
-fn catalog_thinking_levels(
-    ctx: &ApiContext,
-    profile: &LlmProfile,
-) -> Option<Vec<wf_types::llm::generation::ThinkingLevel>> {
-    let meta = match profile.provider_id.as_deref() {
+/// Recompute a profile's effective thinking support and stamp it on a
+/// clone. The catalog entry is resolved through the profile's provider
+/// namespace (canonical lookup when the profile has no provider); the
+/// stamping rule itself is the shared type-layer resolution, and the
+/// result always replaces any stored value so stored JSON cannot
+/// masquerade as computed support.
+pub(crate) fn enrich_thinking_capabilities(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfile {
+    let mut enriched = profile.clone();
+    let meta = match enriched.provider_id.as_deref() {
         Some(provider_id) => {
             let definition = ctx.llm_gateway.provider_registry().get(provider_id);
             let namespace = wf_llm::resolve_litellm_namespace(
                 provider_id,
                 definition.as_ref().and_then(wf_llm::custom_litellm_of),
             );
-            wf_llm::model_metadata_for_namespace(namespace, &profile.model)
+            wf_llm::model_metadata_for_namespace(namespace, &enriched.model)
         }
-        None => wf_llm::model_metadata(&profile.model),
-    }?;
-    if meta.thinking_levels.is_empty() {
-        if meta.reasoning {
-            None
-        } else {
-            Some(vec![wf_types::llm::generation::ThinkingLevel::None])
-        }
-    } else {
-        Some(meta.thinking_levels)
-    }
-}
-
-/// Recompute a profile's effective thinking support and stamp it on a
-/// clone. The declaration layer reads the profile's own generation
-/// config (never a request's), and the result always replaces any stored
-/// value so stored JSON cannot masquerade as computed support.
-pub(crate) fn enrich_thinking_capabilities(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfile {
-    let mut enriched = profile.clone();
-    let catalog_levels = catalog_thinking_levels(ctx, profile);
-    let thinking = enriched
-        .generation
-        .as_ref()
-        .and_then(|generation| generation.thinking.as_ref());
+        None => wf_llm::model_metadata(&enriched.model),
+    };
     enriched.supported_thinking_levels =
-        wf_types::llm::generation::resolve_supported_thinking_levels(
-            &enriched.format,
-            thinking,
-            catalog_levels.as_deref(),
-        );
+        wf_types::llm::generation::effective_thinking_support(&enriched, meta.as_ref());
     enriched
 }
 

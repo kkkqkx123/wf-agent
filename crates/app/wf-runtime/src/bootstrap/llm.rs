@@ -274,31 +274,11 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
             }
         }
         // Effective thinking support is always recomputed (never
-        // fill-only-if-missing): a deployer declaration in the profile
-        // generation replaces the catalog constraint, and the result is
-        // intersected with what the codec can emit for the format.
-        let catalog_levels: Option<Vec<wf_types::llm::generation::ThinkingLevel>> =
-            meta.as_ref().and_then(|meta| {
-                if meta.thinking_levels.is_empty() {
-                    if meta.reasoning {
-                        None
-                    } else {
-                        Some(vec![wf_types::llm::generation::ThinkingLevel::None])
-                    }
-                } else {
-                    Some(meta.thinking_levels.clone())
-                }
-            });
-        let thinking = with_catalog
-            .generation
-            .as_ref()
-            .and_then(|generation| generation.thinking.as_ref());
+        // fill-only-if-missing) through the shared type-layer rule:
+        // the deployer declaration or the catalog entry's constraint,
+        // intersected with the codec wire capability.
         with_catalog.supported_thinking_levels =
-            wf_types::llm::generation::resolve_supported_thinking_levels(
-                &with_catalog.format,
-                thinking,
-                catalog_levels.as_deref(),
-            );
+            wf_types::llm::generation::effective_thinking_support(&with_catalog, meta.as_ref());
         validate_profile_tokenizer(&with_catalog)?;
         gateway.register_profile(with_catalog).map_err(|e| {
             crate::error::RuntimeError::Config(format!("Failed to register LLM profile: {e}"))

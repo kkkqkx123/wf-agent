@@ -46,8 +46,8 @@ function toSseOptions(dim: RealtimeDimension): {
  * replay plus one REST pass. Bounded server history fills gaps; overflow
  * drops the connection. Notifications are volatile with no persistence:
  * offline misses re-sync via REST. Both transports authenticate with a
- * single-use ticket minted over REST, with the query key only as an
- * explicit warned fallback.
+ * single-use ticket minted over REST; a missing ticket keeps the channel
+ * disconnected until the next backoff retry.
  */
 export function openRealtime(options: RealtimeOptions): () => void {
 	const { dimensions, onEvent, onState } = options;

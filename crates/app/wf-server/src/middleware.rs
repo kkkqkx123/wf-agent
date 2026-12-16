@@ -116,7 +116,10 @@ impl Default for AuthConfig {
             api_keys: Vec::new(),
             password: None,
             header_name: "x-api-key".to_string(),
-            allow_query_param: true,
+            // Query keys stay off unless explicitly enabled: header and
+            // ticket handshakes cover browsers and CLIs without leaking
+            // secrets into URLs and access logs.
+            allow_query_param: false,
             query_param_name: "api_key".to_string(),
             excluded_paths: vec![
                 "/health".to_string(),
@@ -797,7 +800,7 @@ fn unauthorized_response(req: &Request<Body>) -> Response {
         return crate::envelope::unauthorized_with_challenge("Authentication required.");
     }
     crate::envelope::unauthorized(
-        "API key is required. Provide it via X-API-Key header or api_key query parameter.",
+        "API key is required. Provide it via X-API-Key header.",
     )
 }
 
@@ -1036,12 +1039,12 @@ mod tests {
             .unwrap();
         assert_eq!(ok.status(), StatusCode::OK);
 
-        let query_ok = app
+        let query_blocked = app
             .clone()
             .oneshot(request("GET", "/hello?api_key=secret"))
             .await
             .unwrap();
-        assert_eq!(query_ok.status(), StatusCode::OK);
+        assert_eq!(query_blocked.status(), StatusCode::UNAUTHORIZED);
 
         let excluded = app
             .clone()
@@ -1133,6 +1136,7 @@ mod tests {
         let mut config = ServerMiddlewareConfig::default();
         config.auth.enabled = true;
         config.auth.api_keys = vec!["secret".to_string()];
+        config.auth.allow_query_param = true;
         let app = apply(
             Router::new().route("/api/v1/ws", get(|| async { "ws" })),
             Arc::new(config),

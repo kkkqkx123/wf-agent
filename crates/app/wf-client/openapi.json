@@ -72205,7 +72205,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "x-api-key",
-        "description": "API key via X-API-Key header or api_key query parameter"
+        "description": "API key via X-API-Key header"
       }
     }
   },

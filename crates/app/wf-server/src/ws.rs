@@ -19,8 +19,8 @@
 //! unread tracking. Receipt counts as consumed; offline clients miss pushes
 //! and re-sync via REST (`/interactions`, error analysis) on reconnect.
 //! Presence (online state) is deferred. Credential is a single-use ticket
-//! minted over REST (`POST /api/v1/events/stream-ticket`); the query API key
-//! stays only as an explicit fallback when minting is unavailable.
+//! minted over REST (`POST /api/v1/events/stream-ticket`); a query API key
+//! is honoured only when the operator explicitly enables it.
 //!
 //! Each connection owns an outbound mpsc channel; every subscription spawns a
 //! forwarder task on `wf_api::infra::events::subscribe` that exits when the
@@ -580,11 +580,11 @@ async fn send_error(tx: &mpsc::Sender<Outbound>, message: impl Into<String>) {
 }
 
 /// Socket authentication: password session (Basic or cookie) first, then the
-/// Realtime connection credential: single-use ticket first, API key second.
+/// realtime connection credential: single-use ticket first, API key second.
 /// No-op when auth is disabled. The ticket is minted over an authenticated
 /// REST call and bound to the directory scope, so the long-lived key never
-/// enters the websocket URL. Query key remains only as an explicit fallback
-/// when the ticket service is unavailable. A present `Origin` must match the
+/// enters the websocket URL. Query keys apply only when explicitly enabled
+/// in the auth config. A present `Origin` must match the
 /// request host or be explicitly trusted.
 fn authenticate_connection(
     auth: &AuthConfig,
@@ -620,8 +620,8 @@ fn authenticate_connection(
         });
     match key {
         None => Err(format!(
-            "Authentication required. Provide API key via {} header or ?{}=<key> query parameter.",
-            auth.header_name, auth.query_param_name
+            "Authentication required. Provide API key via {} header.",
+            auth.header_name
         )),
         Some(key) if !auth.api_keys.iter().any(|k| k == &key) => {
             Err("Invalid API key.".to_string())
@@ -890,6 +890,7 @@ mod tests {
             auth: crate::middleware::AuthConfig {
                 enabled: true,
                 api_keys: vec!["secret".to_string()],
+                allow_query_param: true,
                 ..Default::default()
             },
             ..Default::default()

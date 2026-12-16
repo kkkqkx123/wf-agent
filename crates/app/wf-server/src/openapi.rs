@@ -1119,7 +1119,7 @@ impl utoipa::Modify for SecurityAddon {
         if let Some(components) = openapi.components.as_mut() {
             let value = utoipa::openapi::security::ApiKeyValue::with_description(
                 "x-api-key",
-                "API key via X-API-Key header or api_key query parameter",
+                "API key via X-API-Key header",
             );
             components.add_security_scheme(
                 "api_key",

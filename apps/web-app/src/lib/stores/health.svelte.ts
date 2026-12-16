@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { getHealth } from '#lib/services/events';
+import { checkApiVersion, getHealth } from '#lib/services/events';
 
 export type HealthStatus = 'checking' | 'online' | 'offline';
 
@@ -11,6 +11,7 @@ export type HealthStatus = 'checking' | 'online' | 'offline';
 class HealthStore {
 	status = $state<HealthStatus>('checking');
 	checkedAt = $state<number | null>(null);
+	versionMismatch = $state(false);
 
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private started = false;
@@ -44,6 +45,16 @@ class HealthStore {
 		const online = await getHealth();
 		this.status = online ? 'online' : 'offline';
 		this.checkedAt = Date.now();
+		if (!online) {
+			this.versionMismatch = false;
+			return;
+		}
+		try {
+			const versionOk = await checkApiVersion();
+			this.versionMismatch = versionOk === false;
+		} catch {
+			this.versionMismatch = false;
+		}
 	};
 }
 

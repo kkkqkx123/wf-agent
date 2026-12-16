@@ -1,4 +1,4 @@
-import { API_BASE_URL, client, resolveApiKey, resolveDirectory, setDirectoryParam } from '#lib/api/client';
+import { API_BASE_URL, client, resolveDirectory, setDirectoryParam } from '#lib/api/client';
 import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import type { StreamState } from '#lib/api/sse';
@@ -87,8 +87,8 @@ function wsBase(): string {
 /**
  * Mint a single-use ticket for the realtime socket. Same scope as the SSE
  * stream ticket, so the long-lived key never enters the socket URL.
- * Returns undefined when minting is unavailable so the caller can fall back
- * to the query key explicitly with a warning.
+ * Returns undefined when minting is unavailable so the caller stays
+ * disconnected and retries.
  */
 async function fetchRealtimeTicket(directory?: string): Promise<string | undefined> {
 	try {
@@ -102,13 +102,12 @@ async function fetchRealtimeTicket(directory?: string): Promise<string | undefin
 	}
 }
 
-function wsUrl(directory?: string, ticket?: string, fallbackKey?: string): string {
+function wsUrl(directory?: string, ticket?: string): string {
 	const resolved = directory;
 	const base = wsBase();
 	const params = new URLSearchParams();
 	setDirectoryParam(params, resolved);
 	if (ticket) params.set('ticket', ticket);
-	else if (fallbackKey) params.set('api_key', fallbackKey);
 	// Same directory scope as the REST and SSE channels so the directory
 	// middleware validates every transport identically.
 	const suffix = params.toString();
@@ -116,11 +115,11 @@ function wsUrl(directory?: string, ticket?: string, fallbackKey?: string): strin
 }
 
 /**
- * Open a multi-dimensional WebSocket subscription. Authentication prefers a
- * single-use ticket minted over REST; the `api_key` query parameter stays
- * only as an explicit fallback when minting is unavailable, because browsers
- * cannot set WS headers. Pushes carry metadata only; callers REST-fetch
- * details and reconcile on reconnect with cursor replay plus one REST pass.
+ * Open a multi-dimensional WebSocket subscription. Authentication uses a
+ * single-use ticket minted over REST because browsers cannot set WS headers.
+ * Without a ticket the socket is not opened and the client retries with
+ * backoff. Pushes carry metadata only; callers REST-fetch details and
+ * reconcile on reconnect with cursor replay plus one REST pass.
  * Notifications are volatile: offline misses re-sync via REST.
  * Reconnects with exponential backoff, resubscribes every dimension and
  * replays from the last cursor so bounded server history fills the gap.
@@ -148,16 +147,13 @@ export function openWebSocket(options: WsEventOptions): () => void {
 		const resolvedDirectory = directory ?? resolveDirectory();
 		void fetchRealtimeTicket(resolvedDirectory).then((ticket) => {
 			if (closed) return;
-			let fallbackKey: string | undefined;
 			if (!ticket) {
-				if (typeof console !== 'undefined') {
-					console.warn('realtime ticket unavailable; falling back to query API key');
-				}
-				fallbackKey = resolveApiKey();
+				scheduleReconnect();
+				return;
 			}
 			let next: WebSocket;
 			try {
-				next = new WebSocket(wsUrl(resolvedDirectory, ticket, fallbackKey));
+				next = new WebSocket(wsUrl(resolvedDirectory, ticket));
 			} catch {
 				scheduleReconnect();
 				return;

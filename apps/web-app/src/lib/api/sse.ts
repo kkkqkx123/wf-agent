@@ -1,4 +1,4 @@
-import { API_BASE_URL, client, resolveApiKey, resolveDirectory, setDirectoryParam } from '#lib/api/client';
+import { API_BASE_URL, client, resolveDirectory, setDirectoryParam } from '#lib/api/client';
 import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import { decodeSystemFrame } from '#lib/utils/stream-parser';
@@ -59,10 +59,9 @@ export interface EventStreamOptions {
 
 /**
  * Fetch a single-use ticket for the events stream. Returns undefined when the
- * endpoint is unavailable so callers fall back to the key query parameter.
+ * endpoint is unavailable so the caller stays disconnected and retries.
  * The ticket is minted under the stream's directory so the handshake carries
- * the same scope as the stream itself. The fallback is explicit and warned
- * so a broken ticket chain cannot stay silent.
+ * the same scope as the stream itself.
  */
 async function fetchStreamTicket(directory?: string): Promise<string | undefined> {
 	try {
@@ -80,6 +79,7 @@ async function fetchStreamTicket(directory?: string): Promise<string | undefined
  * Open the filtered events SSE stream. The handshake authenticates with a
  * single-use ticket minted by a header-keyed request, so the persistent API
  * key never lands in the stream URL (EventSource cannot set headers).
+ * Without a ticket the stream stays disconnected and retries with backoff.
  * Pushes carry metadata only; callers REST-fetch details and reconcile on
  * reconnect with `since` plus one REST pass. The bounded server backlog fills
  * gaps; overflow drops the connection and the client reconnects.
@@ -95,12 +95,22 @@ export function openEventStream(options: EventStreamOptions): () => void {
 
 	function connect(since: number | null): void {
 		onState(attempt === 0 ? 'connecting' : 'reconnecting');
-		// The handshake authenticates with a single-use ticket (the persistent
-		// key stays in the minting request's header); fall back to the key
-		// query parameter only when the endpoint is unavailable.
+		// Ticket-only handshake keeps the persistent key out of the stream URL.
+		// A missing ticket means the handshake is not attempted; backoff retry
+		// mints a fresh ticket on the next round.
 		const directory = options.directory ?? resolveDirectory();
 		void fetchStreamTicket(directory).then((ticket) => {
 			if (closed) return;
+			if (!ticket) {
+				attempt += 1;
+				onState('reconnecting');
+				if (timer !== null) clearTimeout(timer);
+				const delay = Math.min(1000 * 2 ** attempt, 10_000);
+				timer = setTimeout(() => {
+					if (!closed) connect(lastTimestamp || null);
+				}, delay);
+				return;
+			}
 			const params = new URLSearchParams();
 			setDirectoryParam(params, directory);
 			if (options.executionId) params.set('execution_id', options.executionId);
@@ -112,15 +122,7 @@ export function openEventStream(options: EventStreamOptions): () => void {
 			if (options.filePath) params.set('file_path', options.filePath);
 			if (options.snapshotId) params.set('snapshot_id', options.snapshotId);
 			if (since !== null) params.set('since', String(since));
-			if (ticket) {
-				params.set('ticket', ticket);
-			} else {
-			if (typeof console !== 'undefined') {
-				console.warn('stream ticket unavailable; falling back to query API key');
-			}
-				const key = resolveApiKey();
-				if (key) params.set('api_key', key);
-			}
+			params.set('ticket', ticket);
 
 			source = new EventSource(`${API_BASE_URL}/api/v1/events/stream?${params.toString()}`);
 			source.onmessage = (message) => {

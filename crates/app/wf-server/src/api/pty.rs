@@ -512,8 +512,8 @@ fn authenticate_connection(
         });
     match key {
         None => Err(format!(
-            "Authentication required. Provide API key via {} header or ?{}=<key> query parameter.",
-            auth.header_name, auth.query_param_name
+            "Authentication required. Provide API key via {} header.",
+            auth.header_name
         )),
         Some(key) if !auth.api_keys.iter().any(|k| k == &key) => {
             Err("Invalid API key.".to_string())

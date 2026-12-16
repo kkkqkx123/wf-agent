@@ -154,11 +154,12 @@ export async function getApiInfo(): Promise<InfoDto | null> {
 	}
 }
 
-/** Check backend protocol compatibility. Null means unknown (unreachable). */
+/** Check backend protocol compatibility. Null means unreachable; a missing
+ * version field counts as incompatible so misconfigurations fail closed. */
 export async function checkApiVersion(): Promise<boolean | null> {
 	const info = await getApiInfo();
 	if (!info) return null;
-	if (!info.apiVersion) return null;
+	if (!info.apiVersion) return false;
 	return info.apiVersion === EXPECTED_API_VERSION;
 }
 

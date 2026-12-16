@@ -420,6 +420,11 @@ export class ComposerDraft {
 				);
 				return;
 			}
+			// Re-pasting the identical screenshot must not spend budget twice.
+			if (this.images.some((image) => image.dataUrl === dataUrl)) {
+				toasts.info(t('chat.composer.duplicateImage'));
+				return;
+			}
 			// A concurrent read may have filled the budget while this one was in
 			// flight; re-check decoded bytes before staging.
 			if (stagedDecodedBytes(this.images) + file.size > this.mediaLimits.imageTotalLimit) {

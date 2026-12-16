@@ -413,6 +413,19 @@ pub fn load_user_image_specs(
                 path.display()
             ));
         };
+        // Size gate before the read: an oversized file is rejected from
+        // its metadata so staging never buffers the whole payload first.
+        let declared = std::fs::metadata(&path)
+            .map_err(|e| format!("cannot read image '{}': {e}", path.display()))?
+            .len();
+        if declared > wf_types::message::MAX_USER_IMAGE_BYTES as u64 {
+            return Err(format!(
+                "cannot attach '{}': {} bytes exceed the per-image limit of {} bytes",
+                path.display(),
+                declared,
+                wf_types::message::MAX_USER_IMAGE_BYTES
+            ));
+        }
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("cannot read image '{}': {e}", path.display()))?;
         if bytes.len() > wf_types::message::MAX_USER_IMAGE_BYTES {

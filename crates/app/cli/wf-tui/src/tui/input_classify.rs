@@ -320,6 +320,19 @@ pub(crate) fn load_copy_target() -> crate::copy::CopyDefaultTarget {
     }
 }
 
+/// Best-effort large-paste presentation from `[terminal] paste`.
+/// A missing or unreadable config means compact folding.
+pub(crate) fn load_paste_compact() -> bool {
+    let path = match crate::app_config::config_file_path() {
+        Some(path) => path,
+        None => return true,
+    };
+    match crate::app_config::ConfigManager::load(&path) {
+        Ok(manager) => manager.config().terminal.paste_compact(),
+        Err(_) => true,
+    }
+}
+
 /// Best-effort performance tier override from the config file. Auto/missing
 /// returns None so the caller keeps capability-driven selection.
 pub(crate) fn load_performance_tier_override() -> Option<crate::perf::PerformanceTier> {

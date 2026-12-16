@@ -489,13 +489,23 @@ pub fn assemble_conversation_tree(
     dirty: &BTreeSet<String>,
 ) -> AssembledTree {
     let mut nodes = Vec::new();
-    let mut stack = vec![tree.root.clone()];
-    while let Some(parent) = stack.pop() {
-        let children = tree.children(&parent);
-        for child in children.iter().rev() {
-            stack.push(child.id.clone());
+    // Pre-order depth-first walk: a node's row lands before its
+    // descendants, and siblings keep ordinal order.
+    let mut stack: Vec<String> = tree
+        .children(&tree.root)
+        .iter()
+        .rev()
+        .map(|child| child.id.clone())
+        .collect();
+    while let Some(id) = stack.pop() {
+        let Some(child) = tree.nodes.get(&id) else {
+            continue;
+        };
+        for grandchild in tree.children(&id).iter().rev() {
+            stack.push(grandchild.id.clone());
         }
-        for child in children {
+        {
+            let child = child;
             let user = messages.get(&child.user.id);
             let text = user
                 .map(|message| message.text_content().to_string())

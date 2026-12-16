@@ -323,6 +323,9 @@ impl InteractiveController {
                         }
                     }
                 }
+                InteractiveEvent::ClipboardRead { ticket, result } => {
+                    self.apply_clipboard_read(ticket, result);
+                }
                 InteractiveEvent::PanelCandidates { route, payload } => {
                     self.apply_panel_candidates(route, payload);
                 }

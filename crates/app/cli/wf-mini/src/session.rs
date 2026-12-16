@@ -267,6 +267,7 @@ impl NativeSession {
             workflows: Vec::new(),
             project_root: std::env::current_dir().ok(),
             suggestion_display_limit: self.display.suggestion_display_limit,
+            paste_compact: paste_compact_from_config(),
         };
         let engine = Arc::clone(&self.suggest);
         let broker = Arc::clone(&self.broker);
@@ -274,8 +275,41 @@ impl NativeSession {
         let Some(stream) = stream else {
             return Ok(PromptEvent::Eof);
         };
-        let (event, stream) = crate::editor::run_tty(stream, snapshot, engine, broker).await;
+        let (event, stream, paste_outcome) = crate::editor::run_tty(
+            stream,
+            snapshot,
+            engine,
+            broker,
+            &mut self.staged_images,
+            self.staged_image_detail,
+        )
+        .await;
         self.lines.lock().await.restore_event_stream(stream);
+        for notice in &paste_outcome.notices {
+            output::diag_line(notice);
+        }
+        // Paste-staged images whose placeholder the user deleted before
+        // submitting leave the stage with it; images staged through
+        // /image (no placeholder) are never pruned here.
+        if let PromptEvent::Line(text) = &event {
+            let mut doomed: Vec<usize> = paste_outcome
+                .image_labels
+                .iter()
+                .filter(|label| !text.contains(label.as_str()))
+                .filter_map(|label| {
+                    label
+                        .strip_prefix("[Image ")
+                        .and_then(|rest| rest.strip_suffix(']'))
+                        .and_then(|num| num.parse::<usize>().ok())
+                })
+                .collect();
+            doomed.sort_unstable_by(|a, b| b.cmp(a));
+            for index in doomed {
+                if index >= 1 && index <= self.staged_images.len() {
+                    self.staged_images.remove(index - 1);
+                }
+            }
+        }
         Ok(event)
     }
 
@@ -652,3 +686,15 @@ mod turn_exec;
 
 #[cfg(test)]
 mod test;
+
+/// Large-paste presentation from `[terminal] paste`; compact when
+/// the config is missing or unreadable.
+fn paste_compact_from_config() -> bool {
+    let Some(path) = wf_cli_shared::app_config::config_file_path() else {
+        return true;
+    };
+    match wf_cli_shared::app_config::ConfigManager::load(&path) {
+        Ok(manager) => manager.config().terminal.paste_compact(),
+        Err(_) => true,
+    }
+}

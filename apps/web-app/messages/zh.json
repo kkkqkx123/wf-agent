@@ -53,6 +53,7 @@
 	"chat.composer.binarySkipped": "已跳过二进制文件：{name}（请通过图片按钮发送图片）",
 	"chat.composer.collapseComposer": "退出全屏",
 	"chat.composer.commands": "命令",
+	"chat.composer.duplicateImage": "这张图片已在草稿中",
 	"chat.composer.editQueued": "编辑排队消息",
 	"chat.composer.expandComposer": "全屏编辑",
 	"chat.composer.fileCount": "+{count} 个文件",

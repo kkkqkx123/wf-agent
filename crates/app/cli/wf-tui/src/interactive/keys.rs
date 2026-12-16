@@ -37,6 +37,20 @@ impl InteractiveController {
             }
         }
 
+        // Clipboard-read paste owns Ctrl+V only inside the composer
+        // routes; everywhere else the chord keeps its tool-viewer
+        // meaning below.
+        if key.ctrl
+            && !key.alt
+            && matches!(key.code, CKey::Char('v') | CKey::Char('V'))
+            && self.footer.view == FooterView::Prompt
+            && self.footer.route.owns_composer_input()
+            && !self.footer.composer.search_active()
+        {
+            self.request_clipboard_read();
+            return InteractiveAction::Continue;
+        }
+
         // Scrolling belongs to the scrollback regardless of the active footer
         // view (a prompt, an approval or a question all leave history above).
         // Tool-output keys are transcript context too: Ctrl+O toggles the
@@ -307,9 +321,89 @@ impl InteractiveController {
             self.footer.show_notice(notice);
             return true;
         }
+        if self.paste_compact && wf_cli_shared::paste_paths::paste_should_collapse(&normalized) {
+            let label = self.register_pasted_part(normalized.trim().to_string());
+            self.footer.composer.insert_attachment_label(&label);
+            self.sync_mention_route();
+            return true;
+        }
         self.footer.composer.insert_text(&normalized);
         self.sync_mention_route();
         true
+    }
+
+    /// Arm one host clipboard read. A second request while one is in
+    /// flight is refused with a notice rather than queued: the user
+    /// asked once and the first answer is on its way.
+    pub(crate) fn request_clipboard_read(&mut self) {
+        if self.pending_clipboard_read.is_some() {
+            self.footer
+                .show_notice("clipboard read already in progress");
+            return;
+        }
+        self.clipboard_read_ticket = self.clipboard_read_ticket.wrapping_add(1);
+        let ticket = self.clipboard_read_ticket;
+        let snapshot = self.footer.composer.content().to_string();
+        self.pending_clipboard_read = Some((ticket, snapshot));
+    }
+
+    /// Dispatch the pending clipboard read to a blocking worker exactly
+    /// once. The shell drains this after the event that armed it.
+    pub(crate) fn dispatch_clipboard_read(&mut self) {
+        if self.clipboard_read_dispatched {
+            return;
+        }
+        let Some((ticket, _)) = self.pending_clipboard_read.as_ref() else {
+            return;
+        };
+        let ticket = *ticket;
+        self.clipboard_read_dispatched = true;
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(crate::clipboard::read_clipboard)
+                .await
+                .unwrap_or_else(|_| Err("clipboard read task failed".to_string()));
+            let _ = tx.send(InteractiveEvent::ClipboardRead { ticket, result });
+        });
+    }
+
+    /// Land one clipboard read. A ticket mismatch is stale and dropped.
+    /// If the composer content changed while the read was in flight the
+    /// result is discarded with a notice instead of inserting into
+    /// edited text. Images stage through the same commit path as path
+    /// staging; text re-enters the ordinary paste pipeline.
+    pub(crate) fn apply_clipboard_read(
+        &mut self,
+        ticket: u64,
+        result: Result<crate::clipboard::ClipboardRead, String>,
+    ) {
+        use crate::clipboard::ClipboardRead;
+        let snapshot = match self.pending_clipboard_read.as_ref() {
+            Some((pending, snapshot)) if *pending == ticket => snapshot.clone(),
+            _ => return,
+        };
+        self.pending_clipboard_read = None;
+        self.clipboard_read_dispatched = false;
+        if self.footer.composer.content() != snapshot.as_str() {
+            self.footer
+                .show_notice("clipboard paste discarded: input changed while reading");
+            return;
+        }
+        match result {
+            Err(err) => self
+                .footer
+                .show_notice(format!("clipboard read failed: {err}")),
+            Ok(ClipboardRead::Empty) => self.footer.show_notice("clipboard is empty"),
+            Ok(ClipboardRead::Image(bytes)) => {
+                let notice = self.stage_clipboard_image(&bytes);
+                self.footer.show_notice(notice);
+            }
+            Ok(ClipboardRead::Text(text)) => {
+                if !self.insert_paste(&text) {
+                    self.footer.show_notice("clipboard is empty");
+                }
+            }
+        }
     }
 
     pub(crate) fn handle_approval_key(&mut self, key: Key) -> InteractiveAction {
@@ -494,7 +588,16 @@ impl InteractiveController {
                     self.footer.composer.insert_text("\n");
                     return InteractiveAction::Continue;
                 }
+                // Expand collapsed paste bodies before submit so the
+                // history entry and the sent turn both carry the real
+                // text, never the placeholder.
+                let draft = self.footer.composer.content().to_string();
+                let expanded = self.expand_pasted_parts(&draft);
+                if expanded != draft {
+                    self.footer.composer.set_text(&expanded);
+                }
                 let text = self.footer.composer.submit().unwrap_or_default();
+                self.pasted_parts.clear();
                 if self.handle_copy_command(&text) {
                     return InteractiveAction::Continue;
                 }

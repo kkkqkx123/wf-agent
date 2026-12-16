@@ -28,6 +28,7 @@ pub mod local_plugins;
 pub mod mode;
 pub mod notify;
 pub mod output;
+pub mod paste_paths;
 pub mod paths;
 pub mod rag_render;
 pub mod recap;

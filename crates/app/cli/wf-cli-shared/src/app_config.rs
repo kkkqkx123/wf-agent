@@ -136,6 +136,18 @@ pub enum DoubleEscapeActionName {
     Off,
 }
 
+/// How a large paste is presented in the composer. Compact folds the
+/// body behind a placeholder that expands on edit, copy, and submit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteModeName {
+    /// Fold large pastes behind a placeholder (default).
+    #[default]
+    Compact,
+    /// Insert paste bodies in full.
+    Full,
+}
+
 /// Default copy target name for the config file. Lowercase in TOML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -326,6 +338,9 @@ pub struct TerminalConfig {
     /// Default copy target for explicit copy actions. Defaults to message.
     #[serde(default)]
     pub copy_target: Option<CopyTargetName>,
+    /// Large-paste presentation in the composer. Defaults to compact.
+    #[serde(default)]
+    pub paste: Option<PasteModeName>,
     /// Cursor shape. `None` keeps the terminal default (block).
     #[serde(default)]
     pub cursor_style: Option<CursorStyleName>,
@@ -368,6 +383,12 @@ pub enum AutoTitleMode {
 }
 
 impl TerminalConfig {
+    /// Whether large pastes fold behind a placeholder. Defaults to
+    /// compact folding when unset.
+    pub fn paste_compact(&self) -> bool {
+        !matches!(self.paste, Some(PasteModeName::Full))
+    }
+
     pub fn terminal_progress_enabled(&self) -> bool {
         self.show_terminal_progress.unwrap_or(false)
     }

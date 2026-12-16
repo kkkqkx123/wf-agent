@@ -30,6 +30,9 @@ impl InteractiveController {
     /// Expand one copied token when it matches a staged placeholder.
     /// Orphan labels stay verbatim; mentions are never rewritten here.
     pub(crate) fn expand_placeholder_copy(&self, token: &str) -> String {
+        if let Some((_, body)) = self.pasted_parts.iter().find(|(label, _)| label == token) {
+            return body.clone();
+        }
         if let Some(describe) = self.describe_placeholder(token) {
             return format!("{token} ({describe})");
         }
@@ -40,6 +43,7 @@ impl InteractiveController {
     /// Submit and history paths keep the raw buffer plus vectors.
     pub(crate) fn expanded_composer_copy_text(&self) -> String {
         let mut text = self.footer.composer.content().to_string();
+        text = self.expand_pasted_parts(&text);
         for span in self.footer.composer.attachment_spans() {
             let label = text[span.range.clone()].to_string();
             if let Some(describe) = self.describe_placeholder(&label) {

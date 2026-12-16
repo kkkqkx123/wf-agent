@@ -17,6 +17,8 @@
 		type HighlightIncrementalState,
 	} from '#lib/utils/highlight';
 	import { t } from '#lib/i18n';
+	import { copyPlainText } from '#lib/utils/clipboard';
+	import { toasts } from '#lib/stores/toast.svelte';
 
 	interface Props {
 		node?: {
@@ -99,14 +101,15 @@
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async function copy(): Promise<void> {
-		try {
-			await navigator.clipboard.writeText(code);
-			copied = true;
-			if (copyTimer) clearTimeout(copyTimer);
-			copyTimer = setTimeout(() => (copied = false), 1200);
-		} catch {
-			copied = false;
+		// Shared helper: async Clipboard API first, legacy fallback for
+		// non-secure contexts, and a visible failure instead of silence.
+		if (!(await copyPlainText(code))) {
+			toasts.error(t('common.copyFailed'));
+			return;
 		}
+		copied = true;
+		if (copyTimer) clearTimeout(copyTimer);
+		copyTimer = setTimeout(() => (copied = false), 1200);
 	}
 </script>
 

@@ -12,6 +12,7 @@ fn core(history: &[&str], prev: Option<&str>) -> EditorCore {
             workflows: Vec::new(),
             project_root: None,
             suggestion_display_limit: 30,
+            paste_compact: false,
         },
         Arc::new(SuggestEngine::new()),
         Arc::new(SuggestBroker::new()),
@@ -198,6 +199,20 @@ fn paste_inserts_whole_and_flattens_newlines() {
     core.insert_paste("hello\nworld\r\ntail");
     assert_eq!(buffer_str(&core), "hello world tail");
     assert_eq!(core.cursor, "hello world tail".chars().count());
+}
+
+#[test]
+fn large_paste_collapses_and_expands_at_submit() {
+    let mut snapshot_core = core(&[], None);
+    snapshot_core.snapshot.paste_compact = true;
+    snapshot_core.insert_paste("one\ntwo\nthree");
+    assert_eq!(buffer_str(&snapshot_core), "[Pasted 1] ");
+    assert_eq!(snapshot_core.line_expanded(), "one\ntwo\nthree ");
+    // Deleting the placeholder drops the part with it.
+    for _ in 0.."[Pasted 1] ".chars().count() {
+        snapshot_core.handle_key(Key::Backspace);
+    }
+    assert_eq!(snapshot_core.line_expanded(), "");
 }
 
 #[test]

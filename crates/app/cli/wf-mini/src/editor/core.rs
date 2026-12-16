@@ -46,6 +46,9 @@ pub struct EditorSnapshot {
     /// Maximum number of characters of a ghost suggestion painted before an
     /// ellipsis. `0` falls back to the built-in default.
     pub suggestion_display_limit: usize,
+    /// Whether large pastes fold behind a placeholder instead of being
+    /// flattened into the single-line buffer.
+    pub paste_compact: bool,
 }
 
 /// What the session loop should do after one key.
@@ -72,6 +75,8 @@ pub struct EditorCore {
     /// Active Up/Down browsing state.
     browse: Option<Browse>,
     snapshot: EditorSnapshot,
+    /// Collapsed paste bodies behind their `[Pasted N]` placeholders.
+    pasted_parts: Vec<(String, String)>,
     engine: Arc<SuggestEngine>,
     broker: Arc<SuggestBroker>,
 }
@@ -99,6 +104,7 @@ impl EditorCore {
             suggestion: None,
             browse: None,
             snapshot,
+            pasted_parts: Vec::new(),
             engine,
             broker,
         };
@@ -125,6 +131,16 @@ impl EditorCore {
     /// The submitted line: the typed buffer only.
     pub fn line(&self) -> String {
         self.buffer.iter().collect()
+    }
+
+    /// The submitted line: buffer text with collapsed paste bodies
+    /// restored. Placeholders without a registered part stay verbatim.
+    pub fn line_expanded(&self) -> String {
+        let mut out = self.line();
+        for (label, body) in &self.pasted_parts {
+            out = out.replacen(label.as_str(), body.as_str(), 1);
+        }
+        out
     }
 
     /// Pre-send hint when the buffer carries more references than one turn
@@ -191,20 +207,60 @@ impl EditorCore {
         prompt_w + buf_w + ghost_w
     }
 
-    /// Insert a bracketed-paste payload as one edit: newlines flatten to
-    /// spaces (history convention), cursor lands after the insert, one
-    /// refetch at the end instead of one per character.
+    /// Insert a bracketed-paste payload as one edit. A large body
+    /// folds behind a `[Pasted N]` placeholder whose full text expands
+    /// at submit; anything else flattens newlines to spaces (history
+    /// convention). Cursor lands after the insert, one refetch at the
+    /// end instead of one per character.
     pub fn insert_paste(&mut self, text: &str) {
-        let flat = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
-        if flat.is_empty() {
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        if normalized.trim().is_empty() {
             return;
         }
+        if self.snapshot.paste_compact
+            && wf_cli_shared::paste_paths::paste_should_collapse(&normalized)
+        {
+            let label = self.register_pasted_part(normalized.trim().to_string());
+            self.insert_placeholder(&label);
+            return;
+        }
+        let flat = normalized.replace('\n', " ");
         for c in flat.chars() {
             self.buffer.insert(self.cursor, c);
             self.cursor += 1;
         }
         self.browse = None;
         self.refetch();
+    }
+
+    /// Insert a placeholder label plus a trailing space at the cursor.
+    /// Used for collapsed pastes and staged image references.
+    pub fn insert_placeholder(&mut self, label: &str) {
+        let insert = format!("{label} ");
+        for c in insert.chars() {
+            self.buffer.insert(self.cursor, c);
+            self.cursor += 1;
+        }
+        self.browse = None;
+        self.refetch();
+    }
+
+    fn register_pasted_part(&mut self, body: String) -> String {
+        let next = self
+            .pasted_parts
+            .iter()
+            .filter_map(|(label, _)| {
+                label
+                    .strip_prefix("[Pasted ")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .and_then(|num| num.parse::<usize>().ok())
+            })
+            .max()
+            .unwrap_or(self.pasted_parts.len())
+            + 1;
+        let label = format!("[Pasted {next}]");
+        self.pasted_parts.push((label.clone(), body));
+        label
     }
 
     pub fn handle_key(&mut self, key: Key) -> CoreAction {
@@ -341,6 +397,9 @@ impl EditorCore {
                 }
             }
             Key::CtrlL => CoreAction::ClearScreen,
+            // Clipboard reads are the loop layer's job; the pure core
+            // treats the key as inert if one ever reaches it.
+            Key::CtrlV => CoreAction::Continue,
             Key::Unknown => CoreAction::Continue,
         }
     }
@@ -354,6 +413,13 @@ impl EditorCore {
     /// broker token implements cancel-pending: nothing computed under an
     /// older token survives a newer keystroke.
     fn refetch(&mut self) {
+        // A collapsed part whose placeholder left the buffer frees its
+        // body here, the single choke point every edit passes through.
+        if !self.pasted_parts.is_empty() {
+            let buf: String = self.buffer.iter().collect();
+            self.pasted_parts
+                .retain(|(label, _)| buf.contains(label.as_str()));
+        }
         let token = self.broker.begin();
         let line: String = self.buffer.iter().collect();
         let ctx = SuggestCtx {

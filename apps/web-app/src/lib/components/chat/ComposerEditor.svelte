@@ -76,12 +76,32 @@
 		draft.persist();
 	}
 
+	/** Insert clipboard text at the caret when files stage alongside it,
+	 * so a paste carrying both keeps its caption instead of dropping the text. */
+	function insertTextAtCaret(text: string): void {
+		const start = element?.selectionStart ?? draft.draft.length;
+		const end = element?.selectionEnd ?? start;
+		draft.draft = draft.draft.slice(0, start) + text + draft.draft.slice(end);
+		onInput();
+		placeCaret(start + text.length);
+	}
+
 	function onPaste(event: ClipboardEvent): void {
-		const files = event.clipboardData?.files;
-		if (files && files.length > 0) {
-			event.preventDefault();
-			void draft.addFiles(files, imagesBlocked);
-		}
+		const data = event.clipboardData;
+		if (!data) return;
+		// Prefer file entries from items (present even when the legacy
+		// files list is empty in some browsers); fall back to files.
+		const fromItems = Array.from(data.items ?? []).flatMap((item) => {
+			if (item.kind !== 'file') return [];
+			const file = item.getAsFile();
+			return file ? [file] : [];
+		});
+		const files = fromItems.length > 0 ? fromItems : Array.from(data.files ?? []);
+		if (files.length === 0) return;
+		const text = data.getData('text/plain');
+		event.preventDefault();
+		void draft.addFiles(files, imagesBlocked);
+		if (text.trim()) insertTextAtCaret(text);
 	}
 
 	function onDrop(event: DragEvent): void {

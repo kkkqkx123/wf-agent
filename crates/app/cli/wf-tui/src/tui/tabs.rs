@@ -88,6 +88,7 @@ impl TuiApp {
         session.set_perf_tier(self.perf_tier.marker());
         session.apply_perf_policy(self.perf_policy);
         session.apply_copy_policy(self.copy_policy);
+        session.apply_paste_compact(self.paste_compact);
         session.apply_clear_selection_after_copy(self.clear_selection_after_copy());
         session.set_tool_config(load_tool_output_config());
         session.set_show_reasoning(load_reasoning_enabled());

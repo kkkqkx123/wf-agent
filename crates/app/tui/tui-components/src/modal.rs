@@ -97,6 +97,11 @@ pub trait Modal {
     fn copy_source(&self) -> Option<String> {
         None
     }
+    /// Insert a bracketed-paste body as text. Text-entry modals accept
+    /// it single-line; every other modal refuses by default.
+    fn append_paste(&mut self, _text: &str) -> bool {
+        false
+    }
 }
 
 /// Action after handling a key in a modal.
@@ -170,6 +175,14 @@ impl ModalStack {
         self.stack
             .last_mut()
             .map(|entry| entry.modal.as_mut() as &mut (dyn Modal + Send))
+    }
+
+    /// Offer a paste body to the top modal. Returns whether it landed.
+    pub fn append_paste(&mut self, text: &str) -> bool {
+        match self.stack.last_mut() {
+            Some(entry) => entry.modal.append_paste(text),
+            None => false,
+        }
     }
 
     /// Full text behind the top read-only viewer, if it has any.

@@ -103,6 +103,11 @@ impl InteractiveController {
         }
     }
 
+    /// Inject the large-paste presentation chosen at startup.
+    pub fn apply_paste_compact(&mut self, compact: bool) {
+        self.paste_compact = compact;
+    }
+
     /// Stage local paths or remote URLs for the next turn. Failures leave
     /// the existing stage untouched; the combined stage is validated.
     /// Success inserts one visible `[Image N]` placeholder per new entry
@@ -110,42 +115,87 @@ impl InteractiveController {
     pub fn stage_tui_images(&mut self, specs: &[String]) -> String {
         match wf_cli_shared::turn::load_user_image_specs(specs, self.staged_image_detail) {
             Err(err) => format!("cannot stage images: {err}"),
-            Ok(loaded) => {
-                let mut combined = self.staged_images.clone();
-                combined.extend(loaded.clone());
-                match wf_types::message::validate_user_images(&combined) {
-                    Err(reason) => {
-                        format!("cannot stage images: {reason} (stage unchanged)")
-                    }
-                    Ok(()) => {
-                        let base = self.next_image_index();
-                        let labels: Vec<String> = loaded
-                            .iter()
-                            .enumerate()
-                            .map(|(offset, _)| {
-                                tui_components::mention::attachment_label(
-                                    tui_components::mention::AttachmentKind::Image,
-                                    base + offset,
-                                )
-                            })
-                            .collect();
-                        for label in &labels {
-                            self.footer.composer.insert_attachment_label(label);
-                        }
-                        self.staged_images = combined;
-                        self.staged_image_labels.extend(labels.clone());
-                        self.sync_mention_route();
-                        format!(
-                            "staged {} image{} ({} total, {} inserted, sent with the next turn)",
-                            loaded.len(),
-                            if loaded.len() == 1 { "" } else { "s" },
-                            self.staged_images.len(),
-                            labels.join(" "),
+            Ok(loaded) => self.commit_staged_images(loaded),
+        }
+    }
+
+    /// Validate and append already-loaded images to the stage, inserting
+    /// one placeholder per entry. Shared by path staging and clipboard
+    /// image reads so both paths report and roll back identically.
+    pub(crate) fn commit_staged_images(
+        &mut self,
+        loaded: Vec<wf_types::message::UserImageInput>,
+    ) -> String {
+        let mut combined = self.staged_images.clone();
+        combined.extend(loaded.clone());
+        match wf_types::message::validate_user_images(&combined) {
+            Err(reason) => format!("cannot stage images: {reason} (stage unchanged)"),
+            Ok(()) => {
+                let base = self.next_image_index();
+                let labels: Vec<String> = loaded
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, _)| {
+                        tui_components::mention::attachment_label(
+                            tui_components::mention::AttachmentKind::Image,
+                            base + offset,
                         )
-                    }
+                    })
+                    .collect();
+                for label in &labels {
+                    self.footer.composer.insert_attachment_label(label);
                 }
+                self.staged_images = combined;
+                self.staged_image_labels.extend(labels.clone());
+                self.sync_mention_route();
+                format!(
+                    "staged {} image{} ({} total, {} inserted, sent with the next turn)",
+                    loaded.len(),
+                    if loaded.len() == 1 { "" } else { "s" },
+                    self.staged_images.len(),
+                    labels.join(" "),
+                )
             }
         }
+    }
+
+    /// Stage one PNG read from the host clipboard. Returns the user
+    /// notice; a validation failure leaves the stage untouched.
+    pub(crate) fn stage_clipboard_image(&mut self, bytes: &[u8]) -> String {
+        use base64::Engine;
+        let mut input = wf_types::message::UserImageInput::inline(
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+            "image/png",
+        );
+        input.detail = self.staged_image_detail;
+        self.commit_staged_images(vec![input])
+    }
+
+    /// Register a collapsed paste body behind a fresh `[Pasted N]`
+    /// label. Numbers never collide with placeholders still registered,
+    /// mirroring the attachment numbering rule.
+    pub(crate) fn register_pasted_part(&mut self, body: String) -> String {
+        let next = self
+            .pasted_parts
+            .iter()
+            .filter_map(|(label, _)| parse_placeholder_index(label, "Pasted"))
+            .max()
+            .unwrap_or(self.pasted_parts.len())
+            + 1;
+        let label = format!("[Pasted {next}]");
+        self.pasted_parts.push((label.clone(), body));
+        label
+    }
+
+    /// Replace every registered paste placeholder in `text` with its
+    /// stored body, first occurrence per part. Orphan labels without a
+    /// registered part stay verbatim.
+    pub fn expand_pasted_parts(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for (label, body) in &self.pasted_parts {
+            out = out.replacen(label.as_str(), body.as_str(), 1);
+        }
+        out
     }
 
     /// Drop staged images without sending them. Placeholders leave the
@@ -223,6 +273,10 @@ impl InteractiveController {
         }
         self.staged_attachments = kept_files;
         self.staged_attachment_labels = kept_file_labels;
+        // Collapsed paste parts follow the same rule: a part whose
+        // placeholder left the buffer frees its body immediately.
+        self.pasted_parts
+            .retain(|(label, _)| content.contains(label.as_str()));
     }
 
     /// Take staged payloads for a turn, clearing labels alongside so the
@@ -241,31 +295,11 @@ impl InteractiveController {
         )
     }
 
-    /// Whether pasted text is solely existing image paths (one per line or
-    /// whitespace separated, quotes stripped). Terminal drag-drop lands as
-    /// such text; staging it mirrors the opencode image paste branch.
+    /// Whether pasted text is solely stageable image references.
+    /// Terminal drag-drop lands as path text; the shared quote-aware
+    /// parser lives in wf-cli-shared so mini stages pastes identically.
     pub fn paste_image_specs(text: &str) -> Option<Vec<String>> {
-        let mut specs = Vec::new();
-        for token in text.split_whitespace() {
-            let trimmed = token.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if trimmed.starts_with("http://")
-                || trimmed.starts_with("https://")
-                || trimmed.starts_with("data:")
-            {
-                specs.push(trimmed.to_string());
-                continue;
-            }
-            let path = std::path::Path::new(trimmed);
-            if !path.exists() || !path.is_file() {
-                return None;
-            }
-            wf_types::message::media_type_for_image_path(trimmed)?;
-            specs.push(trimmed.to_string());
-        }
-        (!specs.is_empty()).then_some(specs)
+        wf_cli_shared::paste_paths::paste_image_specs(text)
     }
 
     /// Word at a composer click cell for double-click copy. A mention

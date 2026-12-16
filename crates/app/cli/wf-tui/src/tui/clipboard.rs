@@ -50,12 +50,23 @@ impl TuiApp {
         self.pending_scope.request(crate::redraw::RedrawScope::Full);
     }
 
+    /// Dispatch a pending clipboard read on the active session, if
+    /// any. Called after the event that armed it (paste or key).
+    pub(crate) fn drain_clipboard_reads(&mut self) {
+        if let Some(session) = self.sessions.active_mut() {
+            session.dispatch_clipboard_read();
+        }
+    }
+
     /// Route a bracketed-paste body to the currently focused input as one
     /// whole string: no shortcut semantics fire on pasted content. Returns
     /// whether the paste landed somewhere visible.
     pub(crate) fn handle_paste(&mut self, text: &str) -> bool {
         if !self.modals.is_empty() {
-            return false;
+            // Text-entry modals accept the paste single-line; every
+            // other modal keeps swallowing it.
+            let normalized = crate::interactive::keys::normalize_paste(text);
+            return self.modals.append_paste(&normalized);
         }
         if self.overlay == crate::overlay::OverlayMode::SearchPalette {
             let normalized = crate::interactive::keys::normalize_paste(text);
@@ -77,6 +88,16 @@ impl TuiApp {
             PasteTarget::Swallowed | PasteTarget::Ignored => false,
             PasteTarget::Session => {
                 if let Some(session) = self.sessions.active_mut() {
+                    // An empty bracketed paste means the clipboard holds
+                    // something the terminal cannot send as text (an
+                    // image): fall back to a host clipboard read.
+                    if crate::interactive::keys::normalize_paste(text)
+                        .trim()
+                        .is_empty()
+                    {
+                        session.request_clipboard_read();
+                        return true;
+                    }
                     session.insert_paste(text)
                 } else {
                     false

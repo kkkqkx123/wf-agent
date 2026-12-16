@@ -88,6 +88,7 @@
 	"chat.composer.moveQueuedUp": "Move queued message up",
 	"chat.composer.noResults": "No {kind} results for “{term}”.",
 	"chat.composer.pastedImage": "pasted image",
+	"chat.composer.duplicateImage": "This image is already in the draft",
 	"chat.composer.pastedText": "pasted text",
 	"chat.composer.placeholder": "Message the agent… (Enter to send, Shift+Enter for newline)",
 	"chat.composer.readFailed": "Could not read {name}",

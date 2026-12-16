@@ -177,6 +177,7 @@ impl TuiApp {
                                 self.apply_interactive_exit().await;
                                 self.apply_pending_replay().await?;
                                 self.apply_pending_editor(guard, terminal).await?;
+                                self.drain_clipboard_reads();
                             }
                         }
                     }
@@ -204,6 +205,7 @@ impl TuiApp {
                     Event::Paste(text) => {
                         let focus_flipped = self.mark_client_focused();
                         let landed = self.handle_paste(&text);
+                        self.drain_clipboard_reads();
                         if focus_flipped || landed {
                             self.pending_scope.request(crate::redraw::RedrawScope::Full);
                             self.pending_scope

@@ -263,7 +263,7 @@ pub fn code_span_mask(text: &str) -> Vec<bool> {
     let mut in_inline = false;
     let mut i = 0usize;
     while i < bytes.len() {
-        if !in_inline && text[i..].starts_with("```") {
+        if !in_inline && text.is_char_boundary(i) && text[i..].starts_with("```") {
             in_fence = !in_fence;
             mask[i] = true;
             if i + 1 < mask.len() {

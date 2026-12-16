@@ -169,6 +169,169 @@ pub fn try_external_clipboard(text: &str) -> bool {
     false
 }
 
+/// Content read back from the host clipboard. Image bytes are PNG;
+/// text is decoded lossily so an unexpected byte never fails the read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardRead {
+    /// PNG bytes from an image clipboard.
+    Image(Vec<u8>),
+    /// Plain text from a text clipboard.
+    Text(String),
+    /// No readable content: no tool, no display, or an empty clipboard.
+    Empty,
+}
+
+/// Hard upper bound for one clipboard image read, in bytes.
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+/// Per-helper wall-clock budget for a clipboard read.
+const READ_TIMEOUT_SECS: u64 = 2;
+
+/// Local read-tool candidates for image and text payloads. The order
+/// mirrors the write candidates: X11 tools first, then Wayland. macOS
+/// ships no tool that emits clipboard images as bytes, so image reads
+/// there have no candidates and report empty rather than faking text.
+/// ClipboardMode::Osc52 and ClipboardMode::None never read.
+pub fn read_candidates(
+    has_wayland: bool,
+    has_x11: bool,
+    is_macos: bool,
+    mode: ClipboardMode,
+    image: bool,
+) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut candidates = Vec::new();
+    let want_x11 = has_x11 && matches!(mode, ClipboardMode::Auto | ClipboardMode::X11);
+    let want_wayland = has_wayland && matches!(mode, ClipboardMode::Auto | ClipboardMode::Wayland);
+    if want_x11 {
+        if image {
+            candidates.push((
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-o"][..],
+            ));
+        } else {
+            candidates.push(("xclip", &["-selection", "clipboard", "-o"][..]));
+            candidates.push(("xsel", &["--clipboard", "--output"][..]));
+        }
+    }
+    if want_wayland {
+        if image {
+            candidates.push(("wl-paste", &["--type", "image/png"][..]));
+        } else {
+            candidates.push(("wl-paste", &["--no-newline"][..]));
+        }
+    }
+    if matches!(mode, ClipboardMode::Auto) && !image && is_macos {
+        candidates.push(("pbpaste", &[][..]));
+    }
+    candidates
+}
+
+/// Read the host clipboard, preferring an image representation.
+/// Each helper runs under a wall-clock budget and its output is capped
+/// at limit+1 bytes so an oversized payload is detected without being
+/// fully buffered. A helper that times out or exits non-zero simply
+/// moves the search to the next candidate; `Err` is reserved for a
+/// read that produced content beyond the image size limit or where
+/// every candidate timed out.
+pub fn read_clipboard() -> Result<ClipboardRead, String> {
+    let mode = clipboard_mode();
+    if matches!(mode, ClipboardMode::Osc52 | ClipboardMode::None) {
+        return Ok(ClipboardRead::Empty);
+    }
+    let (has_wayland, has_x11, is_macos) = display_reachable();
+    let mut timed_out = false;
+    for (binary, args) in read_candidates(has_wayland, has_x11, is_macos, mode, true) {
+        match run_read_helper(binary, args, MAX_CLIPBOARD_IMAGE_BYTES) {
+            HelperRead::Output(bytes) if !bytes.is_empty() => {
+                if bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+                    return Err(format!(
+                        "clipboard image exceeds the {MAX_CLIPBOARD_IMAGE_BYTES} byte limit"
+                    ));
+                }
+                return Ok(ClipboardRead::Image(bytes));
+            }
+            HelperRead::Output(_) | HelperRead::Failed => {}
+            HelperRead::TimedOut => timed_out = true,
+        }
+    }
+    // Text reads share the same per-helper bound; plain text pastes are
+    // short by nature and anything larger is still delivered up to the
+    // cap rather than buffered without limit.
+    for (binary, args) in read_candidates(has_wayland, has_x11, is_macos, mode, false) {
+        match run_read_helper(binary, args, MAX_CLIPBOARD_IMAGE_BYTES) {
+            HelperRead::Output(bytes) if !bytes.is_empty() => {
+                return Ok(ClipboardRead::Text(
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                ));
+            }
+            HelperRead::Output(_) | HelperRead::Failed => {}
+            HelperRead::TimedOut => timed_out = true,
+        }
+    }
+    if timed_out {
+        return Err("clipboard read timed out".to_string());
+    }
+    Ok(ClipboardRead::Empty)
+}
+
+enum HelperRead {
+    Output(Vec<u8>),
+    Failed,
+    TimedOut,
+}
+
+/// Run one read helper with stdout capped at limit+1 bytes and a
+/// wall-clock budget. The reader thread owns the pipe so a large
+/// payload cannot deadlock against a full pipe buffer while the
+/// parent polls for exit.
+fn run_read_helper(binary: &str, args: &[&str], limit: usize) -> HelperRead {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut command = std::process::Command::new(binary);
+    command.args(args);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::null());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return HelperRead::Failed,
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return HelperRead::Failed;
+    };
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout
+            .by_ref()
+            .take((limit as u64) + 1)
+            .read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(READ_TIMEOUT_SECS);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    return HelperRead::TimedOut;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(_) => break None,
+        }
+    };
+    let bytes = rx.recv_timeout(std::time::Duration::from_millis(200)).ok();
+    let _ = reader.join();
+    match (status, bytes) {
+        (Some(status), Some(bytes)) if status.success() => HelperRead::Output(bytes),
+        _ => HelperRead::Failed,
+    }
+}
+
 fn spawn_clipboard_helper(binary: &str, args: &[&str], text: &str) -> bool {
     use std::process::Stdio;
     let mut command = std::process::Command::new(binary);
@@ -247,6 +410,29 @@ mod tests {
         let wrapped = osc52_sequence("hi", true);
         assert!(wrapped.starts_with("\x1bPtmux;"), "{wrapped:?}");
         assert!(wrapped.ends_with("\x1b\\"), "{wrapped:?}");
+    }
+
+    #[test]
+    fn read_candidates_narrow_by_mode_and_kind() {
+        let image = read_candidates(true, true, false, ClipboardMode::Auto, true);
+        let names: Vec<&str> = image.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, vec!["xclip", "wl-paste"]);
+        let text = read_candidates(true, true, true, ClipboardMode::Auto, false);
+        let names: Vec<&str> = text.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, vec!["xclip", "xsel", "wl-paste", "pbpaste"]);
+        // macOS has no image reader: asking for one yields nothing.
+        assert!(read_candidates(false, false, true, ClipboardMode::Auto, true).is_empty());
+        assert!(read_candidates(true, true, true, ClipboardMode::None, false).is_empty());
+        assert!(read_candidates(true, true, true, ClipboardMode::Osc52, true).is_empty());
+        let wayland_only = read_candidates(true, true, false, ClipboardMode::Wayland, false);
+        assert_eq!(wayland_only, vec![("wl-paste", &["--no-newline"][..])]);
+    }
+
+    #[test]
+    fn read_with_mode_none_is_empty_without_touching_tools() {
+        set_clipboard_mode(ClipboardMode::None);
+        assert_eq!(read_clipboard(), Ok(ClipboardRead::Empty));
+        set_clipboard_mode(ClipboardMode::Auto);
     }
 
     #[test]

@@ -63,6 +63,14 @@ impl Modal for PasswordModal {
         frame.render_widget(paragraph, centered);
     }
 
+    fn append_paste(&mut self, text: &str) -> bool {
+        // Single-line field: control characters (including newlines)
+        // never enter the buffer, so a pasted secret stays one line.
+        let before = self.input.len();
+        self.input.extend(text.chars().filter(|c| !c.is_control()));
+        self.input.len() != before
+    }
+
     fn handle_key(&mut self, key: Key) -> ModalAction {
         match key.code {
             CKey::Enter => {

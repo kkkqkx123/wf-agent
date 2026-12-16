@@ -53,6 +53,7 @@
 	"chat.composer.binarySkipped": "Binary file skipped: {name} (send images via the image button)",
 	"chat.composer.collapseComposer": "Exit fullscreen",
 	"chat.composer.commands": "Commands",
+	"chat.composer.duplicateImage": "This image is already in the draft",
 	"chat.composer.editQueued": "Edit queued message",
 	"chat.composer.expandComposer": "Expand composer",
 	"chat.composer.fileCount": "+{count} file(s)",

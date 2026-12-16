@@ -50,8 +50,8 @@ use wf_client::WfClient;
 
 use data_cache::DataResult;
 use input_classify::{
-    load_copy_target, load_mouse_opt_in, load_performance_tier_override, load_sidebar_opt_in,
-    load_theme_choice,
+    load_copy_target, load_mouse_opt_in, load_paste_compact, load_performance_tier_override,
+    load_sidebar_opt_in, load_theme_choice,
 };
 use signals::{sigtstp_handler, theme_reload_signals};
 
@@ -187,6 +187,8 @@ pub struct TuiApp {
     perf_policy: crate::perf::TuiPerfPolicy,
     /// Startup-resolved copy policy (config default x capability x TTY).
     copy_policy: crate::copy::CopyPolicy,
+    /// Large-paste presentation resolved once at startup.
+    paste_compact: bool,
     /// Selection copy behaviour for mouse-owned selection surfaces.
     copy_on_select: crate::app_config::CopyOnSelectMode,
     /// Copy payload waiting for the post-frame flush point.
@@ -382,6 +384,7 @@ impl TuiApp {
             perf_tier,
             perf_policy,
             copy_policy,
+            paste_compact: load_paste_compact(),
             copy_on_select: crate::tui::input_classify::load_copy_on_select_mode(),
             pending_copy: None,
             sync_supported: caps.synchronized_output,

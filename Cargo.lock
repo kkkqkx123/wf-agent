@@ -9069,6 +9069,7 @@ dependencies = [
 name = "wf-mini"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
  "crossterm",
  "futures",
@@ -9428,6 +9429,7 @@ name = "wf-tui"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "crossterm",

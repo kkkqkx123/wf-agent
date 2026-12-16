@@ -226,6 +226,12 @@ pub enum InteractiveEvent {
     RecapReady { ticket: u64, text: Option<String> },
     /// A content-based title landed. `None` means no title.
     TitleReady { ticket: u64, text: Option<String> },
+    /// A host clipboard read landed. The ticket must match the pending
+    /// read or the result is stale and dropped.
+    ClipboardRead {
+        ticket: u64,
+        result: Result<crate::clipboard::ClipboardRead, String>,
+    },
 }
 
 /// What the caller should do after a key press.
@@ -576,6 +582,21 @@ pub struct InteractiveController {
     staged_attachment_labels: Vec<String>,
     /// Render detail applied to newly staged images. Empty means default.
     staged_image_detail: Option<wf_types::message::ImageDetail>,
+    /// Collapsed paste bodies behind their `[Pasted N]` placeholders,
+    /// most recent last. A part leaves with its placeholder.
+    pasted_parts: Vec<(String, String)>,
+    /// Whether large pastes fold behind placeholders. Injected at
+    /// startup from the terminal paste setting; compact by default.
+    paste_compact: bool,
+    /// Snapshot of the composer content a clipboard read started
+    /// from, with its ticket. A mismatch on landing discards the
+    /// result instead of inserting into edited text.
+    pending_clipboard_read: Option<(u64, String)>,
+    /// Ticket source for clipboard reads.
+    clipboard_read_ticket: u64,
+    /// Whether the pending read has been dispatched to a worker. The
+    /// shell drains exactly once per read; landing clears the flag.
+    clipboard_read_dispatched: bool,
     /// Key resolution table for the footer panel routes.
     keymap: tui_core::keymap::Keymap,
     /// Whether the user asked to edit the composer draft in `$EDITOR`.

@@ -16,6 +16,18 @@ use super::core::{
     truncate_suggestion_with_limit, CoreAction, EditorCore, EditorSnapshot, PromptEvent,
 };
 use super::keymap::{map_key_event, Key};
+use base64::Engine;
+use wf_types::message::{ImageDetail, UserImageInput};
+
+/// What paste handling produced beyond the edited line: image
+/// placeholders inserted into the buffer (for submit-time pruning when
+/// the user deleted one) and notices for the session to print once
+/// the raw prompt ends.
+#[derive(Debug, Default)]
+pub struct PasteOutcome {
+    pub image_labels: Vec<String>,
+    pub notices: Vec<String>,
+}
 
 /// Current terminal width for prompt layout; zero on failure so callers can
 /// fall back to single-row rendering.
@@ -42,7 +54,9 @@ pub async fn run_tty(
     snapshot: EditorSnapshot,
     engine: Arc<SuggestEngine>,
     broker: Arc<SuggestBroker>,
-) -> (PromptEvent, EventStream) {
+    staged_images: &mut Vec<UserImageInput>,
+    staged_detail: Option<ImageDetail>,
+) -> (PromptEvent, EventStream, PasteOutcome) {
     let mut core = EditorCore::new(snapshot, engine, broker);
     let raw = enable_raw_mode().is_ok();
     if raw {
@@ -62,13 +76,27 @@ pub async fn run_tty(
         false
     };
     let guard = RawGuard { active: raw, paste };
-    let event = edit_loop(&mut stream, &mut core).await;
+    let mut outcome = PasteOutcome::default();
+    let event = edit_loop(
+        &mut stream,
+        &mut core,
+        staged_images,
+        staged_detail,
+        &mut outcome,
+    )
+    .await;
     drop(guard);
     let _ = err.flush();
-    (event, stream)
+    (event, stream, outcome)
 }
 
-async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEvent {
+async fn edit_loop(
+    stream: &mut EventStream,
+    core: &mut EditorCore,
+    staged_images: &mut Vec<UserImageInput>,
+    staged_detail: Option<ImageDetail>,
+    outcome: &mut PasteOutcome,
+) -> PromptEvent {
     let mut out = io::stderr();
     let mut state = RedrawState::default();
     redraw(&mut out, core, &mut state);
@@ -85,6 +113,11 @@ async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEve
                 let Some(mapped) = map_key_event(key) else {
                     continue;
                 };
+                if mapped == Key::CtrlV {
+                    read_clipboard_into(core, staged_images, staged_detail, outcome);
+                    redraw(&mut out, core, &mut state);
+                    continue;
+                }
                 match core.handle_key(mapped) {
                     CoreAction::Continue => redraw(&mut out, core, &mut state),
                     CoreAction::ClearScreen => {
@@ -96,7 +129,7 @@ async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEve
                         let _ = out.write_all(b"\r\n");
                         let _ = out.flush();
                         return match terminal {
-                            CoreAction::Submit => PromptEvent::Line(core.line()),
+                            CoreAction::Submit => PromptEvent::Line(core.line_expanded()),
                             CoreAction::Eof => PromptEvent::Eof,
                             CoreAction::Interrupt => PromptEvent::Interrupt,
                             CoreAction::Continue | CoreAction::ClearScreen => {
@@ -107,7 +140,14 @@ async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEve
                 }
             }
             Event::Paste(text) => {
-                core.insert_paste(&text);
+                // An empty bracketed paste means the clipboard holds
+                // something text cannot carry (an image): read the
+                // host clipboard instead.
+                if text.trim().is_empty() {
+                    read_clipboard_into(core, staged_images, staged_detail, outcome);
+                } else {
+                    paste_into(core, &text, staged_images, staged_detail, outcome);
+                }
                 redraw(&mut out, core, &mut state);
             }
             Event::Resize(cols, _) => {
@@ -138,7 +178,7 @@ async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEve
                             let _ = out.write_all(b"\r\n");
                             let _ = out.flush();
                             return match terminal {
-                                CoreAction::Submit => PromptEvent::Line(core.line()),
+                                CoreAction::Submit => PromptEvent::Line(core.line_expanded()),
                                 CoreAction::Eof => PromptEvent::Eof,
                                 CoreAction::Interrupt => PromptEvent::Interrupt,
                                 CoreAction::Continue | CoreAction::ClearScreen => {
@@ -151,6 +191,89 @@ async fn edit_loop(stream: &mut EventStream, core: &mut EditorCore) -> PromptEve
             }
             _ => {}
         }
+    }
+}
+
+/// Validate loaded images against the stage, insert one placeholder
+/// per entry at the cursor, and append them to the stage. Returns
+/// false without touching anything when the combined stage is invalid.
+fn commit_loaded_images(
+    core: &mut EditorCore,
+    staged: &mut Vec<UserImageInput>,
+    loaded: Vec<UserImageInput>,
+    outcome: &mut PasteOutcome,
+) -> bool {
+    let count = loaded.len();
+    let mut combined = staged.clone();
+    combined.extend(loaded);
+    if wf_types::message::validate_user_images(&combined).is_err() {
+        return false;
+    }
+    let base = staged.len();
+    for offset in 0..count {
+        core.insert_placeholder(&format!("[Image {}]", base + offset + 1));
+    }
+    outcome
+        .image_labels
+        .extend((0..count).map(|offset| format!("[Image {}]", base + offset + 1)));
+    *staged = combined;
+    outcome.notices.push(format!(
+        "staged {count} image{} ({} total, sent with the next turn)",
+        if count == 1 { "" } else { "s" },
+        staged.len()
+    ));
+    true
+}
+
+/// Paste-flow entry: a body that is solely stageable image paths
+/// stages them; anything else inserts as text (collapsing when large).
+/// A failed stage falls back to plain text insertion.
+fn paste_into(
+    core: &mut EditorCore,
+    text: &str,
+    staged: &mut Vec<UserImageInput>,
+    staged_detail: Option<ImageDetail>,
+    outcome: &mut PasteOutcome,
+) {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    if let Some(specs) = wf_cli_shared::paste_paths::paste_image_specs(&normalized) {
+        if let Ok(loaded) = wf_cli_shared::turn::load_user_image_specs(&specs, staged_detail) {
+            if commit_loaded_images(core, staged, loaded, outcome) {
+                return;
+            }
+        }
+    }
+    core.insert_paste(&normalized);
+}
+
+/// Read the host clipboard once: image bytes stage as a PNG attachment,
+/// text re-enters the ordinary paste flow. Results surface as notices
+/// the session prints after the prompt ends.
+fn read_clipboard_into(
+    core: &mut EditorCore,
+    staged: &mut Vec<UserImageInput>,
+    staged_detail: Option<ImageDetail>,
+    outcome: &mut PasteOutcome,
+) {
+    use tui_terminal::clipboard::ClipboardRead;
+    match tui_terminal::clipboard::read_clipboard() {
+        Ok(ClipboardRead::Image(bytes)) => {
+            let mut input = UserImageInput::inline(
+                base64::engine::general_purpose::STANDARD.encode(&bytes),
+                "image/png",
+            );
+            input.detail = staged_detail;
+            if !commit_loaded_images(core, staged, vec![input], outcome) {
+                outcome
+                    .notices
+                    .push("cannot stage clipboard image: stage limit reached".to_string());
+            }
+        }
+        Ok(ClipboardRead::Text(text)) => paste_into(core, &text, staged, staged_detail, outcome),
+        Ok(ClipboardRead::Empty) => outcome.notices.push("clipboard is empty".to_string()),
+        Err(err) => outcome
+            .notices
+            .push(format!("clipboard read failed: {err}")),
     }
 }
 

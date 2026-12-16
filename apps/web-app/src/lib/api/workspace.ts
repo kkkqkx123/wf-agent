@@ -489,12 +489,25 @@ export function resolveTabLabel(): string {
 }
 
 /** Point the browser tab title at the workspace. The project leads because tab bars truncate the tail. */
-export function applyDocumentTitle(): void {
-	if (typeof document === 'undefined') return;
+export function applyDocumentTitle(): void {	if (typeof document === 'undefined') return;
 	try {
 		const label = resolveTabLabel();
 		document.title = label ? `${label} — wf-agent` : 'wf-agent';
 	} catch {
 		// Title is cosmetic; never fail the switch for it.
 	}
+}
+
+/**
+ * Single headerless-channel directory encoding. Sets `directory` on the
+ * given query params when a scope exists, otherwise leaves them untouched.
+ * All SSE/WebSocket/download query builders share this so the wire spelling
+ * stays identical; the server header wins over this parameter on mixed calls.
+ */
+export function setDirectoryParam(
+	params: URLSearchParams,
+	directory?: string | null,
+): void {
+	const resolved = directory === undefined ? resolveDirectory() : directory;
+	if (resolved) params.set('directory', resolved);
 }

@@ -169,7 +169,17 @@ export function makeRouter() {
 		return (routes[method] ?? []).some(([registered]) => canonical(registered) === target);
 	}
 
-	return { on, dispatch, has };
+	/** All registered templates by method. Test-only introspection so schema
+	 *  conformance can iterate the mock surface without re-listing routes. */
+	function list(): Array<{ method: string; pattern: string }> {
+		const out: Array<{ method: string; pattern: string }> = [];
+		for (const [method, entries] of Object.entries(routes)) {
+			for (const [pattern] of entries) out.push({ method, pattern });
+		}
+		return out;
+	}
+
+	return { on, dispatch, has, list };
 }
 
 /** A router instance handed to the per-domain `register` functions. */

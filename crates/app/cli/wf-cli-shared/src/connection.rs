@@ -61,7 +61,8 @@ impl ClientHandle {
     /// Resolve connection settings from CLI flags / environment and verify
     /// the server is reachable. The workspace is adopted as the process
     /// working directory first, so local file access and the transmitted
-    /// header observe the same root.
+    /// header observe the same root. Liveness and version probes run
+    /// concurrently so daily invocations pay one round trip, not two.
     pub async fn from_cli(cli: &Cli) -> CliResult<Self> {
         let workspace =
             crate::workspace::resolve_workspace_dir(cli).map_err(CliError::Arguments)?;
@@ -82,8 +83,7 @@ impl ClientHandle {
             ),
             directory: Some(directory),
         };
-        handle.check_reachable().await?;
-        handle.check_api_version().await?;
+        handle.check_liveness_and_version().await?;
         handle.check_affinity(cli).await?;
         Ok(handle)
     }
@@ -104,8 +104,11 @@ impl ClientHandle {
     }
 
     /// Confirm the resolved server actually serves the current project.
-    /// The probe runs right after the health check so a wrong backend
-    /// fails here instead of surfacing later as writes to another ledger.
+    /// The probe runs right after liveness so a wrong backend fails here
+    /// instead of surfacing later as writes to another ledger. A weak verdict
+    /// stays silent on routine re-entry and only warns when the remote or
+    /// directory was explicitly named, so plain checkouts do not train
+    /// callers to disable the check.
     async fn check_affinity(&self, cli: &Cli) -> CliResult<()> {
         if cli.no_affinity_check {
             return Ok(());
@@ -139,11 +142,16 @@ impl ClientHandle {
         ) {
             Affinity::Confirmed => Ok(()),
             Affinity::Weak => {
-                eprintln!(
-                    "warning: cannot confirm backend affinity with {} (no shared project identity); \
+                let explicit = cli.remote.is_some()
+                    || cli.directory.is_some()
+                    || cli.directory_arg.is_some();
+                if explicit {
+                    eprintln!(
+                        "warning: cannot confirm backend affinity with {} (no shared project identity); \
                      check --remote and --directory, or pass --no-affinity-check to silence",
-                    self.client.base_url()
-                );
+                        self.client.base_url()
+                    );
+                }
                 Ok(())
             }
             Affinity::Mismatch => Err(CliError::Configuration(format!(
@@ -155,11 +163,28 @@ impl ClientHandle {
         }
     }
 
-    /// Refuse a connection whose API version differs from the one this
-    /// client was built against. The server exposes the same constant on
-    /// `/api/v1/info`, so a mismatch means an incompatible wire contract.
-    async fn check_api_version(&self) -> CliResult<()> {
-        let info = self.client.info_typed().await.map_err(|e| {
+    /// Combined liveness and version probe. Health and info are fetched
+    /// concurrently; either failing surfaces as an unreachable or
+    /// incompatible server with the tunnel hint in one place.
+    async fn check_liveness_and_version(&self) -> CliResult<()> {
+        let (health, info) = tokio::join!(self.client.health_typed(), self.client.info_typed());
+        health.map(|_| ()).map_err(|e| match e {
+            wf_client::ClientError::Http(msg) => {
+                let mut hint = format!(
+                    "cannot reach wf-server at {} ({msg}); start wf-server first",
+                    self.client.base_url()
+                );
+                if wf_client::tunnel_base_url_from_env().is_some() {
+                    hint.push_str(
+                        "; the ssh tunnel bridge is set, so the tunnel itself may be down: \
+                         re-establish it (`wf remote tunnel <name>`) and retry",
+                    );
+                }
+                CliError::Unavailable(hint)
+            }
+            other => CliError::from(other),
+        })?;
+        let info = info.map_err(|e| {
             probe_error(
                 &format!(
                     "cannot read API version from {}; check the server version",
@@ -178,29 +203,6 @@ impl ClientHandle {
             )));
         }
         Ok(())
-    }
-
-    async fn check_reachable(&self) -> CliResult<()> {
-        self.client
-            .health_typed()
-            .await
-            .map(|_| ())
-            .map_err(|e| match e {
-                wf_client::ClientError::Http(msg) => {
-                    let mut hint = format!(
-                        "cannot reach wf-server at {} ({msg}); start wf-server first",
-                        self.client.base_url()
-                    );
-                    if wf_client::tunnel_base_url_from_env().is_some() {
-                        hint.push_str(
-                            "; the ssh tunnel bridge is set, so the tunnel itself may be down: \
-                             re-establish it (`wf remote tunnel <name>`) and retry",
-                        );
-                    }
-                    CliError::Unavailable(hint)
-                }
-                other => CliError::from(other),
-            })
     }
 }
 

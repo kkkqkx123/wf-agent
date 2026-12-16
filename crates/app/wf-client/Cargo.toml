@@ -19,6 +19,7 @@ reqwest.workspace = true
 eventsource-stream.workspace = true
 tokio-util.workspace = true
 progenitor-client.workspace = true
+percent-encoding.workspace = true
 wf-types.workspace = true
 
 [build-dependencies]

@@ -1,4 +1,8 @@
 //! Stream driver to the terminal event and shared terminal handling.
+//!
+//! Contract: disconnecting the SSE observer cancels the run by default.
+//! Terminal mapping stays explicit (completed, failed, interrupted) so a
+//! Ctrl-C interrupt never reads as a server failure.
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

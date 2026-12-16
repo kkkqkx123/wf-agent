@@ -1,9 +1,12 @@
 //! OpenAPI 3.1 to 3.0 normalization for progenitor codegen.
 //!
-//! The committed `openapi.json` snapshot shipped with this crate is OpenAPI
-//! 3.1 (emitted by utoipa) but progenitor only accepts 3.0.x. This module
-//! rewrites an in-memory
-//! `serde_json::Value` of the document into a 3.0-compatible shape:
+//! The committed `openapi.json` snapshot shipped with this crate is the single
+//! source of truth for the wire contract (emitted by utoipa as OpenAPI 3.1).
+//! Progenitor only accepts 3.0.x, so this module rewrites an in-memory copy
+//! into a 3.0-compatible shape. The snapshot file itself always keeps every
+//! declaration, including streaming operations; only the in-memory copy handed
+//! to progenitor drops what the generator cannot express. The hand-written
+//! SSE layer owns streaming transport for those declarations.
 //!
 //! - top-level `openapi: "3.1.x"` becomes `"3.0.3"`;
 //! - `type: ["T", "null"]` arrays collapse to `{ "type": "T", "nullable": true }`;
@@ -84,10 +87,13 @@ fn collapse_null_branches(map: &mut serde_json::Map<String, Value>, key: &str) {
             .or_insert(Value::Bool(true));
     }
 }
-/// Remove operations served as `text/event-stream` from `paths`.
+/// Remove operations served as `text/event-stream` from the in-memory copy
+/// handed to progenitor.
 ///
 /// They stay in the committed 3.1 snapshot for the TypeScript client; the Rust
-/// client streams them through the hand-written SSE layer instead.
+/// client streams them through the hand-written SSE layer instead. The drop
+/// happens here only so the generator never emits broken JSON methods, never
+/// as a snapshot edit.
 fn drop_sse_operations(value: &mut Value) {
     const METHODS: [&str; 8] = [
         "get", "put", "post", "delete", "options", "head", "patch", "trace",

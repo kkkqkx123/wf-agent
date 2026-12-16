@@ -9,15 +9,18 @@
 //! `subscribe` takes one of `executionId`, `agentLoopId`, `workflowId`,
 //! `global: true` (every execution event) or `notifications: true` (human
 //! facing approval / error / recovery pushes, separated from execution
-//! events). Event payloads carry metadata only (fetch details over REST) plus
-//! an opaque `cursor` (event timestamp) for reconnects: pass it back as
-//! `since` to replay the retained window. The server also sends protocol
+//! events). Pushes carry metadata only; callers fetch details over REST and
+//! reconcile on reconnect with `since`/cursor replay plus one REST pass.
+//! The bounded server backlog fills gaps; overflow drops the connection and
+//! the client reconnects. The server also sends protocol
 //! `Ping` frames every 30s so intermediaries keep the connection alive.
 //!
 //! Notification semantics (pre-multi-user): pure push, no persistence and no
 //! unread tracking. Receipt counts as consumed; offline clients miss pushes
 //! and re-sync via REST (`/interactions`, error analysis) on reconnect.
-//! Presence (online state) is deferred.
+//! Presence (online state) is deferred. Credential is a single-use ticket
+//! minted over REST (`POST /api/v1/events/stream-ticket`); the query API key
+//! stays only as an explicit fallback when minting is unavailable.
 //!
 //! Each connection owns an outbound mpsc channel; every subscription spawns a
 //! forwarder task on `wf_api::infra::events::subscribe` that exits when the
@@ -577,10 +580,12 @@ async fn send_error(tx: &mpsc::Sender<Outbound>, message: impl Into<String>) {
 }
 
 /// Socket authentication: password session (Basic or cookie) first, then the
-/// API key via header or the `api_key` query parameter. No-op when auth is
-/// disabled. Mirrors the HTTP middleware (which also gates this path); the
-/// query fallback exists because browsers cannot set WebSocket headers.
-/// A present `Origin` must match the request host or be explicitly trusted.
+/// Realtime connection credential: single-use ticket first, API key second.
+/// No-op when auth is disabled. The ticket is minted over an authenticated
+/// REST call and bound to the directory scope, so the long-lived key never
+/// enters the websocket URL. Query key remains only as an explicit fallback
+/// when the ticket service is unavailable. A present `Origin` must match the
+/// request host or be explicitly trusted.
 fn authenticate_connection(
     auth: &AuthConfig,
     cors: &CorsConfig,
@@ -594,6 +599,12 @@ fn authenticate_connection(
     }
     if crate::middleware::password_authorized(auth, request.headers()) {
         return Ok(());
+    }
+    if let Some(ticket) = crate::middleware::query_param(request.uri(), crate::api::ticket::TICKET_QUERY) {
+        if crate::api::ticket::consume(&ticket, &crate::api::ticket::TicketScope::Events) {
+            return Ok(());
+        }
+        return Err("Invalid realtime ticket.".to_string());
     }
     let key = request
         .headers()

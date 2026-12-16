@@ -112,7 +112,10 @@ impl ClientConfig {
 /// Append the business directory as an encoded query parameter for
 /// headerless channels. Returns the path unchanged when no directory is
 /// configured. Header-capable callers never need this: the default header
-/// already travels on every request built from the shared client.
+/// already travels on every request built from the shared client. Encoding
+/// follows RFC 3986 unreserved marks so it decodes through the same server
+/// query decoder as the browser `URLSearchParams` encoding used by the web
+/// client; both spellings (`%20` and `+` for space) decode to the same value.
 pub fn with_directory_query(path: &str, directory: Option<&str>) -> String {
     let Some(dir) = directory.filter(|d| !d.trim().is_empty()) else {
         return path.to_string();
@@ -124,20 +127,13 @@ pub fn with_directory_query(path: &str, directory: Option<&str>) -> String {
     )
 }
 
-/// Percent-encode a directory the way browsers encode a header value for
-/// a query string: unreserved marks pass through, everything else becomes
-/// `%XX`. Keeps one encoder beside the header so SSE and download paths
-/// cannot drift from each other.
+/// Percent-encode a directory for a query string. Single encoder beside the
+/// header so SSE and download paths cannot drift from each other. The set
+/// matches RFC 3986 unreserved marks; the server query decoder accepts both
+/// this spelling and the browser `URLSearchParams` spelling.
 fn encode_directory(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        if matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    utf8_percent_encode(raw, NON_ALPHANUMERIC).to_string().replace("%2D", "-").replace("%2E", ".").replace("%5F", "_").replace("%7E", "~")
 }
 
 /// One agent loop bound to a workflow node, as returned by
@@ -623,13 +619,16 @@ impl WfClient {
         unwrap_generated_envelope(envelope.into_inner())
     }
 
-    /// Execution detail (`GET /api/v1/executions/{id}`).
-    /// Uses the JSON escape hatch instead of the generated operation: the
-    /// server serves a detail object here while the generated operation
-    /// types the payload as a plain string, so the typed path rejects
-    /// real responses (including completed executions).
+    /// Execution detail (`GET /api/v1/executions/{id}`). Typed through the
+    /// generated operation whose envelope carries a generic JSON value, so
+    /// detail objects decode without an escape hatch.
     pub async fn execution_detail(&self, id: &str) -> ClientResult<serde_json::Value> {
-        self.get_json(&format!("/api/v1/executions/{id}")).await
+        let envelope = self
+            .generated
+            .handle_get_execution(id)
+            .await
+            .map_err(map_progenitor)?;
+        unwrap_generated_envelope(envelope.into_inner())
     }
 
     /// Typed execution hierarchy (`GET /api/v1/executions/{id}/hierarchy`).

@@ -33,6 +33,7 @@ import {
 	validateDirectoryFormat,
 	normalizeDirectory,
 	setDirectory,
+	setDirectoryParam,
 	onDirectoryChange,
 	onWorkspaceLabelChange,
 	onConnectionsChange,
@@ -61,6 +62,7 @@ export {
 	validateDirectoryFormat,
 	normalizeDirectory,
 	setDirectory,
+	setDirectoryParam,
 	onDirectoryChange,
 	onWorkspaceLabelChange,
 	onConnectionsChange,
@@ -157,6 +159,31 @@ export const client = createClient<paths>({
 });
 
 /**
+ * Three-state directory resolution shared by every header-capable call.
+ * `undefined` keeps the main-connection default, `null` sends no directory,
+ * a string pins the call to that directory. Single place so the typed
+ * interceptor and the raw helpers cannot drift.
+ */
+export function resolveRequestDirectory(explicit?: string | null): string | undefined {
+	if (explicit === undefined) return resolveDirectory();
+	return explicit ?? undefined;
+}
+
+/**
+ * Auth headers shared by every header-capable call: API key plus the
+ * resolved directory. Single place so `request`, `downloadFile` and the
+ * interceptor inject identical credentials.
+ */
+export function authHeaders(explicit?: string | null): Record<string, string> {
+	const key = resolveApiKey();
+	const directory = resolveRequestDirectory(explicit);
+	return {
+		...(key ? { 'x-api-key': key } : {}),
+		...(directory ? { 'x-wf-directory': directory } : {}),
+	};
+}
+
+/**
  * Fetch a full-path endpoint and return the parsed JSON envelope together
  * with the HTTP status. Endpoints that bypass the typed client (raw file
  * download, upload, copy) share this helper in both the real and the
@@ -170,14 +197,11 @@ export async function request(
 	path: string,
 	init?: { body?: unknown; directory?: string | null },
 ): Promise<{ data?: unknown; error?: unknown; status: number }> {
-	const key = resolveApiKey();
-	const directory = init?.directory === undefined ? resolveDirectory() : init.directory;
 	const response = await fetch(`${API_BASE_URL}${path}`, {
 		method,
 		headers: {
 			...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-			...(key ? { 'x-api-key': key } : {}),
-			...(directory ? { 'x-wf-directory': directory } : {}),
+			...authHeaders(init?.directory),
 		},
 		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
 	});
@@ -203,14 +227,11 @@ export async function downloadFile(
 	fallbackFilename: string,
 	init?: { method?: 'GET' | 'POST'; body?: unknown; directory?: string | null },
 ): Promise<void> {
-	const key = resolveApiKey();
-	const directory = init?.directory === undefined ? resolveDirectory() : init.directory;
 	const response = await fetch(`${API_BASE_URL}${path}`, {
 		method: init?.method ?? 'GET',
 		headers: {
 			...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-			...(key ? { 'x-api-key': key } : {}),
-			...(directory ? { 'x-wf-directory': directory } : {}),
+			...authHeaders(init?.directory),
 		},
 		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
 	});
@@ -234,10 +255,11 @@ export async function downloadFile(
  */
 client.use({
 	async onRequest({ request }) {
-		const key = resolveApiKey();
+		const shared = authHeaders(undefined);
+		const key = shared['x-api-key'];
 		if (key) request.headers.set('x-api-key', key);
 		if (!request.headers.get('x-wf-directory')) {
-			const directory = resolveDirectory();
+			const directory = shared['x-wf-directory'];
 			if (directory) request.headers.set('x-wf-directory', directory);
 		}
 		return request;

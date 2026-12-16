@@ -1,4 +1,4 @@
-import { API_BASE_URL, resolveApiKey, resolveDirectory } from '#lib/api/client';
+import { API_BASE_URL, authHeaders, setDirectoryParam } from '#lib/api/client';
 
 /**
  * Why a stream stopped. `status` and `retryAfterMs` are filled when the
@@ -135,16 +135,13 @@ async function handshakeFailure(response: Response): Promise<StreamFailure> {
  */
 export async function openPostStream(options: PostStreamOptions): Promise<void> {
 	const { path, body, signal, directory, onFrame, onError, onRawFrame } = options;
-	const key = resolveApiKey();
-	const resolved = directory ?? resolveDirectory();
 	let response: Response;
 	try {
 		response = await fetch(`${API_BASE_URL}${path}`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				...(key ? { 'x-api-key': key } : {}),
-				...(resolved ? { 'x-wf-directory': resolved } : {}),
+				...authHeaders(directory),
 			},
 			body: JSON.stringify(body),
 			signal,
@@ -169,16 +166,13 @@ export async function openPostStream(options: PostStreamOptions): Promise<void> 
 export async function openGetStream(options: GetStreamOptions): Promise<void> {
 	const { path, query, signal, directory, onFrame, onError, onRawFrame } = options;
 	const params = new URLSearchParams(query ?? {});
-	const key = resolveApiKey();
-	if (key) params.set('api_key', key);
-	const resolved = directory ?? resolveDirectory();
-	if (resolved && !params.has('directory')) params.set('directory', resolved);
+	if (!params.has('directory')) setDirectoryParam(params, directory);
 	const suffix = params.toString();
 	const url = `${API_BASE_URL}${path}${suffix ? `?${suffix}` : ''}`;
 	let response: Response;
 	try {
 		response = await fetch(url, {
-			headers: { Accept: 'text/event-stream' },
+			headers: { Accept: 'text/event-stream', ...authHeaders(directory) },
 			signal,
 		});
 	} catch (e) {

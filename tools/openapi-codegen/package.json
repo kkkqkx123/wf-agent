@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "gen": "openapi-typescript ../../crates/app/wf-client/openapi.json -o ../../apps/web-app/src/lib/api/schema.d.ts",
-    "gen:check": "node -e \"const fs=require('fs');const a=fs.statSync('../../crates/app/wf-client/openapi.json').mtimeMs;const b=fs.statSync('../../apps/web-app/src/lib/api/schema.d.ts').mtimeMs;if(b<a){console.error('schema.d.ts is older than openapi.json; run npm run gen');process.exit(1)}else{console.log('schema.d.ts is fresh')}\""
+    "gen:check": "node -e \"const fs=require('fs');const spec=JSON.parse(fs.readFileSync('../../crates/app/wf-client/openapi.json','utf8'));const paths=Object.keys(spec.paths||{});const text=fs.readFileSync('../../apps/web-app/src/lib/api/schema.d.ts','utf8');const missing=paths.filter(p=>!text.includes(JSON.stringify(p)));if(missing.length>0){console.error('schema.d.ts misses '+missing.length+' paths from openapi.json (e.g. '+missing.slice(0,3).join(', ')+'); run npm run gen');process.exit(1)}console.log('schema.d.ts covers '+paths.length+' snapshot paths')\""
   },
   "engines": {
     "node": ">=22.0.0"

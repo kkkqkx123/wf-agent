@@ -41,10 +41,16 @@ pub const STATIC_FALLBACK_ENV_VAR: &str = "WF_SERVER_STATIC_FALLBACK";
 pub const STATIC_IMMUTABLE_MAX_AGE_ENV_VAR: &str = "WF_SERVER_STATIC_IMMUTABLE_MAX_AGE_SECS";
 
 /// Default behavior when an SSE observer disconnects from a streaming run.
+/// Cancel is the contract: disconnect ends the run unless the caller
+/// explicitly selected a keep policy. Keep without an explicit choice is
+/// never implied.
 pub const DEFAULT_STREAM_DETACH_POLICY: &str = "cancel";
 /// Default idle threshold for reclaiming a detached run (seconds, 30 min).
+/// Quota: runs idle past this with no subscriber and no persistent mark are
+/// reclaimed; over-quota admits fail with an explicit quota message, never silently.
 pub const DEFAULT_RUN_DETACH_IDLE_SECS: u64 = 1800;
-/// Default per-principal cap on live detached runs.
+/// Default per-principal cap on live detached runs. Quota errors name the
+/// principal usage so callers can distinguish quota from failure.
 pub const DEFAULT_RUN_DETACH_MAX_PER_PRINCIPAL: usize = 4;
 /// Lower bound for the detached-run idle threshold (5 min).
 pub const MIN_RUN_DETACH_IDLE_SECS: u64 = 300;
@@ -59,6 +65,8 @@ pub const RUN_DETACH_IDLE_SECS_ENV_VAR: &str = "WF_SERVER_RUN_DETACH_IDLE_SECS";
 pub const RUN_DETACH_MAX_PER_PRINCIPAL_ENV_VAR: &str = "WF_SERVER_RUN_DETACH_MAX_PER_PRINCIPAL";
 
 /// Default ceiling for graceful HTTP drain during shutdown (seconds).
+/// Long-lived streams are force-closed after this bound; clients must treat
+/// shutdown as a reconnect, never as event loss.
 pub const DEFAULT_SHUTDOWN_DRAIN_SECS: u64 = 10;
 /// Environment variable overriding the graceful drain budget.
 pub const SHUTDOWN_DRAIN_SECS_ENV_VAR: &str = "WF_SERVER_SHUTDOWN_DRAIN_SECS";

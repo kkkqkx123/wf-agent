@@ -236,6 +236,7 @@ export {
 	validateDirectoryFormat,
 	normalizeDirectory,
 	setDirectory,
+	setDirectoryParam,
 	onDirectoryChange,
 	onWorkspaceLabelChange,
 	onConnectionsChange,
@@ -256,6 +257,15 @@ export {
 	applyDocumentTitle,
 } from './workspace';
 export type { RecentDirectory } from './workspace';
+
+export function resolveRequestDirectory(explicit?: string | null): string | undefined {
+	if (explicit === undefined) return undefined;
+	return explicit ?? undefined;
+}
+
+export function authHeaders(): Record<string, string> {
+	return {};
+}
 
 export type DirectoryProblem = 'not-found' | 'not-served' | 'validation';
 

@@ -1,5 +1,10 @@
-//! Detached-run accounting for断连保活 (keepalive).
+//! Detached-run accounting for keepalive.
 //!
+//! Contract: disconnecting an SSE observer cancels the run by default.
+//! Only an explicit keep policy retains it, tracked here under a per-principal
+//! quota with idle reaping. Persistent runs are exempt. Shutdown drains
+//! in-flight HTTP under a bound and then force-closes long-lived streams,
+//! so clients always handle disconnect as a reconnect, never as silent loss.
 //! When a streaming agent run outlives its SSE observer, the execution keeps
 //! consuming a capacity permit. Without accounting, a client that repeatedly
 //! disconnects and resubmits could pin every concurrent slot — turning

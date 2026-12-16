@@ -274,10 +274,12 @@ export function registerExecutions(router: MockRouter): void {
 		return camelToSnakeDeep(executionHierarchy);
 	});
 	router.on('GET', '/api/v1/executions/{id}/subtree', () => {
-		return camelToSnakeDeep(executionSubtree);
+		return camelToSnakeDeep({ ...executionSubtree, rejected: [] });
 	});
 	router.on('GET', '/api/v1/executions/{id}/history', () => {
-		return camelToSnakeDeep(executionHistory);
+		const variables: Record<string, unknown> = {};
+		for (const entry of executionHistory.variables) variables[entry.key] = entry.value;
+		return camelToSnakeDeep({ ...executionHistory, variables });
 	});
 	router.on('GET', '/api/v1/executions/{id}/graph/overview', (params) => {
 		const execution = executions.find((entry) => entry.id === params.id);

@@ -115,9 +115,9 @@ pub(crate) fn consume(ticket: &str, scope: &TicketScope) -> bool {
 
 /// Central ticket exemption table: every request that authenticates with a
 /// single-use credential in its own handler instead of the API key.
-/// Covers event stream tickets, terminal connect tickets and pairing
-/// connect codes. The auth middleware only defers; each handler still
-/// consumes and validates its own credential.
+/// Covers event stream tickets, realtime websocket tickets, terminal connect
+/// tickets and pairing connect codes. The auth middleware only defers; each
+/// handler still consumes and validates its own credential.
 pub(crate) fn is_auth_exempt_request(uri: &Uri) -> bool {
     is_stream_ticket_request(uri) || is_pairing_connect_request(uri)
 }
@@ -128,13 +128,14 @@ fn is_pairing_connect_request(uri: &Uri) -> bool {
 
 /// Whether a request is a stream handshake that presents a ticket instead of
 /// the API key. The auth middleware uses this to defer validation to the
-/// stream handler.
+/// stream handler. The events ticket scope covers both the SSE stream and the
+/// realtime websocket, so browsers never place the long-lived key in a URL.
 pub(crate) fn is_stream_ticket_request(uri: &Uri) -> bool {
     if crate::middleware::query_param(uri, TICKET_QUERY).is_none() {
         return false;
     }
     let path = uri.path();
-    is_pty_connect_path(path) || path == "/api/v1/events/stream"
+    is_pty_connect_path(path) || path == "/api/v1/events/stream" || path == "/api/v1/ws"
 }
 
 fn is_pty_connect_path(path: &str) -> bool {

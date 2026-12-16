@@ -41,8 +41,13 @@ function toSseOptions(dim: RealtimeDimension): {
  * Unified realtime entry: one stable subscription keeps running, single
  * dimensions stay on SSE for simplicity while multi-dimensional or
  * notification/global fan-in upgrades to one WebSocket connection.
- * Pushes carry metadata only; callers REST-fetch details and reconcile on
- * reconnect with `since`/cursor replay plus one REST pass.
+ * Contract: pushes carry metadata only and are never consumed standalone;
+ * callers REST-fetch details and reconcile on reconnect with `since`/cursor
+ * replay plus one REST pass. Bounded server history fills gaps; overflow
+ * drops the connection. Notifications are volatile with no persistence:
+ * offline misses re-sync via REST. Both transports authenticate with a
+ * single-use ticket minted over REST, with the query key only as an
+ * explicit warned fallback.
  */
 export function openRealtime(options: RealtimeOptions): () => void {
 	const { dimensions, onEvent, onState } = options;

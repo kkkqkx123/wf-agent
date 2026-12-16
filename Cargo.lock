@@ -8849,6 +8849,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "openapiv3",
+ "percent-encoding",
  "prettyplease 0.2.37",
  "progenitor",
  "progenitor-client",

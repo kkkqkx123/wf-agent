@@ -1,4 +1,4 @@
-import { API_BASE_URL, client, resolveApiKey, resolveDirectory } from '#lib/api/client';
+import { API_BASE_URL, client, resolveApiKey, resolveDirectory, setDirectoryParam } from '#lib/api/client';
 import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import { decodeSystemFrame } from '#lib/utils/stream-parser';
@@ -61,7 +61,8 @@ export interface EventStreamOptions {
  * Fetch a single-use ticket for the events stream. Returns undefined when the
  * endpoint is unavailable so callers fall back to the key query parameter.
  * The ticket is minted under the stream's directory so the handshake carries
- * the same scope as the stream itself.
+ * the same scope as the stream itself. The fallback is explicit and warned
+ * so a broken ticket chain cannot stay silent.
  */
 async function fetchStreamTicket(directory?: string): Promise<string | undefined> {
 	try {
@@ -79,8 +80,10 @@ async function fetchStreamTicket(directory?: string): Promise<string | undefined
  * Open the filtered events SSE stream. The handshake authenticates with a
  * single-use ticket minted by a header-keyed request, so the persistent API
  * key never lands in the stream URL (EventSource cannot set headers).
- * Reconnects with `since=<last timestamp>`, minting a fresh ticket each time
- * so the bounded server-side backlog fills any gap.
+ * Pushes carry metadata only; callers REST-fetch details and reconcile on
+ * reconnect with `since` plus one REST pass. The bounded server backlog fills
+ * gaps; overflow drops the connection and the client reconnects.
+ * Reconnects mint a fresh ticket each time.
  */
 export function openEventStream(options: EventStreamOptions): () => void {
 	const { onEvent, onState } = options;
@@ -99,7 +102,7 @@ export function openEventStream(options: EventStreamOptions): () => void {
 		void fetchStreamTicket(directory).then((ticket) => {
 			if (closed) return;
 			const params = new URLSearchParams();
-			if (directory) params.set('directory', directory);
+			setDirectoryParam(params, directory);
 			if (options.executionId) params.set('execution_id', options.executionId);
 			if (options.agentLoopId) params.set('agent_loop_id', options.agentLoopId);
 			if (options.workflowId) params.set('workflow_id', options.workflowId);
@@ -112,6 +115,9 @@ export function openEventStream(options: EventStreamOptions): () => void {
 			if (ticket) {
 				params.set('ticket', ticket);
 			} else {
+			if (typeof console !== 'undefined') {
+				console.warn('stream ticket unavailable; falling back to query API key');
+			}
 				const key = resolveApiKey();
 				if (key) params.set('api_key', key);
 			}

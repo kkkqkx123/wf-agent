@@ -6226,7 +6226,9 @@ dependencies = [
 
 [[package]]
 name = "simvec"
-version = "0.2.0"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e9c90b254e56f710f16922e83a33a07b86793f2a5aaf34ce2e3cb2804607d8c"
 dependencies = [
  "arc-swap",
  "async-trait",

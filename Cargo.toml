@@ -62,13 +62,9 @@ members = [
     "crates/app/tui/tui-render",
     "crates/app/tui/tui-debug",
 ]
-# simvec (crates/infra/simvec/) is the same shape as llm-suite: an
-# independent workspace and git repository, pulled in by path from the RAG
-# crates. Without excluding it here cargo treats it as a member and finds two
-# workspace roots inside one workspace.
+# exclude submodule and example
 exclude = [
     "crates/infra/llm-suite",
-    "crates/infra/simvec",
     ".wf-user/plugins/example-llm-auth-claude-subscription",
 ]
 
@@ -129,6 +125,8 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tantivy = { version = "0.27" }
 jieba-rs = "0.10"
+# Use simvec as vector engine
+simvec = "0.2.2"
 url = { version = "2", features = ["serde"] }
 flate2 = "1"
 tar = "0.4"

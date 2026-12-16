@@ -29,5 +29,5 @@ elastic = ["keyword-contracts/elastic"]
 [dev-dependencies]
 tokio.workspace = true
 async-trait.workspace = true
-simvec = { version = "0.2.0", path = "../../simvec" }
+simvec = { workspace = true }
 vector-contracts = { version = "0.1.0", path = "../vector-contracts", features = ["simvec"] }

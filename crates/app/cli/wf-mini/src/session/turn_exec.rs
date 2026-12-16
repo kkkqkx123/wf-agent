@@ -20,7 +20,7 @@ impl NativeSession {
             agent: self.agent.clone(),
             profile_id: self.model.clone(),
             generation: self
-                .thinking_level
+                .effective_thinking_level()
                 .map(wf_cli_shared::turn::generation_with_thinking),
             approve_prefixes: Vec::new(),
             timeout_ms: self.timeout_ms,

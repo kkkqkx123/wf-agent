@@ -70,12 +70,23 @@ pub struct NativeSession {
     /// LLM profile id serving every turn (`--model` snapshot, switchable
     /// with `/model`). Always a profile id, never a model name.
     model: Option<String>,
-    /// Session thinking level override (`/thinking`). Absent keeps the
-    /// profile-level thinking level.
+    /// Session thinking level intent (`/thinking`). Absent keeps the
+    /// profile-level thinking level. The intent is never rewritten by a
+    /// model switch; the effective level clamps it per profile at use.
     thinking_level: Option<wf_types::llm::generation::ThinkingLevel>,
     /// Profile cache backing `/model` listing and thinking capability
     /// derivation; fetched lazily from the server.
     profiles: Vec<wf_types::llm::LlmProfile>,
+    /// Server default profile id (`GET /llm/profiles/default`), fetched
+    /// lazily so an unselected model still validates against the real
+    /// default instead of the full canonical list.
+    default_profile: Option<String>,
+    /// In-memory switch history for this session: one line per
+    /// successful model or thinking change plus resume markers. Shown
+    /// in `/history`, never sent as turn context.
+    switch_log: Vec<String>,
+    /// Sequence backing switch log ordering.
+    switch_seq: u64,
     approval_timeout_secs: u64,
     display: DisplayConfig,
     history: History,

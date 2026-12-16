@@ -14,7 +14,7 @@ impl NativeSession {
                 output::diag_line("commands: /help show this help, /clear print a separator, /new start a fresh conversation, /checkpoints list checkpoints, /recap show a one-line recap of the turn, /compact [reason] compact the current loop, /quit exit (Ctrl-D also exits)");
                 output::diag_line("sessions: /sessions [--named] [filter] list recent server sessions newest-first as [n] id · title · status · age (quoted \"phrase\" matches exactly, --named hides untitled), /resume [n|id-or-filter] continue a session (bare resumes latest, number reuses the last listing), /rename <title> rename current session, /delete [n|id-or-filter] delete a session in two steps (repeat the same command to confirm, bare deletes current), /servers list known backends with reachability (read-only)");
                 output::diag_line("history: /history [prefix] list recent prompts (optional prefix filter), /rerun [n] re-ask prompt n (default: last), /history rm <n> forget entry n, /history clear forget all");
-                output::diag_line("model & thinking: /model [profile_id] list or switch the LLM profile for the next turn, /thinking [level|show|clear] cycle, show or set the thinking level (bare cycles; /reasoning is display visibility only)");
+                output::diag_line("model & thinking: /model [profile_id] list or switch the LLM profile for the next turn, /thinking [level|show|clear] cycle, show or set the thinking level (bare cycles; /reasoning is display visibility only); queued prompts keep submit-time settings, steering targets the running turn without switching");
                 output::diag_line("display: /markdown [raw|plain|styled] set or show stdout rendering, /reasoning [on|off], /usage [on|off], /tools [on|off], /tooldetail [low|medium|high], /display show all");
                 output::diag_line("full output: inline tool previews are capped excerpts; expand in the full TUI viewer or query execution detail/audit for the retained prefix (headless `wf run` keeps lifecycle lines only)");
                 output::diag_line("nested loops: /loops [execution] list workflow nested targets, /steer [--node <id>] <text> steering input, /followup [--node <id>] <text> follow-up input, /append-mode [--node <id>] steering|followup, /convert-pending [--node <id>]");
@@ -92,17 +92,29 @@ impl NativeSession {
                 self.nested_loops = Vec::new();
                 self.staged_images.clear();
                 self.staged_attachments.clear();
+                self.switch_log.clear();
+                self.switch_seq = 0;
                 self.note_turn_started();
                 self.set_terminal_title();
                 output::diag_line(&format!(
                     "started a new conversation (session {})",
                     self.anchor
                 ));
+                output::diag_line(&format!("kept {}", self.settings_line()));
                 CommandAction::Continue
             }
             SlashCommand::History(prefix) => {
+                if !self.switch_log.is_empty()
+                    && prefix.as_deref().is_none_or(|p| p.trim().is_empty())
+                {
+                    for entry in &self.switch_log {
+                        output::diag_line(&format!("switch: {entry}"));
+                    }
+                }
                 if self.history.is_empty() {
-                    output::diag_line("no history yet");
+                    if self.switch_log.is_empty() {
+                        output::diag_line("no history yet");
+                    }
                     return CommandAction::Continue;
                 }
                 match prefix.as_deref() {
@@ -190,10 +202,10 @@ impl NativeSession {
                 CommandAction::Continue
             }
             SlashCommand::Model(target) => {
-                match self.fetch_profiles().await {
+                match self.ensure_profiles().await {
                     Ok(()) => {}
                     Err(error) => {
-                        output::diag_line(&format!("model: failed to load profiles: {error}"));
+                        output::diag_line(&format!("model: {error}"));
                         return CommandAction::Continue;
                     }
                 }
@@ -204,6 +216,10 @@ impl NativeSession {
                         } else {
                             for profile in &self.profiles {
                                 let marker = if self.model.as_deref() == Some(profile.id.as_str()) {
+                                    "* "
+                                } else if self.model.is_none()
+                                    && self.default_profile.as_deref() == Some(profile.id.as_str())
+                                {
                                     "* "
                                 } else {
                                     "  "
@@ -218,8 +234,8 @@ impl NativeSession {
                             }
                         }
                         output::diag_line(&format!(
-                            "model: {} · usage: /model <profile_id> (takes effect next turn)",
-                            self.model.as_deref().unwrap_or("server default")
+                            "{} · usage: /model <profile_id> (takes effect next turn; queued prompts keep submit-time settings)",
+                            self.settings_line()
                         ));
                     }
                     Some(id) => {
@@ -242,23 +258,21 @@ impl NativeSession {
                             }
                             Some(profile) => {
                                 self.model = Some(id.clone());
+                                let effective = self.effective_thinking_level();
                                 let mut note = String::new();
-                                if let Some(level) = self.thinking_level {
-                                    let supported = wf_cli_shared::turn::supported_thinking_levels(
-                                        Some(&profile),
-                                    );
-                                    if !supported.contains(&level) {
-                                        let clamped = wf_cli_shared::turn::clamp_thinking_level(
-                                            level, &supported,
-                                        );
-                                        self.thinking_level = Some(clamped);
+                                if let (Some(want), Some(have)) = (self.thinking_level, effective) {
+                                    if want != have {
                                         note = format!(
-                                            "; thinking {level} unsupported by {id}, clamped to {clamped}"
+                                            "; thinking {want} unsupported by {id}, effective {have}"
                                         );
                                     }
                                 }
+                                self.record_switch(format!(
+                                    "model -> {id} ({}){note}",
+                                    profile.model
+                                ));
                                 output::diag_line(&format!(
-                                    "model: {id} ({}) · takes effect next turn{note}",
+                                    "model: {id} ({}) · takes effect next turn{note}; queued prompts keep submit-time settings",
                                     profile.model
                                 ));
                             }
@@ -268,10 +282,21 @@ impl NativeSession {
                 CommandAction::Continue
             }
             SlashCommand::Thinking(argument) => {
-                if self.profiles.is_empty() {
-                    // Best effort: capability derivation falls back to the
-                    // full canonical list when the profile cannot be read.
-                    let _ = self.fetch_profiles().await;
+                match self.ensure_profiles().await {
+                    Ok(()) => {}
+                    Err(error) => {
+                        output::diag_line(&format!("thinking: {error}"));
+                        return CommandAction::Continue;
+                    }
+                }
+                // An unselected model with an unknown default cannot be
+                // validated locally; refuse instead of guessing the full
+                // canonical list.
+                if self.model.is_none() && self.effective_profile().is_none() {
+                    output::diag_line(
+                        "thinking: default profile unknown; run /model first to load profiles",
+                    );
+                    return CommandAction::Continue;
                 }
                 self.apply_thinking_command(argument.as_deref());
                 CommandAction::Continue
@@ -630,6 +655,8 @@ impl NativeSession {
 
     /// Load the server profile list into the cache. The response may be a
     /// bare array or an envelope wrapping one under `data`/`items`.
+    /// An empty list is valid (server has no profiles); fetch failures
+    /// are the only hard error so listing can report emptiness itself.
     pub(crate) async fn fetch_profiles(&mut self) -> Result<(), String> {
         let value: serde_json::Value = self
             .client
@@ -638,6 +665,58 @@ impl NativeSession {
             .map_err(|error| error.to_string())?;
         self.profiles = Self::parse_profiles_value(&value);
         Ok(())
+    }
+
+    /// Load the server default profile id. Accepts both the envelope and
+    /// bare shapes; failures are best-effort so listing still works when
+    /// only the default lookup is down.
+    pub(crate) async fn fetch_default_profile(&mut self) {
+        let value: Result<serde_json::Value, _> =
+            self.client.get_json("/api/v1/llm/profiles/default").await;
+        let id = value.ok().and_then(|v| {
+            v.get("data")
+                .and_then(|d| d.get("id"))
+                .or_else(|| v.get("id"))
+                .and_then(|id| id.as_str())
+                .map(str::to_string)
+        });
+        if let Some(id) = id.filter(|id| !id.trim().is_empty()) {
+            self.default_profile = Some(id);
+        }
+    }
+
+    /// Ensure the profile cache is ready for a model or thinking command:
+    /// fetch the list when empty and refresh the default id best-effort.
+    /// An empty cache after fetching is a hard error so callers never
+    /// validate against a guessed canonical list.
+    pub(crate) async fn ensure_profiles(&mut self) -> Result<(), String> {
+        if self.profiles.is_empty() {
+            self.fetch_profiles().await?;
+        }
+        if self.default_profile.is_none() {
+            self.fetch_default_profile().await;
+        }
+        Ok(())
+    }
+
+    /// Fetch the persisted settings of one execution
+    /// (`GET /agent-executions/{id}`): the frozen `loop_config` model
+    /// plus thinking level. Unknown shapes yield `(None, None)`.
+    pub(crate) async fn fetch_execution_settings(
+        &self,
+        id: &str,
+    ) -> (
+        Option<String>,
+        Option<wf_types::llm::generation::ThinkingLevel>,
+    ) {
+        let value: Result<serde_json::Value, _> = self
+            .client
+            .get_json(&format!("/api/v1/agent-executions/{}", urlencode(id)))
+            .await;
+        match value {
+            Ok(v) => wf_cli_shared::turn::parse_execution_settings(&v),
+            Err(_) => (None, None),
+        }
     }
 
     /// Parse profile records out of a profiles response value.
@@ -668,12 +747,55 @@ impl NativeSession {
             .cloned()
     }
 
-    /// Apply the thinking command with the same semantics as the full
-    /// TUI: bare cycles, `show` lists, `clear` resets to the profile
-    /// level, and a level name is rejected when the effective profile
-    /// cannot serve it. Changes apply from the next turn.
+    /// Profile used for capability checks: the explicit selection, else
+    /// the server default when its id is known and cached.
+    pub(crate) fn effective_profile(&self) -> Option<wf_types::llm::LlmProfile> {
+        if let Some(explicit) = self.current_profile() {
+            return Some(explicit);
+        }
+        let default_id = self.default_profile.as_deref()?;
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == default_id)
+            .cloned()
+    }
+
+    /// Effective thinking level: the intent clamped to the effective
+    /// profile. `None` keeps the profile default.
+    pub(crate) fn effective_thinking_level(
+        &self,
+    ) -> Option<wf_types::llm::generation::ThinkingLevel> {
+        wf_cli_shared::turn::effective_thinking_level(
+            self.thinking_level,
+            self.effective_profile().as_ref(),
+        )
+    }
+
+    /// One-line settings echo for resume and new-session notices.
+    pub(crate) fn settings_line(&self) -> String {
+        wf_cli_shared::turn::settings_summary_line(
+            self.model.as_deref(),
+            self.thinking_level,
+            self.effective_thinking_level(),
+        )
+    }
+
+    /// Record one successful switch or restore marker in memory.
+    pub(crate) fn record_switch(&mut self, detail: impl Into<String>) {
+        self.switch_seq += 1;
+        self.switch_log
+            .push(format!("{} {}", self.switch_seq, detail.into()));
+    }
+
+    /// Apply the thinking command: bare cycles to the next supported
+    /// level, `show` reports intent plus effective, `clear` drops the
+    /// intent back to the profile default, and a level name sets the
+    /// intent when the effective profile serves it. The intent is
+    /// preserved across model switches; the effective level clamps at
+    /// use. Changes apply from the next turn; queued prompts keep
+    /// submit-time settings.
     pub(crate) fn apply_thinking_command(&mut self, argument: Option<&str>) {
-        let profile = self.current_profile();
+        let profile = self.effective_profile();
         let supported = wf_cli_shared::turn::supported_thinking_levels(profile.as_ref());
         let supported_text = supported
             .iter()
@@ -683,8 +805,10 @@ impl NativeSession {
         let profile_label = self
             .model
             .clone()
+            .or_else(|| self.default_profile.clone())
             .unwrap_or_else(|| "default profile".to_string());
-        let current = self.thinking_level.or_else(|| {
+        let effective = self.effective_thinking_level();
+        let current = effective.or_else(|| {
             profile
                 .as_ref()
                 .and_then(wf_cli_shared::turn::profile_thinking_level)
@@ -694,28 +818,34 @@ impl NativeSession {
                 match wf_cli_shared::turn::next_thinking_level(current, &supported) {
                     Some(next) => {
                         self.thinking_level = Some(next);
+                        self.record_switch(format!("thinking -> {next}"));
                         output::diag_line(&format!(
-                            "thinking: {next} · takes effect next turn"
+                            "thinking: {next} · takes effect next turn; queued prompts keep submit-time settings"
                         ));
                     }
                     None => output::diag_line("thinking: no level available for this profile"),
                 }
             }
             Some("show") => {
-                let label = current
-                    .map(|level| level.to_string())
-                    .unwrap_or_else(|| "profile default".to_string());
+                let label = match (self.thinking_level, effective) {
+                    (None, _) => "profile default".to_string(),
+                    (Some(want), Some(have)) if want == have => want.to_string(),
+                    (Some(want), Some(have)) => format!("{have} (want {want})"),
+                    (Some(want), None) => want.to_string(),
+                };
                 output::diag_line(&format!(
                     "thinking: {label} · supported by {profile_label}: {supported_text}"
                 ));
             }
             Some("clear" | "default") => {
                 self.thinking_level = None;
+                self.record_switch("thinking -> profile default".to_string());
                 output::diag_line("thinking: profile default · takes effect next turn");
             }
             Some(other) => match wf_cli_shared::turn::parse_thinking_level_arg(other) {
                 Some(level) if supported.contains(&level) => {
                     self.thinking_level = Some(level);
+                    self.record_switch(format!("thinking -> {level}"));
                     output::diag_line(&format!("thinking: {level} · takes effect next turn"));
                 }
                 Some(level) => output::diag_line(&format!(

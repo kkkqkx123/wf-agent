@@ -331,6 +331,17 @@ impl TuiApp {
             }
         }
         let mut session = self.start_tab_controller(&id).await;
+        // Restore persisted model and thinking for an existing session
+        // so a continued tab resumes with the effective settings.
+        if let Ok(value) = self
+            .client
+            .get_json::<serde_json::Value>(&format!("/api/v1/agent-executions/{id}"))
+            .await
+        {
+            let (model, thinking) = wf_cli_shared::turn::parse_execution_settings(&value);
+            let generation = thinking.map(wf_cli_shared::turn::generation_with_thinking);
+            session.apply_restored_settings(model, generation);
+        }
         session.load_replay(&id);
         if let Some(text) = prefill {
             session.prefill_composer(&text);

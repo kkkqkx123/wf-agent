@@ -409,3 +409,64 @@ fn supported_levels_mask_value_map_nulls_and_gemini_ceiling() {
         vec![ThinkingLevel::Low, ThinkingLevel::High]
     );
 }
+
+#[test]
+fn normalize_profile_id_collapses_default_and_blanks() {
+    assert_eq!(normalize_profile_id(None), None);
+    assert_eq!(normalize_profile_id(Some("")), None);
+    assert_eq!(normalize_profile_id(Some("default")), None);
+    assert_eq!(
+        normalize_profile_id(Some(" fast ")),
+        Some("fast".to_string())
+    );
+}
+
+#[test]
+fn parse_execution_settings_reads_loop_config() {
+    use wf_types::llm::generation::ThinkingLevel;
+    let value = serde_json::json!({
+        "data": {
+            "loop_config": {
+                "model": "fast",
+                "generation": { "thinking": { "level": "high" } }
+            }
+        }
+    });
+    assert_eq!(
+        parse_execution_settings(&value),
+        (Some("fast".to_string()), Some(ThinkingLevel::High))
+    );
+    let sentinel = serde_json::json!({ "loop_config": { "model": "default" } });
+    assert_eq!(parse_execution_settings(&sentinel), (None, None));
+    assert_eq!(
+        parse_execution_settings(&serde_json::json!({})),
+        (None, None)
+    );
+}
+
+#[test]
+fn effective_level_preserves_intent_and_clamps() {
+    use wf_types::llm::generation::ThinkingLevel;
+    let mut profile = serde_json::from_value::<LlmProfile>(serde_json::json!({
+        "id": "p", "name": "p", "format": "OPENAI_CHAT", "model": "m"
+    }))
+    .expect("profile parses");
+    profile.supported_thinking_levels = vec![ThinkingLevel::Low];
+    assert_eq!(effective_thinking_level(None, Some(&profile)), None);
+    assert_eq!(
+        effective_thinking_level(Some(ThinkingLevel::Low), Some(&profile)),
+        Some(ThinkingLevel::Low)
+    );
+    assert_eq!(
+        effective_thinking_level(Some(ThinkingLevel::High), Some(&profile)),
+        Some(ThinkingLevel::Low)
+    );
+    assert_eq!(
+        settings_summary_line(
+            Some("p"),
+            Some(ThinkingLevel::High),
+            Some(ThinkingLevel::Low)
+        ),
+        "model: p · thinking: low (want high)"
+    );
+}

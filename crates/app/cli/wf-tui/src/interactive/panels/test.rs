@@ -139,9 +139,51 @@ async fn the_model_selection_sets_the_session_override() {
 async fn the_thinking_command_sets_cycles_and_clears_the_override() {
     use wf_types::llm::generation::ThinkingLevel;
     let mut ctl = started_controller().await;
-    // No profile cached: the full canonical list applies.
+    // No profile cached and no default known: refuse instead of
+    // guessing the canonical list.
     ctl.apply_thinking_command("");
+    assert_eq!(ctl.thinking_override, None);
+    // Seed one profile and select it so capability checks have a base.
+    ctl.panel_profiles = vec![wf_types::llm::LlmProfile {
+        id: "fast".into(),
+        name: "fast".into(),
+        format: wf_types::llm::LlmFormat::OpenaiChat,
+        provider_id: None,
+        model: "gpt-4o-mini".into(),
+        supported_thinking_levels: vec![ThinkingLevel::None, ThinkingLevel::High],
+        api_key: None,
+        base_url: None,
+        parameters: None,
+        generation: None,
+        timeout: None,
+        max_retries: None,
+        retry_delay: None,
+        headers: None,
+        metadata: None,
+        tool_call_protocol: None,
+        auth_type: None,
+        custom_headers: None,
+        custom_body: None,
+        custom_body_enabled: None,
+        query_params: None,
+        stream_options: None,
+        context_window_size: None,
+        max_output_tokens: None,
+        proxy: None,
+        no_proxy: None,
+        circuit_breaker: None,
+        prompt_caching: None,
+        token_estimation: None,
+        auth: None,
+        compat: None,
+        identity: None,
+        transport: None,
+        ws: None,
+        env: None,
+    }];
+    ctl.apply_model_selection("fast".to_string());
     // Bare cycle from unset lands on the first supported level.
+    ctl.apply_thinking_command("");
     assert_eq!(ctl.thinking_override, Some(ThinkingLevel::None));
     ctl.apply_thinking_command("high");
     assert_eq!(ctl.thinking_override, Some(ThinkingLevel::High));

@@ -262,12 +262,14 @@ impl NativeSession {
     /// wins and a quoted-phrase-aware filter falls back to the best
     /// id/title/status match. The transcript is replaced and the anchor
     /// tracks the resumed loop so the next turn seeds from its conversation.
+    /// Persisted model and thinking settings travel with the resume when
+    /// the operator did not override them via startup flags.
     pub(crate) async fn resume_to(&mut self, target: Option<String>) {
         let (named_only, query) = strip_named_flag(target);
         let needle = query.as_deref().map(str::trim).unwrap_or_default();
         if needle.is_empty() && !named_only {
             match Self::load_latest(&self.client).await {
-                Some((id, stored)) => self.switch_transcript(id, stored),
+                Some((id, stored)) => self.switch_transcript_and_settings(id, stored).await,
                 None => output::diag_line("no previous session found; staying here"),
             }
             return;
@@ -277,14 +279,15 @@ impl NativeSession {
             if stored.is_empty() {
                 output::diag_line(&format!("session '{id}' has no saved messages"));
             } else {
-                self.switch_transcript(id, stored);
+                self.switch_transcript_and_settings(id, stored).await;
             }
             return;
         }
         if !named_only {
             let stored = Self::load_history(&self.client, needle).await;
             if !stored.is_empty() {
-                self.switch_transcript(needle.to_string(), stored);
+                self.switch_transcript_and_settings(needle.to_string(), stored)
+                    .await;
                 return;
             }
         }
@@ -307,10 +310,58 @@ impl NativeSession {
                 if stored.is_empty() {
                     output::diag_line(&format!("session '{id}' has no saved messages"));
                 } else {
-                    self.switch_transcript(id, stored);
+                    self.switch_transcript_and_settings(id, stored).await;
                 }
             }
             None => output::diag_line(&format!("no session matches '{needle}'")),
+        }
+    }
+
+    /// Replace the transcript and restore the persisted model and
+    /// thinking settings for the resumed execution. Startup model
+    /// overrides win over the persisted value; thinking restores from
+    /// the persisted generation when present.
+    pub(crate) async fn switch_transcript_and_settings(
+        &mut self,
+        id: String,
+        stored: Vec<wf_types::message::Message>,
+    ) {
+        let (model, thinking) = self.fetch_execution_settings(&id).await;
+        self.switch_transcript(id.clone(), stored);
+        if self.model.is_none() {
+            self.model = model;
+        }
+        if thinking.is_some() {
+            self.thinking_level = thinking;
+        }
+        // Fresh switch history for the resumed session: one marker
+        // records the restored settings source.
+        self.switch_log.clear();
+        self.switch_seq = 0;
+        self.record_switch(format!("restored {}", self.settings_line()));
+        output::diag_line(&format!("restored {}", self.settings_line()));
+    }
+
+    /// Apply persisted execution settings without touching the
+    /// transcript. Used at startup after `restore_session`: an explicit
+    /// `--model` flag wins, otherwise the persisted model and thinking
+    /// restore when present.
+    pub(crate) async fn apply_startup_execution_settings(&mut self, id: &str) {
+        if self.model.is_some() && self.thinking_level.is_some() {
+            return;
+        }
+        let (model, thinking) = self.fetch_execution_settings(id).await;
+        if self.model.is_none() {
+            self.model = model;
+        }
+        if self.thinking_level.is_none() {
+            self.thinking_level = thinking;
+        }
+        if self.model.is_some() || self.thinking_level.is_some() {
+            self.switch_log.clear();
+            self.switch_seq = 0;
+            self.record_switch(format!("restored {}", self.settings_line()));
+            output::diag_line(&format!("restored {}", self.settings_line()));
         }
     }
 
@@ -442,12 +493,15 @@ impl NativeSession {
                     self.nested_execution_id = None;
                     self.nested_selected_node = None;
                     self.nested_loops = Vec::new();
+                    self.switch_log.clear();
+                    self.switch_seq = 0;
                     self.note_turn_started();
                     self.set_terminal_title();
                     output::diag_line(&format!(
                         "started a new conversation (session {})",
                         self.anchor
                     ));
+                    output::diag_line(&format!("kept {}", self.settings_line()));
                 }
             }
             Err(err) => output::diag_line(&format!("delete failed: {err}")),

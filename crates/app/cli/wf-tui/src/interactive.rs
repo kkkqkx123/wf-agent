@@ -63,8 +63,11 @@ use status_dialog::PluginDialogPending;
 /// Candidate payload for a footer panel route.
 #[derive(Debug)]
 pub enum PanelPayload {
-    /// Model profiles for the model panel.
-    Profiles(Vec<wf_types::llm::LlmProfile>),
+    /// Model profiles for the model panel plus the server default id.
+    Profiles {
+        profiles: Vec<wf_types::llm::LlmProfile>,
+        default: Option<String>,
+    },
     /// Skills for the skill panel.
     Skills(Vec<wf_types::skill::SkillMetadata>),
     /// Workflow summaries for the workflow panel.
@@ -494,6 +497,14 @@ pub struct InteractiveController {
     expanded_version: u64,
     /// Model profiles cached for the model panel.
     panel_profiles: Vec<wf_types::llm::LlmProfile>,
+    /// Server default profile id backing unselected thinking checks.
+    pub(crate) panel_default_profile: Option<String>,
+    /// In-memory switch history: one line per successful model or
+    /// thinking change plus restore markers. Rendered into scrollback,
+    /// never sent as turn context.
+    pub(crate) switch_log: Vec<String>,
+    /// Sequence backing switch log ordering.
+    pub(crate) switch_seq: u64,
     /// Merged plugin command registry backing the `/` panel and slash
     /// submit: machine-local commands first, then the server snapshot.
     /// Empty keeps the builtin-only shell.
@@ -575,8 +586,9 @@ pub struct InteractiveController {
     /// Session-level profile override applied to the next turn. Holds a
     /// profile id, never a provider model name.
     model_override: Option<String>,
-    /// Session-level thinking level override applied to the next turn.
-    /// Absent keeps the selected profile's own thinking level.
+    /// Session-level thinking level intent applied to the next turn.
+    /// Absent keeps the selected profile's own thinking level. The
+    /// intent survives model switches; the effective level clamps at use.
     thinking_override: Option<wf_types::llm::generation::ThinkingLevel>,
     /// Session-level structured agent context: set once, carried on every
     /// subsequent turn until replaced or cleared.

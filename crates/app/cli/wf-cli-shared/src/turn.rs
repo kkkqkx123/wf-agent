@@ -278,6 +278,75 @@ pub fn clamp_thinking_level(level: ThinkingLevel, supported: &[ThinkingLevel]) -
     supported.first().copied().unwrap_or(ThinkingLevel::None)
 }
 
+/// Normalize a stored profile id: blank and the `default` sentinel mean
+/// the server default profile, so they collapse to `None`. Every other
+/// value is trimmed and kept as the explicit selection.
+pub fn normalize_profile_id(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("default") => None,
+        Some(id) => Some(id.to_string()),
+    }
+}
+
+/// Extract the effective session settings from an execution record
+/// envelope (`GET /agent-executions/{id}`): the persisted
+/// `loop_config.model` plus the thinking level inside
+/// `loop_config.generation`. The `default` sentinel and blanks collapse
+/// to `None`; a missing or unparsable generation yields no level.
+/// Unknown envelope shapes yield `(None, None)` so callers fall back
+/// to startup flags instead of failing the resume.
+pub fn parse_execution_settings(value: &Value) -> (Option<String>, Option<ThinkingLevel>) {
+    let data = value.get("data").unwrap_or(value);
+    let config = data.get("loop_config").unwrap_or(data);
+    let model = config
+        .get("model")
+        .and_then(|v| v.as_str())
+        .and_then(|raw| normalize_profile_id(Some(raw)));
+    let level = config
+        .get("generation")
+        .and_then(|generation| {
+            serde_json::from_value::<LlmGenerationParams>(generation.clone()).ok()
+        })
+        .and_then(|generation| generation.thinking_level());
+    (model, level)
+}
+
+/// Effective thinking level for an intent under a profile: absent intent
+/// keeps the profile default (`None`); a supported intent passes
+/// through; an unsupported one clamps to the nearest supported level.
+/// The intent itself is never rewritten here; callers keep it so a
+/// later profile switch can restore the original preference.
+pub fn effective_thinking_level(
+    intent: Option<ThinkingLevel>,
+    profile: Option<&LlmProfile>,
+) -> Option<ThinkingLevel> {
+    let level = intent?;
+    let supported = supported_thinking_levels(profile);
+    if supported.contains(&level) {
+        Some(level)
+    } else {
+        Some(clamp_thinking_level(level, &supported))
+    }
+}
+
+/// One-line settings summary for resume and new-session echoes:
+/// `model: <id|server default> · thinking: <level|profile default>`
+/// with an optional effective-level note when intent clamps.
+pub fn settings_summary_line(
+    model: Option<&str>,
+    intent: Option<ThinkingLevel>,
+    effective: Option<ThinkingLevel>,
+) -> String {
+    let model_text = model.unwrap_or("server default");
+    let thinking_text = match (intent, effective) {
+        (None, _) => "profile default".to_string(),
+        (Some(want), Some(have)) if want == have => want.to_string(),
+        (Some(want), Some(have)) => format!("{have} (want {want})"),
+        (Some(want), None) => want.to_string(),
+    };
+    format!("model: {model_text} · thinking: {thinking_text}")
+}
+
 /// The next level when cycling: the supported level after the current
 /// one (wrapping), or the first supported level when the current level
 /// is unset or unsupported. Empty support yields `None`.

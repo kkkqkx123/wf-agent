@@ -90,6 +90,9 @@ impl NativeSession {
             model: cli.model.clone(),
             thinking_level: None,
             profiles: Vec::new(),
+            default_profile: None,
+            switch_log: Vec::new(),
+            switch_seq: 0,
             approval_timeout_secs: display.approval_timeout_secs,
             display,
             history,
@@ -134,6 +137,15 @@ impl NativeSession {
             local_revision: 0,
         };
         session.sync_plugin_sources().await;
+        // Restore persisted model and thinking when resuming without an
+        // explicit `--model` override; explicit flags win.
+        if (cli.session.is_some() || cli.resume) && !session.transcript.is_empty() {
+            let anchor = session.anchor.clone();
+            session.apply_startup_execution_settings(&anchor).await;
+            // Best-effort default id so unselected thinking validates
+            // against the real default instead of the canonical list.
+            session.fetch_default_profile().await;
+        }
         Ok(session)
     }
 

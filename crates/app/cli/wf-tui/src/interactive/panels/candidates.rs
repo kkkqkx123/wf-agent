@@ -14,8 +14,11 @@ impl InteractiveController {
     /// for a route the user already left are dropped.
     pub(crate) fn apply_panel_candidates(&mut self, route: FooterRoute, payload: PanelPayload) {
         match payload {
-            PanelPayload::Profiles(profiles) => {
+            PanelPayload::Profiles { profiles, default } => {
                 self.panel_profiles = profiles;
+                if default.is_some() {
+                    self.panel_default_profile = default;
+                }
                 if self.footer.route != FooterRoute::Model {
                     return;
                 }
@@ -142,15 +145,28 @@ impl InteractiveController {
         let _ = route;
     }
 
-    /// Load the model profiles for the model panel.
+    /// Load the model profiles for the model panel plus the server
+    /// default id so unselected thinking checks use the real default.
     pub(crate) fn fetch_panel_profiles(&mut self) {
         let client = self.client.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            match client
+            let profiles = client
                 .get_json::<serde_json::Value>("/api/v1/llm/profiles")
+                .await;
+            let default = client
+                .get_json::<serde_json::Value>("/api/v1/llm/profiles/default")
                 .await
-            {
+                .ok()
+                .and_then(|v| {
+                    v.get("data")
+                        .and_then(|d| d.get("id"))
+                        .or_else(|| v.get("id"))
+                        .and_then(|id| id.as_str())
+                        .map(str::to_string)
+                })
+                .filter(|id| !id.trim().is_empty());
+            match profiles {
                 Ok(value) => {
                     let profiles = items_of(&value)
                         .iter()
@@ -158,7 +174,7 @@ impl InteractiveController {
                         .collect::<Vec<_>>();
                     let _ = tx.send(InteractiveEvent::PanelCandidates {
                         route: FooterRoute::Model,
-                        payload: PanelPayload::Profiles(profiles),
+                        payload: PanelPayload::Profiles { profiles, default },
                     });
                 }
                 Err(err) => {

@@ -144,25 +144,65 @@ impl InteractiveController {
     }
 
     /// The generation override the session settings carry on every turn:
-    /// the thinking level override merged over the profile generation by
-    /// the gateway. Absent keeps the profile values untouched.
+    /// the effective thinking level merged over the profile generation
+    /// by the gateway. Absent keeps the profile values untouched. The
+    /// intent clamps to the effective profile at use so a switch never
+    /// sends an unsupported level.
     pub(crate) fn session_generation(
         &self,
     ) -> Option<wf_types::llm::generation::LlmGenerationParams> {
-        self.thinking_override
+        self.effective_thinking_level()
             .map(wf_cli_shared::turn::generation_with_thinking)
     }
 
     /// The profile record behind the current override, when the panel
-    /// cache knows it. Capability derivation reads it; absence means the
-    /// server default profile applies and derivation falls back to the
-    /// full canonical level list.
+    /// cache knows it. An explicit selection wins; otherwise the cached
+    /// server default applies when known. Unknown means the caller must
+    /// refuse local validation instead of guessing the canonical list.
     pub(crate) fn effective_profile(&self) -> Option<wf_types::llm::LlmProfile> {
-        let id = self.model_override.as_deref()?;
+        if let Some(id) = self.model_override.as_deref() {
+            if let Some(found) = self
+                .panel_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+            {
+                return Some(found);
+            }
+        }
+        let default_id = self.panel_default_profile.as_deref()?;
+        // An explicit but uncached selection is unknown, not default:
+        // only fall back when nothing is selected.
+        if self.model_override.is_some() {
+            return None;
+        }
         self.panel_profiles
             .iter()
-            .find(|profile| profile.id == id)
+            .find(|profile| profile.id == default_id)
             .cloned()
+    }
+
+    /// Effective thinking level: the intent clamped to the effective
+    /// profile. `None` keeps the profile default.
+    pub(crate) fn effective_thinking_level(
+        &self,
+    ) -> Option<wf_types::llm::generation::ThinkingLevel> {
+        wf_cli_shared::turn::effective_thinking_level(
+            self.thinking_override,
+            self.effective_profile().as_ref(),
+        )
+    }
+
+    /// Record one successful switch or restore marker into the
+    /// in-memory log and the visible scrollback.
+    pub(crate) fn record_switch(&mut self, detail: impl Into<String>) {
+        self.switch_seq += 1;
+        let line = format!("{} {}", self.switch_seq, detail.into());
+        self.switch_log.push(line.clone());
+        self.pending_scroll.push(HistoryLine::new_role(
+            format!("switch: {line}"),
+            Role::Muted,
+        ));
     }
 
     /// Mirror the thinking override onto the footer status line.
@@ -172,29 +212,27 @@ impl InteractiveController {
 
     /// Apply a profile picked in the model panel. The switch takes
     /// effect on the next turn: a running loop keeps the model frozen at
-    /// its entry. A thinking override the new profile cannot serve is
-    /// clamped to the nearest supported level with an explicit note.
+    /// its entry, queued prompts keep submit-time settings, and steering
+    /// targets the running turn without switching. The thinking intent
+    /// is preserved; only the effective level clamps with a note.
     pub(crate) fn apply_model_selection(&mut self, profile_id: String) {
         self.model_override = Some(profile_id.clone());
         self.footer.state.model = Some(profile_id.clone());
-        let profile = self.effective_profile();
+        let effective = self.effective_thinking_level();
         let mut clamp_note = String::new();
-        if let Some(level) = self.thinking_override {
-            let supported = wf_cli_shared::turn::supported_thinking_levels(profile.as_ref());
-            if !supported.contains(&level) {
-                let clamped = wf_cli_shared::turn::clamp_thinking_level(level, &supported);
-                self.thinking_override = Some(clamped);
+        if let (Some(want), Some(have)) = (self.thinking_override, effective) {
+            if want != have {
                 clamp_note =
-                    format!("; thinking {level} unsupported by {profile_id}, clamped to {clamped}");
+                    format!("; thinking {want} unsupported by {profile_id}, effective {have}");
             }
         }
         self.sync_footer_thinking();
-        let thinking = self
-            .thinking_override
+        let thinking = effective
             .map(|level| format!(" · thinking {level}"))
             .unwrap_or_default();
+        self.record_switch(format!("model -> {profile_id}{thinking}{clamp_note}"));
         self.footer.show_notice(format!(
-            "model: {profile_id}{thinking} · takes effect next turn{clamp_note}"
+            "model: {profile_id}{thinking} · takes effect next turn{clamp_note}; queued prompts keep submit-time settings"
         ));
     }
 
@@ -211,12 +249,25 @@ impl InteractiveController {
     }
 
     /// Run the thinking command: bare cycles to the next supported level,
-    /// `show` lists support, `clear` drops the override back to the
-    /// profile level, and a level name sets it (rejected when the
-    /// effective profile cannot serve it). Every successful change
-    /// applies from the next turn.
+    /// `show` reports intent plus effective, `clear` drops the intent back
+    /// to the profile level, and a level name sets the intent when the
+    /// effective profile serves it. The intent survives model switches;
+    /// the effective level clamps at use. Every successful change applies
+    /// from the next turn; queued prompts keep submit-time settings. An
+    /// unknown effective profile refuses instead of guessing support.
     pub(crate) fn apply_thinking_command(&mut self, argument: &str) {
         let profile = self.effective_profile();
+        if profile.is_none() {
+            // Unknown effective profile (empty cache or unknown default):
+            // refuse instead of validating against a guessed list.
+            let hint = if self.model_override.is_some() {
+                "profile details unavailable; open the model panel first"
+            } else {
+                "default profile unknown; open the model panel first"
+            };
+            self.footer.show_notice(format!("thinking: {hint}"));
+            return;
+        }
         let supported = wf_cli_shared::turn::supported_thinking_levels(profile.as_ref());
         let supported_text = supported
             .iter()
@@ -226,8 +277,10 @@ impl InteractiveController {
         let profile_label = self
             .model_override
             .clone()
+            .or_else(|| self.panel_default_profile.clone())
             .unwrap_or_else(|| "default profile".to_string());
-        let current = self.thinking_override.or_else(|| {
+        let effective = self.effective_thinking_level();
+        let current = effective.or_else(|| {
             profile
                 .as_ref()
                 .and_then(wf_cli_shared::turn::profile_thinking_level)
@@ -237,17 +290,22 @@ impl InteractiveController {
                 Some(next) => {
                     self.thinking_override = Some(next);
                     self.sync_footer_thinking();
-                    self.footer
-                        .show_notice(format!("thinking: {next} · takes effect next turn"));
+                    self.record_switch(format!("thinking -> {next}"));
+                    self.footer.show_notice(format!(
+                        "thinking: {next} · takes effect next turn; queued prompts keep submit-time settings"
+                    ));
                 }
                 None => self
                     .footer
                     .show_notice("thinking: no level available for this profile"),
             },
             "show" => {
-                let label = current
-                    .map(|level| level.to_string())
-                    .unwrap_or_else(|| "profile default".to_string());
+                let label = match (self.thinking_override, effective) {
+                    (None, _) => "profile default".to_string(),
+                    (Some(want), Some(have)) if want == have => want.to_string(),
+                    (Some(want), Some(have)) => format!("{have} (want {want})"),
+                    (Some(want), None) => want.to_string(),
+                };
                 self.footer.show_notice(format!(
                     "thinking: {label} · supported by {profile_label}: {supported_text}"
                 ));
@@ -255,6 +313,7 @@ impl InteractiveController {
             "clear" | "default" => {
                 self.thinking_override = None;
                 self.sync_footer_thinking();
+                self.record_switch("thinking -> profile default".to_string());
                 self.footer
                     .show_notice("thinking: profile default · takes effect next turn".to_string());
             }
@@ -262,6 +321,7 @@ impl InteractiveController {
                 Some(level) if supported.contains(&level) => {
                     self.thinking_override = Some(level);
                     self.sync_footer_thinking();
+                    self.record_switch(format!("thinking -> {level}"));
                     self.footer.show_notice(format!(
                         "thinking: {level} · takes effect next turn"
                     ));

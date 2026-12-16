@@ -84,7 +84,7 @@ Agent 循环是对话式、迭代式的。引擎初始化消息历史、调用�
 - **触发器、钩子与事件**——事件驱动协调，用于调度、生命周期扩展与可观测性。
 - **人工介入审批**——工具审批与用户交互记录，支持可配置策略与超时。
 - **可观测性**——指标采集与导出（含 Prometheus）、执行审计追踪、错误根因分析、性能剖析与跨资源检索。
-- **多种前端**——无头 CLI、轻量 TUI、完整 ratatui TUI、HTTP/SSE/WebSocket 服务、SvelteKit Web 应用与 VS Code 扩展。
+- **多种前端**——无头 CLI、完整 ratatui TUI、HTTP/SSE/WebSocket 服务、SvelteKit Web 应用与 VS Code 扩展。
 
 ---
 

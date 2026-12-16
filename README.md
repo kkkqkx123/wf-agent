@@ -84,7 +84,7 @@ This structure keeps lifecycle management, orchestration, and single-purpose han
 - **Triggers, hooks, and events** — event-driven coordination for scheduling, lifecycle extension, and observability.
 - **Human-in-the-loop approval** — tool approval and user interaction records with configurable policies and timeouts.
 - **Observability** — metrics collection and export (including Prometheus), execution audit trails, error root-cause analysis, performance profiling, and cross-resource search.
-- **Multiple frontends** — headless CLI, lightweight TUI, full ratatui TUI, an HTTP/SSE/WebSocket server, a SvelteKit web app, and a VS Code extension.
+- **Multiple frontends** — headless CLI, full ratatui TUI, an HTTP/SSE/WebSocket server, a SvelteKit web app, and a VS Code extension.
 
 ---
 

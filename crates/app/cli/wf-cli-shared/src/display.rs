@@ -1,8 +1,8 @@
 //! Display options shared by the CLI frontends.
 //!
 //! These helpers resolve ANSI color gates and on/off environment toggles for
-//! headless runs and the TUI. They carry no TUI or markdown-parser
-//! dependencies so the shared crate stays lean.
+//! headless runs. They carry no TUI or markdown-parser dependencies so the
+//! shared crate stays lean.
 
 /// Parse an on/off value for the stderr toggles.
 pub fn parse_toggle(text: &str) -> Option<bool> {

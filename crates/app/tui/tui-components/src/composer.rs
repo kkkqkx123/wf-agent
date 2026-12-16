@@ -66,6 +66,11 @@ pub struct Composer {
     search: Option<ReverseSearch>,
     /// Optional backing file for cross-process history (best-effort append).
     history_file: Option<PathBuf>,
+    /// Selection anchor byte offset. The selection is the ordered span
+    /// between anchor and cursor; plain motion clears it.
+    anchor: Option<usize>,
+    /// Text removed by the most recent kill chord, for yank.
+    kill_buffer: String,
     placeholder: &'static str,
 }
 
@@ -178,6 +183,8 @@ impl Default for Composer {
             suppressed: false,
             search: None,
             history_file: None,
+            anchor: None,
+            kill_buffer: String::new(),
             placeholder: PLACEHOLDER,
         }
     }
@@ -205,6 +212,7 @@ impl Composer {
     /// Replace the whole buffer (cursor moves to the end). Counts as fresh
     /// typing: leaves browsing and search, clears the deletion holdback.
     pub fn set_text(&mut self, text: impl Into<String>) {
+        self.anchor = None;
         self.buf = text.into();
         self.cursor = self.buf.len();
         self.scroll_x.set(0);
@@ -222,6 +230,7 @@ impl Composer {
             self.search_push_char(c);
             return;
         }
+        self.delete_selection();
         self.leave_browsing();
         self.suppressed = false;
         self.prefer_col = None;
@@ -237,6 +246,7 @@ impl Composer {
             self.search_push_text(text);
             return;
         }
+        self.delete_selection();
         self.leave_browsing();
         self.suppressed = false;
         self.prefer_col = None;
@@ -249,6 +259,9 @@ impl Composer {
     pub fn backspace(&mut self) {
         if self.search.is_some() {
             self.search_backspace();
+            return;
+        }
+        if self.delete_selection() {
             return;
         }
         self.leave_browsing();
@@ -273,6 +286,9 @@ impl Composer {
     /// Delete the grapheme at the cursor (same holdback as backspace).
     pub fn delete_forward(&mut self) {
         if self.search.is_some() {
+            return;
+        }
+        if self.delete_selection() {
             return;
         }
         self.leave_browsing();
@@ -300,21 +316,68 @@ impl Composer {
             self.search_backspace();
             return;
         }
+        if self.cut_selection().is_some() {
+            self.suppressed = true;
+            return;
+        }
         self.leave_browsing();
         self.suppressed = true;
         self.prefer_col = None;
         if let Some(range) = self.semantic_range_ending_at(self.cursor) {
+            let mut killed = self.buf[range.clone()].to_string();
             self.buf.drain(range.clone());
             self.cursor = range.start;
             if self.buf[self.cursor..].starts_with(' ') {
+                killed.push(' ');
                 self.buf.drain(self.cursor..self.cursor + 1);
             }
+            self.kill_buffer = killed;
             return;
         }
         let start = word_start_before(&self.buf, self.cursor);
         if start < self.cursor {
+            self.kill_buffer = self.buf[start..self.cursor].to_string();
             self.buf.drain(start..self.cursor);
             self.cursor = start;
+        }
+    }
+
+    /// Delete to the start of the current line, storing the removed
+    /// text in the kill buffer. A semantic unit ending at the cursor
+    /// is removed whole first, mirroring the end-of-line kill.
+    pub fn delete_to_start_of_line(&mut self) {
+        if self.search.is_some() {
+            return;
+        }
+        if self.cut_selection().is_some() {
+            self.suppressed = true;
+            return;
+        }
+        self.leave_browsing();
+        self.suppressed = true;
+        self.prefer_col = None;
+        let mut killed = String::new();
+        if let Some(range) = self.semantic_range_ending_at(self.cursor) {
+            killed.push_str(&self.buf[range.clone()]);
+            self.buf.drain(range.clone());
+            self.cursor = range.start;
+            if self.buf[self.cursor..].starts_with(' ') {
+                killed.push(' ');
+                self.buf.drain(self.cursor..self.cursor + 1);
+            }
+        }
+        let line_start = self.buf[..self.cursor]
+            .rfind('\n')
+            .map(|pos| pos + 1)
+            .unwrap_or(0);
+        if self.cursor > line_start {
+            let prefix: String = self.buf[line_start..self.cursor].to_string();
+            killed = format!("{prefix}{killed}");
+            self.buf.drain(line_start..self.cursor);
+            self.cursor = line_start;
+        }
+        if !killed.is_empty() {
+            self.kill_buffer = killed;
         }
     }
 
@@ -325,14 +388,20 @@ impl Composer {
         if self.search.is_some() {
             return;
         }
+        if self.cut_selection().is_some() {
+            self.suppressed = true;
+            return;
+        }
         self.leave_browsing();
         self.suppressed = true;
         self.prefer_col = None;
+        let mut killed = String::new();
         if let Some(range) = self.semantic_range_starting_at(self.cursor) {
             let mut end = range.end;
             if self.buf[end..].starts_with(' ') {
                 end += 1;
             }
+            killed.push_str(&self.buf[range.start..end]);
             self.buf.drain(range.start..end);
             self.cursor = range.start;
             // Fall through to clear the rest of the line as well.
@@ -344,13 +413,21 @@ impl Composer {
             .map(|pos| cursor + pos)
             .unwrap_or(self.buf.len());
         if line_end > cursor {
+            killed.push_str(&self.buf[cursor..line_end]);
             self.buf.drain(cursor..line_end);
+        }
+        if !killed.is_empty() {
+            self.kill_buffer = killed;
         }
     }
 
     /// Delete the word or semantic unit at the cursor.
     pub fn delete_next_word(&mut self) {
         if self.search.is_some() {
+            return;
+        }
+        if self.cut_selection().is_some() {
+            self.suppressed = true;
             return;
         }
         self.leave_browsing();
@@ -361,42 +438,195 @@ impl Composer {
             if self.buf[end..].starts_with(' ') {
                 end += 1;
             }
+            self.kill_buffer = self.buf[range.start..end].to_string();
             self.buf.drain(range.start..end);
             self.cursor = range.start;
             return;
         }
         let end = word_end_after(&self.buf, self.cursor);
         if end > self.cursor {
+            self.kill_buffer = self.buf[self.cursor..end].to_string();
             self.buf.drain(self.cursor..end);
         }
     }
 
-    /// Move one grapheme left.
+    /// Move one grapheme left, clearing any selection.
     pub fn move_left(&mut self) {
+        self.anchor = None;
+        self.step_left();
+    }
+
+    fn step_left(&mut self) {
         self.prefer_col = None;
         if let Some((len, _)) = self.grapheme_before() {
             self.cursor -= len;
         }
     }
 
-    /// Move one grapheme right.
+    /// Move one grapheme right, clearing any selection.
     pub fn move_right(&mut self) {
+        self.anchor = None;
+        self.step_right();
+    }
+
+    fn step_right(&mut self) {
         self.prefer_col = None;
         if let Some((len, _)) = self.grapheme_after() {
             self.cursor += len;
         }
     }
 
-    /// Move to the start of the buffer.
+    /// Move to the start of the buffer, clearing any selection.
     pub fn home(&mut self) {
+        self.anchor = None;
         self.prefer_col = None;
         self.cursor = 0;
     }
 
-    /// Move to the end of the buffer.
+    /// Move to the end of the buffer, clearing any selection.
     pub fn end(&mut self) {
+        self.anchor = None;
         self.prefer_col = None;
         self.cursor = self.buf.len();
+    }
+
+    /// Ordered selection span between anchor and cursor, if the two
+    /// differ. Offsets are clamped to the buffer.
+    pub fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.anchor?.min(self.buf.len());
+        let cursor = self.cursor.min(self.buf.len());
+        if anchor == cursor {
+            return None;
+        }
+        Some(anchor.min(cursor)..anchor.max(cursor))
+    }
+
+    /// Whether a non-empty selection exists.
+    pub fn has_selection(&self) -> bool {
+        self.selection_range().is_some()
+    }
+
+    /// Selected text, empty when there is no selection.
+    pub fn selected_text(&self) -> String {
+        match self.selection_range() {
+            Some(range) => self.buf[range].to_string(),
+            None => String::new(),
+        }
+    }
+
+    /// Drop the selection anchor without moving the cursor.
+    pub fn clear_selection(&mut self) {
+        self.anchor = None;
+    }
+
+    fn begin_selection(&mut self) {
+        if self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
+    }
+
+    fn finish_selection(&mut self) {
+        if self.anchor == Some(self.cursor) {
+            self.anchor = None;
+        }
+    }
+
+    /// Extend the selection one grapheme left.
+    pub fn select_left(&mut self) {
+        self.begin_selection();
+        self.step_left();
+        self.finish_selection();
+    }
+
+    /// Extend the selection one grapheme right.
+    pub fn select_right(&mut self) {
+        self.begin_selection();
+        self.step_right();
+        self.finish_selection();
+    }
+
+    /// Extend the selection to the start of the buffer.
+    pub fn select_home(&mut self) {
+        self.begin_selection();
+        self.prefer_col = None;
+        self.cursor = 0;
+        self.finish_selection();
+    }
+
+    /// Extend the selection to the end of the buffer.
+    pub fn select_end(&mut self) {
+        self.begin_selection();
+        self.prefer_col = None;
+        self.cursor = self.buf.len();
+        self.finish_selection();
+    }
+
+    /// Extend the selection one visual row up.
+    pub fn select_up(&mut self, width: u16) {
+        self.begin_selection();
+        self.move_up(width);
+        self.finish_selection();
+    }
+
+    /// Extend the selection one visual row down.
+    pub fn select_down(&mut self, width: u16) {
+        self.begin_selection();
+        self.move_down(width);
+        self.finish_selection();
+    }
+
+    /// Select an exact byte range (word / whole-buffer from clicks).
+    pub fn select_range(&mut self, start: usize, end: usize) {
+        let lo = self.snap_to_boundary(start.min(end));
+        let hi = self.snap_to_boundary(end.max(start));
+        self.set_cursor(hi);
+        self.anchor = (lo != hi).then_some(lo);
+    }
+
+    /// Select the whole buffer.
+    pub fn select_all(&mut self) {
+        self.select_range(0, self.buf.len());
+    }
+
+    /// Delete the selection, returning whether anything was removed.
+    /// Plain deletion does not touch the kill buffer.
+    pub fn delete_selection(&mut self) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        self.buf.drain(range.clone());
+        self.cursor = range.start;
+        self.anchor = None;
+        self.suppressed = true;
+        true
+    }
+
+    /// Cut the selection into the kill buffer, returning its text.
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let text = self.selected_text();
+        if text.is_empty() {
+            return None;
+        }
+        self.delete_selection();
+        self.kill_buffer = text.clone();
+        self.suppressed = true;
+        Some(text)
+    }
+
+    /// Whether a yank is available.
+    pub fn has_kill(&self) -> bool {
+        !self.kill_buffer.is_empty()
+    }
+
+    /// Insert the kill buffer at the cursor, replacing any selection.
+    /// Returns whether anything was yanked.
+    pub fn yank(&mut self) -> bool {
+        if self.kill_buffer.is_empty() {
+            return false;
+        }
+        let text = self.kill_buffer.clone();
+        self.insert_text(&text);
+        true
     }
 
     /// Number of history entries retained.
@@ -775,6 +1005,7 @@ impl Composer {
 
     /// Clear the buffer and reset the cursor / scroll.
     pub fn clear(&mut self) {
+        self.anchor = None;
         self.buf.clear();
         self.cursor = 0;
         self.scroll_x.set(0);
@@ -1094,6 +1325,23 @@ impl Composer {
     /// leading `@`, or the whole staged placeholder label. Plain positions
     /// fall back to a whitespace delimited word so double-click keeps its
     /// historic behavior outside references.
+    /// Semantic range (mention, attachment, or word) at a byte offset.
+    pub fn semantic_range_at(&self, byte: usize) -> Option<Range<usize>> {
+        let byte = byte.min(self.buf.len());
+        for m in parse_mentions(&self.buf) {
+            if byte >= m.range.start && byte < m.range.end {
+                return Some(m.range);
+            }
+        }
+        for span in parse_attachments(&self.buf) {
+            if byte >= span.range.start && byte < span.range.end {
+                return Some(span.range);
+            }
+        }
+        let (start, end) = word_bounds_around(&self.buf, byte);
+        (start < end).then_some(start..end)
+    }
+
     pub fn semantic_text_at(&self, byte: usize) -> Option<String> {
         let byte = byte.min(self.buf.len());
         for m in parse_mentions(&self.buf) {
@@ -1222,6 +1470,7 @@ impl Composer {
                 .saturating_sub(body_visible)
                 .min(rows.len() - body_visible)
         };
+        let selection = self.selection_range();
         let mention_ranges = self.mention_ranges();
         let attachment_spans = self.attachment_spans();
         let ghost = self.ghost_for_render();
@@ -1241,7 +1490,13 @@ impl Composer {
                     .iter()
                     .find(|s| byte_offset >= s.range.start && byte_offset < s.range.end)
                 {
-                    let g_style = style.patch(attachment_style(span.kind));
+                    let mut g_style = style.patch(attachment_style(span.kind));
+                    if selection
+                        .as_ref()
+                        .is_some_and(|range| byte_offset >= range.start && byte_offset < range.end)
+                    {
+                        g_style = g_style.add_modifier(Modifier::REVERSED);
+                    }
                     buf.set_string(area.x + col, y, grapheme, g_style);
                     col += w;
                     byte_offset += grapheme.len();
@@ -1276,6 +1531,14 @@ impl Composer {
                         active = None;
                         style
                     }
+                };
+                let g_style = if selection
+                    .as_ref()
+                    .is_some_and(|range| byte_offset >= range.start && byte_offset < range.end)
+                {
+                    g_style.add_modifier(Modifier::REVERSED)
+                } else {
+                    g_style
                 };
                 buf.set_string(area.x + col, y, grapheme, g_style);
                 col += w;
@@ -1371,6 +1634,7 @@ impl Composer {
     /// Set the cursor to a byte offset, snapped to a grapheme boundary.
     /// Returns whether the cursor moved.
     pub fn set_cursor(&mut self, byte: usize) -> bool {
+        self.anchor = None;
         let snapped = self.snap_to_boundary(byte);
         if snapped == self.cursor {
             return false;
@@ -2056,6 +2320,51 @@ mod tests {
             bottom.contains("mention(s) over the turn cap"),
             "hint row reads: {bottom}"
         );
+    }
+
+    #[test]
+    fn selection_extends_shrinks_and_replaces_on_typing() {
+        let mut c = Composer::new();
+        c.set_text("hello world");
+        c.select_left();
+        c.select_left();
+        assert_eq!(c.selected_text(), "ld");
+        c.select_right();
+        assert_eq!(c.selected_text(), "d");
+        c.select_right();
+        assert!(!c.has_selection());
+        c.select_home();
+        assert_eq!(c.selected_text(), "hello world");
+        c.insert_char('x');
+        assert_eq!(c.content(), "x");
+        assert!(!c.has_selection());
+    }
+
+    #[test]
+    fn kill_chords_fill_buffer_and_yank_restores() {
+        let mut c = Composer::new();
+        c.set_text("hello world");
+        c.home();
+        c.delete_to_end_of_line();
+        assert_eq!(c.content(), "");
+        assert!(c.has_kill());
+        assert!(c.yank());
+        assert_eq!(c.content(), "hello world");
+        c.delete_to_start_of_line();
+        assert_eq!(c.content(), "");
+        assert!(c.yank());
+        assert_eq!(c.content(), "hello world");
+    }
+
+    #[test]
+    fn cut_selection_moves_text_to_kill_buffer() {
+        let mut c = Composer::new();
+        c.set_text("hello world");
+        c.select_range(6, 11);
+        assert_eq!(c.cut_selection().as_deref(), Some("world"));
+        assert_eq!(c.content(), "hello ");
+        assert!(c.yank());
+        assert_eq!(c.content(), "hello world");
     }
 
     #[test]

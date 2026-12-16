@@ -139,6 +139,59 @@ fn percent_decode(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Normalize a paste body for insertion into a text buffer: fold CRLF
+/// and lone CR to LF, strip ANSI escape sequences, and drop C0
+/// control characters other than newline and tab. A paste copied from
+/// styled terminal output must never carry escape bytes into the
+/// buffer, where they would render as garbage or drive the terminal.
+pub fn sanitize_pasted_text(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(normalized.len());
+    let mut chars = normalized.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    let mut prev = '\0';
+                    for next in chars.by_ref() {
+                        if next == '\u{7}' || (prev == '\u{1b}' && next == '\\') {
+                            break;
+                        }
+                        prev = next;
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if c == '\u{7f}' || (c.is_control() && c != '\n' && c != '\t') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Placeholder label for a collapsed paste body: carries both the
+/// unique index frontends key their side table by and the line count
+/// so the folded size is visible without expanding.
+pub fn pasted_label(index: usize, body: &str) -> String {
+    let lines = body.matches('\n').count() + 1;
+    format!("[Pasted {index} ~{lines} lines]")
+}
+
 /// Whether a paste body is large enough to fold behind a placeholder:
 /// three or more lines of content, or more than 150 characters.
 /// Frontends that cannot present multi-line input share this rule so
@@ -248,5 +301,25 @@ mod tests {
         assert_eq!(paste_image_specs("data:text/plain;base64,AA=="), None);
         // Mixed prose never stages, even beside a real image path.
         assert_eq!(paste_image_specs(&format!("look {quoted}")), None);
+    }
+
+    #[test]
+    fn sanitize_strips_ansi_and_controls_but_keeps_newlines_and_tabs() {
+        assert_eq!(
+            sanitize_pasted_text("\u{1b}[31mred\u{1b}[0m\r\nplain\ttab"),
+            "red\nplain\ttab"
+        );
+        assert_eq!(
+            sanitize_pasted_text("a\u{1b}]8;;https://example.com\u{1b}\\link\u{1b}]8;;\u{1b}\\b"),
+            "alinkb"
+        );
+        assert_eq!(sanitize_pasted_text("a\u{0}b\u{7f}c\u{1}d"), "abcd");
+        assert_eq!(sanitize_pasted_text("\u{1b}[31"), "");
+    }
+
+    #[test]
+    fn pasted_label_carries_index_and_line_count() {
+        assert_eq!(pasted_label(2, "one\ntwo\nthree"), "[Pasted 2 ~3 lines]");
+        assert_eq!(pasted_label(1, "single"), "[Pasted 1 ~1 lines]");
     }
 }

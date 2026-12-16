@@ -99,22 +99,89 @@ async fn edit_loop(
 ) -> PromptEvent {
     let mut out = io::stderr();
     let mut state = RedrawState::default();
+    let mut pending_read: Option<PendingRead> = None;
     redraw(&mut out, core, &mut state);
     loop {
-        let Some(next) = stream.next().await else {
-            return PromptEvent::Eof;
-        };
-        let event = match next {
-            Ok(event) => event,
-            Err(_) => return PromptEvent::Eof,
+        let taken = pending_read.take();
+        let event = if let Some(mut pending) = taken {
+            tokio::select! {
+                biased;
+                result = &mut pending.rx => {
+                    let snapshot = pending.snapshot.clone();
+                    drop(pending);
+                    match result {
+                        Ok(res) => {
+                            if core.line() != snapshot {
+                                outcome.notices.push(
+                                    "clipboard paste discarded: input changed while reading"
+                                        .to_string(),
+                                );
+                            } else {
+                                apply_clipboard_result(
+                                    core,
+                                    staged_images,
+                                    staged_detail,
+                                    outcome,
+                                    res,
+                                );
+                            }
+                        }
+                        Err(_) => outcome
+                            .notices
+                            .push("clipboard read failed: read cancelled".to_string()),
+                    }
+                    redraw(&mut out, core, &mut state);
+                    continue;
+                }
+                next = stream.next() => {
+                    pending_read = Some(pending);
+                    match next {
+                        Some(Ok(event)) => event,
+                        _ => return PromptEvent::Eof,
+                    }
+                }
+            }
+        } else {
+            match stream.next().await {
+                Some(Ok(event)) => event,
+                _ => return PromptEvent::Eof,
+            }
         };
         match event {
             Event::Key(key) => {
                 let Some(mapped) = map_key_event(key) else {
                     continue;
                 };
+                if mapped == Key::CtrlC && core.has_selection() {
+                    let text = core.selected_expanded();
+                    copy_out(&text, &mut out, outcome);
+                    redraw(&mut out, core, &mut state);
+                    continue;
+                }
+                if mapped == Key::CtrlX {
+                    if core.has_selection() {
+                        let text = core.selected_expanded();
+                        core.cut_selection();
+                        copy_out(&text, &mut out, outcome);
+                    } else {
+                        let text = core.cut_all();
+                        copy_out(&text, &mut out, outcome);
+                    }
+                    redraw(&mut out, core, &mut state);
+                    continue;
+                }
+                if mapped == Key::CtrlY {
+                    if core.has_kill() {
+                        core.yank();
+                    } else {
+                        let text = core.line_expanded();
+                        copy_out(&text, &mut out, outcome);
+                    }
+                    redraw(&mut out, core, &mut state);
+                    continue;
+                }
                 if mapped == Key::CtrlV {
-                    read_clipboard_into(core, staged_images, staged_detail, outcome);
+                    start_clipboard_read(core, &mut pending_read, outcome);
                     redraw(&mut out, core, &mut state);
                     continue;
                 }
@@ -144,7 +211,7 @@ async fn edit_loop(
                 // something text cannot carry (an image): read the
                 // host clipboard instead.
                 if text.trim().is_empty() {
-                    read_clipboard_into(core, staged_images, staged_detail, outcome);
+                    start_clipboard_read(core, &mut pending_read, outcome);
                 } else {
                     paste_into(core, &text, staged_images, staged_detail, outcome);
                 }
@@ -235,7 +302,7 @@ fn paste_into(
     staged_detail: Option<ImageDetail>,
     outcome: &mut PasteOutcome,
 ) {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = wf_cli_shared::paste_paths::sanitize_pasted_text(text);
     if let Some(specs) = wf_cli_shared::paste_paths::paste_image_specs(&normalized) {
         if let Ok(loaded) = wf_cli_shared::turn::load_user_image_specs(&specs, staged_detail) {
             if commit_loaded_images(core, staged, loaded, outcome) {
@@ -246,17 +313,51 @@ fn paste_into(
     core.insert_paste(&normalized);
 }
 
-/// Read the host clipboard once: image bytes stage as a PNG attachment,
+/// A host clipboard read in flight, with the prompt-line snapshot it
+/// started from. Completion is discarded when the line changed meanwhile.
+struct PendingRead {
+    snapshot: String,
+    rx: tokio::sync::oneshot::Receiver<Result<tui_terminal::clipboard::ClipboardRead, String>>,
+}
+
+/// Arm one asynchronous host clipboard read on a blocking worker. A
+/// second request while one is in flight is refused with a notice.
+fn start_clipboard_read(
+    core: &EditorCore,
+    pending: &mut Option<PendingRead>,
+    outcome: &mut PasteOutcome,
+) {
+    if pending.is_some() {
+        outcome
+            .notices
+            .push("clipboard read already in progress".to_string());
+        return;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(tui_terminal::clipboard::read_clipboard)
+            .await
+            .unwrap_or_else(|_| Err("clipboard read task failed".to_string()));
+        let _ = tx.send(result);
+    });
+    *pending = Some(PendingRead {
+        snapshot: core.line(),
+        rx,
+    });
+}
+
+/// Land one clipboard read: image bytes stage as a PNG attachment,
 /// text re-enters the ordinary paste flow. Results surface as notices
 /// the session prints after the prompt ends.
-fn read_clipboard_into(
+fn apply_clipboard_result(
     core: &mut EditorCore,
     staged: &mut Vec<UserImageInput>,
     staged_detail: Option<ImageDetail>,
     outcome: &mut PasteOutcome,
+    result: Result<tui_terminal::clipboard::ClipboardRead, String>,
 ) {
     use tui_terminal::clipboard::ClipboardRead;
-    match tui_terminal::clipboard::read_clipboard() {
+    match result {
         Ok(ClipboardRead::Image(bytes)) => {
             let mut input = UserImageInput::inline(
                 base64::engine::general_purpose::STANDARD.encode(&bytes),
@@ -274,6 +375,49 @@ fn read_clipboard_into(
         Err(err) => outcome
             .notices
             .push(format!("clipboard read failed: {err}")),
+    }
+}
+
+/// Write text to the host clipboard: local tools first, OSC 52 to the
+/// prompt stream as fallback. The verdict surfaces as a notice.
+fn copy_out(text: &str, out: &mut impl Write, outcome: &mut PasteOutcome) {
+    let Some(clean) = tui_terminal::terminal::sanitize_copy_text(text) else {
+        outcome.notices.push("nothing to copy".to_string());
+        return;
+    };
+    if tui_terminal::clipboard::try_external_clipboard(&clean) {
+        outcome
+            .notices
+            .push(format!("copied {} chars", clean.chars().count()));
+        return;
+    }
+    let seq = tui_terminal::clipboard::osc52_sequence(&clean, tui_terminal::clipboard::in_tmux());
+    match out.write_all(seq.as_bytes()).and_then(|_| out.flush()) {
+        Ok(()) => outcome
+            .notices
+            .push(format!("copied {} chars", clean.chars().count())),
+        Err(err) => outcome.notices.push(format!("copy failed: {err}")),
+    }
+}
+
+/// Write the prompt buffer, wrapping any selection in reverse video.
+fn write_buffer(out: &mut impl Write, core: &EditorCore) {
+    let buffer: String = core.buffer().iter().collect();
+    match core.selection_range() {
+        None => {
+            let _ = out.write_all(buffer.as_bytes());
+        }
+        Some((start, end)) => {
+            let chars: Vec<char> = buffer.chars().collect();
+            let before: String = chars[..start].iter().collect();
+            let selected: String = chars[start..end].iter().collect();
+            let after: String = chars[end..].iter().collect();
+            let _ = out.write_all(before.as_bytes());
+            let _ = out.write_all(b"\x1b[7m");
+            let _ = out.write_all(selected.as_bytes());
+            let _ = out.write_all(b"\x1b[0m");
+            let _ = out.write_all(after.as_bytes());
+        }
     }
 }
 
@@ -318,8 +462,7 @@ fn redraw(out: &mut impl Write, core: &EditorCore, state: &mut RedrawState) {
         let _ = crossterm::queue!(out, MoveToColumn(0), Clear(ClearType::UntilNewLine));
     }
     let _ = out.write_all(core.prompt_text().as_bytes());
-    let buffer: String = core.buffer().iter().collect();
-    let _ = out.write_all(buffer.as_bytes());
+    write_buffer(out, core);
     if let Some(suffix) = core.suggestion_display_suffix() {
         let _ = crossterm::queue!(out, crossterm::style::SetForegroundColor(Color::DarkGrey));
         let _ = out.write_all(suffix.as_bytes());
@@ -361,8 +504,7 @@ fn redraw(out: &mut impl Write, core: &EditorCore, state: &mut RedrawState) {
 fn redraw_single(out: &mut impl Write, core: &EditorCore) {
     let _ = crossterm::queue!(out, Hide, MoveToColumn(0), Clear(ClearType::UntilNewLine));
     let _ = out.write_all(core.prompt_text().as_bytes());
-    let buffer: String = core.buffer().iter().collect();
-    let _ = out.write_all(buffer.as_bytes());
+    write_buffer(out, core);
     if let Some(suffix) = core.suggestion_display_suffix() {
         let _ = crossterm::queue!(out, crossterm::style::SetForegroundColor(Color::DarkGrey));
         let _ = out.write_all(suffix.as_bytes());

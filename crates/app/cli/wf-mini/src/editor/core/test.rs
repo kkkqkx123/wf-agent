@@ -206,10 +206,10 @@ fn large_paste_collapses_and_expands_at_submit() {
     let mut snapshot_core = core(&[], None);
     snapshot_core.snapshot.paste_compact = true;
     snapshot_core.insert_paste("one\ntwo\nthree");
-    assert_eq!(buffer_str(&snapshot_core), "[Pasted 1] ");
+    assert_eq!(buffer_str(&snapshot_core), "[Pasted 1 ~3 lines] ");
     assert_eq!(snapshot_core.line_expanded(), "one\ntwo\nthree ");
     // Deleting the placeholder drops the part with it.
-    for _ in 0.."[Pasted 1] ".chars().count() {
+    for _ in 0.."[Pasted 1 ~3 lines] ".chars().count() {
         snapshot_core.handle_key(Key::Backspace);
     }
     assert_eq!(snapshot_core.line_expanded(), "");
@@ -238,6 +238,52 @@ fn alt_dot_inserts_history_tail_word() {
     let mut core = core(&["git commit -m msg"], Some("git status"));
     assert_eq!(core.handle_key(Key::AltDot), CoreAction::Continue);
     assert_eq!(buffer_str(&core), "status");
+}
+
+#[test]
+fn selection_extends_shrinks_and_replaces_on_typing() {
+    let mut core = core(&[], None);
+    type_str(&mut core, "hello world");
+    core.handle_key(Key::ShiftLeft);
+    core.handle_key(Key::ShiftLeft);
+    assert_eq!(core.selected_text(), "ld");
+    core.handle_key(Key::ShiftRight);
+    assert_eq!(core.selected_text(), "d");
+    core.handle_key(Key::ShiftRight);
+    assert!(!core.has_selection());
+    core.handle_key(Key::ShiftHome);
+    assert_eq!(core.selected_text(), "hello world");
+    core.handle_key(Key::Char('x'));
+    assert_eq!(buffer_str(&core), "x");
+    assert!(!core.has_selection());
+}
+
+#[test]
+fn kill_chords_fill_buffer_and_yank_restores() {
+    let mut core = core(&[], None);
+    type_str(&mut core, "hello world");
+    core.handle_key(Key::CtrlU);
+    assert_eq!(buffer_str(&core), "");
+    assert!(core.has_kill());
+    assert!(core.yank());
+    assert_eq!(buffer_str(&core), "hello world");
+    core.handle_key(Key::CtrlW);
+    assert_eq!(buffer_str(&core), "hello ");
+    assert!(core.yank());
+    assert_eq!(buffer_str(&core), "hello world");
+}
+
+#[test]
+fn cut_selection_and_cut_all_feed_kill_buffer() {
+    let mut core = core(&[], None);
+    type_str(&mut core, "hello world");
+    core.handle_key(Key::ShiftHome);
+    assert_eq!(core.cut_selection().as_deref(), Some("hello world"));
+    assert_eq!(buffer_str(&core), "");
+    assert!(core.yank());
+    assert_eq!(buffer_str(&core), "hello world");
+    assert_eq!(core.cut_all(), "hello world");
+    assert_eq!(buffer_str(&core), "");
 }
 
 #[test]

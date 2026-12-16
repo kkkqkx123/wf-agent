@@ -77,6 +77,10 @@ pub struct EditorCore {
     snapshot: EditorSnapshot,
     /// Collapsed paste bodies behind their `[Pasted N]` placeholders.
     pasted_parts: Vec<(String, String)>,
+    /// Selection anchor as a char index; selection spans anchor..cursor.
+    anchor: Option<usize>,
+    /// Text removed by the most recent kill chord, for yank.
+    kill_buffer: Vec<char>,
     engine: Arc<SuggestEngine>,
     broker: Arc<SuggestBroker>,
 }
@@ -105,6 +109,8 @@ impl EditorCore {
             browse: None,
             snapshot,
             pasted_parts: Vec::new(),
+            anchor: None,
+            kill_buffer: Vec::new(),
             engine,
             broker,
         };
@@ -213,7 +219,8 @@ impl EditorCore {
     /// convention). Cursor lands after the insert, one refetch at the
     /// end instead of one per character.
     pub fn insert_paste(&mut self, text: &str) {
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.delete_selection();
+        let normalized = wf_cli_shared::paste_paths::sanitize_pasted_text(text);
         if normalized.trim().is_empty() {
             return;
         }
@@ -236,6 +243,7 @@ impl EditorCore {
     /// Insert a placeholder label plus a trailing space at the cursor.
     /// Used for collapsed pastes and staged image references.
     pub fn insert_placeholder(&mut self, label: &str) {
+        self.delete_selection();
         let insert = format!("{label} ");
         for c in insert.chars() {
             self.buffer.insert(self.cursor, c);
@@ -253,19 +261,124 @@ impl EditorCore {
                 label
                     .strip_prefix("[Pasted ")
                     .and_then(|rest| rest.strip_suffix(']'))
-                    .and_then(|num| num.parse::<usize>().ok())
+                    .and_then(|num| num.split_whitespace().next()?.parse::<usize>().ok())
             })
             .max()
             .unwrap_or(self.pasted_parts.len())
             + 1;
-        let label = format!("[Pasted {next}]");
+        let label = wf_cli_shared::paste_paths::pasted_label(next, &body);
         self.pasted_parts.push((label.clone(), body));
         label
+    }
+
+    /// Ordered selection span as char indices, when non-empty.
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?.min(self.buffer.len());
+        let cursor = self.cursor.min(self.buffer.len());
+        (anchor != cursor).then(|| (anchor.min(cursor), anchor.max(cursor)))
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selection_range().is_some()
+    }
+
+    /// Raw selected text (placeholders unexpanded).
+    pub fn selected_text(&self) -> String {
+        match self.selection_range() {
+            Some((start, end)) => self.buffer[start..end].iter().collect(),
+            None => String::new(),
+        }
+    }
+
+    /// Selected text with collapsed paste placeholders expanded.
+    pub fn selected_expanded(&self) -> String {
+        self.expand_parts(&self.selected_text())
+    }
+
+    fn expand_parts(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for (label, body) in &self.pasted_parts {
+            out = out.replacen(label.as_str(), body.as_str(), 1);
+        }
+        out
+    }
+
+    /// Delete the selection, returning whether anything was removed.
+    pub fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection_range() else {
+            return false;
+        };
+        self.buffer.drain(start..end);
+        self.cursor = start;
+        self.anchor = None;
+        true
+    }
+
+    /// Cut the selection into the kill buffer (raw, placeholders kept),
+    /// returning the raw cut text.
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let text = self.selected_text();
+        if text.is_empty() {
+            return None;
+        }
+        self.delete_selection();
+        self.kill_buffer = text.chars().collect();
+        self.browse = None;
+        Some(text)
+    }
+
+    /// Cut the whole buffer into the kill buffer, returning its expansion.
+    pub fn cut_all(&mut self) -> String {
+        let expanded = self.line_expanded();
+        self.kill_buffer = self.buffer.clone();
+        self.buffer.clear();
+        self.cursor = 0;
+        self.anchor = None;
+        expanded
+    }
+
+    pub fn has_kill(&self) -> bool {
+        !self.kill_buffer.is_empty()
+    }
+
+    /// Yank the kill buffer at the cursor, replacing any selection.
+    pub fn yank(&mut self) -> bool {
+        if self.kill_buffer.is_empty() {
+            return false;
+        }
+        self.delete_selection();
+        let text = self.kill_buffer.clone();
+        for ch in text {
+            self.buffer.insert(self.cursor, ch);
+            self.cursor += 1;
+        }
+        self.browse = None;
+        self.refetch();
+        true
+    }
+
+    fn begin_selection(&mut self) {
+        if self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
+    }
+
+    fn finish_selection(&mut self) {
+        if self.anchor == Some(self.cursor) {
+            self.anchor = None;
+        }
+    }
+
+    fn kill(&mut self, removed: Vec<char>) {
+        if !removed.is_empty() {
+            self.kill_buffer = removed;
+        }
     }
 
     pub fn handle_key(&mut self, key: Key) -> CoreAction {
         match key {
             Key::Char(c) => {
+                self.delete_selection();
                 self.buffer.insert(self.cursor, c);
                 self.cursor += 1;
                 self.browse = None;
@@ -273,7 +386,10 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Backspace => {
-                if self.cursor > 0 {
+                if self.delete_selection() {
+                    self.browse = None;
+                    self.refetch();
+                } else if self.cursor > 0 {
                     self.cursor -= 1;
                     self.buffer.remove(self.cursor);
                     self.browse = None;
@@ -282,14 +398,50 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Delete => {
-                if self.cursor < self.buffer.len() {
+                if self.delete_selection() {
+                    self.browse = None;
+                    self.refetch();
+                } else if self.cursor < self.buffer.len() {
                     self.buffer.remove(self.cursor);
                     self.browse = None;
                     self.refetch();
                 }
                 CoreAction::Continue
             }
+            Key::ShiftLeft => {
+                self.begin_selection();
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                }
+                self.finish_selection();
+                self.clear_suggestion();
+                CoreAction::Continue
+            }
+            Key::ShiftRight => {
+                self.begin_selection();
+                if self.cursor < self.buffer.len() {
+                    self.cursor += 1;
+                }
+                self.finish_selection();
+                self.clear_suggestion();
+                CoreAction::Continue
+            }
+            Key::ShiftHome => {
+                self.begin_selection();
+                self.cursor = 0;
+                self.finish_selection();
+                self.clear_suggestion();
+                CoreAction::Continue
+            }
+            Key::ShiftEnd => {
+                self.begin_selection();
+                self.cursor = self.buffer.len();
+                self.finish_selection();
+                self.clear_suggestion();
+                CoreAction::Continue
+            }
             Key::Left(false) => {
+                self.anchor = None;
                 if self.cursor > 0 {
                     self.cursor -= 1;
                     self.clear_suggestion();
@@ -297,6 +449,7 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Right(false) => {
+                self.anchor = None;
                 if self.cursor < self.buffer.len() {
                     self.cursor += 1;
                     self.clear_suggestion();
@@ -307,6 +460,7 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Right(true) | Key::AltF => {
+                self.anchor = None;
                 if self.cursor == self.buffer.len() && self.suggestion.is_some() {
                     // Partial accept: one word of the suggestion.
                     self.accept_word();
@@ -317,17 +471,36 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Left(true) | Key::AltB => {
+                self.anchor = None;
                 self.word_left();
                 self.clear_suggestion();
                 CoreAction::Continue
             }
             Key::AltD => {
-                self.delete_word_forward();
+                if self.cut_selection().is_some() {
+                    self.refetch();
+                } else {
+                    let before = self.buffer.clone();
+                    let start = self.cursor;
+                    self.delete_word_forward();
+                    if self.buffer.len() < before.len() {
+                        let removed =
+                            before[start..start + (before.len() - self.buffer.len())].to_vec();
+                        self.kill(removed);
+                    }
+                }
                 CoreAction::Continue
             }
             Key::AltBackspace => {
+                if self.cut_selection().is_some() {
+                    self.browse = None;
+                    self.refetch();
+                    return CoreAction::Continue;
+                }
                 let end = self.cursor;
                 self.word_left();
+                let removed: Vec<char> = self.buffer[self.cursor..end].to_vec();
+                self.kill(removed);
                 self.buffer.drain(self.cursor..end);
                 self.browse = None;
                 self.refetch();
@@ -338,39 +511,58 @@ impl EditorCore {
                 CoreAction::Continue
             }
             Key::Up => {
+                self.anchor = None;
                 self.browse_up();
                 CoreAction::Continue
             }
             Key::Down => {
+                self.anchor = None;
                 self.browse_down();
                 CoreAction::Continue
             }
             Key::Home | Key::CtrlA => {
+                self.anchor = None;
                 self.cursor = 0;
                 self.clear_suggestion();
                 CoreAction::Continue
             }
             Key::End | Key::CtrlE => {
+                self.anchor = None;
                 self.cursor = self.buffer.len();
                 self.clear_suggestion();
                 CoreAction::Continue
             }
             Key::CtrlK => {
-                self.buffer.truncate(self.cursor);
+                if self.cut_selection().is_none() {
+                    let removed: Vec<char> = self.buffer[self.cursor..].to_vec();
+                    self.kill(removed);
+                    self.buffer.truncate(self.cursor);
+                }
                 self.browse = None;
                 self.refetch();
                 CoreAction::Continue
             }
             Key::CtrlU => {
-                self.buffer.drain(..self.cursor);
+                if self.cut_selection().is_none() {
+                    let removed: Vec<char> = self.buffer[..self.cursor].to_vec();
+                    self.kill(removed);
+                    self.buffer.drain(..self.cursor);
+                }
                 self.cursor = 0;
                 self.browse = None;
                 self.refetch();
                 CoreAction::Continue
             }
             Key::CtrlW => {
+                if self.cut_selection().is_some() {
+                    self.browse = None;
+                    self.refetch();
+                    return CoreAction::Continue;
+                }
                 let end = self.cursor;
                 self.word_left();
+                let removed: Vec<char> = self.buffer[self.cursor..end].to_vec();
+                self.kill(removed);
                 self.buffer.drain(self.cursor..end);
                 self.browse = None;
                 self.refetch();
@@ -397,9 +589,10 @@ impl EditorCore {
                 }
             }
             Key::CtrlL => CoreAction::ClearScreen,
-            // Clipboard reads are the loop layer's job; the pure core
-            // treats the key as inert if one ever reaches it.
-            Key::CtrlV => CoreAction::Continue,
+            // Clipboard reads and copy-out are the loop layer's job;
+            // the pure core treats these keys as inert if one ever
+            // reaches it.
+            Key::CtrlV | Key::CtrlX | Key::CtrlY => CoreAction::Continue,
             Key::Unknown => CoreAction::Continue,
         }
     }
@@ -593,6 +786,7 @@ impl EditorCore {
         });
         self.buffer = entry.chars().collect();
         self.cursor = self.buffer.len();
+        self.anchor = None;
         self.refetch();
     }
 }

@@ -370,6 +370,6 @@ pub(crate) fn parse_placeholder_index(label: &str, tag: &str) -> Option<usize> {
     if kind != tag {
         return None;
     }
-    let index: usize = number.trim().parse().ok()?;
+    let index: usize = number.split_whitespace().next()?.parse().ok()?;
     (index > 0).then_some(index)
 }

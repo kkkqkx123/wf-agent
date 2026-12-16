@@ -23,7 +23,73 @@ impl InteractiveController {
     /// Handle one key while the session screen is active.
     pub fn handle_key(&mut self, key: Key) -> InteractiveAction {
         if key.ctrl && key.code == CKey::Char('c') {
+            if self.footer.view == FooterView::Prompt
+                && self.footer.route.owns_composer_input()
+                && !self.footer.composer.search_active()
+                && self.footer.composer.has_selection()
+            {
+                self.copy_composer_selection();
+                return InteractiveAction::Continue;
+            }
             return self.arm_exit();
+        }
+
+        if key.ctrl
+            && !key.alt
+            && matches!(key.code, CKey::Char('x') | CKey::Char('X'))
+            && self.footer.view == FooterView::Prompt
+            && self.footer.route.owns_composer_input()
+            && !self.footer.composer.search_active()
+        {
+            self.cut_composer_selection();
+            return InteractiveAction::Continue;
+        }
+
+        // Composer selection owns Shift motion while no transcript
+        // selection exists; once a transcript selection is active its
+        // chords keep precedence below.
+        let composer_owns_selection = self.footer.view == FooterView::Prompt
+            && self.footer.route.owns_composer_input()
+            && !self.footer.composer.search_active()
+            && !self.footer.composer.is_empty()
+            && !self.has_transcript_selection();
+        if composer_owns_selection && key.shift && !key.ctrl && !key.alt {
+            let width = self.last_layout_width.max(1);
+            let handled = match key.code {
+                CKey::Left => {
+                    self.footer.composer.select_left();
+                    true
+                }
+                CKey::Right => {
+                    self.footer.composer.select_right();
+                    true
+                }
+                CKey::Home => {
+                    self.footer.composer.select_home();
+                    true
+                }
+                CKey::End => {
+                    self.footer.composer.select_end();
+                    true
+                }
+                CKey::Up => {
+                    self.footer.composer.select_up(width);
+                    true
+                }
+                CKey::Down => {
+                    self.footer.composer.select_down(width);
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                return InteractiveAction::Continue;
+            }
+        }
+        if composer_owns_selection && key.code == CKey::Esc && self.footer.composer.has_selection()
+        {
+            self.footer.composer.clear_selection();
+            return InteractiveAction::Continue;
         }
 
         // Keyboard selection works without mouse capture: shift chords move
@@ -145,7 +211,15 @@ impl InteractiveController {
                 return InteractiveAction::Continue;
             }
             CKey::Char('y') | CKey::Char('Y') if key.ctrl && !key.alt => {
-                self.request_copy_default();
+                let yanked = self.footer.view == FooterView::Prompt
+                    && self.footer.route.owns_composer_input()
+                    && !self.footer.composer.search_active()
+                    && self.footer.composer.yank();
+                if yanked {
+                    self.sync_mention_route();
+                } else {
+                    self.request_copy_default();
+                }
                 return InteractiveAction::Continue;
             }
             _ => {}
@@ -671,6 +745,16 @@ impl InteractiveController {
                 self.prune_staged_to_composer();
                 self.sync_mention_route();
             }
+            CKey::Char('u') | CKey::Char('U') if key.ctrl && !key.alt => {
+                self.footer.composer.delete_to_start_of_line();
+                self.prune_staged_to_composer();
+                self.sync_mention_route();
+            }
+            CKey::Char('w') | CKey::Char('W') if key.ctrl && !key.alt => {
+                self.footer.composer.delete_prev_word();
+                self.prune_staged_to_composer();
+                self.sync_mention_route();
+            }
             CKey::Left => self.footer.composer.move_left(),
             CKey::Home => self.footer.composer.home(),
             CKey::Char(c) if !key.ctrl && !key.alt => {
@@ -692,6 +776,7 @@ impl InteractiveController {
     /// multiline input moves the cursor until the first visual row, jumps
     /// to the buffer start, then walks history.
     pub(crate) fn move_composer_up(&mut self) {
+        self.footer.composer.clear_selection();
         let width = self.last_layout_width.max(1);
         if self.footer.composer.visual_row_count(width) <= 1 {
             self.footer.composer.history_prev();
@@ -726,6 +811,7 @@ impl InteractiveController {
 
     /// Shared Down semantics, symmetric to [`Self::move_composer_up`].
     pub(crate) fn move_composer_down(&mut self) {
+        self.footer.composer.clear_selection();
         let width = self.last_layout_width.max(1);
         if self.footer.composer.visual_row_count(width) <= 1 {
             self.footer.composer.history_next();
@@ -746,7 +832,7 @@ impl InteractiveController {
 /// Normalize a bracketed-paste body for insertion: terminals wrap lines as
 /// CRLF, and the composer treats LF as the row separator.
 pub(crate) fn normalize_paste(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    wf_cli_shared::paste_paths::sanitize_pasted_text(text)
 }
 
 #[cfg(test)]
@@ -775,6 +861,7 @@ mod tests {
     #[test]
     pub(crate) fn paste_normalization_folds_carriage_returns() {
         assert_eq!(normalize_paste("a\r\nb\rc"), "a\nb\nc");
+        assert_eq!(normalize_paste("\u{1b}[31mx\u{1b}[0m"), "x");
         assert_eq!(normalize_paste("plain"), "plain");
         assert_eq!(normalize_paste(""), "");
     }

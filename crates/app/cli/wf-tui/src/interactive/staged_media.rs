@@ -182,7 +182,7 @@ impl InteractiveController {
             .max()
             .unwrap_or(self.pasted_parts.len())
             + 1;
-        let label = format!("[Pasted {next}]");
+        let label = wf_cli_shared::paste_paths::pasted_label(next, &body);
         self.pasted_parts.push((label.clone(), body));
         label
     }

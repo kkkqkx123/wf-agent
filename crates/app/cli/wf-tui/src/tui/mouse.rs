@@ -255,10 +255,23 @@ impl TuiApp {
         self.last_click_row = Some(mouse.row);
         self.last_click_count = count;
         match click_kind_for_count(count) {
-            ClickKind::Double => self.copy_composer_word_at(mouse.column, mouse.row),
-            ClickKind::Triple => self.copy_composer_text(),
+            ClickKind::Double => {
+                if let Some(session) = self.sessions.active_mut() {
+                    session.select_composer_word_at_cell(mouse.column, mouse.row);
+                }
+                self.copy_composer_word_at(mouse.column, mouse.row)
+            }
+            ClickKind::Triple => {
+                if let Some(session) = self.sessions.active_mut() {
+                    session.select_all_composer();
+                }
+                self.copy_composer_text()
+            }
             ClickKind::Single => match self.sessions.active_mut() {
-                Some(session) => session.move_composer_cursor_to_cell(mouse.column, mouse.row),
+                Some(session) => {
+                    session.expand_pasted_at_cell(mouse.column, mouse.row)
+                        || session.move_composer_cursor_to_cell(mouse.column, mouse.row)
+                }
                 None => false,
             },
         }

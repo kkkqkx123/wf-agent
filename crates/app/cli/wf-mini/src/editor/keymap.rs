@@ -26,6 +26,12 @@ pub enum Key {
     CtrlU,
     CtrlW,
     CtrlV,
+    CtrlX,
+    CtrlY,
+    ShiftLeft,
+    ShiftRight,
+    ShiftHome,
+    ShiftEnd,
     AltF,
     AltB,
     AltD,
@@ -44,12 +50,17 @@ pub fn map_key_event(event: KeyEvent) -> Option<Key> {
     }
     let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
     let alt = event.modifiers.contains(KeyModifiers::ALT);
+    let shift = event.modifiers.contains(KeyModifiers::SHIFT);
     let key = match event.code {
         C::Enter => Key::Enter,
         C::Tab | C::BackTab => Key::Tab,
         C::Backspace if alt => Key::AltBackspace,
         C::Backspace => Key::Backspace,
         C::Delete => Key::Delete,
+        C::Left if shift && !ctrl && !alt => Key::ShiftLeft,
+        C::Right if shift && !ctrl && !alt => Key::ShiftRight,
+        C::Home if shift && !ctrl && !alt => Key::ShiftHome,
+        C::End if shift && !ctrl && !alt => Key::ShiftEnd,
         C::Left if ctrl => Key::Left(true),
         C::Left => Key::Left(false),
         C::Right if ctrl => Key::Right(true),
@@ -69,6 +80,8 @@ pub fn map_key_event(event: KeyEvent) -> Option<Key> {
             'l' => Key::CtrlL,
             'u' => Key::CtrlU,
             'v' => Key::CtrlV,
+            'x' => Key::CtrlX,
+            'y' => Key::CtrlY,
             'w' => Key::CtrlW,
             _ => Key::Unknown,
         },

@@ -383,7 +383,17 @@ impl TuiApp {
                     title_is_default: tab.title_is_default,
                     pinned: tab.pinned,
                     parent_id: tab.parent_id.clone(),
-                    model: tab.model.clone(),
+                    // The live controller settings win over the tab mirror:
+                    // the mirror is only written at restore time, while the
+                    // controller tracks every model/thinking switch.
+                    model: tab
+                        .controller
+                        .session_profile_id()
+                        .or_else(|| tab.model.clone()),
+                    generation: tab
+                        .controller
+                        .session_generation()
+                        .or_else(|| tab.generation.clone()),
                     agent: tab.agent.clone(),
                     workspace: tab.workspace.clone(),
                     last_active_ms: tab.last_active_ms,
@@ -450,6 +460,7 @@ impl TuiApp {
                 continue;
             }
             let mut session = self.start_tab_controller(&entry.session_id).await;
+            session.apply_restored_settings(entry.model.clone(), entry.generation.clone());
             session.load_replay(&entry.session_id);
             self.probe_tree_shape(&entry.session_id);
             let mut tab = SessionTab::new(session, entry.session_id.clone(), entry.last_active_ms);
@@ -458,6 +469,7 @@ impl TuiApp {
             tab.pinned = entry.pinned;
             tab.parent_id = entry.parent_id;
             tab.model = entry.model;
+            tab.generation = entry.generation;
             tab.agent = entry.agent;
             tab.workspace = entry.workspace.filter(|workspace| {
                 let path = std::path::Path::new(workspace);

@@ -210,6 +210,7 @@ mod tests {
                 file_scope: None,
                 agent_id: Id::from("a".to_string()),
                 model: "m".to_string(),
+                generation: None,
                 max_iterations: None,
                 max_execution_time: None,
                 hooks: Vec::new(),

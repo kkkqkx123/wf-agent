@@ -23,6 +23,10 @@ impl InteractiveController {
                 self.open_model_panel();
                 InteractiveAction::Continue
             }
+            "session.thinking" => {
+                self.apply_thinking_command(argument);
+                InteractiveAction::Continue
+            }
             "session.skills" => {
                 self.open_skill_panel();
                 InteractiveAction::Continue
@@ -294,7 +298,7 @@ impl InteractiveController {
                     });
                     self.footer.show_notice("appending steering input...");
                 } else {
-                    self.prompt_queue.push(text);
+                    self.enqueue_prompt(text);
                     self.footer
                         .show_notice("no active agent loop; staged locally (not server buffered)");
                 }
@@ -340,7 +344,7 @@ impl InteractiveController {
                     });
                     self.footer.show_notice("appending follow-up input...");
                 } else {
-                    self.prompt_queue.push(text);
+                    self.enqueue_prompt(text);
                     self.footer
                         .show_notice("no active agent loop; staged locally (not server buffered)");
                 }

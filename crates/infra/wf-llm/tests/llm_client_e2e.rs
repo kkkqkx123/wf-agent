@@ -35,6 +35,7 @@ fn profile(base_url: String, id: &str) -> LlmProfile {
         format: LlmFormat::OpenaiChat,
         provider_id: None,
         model: "gpt-4o".to_string(),
+        supported_thinking_levels: Vec::new(),
         api_key: Some("sk-test".to_string()),
         base_url: Some(base_url.to_string()),
         parameters: None,

@@ -50,8 +50,20 @@ impl InteractiveController {
 
         let client = self.client.clone();
         let tx = self.tx.clone();
+        // The session settings ride every tree turn: sending the profile
+        // and generation makes the server update the tree's stored
+        // session settings, so a switch takes effect here too instead of
+        // silently continuing on the creation-time profile.
+        let mut body = serde_json::json!({ "message": prompt });
+        if let Some(profile_id) = self.session_profile_id() {
+            body["profile_id"] = serde_json::Value::String(profile_id);
+        }
+        if let Some(generation) = self.session_generation() {
+            if let Ok(value) = serde_json::to_value(generation) {
+                body["generation"] = value;
+            }
+        }
         let task = tokio::spawn(async move {
-            let body = serde_json::json!({ "message": prompt });
             let handle: Result<serde_json::Value, String> = client
                 .post_json(&format!("/api/v1/chat/sessions/{session_id}/turns"), &body)
                 .await

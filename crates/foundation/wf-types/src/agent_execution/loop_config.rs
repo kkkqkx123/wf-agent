@@ -64,7 +64,17 @@ impl From<&crate::agent::AgentHookConfig> for HookConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentLoopConfig {
     pub agent_id: Id,
+    /// LLM profile id serving this loop. The field name is the historic
+    /// transport spelling; the value is always a profile id, never a
+    /// provider model name.
     pub model: String,
+    /// Per-run generation override (sampling and thinking). When present
+    /// it wins over the profile-level generation for every LLM call of
+    /// this loop; the gateway merges it over the profile values. Frozen
+    /// at loop entry like the model, and persisted with the config so a
+    /// resumed loop keeps the same override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<crate::llm::generation::LlmGenerationParams>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_scope: Option<crate::config::file_scope::ExecutionFileScope>,
     #[serde(skip_serializing_if = "Option::is_none")]

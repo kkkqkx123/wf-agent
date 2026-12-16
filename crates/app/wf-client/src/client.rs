@@ -13,10 +13,10 @@
 //! - terminal streams and file downloads (non-envelope transports);
 //! - forward-compatibility and debug probes.
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 
-use crate::error::{ClientError, ClientResult, from_status_body, map_progenitor, map_typed_error};
+use crate::error::{from_status_body, map_progenitor, map_typed_error, ClientError, ClientResult};
 use crate::generated;
 
 /// Default local server address when neither `--remote` nor `WF_REMOTE` is set.
@@ -132,7 +132,7 @@ pub fn with_directory_query(path: &str, directory: Option<&str>) -> String {
 /// matches RFC 3986 unreserved marks; the server query decoder accepts both
 /// this spelling and the browser `URLSearchParams` spelling.
 fn encode_directory(raw: &str) -> String {
-    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     utf8_percent_encode(raw, NON_ALPHANUMERIC)
         .to_string()
         .replace("%2D", "-")

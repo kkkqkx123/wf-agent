@@ -524,6 +524,7 @@ async fn linear_entry_rejects_a_tree_session() {
         &ctx,
         crate::chat::ChatTurnParams {
             profile_id: "mock".to_string(),
+            generation: None,
             message: "hi".to_string(),
             images: Vec::new(),
             session_id: Some(session_id.clone()),

@@ -6,8 +6,8 @@ use std::io;
 
 use crate::terminal::{CrosstermControl, TerminalControl, TerminalGuard};
 
+use super::input_classify::{classify_paste, PasteTarget};
 use super::TuiApp;
-use super::input_classify::{PasteTarget, classify_paste};
 
 impl TuiApp {
     /// Flush one queued copy request. Local clipboard tools run first and

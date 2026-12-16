@@ -475,9 +475,7 @@ impl InteractiveController {
                 let model = panel.selected_model();
                 self.close_panel();
                 if let Some(model) = model {
-                    self.model_override = Some(model.clone());
-                    self.footer.state.model = Some(model.clone());
-                    self.footer.show_notice(format!("model: {model}"));
+                    self.apply_model_selection(model);
                 }
                 InteractiveAction::Continue
             }

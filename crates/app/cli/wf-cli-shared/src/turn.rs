@@ -7,6 +7,9 @@
 
 use serde_json::Value;
 
+use wf_types::llm::generation::{LlmGenerationParams, LlmThinkingConfig, ThinkingLevel};
+use wf_types::llm::LlmProfile;
+
 /// Built-in agent definition id used when no `--agent` is given. Mirrors the
 /// server default for empty ids.
 pub const DEFAULT_AGENT: &str = "@standard/main";
@@ -34,7 +37,13 @@ pub enum TurnKind {
 #[derive(Debug, Clone)]
 pub struct TurnParams {
     pub agent: Option<String>,
-    pub model: Option<String>,
+    /// LLM profile id serving the turn. This is always a profile id,
+    /// never a provider model name; the agent-loop wire field carrying
+    /// it keeps the historic `model` spelling.
+    pub profile_id: Option<String>,
+    /// Per-turn generation override merged over the profile generation
+    /// by the gateway. Session forms set only the thinking level.
+    pub generation: Option<LlmGenerationParams>,
     pub approve_prefixes: Vec<String>,
     /// Server-side run budget in milliseconds (`--timeout`).
     pub timeout_ms: Option<u64>,
@@ -97,7 +106,11 @@ impl TurnParams {
             .collect();
         wf_client::models::RunAgentLoopBody {
             agent_id: self.agent.clone(),
-            model: self.model.clone().unwrap_or_default(),
+            model: self.profile_id.clone().unwrap_or_default(),
+            generation: self
+                .generation
+                .as_ref()
+                .map(|generation| serde_json::to_value(generation).unwrap_or(Value::Null)),
             message: prompt.to_string(),
             images: Some(images),
             attachments: Some(attachments),
@@ -157,6 +170,127 @@ impl TurnParams {
     /// Translate into the `POST /api/v1/workflows/{id}/execute*` body.
     pub fn workflow_request_body(input: Option<&Value>) -> Value {
         serde_json::to_value(Self::workflow_typed_body(input)).unwrap_or(Value::Null)
+    }
+}
+
+/// The canonical thinking levels in ascending order. The order is the
+/// display and cycling order shared by every CLI form.
+pub fn canonical_thinking_levels() -> Vec<ThinkingLevel> {
+    vec![
+        ThinkingLevel::None,
+        ThinkingLevel::Minimal,
+        ThinkingLevel::Low,
+        ThinkingLevel::Medium,
+        ThinkingLevel::High,
+        ThinkingLevel::Xhigh,
+        ThinkingLevel::Max,
+    ]
+}
+
+/// Parse a user-facing thinking level name. `off` aliases `none`; the
+/// remaining names are the canonical lowercase spellings (x-high and
+/// extra_high alias xhigh). Unknown names are `None`.
+pub fn parse_thinking_level_arg(raw: &str) -> Option<ThinkingLevel> {
+    let name = raw.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "off" => Some(ThinkingLevel::None),
+        "x-high" | "extra_high" => Some(ThinkingLevel::Xhigh),
+        _ => serde_json::from_value::<ThinkingLevel>(Value::String(name)).ok(),
+    }
+}
+
+/// Generation parameters carrying only a thinking level. Session forms
+/// build their per-turn override through here so the thinking level is
+/// the single knob the UI exposes.
+pub fn generation_with_thinking(level: ThinkingLevel) -> LlmGenerationParams {
+    LlmGenerationParams {
+        thinking: Some(LlmThinkingConfig {
+            level: Some(level),
+            ..LlmThinkingConfig::default()
+        }),
+        ..LlmGenerationParams::default()
+    }
+}
+
+/// The thinking level carried by a generation override, when set.
+pub fn thinking_level_of(generation: Option<&LlmGenerationParams>) -> Option<ThinkingLevel> {
+    generation.and_then(|generation| generation.thinking_level())
+}
+
+/// The thinking level a profile itself carries, when configured.
+pub fn profile_thinking_level(profile: &LlmProfile) -> Option<ThinkingLevel> {
+    profile
+        .generation
+        .as_ref()
+        .and_then(|generation| generation.thinking_level())
+}
+
+/// Thinking levels supportable through the given profile.
+///
+/// The server computes the effective list at profile
+/// registration/read time (catalog constraint or the deployer's
+/// `generation.thinking.levels` declaration, intersected with what the
+/// codec can emit) and stamps it on the profile; a non-empty stamp is
+/// authoritative and returned as-is. Only an unenriched profile (empty
+/// stamp) falls back to the local derivation from format and generation:
+/// a level whose value-map entry is explicitly null is unsupported, and
+/// Gemini lacks xhigh/max wire members unless the value map supplies
+/// them. An absent profile yields the full canonical list.
+pub fn supported_thinking_levels(profile: Option<&LlmProfile>) -> Vec<ThinkingLevel> {
+    if let Some(profile) = profile {
+        if !profile.supported_thinking_levels.is_empty() {
+            return profile.supported_thinking_levels.clone();
+        }
+        let thinking = profile
+            .generation
+            .as_ref()
+            .and_then(|generation| generation.thinking.as_ref());
+        return wf_types::llm::generation::resolve_supported_thinking_levels(
+            &profile.format,
+            thinking,
+            None,
+        );
+    }
+    canonical_thinking_levels()
+}
+
+/// Clamp a requested level to the nearest supported one: the first
+/// supported level at or above the request in canonical order, else the
+/// nearest below. Empty support degrades to `none`.
+pub fn clamp_thinking_level(level: ThinkingLevel, supported: &[ThinkingLevel]) -> ThinkingLevel {
+    if supported.contains(&level) {
+        return level;
+    }
+    let canonical = canonical_thinking_levels();
+    let Some(index) = canonical.iter().position(|candidate| *candidate == level) else {
+        return supported.first().copied().unwrap_or(ThinkingLevel::None);
+    };
+    for candidate in canonical.iter().skip(index + 1) {
+        if supported.contains(candidate) {
+            return *candidate;
+        }
+    }
+    for candidate in canonical.iter().take(index).rev() {
+        if supported.contains(candidate) {
+            return *candidate;
+        }
+    }
+    supported.first().copied().unwrap_or(ThinkingLevel::None)
+}
+
+/// The next level when cycling: the supported level after the current
+/// one (wrapping), or the first supported level when the current level
+/// is unset or unsupported. Empty support yields `None`.
+pub fn next_thinking_level(
+    current: Option<ThinkingLevel>,
+    supported: &[ThinkingLevel],
+) -> Option<ThinkingLevel> {
+    if supported.is_empty() {
+        return None;
+    }
+    match current.and_then(|level| supported.iter().position(|candidate| *candidate == level)) {
+        Some(index) => Some(supported[(index + 1) % supported.len()]),
+        None => Some(supported[0]),
     }
 }
 

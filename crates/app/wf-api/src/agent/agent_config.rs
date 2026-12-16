@@ -17,6 +17,7 @@ pub fn build_agent_loop_config(
         file_scope,
         agent_id: Id::from(agent_id.unwrap_or_else(|| DEFAULT_AGENT.to_string())),
         model: model.unwrap_or_else(|| DEFAULT_MODEL.to_string()),
+        generation: None,
         max_iterations: None,
         max_execution_time: None,
         hooks: Vec::new(),

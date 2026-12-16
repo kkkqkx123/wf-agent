@@ -12,16 +12,16 @@
 //! truncation; per-tool presentation knowledge lives in `wf-tools`.
 
 use tui_core::tool_output::{
-    Collapsed, DetailLevel, PreviewTone, ToolOutputConfig, cap_block_bytes, collapse_output,
-    collapse_shell_tail, format_tool_summary_with, infer_kind, is_exploration_tool_name,
-    preview_tone, summarize_activity,
+    cap_block_bytes, collapse_output, collapse_shell_tail, format_tool_summary_with, infer_kind,
+    is_exploration_tool_name, preview_tone, summarize_activity, Collapsed, DetailLevel,
+    PreviewTone, ToolOutputConfig,
 };
 use wf_types::tool::{DisplayKind, DisplayPayload};
 
 use crate::transcript::{HistoryLine, Role};
 
+use super::anchors::{first_line_label, AnchorKind};
 use super::InteractiveController;
-use super::anchors::{AnchorKind, first_line_label};
 
 /// Capped excerpt of one finished tool call plus its row bookkeeping.
 /// `summary_seq` locates the summary row after scrollback trims shift

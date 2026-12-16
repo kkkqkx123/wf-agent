@@ -444,6 +444,9 @@ impl Footer {
         if let Some(model) = &self.state.model {
             parts.push(format!("model:{}", model));
         }
+        if let Some(thinking) = &self.state.thinking {
+            parts.push(format!("thinking:{}", thinking));
+        }
         if !self.state.active_tools.is_empty() {
             parts.push(format!("tools:{}", self.state.active_tools.join(", ")));
         }

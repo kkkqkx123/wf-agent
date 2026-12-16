@@ -212,8 +212,8 @@ pub(crate) fn word_at_col(text: &str, col: usize) -> Option<String> {
     None
 }
 
-use super::InteractiveController;
 use super::anchors::AnchorKind;
+use super::InteractiveController;
 
 impl InteractiveController {
     /// Sequence number and scrollback position for a viewport-relative row.

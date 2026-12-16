@@ -66,6 +66,7 @@ fn config(tool: &str) -> AgentLoopConfig {
         file_scope: None,
         agent_id: "boundary-agent".to_string(),
         model: "mock".to_string(),
+        generation: None,
         max_iterations: Some(5),
         max_execution_time: None,
         hooks: Vec::new(),

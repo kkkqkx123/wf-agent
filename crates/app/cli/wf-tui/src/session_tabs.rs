@@ -26,6 +26,9 @@ pub struct SessionTab {
     pub pinned: bool,
     pub parent_id: Option<String>,
     pub model: Option<String>,
+    /// Restored generation mirror; the live controller value wins at
+    /// snapshot time and this only seeds a fresh restore.
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     pub agent: Option<String>,
     pub workspace: Option<String>,
 }
@@ -50,6 +53,7 @@ impl SessionTab {
             pinned: false,
             parent_id: None,
             model: None,
+            generation: None,
             agent: None,
             workspace: None,
         }

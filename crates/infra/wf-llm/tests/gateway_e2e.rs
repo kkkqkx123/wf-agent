@@ -31,6 +31,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
         format: LlmFormat::OpenaiChat,
         provider_id: None,
         model: "gpt-4o".to_string(),
+        supported_thinking_levels: Vec::new(),
         api_key: Some("sk-test".to_string()),
         base_url: Some(server.url("/v1")),
         parameters: Some(serde_json::json!({"temperature": 0.7})),

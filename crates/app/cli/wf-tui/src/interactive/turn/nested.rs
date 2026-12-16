@@ -302,7 +302,7 @@ impl InteractiveController {
                     .show_notice(format!("appending to nested target {footer_target}..."));
             }
             Err(reason) => {
-                self.prompt_queue.push(text);
+                self.enqueue_prompt(text);
                 self.footer
                     .show_notice(format!("{reason}; staged locally (not server buffered)"));
             }

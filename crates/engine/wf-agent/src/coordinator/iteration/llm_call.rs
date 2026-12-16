@@ -261,6 +261,11 @@ fn build_request_summary(request: &LlmRequest) -> LlmRequestSummary {
             .and_then(|p| p.as_object())
             .map(|params| params.len() as u32)
             .unwrap_or(0),
+        thinking_level: request
+            .generation
+            .as_ref()
+            .and_then(|generation| generation.thinking_level())
+            .map(|level| level.to_string()),
         truncated: truncated.then_some(true),
     }
 }

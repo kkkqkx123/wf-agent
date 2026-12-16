@@ -144,6 +144,7 @@ impl InteractiveController {
             nested_selected: None,
             append_mode: "followup".to_string(),
             model_override: None,
+            thinking_override: None,
             session_context: serde_json::Map::new(),
             staged_images: Vec::new(),
             staged_image_labels: Vec::new(),

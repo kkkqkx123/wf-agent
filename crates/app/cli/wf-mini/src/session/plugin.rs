@@ -88,6 +88,8 @@ impl NativeSession {
             timeout_ms: cli.timeout,
             agent: cli.agent.clone(),
             model: cli.model.clone(),
+            thinking_level: None,
+            profiles: Vec::new(),
             approval_timeout_secs: display.approval_timeout_secs,
             display,
             history,

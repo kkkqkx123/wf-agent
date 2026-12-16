@@ -113,7 +113,7 @@ impl InteractiveController {
             }
             // No loop id is ready yet: stage the input in the local queue
             // without disguising it as server buffered.
-            self.prompt_queue.push(prompt);
+            self.enqueue_prompt(prompt);
             self.footer
                 .show_notice("loop not ready, staged locally (not server buffered)");
             return;
@@ -122,19 +122,158 @@ impl InteractiveController {
             self.start_tree_turn(prompt);
             return;
         }
-        let model = self.model_override_name();
-        self.start_turn(prompt, None, model);
+        let profile_id = self.session_profile_id();
+        let generation = self.session_generation();
+        self.start_turn(prompt, None, profile_id, generation);
     }
 
-    /// The model name the session override resolves to. The panel stores the
-    /// profile id; the turn request carries the model name.
-    pub(crate) fn model_override_name(&self) -> Option<String> {
+    /// Queue a prompt with the session settings snapshot taken now, so a
+    /// later model or thinking switch cannot retarget it at drain time.
+    pub(crate) fn enqueue_prompt(&mut self, text: String) {
+        let profile_id = self.session_profile_id();
+        let generation = self.session_generation();
+        self.prompt_queue
+            .push_with_settings(text, profile_id, generation);
+    }
+
+    /// The profile id the session override selects, when set. The panel
+    /// stores the profile id and every turn path (agent, tree, recap,
+    /// title) sends that same id; there is no id-to-model-name mapping.
+    pub(crate) fn session_profile_id(&self) -> Option<String> {
+        self.model_override.clone()
+    }
+
+    /// The generation override the session settings carry on every turn:
+    /// the thinking level override merged over the profile generation by
+    /// the gateway. Absent keeps the profile values untouched.
+    pub(crate) fn session_generation(
+        &self,
+    ) -> Option<wf_types::llm::generation::LlmGenerationParams> {
+        self.thinking_override
+            .map(wf_cli_shared::turn::generation_with_thinking)
+    }
+
+    /// The profile record behind the current override, when the panel
+    /// cache knows it. Capability derivation reads it; absence means the
+    /// server default profile applies and derivation falls back to the
+    /// full canonical level list.
+    pub(crate) fn effective_profile(&self) -> Option<wf_types::llm::LlmProfile> {
         let id = self.model_override.as_deref()?;
         self.panel_profiles
             .iter()
             .find(|profile| profile.id == id)
-            .map(|profile| profile.model.clone())
-            .or_else(|| Some(id.to_string()))
+            .cloned()
+    }
+
+    /// Mirror the thinking override onto the footer status line.
+    fn sync_footer_thinking(&mut self) {
+        self.footer.state.thinking = self.thinking_override.map(|level| level.to_string());
+    }
+
+    /// Apply a profile picked in the model panel. The switch takes
+    /// effect on the next turn: a running loop keeps the model frozen at
+    /// its entry. A thinking override the new profile cannot serve is
+    /// clamped to the nearest supported level with an explicit note.
+    pub(crate) fn apply_model_selection(&mut self, profile_id: String) {
+        self.model_override = Some(profile_id.clone());
+        self.footer.state.model = Some(profile_id.clone());
+        let profile = self.effective_profile();
+        let mut clamp_note = String::new();
+        if let Some(level) = self.thinking_override {
+            let supported = wf_cli_shared::turn::supported_thinking_levels(profile.as_ref());
+            if !supported.contains(&level) {
+                let clamped = wf_cli_shared::turn::clamp_thinking_level(level, &supported);
+                self.thinking_override = Some(clamped);
+                clamp_note =
+                    format!("; thinking {level} unsupported by {profile_id}, clamped to {clamped}");
+            }
+        }
+        self.sync_footer_thinking();
+        let thinking = self
+            .thinking_override
+            .map(|level| format!(" · thinking {level}"))
+            .unwrap_or_default();
+        self.footer.show_notice(format!(
+            "model: {profile_id}{thinking} · takes effect next turn{clamp_note}"
+        ));
+    }
+
+    /// Restore persisted session settings (tab snapshot) without a notice.
+    pub(crate) fn apply_restored_settings(
+        &mut self,
+        profile_id: Option<String>,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) {
+        self.model_override = profile_id.clone();
+        self.footer.state.model = profile_id;
+        self.thinking_override = wf_cli_shared::turn::thinking_level_of(generation.as_ref());
+        self.sync_footer_thinking();
+    }
+
+    /// Run the thinking command: bare cycles to the next supported level,
+    /// `show` lists support, `clear` drops the override back to the
+    /// profile level, and a level name sets it (rejected when the
+    /// effective profile cannot serve it). Every successful change
+    /// applies from the next turn.
+    pub(crate) fn apply_thinking_command(&mut self, argument: &str) {
+        let profile = self.effective_profile();
+        let supported = wf_cli_shared::turn::supported_thinking_levels(profile.as_ref());
+        let supported_text = supported
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let profile_label = self
+            .model_override
+            .clone()
+            .unwrap_or_else(|| "default profile".to_string());
+        let current = self.thinking_override.or_else(|| {
+            profile
+                .as_ref()
+                .and_then(wf_cli_shared::turn::profile_thinking_level)
+        });
+        match argument.trim().to_ascii_lowercase().as_str() {
+            "" => match wf_cli_shared::turn::next_thinking_level(current, &supported) {
+                Some(next) => {
+                    self.thinking_override = Some(next);
+                    self.sync_footer_thinking();
+                    self.footer
+                        .show_notice(format!("thinking: {next} · takes effect next turn"));
+                }
+                None => self
+                    .footer
+                    .show_notice("thinking: no level available for this profile"),
+            },
+            "show" => {
+                let label = current
+                    .map(|level| level.to_string())
+                    .unwrap_or_else(|| "profile default".to_string());
+                self.footer.show_notice(format!(
+                    "thinking: {label} · supported by {profile_label}: {supported_text}"
+                ));
+            }
+            "clear" | "default" => {
+                self.thinking_override = None;
+                self.sync_footer_thinking();
+                self.footer
+                    .show_notice("thinking: profile default · takes effect next turn".to_string());
+            }
+            other => match wf_cli_shared::turn::parse_thinking_level_arg(other) {
+                Some(level) if supported.contains(&level) => {
+                    self.thinking_override = Some(level);
+                    self.sync_footer_thinking();
+                    self.footer.show_notice(format!(
+                        "thinking: {level} · takes effect next turn"
+                    ));
+                }
+                Some(level) => self.footer.show_notice(format!(
+                    "thinking level {level} not supported by {profile_label}; supported: {supported_text}"
+                )),
+                None => self.footer.show_notice(format!(
+                    "unknown thinking level '{other}'; expected one of: {supported_text} (or clear)"
+                )),
+            },
+        }
     }
 }
 

@@ -255,25 +255,50 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
         // pricing resolver remains the single cost path). `format` is
         // never auto-filled: a mismatch only warns downstream.
         let mut with_catalog = transformed;
-        if with_catalog.context_window_size.is_none() || with_catalog.max_output_tokens.is_none() {
-            if let Some(meta) = wf_llm::model_metadata_for_namespace(
-                namespace_of(with_catalog.provider_id.as_deref()),
-                &with_catalog.model,
-            ) {
-                // The lookup already selected the provider-specific entry,
-                // so gaps fill directly from it.
-                if with_catalog.context_window_size.is_none() {
-                    if let Some(window) = meta.context_window {
-                        with_catalog.context_window_size = Some(window);
-                    }
+        let meta = wf_llm::model_metadata_for_namespace(
+            namespace_of(with_catalog.provider_id.as_deref()),
+            &with_catalog.model,
+        );
+        if let Some(meta) = &meta {
+            // The lookup already selected the provider-specific entry,
+            // so gaps fill directly from it.
+            if with_catalog.context_window_size.is_none() {
+                if let Some(window) = meta.context_window {
+                    with_catalog.context_window_size = Some(window);
                 }
-                if with_catalog.max_output_tokens.is_none() {
-                    if let Some(max_output) = meta.max_output_tokens {
-                        with_catalog.max_output_tokens = Some(max_output);
-                    }
+            }
+            if with_catalog.max_output_tokens.is_none() {
+                if let Some(max_output) = meta.max_output_tokens {
+                    with_catalog.max_output_tokens = Some(max_output);
                 }
             }
         }
+        // Effective thinking support is always recomputed (never
+        // fill-only-if-missing): a deployer declaration in the profile
+        // generation replaces the catalog constraint, and the result is
+        // intersected with what the codec can emit for the format.
+        let catalog_levels: Option<Vec<wf_types::llm::generation::ThinkingLevel>> =
+            meta.as_ref().and_then(|meta| {
+                if meta.thinking_levels.is_empty() {
+                    if meta.reasoning {
+                        None
+                    } else {
+                        Some(vec![wf_types::llm::generation::ThinkingLevel::None])
+                    }
+                } else {
+                    Some(meta.thinking_levels.clone())
+                }
+            });
+        let thinking = with_catalog
+            .generation
+            .as_ref()
+            .and_then(|generation| generation.thinking.as_ref());
+        with_catalog.supported_thinking_levels =
+            wf_types::llm::generation::resolve_supported_thinking_levels(
+                &with_catalog.format,
+                thinking,
+                catalog_levels.as_deref(),
+            );
         validate_profile_tokenizer(&with_catalog)?;
         gateway.register_profile(with_catalog).map_err(|e| {
             crate::error::RuntimeError::Config(format!("Failed to register LLM profile: {e}"))

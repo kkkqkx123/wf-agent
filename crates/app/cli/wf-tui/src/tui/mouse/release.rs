@@ -6,10 +6,10 @@ use crate::interactive::TranscriptSelection;
 use crate::overlay::OverlayMode;
 use crate::screens::ScreenKind;
 
-use super::super::TuiApp;
 use super::super::input_classify::{
-    ClickKind, click_kind_for_count, mouse_is_left_button, mouse_is_right_button, next_click_count,
+    click_kind_for_count, mouse_is_left_button, mouse_is_right_button, next_click_count, ClickKind,
 };
+use super::super::TuiApp;
 use super::*;
 
 impl TuiApp {

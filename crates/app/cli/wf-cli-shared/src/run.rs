@@ -43,6 +43,9 @@ pub struct RunOptions {
     pub agent_id: Option<String>,
     /// LLM profile id (defaults to `default`).
     pub model: Option<String>,
+    /// Thinking level name for agent turns, as accepted by
+    /// `--thinking` (e.g. `high`, `off`). Parsed strictly at conversion.
+    pub thinking: Option<String>,
     /// Pre-authorization prefixes from `--approve-prefix`.
     pub approve_prefixes: Vec<String>,
     /// Workflow id to execute instead of an agent turn.
@@ -83,6 +86,7 @@ impl Default for RunOptions {
             attachments: Vec::new(),
             agent_id: None,
             model: None,
+            thinking: None,
             approve_prefixes: Vec::new(),
             workflow: None,
             workflow_input: None,
@@ -107,6 +111,22 @@ impl RunOptions {
     /// exactly one place. Invalid workflow input is a hard [`CliError`]:
     /// it never degrades to `None`.
     pub fn try_as_turn_params(&self) -> CliResult<TurnParams> {
+        let generation = match self.thinking.as_deref() {
+            None => None,
+            Some(raw) => {
+                if self.workflow.is_some() {
+                    return Err(CliError::Arguments(
+                        "--thinking applies to agent turns, not --workflow".to_string(),
+                    ));
+                }
+                let level = crate::turn::parse_thinking_level_arg(raw).ok_or_else(|| {
+                    CliError::Arguments(format!(
+                        "invalid thinking level '{raw}': expected none, minimal, low, medium, high, xhigh or max (off aliases none)"
+                    ))
+                })?;
+                Some(crate::turn::generation_with_thinking(level))
+            }
+        };
         let kind = match self.workflow.clone() {
             Some(workflow_id) => {
                 let input = crate::turn::resolve_workflow_input(
@@ -125,7 +145,8 @@ impl RunOptions {
         };
         Ok(TurnParams {
             agent: self.agent_id.clone(),
-            model: self.model.clone(),
+            profile_id: self.model.clone(),
+            generation,
             approve_prefixes: self.approve_prefixes.clone(),
             timeout_ms: self.timeout_ms,
             context: self.context.clone(),

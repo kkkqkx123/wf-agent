@@ -95,6 +95,7 @@ async fn the_model_selection_sets_the_session_override() {
         format: wf_types::llm::LlmFormat::OpenaiChat,
         provider_id: None,
         model: "gpt-4o-mini".into(),
+        supported_thinking_levels: Vec::new(),
         api_key: None,
         base_url: None,
         parameters: None,
@@ -129,7 +130,32 @@ async fn the_model_selection_sets_the_session_override() {
     ctl.handle_key(key(CKey::Enter));
     assert_eq!(ctl.footer.route, FooterRoute::Composer);
     assert_eq!(ctl.model_override.as_deref(), Some("fast"));
-    assert_eq!(ctl.model_override_name().as_deref(), Some("gpt-4o-mini"));
+    // The turn request carries the profile id itself, never the provider
+    // model name the profile happens to wrap.
+    assert_eq!(ctl.session_profile_id().as_deref(), Some("fast"));
+}
+
+#[tokio::test]
+async fn the_thinking_command_sets_cycles_and_clears_the_override() {
+    use wf_types::llm::generation::ThinkingLevel;
+    let mut ctl = started_controller().await;
+    // No profile cached: the full canonical list applies.
+    ctl.apply_thinking_command("");
+    // Bare cycle from unset lands on the first supported level.
+    assert_eq!(ctl.thinking_override, Some(ThinkingLevel::None));
+    ctl.apply_thinking_command("high");
+    assert_eq!(ctl.thinking_override, Some(ThinkingLevel::High));
+    assert_eq!(
+        ctl.session_generation()
+            .and_then(|generation| generation.thinking_level()),
+        Some(ThinkingLevel::High)
+    );
+    assert_eq!(ctl.footer.state.thinking.as_deref(), Some("high"));
+    ctl.apply_thinking_command("bogus");
+    assert_eq!(ctl.thinking_override, Some(ThinkingLevel::High));
+    ctl.apply_thinking_command("clear");
+    assert_eq!(ctl.thinking_override, None);
+    assert!(ctl.footer.state.thinking.is_none());
 }
 
 #[tokio::test]

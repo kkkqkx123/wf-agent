@@ -720,6 +720,7 @@ mod tests {
             file_scope: None,
             agent_id: Id::from("agent-1".to_string()),
             model: "mock".to_string(),
+            generation: None,
             max_iterations: Some(10),
             max_execution_time: Some(1000),
             hooks: Vec::new(),

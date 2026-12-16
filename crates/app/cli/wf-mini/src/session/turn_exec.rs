@@ -18,7 +18,10 @@ impl NativeSession {
     pub(crate) async fn run_turn(&mut self, prompt: String) -> Option<FinishedTurn> {
         let params = TurnParams {
             agent: self.agent.clone(),
-            model: self.model.clone(),
+            profile_id: self.model.clone(),
+            generation: self
+                .thinking_level
+                .map(wf_cli_shared::turn::generation_with_thinking),
             approve_prefixes: Vec::new(),
             timeout_ms: self.timeout_ms,
             context: self.session_context.clone(),

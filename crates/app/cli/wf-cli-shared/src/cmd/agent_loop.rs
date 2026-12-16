@@ -61,7 +61,8 @@ async fn dispatch(
     };
     let params = TurnParams {
         agent: agent.clone(),
-        model: model.clone(),
+        profile_id: model.clone(),
+        generation: None,
         approve_prefixes: Vec::new(),
         timeout_ms,
         context,

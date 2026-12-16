@@ -7,7 +7,7 @@
 //! [`resolve_copy_text`]) is a pure function over source text, so every
 //! branch is unit-testable without a terminal.
 
-use tui_terminal::capabilities::{TerminalCapabilities, osc52_override};
+use tui_terminal::capabilities::{osc52_override, TerminalCapabilities};
 
 /// Default copy target from configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -598,11 +598,9 @@ mod tests {
 
     #[test]
     fn deny_and_success_notices() {
-        assert!(
-            CopyDenyReason::Disabled
-                .notice()
-                .contains("WF_TUI_OSC52_CLIPBOARD")
-        );
+        assert!(CopyDenyReason::Disabled
+            .notice()
+            .contains("WF_TUI_OSC52_CLIPBOARD"));
         assert_eq!(
             success_notice("message", "a\nb\nc"),
             "copied message (3 lines / 5 chars)"

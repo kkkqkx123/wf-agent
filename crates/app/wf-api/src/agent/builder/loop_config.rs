@@ -9,6 +9,7 @@ use super::*;
 pub struct AgentLoopConfigBuilder<S> {
     agent_id: String,
     model: String,
+    generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     max_iterations: Option<u32>,
     max_execution_time: Option<u64>,
     hooks: Vec<HookConfig>,
@@ -34,6 +35,7 @@ impl AgentLoopConfigBuilder<LoopEmpty> {
         Self {
             agent_id: agent_id.into(),
             model: String::new(),
+            generation: None,
             max_iterations: None,
             max_execution_time: None,
             hooks: Vec::new(),
@@ -60,6 +62,7 @@ impl AgentLoopConfigBuilder<LoopEmpty> {
         AgentLoopConfigBuilder {
             agent_id: self.agent_id,
             model: self.model,
+            generation: self.generation,
             max_iterations: self.max_iterations,
             max_execution_time: self.max_execution_time,
             hooks: self.hooks,
@@ -85,6 +88,15 @@ impl<S> AgentLoopConfigBuilder<S> {
     /// Cap the number of iterations the loop may run.
     pub fn max_iterations(mut self, max_iterations: u32) -> Self {
         self.max_iterations = Some(max_iterations);
+        self
+    }
+
+    /// Set the per-run generation override merged over the profile values.
+    pub fn generation(
+        mut self,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) -> Self {
+        self.generation = generation;
         self
     }
 
@@ -176,6 +188,7 @@ impl AgentLoopConfigBuilder<LoopConfigured> {
             file_scope: self.file_scope,
             agent_id: self.agent_id,
             model: self.model,
+            generation: self.generation,
             max_iterations: self.max_iterations,
             max_execution_time: self.max_execution_time,
             hooks: self.hooks,

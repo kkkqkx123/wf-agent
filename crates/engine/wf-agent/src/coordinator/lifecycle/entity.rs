@@ -167,6 +167,7 @@ impl AgentLoopCoordinator {
             .with_definition_id(config.agent_id.clone())
             .with_hooks(hooks)
             .with_model(config.model.clone())
+            .with_generation(config.generation.clone())
             .with_token_estimation(token_estimation);
 
         // Parent association: the coordinator's typed parent fields are the
@@ -455,6 +456,7 @@ mod tests {
         AgentLoopConfig {
             agent_id: Id::from("agent-1"),
             model: "mock".to_string(),
+            generation: None,
             file_scope: None,
             max_iterations: None,
             max_execution_time: None,

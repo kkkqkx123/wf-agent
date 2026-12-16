@@ -15,6 +15,13 @@ pub enum SlashCommand {
     HistoryClear,
     Rerun(Option<usize>),
     Markdown(Option<String>),
+    /// Show or switch the LLM profile (`/model [profile_id]`). Bare lists
+    /// profiles; a target switches for the next turn.
+    Model(Option<String>),
+    /// Cycle, show, clear or set the thinking level (`/thinking
+    /// [level|show|clear]`). Bare cycles to the next supported level.
+    /// Display-only reasoning visibility is `/reasoning`, not this.
+    Thinking(Option<String>),
     Reasoning(Option<String>),
     Usage(Option<String>),
     Tools(Option<String>),
@@ -237,6 +244,20 @@ pub fn parse_command(line: &str) -> Option<SlashCommand> {
             None => Some(SlashCommand::Markdown(None)),
             Some(mode) if tokens.next().is_none() => {
                 Some(SlashCommand::Markdown(Some(mode.to_string())))
+            }
+            _ => None,
+        },
+        "/model" => match tokens.next() {
+            None => Some(SlashCommand::Model(None)),
+            Some(target) if tokens.next().is_none() => {
+                Some(SlashCommand::Model(Some(target.to_string())))
+            }
+            _ => None,
+        },
+        "/thinking" | "/effort" => match tokens.next() {
+            None => Some(SlashCommand::Thinking(None)),
+            Some(level) if tokens.next().is_none() => {
+                Some(SlashCommand::Thinking(Some(level.to_string())))
             }
             _ => None,
         },
@@ -506,6 +527,25 @@ mod tests {
         assert_eq!(parse_command("/rerun abc"), None);
         assert_eq!(parse_command("/rerun 1 2"), None);
         assert_eq!(parse_command("/quit now"), None);
+        assert_eq!(parse_command("/model"), Some(SlashCommand::Model(None)));
+        assert_eq!(
+            parse_command("/model fast"),
+            Some(SlashCommand::Model(Some("fast".to_string())))
+        );
+        assert_eq!(parse_command("/model a b"), None);
+        assert_eq!(
+            parse_command("/thinking"),
+            Some(SlashCommand::Thinking(None))
+        );
+        assert_eq!(
+            parse_command("/thinking high"),
+            Some(SlashCommand::Thinking(Some("high".to_string())))
+        );
+        assert_eq!(
+            parse_command("/effort off"),
+            Some(SlashCommand::Thinking(Some("off".to_string())))
+        );
+        assert_eq!(parse_command("/thinking a b"), None);
         assert_eq!(parse_command("/recap"), Some(SlashCommand::Recap));
         assert_eq!(parse_command("/recap now"), None);
         assert_eq!(parse_command("/compact"), Some(SlashCommand::Compact(None)));

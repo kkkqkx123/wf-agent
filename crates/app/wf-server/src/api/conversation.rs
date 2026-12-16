@@ -152,6 +152,12 @@ pub(crate) struct TurnBody {
     /// back to the session-level list configured at creation.
     #[serde(default)]
     allowed_tools: Option<Vec<String>>,
+    /// Per-turn generation override merged over profile generation. When
+    /// present it also becomes the session-level override stored on the
+    /// tree. Strictly parsed; malformed values are a hard error.
+    #[serde(default)]
+    #[schema(value_type = Option<serde_json::Value>)]
+    generation: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -418,9 +424,21 @@ async fn handle_submit_turn(
     if let Some(response) = guard_session(&state, &scope, &path.id).await {
         return response;
     }
+    let generation: Option<wf_types::llm::generation::LlmGenerationParams> = match body.generation {
+        None => None,
+        Some(raw) => match serde_json::from_value(raw) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => {
+                return error_response(wf_api::ApiError::Validation(format!(
+                    "invalid generation override: {error}"
+                )))
+            }
+        },
+    };
     let request = wf_api::conversation::TurnRequest {
         session_id: path.id,
         profile_id: body.profile_id,
+        generation,
         message: body.message,
         images: body.images.unwrap_or_default(),
         parent: body.parent,

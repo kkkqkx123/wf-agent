@@ -11,7 +11,10 @@ use crate::turn::{TurnKind, TurnParams};
 use super::*;
 
 impl InteractiveController {
-    /// Start the next queued prompt when the active turn finished.
+    /// Start the next queued prompt when the active turn finished. The
+    /// prompt runs with the session settings snapshotted at submit time;
+    /// only prompts queued without a snapshot (legacy paths) fall back to
+    /// the settings current at drain time.
     pub(crate) fn drain_prompt_queue(&mut self) {
         let Some(prompt) = self.prompt_queue.pop() else {
             return;
@@ -20,8 +23,15 @@ impl InteractiveController {
         if text.is_empty() {
             return;
         }
-        let model = self.model_override_name();
-        self.start_turn(text, None, model);
+        let profile_id = prompt
+            .profile_id
+            .clone()
+            .or_else(|| self.session_profile_id());
+        let generation = prompt
+            .generation
+            .clone()
+            .or_else(|| self.session_generation());
+        self.start_turn(text, None, profile_id, generation);
     }
 
     /// Start an agent turn with the given prompt, seeded with the full
@@ -31,7 +41,8 @@ impl InteractiveController {
         &mut self,
         prompt: String,
         agent: Option<String>,
-        model: Option<String>,
+        profile_id: Option<String>,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     ) {
         self.footer.state.phase = Phase::Streaming;
         self.terminal_program_status = tui_terminal::terminal::state::ProgramStatusState::Working;
@@ -73,7 +84,8 @@ impl InteractiveController {
         }
         let params = TurnParams {
             agent,
-            model,
+            profile_id,
+            generation,
             approve_prefixes: Vec::new(),
             timeout_ms: None,
             context: self.session_context.clone(),
@@ -275,7 +287,7 @@ impl InteractiveController {
                 } => self.settle_tree_turn(&session_id, outcome),
                 InteractiveEvent::Notice(text) => self.footer.show_notice(text),
                 InteractiveEvent::QueuePrompt(prompt) => {
-                    self.prompt_queue.push(prompt);
+                    self.enqueue_prompt(prompt);
                     self.footer.show_notice(
                         "staged locally (not server buffered): the current turn is still running",
                     );

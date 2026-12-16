@@ -13,8 +13,8 @@
 use std::collections::{HashMap, HashSet};
 
 use tui_core::copy::{
-    CopyPolicy, CopyResolution, CopySources, PendingCopy, extract_code_blocks,
-    extract_code_blocks_with_lines, resolve_copy, spec_or_default,
+    extract_code_blocks, extract_code_blocks_with_lines, resolve_copy, spec_or_default, CopyPolicy,
+    CopyResolution, CopySources, PendingCopy,
 };
 
 use crate::transcript::{HistoryLine, Role};

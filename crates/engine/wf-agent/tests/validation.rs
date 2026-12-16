@@ -14,6 +14,7 @@ fn base_config() -> AgentLoopConfig {
         file_scope: None,
         agent_id: "agent-1".to_string(),
         model: "mock".to_string(),
+        generation: None,
         max_iterations: Some(5),
         max_execution_time: None,
         hooks: Vec::new(),

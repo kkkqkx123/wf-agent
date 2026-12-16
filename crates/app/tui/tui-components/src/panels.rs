@@ -52,6 +52,7 @@ mod tests {
             format: LlmFormat::Anthropic,
             provider_id: None,
             model: model.into(),
+            supported_thinking_levels: Vec::new(),
             api_key: None,
             base_url: None,
             parameters: None,
@@ -217,10 +218,14 @@ mod tests {
             QueuedPrompt {
                 id: 1,
                 text: "first".into(),
+                profile_id: None,
+                generation: None,
             },
             QueuedPrompt {
                 id: 2,
                 text: "second".into(),
+                profile_id: None,
+                generation: None,
             },
         ];
         let mut panel = QueuedPanel::new(&items);

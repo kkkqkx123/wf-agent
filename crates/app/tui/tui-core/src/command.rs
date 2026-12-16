@@ -219,6 +219,21 @@ pub static COMMANDS: &[CommandSpec] = &[
         palette: true,
     },
     CommandSpec {
+        id: "session.thinking",
+        title: "Thinking",
+        group: "Session",
+        description: "Cycle or set the thinking level for the next turns (bare cycles, show lists, clear resets)",
+        action: None,
+        scopes: &[],
+        leader: &[],
+        slash: Some(SlashSpec {
+            name: "thinking",
+            aliases: &["effort"],
+            argument: "level",
+        }),
+        palette: true,
+    },
+    CommandSpec {
         id: "session.skills",
         title: "Skills",
         group: "Session",

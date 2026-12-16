@@ -44,7 +44,8 @@ fn validate_workflow_input_value_gates_shapes() {
 fn agent_body_carries_prompt_and_conversation() {
     let params = TurnParams {
         agent: Some("ag".into()),
-        model: Some("m".into()),
+        profile_id: Some("fast".into()),
+        generation: None,
         approve_prefixes: vec![],
         timeout_ms: Some(5000),
         context: Default::default(),
@@ -57,7 +58,7 @@ fn agent_body_carries_prompt_and_conversation() {
     };
     let body = params.agent_request_body();
     assert_eq!(body["agent_id"], "ag");
-    assert_eq!(body["model"], "m");
+    assert_eq!(body["model"], "fast");
     assert_eq!(body["message"], "hi");
     assert_eq!(body["max_execution_time"], 5000);
     assert!(body.get("max_iterations").is_none());
@@ -67,7 +68,8 @@ fn agent_body_carries_prompt_and_conversation() {
 fn agent_body_passes_raw_text_for_server_wash() {
     let params = TurnParams {
         agent: None,
-        model: None,
+        profile_id: None,
+        generation: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -87,7 +89,8 @@ fn agent_body_passes_raw_text_for_server_wash() {
 fn agent_body_carries_context() {
     let params = TurnParams {
         agent: None,
-        model: None,
+        profile_id: None,
+        generation: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: parse_agent_context(Some(r#"{"city": "paris"}"#), None).expect("context parses"),
@@ -106,7 +109,8 @@ fn agent_body_carries_context() {
 fn agent_body_carries_images_as_structured_payload() {
     let params = TurnParams {
         agent: None,
-        model: None,
+        profile_id: None,
+        generation: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -196,7 +200,8 @@ fn attachment_files_load_truncate_and_reject_binary() {
 fn agent_body_carries_attachments_as_structured_payload() {
     let params = TurnParams {
         agent: None,
-        model: None,
+        profile_id: None,
+        generation: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -314,4 +319,93 @@ fn agent_context_rejects_non_objects_and_merges_file() {
     assert_eq!(merged["b"], 3);
     let _ = std::fs::remove_file(&file);
     assert!(parse_agent_context(None, Some(&file)).is_err());
+}
+
+#[test]
+fn agent_body_carries_profile_id_and_generation_override() {
+    let params = TurnParams {
+        agent: None,
+        profile_id: Some("fast".into()),
+        generation: Some(generation_with_thinking(
+            wf_types::llm::generation::ThinkingLevel::High,
+        )),
+        approve_prefixes: vec![],
+        timeout_ms: None,
+        context: Default::default(),
+        conversation: Vec::new(),
+        kind: TurnKind::Agent {
+            prompt: "hi".to_string(),
+            images: Vec::new(),
+            attachments: Vec::new(),
+        },
+    };
+    let body = params.agent_request_body();
+    assert_eq!(body["model"], "fast");
+    assert_eq!(body["generation"]["thinking"]["level"], "high");
+}
+
+#[test]
+fn thinking_level_arg_parsing() {
+    use wf_types::llm::generation::ThinkingLevel;
+    assert_eq!(parse_thinking_level_arg("off"), Some(ThinkingLevel::None));
+    assert_eq!(parse_thinking_level_arg("HIGH"), Some(ThinkingLevel::High));
+    assert_eq!(
+        parse_thinking_level_arg("x-high"),
+        Some(ThinkingLevel::Xhigh)
+    );
+    assert_eq!(parse_thinking_level_arg("bogus"), None);
+}
+
+#[test]
+fn supported_levels_mask_value_map_nulls_and_gemini_ceiling() {
+    use wf_types::llm::generation::{LlmThinkingConfig, ThinkingLevel};
+    let mut profile = serde_json::from_value::<LlmProfile>(serde_json::json!({
+        "id": "g", "name": "g", "format": "GEMINI_NATIVE", "model": "gemini-x"
+    }))
+    .expect("profile parses");
+    let mut map = std::collections::HashMap::new();
+    map.insert("medium".to_string(), None);
+    map.insert("max".to_string(), Some(serde_json::json!("MAX")));
+    profile.generation = Some(LlmGenerationParams {
+        thinking: Some(LlmThinkingConfig {
+            value_map: Some(map),
+            ..LlmThinkingConfig::default()
+        }),
+        ..LlmGenerationParams::default()
+    });
+    let supported = supported_thinking_levels(Some(&profile));
+    assert!(!supported.contains(&ThinkingLevel::Medium));
+    assert!(!supported.contains(&ThinkingLevel::Xhigh));
+    assert!(supported.contains(&ThinkingLevel::Max));
+    assert_eq!(
+        clamp_thinking_level(ThinkingLevel::Medium, &supported),
+        ThinkingLevel::High
+    );
+    assert_eq!(
+        clamp_thinking_level(ThinkingLevel::Max, &supported),
+        ThinkingLevel::Max
+    );
+    assert_eq!(
+        next_thinking_level(Some(ThinkingLevel::Low), &supported),
+        Some(ThinkingLevel::High)
+    );
+    // A server-stamped effective list wins over local derivation.
+    profile.supported_thinking_levels = vec![ThinkingLevel::Low];
+    assert_eq!(
+        supported_thinking_levels(Some(&profile)),
+        vec![ThinkingLevel::Low]
+    );
+    // A deployer declaration restricts the local fallback derivation too.
+    profile.supported_thinking_levels = Vec::new();
+    profile.generation = Some(LlmGenerationParams {
+        thinking: Some(LlmThinkingConfig {
+            levels: Some(vec![ThinkingLevel::Low, ThinkingLevel::High]),
+            ..LlmThinkingConfig::default()
+        }),
+        ..LlmGenerationParams::default()
+    });
+    assert_eq!(
+        supported_thinking_levels(Some(&profile)),
+        vec![ThinkingLevel::Low, ThinkingLevel::High]
+    );
 }

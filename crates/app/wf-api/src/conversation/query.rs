@@ -77,6 +77,10 @@ pub struct SessionSnapshot {
     pub version: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
+    /// Session-level generation override currently in effect, if any turn
+    /// set one. Clients restore it as their thinking override on resume.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_leaf: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,15 +166,16 @@ pub async fn snapshot(
     let index = store::digests(&tree);
     let dirty = conversation_tree::evaluate_dirty(&tree, &index, leaf);
     let allowed_tools = session_allowed_tools(ctx, session_id).await;
-    let params = session_profile(ctx, &tree)
-        .await
-        .and_then(|profile_id| current_fingerprint(ctx, &profile_id, &allowed_tools));
+    let params = session_profile(ctx, &tree).await.and_then(|profile_id| {
+        current_fingerprint(ctx, &profile_id, &allowed_tools, tree.generation.as_ref())
+    });
     let inflight: Option<InflightSnapshot> = runtime::runtime_for(session_id).inflight();
     Ok(SessionSnapshot {
         session_id: session_id.to_string(),
         tree_id: tree.id.clone(),
         version: tree.version,
         profile_id: tree.profile_id.clone(),
+        generation: tree.generation.clone(),
         active_leaf: tree.active_leaf.clone(),
         inflight: inflight.map(|snapshot| InflightView {
             turn_id: snapshot.turn_id,
@@ -353,18 +358,29 @@ pub(crate) async fn session_allowed_tools(ctx: &ApiContext, session_id: &str) ->
 /// exactly when the model-side parameters changed. Generation parameters are
 /// captured as a stable JSON object; `tools` is the session allow-list and is
 /// empty until a read-only tool round is configured for the turn (the narrow
-/// driver lives in `wf-execution-shared::readonly_tool_round`).
+/// driver lives in `wf-execution-shared::readonly_tool_round`). The optional
+/// per-turn generation override merges over the profile generation with the
+/// same semantics the gateway applies, so the fingerprint reflects the
+/// parameters actually in effect.
 pub(crate) fn current_fingerprint(
     ctx: &ApiContext,
     profile_id: &str,
     allowed_tools: &[String],
+    generation_override: Option<&wf_types::llm::generation::LlmGenerationParams>,
 ) -> Option<ParamsFingerprint> {
     let profile = ctx.llm_gateway.profile_registry().get(profile_id)?;
     let mut parameters = serde_json::Map::new();
     if let Some(value) = &profile.parameters {
         parameters.insert("parameters".to_string(), value.clone());
     }
-    if let Some(generation) = &profile.generation {
+    let mut effective_generation = profile.generation.clone();
+    if let Some(over) = generation_override {
+        match effective_generation.as_mut() {
+            Some(base) => base.merge_over(over),
+            None => effective_generation = Some(over.clone()),
+        }
+    }
+    if let Some(generation) = &effective_generation {
         if let Ok(value) = serde_json::to_value(generation) {
             parameters.insert("generation".to_string(), value);
         }

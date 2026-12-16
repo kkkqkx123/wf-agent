@@ -60,6 +60,11 @@ pub struct ChatRunBody {
     #[serde(default)]
     #[schema(value_type = Option<Vec<serde_json::Value>>)]
     attachments: Option<Vec<wf_types::message::UserTextAttachment>>,
+    /// Per-turn generation override merged over profile generation.
+    /// Strictly parsed; malformed values are a hard validation error.
+    #[serde(default)]
+    #[schema(value_type = Option<serde_json::Value>)]
+    generation: Option<serde_json::Value>,
 }
 
 #[utoipa::path(
@@ -86,9 +91,21 @@ pub(crate) async fn handle_chat_stream(
         )));
     }
     let message = wf_types::message::format_attachments_for_storage(&body.message, &attachments);
+    let generation: Option<wf_types::llm::generation::LlmGenerationParams> = match body.generation {
+        None => None,
+        Some(raw) => match serde_json::from_value(raw) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => {
+                return error_response(wf_api::ApiError::Validation(format!(
+                    "invalid generation override: {error}"
+                )))
+            }
+        },
+    };
     let params = wf_api::chat::ChatTurnParams {
         profile_id: body.profile_id,
         message,
+        generation,
         images: body.images.unwrap_or_default(),
         session_id: body.session_id,
         directory: scope_dir(&scope).map(|dir| dir.to_string_lossy().into_owned()),

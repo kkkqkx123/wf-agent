@@ -552,6 +552,7 @@ mod tests {
             file_scope: None,
             agent_id: Id::from(id.to_string()),
             model: "mock".to_string(),
+            generation: None,
             max_iterations: Some(5),
             max_execution_time: None,
             hooks: Vec::new(),

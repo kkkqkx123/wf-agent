@@ -195,6 +195,14 @@ mod tests {
     }
 
     #[test]
+    fn parse_thinking_level_names_and_rejects_unknown() {
+        assert_eq!(parse_thinking_level("high"), Some(ThinkingLevel::High));
+        assert_eq!(parse_thinking_level(" XHIGH "), Some(ThinkingLevel::Xhigh));
+        assert_eq!(parse_thinking_level("none"), Some(ThinkingLevel::None));
+        assert_eq!(parse_thinking_level("bogus"), None);
+    }
+
+    #[test]
     fn openai_chat_model_maps_window_and_vision() {
         let meta = resolver().metadata_for("gpt-4o").expect("gpt-4o");
         assert_eq!(meta.context_window, Some(128_000));

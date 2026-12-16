@@ -572,8 +572,12 @@ pub struct InteractiveController {
     nested_selected: Option<usize>,
     /// Default append mode for runtime inputs submitted during an active turn.
     append_mode: String,
-    /// Session-level model override applied to the next turn.
+    /// Session-level profile override applied to the next turn. Holds a
+    /// profile id, never a provider model name.
     model_override: Option<String>,
+    /// Session-level thinking level override applied to the next turn.
+    /// Absent keeps the selected profile's own thinking level.
+    thinking_override: Option<wf_types::llm::generation::ThinkingLevel>,
     /// Session-level structured agent context: set once, carried on every
     /// subsequent turn until replaced or cleared.
     session_context: serde_json::Map<String, serde_json::Value>,

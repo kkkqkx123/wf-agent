@@ -55,7 +55,10 @@ pub struct AgentLoopEntity {
     hierarchy: Arc<wf_core::hierarchy::ExecutionHierarchyManager>,
     effective_config: Option<wf_types::agent_execution::AgentLoopConfig>,
     hooks: Vec<HookDefinition>,
+    /// LLM profile id serving this loop, frozen at loop entry.
     model: String,
+    /// Per-run generation override frozen at loop entry with the model.
+    generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     /// Profile-level token-estimation coefficients applied to every request
     /// assembled for this loop.
     token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
@@ -160,6 +163,7 @@ impl AgentLoopEntity {
             effective_config: None,
             hooks: Vec::new(),
             model: String::new(),
+            generation: None,
             token_estimation: None,
             tool_call_protocol: None,
             available_tool_names: Vec::new(),
@@ -402,6 +406,21 @@ impl AgentLoopEntity {
     pub fn with_model(mut self, model: String) -> Self {
         self.model = model;
         self
+    }
+
+    pub fn with_generation(
+        mut self,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) -> Self {
+        self.generation = generation;
+        self
+    }
+
+    /// Per-run generation override frozen at loop entry, if any. Every
+    /// request assembled for this loop carries it so the gateway merges
+    /// it over the profile-level generation.
+    pub fn generation(&self) -> Option<&wf_types::llm::generation::LlmGenerationParams> {
+        self.generation.as_ref()
     }
 
     pub fn with_token_estimation(

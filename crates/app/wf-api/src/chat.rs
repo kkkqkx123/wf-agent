@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use wf_chat::hooks::{after_turn_data, before_turn_data, gate_denial, turn_state};
 use wf_chat::turn_accumulator::{AccumAction, TurnAccumulator};
-use wf_chat::ChatSession;
+use wf_chat::{ChatSession, ChatTemplate};
 use wf_llm::MessageStream;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::ChatAnchorStorageAdapter;
@@ -257,6 +257,8 @@ pub struct ChatTurnParams {
     pub images: Vec<wf_types::message::UserImageInput>,
     /// Session anchor. Absent starts a new chat session.
     pub session_id: Option<String>,
+    /// Per-turn generation override merged over the profile generation.
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     /// Canonical business directory the turn was sent from. Stamped onto
     /// the persisted session record; `None` keeps the turn unowned.
     pub directory: Option<String>,
@@ -320,7 +322,12 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
         .max()
         .unwrap_or(0)
         .max(wf_common::now());
-    let mut session = ChatSession::new(profile_id.clone());
+    let mut session = ChatSession::with_template(ChatTemplate {
+        profile_id: profile_id.clone(),
+        parameters: None,
+        generation: params.generation.clone(),
+        token_estimation: None,
+    });
     session.restore(history);
     if let Some(budget) = resolve_chat_budget(ctx, &profile_id) {
         session.configure_budgets(budget.window_tokens, budget.context_limit, &budget.limits);
@@ -971,6 +978,7 @@ mod tests {
             ctx,
             ChatTurnParams {
                 profile_id: profile_id.to_string(),
+                generation: None,
                 message: message.to_string(),
                 images: Vec::new(),
                 session_id: session_id.map(str::to_string),
@@ -1103,6 +1111,7 @@ mod tests {
             &ctx,
             ChatTurnParams {
                 profile_id: "mock".to_string(),
+                generation: None,
                 message: "hi".to_string(),
                 images: Vec::new(),
                 session_id: None,
@@ -1151,6 +1160,7 @@ mod tests {
             &ctx,
             ChatTurnParams {
                 profile_id: "mock".to_string(),
+                generation: None,
                 message: "   ".to_string(),
                 images: Vec::new(),
                 session_id: Some("chat-session".to_string()),
@@ -1208,6 +1218,7 @@ mod tests {
             &ctx,
             ChatTurnParams {
                 profile_id: "mock".to_string(),
+                generation: None,
                 message: "hi".to_string(),
                 images: Vec::new(),
                 session_id: Some("hooked-linear".to_string()),
@@ -1517,6 +1528,7 @@ mod tests {
             &ctx,
             ChatTurnParams {
                 profile_id: "  ".to_string(),
+                generation: None,
                 message: "hi".to_string(),
                 images: Vec::new(),
                 session_id: Some("chat-session".to_string()),

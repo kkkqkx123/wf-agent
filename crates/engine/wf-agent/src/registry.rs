@@ -390,6 +390,7 @@ mod tests {
         let config = wf_types::agent_execution::AgentLoopConfig {
             agent_id: Id::from("agent-1"),
             model: "mock".to_string(),
+            generation: None,
             file_scope: None,
             max_iterations: None,
             max_execution_time: None,

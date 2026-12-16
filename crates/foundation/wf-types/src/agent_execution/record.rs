@@ -80,6 +80,10 @@ pub struct LlmRequestSummary {
     pub last_message: Option<LlmMessageSummary>,
     pub tool_count: u32,
     pub parameter_count: u32,
+    /// Thinking level in effect for the request when the caller set one
+    /// explicitly (canonical name). Absent means the profile value applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
     /// Set when any embedded preview was truncated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
@@ -195,6 +199,7 @@ mod tests {
                 last_message: None,
                 tool_count: 1,
                 parameter_count: 0,
+                thinking_level: Some("high".to_string()),
                 truncated: None,
             }),
             response_summary: Some(LlmResponseSummary {

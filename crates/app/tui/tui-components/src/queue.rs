@@ -9,10 +9,19 @@
 //! event).
 
 /// One queued prompt (monotonic id + sanitized text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The session settings in effect when the prompt was submitted ride
+/// along as a snapshot: a model or thinking switch made while earlier
+/// turns run must not retarget a prompt the user already queued.
+#[derive(Debug, Clone, PartialEq)]
 pub struct QueuedPrompt {
     pub id: u64,
     pub text: String,
+    /// Profile id snapshot at submit time; absent means the submitter
+    /// left the choice to drain-time resolution.
+    pub profile_id: Option<String>,
+    /// Generation override snapshot at submit time.
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
 }
 
 /// FIFO queue of prompts waiting for the active turn to finish.
@@ -29,6 +38,17 @@ impl PromptQueue {
 
     /// Queue a prompt; empty text is ignored.
     pub fn push(&mut self, text: impl Into<String>) -> Option<QueuedPrompt> {
+        self.push_with_settings(text, None, None)
+    }
+
+    /// Queue a prompt with the session settings snapshot taken at submit
+    /// time; empty text is ignored.
+    pub fn push_with_settings(
+        &mut self,
+        text: impl Into<String>,
+        profile_id: Option<String>,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) -> Option<QueuedPrompt> {
         let text = text.into();
         if text.trim().is_empty() {
             return None;
@@ -37,6 +57,8 @@ impl PromptQueue {
         let prompt = QueuedPrompt {
             id: self.next_id,
             text,
+            profile_id,
+            generation,
         };
         self.items.push(prompt.clone());
         Some(prompt)

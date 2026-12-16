@@ -20,10 +20,16 @@ impl ModelPanel {
     pub fn new(profiles: &[LlmProfile], current: Option<&str>) -> Self {
         let mut group = Group::new(Some("model profiles"));
         for profile in profiles {
+            let thinking = profile
+                .generation
+                .as_ref()
+                .and_then(|generation| generation.thinking_level())
+                .map(|level| format!(" · thinking {level}"))
+                .unwrap_or_default();
             let label = if Some(profile.id.as_str()) == current {
-                format!("{} · {} (active)", profile.id, profile.model)
+                format!("{} · {}{} (active)", profile.id, profile.model, thinking)
             } else {
-                format!("{} · {}", profile.id, profile.model)
+                format!("{} · {}{}", profile.id, profile.model, thinking)
             };
             group = group
                 .item(GroupItem::new(label, profile.id.clone()).described(profile.name.clone()));

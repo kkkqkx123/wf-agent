@@ -597,6 +597,7 @@ mod tests {
             format: wf_types::llm::LlmFormat::OpenaiChat,
             provider_id: None,
             model: "m".into(),
+            supported_thinking_levels: Vec::new(),
             api_key: None,
             base_url: None,
             parameters: None,

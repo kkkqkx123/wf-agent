@@ -13,6 +13,56 @@ use wf_types::llm::{LlmProfile, LlmProviderDefinition, ModelInfo};
 use crate::infra::context::ApiContext;
 use crate::infra::error::{not_found, ApiError, ApiResult};
 
+/// Catalog thinking-level constraint for a profile: `Some` when the
+/// model catalog has an entry for the profile's model (a found entry
+/// without reasoning restricts support to thinking-off), `None` when no
+/// entry matches and only the codec wire capability constrains.
+fn catalog_thinking_levels(
+    ctx: &ApiContext,
+    profile: &LlmProfile,
+) -> Option<Vec<wf_types::llm::generation::ThinkingLevel>> {
+    let meta = match profile.provider_id.as_deref() {
+        Some(provider_id) => {
+            let definition = ctx.llm_gateway.provider_registry().get(provider_id);
+            let namespace = wf_llm::resolve_litellm_namespace(
+                provider_id,
+                definition.as_ref().and_then(wf_llm::custom_litellm_of),
+            );
+            wf_llm::model_metadata_for_namespace(namespace, &profile.model)
+        }
+        None => wf_llm::model_metadata(&profile.model),
+    }?;
+    if meta.thinking_levels.is_empty() {
+        if meta.reasoning {
+            None
+        } else {
+            Some(vec![wf_types::llm::generation::ThinkingLevel::None])
+        }
+    } else {
+        Some(meta.thinking_levels)
+    }
+}
+
+/// Recompute a profile's effective thinking support and stamp it on a
+/// clone. The declaration layer reads the profile's own generation
+/// config (never a request's), and the result always replaces any stored
+/// value so stored JSON cannot masquerade as computed support.
+pub(crate) fn enrich_thinking_capabilities(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfile {
+    let mut enriched = profile.clone();
+    let catalog_levels = catalog_thinking_levels(ctx, profile);
+    let thinking = enriched
+        .generation
+        .as_ref()
+        .and_then(|generation| generation.thinking.as_ref());
+    enriched.supported_thinking_levels =
+        wf_types::llm::generation::resolve_supported_thinking_levels(
+            &enriched.format,
+            thinking,
+            catalog_levels.as_deref(),
+        );
+    enriched
+}
+
 /// List all registered provider definitions.
 pub async fn list(ctx: &ApiContext) -> ApiResult<Vec<LlmProviderDefinition>> {
     Ok(ctx.llm_gateway.provider_registry().list())
@@ -313,8 +363,9 @@ pub async fn refresh_filtered(
 ///   with the static LiteLLM table, so no second lookup is needed;
 ///   `format` is never auto-filled.
 pub async fn assemble_check(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfile {
+    let mut enriched = enrich_thinking_capabilities(ctx, profile);
     let Some(provider_id) = profile.provider_id.as_deref() else {
-        return profile.clone();
+        return enriched;
     };
     let models = match list_models_enriched(ctx, provider_id, false).await {
         Ok(models) => models,
@@ -324,7 +375,7 @@ pub async fn assemble_check(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfil
                 provider = %provider_id,
                 "model discovery failed, skipping assembly check: {e}"
             );
-            return profile.clone();
+            return enriched;
         }
     };
     if !models.is_empty() && !models.iter().any(|m| m.id == profile.model) {
@@ -335,7 +386,6 @@ pub async fn assemble_check(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfil
             "model not advertised by provider catalog"
         );
     }
-    let mut enriched = profile.clone();
     if let Some(entry) = models.iter().find(|m| m.id == profile.model) {
         if enriched.context_window_size.is_none() {
             enriched.context_window_size = entry.context_window_size;

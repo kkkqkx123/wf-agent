@@ -61,6 +61,7 @@ fn config(max_iterations: u32) -> AgentLoopConfig {
         file_scope: None,
         agent_id: "agent1".to_string(),
         model: "mock".to_string(),
+        generation: None,
         max_iterations: Some(max_iterations),
         max_execution_time: None,
         hooks: Vec::new(),

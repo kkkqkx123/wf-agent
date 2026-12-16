@@ -64395,6 +64395,9 @@
             "items": {},
             "description": "Structured text attachments of the turn. Validated like the agent\nchannel, then re-inlined with attributes for storage."
           },
+          "generation": {
+            "description": "Per-turn generation override merged over profile generation.\nStrictly parsed; malformed values are a hard validation error."
+          },
           "images": {
             "type": [
               "array",
@@ -70400,6 +70403,9 @@
           "file_scope": {
             "description": "Optional per-execution filesystem scope. Missing inherits the parent\nexecution then the global default; explicit values override per field."
           },
+          "generation": {
+            "description": "Per-run generation override (sampling and thinking), merged over\nprofile-level generation by the gateway. Strictly parsed as\ngeneration parameters; malformed values are a hard validation\nerror, absent keeps the profile values."
+          },
           "hidden_tool_names": {
             "type": [
               "array",
@@ -70453,7 +70459,8 @@
             "type": "string"
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "LLM profile id serving the run. The field name is the historic\ntransport spelling; the value is a profile id, never a provider\nmodel name. Empty or `default` resolves through the agent template."
           },
           "temporary_mode": {
             "type": [
@@ -71575,6 +71582,9 @@
               "type": "string"
             },
             "description": "Per-turn override of the session tool allow-list. Empty/absent falls\nback to the session-level list configured at creation."
+          },
+          "generation": {
+            "description": "Per-turn generation override merged over profile generation. When\npresent it also becomes the session-level override stored on the\ntree. Strictly parsed; malformed values are a hard error."
           },
           "if_version": {
             "type": [

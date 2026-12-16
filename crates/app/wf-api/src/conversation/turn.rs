@@ -31,6 +31,9 @@ pub struct TurnRequest {
     pub session_id: String,
     /// Profile that serves this turn. Absent continues with the tree's profile.
     pub profile_id: Option<String>,
+    /// Per-turn generation override merged over the profile generation.
+    /// Absent continues with the session-level override stored on the tree.
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     pub message: String,
     pub images: Vec<wf_types::message::UserImageInput>,
     /// Node the new turn hangs under. Absent appends at the active leaf.
@@ -200,9 +203,19 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
                 .filter(|profile| !profile.trim().is_empty())
                 .ok_or_else(|| ApiError::Validation("chat turn requires a profile id".into()))?,
         };
-        if tree.profile_id.is_none() {
+        // Explicit per-turn settings become the session settings: a client
+        // that sends a profile or generation is switching the session, and
+        // the snapshot must reflect the switch instead of the first turn.
+        if request.profile_id.is_some() {
             tree.profile_id = Some(profile_id.clone());
         }
+        if request.generation.is_some() {
+            tree.generation = request.generation.clone();
+        }
+        let generation = request
+            .generation
+            .clone()
+            .or_else(|| tree.generation.clone());
 
         // Effective allow-list: a per-turn override wins, else the session
         // config. Empty means the narrow driver stays off for this turn.
@@ -264,7 +277,7 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
             .collect();
         // Record the model-side parameters actually in effect so `model_drift`
         // compares like with like at snapshot time.
-        let params = current_fingerprint(&ctx, &profile_id, &allowed_tools);
+        let params = current_fingerprint(&ctx, &profile_id, &allowed_tools, generation.as_ref());
         node.reply = Some(Reply::pending(user_ref, params, now));
 
         let mut digests = store::digests(&tree);
@@ -318,6 +331,7 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
             turn_id,
             node_id,
             profile_id,
+            generation,
             allowed_tools,
             cancel,
             runtime: runtime.clone(),
@@ -414,6 +428,7 @@ struct Driver {
     turn_id: String,
     node_id: String,
     profile_id: String,
+    generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     allowed_tools: Vec<String>,
     cancel: CancellationToken,
     runtime: Arc<SessionRuntime>,
@@ -427,6 +442,7 @@ impl Driver {
             turn_id: &self.turn_id,
             node_id: &self.node_id,
             allowed_tools: &self.allowed_tools,
+            generation: self.generation.as_ref(),
             cancel: &self.cancel,
         };
         let answer = generate_answer(&request, &self.profile_id, &self.runtime).await;
@@ -458,6 +474,8 @@ pub(crate) struct GenerateRequest<'a> {
     pub node_id: &'a str,
     /// Allow-listed tools; empty means plain streaming answer.
     pub allowed_tools: &'a [String],
+    /// Generation override merged over the profile generation.
+    pub generation: Option<&'a wf_types::llm::generation::LlmGenerationParams>,
     /// Cooperative cancellation for the generation.
     pub cancel: &'a CancellationToken,
 }
@@ -480,7 +498,16 @@ pub(crate) async fn generate_answer(
     let (prepared, base) = {
         let runtime = runtime.clone();
         let _guard = runtime.write().await;
-        match prepare_request(ctx, session_id, node_id, profile_id, allowed_tools).await {
+        match prepare_request(
+            ctx,
+            session_id,
+            node_id,
+            profile_id,
+            allowed_tools,
+            request.generation,
+        )
+        .await
+        {
             Ok(prepared) => prepared,
             Err(error) => return GeneratedAnswer::failed(error.to_string()),
         }
@@ -721,6 +748,7 @@ async fn prepare_request(
     node_id: &str,
     profile_id: &str,
     allowed_tools: &[String],
+    generation: Option<&wf_types::llm::generation::LlmGenerationParams>,
 ) -> ApiResult<(wf_types::llm::LlmRequest, String)> {
     use wf_storage::adapter::base::BaseStorageAdapter;
     let tree = store::load_existing(ctx, session_id)
@@ -805,7 +833,7 @@ async fn prepare_request(
     let template = ChatTemplate {
         profile_id: profile_id.to_string(),
         parameters: None,
-        generation: None,
+        generation: generation.cloned(),
         token_estimation: profile
             .and_then(|profile| wf_llm::resolve_profile_token_estimation(&profile)),
     };

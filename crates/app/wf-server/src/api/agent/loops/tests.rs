@@ -130,6 +130,40 @@ async fn run_body_forwards_checkpoint_message_interval() {
 }
 
 #[tokio::test]
+async fn run_body_parses_generation_override_strictly() {
+    // A well-formed generation override lands on the loop config; a
+    // malformed one is a hard validation error, never a silent drop.
+    let body = serde_json::from_value::<RunAgentLoopBody>(serde_json::json!({
+        "agent_id": MAIN_AGENT_ID,
+        "model": "mock",
+        "message": "hi",
+        "generation": {"thinking": {"level": "high"}},
+    }))
+    .unwrap();
+    let params = params_from_body(&test_state(), &test_scope(), body)
+        .await
+        .expect("resolve params");
+    assert_eq!(
+        params
+            .config
+            .generation
+            .and_then(|generation| generation.thinking_level()),
+        Some(wf_types::llm::generation::ThinkingLevel::High)
+    );
+
+    let malformed = serde_json::from_value::<RunAgentLoopBody>(serde_json::json!({
+        "agent_id": MAIN_AGENT_ID,
+        "model": "mock",
+        "message": "hi",
+        "generation": {"thinking": {"level": "bogus"}},
+    }))
+    .unwrap();
+    assert!(params_from_body(&test_state(), &test_scope(), malformed)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn run_body_rejects_empty_message_and_defaults_empty_model() {
     // Rule A1: an empty message is a hard error on every entry path.
     let empty = serde_json::from_value::<RunAgentLoopBody>(serde_json::json!({

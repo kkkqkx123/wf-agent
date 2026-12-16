@@ -27,7 +27,7 @@ pub fn save_due(dirty: bool, now_ms: u64, saved_at_ms: u64) -> bool {
 pub const TABS_FILE_NAME: &str = "tabs.json";
 
 /// Persisted metadata for one tab.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedTab {
     pub session_id: String,
     pub title: String,
@@ -39,6 +39,10 @@ pub struct SavedTab {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Session generation override (thinking level) in effect for the
+    /// tab, persisted beside the profile selection.
+    #[serde(default)]
+    pub generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -198,6 +202,13 @@ mod tests {
                     pinned: true,
                     parent_id: None,
                     model: Some("claude".to_string()),
+                    generation: Some(wf_types::llm::generation::LlmGenerationParams {
+                        thinking: Some(wf_types::llm::generation::LlmThinkingConfig {
+                            level: Some(wf_types::llm::generation::ThinkingLevel::High),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
                     agent: None,
                     workspace: Some("/repo".to_string()),
                     last_active_ms: 10,
@@ -209,6 +220,7 @@ mod tests {
                     pinned: false,
                     parent_id: Some("exec-1".to_string()),
                     model: None,
+                    generation: None,
                     agent: None,
                     workspace: None,
                     last_active_ms: 20,
@@ -219,6 +231,13 @@ mod tests {
         let back: SavedTabs = serde_json::from_str(&text).expect("snapshot parses");
         assert_eq!(back.active, 1);
         assert_eq!(back.tabs.len(), 2);
+        assert_eq!(
+            back.tabs[0]
+                .generation
+                .as_ref()
+                .and_then(|generation| generation.thinking_level()),
+            Some(wf_types::llm::generation::ThinkingLevel::High)
+        );
         assert!(back.tabs[0].pinned);
         assert_eq!(back.tabs[1].parent_id.as_deref(), Some("exec-1"));
     }

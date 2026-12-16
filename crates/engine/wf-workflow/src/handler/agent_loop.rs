@@ -187,6 +187,7 @@ impl AgentLoopHandler {
             }),
             agent_id: ctx.node_id.clone(),
             model: settings.model,
+            generation: None,
             // Unset inherits all registered tools; an explicit list (even
             // empty for a pure chat run) is a closed whitelist.
             available_tool_names: if settings.available_is_unset {

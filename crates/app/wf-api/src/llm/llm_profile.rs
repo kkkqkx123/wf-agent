@@ -82,16 +82,29 @@ pub async fn update_with_impact(
 }
 
 /// Get a profile by id; an empty id resolves to the default profile.
+/// The returned clone carries freshly computed thinking support so
+/// clients never need to derive it from config alone.
 pub async fn get(ctx: &ApiContext, id: &str) -> ApiResult<LlmProfile> {
-    ctx.llm_gateway
+    let profile = ctx
+        .llm_gateway
         .profile_registry()
         .get(id)
-        .ok_or_else(|| not_found("profile", id))
+        .ok_or_else(|| not_found("profile", id))?;
+    Ok(super::llm_provider::enrich_thinking_capabilities(
+        ctx, &profile,
+    ))
 }
 
-/// List all registered profiles.
+/// List all registered profiles, each with freshly computed thinking
+/// support stamped on the returned clone.
 pub async fn list(ctx: &ApiContext) -> ApiResult<Vec<LlmProfile>> {
-    Ok(ctx.llm_gateway.profile_registry().list())
+    Ok(ctx
+        .llm_gateway
+        .profile_registry()
+        .list()
+        .iter()
+        .map(|profile| super::llm_provider::enrich_thinking_capabilities(ctx, profile))
+        .collect())
 }
 
 /// Delete a profile; errors with `NotFound` when it does not exist.
@@ -143,7 +156,11 @@ pub async fn set_default(ctx: &ApiContext, id: &str) -> ApiResult<()> {
 }
 
 pub async fn get_default(ctx: &ApiContext) -> ApiResult<Option<LlmProfile>> {
-    Ok(ctx.llm_gateway.profile_registry().get_default())
+    Ok(ctx
+        .llm_gateway
+        .profile_registry()
+        .get_default()
+        .map(|profile| super::llm_provider::enrich_thinking_capabilities(ctx, &profile)))
 }
 
 pub async fn get_default_id(ctx: &ApiContext) -> ApiResult<Option<String>> {
@@ -361,6 +378,7 @@ fn template_profile(
         format,
         provider_id: None,
         model: model.to_string(),
+        supported_thinking_levels: Vec::new(),
         api_key: None,
         base_url: None,
         parameters: None,

@@ -192,6 +192,7 @@ impl Cli {
         }
         if let Some(Command::Run {
             workflow,
+            thinking,
             input,
             input_file,
             vars,
@@ -210,6 +211,16 @@ impl Cli {
         {
             if (input.is_some() || input_file.is_some() || !vars.is_empty()) && workflow.is_none() {
                 return Err("--input/--input-file/--var require --workflow".to_string());
+            }
+            if let Some(level) = thinking {
+                if workflow.is_some() {
+                    return Err("--thinking applies to agent turns, not --workflow".to_string());
+                }
+                if crate::turn::parse_thinking_level_arg(level).is_none() {
+                    return Err(format!(
+                        "invalid --thinking '{level}': expected none, minimal, low, medium, high, xhigh or max (off aliases none)"
+                    ));
+                }
             }
             if (!image.is_empty() || !image_urls.is_empty()) && workflow.is_some() {
                 return Err("--image/--image-url apply to agent turns, not --workflow".to_string());
@@ -356,6 +367,11 @@ pub enum Command {
         /// LLM profile id to run against (defaults to `default`).
         #[arg(long)]
         model: Option<String>,
+        /// Thinking level for the agent turn (none, minimal, low, medium,
+        /// high, xhigh or max; `off` aliases none). Merged over the
+        /// profile generation per run. Agent turns only.
+        #[arg(long)]
+        thinking: Option<String>,
         /// Pre-authorize tools or commands whose name starts with this
         /// prefix (repeatable, e.g. --approve-prefix git).
         #[arg(long = "approve-prefix", value_name = "PREFIX")]

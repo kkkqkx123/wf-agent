@@ -13,13 +13,13 @@
 //! repaint the footer/input rows and the recorded animation cells. Only the
 //! visible window is ever cloned out of the preparation cache.
 
-use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
+use ratatui::Frame;
 
-use crate::interactive::InteractiveController;
 use crate::interactive::mouse_hit;
+use crate::interactive::InteractiveController;
 use crate::redraw::{AnimationArea, RedrawScope};
 use crate::theme::Theme;
 use tui_components::scrollbar;
@@ -696,8 +696,8 @@ mod tests {
 
     #[tokio::test]
     pub(crate) async fn render_open_vs_closed_frames_share_text_and_gutter() {
-        use ratatui::Terminal;
         use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
         let theme = crate::theme::Theme::dark_default();
         let make = |enabled: bool| async move {
             let client =

@@ -23,7 +23,17 @@ use crate::sse::{execution_frames, sse_response};
 pub struct RunAgentLoopBody {
     #[serde(default)]
     agent_id: String,
+    /// LLM profile id serving the run. The field name is the historic
+    /// transport spelling; the value is a profile id, never a provider
+    /// model name. Empty or `default` resolves through the agent template.
     model: String,
+    /// Per-run generation override (sampling and thinking), merged over
+    /// profile-level generation by the gateway. Strictly parsed as
+    /// generation parameters; malformed values are a hard validation
+    /// error, absent keeps the profile values.
+    #[serde(default)]
+    #[schema(value_type = Option<Value>)]
+    generation: Option<Value>,
     message: String,
     max_iterations: Option<u32>,
     max_execution_time: Option<u64>,
@@ -148,12 +158,19 @@ pub(crate) async fn params_from_body(
             })?,
         ),
     };
+    let generation: Option<wf_types::llm::generation::LlmGenerationParams> = match body.generation {
+        None => None,
+        Some(raw) => Some(serde_json::from_value(raw).map_err(|error| {
+            wf_api::ApiError::Validation(format!("invalid generation override: {error}"))
+        })?),
+    };
     let config = wf_api::AgentLoopConfig {
         // The request directory anchors the run only when the body
         // carries no explicit file scope, so explicit values always win.
         file_scope: body.file_scope.or_else(|| Some(scope_file_scope(scope))),
         agent_id: wf_api::Id::from(agent_id),
         model,
+        generation,
         max_iterations: body.max_iterations,
         max_execution_time: body.max_execution_time,
         hooks: body

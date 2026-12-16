@@ -361,7 +361,7 @@ pub struct OpRecord {
 }
 
 /// One conversation tree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationTree {
     /// Primary key. A session owns exactly one `Session` tree plus zero or more
     /// `Graft` trees sitting in its pool.
@@ -389,6 +389,12 @@ pub struct ConversationTree {
     pub ops: Vec<OpRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
+    /// Session-level generation override in effect for the latest turns
+    /// (thinking level and sampling). Set when a turn explicitly carries
+    /// one; turns without one reuse it. The per-reply fingerprint encodes
+    /// the effective values so drift detection compares like with like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<crate::llm::generation::LlmGenerationParams>,
     pub schema_version: u16,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -419,6 +425,7 @@ impl ConversationTree {
             anchors: Vec::new(),
             ops: Vec::new(),
             profile_id,
+            generation: None,
             schema_version: CONVERSATION_TREE_SCHEMA_VERSION,
             created_at: now,
             updated_at: now,

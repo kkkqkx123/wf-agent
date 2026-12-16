@@ -84,7 +84,7 @@ pub async fn start_step(ctx: Arc<ApiContext>, request: StepRequest) -> ApiResult
     let job_id = wf_common::generate_id();
     let cancel = CancellationToken::new();
     let keep_human = request.policy.as_deref() != Some("overwrite_human");
-    let (plan, leaf, profile_id, allowed_tools) = {
+    let (plan, leaf, profile_id, generation, allowed_tools) = {
         let _guard = runtime.write().await;
         if runtime.inflight().is_some() {
             return Err(ApiError::Conflict(
@@ -137,9 +137,11 @@ pub async fn start_step(ctx: Arc<ApiContext>, request: StepRequest) -> ApiResult
         };
         // Stepper regenerates nodes with the same tool policy as a fresh turn,
         // so a regenerated answer keeps the same fingerprint and never reports
-        // a false model drift.
+        // a false model drift. The session generation override stored on the
+        // tree rides the regeneration for the same reason.
         let allowed_tools = session_allowed_tools(&ctx, &request.session_id).await;
-        (plan, leaf, profile_id, allowed_tools)
+        let generation = tree.generation.clone();
+        (plan, leaf, profile_id, generation, allowed_tools)
     };
 
     if plan.is_empty() {
@@ -178,6 +180,7 @@ pub async fn start_step(ctx: Arc<ApiContext>, request: StepRequest) -> ApiResult
             request.max_steps
         },
         profile_id,
+        generation,
         allowed_tools,
         keep_human,
         cancel,
@@ -201,6 +204,7 @@ struct StepJob {
     stop_at: Option<String>,
     max_steps: usize,
     profile_id: String,
+    generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     allowed_tools: Vec<String>,
     keep_human: bool,
     cancel: CancellationToken,
@@ -242,6 +246,7 @@ impl StepJob {
                 turn_id: &turn_id,
                 node_id: &node_id,
                 allowed_tools: &self.allowed_tools,
+                generation: self.generation.as_ref(),
                 cancel: &self.cancel,
             };
             let answer = turn::generate_answer(&request, &self.profile_id, &self.runtime).await;
@@ -319,7 +324,12 @@ impl StepJob {
         let now = wf_common::now();
         // Use the same fingerprint the snapshot reader compares against, so a
         // regenerated answer never reports a false model drift.
-        let params = current_fingerprint(&self.ctx, &self.profile_id, &self.allowed_tools);
+        let params = current_fingerprint(
+            &self.ctx,
+            &self.profile_id,
+            &self.allowed_tools,
+            self.generation.as_ref(),
+        );
         let mut digests = digests;
         if !needs_placeholder {
             let mut editor = TreeEditor::new(&mut tree, &mut digests, now);

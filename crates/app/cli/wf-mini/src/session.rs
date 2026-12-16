@@ -67,7 +67,15 @@ pub struct NativeSession {
     client: WfClient,
     timeout_ms: Option<u64>,
     agent: Option<String>,
+    /// LLM profile id serving every turn (`--model` snapshot, switchable
+    /// with `/model`). Always a profile id, never a model name.
     model: Option<String>,
+    /// Session thinking level override (`/thinking`). Absent keeps the
+    /// profile-level thinking level.
+    thinking_level: Option<wf_types::llm::generation::ThinkingLevel>,
+    /// Profile cache backing `/model` listing and thinking capability
+    /// derivation; fetched lazily from the server.
+    profiles: Vec<wf_types::llm::LlmProfile>,
     approval_timeout_secs: u64,
     display: DisplayConfig,
     history: History,

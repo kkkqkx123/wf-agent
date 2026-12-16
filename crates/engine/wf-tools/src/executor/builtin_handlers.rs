@@ -151,6 +151,7 @@ impl BuiltinToolHandler for CallAgentHandler {
         let config = AgentLoopConfig {
             agent_id: params.agent_id,
             model: params.agent_profile_id,
+            generation: None,
             max_iterations: params.max_iterations,
             max_execution_time: params.max_execution_time,
             hooks: params.hooks,

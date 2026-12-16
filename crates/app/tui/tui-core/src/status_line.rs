@@ -16,8 +16,12 @@ pub struct FooterState {
     pub active_tools: Vec<String>,
     pub message_count: u32,
     pub last_error: Option<String>,
-    /// Active model profile label (status line).
+    /// Active model profile id (status line). Display text only; the
+    /// profile id itself also serves as the recap/title fallback.
     pub model: Option<String>,
+    /// Session thinking-level override label (canonical name), when set.
+    /// Absent means the profile-level thinking level applies.
+    pub thinking: Option<String>,
     /// Active execution id (right summary block / exit hint).
     pub execution_id: Option<String>,
     /// Wall-clock duration of the current turn (ms).
@@ -43,6 +47,7 @@ impl Default for FooterState {
             message_count: 0,
             last_error: None,
             model: None,
+            thinking: None,
             execution_id: None,
             duration_ms: 0,
             usage: None,

@@ -618,6 +618,9 @@ pub fn conversation_tree_from_snapshot(
         anchors: Vec::new(),
         ops: Vec::new(),
         profile_id,
+        generation: snapshot
+            .get("generation")
+            .and_then(|value| serde_json::from_value(value.clone()).ok()),
         schema_version: wf_types::CONVERSATION_TREE_SCHEMA_VERSION,
         created_at: 0,
         updated_at: 0,

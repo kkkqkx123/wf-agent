@@ -17,7 +17,8 @@ use crate::tool_router::ToolRouter;
 /// the schema mid-run; runtime blocks never mutate the schema either
 /// (KV-cache friendly). Sampling
 /// parameters are deliberately not hardcoded here: they come from the
-/// referenced profile's `parameters` and are merged by the gateway.
+/// referenced profile's `parameters`/`generation` and the per-run
+/// generation override frozen on the entity, merged by the gateway.
 ///
 /// `general_description` carries the assembly-time rendered description for
 /// the `general` tool (from the `tool-visibility.general_description`
@@ -75,6 +76,7 @@ pub async fn build_agent_request(
             execution_id: Some(entity.id().to_string()),
             stream: Some(stream),
             token_estimation: entity.token_estimation().cloned(),
+            generation: entity.generation().cloned(),
             ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
         });
     }
@@ -192,6 +194,9 @@ pub async fn build_agent_request(
         execution_id: Some(entity.id().to_string()),
         stream: Some(stream),
         token_estimation: entity.token_estimation().cloned(),
+        // The per-run generation override frozen at loop entry rides every
+        // iteration request; the gateway merges it over the profile values.
+        generation: entity.generation().cloned(),
         ..wf_types::llm::new_llm_request(entity.model().to_string(), messages)
     })
 }
@@ -323,6 +328,29 @@ mod tests {
             system_text(&second),
             "system prompt must be byte-stable across turns"
         );
+    }
+
+    #[tokio::test]
+    async fn per_run_generation_override_rides_the_request() {
+        let entity = make_entity("You are a coder.").await;
+        let entity = entity.with_generation(Some(wf_types::llm::generation::LlmGenerationParams {
+            thinking: Some(wf_types::llm::generation::LlmThinkingConfig {
+                level: Some(wf_types::llm::generation::ThinkingLevel::High),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        let request = build_agent_request(&entity, &make_registry(), false, None, None)
+            .await
+            .expect("request must build");
+        assert_eq!(
+            request
+                .generation
+                .as_ref()
+                .and_then(|generation| generation.thinking_level()),
+            Some(wf_types::llm::generation::ThinkingLevel::High)
+        );
+        assert_eq!(request.profile_id, "mock");
     }
 
     #[tokio::test]

@@ -27,7 +27,6 @@ pub use queries::{
 pub use registry::{action_registry, registry_snapshot};
 pub use types::{
     BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DangerLevel, DiffFileView, DiffHunk,
-    FileEntry, FileKind, Fingerprint, GitError, GitFileView, GitResult, ReflogEntry,
-    RegistryEntry, RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry, TagEntry,
-    WorktreeEntry,
+    FileEntry, FileKind, Fingerprint, GitError, GitFileView, GitResult, ReflogEntry, RegistryEntry,
+    RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry, TagEntry, WorktreeEntry,
 };

@@ -133,7 +133,12 @@ pub fn with_directory_query(path: &str, directory: Option<&str>) -> String {
 /// this spelling and the browser `URLSearchParams` spelling.
 fn encode_directory(raw: &str) -> String {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-    utf8_percent_encode(raw, NON_ALPHANUMERIC).to_string().replace("%2D", "-").replace("%2E", ".").replace("%5F", "_").replace("%7E", "~")
+    utf8_percent_encode(raw, NON_ALPHANUMERIC)
+        .to_string()
+        .replace("%2D", "-")
+        .replace("%2E", ".")
+        .replace("%5F", "_")
+        .replace("%7E", "~")
 }
 
 /// One agent loop bound to a workflow node, as returned by

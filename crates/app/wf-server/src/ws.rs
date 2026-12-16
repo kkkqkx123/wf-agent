@@ -600,7 +600,9 @@ fn authenticate_connection(
     if crate::middleware::password_authorized(auth, request.headers()) {
         return Ok(());
     }
-    if let Some(ticket) = crate::middleware::query_param(request.uri(), crate::api::ticket::TICKET_QUERY) {
+    if let Some(ticket) =
+        crate::middleware::query_param(request.uri(), crate::api::ticket::TICKET_QUERY)
+    {
         if crate::api::ticket::consume(&ticket, &crate::api::ticket::TicketScope::Events) {
             return Ok(());
         }

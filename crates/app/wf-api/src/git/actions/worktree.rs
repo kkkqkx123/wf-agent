@@ -68,7 +68,9 @@ fn worktree_switch(
 ) -> GitResult<ActionOutcome> {
     let wanted = param(request, "path")?;
     let entries = worktrees(ctx, Some(root))?;
-    let hit = entries.iter().find(|e| e.path == wanted || e.branch == wanted);
+    let hit = entries
+        .iter()
+        .find(|e| e.path == wanted || e.branch == wanted);
     match hit {
         Some(entry) => Ok(finish_in(
             action,

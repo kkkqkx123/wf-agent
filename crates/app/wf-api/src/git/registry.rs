@@ -764,11 +764,7 @@ mod tests {
 
     #[test]
     fn mid_operation_lifecycle_actions_are_wired() {
-        for id in [
-            "merge.continue",
-            "rebase.continue",
-            "cherry-pick.continue",
-        ] {
+        for id in ["merge.continue", "rebase.continue", "cherry-pick.continue"] {
             let spec = action_spec(id).unwrap();
             assert!(spec.available, "{id} must be marked available");
             assert!(!spec.needs_confirm, "{id} continues without a confirm gate");

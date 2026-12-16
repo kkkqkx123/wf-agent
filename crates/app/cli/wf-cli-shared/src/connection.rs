@@ -142,9 +142,8 @@ impl ClientHandle {
         ) {
             Affinity::Confirmed => Ok(()),
             Affinity::Weak => {
-                let explicit = cli.remote.is_some()
-                    || cli.directory.is_some()
-                    || cli.directory_arg.is_some();
+                let explicit =
+                    cli.remote.is_some() || cli.directory.is_some() || cli.directory_arg.is_some();
                 if explicit {
                     eprintln!(
                         "warning: cannot confirm backend affinity with {} (no shared project identity); \

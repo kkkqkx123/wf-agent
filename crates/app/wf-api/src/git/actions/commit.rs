@@ -355,10 +355,7 @@ fn rebase_interactive(
     let mut lines: Vec<String> = Vec::with_capacity(rows.len());
     let mut rewords = 0;
     for row in &rows {
-        let command = row
-            .get("command")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let command = row.get("command").and_then(|v| v.as_str()).unwrap_or("");
         let commit = row.get("commit").and_then(|v| v.as_str()).unwrap_or("");
         if !COMMANDS.contains(&command) {
             return Err(GitError::Precondition(format!(

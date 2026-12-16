@@ -799,9 +799,7 @@ fn unauthorized_response(req: &Request<Body>) -> Response {
     if crate::auth_session::wants_challenge(fetch_mode) {
         return crate::envelope::unauthorized_with_challenge("Authentication required.");
     }
-    crate::envelope::unauthorized(
-        "API key is required. Provide it via X-API-Key header.",
-    )
+    crate::envelope::unauthorized("API key is required. Provide it via X-API-Key header.")
 }
 
 // ---------------------------------------------------------------------------

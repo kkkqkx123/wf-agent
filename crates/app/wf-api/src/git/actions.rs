@@ -99,7 +99,12 @@ pub(crate) fn finish(action: &str, message: String, echo: String) -> ActionOutco
 
 /// Outcome variant that moves the client working context to `directory`.
 /// The path must already be validated and absolute by the caller.
-pub(crate) fn finish_in(action: &str, message: String, echo: String, directory: String) -> ActionOutcome {
+pub(crate) fn finish_in(
+    action: &str,
+    message: String,
+    echo: String,
+    directory: String,
+) -> ActionOutcome {
     ActionOutcome {
         action: action.to_string(),
         ok: true,

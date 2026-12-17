@@ -267,6 +267,7 @@ mod tests {
             slash_argument: "[path]".to_string(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             origin: tui_core::command::CliCommandOrigin::default(),
             when: wf_types::cli::CliCommandCondition::default(),
         }

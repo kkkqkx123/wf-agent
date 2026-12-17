@@ -9,12 +9,12 @@ pub use wf_plugin_sdk::contributions::{
     PluginAuthPrompt, PluginChunkSplitter, PluginCliCommand, PluginCliCondition,
     PluginCompletionItem, PluginCompletionSource, PluginEvalJudge, PluginEventData,
     PluginEventHandler, PluginExecutionContext, PluginHookHandler, PluginHookOutcome,
-    PluginIntegrationBackend, PluginIntegrationTransport, PluginLlmAuth, PluginLlmCodec,
-    PluginLlmImages, PluginLoginChallenge, PluginLoginStep, PluginMarkdownRule,
+    PluginIntegrationBackend, PluginIntegrationTransport, PluginKeyBinding, PluginLlmAuth,
+    PluginLlmCodec, PluginLlmImages, PluginLoginChallenge, PluginLoginStep, PluginMarkdownRule,
     PluginMetadataExtractor, PluginMiddlewareHandler, PluginNodeHandler, PluginNodeResult,
-    PluginPostprocessor, PluginRouteSelector, PluginSettingField, PluginTextAnalyzer,
-    PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
-    PluginVectorEncoding,
+    PluginPostprocessor, PluginRouteSelector, PluginSettingField, PluginSlotContribution,
+    PluginSlotRow, PluginTextAnalyzer, PluginToolContext, PluginToolExecutor, PluginToolResult,
+    PluginToolSummary, PluginVectorEncoding,
 };
 
 // ============================================================
@@ -84,6 +84,9 @@ pub enum ContributionType {
     ToolSummary,
     /// One literal Markdown rewrite applied before rendering.
     MarkdownTransformer,
+    /// Declarative structured rows for one UI slot (`ui-slot`). The host
+    /// renders; plugins never gain a drawing callback.
+    UiSlot,
 }
 
 impl ContributionType {
@@ -119,6 +122,7 @@ impl ContributionType {
             Self::SettingField => "setting-field",
             Self::ToolSummary => "tool-summary",
             Self::MarkdownTransformer => "markdown-transformer",
+            Self::UiSlot => "ui-slot",
         }
     }
 
@@ -154,6 +158,7 @@ impl ContributionType {
             Self::SettingField,
             Self::ToolSummary,
             Self::MarkdownTransformer,
+            Self::UiSlot,
         ]
     }
 }

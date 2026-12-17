@@ -95,6 +95,20 @@ impl ContributionManager {
         self.cli_command_registry.get(id)
     }
 
+    /// Owned UI slot contribution snapshot for the CLI shell. Rows stay
+    /// literal text; the host renders them and owns all drawing.
+    pub fn ui_slot_snapshot(&self) -> Vec<PluginSlotContribution> {
+        self.ui_slot_registry
+            .all_with_values()
+            .into_iter()
+            .map(|(_, _, slot)| (*slot).clone())
+            .collect()
+    }
+
+    pub fn all_ui_slots(&self) -> Vec<(String, String)> {
+        self.ui_slot_registry.all()
+    }
+
     pub fn all_cli_commands(&self) -> Vec<(String, String)> {
         self.cli_command_registry.all()
     }

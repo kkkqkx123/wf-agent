@@ -7,7 +7,9 @@ use ratatui::Frame;
 use tui_style::theme::Theme;
 
 use super::api::{DisposeCallbacks, PluginApi};
-use super::slot::{Slot, SlotContent, SlotContext};
+use super::slot::{
+    Slot, SlotContent, SlotContext, SlotEvent, SlotEventOutcome, SlotPoint, SlotReply,
+};
 use super::Plugin;
 
 /// Stable reference to a plugin registered with the host.
@@ -194,11 +196,83 @@ impl<D: 'static> PluginHost<D> {
             entry.content.render(frame, *sub, &ctx);
         }
     }
+
+    /// Dispatch an input event to slot content in registration order.
+    ///
+    /// Sub-areas are recomputed with the same layout as [`Self::render_slot`],
+    /// so hit-testing agrees with what is on screen. A pointer event reaches
+    /// only contributions whose sub-area contains `point`, with coordinates
+    /// translated into that contribution's local space. A key event reaches
+    /// every contribution in the slot (there is no pointer position to
+    /// filter by). The first content reporting [`SlotEventOutcome::Consumed`]
+    /// stops propagation so builtin handlers never see a handled event.
+    /// Side effects travel through `reply`; slots never borrow app state.
+    ///
+    /// Returns whether any content consumed the event.
+    pub fn dispatch_event(
+        &self,
+        slot: Slot,
+        event: &SlotEvent,
+        area: Rect,
+        theme: &Theme,
+        data: &D,
+        mut reply: impl FnMut(SlotReply),
+    ) -> SlotEventOutcome {
+        let Some(entries) = self.slots.get(&slot) else {
+            return SlotEventOutcome::Passed;
+        };
+        if entries.is_empty() || area.width == 0 || area.height == 0 {
+            return SlotEventOutcome::Passed;
+        }
+        let constraints: Vec<Constraint> = entries
+            .iter()
+            .map(|entry| Constraint::Length(entry.content.desired_height(area.width, data)))
+            .collect();
+        let areas = Layout::vertical(constraints).split(area);
+
+        for (entry, sub) in entries.iter().zip(areas.iter()) {
+            if sub.height == 0 {
+                continue;
+            }
+            let local_event = match event {
+                SlotEvent::Click { point: at } => {
+                    if !contains(*sub, *at) {
+                        continue;
+                    }
+                    SlotEvent::Click {
+                        point: SlotPoint {
+                            x: at.x.saturating_sub(sub.x),
+                            y: at.y.saturating_sub(sub.y),
+                        },
+                    }
+                }
+                SlotEvent::Key(_) => event.clone(),
+            };
+            let ctx = SlotContext::new(theme, sub.width, sub.height, data);
+            if entry
+                .content
+                .handle_event(&local_event, *sub, &ctx, &mut reply)
+                == SlotEventOutcome::Consumed
+            {
+                return SlotEventOutcome::Consumed;
+            }
+        }
+        SlotEventOutcome::Passed
+    }
+}
+
+/// Whether an absolute point falls inside `area`.
+fn contains(area: Rect, point: SlotPoint) -> bool {
+    point.x >= area.x
+        && point.x < area.x.saturating_add(area.width)
+        && point.y >= area.y
+        && point.y < area.y.saturating_add(area.height)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keymap::{CKey, Key};
     use ratatui::backend::TestBackend;
     use ratatui::style::Style;
     use ratatui::Terminal;
@@ -400,6 +474,161 @@ mod tests {
         let mut host = PluginHost::new();
         host.register(Noop);
         host.register(Noop);
+    }
+
+    /// Records the local point of a click and consumes it when inside its row.
+    struct ClickRow {
+        row: u16,
+        seen: Arc<Mutex<Vec<(u16, u16)>>>,
+    }
+
+    impl SlotContent<()> for ClickRow {
+        fn desired_height(&self, _width: u16, _data: &()) -> u16 {
+            1
+        }
+
+        fn render(&self, _frame: &mut Frame, _area: Rect, _ctx: &SlotContext<'_, ()>) {}
+
+        fn handle_event(
+            &self,
+            event: &SlotEvent,
+            area: Rect,
+            _ctx: &SlotContext<'_, ()>,
+            reply: &mut dyn FnMut(SlotReply),
+        ) -> SlotEventOutcome {
+            if let SlotEvent::Click { point } = event {
+                if point.y < area.height {
+                    self.seen
+                        .lock()
+                        .expect("seen lock")
+                        .push((point.x, point.y));
+                    reply(SlotReply::RunSlash(format!("row-{}", self.row)));
+                    return SlotEventOutcome::Consumed;
+                }
+            }
+            SlotEventOutcome::Passed
+        }
+    }
+
+    struct ClickPlugin {
+        row: u16,
+        seen: Arc<Mutex<Vec<(u16, u16)>>>,
+    }
+
+    impl Plugin<()> for ClickPlugin {
+        fn id(&self) -> &str {
+            if self.row == 0 {
+                "click0"
+            } else {
+                "click1"
+            }
+        }
+
+        fn activate(&mut self, api: &mut PluginApi<()>) {
+            api.register_slot(
+                Slot::SIDEBAR,
+                self.row as i32,
+                ClickRow {
+                    row: self.row,
+                    seen: Arc::clone(&self.seen),
+                },
+            );
+        }
+
+        fn deactivate(&mut self) {}
+    }
+
+    #[test]
+    fn click_hits_only_the_target_row_with_local_coordinates() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.register(ClickPlugin {
+            row: 0,
+            seen: Arc::clone(&seen),
+        });
+        host.register(ClickPlugin {
+            row: 1,
+            seen: Arc::clone(&seen),
+        });
+        host.activate_all();
+
+        let area = Rect::new(10, 5, 8, 2);
+        let outcome = host.dispatch_event(
+            Slot::SIDEBAR,
+            &SlotEvent::Click {
+                point: SlotPoint { x: 12, y: 6 },
+            },
+            area,
+            &Theme::dark_default(),
+            &(),
+            |reply| replies.lock().expect("reply lock").push(reply),
+        );
+        assert_eq!(outcome, SlotEventOutcome::Consumed);
+        // Row 1 (second row) is hit; local coordinates are relative to that
+        // row's own area, so y becomes 0 rather than the screen-row offset.
+        assert_eq!(seen.lock().expect("seen lock").as_slice(), &[(2, 0)]);
+        assert_eq!(
+            replies.lock().expect("reply lock").as_slice(),
+            &[SlotReply::RunSlash("row-1".to_string())]
+        );
+    }
+
+    #[test]
+    fn click_outside_all_rows_passes() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.register(ClickPlugin {
+            row: 0,
+            seen: Arc::clone(&seen),
+        });
+        host.activate_all();
+        let area = Rect::new(0, 0, 4, 1);
+        let outcome = host.dispatch_event(
+            Slot::SIDEBAR,
+            &SlotEvent::Click {
+                point: SlotPoint { x: 9, y: 9 },
+            },
+            area,
+            &Theme::dark_default(),
+            &(),
+            |_| {},
+        );
+        assert_eq!(outcome, SlotEventOutcome::Passed);
+        assert!(seen.lock().expect("seen lock").is_empty());
+    }
+
+    #[test]
+    fn pure_render_content_passes_events_through() {
+        struct RenderOnly;
+        impl SlotContent<()> for RenderOnly {
+            fn desired_height(&self, _width: u16, _data: &()) -> u16 {
+                1
+            }
+            fn render(&self, _frame: &mut Frame, _area: Rect, _ctx: &SlotContext<'_, ()>) {}
+        }
+        struct RenderPlugin;
+        impl Plugin<()> for RenderPlugin {
+            fn id(&self) -> &str {
+                "render"
+            }
+            fn activate(&mut self, api: &mut PluginApi<()>) {
+                api.register_slot(Slot::SIDEBAR, 0, RenderOnly);
+            }
+            fn deactivate(&mut self) {}
+        }
+        let mut host = PluginHost::new();
+        host.register(RenderPlugin);
+        host.activate_all();
+        let outcome = host.dispatch_event(
+            Slot::SIDEBAR,
+            &SlotEvent::Key(Key::plain(CKey::Char('a'))),
+            Rect::new(0, 0, 4, 1),
+            &Theme::dark_default(),
+            &(),
+            |_| {},
+        );
+        assert_eq!(outcome, SlotEventOutcome::Passed);
     }
 
     #[test]

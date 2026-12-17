@@ -567,6 +567,7 @@ mod tests {
             slash_argument: String::new(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             when: PluginCliCondition::default(),
         }
     }

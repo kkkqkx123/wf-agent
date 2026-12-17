@@ -218,6 +218,7 @@ impl PluginEngine {
             && manifest.setting_fields.is_empty()
             && manifest.tool_summaries.is_empty()
             && manifest.markdown_rules.is_empty()
+            && manifest.ui_slots.is_empty()
         {
             return Ok(());
         }
@@ -245,6 +246,9 @@ impl PluginEngine {
         }
         for rule in &manifest.markdown_rules {
             registrar.register_markdown_transformer(rule.clone())?;
+        }
+        for slot in &manifest.ui_slots {
+            registrar.register_ui_slot(slot.clone())?;
         }
         Ok(())
     }

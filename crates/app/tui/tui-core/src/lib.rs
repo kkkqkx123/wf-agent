@@ -2,12 +2,14 @@
 
 pub mod anchor;
 pub mod command;
+pub mod command_hooks;
 pub mod copy;
 pub mod dialog;
 pub mod event_dispatch;
 pub mod events;
 pub mod frame_metrics;
 pub mod framer;
+pub mod keybind;
 pub mod keymap;
 pub mod observability;
 pub mod panel_select;

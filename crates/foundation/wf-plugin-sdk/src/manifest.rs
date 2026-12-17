@@ -183,6 +183,10 @@ pub struct PluginManifest {
     /// Inline declarative Markdown rewrite rules (same dual path).
     #[serde(default)]
     pub markdown_rules: Vec<crate::PluginMarkdownRule>,
+    /// Inline declarative UI slot rows (same dual path). The host renders
+    /// the rows; a plugin never supplies a drawing callback.
+    #[serde(default)]
+    pub ui_slots: Vec<crate::PluginSlotContribution>,
     /// Declarative external integration backends. Each entry names one
     /// shared subprocess or endpoint plus the tool prefix exposed for it.
     /// Synced into the contribution manager on activation exactly like

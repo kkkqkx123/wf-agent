@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use wf_plugin_sdk::{
     PluginCliCommand, PluginCompletionSource, PluginIntegrationBackend, PluginManifest,
-    PluginMarkdownRule, PluginSettingField, PluginToolSummary,
+    PluginMarkdownRule, PluginSettingField, PluginSlotContribution, PluginToolSummary,
 };
 
 use crate::error::{CliError, CliResult};
@@ -44,6 +44,7 @@ pub struct LocalPluginScan {
     pub settings: Vec<PluginSettingField>,
     pub tool_summaries: Vec<PluginToolSummary>,
     pub markdown_rules: Vec<PluginMarkdownRule>,
+    pub ui_slots: Vec<PluginSlotContribution>,
     /// Validated external integration backends. Local shells never
     /// execute them; the scan only admits descriptors the server would
     /// admit, so authors catch manifest mistakes without a server round.
@@ -115,6 +116,7 @@ pub fn local_snapshot(scan: &LocalPluginScan) -> wf_types::cli::CliSnapshot {
         settings: scan.settings.iter().map(map_setting_field).collect(),
         tool_summaries: scan.tool_summaries.iter().map(map_tool_summary).collect(),
         markdown_rules: scan.markdown_rules.iter().map(map_markdown_rule).collect(),
+        ui_slots: scan.ui_slots.iter().map(map_ui_slot).collect(),
     }
 }
 
@@ -129,6 +131,13 @@ fn map_command(command: &PluginCliCommand) -> wf_types::cli::CliCommandView {
         slash_argument: command.slash_argument.clone(),
         palette: command.palette,
         key_hint: command.key_hint.clone(),
+        key_binding: command
+            .key_binding
+            .as_ref()
+            .map(|binding| wf_types::cli::CliKeyBinding {
+                key: binding.key.clone(),
+                context: binding.context.clone(),
+            }),
         when: wf_types::cli::CliCommandCondition {
             screens: command.when.screens.clone(),
             roles: command.when.roles.clone(),
@@ -177,6 +186,41 @@ fn map_markdown_rule(rule: &PluginMarkdownRule) -> wf_types::cli::CliMarkdownRul
         pattern: rule.pattern.clone(),
         replacement: rule.replacement.clone(),
         surfaces: rule.surfaces.clone(),
+    }
+}
+
+fn map_ui_slot(slot: &PluginSlotContribution) -> wf_types::cli::CliSlotContribution {
+    wf_types::cli::CliSlotContribution {
+        id: slot.id.clone(),
+        slot: slot.slot.clone(),
+        order: slot.order,
+        rows: slot
+            .rows
+            .iter()
+            .map(|row| match row {
+                wf_plugin_sdk::PluginSlotRow::Title { text } => {
+                    wf_types::cli::CliSlotRow::Title { text: text.clone() }
+                }
+                wf_plugin_sdk::PluginSlotRow::KeyValue { key, value } => {
+                    wf_types::cli::CliSlotRow::KeyValue {
+                        key: key.clone(),
+                        value: value.clone(),
+                    }
+                }
+                wf_plugin_sdk::PluginSlotRow::Progress { label, percent } => {
+                    wf_types::cli::CliSlotRow::Progress {
+                        label: label.clone(),
+                        percent: *percent,
+                    }
+                }
+                wf_plugin_sdk::PluginSlotRow::IconText { icon, text } => {
+                    wf_types::cli::CliSlotRow::IconText {
+                        icon: icon.clone(),
+                        text: text.clone(),
+                    }
+                }
+            })
+            .collect(),
     }
 }
 
@@ -373,7 +417,8 @@ fn collect_manifest(manifest: &PluginManifest, plugin_dir: &Path, scan: &mut Loc
         || !manifest.completion_sources.is_empty()
         || !manifest.setting_fields.is_empty()
         || !manifest.tool_summaries.is_empty()
-        || !manifest.markdown_rules.is_empty();
+        || !manifest.markdown_rules.is_empty()
+        || !manifest.ui_slots.is_empty();
     if has_cli && !manifest.permissions.contains(&PluginPermission::CliUi) {
         scan.notices.push(format!(
             "ignoring CLI contributions in '{}': manifest lacks the cli_ui permission",
@@ -422,6 +467,15 @@ fn collect_manifest(manifest: &PluginManifest, plugin_dir: &Path, scan: &mut Loc
             Ok(()) => scan.markdown_rules.push(rule.clone()),
             Err(e) => scan.notices.push(format!(
                 "ignoring invalid markdown rule in '{}': {e}",
+                plugin_dir.display()
+            )),
+        }
+    }
+    for slot in &manifest.ui_slots {
+        match slot.validate() {
+            Ok(()) => scan.ui_slots.push(slot.clone()),
+            Err(e) => scan.notices.push(format!(
+                "ignoring invalid ui slot in '{}': {e}",
                 plugin_dir.display()
             )),
         }

@@ -1249,6 +1249,10 @@ pub struct RuntimeCommand {
     /// Display-only default key hint; the host keymap always wins.
     #[serde(default)]
     pub key_hint: Option<String>,
+    /// Real key binding the host installs by command id. Absent means the
+    /// plugin declares no key. Distinct from the display-only `key_hint`.
+    #[serde(default)]
+    pub key_binding: Option<wf_types::cli::CliKeyBinding>,
     /// Where this command was declared: machine-local plugins shadow
     /// snapshot entries sharing one id. Absent on older wire payloads,
     /// which always arrived over the snapshot channel.
@@ -1304,6 +1308,7 @@ impl RuntimeCommand {
             slash_argument: view.slash_argument.clone(),
             palette: view.palette,
             key_hint: view.key_hint.clone(),
+            key_binding: view.key_binding.clone(),
             origin,
             when: view.when.clone(),
         })
@@ -2077,6 +2082,7 @@ mod tests {
             slash_argument: "[path]".to_string(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             origin: wf_types::cli::CliCommandOrigin::Snapshot,
             when: wf_types::cli::CliCommandCondition::default(),
         }
@@ -2173,6 +2179,7 @@ mod tests {
             slash_argument: String::new(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             when: wf_types::cli::CliCommandCondition::default(),
         }
     }

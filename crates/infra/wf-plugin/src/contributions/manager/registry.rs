@@ -71,6 +71,9 @@ pub struct ContributionManager {
     pub(crate) tool_summary_registry: Registry<String, Arc<PluginToolSummary>>,
     /// Literal Markdown rewrite rules keyed by rule id.
     pub(crate) markdown_transformer_registry: Registry<String, Arc<PluginMarkdownRule>>,
+    /// Declarative UI slot content keyed by `id`. Rows are literal text the
+    /// host renders; plugins never supply a drawing callback.
+    pub(crate) ui_slot_registry: Registry<String, Arc<PluginSlotContribution>>,
 }
 
 impl Default for ContributionManager {
@@ -115,6 +118,7 @@ impl ContributionManager {
             setting_field_registry: Registry::new(),
             tool_summary_registry: Registry::new(),
             markdown_transformer_registry: Registry::new(),
+            ui_slot_registry: Registry::new(),
         }
     }
 
@@ -184,6 +188,7 @@ impl ContributionManager {
         self.tool_summary_registry.unregister_by_plugin(plugin_id);
         self.markdown_transformer_registry
             .unregister_by_plugin(plugin_id);
+        self.ui_slot_registry.unregister_by_plugin(plugin_id);
     }
 
     // --- Event handler queries (core) ---

@@ -156,4 +156,7 @@ pub trait ContributionRegistrar {
     fn register_tool_summary(&mut self, summary: PluginToolSummary) -> PluginResult<()>;
     /// Register one literal Markdown rewrite rule. `rule.id` is the key.
     fn register_markdown_transformer(&mut self, rule: PluginMarkdownRule) -> PluginResult<()>;
+    /// Register declarative structured rows for one UI slot.
+    /// `contribution.id` is the registry key; the host renders the rows.
+    fn register_ui_slot(&mut self, contribution: PluginSlotContribution) -> PluginResult<()>;
 }

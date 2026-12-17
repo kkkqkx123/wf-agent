@@ -25,6 +25,60 @@ pub enum CliCommandOrigin {
     Local,
 }
 
+/// A real, host-applicable key binding contributed by a plugin command.
+///
+/// Distinct from the display-only [`CliCommandView::key_hint`]: a valid
+/// binding is installed into the host keymap override layer by command id.
+/// The chord stays a literal string on the wire; parsing and conflict
+/// resolution belong to the host, so a snapshot can never bind a key the
+/// host does not understand.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct CliKeyBinding {
+    /// Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`.
+    pub key: String,
+    /// Keymap context name. Absent or `global` targets the global layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+}
+
+/// One structured row a plugin contributes to a UI slot.
+///
+/// Rows carry no code and no expressions: the host renders them, so a
+/// hostile snapshot can at most change wording, never draw or run code.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CliSlotRow {
+    /// Heading row.
+    Title { text: String },
+    /// Label followed by a value.
+    KeyValue { key: String, value: String },
+    /// Deterministic progress row; `percent` is clamped to `0..=100` by the host.
+    Progress { label: String, percent: u8 },
+    /// Icon glyph followed by a text label.
+    IconText { icon: String, text: String },
+}
+
+/// A plugin's declarative content for one named UI slot.
+///
+/// `id` is the registry key; activation registers the rows into the slot
+/// named by `slot` and deactivation removes exactly that id.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct CliSlotContribution {
+    /// Stable registry key (`<plugin>.<name>`).
+    pub id: String,
+    /// Slot name the host renders into (e.g. `sidebar`).
+    pub slot: String,
+    /// Stacking order within the slot; ties break by registration sequence.
+    #[serde(default)]
+    pub order: i32,
+    /// Structured rows the host renders top to bottom.
+    #[serde(default)]
+    pub rows: Vec<CliSlotRow>,
+}
+
 /// Applicability condition of a snapshot command. Carried for fidelity;
 /// shells ignore it until host-side condition evaluation lands.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,6 +127,10 @@ pub struct CliCommandView {
     /// Display-only default key hint; the host keymap always wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_hint: Option<String>,
+    /// Real key binding the host installs by command id; absent means the
+    /// plugin declares no key. Distinct from the display-only `key_hint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_binding: Option<CliKeyBinding>,
     /// Applicability condition evaluated by the host (ignored for now).
     #[serde(default)]
     pub when: CliCommandCondition,
@@ -167,6 +225,9 @@ pub struct CliSnapshot {
     pub settings: Vec<CliSettingField>,
     pub tool_summaries: Vec<CliToolSummary>,
     pub markdown_rules: Vec<CliMarkdownRule>,
+    /// Declarative UI slot content contributed by runtime plugins.
+    #[serde(default)]
+    pub ui_slots: Vec<CliSlotContribution>,
 }
 
 impl CliSnapshot {
@@ -183,6 +244,7 @@ impl CliSnapshot {
             && self.settings.is_empty()
             && self.tool_summaries.is_empty()
             && self.markdown_rules.is_empty()
+            && self.ui_slots.is_empty()
     }
 }
 
@@ -211,6 +273,7 @@ mod tests {
                 slash_argument: String::new(),
                 palette: true,
                 key_hint: None,
+                key_binding: None,
                 when: CliCommandCondition::default(),
             }],
             completions: vec![CliCompletionSource {
@@ -239,6 +302,20 @@ mod tests {
                 replacement: "ticket".to_string(),
                 surfaces: Vec::new(),
             }],
+            ui_slots: vec![CliSlotContribution {
+                id: "review.status".to_string(),
+                slot: "footer.extension".to_string(),
+                order: 10,
+                rows: vec![
+                    CliSlotRow::Title {
+                        text: "Review".to_string(),
+                    },
+                    CliSlotRow::Progress {
+                        label: "done".to_string(),
+                        percent: 50,
+                    },
+                ],
+            }],
         };
         let text = serde_json::to_string(&snapshot).expect("serializes");
         let back: CliSnapshot = serde_json::from_str(&text).expect("deserializes");
@@ -259,6 +336,68 @@ mod tests {
         assert!(view.slash_aliases.is_empty());
         assert!(view.palette);
         assert_eq!(view.key_hint, None);
+        assert_eq!(view.key_binding, None);
+    }
+
+    #[test]
+    fn key_binding_and_ui_slots_survive_a_round_trip() {
+        let mut snapshot = CliSnapshot::empty();
+        snapshot.commands.push(CliCommandView {
+            id: "review.run".to_string(),
+            title: "Run review".to_string(),
+            group: "Review".to_string(),
+            description: "Review the diff".to_string(),
+            slash_name: Some("review".to_string()),
+            slash_aliases: Vec::new(),
+            slash_argument: String::new(),
+            palette: true,
+            key_hint: Some("Ctrl-R".to_string()),
+            key_binding: Some(CliKeyBinding {
+                key: "ctrl+r".to_string(),
+                context: Some("global".to_string()),
+            }),
+            when: CliCommandCondition::default(),
+        });
+        snapshot.ui_slots.push(CliSlotContribution {
+            id: "review.status".to_string(),
+            slot: "footer.main".to_string(),
+            order: -1,
+            rows: vec![
+                CliSlotRow::KeyValue {
+                    key: "files".to_string(),
+                    value: "3".to_string(),
+                },
+                CliSlotRow::IconText {
+                    icon: "ok".to_string(),
+                    text: "ready".to_string(),
+                },
+            ],
+        });
+        let text = serde_json::to_string(&snapshot).expect("serializes");
+        let back: CliSnapshot = serde_json::from_str(&text).expect("deserializes");
+        assert_eq!(snapshot, back);
+        let binding = back.commands[0]
+            .key_binding
+            .as_ref()
+            .expect("binding carried");
+        assert_eq!(binding.key, "ctrl+r");
+        assert_eq!(binding.context.as_deref(), Some("global"));
+        assert_eq!(back.ui_slots[0].rows.len(), 2);
+    }
+
+    #[test]
+    fn ui_slots_are_part_of_the_empty_check() {
+        let mut snapshot = CliSnapshot::empty();
+        assert!(snapshot.is_empty());
+        snapshot.ui_slots.push(CliSlotContribution {
+            id: "p.status".to_string(),
+            slot: "notice".to_string(),
+            order: 0,
+            rows: vec![CliSlotRow::Title {
+                text: "hello".to_string(),
+            }],
+        });
+        assert!(!snapshot.is_empty());
     }
 
     #[test]

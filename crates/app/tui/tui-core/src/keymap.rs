@@ -146,6 +146,105 @@ pub fn normalize_key(key: Key, is_macos: bool) -> Key {
     key
 }
 
+/// Parse a chord description such as `ctrl+k`, `alt+shift+s`, `esc` or a
+/// single `g` into a [`Key`]. Mirrors the config crate's chord vocabulary
+/// so snapshot and settings declarations share one wire format; unknown
+/// keys and repeated modifiers are rejected rather than silently bound.
+pub fn parse_chord(description: &str) -> Option<Key> {
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut code: Option<CKey> = None;
+    for raw in description.split('+') {
+        let token = raw.trim();
+        if token.is_empty() {
+            return None;
+        }
+        let lower = token.to_ascii_lowercase();
+        match lower.as_str() {
+            "ctrl" | "control" => {
+                if ctrl {
+                    return None;
+                }
+                ctrl = true;
+            }
+            "alt" | "option" => {
+                if alt {
+                    return None;
+                }
+                alt = true;
+            }
+            "shift" => {
+                if shift {
+                    return None;
+                }
+                shift = true;
+            }
+            _ => {
+                if code.is_some() {
+                    return None;
+                }
+                let parsed = match lower.as_str() {
+                    "enter" => CKey::Enter,
+                    "esc" => CKey::Esc,
+                    "tab" => CKey::Tab,
+                    "up" => CKey::Up,
+                    "down" => CKey::Down,
+                    "left" => CKey::Left,
+                    "right" => CKey::Right,
+                    "home" => CKey::Home,
+                    "end" => CKey::End,
+                    "pageup" => CKey::PageUp,
+                    "pagedown" => CKey::PageDown,
+                    "backspace" => CKey::Backspace,
+                    "delete" => CKey::Delete,
+                    "space" => CKey::Char(' '),
+                    other => {
+                        let mut chars = other.chars();
+                        let first = chars.next()?;
+                        if chars.next().is_some() {
+                            return None;
+                        }
+                        CKey::Char(first)
+                    }
+                };
+                code = Some(parsed);
+            }
+        }
+    }
+    Some(Key {
+        code: code?,
+        ctrl,
+        alt,
+        shift,
+    })
+}
+
+/// Parse a keymap context name used by settings and snapshot declarations.
+/// Absent or `global` maps to the global layer.
+pub fn parse_context(name: Option<&str>) -> Option<KeymapContext> {
+    Some(
+        match name
+            .unwrap_or("global")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "global" => KeymapContext::Global,
+            "list" => KeymapContext::List,
+            "detail" => KeymapContext::Detail,
+            "chat" => KeymapContext::Chat,
+            "input" => KeymapContext::Input,
+            "modal" => KeymapContext::Modal,
+            "composer" => KeymapContext::Composer,
+            "panel" => KeymapContext::Panel,
+            "approval" => KeymapContext::Approval,
+            "question" => KeymapContext::Question,
+            _ => return None,
+        },
+    )
+}
+
 /// The abstract action a key may trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyAction {
@@ -499,12 +598,15 @@ mod tests {
             Some(Clear)
         );
         assert_eq!(
-            km.resolve_action(ctx, Key {
-                code: CKey::Char('U'),
-                ctrl: true,
-                alt: false,
-                shift: true,
-            }),
+            km.resolve_action(
+                ctx,
+                Key {
+                    code: CKey::Char('U'),
+                    ctrl: true,
+                    alt: false,
+                    shift: true,
+                }
+            ),
             Some(ClearAll)
         );
     }
@@ -708,6 +810,41 @@ mod tests {
         assert_eq!(normalize_key(plain, true), plain);
         let modified = Key::ctrl(CKey::Char('å'));
         assert_eq!(normalize_key(modified, true), modified);
+    }
+
+    #[test]
+    fn parse_chord_accepts_named_and_modified_keys() {
+        assert_eq!(parse_chord("ctrl+k"), Some(Key::ctrl(CKey::Char('k'))));
+        assert_eq!(
+            parse_chord("alt+shift+s"),
+            Some(Key {
+                code: CKey::Char('s'),
+                ctrl: false,
+                alt: true,
+                shift: true,
+            })
+        );
+        assert_eq!(parse_chord("esc"), Some(Key::plain(Esc)));
+        assert_eq!(parse_chord("g"), Some(Key::plain(CKey::Char('g'))));
+        assert_eq!(parse_chord("space"), Some(Key::plain(CKey::Char(' '))));
+    }
+
+    #[test]
+    fn parse_chord_rejects_ambiguity() {
+        for text in ["", "ctrl", "ctrl+ctrl+k", "a+b", "ctrl++k", "f13"] {
+            assert_eq!(parse_chord(text), Option::None, "chord: {text}");
+        }
+    }
+
+    #[test]
+    fn parse_context_defaults_to_global_and_rejects_unknown() {
+        assert_eq!(parse_context(Option::None), Some(KeymapContext::Global));
+        assert_eq!(parse_context(Some("Global")), Some(KeymapContext::Global));
+        assert_eq!(
+            parse_context(Some("composer")),
+            Some(KeymapContext::Composer)
+        );
+        assert_eq!(parse_context(Some("bogus")), Option::None);
     }
 
     #[test]

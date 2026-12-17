@@ -21,11 +21,12 @@ pub use contributions::{
     PluginAuthPrompt, PluginChunkSplitter, PluginCliCommand, PluginCliCondition,
     PluginCompletionItem, PluginCompletionSource, PluginEvalJudge, PluginEventData,
     PluginEventHandler, PluginExecutionContext, PluginIntegrationBackend,
-    PluginIntegrationTransport, PluginLlmAuth, PluginLlmCodec, PluginLlmImages,
+    PluginIntegrationTransport, PluginKeyBinding, PluginLlmAuth, PluginLlmCodec, PluginLlmImages,
     PluginLoginChallenge, PluginLoginStep, PluginMarkdownRule, PluginMetadataExtractor,
     PluginMiddlewareHandler, PluginNodeHandler, PluginNodeResult, PluginPostprocessor,
-    PluginRouteSelector, PluginSettingField, PluginTextAnalyzer, PluginToolContext,
-    PluginToolExecutor, PluginToolResult, PluginToolSummary, PluginVectorEncoding,
+    PluginRouteSelector, PluginSettingField, PluginSlotContribution, PluginSlotRow,
+    PluginTextAnalyzer, PluginToolContext, PluginToolExecutor, PluginToolResult, PluginToolSummary,
+    PluginVectorEncoding,
 };
 pub use error::{PluginError, PluginResult};
 pub use manifest::{

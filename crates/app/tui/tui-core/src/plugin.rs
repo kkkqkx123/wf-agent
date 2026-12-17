@@ -15,10 +15,14 @@
 pub mod api;
 pub mod host;
 pub mod slot;
+pub mod structured;
 
 pub use api::PluginApi;
 pub use host::{PluginHandle, PluginHost};
-pub use slot::{FnSlot, Slot, SlotContent, SlotContext};
+pub use slot::{
+    FnEventSlot, FnSlot, Slot, SlotContent, SlotContext, SlotEvent, SlotEventOutcome, SlotPoint,
+    SlotReply,
+};
 
 /// A UI extension unit, parameterized by the per-frame slot payload `D`.
 ///

@@ -4,6 +4,49 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 use tui_style::theme::Theme;
 
+use crate::keymap::Key;
+
+/// Slot-local pointer position, relative to the content's assigned area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotPoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+/// An input event delivered to slot content. Coordinates are relative to
+/// the slot's area so a plugin can hit-test its own interactive elements
+/// without knowing where the slot sits on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotEvent {
+    /// A key press while the slot is the event target.
+    Key(Key),
+    /// A pointer click at a position relative to the slot area.
+    Click { point: SlotPoint },
+}
+
+/// Whether a slot consumed an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotEventOutcome {
+    /// The plugin handled the event; stop propagation to builtin paths.
+    Consumed,
+    /// The plugin ignored the event; continue normal dispatch.
+    Passed,
+}
+
+/// A request a slot sends back to the host instead of mutating app state
+/// directly. Slots never hold the application state: every side effect
+/// travels through this reply channel, matching the "plugins work off
+/// recorded contributions" ownership model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotReply {
+    /// Ask the host to run a slash command.
+    RunSlash(String),
+    /// Ask the host for a full redraw.
+    RequestRedraw,
+    /// Ask the host to write a notice.
+    Notify(String),
+}
+
 /// A named UI region plugins may contribute content to.
 ///
 /// Slots are string-named rather than an enum so a new region needs no change
@@ -87,6 +130,21 @@ pub trait SlotContent<D>: Send + Sync {
 
     /// Paint into `area`.
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &SlotContext<'_, D>);
+
+    /// Optionally react to an input event. The default is a no-op that
+    /// passes the event through, so pure-render plugins need no change.
+    /// `area` is the region this content occupies; `event` carries
+    /// coordinates relative to it. Side effects go through `reply`, never
+    /// by borrowing application state.
+    fn handle_event(
+        &self,
+        _event: &SlotEvent,
+        _area: Rect,
+        _ctx: &SlotContext<'_, D>,
+        _reply: &mut dyn FnMut(SlotReply),
+    ) -> SlotEventOutcome {
+        SlotEventOutcome::Passed
+    }
 }
 
 /// Adapter turning a height callback and a render callback into
@@ -113,5 +171,48 @@ where
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &SlotContext<'_, D>) {
         (self.render)(frame, area, ctx)
+    }
+}
+
+/// Adapter that adds optional event handling to a callback-based slot.
+/// Useful for plugins that render interactive rows without a dedicated type.
+pub struct FnEventSlot<H, R, E> {
+    inner: FnSlot<H, R>,
+    event: E,
+}
+
+impl<H, R, E> FnEventSlot<H, R, E> {
+    pub fn new(height: H, render: R, event: E) -> Self {
+        Self {
+            inner: FnSlot::new(height, render),
+            event,
+        }
+    }
+}
+
+impl<D, H, R, E> SlotContent<D> for FnEventSlot<H, R, E>
+where
+    H: Fn(u16, &D) -> u16 + Send + Sync,
+    R: Fn(&mut Frame, Rect, &SlotContext<'_, D>) + Send + Sync,
+    E: Fn(&SlotEvent, Rect, &SlotContext<'_, D>, &mut dyn FnMut(SlotReply)) -> SlotEventOutcome
+        + Send
+        + Sync,
+{
+    fn desired_height(&self, width: u16, data: &D) -> u16 {
+        self.inner.desired_height(width, data)
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &SlotContext<'_, D>) {
+        self.inner.render(frame, area, ctx)
+    }
+
+    fn handle_event(
+        &self,
+        event: &SlotEvent,
+        area: Rect,
+        ctx: &SlotContext<'_, D>,
+        reply: &mut dyn FnMut(SlotReply),
+    ) -> SlotEventOutcome {
+        (self.event)(event, area, ctx, reply)
     }
 }

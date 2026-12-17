@@ -74,6 +74,79 @@ pub struct PluginCliCondition {
     pub hide_when_overlay: bool,
 }
 
+/// A real key binding a plugin declares for one of its commands. Unlike the
+/// display-only `key_hint`, the host installs this into the keymap override
+/// layer by command id. Modifiers are lowercase and the base key is either
+/// a named key (`enter`, `esc`, ...) or a single character; the host parses
+/// the chord string and rejects anything it cannot route.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginKeyBinding {
+    /// Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`.
+    pub key: String,
+    /// Keymap context name; absent or `global` targets the global layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+}
+
+impl PluginKeyBinding {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut base_count = 0usize;
+        let mut ctrl = false;
+        let mut alt = false;
+        let mut shift = false;
+        for token in self.key.split('+').map(str::trim) {
+            if token.is_empty() {
+                return Err("key binding has an empty chord token".to_string());
+            }
+            let lower = token.to_ascii_lowercase();
+            let modifier = match lower.as_str() {
+                "ctrl" | "control" => Some(&mut ctrl),
+                "alt" | "option" => Some(&mut alt),
+                "shift" => Some(&mut shift),
+                _ => None,
+            };
+            if let Some(flag) = modifier {
+                if *flag {
+                    return Err(format!("key binding repeats modifier '{lower}'"));
+                }
+                *flag = true;
+                continue;
+            }
+            base_count += 1;
+            let chars: Vec<char> = token.chars().collect();
+            if chars.len() != 1 && !is_named_key(&lower) {
+                return Err(format!("key binding has an unknown base key '{token}'"));
+            }
+        }
+        if base_count != 1 {
+            return Err("key binding needs exactly one base key".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Named keys accepted as a chord base, mirroring the host chord parser.
+const NAMED_KEYS: &[&str] = &[
+    "enter",
+    "esc",
+    "tab",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "backspace",
+    "delete",
+    "space",
+];
+
+fn is_named_key(value: &str) -> bool {
+    NAMED_KEYS.contains(&value)
+}
+
 /// One user-facing command contributed by a plugin: slash entry, palette
 /// row and help line share this definition. The plugin id owns the
 /// namespace: two plugins registering one id is a conflict, never an
@@ -106,6 +179,10 @@ pub struct PluginCliCommand {
     /// and launcher-owned keys are never granted through this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_hint: Option<String>,
+    /// Real key binding the host installs by command id; absent means the
+    /// plugin declares no key. Distinct from the display-only `key_hint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_binding: Option<PluginKeyBinding>,
     /// Applicability condition evaluated by the host.
     #[serde(default)]
     pub when: PluginCliCondition,
@@ -151,6 +228,14 @@ impl PluginCliCommand {
         for alias in &self.slash_aliases {
             check_slash_spelling(&self.id, alias)?;
         }
+        if let Some(binding) = &self.key_binding {
+            binding.validate().map_err(|err| {
+                format!(
+                    "cli-command '{}' has an invalid key binding: {err}",
+                    self.id
+                )
+            })?;
+        }
         Ok(())
     }
 }
@@ -165,6 +250,74 @@ fn check_slash_spelling(id: &str, name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// One structured row in a declarative UI slot contribution.
+///
+/// Rows are literal text the host renders; the plugin never supplies a
+/// drawing callback, so a sandboxed plugin gains no rendering surface.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginSlotRow {
+    /// Heading row.
+    Title { text: String },
+    /// Label followed by a value.
+    KeyValue { key: String, value: String },
+    /// Deterministic progress row; `percent` is clamped to `0..=100` by the host.
+    Progress { label: String, percent: u8 },
+    /// Icon glyph followed by a text label.
+    IconText { icon: String, text: String },
+}
+
+/// A plugin's declarative content for one named UI slot.
+///
+/// Mirrors the snapshot wire shape field for field. Activation registers
+/// `rows` into `slot` at `order`; deactivation removes exactly this `id`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginSlotContribution {
+    /// Stable registry key (`<plugin>.<name>`).
+    pub id: String,
+    /// Slot name the host renders into (e.g. `sidebar`).
+    pub slot: String,
+    /// Stacking order within the slot.
+    #[serde(default)]
+    pub order: i32,
+    /// Structured rows the host renders top to bottom.
+    #[serde(default)]
+    pub rows: Vec<PluginSlotRow>,
+}
+
+impl PluginSlotContribution {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.id.chars().any(char::is_whitespace) {
+            return Err("ui-slot id must be a non-empty bare word".to_string());
+        }
+        if !self.id.contains('.') {
+            return Err(format!(
+                "ui-slot id '{}' must look like '<plugin>.<name>'",
+                self.id
+            ));
+        }
+        if self.slot.trim().is_empty() {
+            return Err(format!("ui-slot '{}' needs a slot name", self.id));
+        }
+        for row in &self.rows {
+            let empty = match row {
+                PluginSlotRow::Title { text } => text.trim().is_empty(),
+                PluginSlotRow::KeyValue { key, value } => {
+                    key.trim().is_empty() && value.trim().is_empty()
+                }
+                PluginSlotRow::Progress { label, .. } => label.trim().is_empty(),
+                PluginSlotRow::IconText { icon, text } => {
+                    icon.trim().is_empty() && text.trim().is_empty()
+                }
+            };
+            if empty {
+                return Err(format!("ui-slot '{}' has an empty row", self.id));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One completion source contributed by a plugin: a set of trigger
@@ -1175,6 +1328,7 @@ mod tests {
             slash_argument: "[path]".to_string(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             when: PluginCliCondition::default(),
         }
     }
@@ -1182,6 +1336,72 @@ mod tests {
     #[test]
     fn cli_command_accepts_a_routable_definition() {
         assert!(cli_command().validate().is_ok());
+    }
+
+    #[test]
+    fn plugin_key_binding_accepts_chords_and_rejects_bad_ones() {
+        for chord in ["ctrl+k", "alt+shift+s", "g", "esc", "control+r"] {
+            assert!(
+                PluginKeyBinding {
+                    key: chord.to_string(),
+                    context: None,
+                }
+                .validate()
+                .is_ok(),
+                "chord: {chord}"
+            );
+        }
+        for chord in ["", "ctrl", "ctrl+ctrl+k", "a+b", "ctrl++k"] {
+            assert!(
+                PluginKeyBinding {
+                    key: chord.to_string(),
+                    context: Some("global".to_string()),
+                }
+                .validate()
+                .is_err(),
+                "chord: {chord}"
+            );
+        }
+        let mut command = cli_command();
+        command.key_binding = Some(PluginKeyBinding {
+            key: "ctrl+k".to_string(),
+            context: Some("global".to_string()),
+        });
+        assert!(command.validate().is_ok());
+        command.key_binding = Some(PluginKeyBinding {
+            key: "nonsense++".to_string(),
+            context: None,
+        });
+        assert!(command.validate().is_err());
+    }
+
+    #[test]
+    fn plugin_slot_contribution_validates_rows() {
+        let slot = PluginSlotContribution {
+            id: "review.status".to_string(),
+            slot: "footer.main".to_string(),
+            order: 0,
+            rows: vec![
+                PluginSlotRow::Title {
+                    text: "Review".to_string(),
+                },
+                PluginSlotRow::Progress {
+                    label: "done".to_string(),
+                    percent: 80,
+                },
+            ],
+        };
+        assert!(slot.validate().is_ok());
+        let mut bad = slot;
+        bad.id = "nodottedname".to_string();
+        assert!(bad.validate().is_err());
+        bad = PluginSlotContribution {
+            id: "review.status".to_string(),
+            slot: String::new(),
+            order: 0,
+            rows: Vec::new(),
+        };
+        assert!(bad.validate().is_err());
     }
 
     #[test]

@@ -15,7 +15,11 @@ pub(crate) fn build_cli_snapshot(manager: &ContributionManager) -> wf_types::cli
             slash_aliases: command.slash_aliases,
             slash_argument: command.slash_argument,
             palette: command.palette,
-            key_hint: command.key_hint,
+            key_hint: command.key_hint.clone(),
+            key_binding: command.key_binding.map(|binding| CliKeyBinding {
+                key: binding.key,
+                context: binding.context,
+            }),
             when: CliCommandCondition {
                 screens: command.when.screens,
                 roles: command.when.roles,
@@ -75,6 +79,32 @@ pub(crate) fn build_cli_snapshot(manager: &ContributionManager) -> wf_types::cli
         })
         .collect();
     markdown_rules.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut ui_slots: Vec<CliSlotContribution> = manager
+        .ui_slot_snapshot()
+        .into_iter()
+        .map(|slot| CliSlotContribution {
+            id: slot.id,
+            slot: slot.slot,
+            order: slot.order,
+            rows: slot
+                .rows
+                .into_iter()
+                .map(|row| match row {
+                    wf_plugin::PluginSlotRow::Title { text } => CliSlotRow::Title { text },
+                    wf_plugin::PluginSlotRow::KeyValue { key, value } => {
+                        CliSlotRow::KeyValue { key, value }
+                    }
+                    wf_plugin::PluginSlotRow::Progress { label, percent } => {
+                        CliSlotRow::Progress { label, percent }
+                    }
+                    wf_plugin::PluginSlotRow::IconText { icon, text } => {
+                        CliSlotRow::IconText { icon, text }
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    ui_slots.sort_by(|a, b| a.id.cmp(&b.id));
     let mut hasher = blake3::Hasher::new();
     for command in &commands {
         hasher.update(b"cli-command\0");
@@ -101,6 +131,11 @@ pub(crate) fn build_cli_snapshot(manager: &ContributionManager) -> wf_types::cli
         hasher.update(rule.id.as_bytes());
         hasher.update(b"\0");
     }
+    for slot in &ui_slots {
+        hasher.update(b"ui-slot\0");
+        hasher.update(slot.id.as_bytes());
+        hasher.update(b"\0");
+    }
     let digest = hasher.finalize();
     let mut revision_bytes = [0u8; 8];
     revision_bytes.copy_from_slice(&digest.as_bytes()[..8]);
@@ -111,6 +146,7 @@ pub(crate) fn build_cli_snapshot(manager: &ContributionManager) -> wf_types::cli
         settings,
         tool_summaries,
         markdown_rules,
+        ui_slots,
     }
 }
 
@@ -134,6 +170,7 @@ mod tests {
             slash_argument: String::new(),
             palette: true,
             key_hint: None,
+            key_binding: None,
             when: wf_plugin::PluginCliCondition::default(),
         }
     }

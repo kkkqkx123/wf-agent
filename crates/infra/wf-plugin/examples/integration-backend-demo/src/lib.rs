@@ -68,6 +68,7 @@ impl WfNativePlugin for IntegrationBackendDemo {
             setting_fields: vec![],
             tool_summaries: vec![],
             markdown_rules: vec![],
+            ui_slots: vec![],
             integration_backends: vec![Self::backend()],
             wasm: None,
             lua: None,

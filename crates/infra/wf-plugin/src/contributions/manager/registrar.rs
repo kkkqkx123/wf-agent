@@ -502,6 +502,22 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             .register(key, plugin_id, Arc::new(rule));
         Ok(())
     }
+    fn register_ui_slot(&mut self, contribution: PluginSlotContribution) -> PluginResult<()> {
+        let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        if let Err(message) = contribution.validate() {
+            return Err(PluginError::InvalidContribution { plugin_id, message });
+        }
+        let key = contribution.id.clone();
+        self.validate(&plugin_id, ContributionType::UiSlot, &key)?;
+        self.manager
+            .check_conflict(ContributionType::UiSlot.as_str(), &key, || {
+                self.manager.ui_slot_registry.get_owner(&key)
+            })?;
+        self.manager
+            .ui_slot_registry
+            .register(key, plugin_id, Arc::new(contribution));
+        Ok(())
+    }
     fn register_middleware(
         &mut self,
         phase: MiddlewarePhase,

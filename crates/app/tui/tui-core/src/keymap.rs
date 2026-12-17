@@ -226,7 +226,7 @@ pub enum KeymapContext {
     Chat,
     Input,
     Modal,
-    /// Single-line prompt composer (TUI footer prompt view, inline form).
+    /// Single-line prompt composer (TUI footer prompt view).
     Composer,
     /// Selection panels: model / skill / queued prompts.
     Panel,

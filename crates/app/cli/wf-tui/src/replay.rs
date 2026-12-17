@@ -195,7 +195,8 @@ pub struct ReplayPage {
 /// `before_timestamp = None` returns the most recent `limit` records (the
 /// tail the user sees first). Each older page is fetched by passing the
 /// previous page's [`ReplayPage::next_before`] as the cursor. The full
-/// loader [`replay_scrollack`] stays available for the TUI inline mode and tests.
+/// loader [`replay_scrollack`] remains as the fallback for history that
+/// cannot be paged, and for tests.
 pub async fn replay_scrollack_page(
     client: &WfClient,
     session_id: &str,

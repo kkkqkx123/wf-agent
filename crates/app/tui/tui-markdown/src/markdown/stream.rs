@@ -215,9 +215,9 @@ impl MarkdownStream {
         self.frame_for_boundary(boundary)
     }
 
-    /// Full accumulated source buffer (for whole-buffer renderers such as
-    /// the headless renderer, which re-render and diff instead of consuming
-    /// the committed/streaming split).
+    /// Full accumulated source buffer (for consumers that need the whole
+    /// buffer and re-render it instead of consuming the
+    /// committed/streaming split).
     pub fn source(&self) -> &str {
         &self.buffer
     }
@@ -252,8 +252,8 @@ impl MarkdownStream {
 
     /// Source bytes in `[from, to)` of the cumulative buffer (`to` clamped
     /// to the end). Consumers that track their own settlement frontier
-    /// (the TUI inline scrollback cover) use this to flush the exact remaining
-    /// span at a finalize boundary.
+    /// (the interactive session's scrollback cover) use this to flush the
+    /// exact remaining span at a finalize boundary.
     pub fn range_text(&self, from: usize, to: usize) -> &str {
         let len = self.buffer.len();
         &self.buffer[from.min(len)..to.min(len)]
@@ -271,8 +271,9 @@ impl MarkdownStream {
 
     /// Close the stream. Only bytes never delivered in any earlier frame are
     /// returned — previously streamed bytes belong to the consumer's
-    /// streaming view, which the consumer settles itself (the inline form flushes its
-    /// scrollback span via [`Self::range_text`] before finishing). Never
+    /// streaming view, which the consumer settles itself (the interactive
+    /// session flushes its scrollback span via [`Self::range_text`] before
+    /// finishing). Never
     /// re-emits, never drops.
     pub fn finish(&mut self) -> MarkdownFrame {
         let committed = self.buffer[self.streamed_upto.min(self.buffer.len())..].to_string();

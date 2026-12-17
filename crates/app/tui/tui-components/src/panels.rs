@@ -1,4 +1,4 @@
-//! Selection panels for the inline footer prompt view: the `/` command
+//! Selection panels for the footer prompt view: the `/` command
 //! palette plus the model / skill / queued-prompt panels.
 //!
 //! Every panel wraps a [`crate::select::SelectList`] (grouped scrolling list) and stays

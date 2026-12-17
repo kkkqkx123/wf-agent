@@ -35,7 +35,9 @@ impl TerminalModes {
         keyboard_enhancement: false,
     };
 
-    /// Typical TUI inline session: inline viewport, no alt screen.
+    /// No-alt-screen preset: raw mode without the alternate screen. The
+    /// interactive session itself runs [`Self::TUI`]; this preset serves
+    /// `debug-terminal` without `--alt-screen` and the guard tests.
     /// Input capabilities stay off so the byte behavior matches the legacy
     /// baseline; callers opt in via [`Self::with_input_modes`].
     pub const INLINE: Self = Self {

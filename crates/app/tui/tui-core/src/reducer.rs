@@ -1,5 +1,5 @@
-//! Event reduction kernel shared by the wf-tui view layouts (the inline
-//! footer prompt view and the full-screen TUI).
+//! Event reduction kernel for the wf-tui interactive session views
+//! (the footer prompt view and the full-screen screens).
 //!
 //! `Vec<ExecutionStreamEvent>` → `SessionCommit[] + FooterState` as pure
 //! functions. The input is the client↔kernel stream protocol defined in
@@ -23,7 +23,8 @@ use wf_types::events::ExecutionStreamEvent;
 /// Grouping key for a commit: `execution_id + iteration + tool_call_id`.
 ///
 /// Tool events carry the tool call id; everything else uses `None`.
-/// (the TUI inline form) uses the same key to group commits into scrollback blocks.
+/// The interactive session uses the same key to group commits into
+/// scrollback blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitGroup {
     pub execution_id: String,
@@ -37,7 +38,7 @@ pub struct CommitGroup {
 /// `AssistantText` groups all `LlmDelta` chunks of an iteration (frame
 /// batched); tool lifecycle pairs produce `ToolStart`/`ToolEnd`; iteration
 /// boundaries and terminal events map one-to-one. `User` is reserved for
-/// callers that inject the user message explicitly (TUI inline form) — it is never
+/// callers that inject the user message explicitly (the session layer) — it is never
 /// derived from events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionCommit {
@@ -133,7 +134,7 @@ pub struct ActiveSubAgent {
     pub activity: Option<String>,
 }
 
-/// Pure footer state consumed by the TUI footer prompt view (inline form). Maintained
+/// Pure footer state consumed by the TUI footer prompt view. Maintained
 /// incrementally by the reduction pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FooterState {

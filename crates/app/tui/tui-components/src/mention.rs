@@ -1,4 +1,4 @@
-//! Mention parsing for the TUI footer composer (inline form): `@` file /
+//! Mention parsing for the TUI footer composer: `@` file /
 //! directory / skill / workflow / tool / script / resource / agent mentions.
 //!
 //! The composer highlights mentions as intervals `Vec<(Range<usize>, MentionKind)>`

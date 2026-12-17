@@ -153,7 +153,7 @@ pub enum PanelState {
     Auth(AuthPanel),
 }
 
-/// The TUI footer prompt view component (inline form). Pure data:
+/// The TUI footer prompt view component. Pure data:
 /// rendering and height math only.
 #[derive(Debug, Clone)]
 pub struct Footer {

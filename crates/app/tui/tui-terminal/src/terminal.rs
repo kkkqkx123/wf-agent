@@ -1,5 +1,4 @@
-//! Terminal interaction facilities shared by the TUI inline and full-screen
-//! forms.
+//! Terminal interaction facilities for the full-screen TUI session.
 //!
 //! This module re-exports from focused sub-modules:
 //! - Mode state machine and presets (`TerminalModes`)

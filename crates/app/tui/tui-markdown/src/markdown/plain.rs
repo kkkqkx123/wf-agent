@@ -3,7 +3,7 @@
 //! Strips inline markup and maps block structure to line-level output — no
 //! styling (that belongs to [`crate::markdown::styled`]) and no streaming
 //! state (that belongs to [`crate::markdown::stream`]). Used as the
-//! finalize-time correctness backstop and by the headless renderer.
+//! finalize-time correctness backstop for streaming renders.
 
 use pulldown_cmark::{Event, Parser, Tag};
 

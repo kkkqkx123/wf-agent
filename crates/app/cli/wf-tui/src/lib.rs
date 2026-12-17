@@ -99,7 +99,7 @@ async fn run_interactive(
             resolved.cli_mode
         )));
     }
-    warn_mini_only_flags(cli);
+    warn_ignored_flags(cli);
     match resolved.cli_mode {
         CliMode::Tui => {
             let handle = ClientHandle::from_cli(cli).await?;
@@ -121,31 +121,19 @@ async fn run_interactive(
     }
 }
 
-/// One-shot diagnostic for mini-only display flags passed to the full
+/// One-shot diagnostic for headless display flags passed to the full
 /// TUI. Parsing accepts them globally but the TUI never reads them;
 /// warn once without changing behavior so scripts notice the no-op.
-fn warn_mini_only_flags(cli: &Cli) {
+fn warn_ignored_flags(cli: &Cli) {
     let mut ignored = Vec::new();
-    if cli.markdown.is_some() {
-        ignored.push("--markdown (mini stdout only; TUI always renders styled)");
-    }
     if cli.no_reasoning {
-        ignored.push("--no-reasoning (mini and `wf run` only; TUI uses [rendering] show_thinking)");
+        ignored.push("--no-reasoning (`wf run` only; TUI uses [rendering] show_thinking)");
     }
     if cli.no_usage {
-        ignored.push("--no-usage (mini and `wf run` only; TUI uses [footer_segments] usage)");
+        ignored.push("--no-usage (`wf run` only; TUI uses [footer_segments] usage)");
     }
     if cli.quiet_tools {
-        ignored.push("--quiet-tools (mini and `wf run` only; TUI uses [tool_output] enabled)");
-    }
-    if cli.tool_detail.is_some() {
-        ignored.push("--tool-detail (mini only; TUI uses [tool_output] level)");
-    }
-    if cli.history_file.is_some() {
-        ignored.push("--history-file (mini prompt history only; TUI sessions are server-side)");
-    }
-    if cli.no_history {
-        ignored.push("--no-history (mini prompt history only; TUI sessions are server-side)");
+        ignored.push("--quiet-tools (`wf run` only; TUI uses [tool_output] enabled)");
     }
     if ignored.is_empty() {
         return;
@@ -201,7 +189,7 @@ pub async fn debug_terminal(cli: &Cli) -> CliResult<()> {
     let entered = if *alt_screen {
         TerminalModes::TUI
     } else {
-        TerminalModes::MINI
+        TerminalModes::INLINE
     };
     let exec = exec
         .clone()

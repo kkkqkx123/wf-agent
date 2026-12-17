@@ -188,9 +188,9 @@ impl InteractiveController {
     }
 
     /// Plugin completion rows matching the current composer buffer, in
-    /// merge order with mini-identical sorting. Surfaces `#`/`/` sources
-    /// inside the mention panel so the composer suggestion panel consumes
-    /// the already-merged completion set instead of builtins only.
+    /// merge order with stable sorting. Surfaces `#`/`/` sources inside
+    /// the mention panel so the composer suggestion panel consumes the
+    /// already-merged completion set instead of builtins only.
     pub(crate) fn plugin_completion_entries(&self) -> Vec<MentionEntry> {
         let buffer = self.footer.composer.content().to_string();
         if buffer.is_empty() || buffer.chars().any(char::is_whitespace) {
@@ -227,7 +227,7 @@ impl InteractiveController {
     }
 
     /// All mention candidates: local files first, then the server entities,
-    /// then merged plugin completion rows in mini-identical order.
+    /// then merged plugin completion rows in merge order.
     pub(crate) fn mention_entries(&self) -> Vec<MentionEntry> {
         let mut entries = self.panel_mention_files.clone();
         entries.extend(self.panel_mention_entities.iter().cloned());

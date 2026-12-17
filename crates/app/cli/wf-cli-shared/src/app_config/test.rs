@@ -143,21 +143,6 @@ fn save_writes_loadable_config() {
 }
 
 #[test]
-fn mini_display_roundtrip_via_toml() {
-    let parsed: AppConfig = toml::from_str(
-        "[mini]\nmarkdown = \"plain\"\nshow_reasoning = false\napproval_timeout_secs = 30\n",
-    )
-    .unwrap();
-    assert_eq!(
-        parsed.mini.markdown,
-        Some(crate::display::MarkdownMode::Plain)
-    );
-    assert_eq!(parsed.mini.show_reasoning, Some(false));
-    assert_eq!(parsed.mini.approval_timeout_secs, Some(30));
-    assert_eq!(parsed.mini.show_usage, None);
-}
-
-#[test]
 fn export_missing_source_writes_loadable_defaults() {
     let dir = std::env::temp_dir().join("wf-config-export-defaults-test");
     let _ = std::fs::remove_dir_all(&dir);

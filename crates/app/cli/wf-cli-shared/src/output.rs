@@ -5,8 +5,7 @@
 //!   - Sink:   where content goes (stdout / file / memory / tee fan-out).
 //!
 //! Business code only calls [`OutputSink`] methods and never decides the
-//! destination; memory-backed sinks serve the interactive forms (mini / full
-//! TUI).
+//! destination; memory-backed sinks serve the interactive form (full TUI).
 
 use std::io::{self, Write};
 use std::path::Path;

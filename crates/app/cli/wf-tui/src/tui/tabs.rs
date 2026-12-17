@@ -199,8 +199,8 @@ impl TuiApp {
     /// Fetch the newest agent-loop summaries for the recent pane, scoped to
     /// the handle workspace so multi-project servers never mix projects.
     /// Failures surface as a notice; the tabs pane keeps working regardless.
-    /// Rows are newest-first with server titles so the pane matches the mini
-    /// `/sessions` listing and empty servers stay explicit instead of silent.
+    /// Rows are newest-first with server titles and empty servers stay
+    /// explicit instead of silent.
     pub(crate) fn request_recent_sessions(&mut self) {
         let client = self.client.clone();
         let tx = self.data_tx.clone();

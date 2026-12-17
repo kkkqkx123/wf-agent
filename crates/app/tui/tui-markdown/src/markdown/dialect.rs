@@ -1,11 +1,9 @@
 //! Canonical markdown parser dialect for every wf-agent renderer.
 //!
-//! Both consumers (`tui-markdown` itself and `wf-mini`) must build their
-//! parsers with [`parser_options`] so the same assistant text renders
-//! identically in the line-discipline stdout and the fullscreen TUI.
-//! Changing the dialect here changes every renderer at once: evaluate both
-//! consumers before adding or removing an option, and keep the
-//! member-locking unit tests in sync with that decision.
+//! Every renderer must build its parser with [`parser_options`] so the same
+//! assistant text renders identically across layouts. Changing the dialect
+//! here changes every renderer at once: keep the member-locking unit tests
+//! in sync with that decision.
 //!
 //! Current dialect: CommonMark plus tables, task lists, strikethrough,
 //! math, footnotes and definition lists. Deliberately excluded: smart
@@ -30,19 +28,6 @@ pub fn parser_options() -> Options {
         | Options::ENABLE_MATH
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_DEFINITION_LIST
-}
-
-/// True when the source tail is table-risky: the last non-blank line
-/// contains a `|`, so streaming renderers must hold back output until the
-/// construct settles (a later line without `|`, a blank line, or a flush
-/// boundary). Conservative by design — table rows, delimiters and plain
-/// text with an inline `|` all hold; nothing that was already emitted is
-/// ever rewritten on the append-only stdout.
-pub fn has_table_risk(src: &str) -> bool {
-    src.lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| line.contains('|'))
 }
 
 /// True when the source carries a reference-style link definition or use.
@@ -105,13 +90,4 @@ mod tests {
         assert!(!has_reference_definition("plain **bold** text\n"));
     }
 
-    #[test]
-    fn table_risk_tracks_last_non_blank_line() {
-        assert!(has_table_risk("| a | b |"));
-        assert!(has_table_risk("| a |\n| --- |\n"));
-        assert!(has_table_risk("text with `code | pipe`\n"));
-        assert!(!has_table_risk("plain paragraph\n"));
-        assert!(!has_table_risk("| a |\n\nsettled after blank line\n"));
-        assert!(!has_table_risk(""));
-    }
 }

@@ -4,7 +4,7 @@
 //! connection, session runner, and all management subcommand handlers. Every
 //! command and session talks to a running `wf-server` over HTTP through
 //! `wf-client`; there is no embedded runtime. It has zero TUI/ratatui
-//! dependencies, enabling lightweight compilation targets (headless, mini)
+//! dependencies, enabling lightweight compilation targets (headless)
 //! without pulling in the full TUI dependency tree.
 
 pub mod app_config;

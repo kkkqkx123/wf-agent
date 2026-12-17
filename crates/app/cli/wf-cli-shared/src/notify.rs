@@ -7,7 +7,7 @@
 //! the BEL bell, an optional sound-pack cue, and finally an OS-native
 //! banner spawned in the background.
 //!
-//! Both the mini session and the full TUI share this module; callers only
+//! The headless runs and the full TUI share this module; callers only
 //! supply the event plus their best-known focus state. Terminal I/O never
 //! blocks the caller: slow paths (process spawn) are detached, and nothing
 //! is written when neither stdout nor stderr is a TTY.
@@ -23,8 +23,8 @@ const DEFAULT_MIN_DURATION_SECS: u64 = 8;
 /// Notification id shared by every emitted sequence of one notice.
 const NOTICE_ID: &str = "wf-task";
 
-/// Best-known terminal focus state supplied by the caller. The mini session
-/// has no focus tracking and always reports unknown; the full TUI derives
+/// Best-known terminal focus state supplied by the caller. Headless runs
+/// have no focus tracking and always report unknown; the full TUI derives
 /// it from its focus events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusState {

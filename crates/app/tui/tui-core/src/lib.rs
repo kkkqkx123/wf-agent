@@ -8,7 +8,6 @@ pub mod event_dispatch;
 pub mod events;
 pub mod frame_metrics;
 pub mod framer;
-pub mod headless;
 pub mod keymap;
 pub mod observability;
 pub mod panel_select;

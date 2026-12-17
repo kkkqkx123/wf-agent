@@ -20,10 +20,8 @@ pub fn viewport_window(total_rows: usize, height: usize, scroll: usize) -> (usiz
 /// to `width` and return the visible rows for a `height`-tall viewport.
 /// Wrapping is grapheme-safe and mirrors the scrollback tail-follow rule.
 ///
-/// This is a layout probe, not the event-summary kernel in
-/// [`crate::headless::HeadlessRenderer`]: that kernel turns execution events
-/// into stdout/diag text, while this function only wraps committed rows for
-/// geometry and budget assertions.
+/// This is a layout probe: it wraps committed rows for geometry and budget
+/// assertions rather than consuming the live event stream.
 pub fn render_headless(model: &impl RenderView, width: u16, height: usize) -> Vec<String> {
     let w = usize::from(width.max(1));
     let mut rows: Vec<String> = Vec::new();

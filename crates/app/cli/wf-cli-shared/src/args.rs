@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::display::MarkdownMode;
 use crate::output::OutputFormat;
 
 pub use crate::args_agent_loop::AgentLoopSub;
@@ -20,9 +19,9 @@ pub use crate::args_remote::RemoteSub;
 pub use crate::args_tooling::{ScriptSub, TemplateSub, TemplateVersionSub, ToolSub, TriggerSub};
 pub use crate::args_workflow::{WorkflowSub, WorkflowVersionSub};
 
-/// wf-agent command line interface: headless run, mini and full TUI modes.
+/// wf-agent command line interface: headless run and full TUI modes.
 ///
-/// Interactive forms (mini / full TUI) are entered with no subcommand; the
+/// The interactive form (full TUI) is entered with no subcommand; the
 /// `run` subcommand executes a single headless agent session.
 #[derive(Debug, Clone, Parser)]
 #[command(name = "wf", version, about, propagate_version = true)]
@@ -60,38 +59,21 @@ pub struct Cli {
     /// Execution timeout in milliseconds (server-side run budget).
     #[arg(long, global = true)]
     pub timeout: Option<u64>,
-    /// Mini prompt history file path. Overrides the default state-dir file
-    /// and `WF_MINI_HISTORY_FILE`. Mini only; ignored by other forms.
-    #[arg(long, global = true)]
-    pub history_file: Option<std::path::PathBuf>,
-    /// Disable mini prompt history persistence. Mini only.
-    #[arg(long, global = true)]
-    pub no_history: bool,
-    /// Assistant markdown presentation on stdout. Mini only; ignored by
-    /// other forms. Overrides `WF_MINI_MARKDOWN` and the config file.
-    #[arg(long, value_enum, global = true)]
-    pub markdown: Option<MarkdownMode>,
-    /// Suppress reasoning deltas on stderr. Mini and `wf run` share this
-    /// switch; the full TUI ignores it and uses `[rendering] show_thinking`.
-    /// Reads `WF_REASONING` (`on` shows, `off` hides) with the same meaning.
+    /// Suppress reasoning deltas on stderr. `wf run` only; the full TUI uses
+    /// `[rendering] show_thinking`. Reads `WF_REASONING` (`on` shows, `off`
+    /// hides) with the same meaning.
     #[arg(long = "no-reasoning", global = true)]
     pub no_reasoning: bool,
-    /// Suppress usage lines on stderr. Mini and `wf run` share this switch;
-    /// the full TUI ignores it and uses `[footer_segments] usage`.
-    /// Reads `WF_USAGE` (`on` shows, `off` hides) with the same meaning.
+    /// Suppress usage lines on stderr. `wf run` only; the full TUI uses
+    /// `[footer_segments] usage`. Reads `WF_USAGE` (`on` shows, `off` hides)
+    /// with the same meaning.
     #[arg(long = "no-usage", global = true)]
     pub no_usage: bool,
-    /// Suppress successful tool lifecycle lines on stderr (failures
-    /// still show). Mini and `wf run` share this switch; the full
-    /// TUI ignores it and uses `[tool_output] enabled`.
+    /// Suppress successful tool lifecycle lines on stderr (failures still
+    /// show). `wf run` only; the full TUI uses `[tool_output] enabled`.
     /// Reads `WF_QUIET_TOOLS` (`on` quiets, `off` shows) with the same meaning.
     #[arg(long = "quiet-tools", global = true)]
     pub quiet_tools: bool,
-    /// Tool output detail for mini (`low`, `medium`, `high`). Mini only;
-    /// ignored by other forms. Overrides `WF_MINI_TOOL_DETAIL` and the
-    /// `[tool_output]` config section.
-    #[arg(long = "tool-detail", value_name = "LEVEL", global = true)]
-    pub tool_detail: Option<String>,
     /// Remote server base URL (full HTTP/HTTPS URL, e.g. http://localhost:3000).
     /// Overrides WF_REMOTE env. Registered `wf remote` host names are not
     /// accepted here; pass their tunnel URL or set WF_REMOTE_TUNNEL_PORT.
@@ -110,8 +92,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub yes: bool,
     /// Structured agent context as a JSON object (agent turns only).
-    /// Global so headless, mini and TUI share one flag; interactive forms
-    /// seed their session context from it.
+    /// Global so headless and TUI share one flag; the interactive form
+    /// seeds its session context from it.
     #[arg(long, global = true, value_name = "JSON")]
     pub context: Option<String>,
     /// Read structured agent context from a JSON file holding an object;
@@ -168,9 +150,6 @@ impl Cli {
                 "--session/--resume require an interactive form (--no-tui forces headless)"
                     .to_string(),
             );
-        }
-        if self.history_file.is_some() && self.no_history {
-            return Err("--history-file and --no-history are mutually exclusive".to_string());
         }
         if self.directory.is_some() && self.directory_arg.is_some() {
             return Err(

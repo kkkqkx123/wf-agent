@@ -1,16 +1,10 @@
 //! Event reduction kernel shared by the wf-tui view layouts (the inline
-//! "mini" footer prompt view, the full-screen TUI and the headless summary
-//! renderer).
+//! footer prompt view and the full-screen TUI).
 //!
-//! The "mini footer" here is one of wf-tui's own rendering layouts — the
-//! compact, non-alt-screen footer prompt. It is unrelated to the `wf-mini`
-//! binary, which keeps its own line-rendering kernel and does not consume
-//! this crate.
-//!
-//! `Vec<ExecutionStreamEvent>` → `MiniCommit[] + FooterState` as pure
+//! `Vec<ExecutionStreamEvent>` → `SessionCommit[] + FooterState` as pure
 //! functions. The input is the client↔kernel stream protocol defined in
 //! wf-api ([`ExecutionStreamEvent`]); the CLI owns only the output side —
-//! the view models ([`MiniCommit`], [`FooterState`]). The reducer is a
+//! the view models ([`SessionCommit`], [`FooterState`]). The reducer is a
 //! two-layer design:
 //!
 //! * [`fold`] — stateless pure function: one batch in, commit sequence +
@@ -46,7 +40,7 @@ pub struct CommitGroup {
 /// callers that inject the user message explicitly (TUI inline form) — it is never
 /// derived from events.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MiniCommit {
+pub enum SessionCommit {
     /// A user message (injected by the caller; not produced by the reducer).
     User { content: String },
     /// A settled block of assistant text (merged LlmDelta chunks).
@@ -288,7 +282,7 @@ impl SessionReducer {
     /// The reduction is idempotent: consecutive duplicate tool /
     /// iteration-boundary events in the same group are skipped and empty
     /// text deltas are ignored. Pending text is flushed at the batch end.
-    pub fn push_batch(&mut self, events: &[ExecutionStreamEvent]) -> Vec<MiniCommit> {
+    pub fn push_batch(&mut self, events: &[ExecutionStreamEvent]) -> Vec<SessionCommit> {
         let mut commits = Vec::new();
         for event in events {
             let sig = EventSig::from(event);
@@ -327,7 +321,7 @@ impl SessionReducer {
         }
     }
 
-    fn apply(&mut self, event: &ExecutionStreamEvent, commits: &mut Vec<MiniCommit>) {
+    fn apply(&mut self, event: &ExecutionStreamEvent, commits: &mut Vec<SessionCommit>) {
         match event {
             // Engine lifecycle events carry no execution progress payload
             // for a run; the UI layer ignores them.
@@ -339,7 +333,7 @@ impl SessionReducer {
             }
             ExecutionStreamEvent::IterationEnd { .. } => {
                 self.flush_text(commits);
-                commits.push(MiniCommit::IterationBoundary);
+                commits.push(SessionCommit::IterationBoundary);
             }
             ExecutionStreamEvent::LlmDelta { content } => {
                 if content.is_empty() {
@@ -352,7 +346,7 @@ impl SessionReducer {
                 self.flush_text(commits);
                 self.footer.phase = Phase::Streaming;
                 self.footer.active_tools.push(tool_name.clone());
-                commits.push(MiniCommit::ToolStart {
+                commits.push(SessionCommit::ToolStart {
                     tool_name: tool_name.clone(),
                 });
             }
@@ -380,7 +374,7 @@ impl SessionReducer {
                         }
                     }
                 }
-                commits.push(MiniCommit::ToolEnd {
+                commits.push(SessionCommit::ToolEnd {
                     tool_name: tool_name.clone(),
                     success: *success,
                     result: result.clone(),
@@ -391,7 +385,7 @@ impl SessionReducer {
                 self.footer.last_error = Some(reason.clone());
                 self.finish_terminal(
                     commits,
-                    MiniCommit::Interrupted {
+                    SessionCommit::Interrupted {
                         reason: reason.clone(),
                     },
                 );
@@ -399,7 +393,7 @@ impl SessionReducer {
             ExecutionStreamEvent::Completed { iterations, .. } => {
                 self.finish_terminal(
                     commits,
-                    MiniCommit::Completed {
+                    SessionCommit::Completed {
                         iterations: *iterations,
                     },
                 );
@@ -408,7 +402,7 @@ impl SessionReducer {
                 self.footer.last_error = Some(error.clone());
                 self.finish_terminal(
                     commits,
-                    MiniCommit::Failed {
+                    SessionCommit::Failed {
                         error: error.clone(),
                     },
                 );
@@ -560,17 +554,17 @@ impl SessionReducer {
 
     /// Close the current turn: flush pending text, return to Idle, emit the
     /// terminal commit.
-    fn finish_terminal(&mut self, commits: &mut Vec<MiniCommit>, terminal: MiniCommit) {
+    fn finish_terminal(&mut self, commits: &mut Vec<SessionCommit>, terminal: SessionCommit) {
         self.flush_text(commits);
         self.footer.phase = Phase::Idle;
         commits.push(terminal);
     }
 
-    fn flush_text(&mut self, commits: &mut Vec<MiniCommit>) {
+    fn flush_text(&mut self, commits: &mut Vec<SessionCommit>) {
         if !self.pending_text.is_empty() {
             let content = std::mem::take(&mut self.pending_text);
             self.footer.message_count += 1;
-            commits.push(MiniCommit::AssistantText { content });
+            commits.push(SessionCommit::AssistantText { content });
         }
     }
 }
@@ -580,7 +574,7 @@ impl SessionReducer {
 pub fn fold(
     events: &[ExecutionStreamEvent],
     execution_id: impl Into<String>,
-) -> (Vec<MiniCommit>, FooterState) {
+) -> (Vec<SessionCommit>, FooterState) {
     let mut reducer = SessionReducer::new(execution_id);
     let commits = reducer.push_batch(events);
     (commits, reducer.footer().clone())
@@ -666,7 +660,7 @@ mod tests {
         let (commits, footer) = fold(&events, "exec-1");
         assert_eq!(
             commits,
-            vec![MiniCommit::AssistantText {
+            vec![SessionCommit::AssistantText {
                 content: "hello world!".to_string(),
             }]
         );
@@ -680,14 +674,14 @@ mod tests {
         let c1 = reducer.push_batch(&[delta("part "), delta("one")]);
         assert_eq!(
             c1,
-            vec![MiniCommit::AssistantText {
+            vec![SessionCommit::AssistantText {
                 content: "part one".to_string(),
             }]
         );
         let c2 = reducer.push_batch(&[delta("two")]);
         assert_eq!(
             c2,
-            vec![MiniCommit::AssistantText {
+            vec![SessionCommit::AssistantText {
                 content: "two".to_string(),
             }]
         );
@@ -699,7 +693,7 @@ mod tests {
         let (commits, _footer) = fold(&[delta(""), delta("x")], "exec-1");
         assert_eq!(
             commits,
-            vec![MiniCommit::AssistantText {
+            vec![SessionCommit::AssistantText {
                 content: "x".to_string(),
             }]
         );
@@ -712,10 +706,10 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "old".to_string(),
                 },
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "new".to_string(),
                 },
             ]
@@ -732,10 +726,10 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "text".to_string(),
                 },
-                MiniCommit::IterationBoundary,
+                SessionCommit::IterationBoundary,
             ]
         );
     }
@@ -752,19 +746,19 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::ToolStart {
+                SessionCommit::ToolStart {
                     tool_name: "bash".to_string(),
                 },
-                MiniCommit::ToolStart {
+                SessionCommit::ToolStart {
                     tool_name: "read_file".to_string(),
                 },
-                MiniCommit::ToolEnd {
+                SessionCommit::ToolEnd {
                     tool_name: "bash".to_string(),
                     success: true,
                     result: String::new(),
                     error: None,
                 },
-                MiniCommit::ToolEnd {
+                SessionCommit::ToolEnd {
                     tool_name: "read_file".to_string(),
                     success: false,
                     result: String::new(),
@@ -797,10 +791,10 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::ToolStart {
+                SessionCommit::ToolStart {
                     tool_name: "bash".to_string(),
                 },
-                MiniCommit::ToolEnd {
+                SessionCommit::ToolEnd {
                     tool_name: "bash".to_string(),
                     success: true,
                     result: String::new(),
@@ -837,7 +831,7 @@ mod tests {
         let (commits, _) = fold(&[failed], "exec-1");
         assert_eq!(
             commits,
-            vec![MiniCommit::ToolEnd {
+            vec![SessionCommit::ToolEnd {
                 tool_name: "write_file".to_string(),
                 success: false,
                 result: "partial output".to_string(),
@@ -849,7 +843,7 @@ mod tests {
         let (commits, _) = fold(&[ok], "exec-1");
         assert!(commits.iter().any(|c| matches!(
             c,
-            MiniCommit::ToolEnd { result, .. } if result == "line one\nline two"
+            SessionCommit::ToolEnd { result, .. } if result == "line one\nline two"
         )));
     }
 
@@ -857,7 +851,7 @@ mod tests {
     fn duplicate_iteration_boundaries_are_deduped() {
         let events = vec![it_end(1), it_end(1)];
         let (commits, _footer) = fold(&events, "exec-1");
-        assert_eq!(commits, vec![MiniCommit::IterationBoundary]);
+        assert_eq!(commits, vec![SessionCommit::IterationBoundary]);
     }
 
     #[test]
@@ -867,10 +861,10 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "done".to_string(),
                 },
-                MiniCommit::Completed { iterations: 3 },
+                SessionCommit::Completed { iterations: 3 },
             ]
         );
         assert_eq!(footer.phase, Phase::Idle);
@@ -889,10 +883,10 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "oops".to_string(),
                 },
-                MiniCommit::Failed {
+                SessionCommit::Failed {
                     error: "boom".to_string(),
                 },
             ]
@@ -909,7 +903,7 @@ mod tests {
         let (commits, footer) = fold(&events, "exec-1");
         assert_eq!(
             commits,
-            vec![MiniCommit::Interrupted {
+            vec![SessionCommit::Interrupted {
                 reason: "user".to_string(),
             }]
         );
@@ -932,7 +926,7 @@ mod tests {
         let (commits, _footer) = fold(&[engine, delta("x")], "exec-1");
         assert_eq!(
             commits,
-            vec![MiniCommit::AssistantText {
+            vec![SessionCommit::AssistantText {
                 content: "x".to_string(),
             }]
         );
@@ -953,17 +947,17 @@ mod tests {
         assert_eq!(
             commits,
             vec![
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "a".to_string(),
                 },
-                MiniCommit::ToolStart {
+                SessionCommit::ToolStart {
                     tool_name: "bash".to_string(),
                 },
-                MiniCommit::AssistantText {
+                SessionCommit::AssistantText {
                     content: "b".to_string(),
                 },
-                MiniCommit::IterationBoundary,
-                MiniCommit::ToolEnd {
+                SessionCommit::IterationBoundary,
+                SessionCommit::ToolEnd {
                     tool_name: "bash".to_string(),
                     success: true,
                     result: String::new(),

@@ -5,7 +5,7 @@
 # placeholder anchor: override it (or pass --base-url) once the package
 # hosting is confirmed. Layout contract per module:
 #   wf-agent-server-<version>-linux-<arch>.tar.gz  (wf-server + web/)
-#   wf-agent-cli-<version>-linux-<arch>.tar.gz     (wf wf-mini wf-headless wf-debug)
+#   wf-agent-cli-<version>-linux-<arch>.tar.gz     (wf wf-headless wf-debug)
 # each with a sibling .sha256 checksum file.
 #
 # Usage:

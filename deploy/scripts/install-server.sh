@@ -38,7 +38,7 @@ COMPONENT_VERSIONS="${COMPONENT_VERSIONS:-}"     # id=version[,id=version]
 COMPONENT_BASE_URL="${COMPONENT_BASE_URL:-}"     # release host override (default: GitHub)
 BIN_SRC_DIR="${BIN_SRC_DIR:-}"           # artifact dir (local build or fetched)
 STATIC_SRC="${STATIC_SRC:-}"             # web build dir; empty lets the script probe
-INSTALL_CLI="${INSTALL_CLI:-no}"        # yes: also install wf/wf-mini/wf-headless/wf-debug
+INSTALL_CLI="${INSTALL_CLI:-no}"        # yes: also install wf/wf-headless/wf-debug
 INSTALL_WEB="${INSTALL_WEB:-yes}"        # yes: install apps/web-app/build (single: wf-server static dir; nginx: nginx web root)
 SKIP_CONFIG="${SKIP_CONFIG:-no}"         # yes: skip managed config rendering
 SKIP_UNIT="${SKIP_UNIT:-no}"             # yes: skip unit installation
@@ -83,7 +83,7 @@ if [[ ! -f "$UNIT_TEMPLATE" ]]; then
     exit 1
 fi
 
-CLI_BINS=(wf wf-mini wf-headless wf-debug)
+CLI_BINS=(wf wf-headless wf-debug)
 
 # Optionally fetch the distribution package first; otherwise artifacts are
 # resolved from local build output below.

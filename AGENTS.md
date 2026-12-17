@@ -33,7 +33,7 @@ engine layer: `wf-tools` (tool registry, executors, MCP), `wf-resource` (resourc
 
 app layer: `wf-api` (application-facing API facade), `wf-server` (HTTP transport layer), `wf-runtime` (runtime bootstrap), `cli/` (CLI frontends, peer of a future desktop app), `tui/` (low-level TUI building blocks, no `wf-` prefix)
 
-cli layer: `wf-cli-shared` (TUI-free shared logic), `wf-headless` (headless CLI binary), `wf-mini` (lightweight crossterm TUI: library + `wf-mini` binary), `wf-tui` (full ratatui TUI facade: library + `wf` binary), `wf-cli-demo` (runnable examples for all CLI forms)
+cli layer: `wf-cli-shared` (TUI-free shared logic), `wf-headless` (headless CLI binary), `wf-tui` (full ratatui TUI facade: library + `wf` binary), `wf-cli-demo` (runnable examples for CLI forms)
 
 tui layer: `tui-clock` (monotonic clock helper, leaf), `tui-terminal` (terminal backend, capabilities, sigint, stderr guard), `tui-style` (theme, animation, motion), `tui-markdown` (canonical parser dialect + Markdown streaming + render), `tui-core` (reducer, events, pacing, screen data, headless summary kernel), `tui-components` (widgets / overlays), `tui-render` (frame render + screen draw), `tui-debug` (diff recorder / debug views)
 
@@ -51,15 +51,15 @@ engine: wf-tools ← wf-resource ← wf-execution-shared ← wf-chat; wf-executi
 
 app: wf-api wf-server wf-runtime
 
-cli: wf-cli-shared ← wf-headless / wf-mini / wf-tui ← wf-cli-demo
+cli: wf-cli-shared ← wf-headless / wf-tui ← wf-cli-demo
 
-tui: tui-clock (leaf); tui-terminal (→ wf-cli-shared); tui-style (→ tui-clock); tui-markdown (→ tui-style; hosts the canonical dialect module consumed by both tui-markdown renderers and wf-mini); tui-core (→ tui-clock/tui-style/tui-markdown/tui-terminal/wf-api); tui-components (→ tui-core/tui-style/tui-markdown); tui-render (→ tui-components/tui-core/tui-style); tui-debug (→ tui-core)
+tui: tui-clock (leaf); tui-terminal (→ wf-cli-shared); tui-style (→ tui-clock); tui-markdown (→ tui-style; hosts the canonical dialect module shared by its renderers); tui-core (→ tui-clock/tui-style/tui-markdown/tui-terminal/wf-api); tui-components (→ tui-core/tui-style/tui-markdown); tui-render (→ tui-components/tui-core/tui-style); tui-debug (→ tui-core)
 
-`wf-tui` is a thin facade that re-exports every `tui/*` crate and keeps the application shell (`tui/interactive/state/screens/fetch/replay/size`). `wf-mini` may depend directly on low-level `tui/*` crates (e.g. `tui-terminal`, `tui-clock`) without the `wf-` prefix.
+`wf-tui` is a thin facade that re-exports every `tui/*` crate and keeps the application shell (`tui/interactive/state/screens/fetch/replay/size`).
 
 `app/cli/` groups every CLI frontend under one submodule so a future desktop app can sit as a peer (`app/desktop/`) instead of mixing frontend crates with the core app facade (`wf-api` / `wf-server` / `wf-runtime`).
 
-`app/tui/` holds the low-level TUI building blocks split out of the former monolithic `wf-tui` crate. These crates carry no `wf-` prefix so both `wf-tui` and `wf-mini` can depend on them directly without implying they are top-level application products. The `tui/*` crates form their own strict DAG (leaf: `tui-clock`; `tui-terminal` may depend on `wf-cli-shared` for the shared `CliResult`/`CliError` types, which does not create a cycle because `wf-cli-shared` has no TUI dependencies).
+`app/tui/` holds the low-level TUI building blocks split out of the former monolithic `wf-tui` crate. These crates carry no `wf-` prefix so `wf-tui` can depend on them directly without implying they are top-level application products. The `tui/*` crates form their own strict DAG (leaf: `tui-clock`; `tui-terminal` may depend on `wf-cli-shared` for the shared `CliResult`/`CliError` types, which does not create a cycle because `wf-cli-shared` has no TUI dependencies).
 
 `infra/checkpoint/` groups the checkpoint subsystem split out of the former monolithic `wf-checkpoint` crate, mirroring `app/cli/` + `app/tui/`. Internal crates carry no `wf-` prefix (`checkpoint-base`, `checkpoint-state`, `checkpoint-file`); only the externally integrated facade keeps the `wf-` prefix (`wf-checkpoint`). Upper layers (`wf-tools` / `wf-execution-shared` / `wf-agent` / `wf-workflow` / `wf-api` / `wf-runtime`) depend only on the `wf-checkpoint` facade, never on the internal crates directly. The `checkpoint/*` crates form their own strict DAG (leaf: `checkpoint-base`; `checkpoint-state` → `checkpoint-base`; `checkpoint-file` → `checkpoint-base`; `wf-checkpoint` → `checkpoint-base` / `checkpoint-state` / `checkpoint-file`).
 

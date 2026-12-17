@@ -49,7 +49,6 @@ members = [
     "crates/app/wf-client",
     "crates/app/cli/wf-cli-shared",
     "crates/app/cli/wf-headless",
-    "crates/app/cli/wf-mini",
     "crates/app/cli/wf-tui",
     "crates/app/cli/wf-cli-demo",
     # tui low-level implementation crates (sibling of cli/, no wf- prefix)

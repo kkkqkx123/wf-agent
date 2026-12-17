@@ -1,5 +1,5 @@
 //! Terminal interaction facilities shared by the TUI inline and full-screen
-//! forms (both inside this crate, unrelated to the `wf-mini` binary).
+//! forms.
 //!
 //! This module re-exports from focused sub-modules:
 //! - Mode state machine and presets (`TerminalModes`)
@@ -78,21 +78,21 @@ mod tests {
     #[test]
     fn repeated_enter_of_same_modes_is_a_no_op() {
         let mut guard = TerminalGuard::new(FakeControl::default());
-        guard.enter(TerminalModes::MINI).unwrap();
+        guard.enter(TerminalModes::INLINE).unwrap();
         let len = guard.control().ops.len();
-        guard.enter(TerminalModes::MINI).unwrap();
+        guard.enter(TerminalModes::INLINE).unwrap();
         assert_eq!(guard.control().ops.len(), len);
     }
 
     #[test]
     fn enter_delta_only_flips_changed_switches() {
         let mut guard = TerminalGuard::new(FakeControl::default());
-        guard.enter(TerminalModes::MINI).unwrap();
+        guard.enter(TerminalModes::INLINE).unwrap();
         // raw + paste stay on; only the cursor becomes hidden.
         guard
             .enter(TerminalModes {
                 cursor_hidden: true,
-                ..TerminalModes::MINI
+                ..TerminalModes::INLINE
             })
             .unwrap();
         assert_eq!(

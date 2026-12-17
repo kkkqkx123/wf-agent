@@ -1,5 +1,6 @@
 import {
 	clearComposerHistory,
+	composerHistoryKey,
 	forgetHistoryEntry,
 	historyNextIndex,
 	historyPrevIndex,
@@ -63,6 +64,7 @@ export class ComposerDraft {
 	#history = $state<string[]>([]);
 	#historyDraft = $state('');
 	#historyLoaded = false;
+	#historyKey = '';
 	#key = '';
 
 	readonly mentionChips = $derived(textRuns(this.draft).filter((run) => run.kind !== null));
@@ -174,8 +176,12 @@ export class ComposerDraft {
 	// ---- history ---------------------------------------------------------
 
 	#ensureHistory(): void {
-		if (this.#historyLoaded) return;
+		const key = composerHistoryKey();
+		// Reload lazily when the workspace namespace changed: the composer
+		// outlives a workspace switch and must not leak prompts across.
+		if (this.#historyLoaded && this.#historyKey === key) return;
 		this.#historyLoaded = true;
+		this.#historyKey = key;
 		this.#history = loadComposerHistory();
 	}
 

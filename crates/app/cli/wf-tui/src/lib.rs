@@ -38,6 +38,7 @@ pub use tui_terminal::{
 pub mod command_palette;
 pub mod fetch;
 pub mod history_overlay;
+pub mod history_path;
 pub mod interactive;
 pub mod live;
 pub mod pager;

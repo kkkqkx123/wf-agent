@@ -745,6 +745,11 @@ impl InteractiveController {
                 self.prune_staged_to_composer();
                 self.sync_mention_route();
             }
+            CKey::Char('u') | CKey::Char('U') if key.ctrl && key.shift && !key.alt => {
+                self.footer.composer.clear_all();
+                self.prune_staged_to_composer();
+                self.sync_mention_route();
+            }
             CKey::Char('u') | CKey::Char('U') if key.ctrl && !key.alt => {
                 self.footer.composer.delete_to_start_of_line();
                 self.prune_staged_to_composer();

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+	COMPOSER_HISTORY_KEY,
 	COMPOSER_HISTORY_LIMIT,
 	clearComposerHistory,
+	composerHistoryKey,
 	forgetHistoryEntry,
 	historyNextIndex,
 	historyPrevIndex,
@@ -10,6 +12,13 @@ import {
 	isOnLastLine,
 	pushHistoryEntry,
 } from '#lib/chat/composer-history';
+
+describe('composerHistoryKey', () => {
+	it('falls back to the bare legacy key in directory-less mode', () => {
+		// Test pages carry no ?directory= param, so the namespace is empty.
+		expect(composerHistoryKey()).toBe(COMPOSER_HISTORY_KEY);
+	});
+});
 
 describe('pushHistoryEntry', () => {
 	it('skips blank input and consecutive duplicates', () => {

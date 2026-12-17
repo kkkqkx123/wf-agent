@@ -120,11 +120,6 @@ impl HoverTarget {
     pub(crate) fn is_clickable(&self) -> bool {
         !matches!(self, HoverTarget::None)
     }
-
-    /// Whether this target paints the row-end copy glyph.
-    pub(crate) fn is_copy(&self) -> bool {
-        matches!(self, HoverTarget::Copy { .. })
-    }
 }
 
 /// Whether a hover move warrants a frame: same-cell repeats never do, a

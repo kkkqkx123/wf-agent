@@ -1,8 +1,26 @@
 /** Cross-session input history for the web composer. */
 
+import { directoryNamespace, resolveDirectory } from '#lib/api/workspace';
+
 export const COMPOSER_HISTORY_LIMIT = 200;
 
 export const COMPOSER_HISTORY_KEY = 'wf-composer-history-v1';
+
+/**
+ * Storage key for one workspace: a namespace suffix derived from the
+ * resolved workspace directory keeps prompts isolated between workspaces
+ * sharing one browser profile. Directory-less mode yields the bare key so
+ * previous single-workspace histories keep working.
+ */
+export function composerHistoryKey(): string {
+	let namespace = '';
+	try {
+		namespace = directoryNamespace(resolveDirectory());
+	} catch {
+		namespace = '';
+	}
+	return `${COMPOSER_HISTORY_KEY}${namespace}`;
+}
 
 /** Trimmed entry, empty when the input carries no recallable text. */
 export function normalizeHistoryEntry(text: string): string {
@@ -36,7 +54,7 @@ function storageAvailable(): boolean {
 export function loadComposerHistory(): string[] {
 	if (!storageAvailable()) return [];
 	try {
-		const raw = localStorage.getItem(COMPOSER_HISTORY_KEY);
+		const raw = localStorage.getItem(composerHistoryKey());
 		if (!raw) return [];
 		const parsed: unknown = JSON.parse(raw);
 		if (!Array.isArray(parsed)) return [];
@@ -57,7 +75,7 @@ export function loadComposerHistory(): string[] {
 export function saveComposerHistory(entries: string[]): void {
 	if (!storageAvailable()) return;
 	try {
-		localStorage.setItem(COMPOSER_HISTORY_KEY, JSON.stringify(entries));
+		localStorage.setItem(composerHistoryKey(), JSON.stringify(entries));
 	} catch {
 		// Quota or privacy mode: memory history still serves this session.
 	}

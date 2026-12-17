@@ -34,6 +34,7 @@ pub struct FileLayerConfig {
     pub log_level: Option<String>,
     pub log_format: Option<String>,
     pub tool_approval: Option<ToolApprovalConfig>,
+    pub input_history: Option<crate::input_history::InputHistoryConfig>,
 }
 
 /// User-level config directory following XDG conventions
@@ -194,6 +195,30 @@ mod tests {
         let layer = load_user_file_layer(Some(global_dir.path().to_path_buf()), None);
         assert_eq!(layer.config.log_level.as_deref(), Some("debug"));
         assert!(layer.warnings.is_empty());
+    }
+
+    #[test]
+    fn input_history_scope_loads_from_project_layer() {
+        let global_dir = tempfile::tempdir().unwrap();
+        let project_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project_dir.path().join(".wf")).unwrap();
+        std::fs::write(
+            project_dir.path().join(".wf").join("config.toml"),
+            "[input_history]\nscope = \"global\"\n",
+        )
+        .unwrap();
+
+        let layer = load_file_layer(
+            Some(global_dir.path().to_path_buf()),
+            Some(project_dir.path()),
+        );
+        assert_eq!(
+            layer
+                .config
+                .input_history
+                .and_then(|cfg| cfg.scope),
+            Some(crate::input_history::InputHistoryScope::Global)
+        );
     }
 
     #[test]

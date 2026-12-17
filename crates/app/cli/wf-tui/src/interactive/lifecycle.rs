@@ -27,7 +27,9 @@ impl InteractiveController {
         footer.state.phase = Phase::Idle;
         // Cross-process prompt history: best-effort file tail first; replay
         // user prompts seed older entries later (see `user_prompts_from_lines`).
-        if let Some(path) = crate::composer::default_history_path() {
+        // The scope (workspace vs global) comes from the dotfile layer via
+        // `history_path`.
+        if let Some(path) = crate::history_path::resolve_composer_history_path() {
             footer.composer.set_history_file(path);
         }
 

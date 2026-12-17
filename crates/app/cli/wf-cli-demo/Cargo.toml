@@ -7,8 +7,6 @@ repository.workspace = true
 description = "Demo examples for wf-agent CLI implementations (headless, full TUI)"
 
 [dependencies]
-crossterm.workspace = true
-ratatui.workspace = true
 wf-types = { workspace = true }
 serde_json.workspace = true
 wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }

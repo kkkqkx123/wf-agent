@@ -990,17 +990,35 @@ impl Composer {
             return None;
         }
         let text = self.buf.trim().to_string();
-        if !text.is_empty() && self.history.back().map(String::as_str) != Some(text.as_str()) {
+        self.record_history(&text);
+        self.clear();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Archive a non-empty trimmed draft into the history (dedup against
+    /// the newest entry), including the best-effort file append.
+    fn record_history(&mut self, text: &str) {
+        if !text.is_empty() && self.history.back().map(String::as_str) != Some(text) {
             if self.history.len() == HISTORY_LIMIT {
                 self.history.pop_front();
             }
-            self.history.push_back(text.clone());
+            self.history.push_back(text.to_string());
             if let Some(path) = self.history_file.clone() {
-                append_history_line(&path, &text);
+                append_history_line(&path, text);
             }
         }
+    }
+
+    /// Clear the whole buffer, archiving the current draft into the history
+    /// first when it holds text, so an accidental clear stays recoverable.
+    /// While searching, leave the buffer untouched so the query is not lost.
+    pub fn clear_all(&mut self) {
+        if self.search.is_some() {
+            return;
+        }
+        let text = self.buf.trim().to_string();
+        self.record_history(&text);
         self.clear();
-        (!text.is_empty()).then_some(text)
     }
 
     /// Clear the buffer and reset the cursor / scroll.
@@ -2262,6 +2280,31 @@ mod tests {
         );
         assert_eq!(c.content(), "mine two");
         assert!(!c.seed_older(vec!["mine two".to_string()]));
+    }
+
+    #[test]
+    fn clear_all_archives_the_draft_and_empties_the_buffer() {
+        let mut c = Composer::new();
+        c.set_text("precious draft");
+        c.clear_all();
+        assert_eq!(c.content(), "");
+        assert_eq!(c.history_entries(), vec!["precious draft".to_string()]);
+
+        // A second clear-all with fresh text recalls the previous draft.
+        c.set_text("new text");
+        c.clear_all();
+        assert_eq!(c.content(), "");
+        assert_eq!(
+            c.history_entries(),
+            vec!["precious draft".to_string(), "new text".to_string()]
+        );
+    }
+
+    #[test]
+    fn clear_all_skips_empty_input() {
+        let mut c = Composer::new();
+        c.clear_all();
+        assert!(c.history_entries().is_empty());
     }
 
     #[test]

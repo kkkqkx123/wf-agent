@@ -8808,8 +8808,6 @@ dependencies = [
 name = "wf-cli-demo"
 version = "0.1.0"
 dependencies = [
- "crossterm",
- "ratatui",
  "serde_json",
  "wf-cli-shared",
  "wf-tui",

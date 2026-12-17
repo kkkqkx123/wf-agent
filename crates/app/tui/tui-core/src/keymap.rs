@@ -170,6 +170,8 @@ pub enum KeyAction {
     HistoryPrev,
     HistoryNext,
     Clear,
+    /// Archive the draft and clear the whole composer buffer.
+    ClearAll,
     Home,
     End,
     /// Scan the skill directory for new skills.
@@ -495,6 +497,15 @@ mod tests {
         assert_eq!(
             km.resolve_action(ctx, Key::ctrl(CKey::Char('u'))),
             Some(Clear)
+        );
+        assert_eq!(
+            km.resolve_action(ctx, Key {
+                code: CKey::Char('U'),
+                ctrl: true,
+                alt: false,
+                shift: true,
+            }),
+            Some(ClearAll)
         );
     }
 

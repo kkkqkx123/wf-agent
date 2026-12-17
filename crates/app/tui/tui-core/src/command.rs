@@ -90,6 +90,15 @@ const fn ctrl(c: char) -> Key {
     Key::ctrl(CKey::Char(c))
 }
 
+const fn ctrl_shift(c: char) -> Key {
+    Key {
+        code: CKey::Char(c),
+        ctrl: true,
+        alt: false,
+        shift: true,
+    }
+}
+
 const fn alt(code: CKey) -> Key {
     Key {
         code,
@@ -945,6 +954,17 @@ pub static COMMANDS: &[CommandSpec] = &[
             scope(KeymapContext::Composer, &[ctrl('u')]),
             scope(KeymapContext::Panel, &[ctrl('u')]),
         ],
+        leader: &[],
+        slash: None,
+        palette: false,
+    },
+    CommandSpec {
+        id: "ui.clear_all",
+        title: "Clear all input",
+        group: "Navigation",
+        description: "Archive the draft and clear the whole input",
+        action: Some(KeyAction::ClearAll),
+        scopes: &[scope(KeymapContext::Composer, &[ctrl_shift('U')])],
         leader: &[],
         slash: None,
         palette: false,

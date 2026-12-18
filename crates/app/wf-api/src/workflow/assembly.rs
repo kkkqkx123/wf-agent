@@ -95,7 +95,7 @@ pub fn assembly_flavors() -> Vec<AssemblyFlavorView> {
 /// definition id defaults to a generated one and the name falls back to
 /// the flavour label. The agent node carries an inline definition so the
 /// expansion is storable and runnable without an external agent registry
-/// entry: the model profile is the deployment's first configured profile,
+/// entry: the model profile is the deployment's default profile,
 /// not a hardcoded model or vendor.
 pub async fn expand_assembly(
     ctx: &ApiContext,
@@ -174,16 +174,15 @@ pub async fn create_assembled_workflow(
 }
 
 /// Model profile the expanded agent node starts from: the deployment's
-/// first configured profile, so the assembly follows host configuration
+/// default profile, so the assembly follows host configuration
 /// instead of naming a model. The conventional fallback keeps a preview
 /// meaningful on a host with no profile yet; the caller edits the node to
 /// point at the profile it actually wants.
 fn default_profile_id(ctx: &ApiContext) -> String {
     ctx.llm_gateway
         .profile_registry()
-        .list()
-        .first()
-        .map(|profile| profile.id.clone())
+        .get_default()
+        .map(|profile| profile.id)
         .unwrap_or_else(|| "default".to_string())
 }
 

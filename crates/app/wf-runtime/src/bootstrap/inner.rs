@@ -842,6 +842,15 @@ impl Runtime {
         runtime.attach_rag_capabilities(&config.rag)?;
         runtime.retention_timer_handle =
             crate::retention::spawn_retention_timer(runtime.api_context_arc(), retention);
+        // Overlay API-managed LLM profiles (and the API-chosen default)
+        // over the file-layer registrations so runtime profile edits
+        // survive restarts. Failure here must not block startup: file
+        // profiles remain authoritative and the skip is logged.
+        if let Err(err) =
+            wf_api::llm::llm_profile::restore_persisted(&runtime.api_context_arc()).await
+        {
+            warn!(error = %err, "failed to restore persisted LLM profiles");
+        }
         info!("Runtime bootstrap complete");
         Ok(runtime)
     }

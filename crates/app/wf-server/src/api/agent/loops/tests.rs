@@ -196,6 +196,39 @@ async fn run_body_rejects_empty_message_and_defaults_empty_model() {
 }
 
 #[tokio::test]
+async fn run_body_carries_previous_model_for_history_migration() {
+    let body = serde_json::from_value::<RunAgentLoopBody>(serde_json::json!({
+        "agent_id": MAIN_AGENT_ID,
+        "model": "mock",
+        "previous_model": "previous-profile",
+        "message": "hi",
+    }))
+    .unwrap();
+    let params = params_from_body(&test_state(), &test_scope(), body)
+        .await
+        .expect("resolve params");
+    assert_eq!(params.previous_model.as_deref(), Some("previous-profile"));
+
+    // Absent or blank previous models stay unset: single-shot callers
+    // import their history verbatim.
+    for previous_model in [None, Some("")] {
+        let mut value = serde_json::json!({
+            "agent_id": MAIN_AGENT_ID,
+            "model": "mock",
+            "message": "hi",
+        });
+        if let Some(previous) = previous_model {
+            value["previous_model"] = serde_json::json!(previous);
+        }
+        let body = serde_json::from_value::<RunAgentLoopBody>(value).unwrap();
+        let params = params_from_body(&test_state(), &test_scope(), body)
+            .await
+            .expect("resolve params");
+        assert_eq!(params.previous_model, None);
+    }
+}
+
+#[tokio::test]
 async fn run_body_parses_temporary_mode_strictly() {
     // Absent means a full run; the two known tiers parse; unknown values
     // never silently become full runs.

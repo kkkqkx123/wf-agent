@@ -126,7 +126,6 @@ fn handoff_inline_definition(
             hooks: None,
             dynamic_context: None,
             checkpoint: None,
-            violation_policy: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,

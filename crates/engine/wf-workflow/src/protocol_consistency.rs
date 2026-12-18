@@ -168,7 +168,7 @@ fn validate_node_profile_compatibility(
             continue;
         };
 
-        if node_format != profile_format && !node_format.is_compatible_with(&profile_format) {
+        if node_format != profile_format {
             errors.push(ValidationError::new(
                 format!("nodes.{}.config.tool_call_protocol", node.id),
                 format!(
@@ -233,7 +233,7 @@ mod tests {
             supported_thinking_levels: Vec::new(),
             api_key: None,
             base_url: None,
-            parameters: None,
+            request_limits: None,
             generation: None,
             timeout: None,
             max_retries: None,
@@ -242,8 +242,6 @@ mod tests {
             metadata: None,
             tool_call_protocol: format
                 .map(|f| wf_types::llm::ToolCallProtocolConfig::from_protocol_str(f).unwrap()),
-            auth_type: None,
-            custom_headers: None,
             custom_body: None,
             custom_body_enabled: None,
             query_params: None,

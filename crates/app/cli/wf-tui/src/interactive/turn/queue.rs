@@ -82,10 +82,13 @@ impl InteractiveController {
                 }
             ));
         }
+        let previous_profile_id = self.last_sent_profile_id.take();
+        self.last_sent_profile_id = profile_id.clone();
         let params = TurnParams {
             agent,
             profile_id,
             generation,
+            previous_profile_id,
             approve_prefixes: Vec::new(),
             timeout_ms: None,
             context: self.session_context.clone(),

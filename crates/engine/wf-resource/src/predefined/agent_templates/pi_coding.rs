@@ -84,7 +84,6 @@ pub fn pi_coding_agent_template() -> AgentTemplate {
                     custom_sections: None,
                 }),
                 checkpoint: None,
-                violation_policy: None,
                 context_schema: None,
                 context_strict: None,
                 action_policy: None,

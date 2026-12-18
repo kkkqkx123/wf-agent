@@ -87,7 +87,6 @@ pub fn prefetch_inline_definition_with_tools(
             hooks: None,
             dynamic_context: None,
             checkpoint: None,
-            violation_policy: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,

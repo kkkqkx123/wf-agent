@@ -44,6 +44,11 @@ pub struct TurnParams {
     /// Per-turn generation override merged over the profile generation
     /// by the gateway. Session forms set only the thinking level.
     pub generation: Option<LlmGenerationParams>,
+    /// Profile id that served the previous turn of this conversation.
+    /// The server migrates the imported history from this profile to
+    /// `profile_id` once when they differ; single-shot turns leave it
+    /// unset.
+    pub previous_profile_id: Option<String>,
     pub approve_prefixes: Vec<String>,
     /// Server-side run budget in milliseconds (`--timeout`).
     pub timeout_ms: Option<u64>,
@@ -111,6 +116,7 @@ impl TurnParams {
                 .generation
                 .as_ref()
                 .map(|generation| serde_json::to_value(generation).unwrap_or(Value::Null)),
+            previous_model: self.previous_profile_id.clone(),
             message: prompt.to_string(),
             images: Some(images),
             attachments: Some(attachments),

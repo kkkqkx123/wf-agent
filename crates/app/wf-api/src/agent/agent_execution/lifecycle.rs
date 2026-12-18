@@ -18,6 +18,14 @@ pub async fn run(
     params.input.message = wf_types::message::sanitize_user_text(&params.input.message);
     params.input.conversation =
         crate::agent::agent_message::normalize_imported_conversation(params.input.conversation);
+    if let Some(previous) = params.previous_model.as_deref() {
+        params.input.conversation = crate::llm::migrate_history_for_profile_change(
+            ctx,
+            &params.input.conversation,
+            Some(previous),
+            &params.config.model,
+        )?;
+    }
     gate_agent_config(ctx, &params.config)?;
     gate_agent_input(&params.input, Some(&params.config))?;
     let agent_loop_id = params
@@ -98,6 +106,14 @@ pub async fn stream_with_policy(
     params.input.message = wf_types::message::sanitize_user_text(&params.input.message);
     params.input.conversation =
         crate::agent::agent_message::normalize_imported_conversation(params.input.conversation);
+    if let Some(previous) = params.previous_model.as_deref() {
+        params.input.conversation = crate::llm::migrate_history_for_profile_change(
+            &ctx,
+            &params.input.conversation,
+            Some(previous),
+            &params.config.model,
+        )?;
+    }
     gate_agent_config(&ctx, &params.config)?;
     gate_agent_input(&params.input, Some(&params.config))?;
     reject_ephemeral_id_reuse(

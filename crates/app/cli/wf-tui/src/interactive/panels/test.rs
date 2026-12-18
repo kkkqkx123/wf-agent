@@ -98,7 +98,7 @@ async fn the_model_selection_sets_the_session_override() {
         supported_thinking_levels: Vec::new(),
         api_key: None,
         base_url: None,
-        parameters: None,
+        request_limits: None,
         generation: None,
         timeout: None,
         max_retries: None,
@@ -106,8 +106,6 @@ async fn the_model_selection_sets_the_session_override() {
         headers: None,
         metadata: None,
         tool_call_protocol: None,
-        auth_type: None,
-        custom_headers: None,
         custom_body: None,
         custom_body_enabled: None,
         query_params: None,
@@ -153,7 +151,7 @@ async fn the_thinking_command_sets_cycles_and_clears_the_override() {
         supported_thinking_levels: vec![ThinkingLevel::None, ThinkingLevel::High],
         api_key: None,
         base_url: None,
-        parameters: None,
+        request_limits: None,
         generation: None,
         timeout: None,
         max_retries: None,
@@ -161,8 +159,6 @@ async fn the_thinking_command_sets_cycles_and_clears_the_override() {
         headers: None,
         metadata: None,
         tool_call_protocol: None,
-        auth_type: None,
-        custom_headers: None,
         custom_body: None,
         custom_body_enabled: None,
         query_params: None,
@@ -193,6 +189,24 @@ async fn the_thinking_command_sets_cycles_and_clears_the_override() {
         Some(ThinkingLevel::High)
     );
     assert_eq!(ctl.footer.state.thinking.as_deref(), Some("high"));
+    // Switching to a profile without high clamps the effective level but
+    // keeps the intent: the persisted generation carries the intent, the
+    // sent generation carries the clamped effective value.
+    let mut plain = ctl.panel_profiles[0].clone();
+    plain.id = "plain".into();
+    plain.supported_thinking_levels = vec![ThinkingLevel::None];
+    ctl.panel_profiles.push(plain);
+    ctl.apply_model_selection("plain".to_string());
+    assert_eq!(
+        ctl.session_generation_intent()
+            .and_then(|generation| generation.thinking_level()),
+        Some(ThinkingLevel::High)
+    );
+    assert_eq!(
+        ctl.session_generation()
+            .and_then(|generation| generation.thinking_level()),
+        Some(ThinkingLevel::None)
+    );
     ctl.apply_thinking_command("bogus");
     assert_eq!(ctl.thinking_override, Some(ThinkingLevel::High));
     ctl.apply_thinking_command("clear");

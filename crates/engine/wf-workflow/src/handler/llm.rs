@@ -96,12 +96,12 @@ impl LlmHandler {
         &self,
         ctx: &NodeExecutionContext,
         cfg: &config::LlmNodeConfig,
-        node_config: &Value,
+        _node_config: &Value,
         messages: &[Message],
         tools: &[wf_types::tool::Tool],
     ) -> LlmRequest {
         LlmRequest {
-            parameters: node_config.get("parameters").cloned(),
+            request_limits: None,
             generation: cfg.node_generation.clone(),
             tools: if tools.is_empty() {
                 None
@@ -113,7 +113,6 @@ impl LlmHandler {
                 .as_ref()
                 .map(|config| config.format.clone()),
             locked_tool_call_protocol: cfg.tool_call_protocol.clone(),
-            violation_policy: cfg.violation_policy.clone(),
             execution_id: Some(ctx.execution_id.to_string()),
             dead_loop_detection: cfg.dead_loop_detection.clone(),
             timeout_ms: cfg.exec_config.timeout,

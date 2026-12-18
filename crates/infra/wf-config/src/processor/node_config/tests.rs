@@ -353,21 +353,21 @@ fn llm_validates_message_handoff_modes() {
 }
 
 #[test]
-fn llm_rejects_invalid_violation_policy() {
+fn llm_rejects_invalid_typed_fields() {
     let ok = validate_node_config(
         "LLM",
         "n1",
-        Some(&serde_json::json!({"profile_id": "mock", "violation_policy": "auto_convert"})),
+        Some(&serde_json::json!({"profile_id": "mock", "dead_loop_detection": {"enabled": true}})),
     );
     assert!(ok.is_empty());
 
     let errors = validate_node_config(
         "LLM",
         "n1",
-        Some(&serde_json::json!({"profile_id": "mock", "violation_policy": "auto-convertt"})),
+        Some(&serde_json::json!({"profile_id": "mock", "dead_loop_detection": "bogus"})),
     );
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].message.contains("violation_policy"));
+    assert!(errors[0].message.contains("dead_loop_detection"));
 }
 
 #[test]
@@ -415,7 +415,7 @@ fn agent_loop_validates_inline_agent_config() {
             "inline_definition": {
                 "id": "a1",
                 "name": "agent",
-                "config": {"profile_id": "mock", "violation_policy": "fail"},
+                "config": {"profile_id": "mock", "max_iterations": 3},
             },
         })),
     );
@@ -436,7 +436,7 @@ fn agent_loop_validates_inline_agent_config() {
             "inline_definition": {
                 "id": "a1",
                 "name": "agent",
-                "config": {"violation_policy": "explod"},
+                "config": {"profile_id": "mock", "max_iterations": "many"},
             },
         })),
     );

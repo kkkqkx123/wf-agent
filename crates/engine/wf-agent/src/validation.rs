@@ -166,8 +166,8 @@ impl AgentLoopValidator {
     }
 
     /// Validate tool call format protocol locking between the agent config
-    /// and the LLM profile. Uses the same
-    /// compatibility rule the gateway applies at runtime.
+    /// and the LLM profile. Mismatched formats are invalid; the gateway
+    /// applies the same strict rule at runtime.
     pub fn validate_tool_call_protocol(
         config_format: Option<&ToolCallProtocolConfig>,
         profile_format: Option<ToolCallProtocol>,
@@ -178,12 +178,6 @@ impl AgentLoopValidator {
             (None, None) => result.valid = true,
             (Some(cfg), Some(profile)) => {
                 if cfg.format == profile {
-                    result.valid = true;
-                } else if cfg.format.is_compatible_with(&profile) {
-                    result.warnings.push(format!(
-                        "Tool call format mismatch: agent specifies \"{:?}\" but profile is configured for \"{:?}\". Both are JSON-based and may work, but markers may differ.",
-                        cfg.format, profile
-                    ));
                     result.valid = true;
                 } else {
                     result.errors.push(format!(

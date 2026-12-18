@@ -325,7 +325,6 @@ pub(crate) fn convert_provider_definition(
         name: provider.name.clone(),
         description: provider.description.clone(),
         base_url: provider.base_url.clone(),
-        auth_type: provider.auth_type.clone(),
         default_headers: provider.default_headers.clone(),
         format: provider
             .format

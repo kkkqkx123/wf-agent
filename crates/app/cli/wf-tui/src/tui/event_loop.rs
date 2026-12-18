@@ -67,8 +67,20 @@ impl TuiApp {
             // advanced every tab, so a steady background needs no new frame.
             let tab_snapshot = self.sessions.snapshot();
             if tab_snapshot != self.last_tab_snapshot {
+                // A model or thinking switch changes only the settings
+                // pair; mark the tab snapshot dirty so the throttled
+                // flush below persists it within the debounce window
+                // instead of relying on an unrelated tab operation.
+                let settings_changed = tab_snapshot.len() != self.last_tab_snapshot.len()
+                    || tab_snapshot
+                        .iter()
+                        .zip(self.last_tab_snapshot.iter())
+                        .any(|(now, before)| now.3 != before.3 || now.4 != before.4);
                 self.last_tab_snapshot = tab_snapshot;
                 self.pending_scope.request(crate::redraw::RedrawScope::Full);
+                if settings_changed {
+                    self.request_save_tabs();
+                }
             }
             if self.drain_data() {
                 self.pending_scope.request(crate::redraw::RedrawScope::Full);

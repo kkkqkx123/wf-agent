@@ -143,6 +143,17 @@ impl InteractiveController {
         self.model_override.clone()
     }
 
+    /// The thinking intent as a generation override, for persistence:
+    /// unlike `session_generation` this stores the unclamped intent so a
+    /// restored tab re-derives the effective level against whatever
+    /// profile is current then. Absent keeps the profile default.
+    pub(crate) fn session_generation_intent(
+        &self,
+    ) -> Option<wf_types::llm::generation::LlmGenerationParams> {
+        self.thinking_override
+            .map(wf_cli_shared::turn::generation_with_thinking)
+    }
+
     /// The generation override the session settings carry on every turn:
     /// the effective thinking level merged over the profile generation
     /// by the gateway. Absent keeps the profile values untouched. The

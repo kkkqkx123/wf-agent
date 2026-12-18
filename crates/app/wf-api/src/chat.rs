@@ -312,6 +312,26 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
         .await
         .map_err(ApiError::from)?;
     let history = anchors::apply_linear_anchors(history, &anchor_records);
+    // A profile change migrates the restored history once: the previous
+    // turn's profile is the one stamped on the stored session record.
+    let previous_profile_id = ctx
+        .storage
+        .agent_execution
+        .load(&session_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|record| record.context)
+        .and_then(|context| context.profile_id);
+    let history = match previous_profile_id.as_deref() {
+        Some(previous) if previous != profile_id => crate::llm::migrate_history_for_profile_change(
+            ctx,
+            &history,
+            Some(previous),
+            &profile_id,
+        )?,
+        _ => history,
+    };
     // The conversation of a session is ordered by the stored timestamps, and
     // the messages of one turn can share a millisecond. The turn therefore
     // continues the ledger from the last stored message, so the order of the

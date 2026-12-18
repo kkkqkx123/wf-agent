@@ -46,6 +46,7 @@ fn agent_body_carries_prompt_and_conversation() {
         agent: Some("ag".into()),
         profile_id: Some("fast".into()),
         generation: None,
+        previous_profile_id: Some("slow".into()),
         approve_prefixes: vec![],
         timeout_ms: Some(5000),
         context: Default::default(),
@@ -59,6 +60,7 @@ fn agent_body_carries_prompt_and_conversation() {
     let body = params.agent_request_body();
     assert_eq!(body["agent_id"], "ag");
     assert_eq!(body["model"], "fast");
+    assert_eq!(body["previous_model"], "slow");
     assert_eq!(body["message"], "hi");
     assert_eq!(body["max_execution_time"], 5000);
     assert!(body.get("max_iterations").is_none());
@@ -70,6 +72,7 @@ fn agent_body_passes_raw_text_for_server_wash() {
         agent: None,
         profile_id: None,
         generation: None,
+        previous_profile_id: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -91,6 +94,7 @@ fn agent_body_carries_context() {
         agent: None,
         profile_id: None,
         generation: None,
+        previous_profile_id: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: parse_agent_context(Some(r#"{"city": "paris"}"#), None).expect("context parses"),
@@ -111,6 +115,7 @@ fn agent_body_carries_images_as_structured_payload() {
         agent: None,
         profile_id: None,
         generation: None,
+        previous_profile_id: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -202,6 +207,7 @@ fn agent_body_carries_attachments_as_structured_payload() {
         agent: None,
         profile_id: None,
         generation: None,
+        previous_profile_id: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),
@@ -329,6 +335,7 @@ fn agent_body_carries_profile_id_and_generation_override() {
         generation: Some(generation_with_thinking(
             wf_types::llm::generation::ThinkingLevel::High,
         )),
+        previous_profile_id: None,
         approve_prefixes: vec![],
         timeout_ms: None,
         context: Default::default(),

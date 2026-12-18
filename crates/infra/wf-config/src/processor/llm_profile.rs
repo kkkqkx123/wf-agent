@@ -22,12 +22,6 @@ pub fn validate_llm_profile(profile: &LlmProfile) -> ConfigResult<()> {
     }
     reject_command_secret("api_key", profile.api_key.as_deref())?;
     reject_command_header_values(profile.headers.as_ref())?;
-    reject_command_header_values(profile.custom_headers.as_ref())?;
-    if let Err(reason) = wf_types::llm::parse_request_limits(&profile.parameters) {
-        return Err(crate::error::ConfigError::Validation(format!(
-            "invalid request limits: {reason}"
-        )));
-    }
     validate_prompt_caching(profile)?;
     if let Some(estimation) = &profile.token_estimation {
         estimation.validate().map_err(|reason| {
@@ -190,7 +184,7 @@ mod tests {
             supported_thinking_levels: Vec::new(),
             api_key: None,
             base_url: None,
-            parameters: None,
+            request_limits: None,
             generation: None,
             timeout: None,
             max_retries: None,
@@ -198,8 +192,6 @@ mod tests {
             headers: None,
             metadata: None,
             tool_call_protocol: None,
-            auth_type: None,
-            custom_headers: None,
             custom_body: None,
             custom_body_enabled: None,
             query_params: None,
@@ -378,7 +370,7 @@ mod tests {
         assert!(validate_llm_profile(&profile).is_err());
 
         let mut headed = make_profile();
-        headed.custom_headers = Some(
+        headed.headers = Some(
             [("x-key".to_string(), serde_json::json!("!vault read secret"))]
                 .into_iter()
                 .collect(),
@@ -386,12 +378,4 @@ mod tests {
         assert!(validate_llm_profile(&headed).is_err());
     }
 
-    #[test]
-    fn test_mistyped_request_limits_rejected() {
-        let mut profile = make_profile();
-        profile.parameters = Some(serde_json::json!({
-            "request_limits": {"max_images_per_request": "many"}
-        }));
-        assert!(validate_llm_profile(&profile).is_err());
-    }
 }

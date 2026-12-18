@@ -348,7 +348,6 @@ mod tests {
             name: None,
             description: None,
             base_url: None,
-            auth_type: None,
             default_headers: None,
             format: llm_types::llm::LlmFormat::OpenaiChat,
             model_discovery: None,

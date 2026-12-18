@@ -255,12 +255,30 @@ fn build_request_summary(request: &LlmRequest) -> LlmRequestSummary {
             .as_ref()
             .map(|tools| tools.len() as u32)
             .unwrap_or(0),
-        parameter_count: request
-            .parameters
-            .as_ref()
-            .and_then(|p| p.as_object())
-            .map(|params| params.len() as u32)
-            .unwrap_or(0),
+        parameter_count: request.generation.as_ref().map_or(0, |generation| {
+            [
+                generation.temperature.is_some(),
+                generation.top_p.is_some(),
+                generation.top_k.is_some(),
+                generation.max_tokens.is_some(),
+                generation.max_token_field.is_some(),
+                generation.stop.is_some(),
+                generation.thinking.is_some(),
+                generation.verbosity.is_some(),
+                generation.tool_choice.is_some(),
+                generation.parallel_tool_calls.is_some(),
+                generation.response_format.is_some(),
+                generation.service_tier.is_some(),
+                generation.store.is_some(),
+                generation.user_id.is_some(),
+                generation.seed.is_some(),
+                generation.frequency_penalty.is_some(),
+                generation.presence_penalty.is_some(),
+            ]
+            .iter()
+            .filter(|set| **set)
+            .count() as u32
+        }),
         thinking_level: request
             .generation
             .as_ref()

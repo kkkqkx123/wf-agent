@@ -401,9 +401,12 @@ impl TuiApp {
                         .controller
                         .session_profile_id()
                         .or_else(|| tab.model.clone()),
+                    // Persist the thinking intent, not the clamped
+                    // effective level: restore re-derives the effective
+                    // value against the then-current profile.
                     generation: tab
                         .controller
-                        .session_generation()
+                        .session_generation_intent()
                         .or_else(|| tab.generation.clone()),
                     agent: tab.agent.clone(),
                     workspace: tab.workspace.clone(),

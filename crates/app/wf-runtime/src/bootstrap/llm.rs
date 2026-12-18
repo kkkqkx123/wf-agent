@@ -284,6 +284,30 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
             crate::error::RuntimeError::Config(format!("Failed to register LLM profile: {e}"))
         })?;
     }
+    // The gateway registry has no implicit default: the host picks one
+    // explicitly — the configured id, else a literal `default` profile,
+    // else the first configured profile (config order is deterministic).
+    let registry = gateway.profile_registry();
+    let explicit = config.default_profile_id.as_deref();
+    let chosen = explicit
+        .map(|id| Some(id.to_string()))
+        .unwrap_or_else(|| {
+            if registry.has("default") {
+                Some("default".to_string())
+            } else {
+                config.profiles.first().map(|profile| profile.id.clone())
+            }
+        });
+    if let Some(default_id) = chosen {
+        if !registry.has(&default_id) {
+            return Err(crate::error::RuntimeError::Config(format!(
+                "LLM default profile '{default_id}' is not registered"
+            )));
+        }
+        registry.set_default(&default_id).map_err(|e| {
+            crate::error::RuntimeError::Config(format!("Failed to set LLM default profile: {e}"))
+        })?;
+    }
     Ok(())
 }
 

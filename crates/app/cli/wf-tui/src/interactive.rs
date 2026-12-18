@@ -586,6 +586,10 @@ pub struct InteractiveController {
     /// Session-level profile override applied to the next turn. Holds a
     /// profile id, never a provider model name.
     model_override: Option<String>,
+    /// Profile id the most recently submitted turn was sent to. Each new
+    /// turn reports it as `previous_model` so the server can migrate the
+    /// imported history once when the profile changed.
+    last_sent_profile_id: Option<String>,
     /// Session-level thinking level intent applied to the next turn.
     /// Absent keeps the selected profile's own thinking level. The
     /// intent survives model switches; the effective level clamps at use.

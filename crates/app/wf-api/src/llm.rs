@@ -21,6 +21,47 @@ use wf_types::llm::{LlmRequest, LlmResult, TokenCountResult};
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
 
+/// Migrate an imported history for a turn that moves to another profile.
+///
+/// The gateway migration is a clone-level no-op on the same model and
+/// format, so callers apply it unconditionally once at the turn boundary
+/// when both the previous and the target profile are known. Image
+/// support is resolved from the target model's catalog entry (provider-
+/// aware namespace, canonical fallback) rather than assumed.
+pub fn migrate_history_for_profile_change(
+    ctx: &ApiContext,
+    history: &[wf_types::message::Message],
+    previous_profile_id: Option<&str>,
+    target_profile_id: &str,
+) -> ApiResult<Vec<wf_types::message::Message>> {
+    let gateway = &ctx.llm_gateway;
+    let supports_image = gateway
+        .profile_registry()
+        .get(target_profile_id)
+        .and_then(|profile| {
+            let definition = profile
+                .provider_id
+                .as_deref()
+                .and_then(|id| gateway.provider_registry().get(id));
+            let namespace = match profile.provider_id.as_deref() {
+                Some(id) => wf_llm::resolve_litellm_namespace(
+                    id,
+                    definition.as_ref().and_then(wf_llm::custom_litellm_of),
+                ),
+                None => None,
+            };
+            wf_llm::model_metadata_for_namespace(namespace, &profile.model)
+        })
+        .map(|metadata| metadata.supports_image())
+        .unwrap_or(true);
+    Ok(gateway.migrate_history_for_profile_with_image_support(
+        history,
+        previous_profile_id,
+        target_profile_id,
+        supports_image,
+    )?)
+}
+
 /// Run a single LLM generation request.
 pub async fn generate(ctx: &ApiContext, request: &LlmRequest) -> ApiResult<LlmResult> {
     if request.messages.is_empty() {
@@ -226,22 +267,18 @@ mod tests {
         LlmRequest {
             profile_id: profile_id.to_string(),
             messages: vec![user_message(text)],
-            parameters: None,
+            request_limits: None,
             generation: None,
             tools: None,
             tool_call_protocol: None,
             locked_tool_call_protocol: None,
-            violation_policy: None,
             execution_id: Some("exec-llm".into()),
             stream: None,
             dead_loop_detection: None,
-            protocol_auto_converted: None,
             timeout_ms: None,
             prompt_caching: None,
             token_estimation: None,
             cached_content: None,
-            max_retries: None,
-            retry_delay_ms: None,
             extra_headers: None,
             conversation: None,
         }
@@ -257,7 +294,7 @@ mod tests {
             supported_thinking_levels: Vec::new(),
             api_key: Some("sk-test".into()),
             base_url: None,
-            parameters: None,
+            request_limits: None,
             generation: None,
             timeout: None,
             max_retries: None,
@@ -265,8 +302,6 @@ mod tests {
             headers: None,
             metadata: None,
             tool_call_protocol: None,
-            auth_type: None,
-            custom_headers: None,
             custom_body: None,
             custom_body_enabled: None,
             query_params: None,

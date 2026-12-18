@@ -1,8 +1,6 @@
 use serde_json::Value;
 
-use wf_types::llm::{
-    DeadLoopDetectionConfig, LlmGenerationParams, ToolCallProtocolViolationPolicy,
-};
+use wf_types::llm::{DeadLoopDetectionConfig, LlmGenerationParams};
 
 use super::common::{
     field_path, require_string, validate_execution_settings, validate_message_io,
@@ -41,14 +39,6 @@ pub(crate) fn validate_llm_node(
     if let Some(config) = config.and_then(|c| c.as_object()) {
         let config = Value::Object(config.clone());
         if let Some(err) = require_string(node_id, node_type, &config, "profile_id", true) {
-            errors.push(err);
-        }
-        if let Some(err) = validate_typed_field::<ToolCallProtocolViolationPolicy>(
-            node_id,
-            node_type,
-            &config,
-            "violation_policy",
-        ) {
             errors.push(err);
         }
         if let Some(err) = validate_typed_field::<DeadLoopDetectionConfig>(

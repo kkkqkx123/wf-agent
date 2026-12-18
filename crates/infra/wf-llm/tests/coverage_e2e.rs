@@ -1,5 +1,5 @@
 //! Coverage for gaps identified in `gateway_e2e` / `llm_client_e2e`:
-//! Warn+Ignore violation policies, native tool mode, typed generation
+//! locked tool-call protocol conflicts, native tool mode, typed generation
 //! precedence, custom body / query params, provider-definition inheritance,
 //! multi-provider generate paths, stream tool-call assembly with full
 //! FinalMessage/Usage/End semantics, count-tokens error propagation,
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use wf_llm::http_mock::{MockRequest, MockResponse, MockServer};
 use wf_types::llm::{
     LlmFormat, LlmGenerationParams, LlmProfile, LlmProviderDefinition, LlmRequest,
-    MessageStreamEvent, ToolCallProtocol, ToolCallProtocolConfig, ToolCallProtocolViolationPolicy,
+    MessageStreamEvent, ToolCallProtocol, ToolCallProtocolConfig,
 };
 use wf_types::message::{Message, MessageContentValue, MessageRole};
 use wf_types::tool::{Tool, ToolType};
@@ -57,7 +57,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
         supported_thinking_levels: Vec::new(),
         api_key: Some("sk-test".to_string()),
         base_url: Some(server.url("/v1")),
-        parameters: Some(serde_json::json!({"temperature": 0.7})),
+        request_limits: None,
         generation: None,
         timeout: None,
         max_retries: Some(1),
@@ -65,8 +65,6 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
         headers: None,
         metadata: None,
         tool_call_protocol: format.map(proto),
-        auth_type: None,
-        custom_headers: None,
         custom_body: None,
         custom_body_enabled: None,
         query_params: None,
@@ -102,22 +100,18 @@ fn user_request(profile_id: &str) -> LlmRequest {
             thinking_signature: None,
             metadata: None,
         }],
-        parameters: None,
+        request_limits: None,
         generation: None,
         tools: None,
         tool_call_protocol: None,
         locked_tool_call_protocol: None,
-        violation_policy: None,
         execution_id: None,
         stream: None,
         dead_loop_detection: None,
-        protocol_auto_converted: None,
         timeout_ms: None,
         prompt_caching: None,
         token_estimation: None,
         cached_content: None,
-        max_retries: None,
-        retry_delay_ms: None,
         extra_headers: None,
         conversation: None,
     }
@@ -138,19 +132,14 @@ fn search_tool() -> Tool {
     }
 }
 
-fn conflicting_request(
-    profile_id: &str,
-    locked: ToolCallProtocol,
-    policy: ToolCallProtocolViolationPolicy,
-) -> LlmRequest {
+fn conflicting_request(profile_id: &str, locked: ToolCallProtocol) -> LlmRequest {
     let mut req = user_request(profile_id);
     req.locked_tool_call_protocol = Some(proto(locked));
-    req.violation_policy = Some(policy);
     req
 }
 
 #[tokio::test]
-async fn warn_policy_uses_locked_format_and_still_calls_http() {
+async fn locked_protocol_conflict_is_a_hard_error_without_http() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
@@ -158,42 +147,13 @@ async fn warn_policy_uses_locked_format_and_still_calls_http() {
         .register_profile(profile(&server, "p1", Some(ToolCallProtocol::Xml)))
         .expect("register");
 
-    let req = conflicting_request(
-        "p1",
-        ToolCallProtocol::JsonWrapped,
-        ToolCallProtocolViolationPolicy::Warn,
-    );
-    let result = gateway.generate(&req, None).await.expect("warn passes");
-    assert_eq!(result.content.as_deref(), Some("hello"));
-    assert_eq!(server.call_count(), 1);
-    let body: serde_json::Value = serde_json::from_str(&server.requests()[0].body).unwrap();
-    let system = body["messages"][0]["content"].as_str().unwrap();
+    let req = conflicting_request("p1", ToolCallProtocol::JsonWrapped);
+    let err = gateway.generate(&req, None).await.expect_err("conflict must fail");
     assert!(
-        system.contains("<<<TOOL_CALL>>>"),
-        "locked json format must win under warn, got: {system}"
+        matches!(err, LlmError::ConfigError(_)),
+        "conflict must interrupt before dispatch: {err:?}"
     );
-}
-
-#[tokio::test]
-async fn ignore_policy_uses_locked_format_silently() {
-    let server =
-        MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
-    let gateway = LlmGateway::new();
-    gateway
-        .register_profile(profile(&server, "p1", Some(ToolCallProtocol::Xml)))
-        .expect("register");
-
-    let req = conflicting_request(
-        "p1",
-        ToolCallProtocol::JsonWrapped,
-        ToolCallProtocolViolationPolicy::Ignore,
-    );
-    let result = gateway.generate(&req, None).await.expect("ignore passes");
-    assert_eq!(result.content.as_deref(), Some("hello"));
-    assert_eq!(server.call_count(), 1);
-    let body: serde_json::Value = serde_json::from_str(&server.requests()[0].body).unwrap();
-    let system = body["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("<<<TOOL_CALL>>>"));
+    assert_eq!(server.call_count(), 0, "no HTTP call on a protocol conflict");
 }
 
 #[tokio::test]
@@ -220,17 +180,13 @@ async fn native_tool_mode_sends_native_tool_schemas() {
 }
 
 #[tokio::test]
-async fn typed_generation_overrides_legacy_profile_parameters() {
+async fn request_generation_overrides_profile_generation() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
     let mut prof = profile(&server, "p1", None);
-    // The mock server listens on a loopback address, which the narrow
-    // compat detection reads as a legacy `max_tokens` gateway; pin the
-    // recommended field explicitly so this test exercises generation
-    // precedence rather than detection.
-    prof.compat = Some(wf_types::llm::ProviderCompat {
-        max_tokens_field: Some(wf_types::llm::generation::LlmMaxTokenField::MaxCompletionTokens),
+    prof.generation = Some(LlmGenerationParams {
+        temperature: Some(0.7),
         ..Default::default()
     });
     gateway.register_profile(prof).expect("register");
@@ -248,22 +204,21 @@ async fn typed_generation_overrides_legacy_profile_parameters() {
     assert_eq!(
         body["max_completion_tokens"],
         serde_json::json!(55),
-        "typed request generation overrides the legacy profile parameters; \
-         without an explicit max_token_field openai chat emits max_completion_tokens"
+        "typed request generation overrides the profile generation"
     );
     assert!(
         body.get("max_tokens").is_none(),
-        "the legacy field is opt-in via max_token_field only"
+        "the legacy field is opt-in via explicit max_token_field only"
     );
 }
 
 #[tokio::test]
-async fn loopback_gateway_defaults_to_legacy_max_tokens_field() {
+async fn loopback_gateway_uses_recommended_field_without_explicit_compat() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
-    // No explicit compat: the mock server URL is loopback, so the narrow
-    // detection supplies the legacy field for the OpenAI-compatible path.
+    // No explicit compat: address-based guessing was removed, so the
+    // recommended field is emitted like anywhere else.
     gateway
         .register_profile(profile(&server, "p1", None))
         .expect("register");
@@ -276,13 +231,12 @@ async fn loopback_gateway_defaults_to_legacy_max_tokens_field() {
     gateway.generate(&req, None).await.expect("generate");
 
     let body: serde_json::Value = serde_json::from_str(&server.requests()[0].body).unwrap();
-    assert_eq!(body["max_tokens"], serde_json::json!(55));
+    assert_eq!(body["max_completion_tokens"], serde_json::json!(55));
     assert!(
-        body.get("max_completion_tokens").is_none(),
-        "loopback gateways keep the legacy field unless configured otherwise"
+        body.get("max_tokens").is_none(),
+        "no address-based field guessing"
     );
 }
-
 #[tokio::test]
 async fn custom_body_and_query_params_reach_the_wire() {
     let server =
@@ -324,7 +278,6 @@ async fn provider_definition_supplies_base_url() {
             name: None,
             description: None,
             base_url: Some(server.url("/v1")),
-            auth_type: None,
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: None,
@@ -345,7 +298,6 @@ async fn provider_definition_supplies_base_url() {
     let mut p = profile(&server, "p1", None);
     p.base_url = None;
     p.provider_id = Some("prov".to_string());
-    p.parameters = None;
     gateway.register_profile(p).expect("register");
 
     let result = gateway
@@ -606,7 +558,6 @@ async fn client_retries_on_429_then_succeeds() {
 
     let codec = create_codec(&LlmFormat::OpenaiChat).expect("codec");
     let mut p = profile(&server, "p1", None);
-    p.parameters = None;
     p.max_retries = Some(3);
     p.retry_delay = Some(10);
     let client = LlmClientImpl::new(reqwest::Client::new(), codec, p);
@@ -632,7 +583,6 @@ async fn client_generate_reports_cancelled_mid_flight() {
 
     let codec = create_codec(&LlmFormat::OpenaiChat).expect("codec");
     let mut p = profile(&server, "p1", None);
-    p.parameters = None;
     p.timeout = Some(30);
     p.max_retries = Some(0);
     let client = LlmClientImpl::new(reqwest::Client::new(), codec, p);

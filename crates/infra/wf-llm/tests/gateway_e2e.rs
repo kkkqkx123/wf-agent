@@ -7,7 +7,6 @@ use wf_llm::LlmError;
 use wf_llm::LlmGateway;
 use wf_types::llm::{
     LlmFormat, LlmProfile, LlmRequest, ToolCallProtocol, ToolCallProtocolConfig,
-    ToolCallProtocolViolationPolicy,
 };
 use wf_types::message::{Message, MessageContentValue, MessageRole};
 use wf_types::tool::Tool;
@@ -34,7 +33,7 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
         supported_thinking_levels: Vec::new(),
         api_key: Some("sk-test".to_string()),
         base_url: Some(server.url("/v1")),
-        parameters: Some(serde_json::json!({"temperature": 0.7})),
+        request_limits: None,
         generation: None,
         timeout: None,
         max_retries: Some(1),
@@ -51,8 +50,6 @@ fn profile(server: &MockServer, id: &str, format: Option<ToolCallProtocol>) -> L
             include_rules: None,
             additional_config: None,
         }),
-        auth_type: None,
-        custom_headers: None,
         custom_body: None,
         custom_body_enabled: None,
         query_params: None,
@@ -88,22 +85,18 @@ fn user_request(profile_id: &str) -> LlmRequest {
             thinking_signature: None,
             metadata: None,
         }],
-        parameters: None,
+        request_limits: None,
         generation: None,
         tools: None,
         tool_call_protocol: None,
         locked_tool_call_protocol: None,
-        violation_policy: None,
         execution_id: None,
         stream: None,
         dead_loop_detection: None,
-        protocol_auto_converted: None,
         timeout_ms: None,
         prompt_caching: None,
         token_estimation: None,
         cached_content: None,
-        max_retries: None,
-        retry_delay_ms: None,
         extra_headers: None,
         conversation: None,
     }
@@ -181,7 +174,7 @@ async fn gateway_fails_on_missing_profile() {
 }
 
 #[tokio::test]
-async fn locked_format_conflict_fails_under_fail_policy() {
+async fn locked_format_conflict_is_a_hard_error() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
@@ -201,18 +194,17 @@ async fn locked_format_conflict_fails_under_fail_policy() {
         include_rules: None,
         additional_config: None,
     });
-    req.violation_policy = Some(ToolCallProtocolViolationPolicy::Fail);
 
     let err = gateway.generate(&req, None).await.expect_err("must fail");
     assert!(
         matches!(err, LlmError::ConfigError(_)),
-        "fail policy must interrupt: {err:?}"
+        "a locked protocol conflict must interrupt: {err:?}"
     );
-    assert_eq!(server.call_count(), 0, "no HTTP when the policy fails");
+    assert_eq!(server.call_count(), 0, "no HTTP when the conflict is rejected");
 }
 
 #[tokio::test]
-async fn compatible_locked_format_passes_silently() {
+async fn json_format_mismatch_is_a_hard_error() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
@@ -220,7 +212,8 @@ async fn compatible_locked_format_passes_silently() {
         .register_profile(profile(&server, "p1", Some(ToolCallProtocol::JsonRaw)))
         .expect("register");
 
-    // JsonWrapped and JsonRaw are compatible (markers may differ).
+    // JsonWrapped and JsonRaw are different protocols; no compatibility
+    // matrix relaxes the locked-format rule.
     let mut req = user_request("p1");
     req.locked_tool_call_protocol = Some(ToolCallProtocolConfig {
         format: ToolCallProtocol::JsonWrapped,
@@ -233,54 +226,13 @@ async fn compatible_locked_format_passes_silently() {
         additional_config: None,
     });
 
-    let result = gateway
+    let err = gateway
         .generate(&req, None)
         .await
-        .expect("compatible formats pass");
-    assert_eq!(result.content.as_deref(), Some("gateway says hi"));
-    let body: serde_json::Value = serde_json::from_str(&server.requests()[0].body).unwrap();
-    assert_eq!(
-        body["messages"][0]["role"],
-        serde_json::json!("system"),
-        "text mode prepends the tool-instructions system message"
-    );
-    assert_eq!(body["messages"][1]["content"], serde_json::json!("hello"));
+        .expect_err("mismatched JSON protocols must fail");
+    assert!(matches!(err, LlmError::ConfigError(_)), "{err:?}");
+    assert_eq!(server.call_count(), 0, "no HTTP on a protocol mismatch");
 }
-
-#[tokio::test]
-async fn auto_convert_policy_marks_request_and_uses_locked_format() {
-    let server =
-        MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
-    let gateway = LlmGateway::new();
-    gateway
-        .register_profile(profile(&server, "p1", Some(ToolCallProtocol::Xml)))
-        .expect("register");
-
-    let mut req = user_request("p1");
-    req.locked_tool_call_protocol = Some(ToolCallProtocolConfig {
-        format: ToolCallProtocol::JsonWrapped,
-        markers: None,
-        xml_tags: None,
-        include_description: None,
-        description_style: None,
-        include_examples: None,
-        include_rules: None,
-        additional_config: None,
-    });
-    req.violation_policy = Some(ToolCallProtocolViolationPolicy::AutoConvert);
-
-    let result = gateway.generate(&req, None).await.expect("auto-converted");
-    assert_eq!(result.content.as_deref(), Some("gateway says hi"));
-    // The locked format (JsonWrapped) was used: the system content mentions
-    // the wrapped JSON tool-call markers.
-    let body: serde_json::Value = serde_json::from_str(&server.requests()[0].body).unwrap();
-    let system = body["messages"][0]["content"].as_str().unwrap();
-    assert!(
-        system.contains("<<<TOOL_CALL>>>"),
-        "locked json format text mode"
-    );
-}
-
 #[tokio::test]
 async fn text_mode_tools_are_declared_in_system_content() {
     let server =

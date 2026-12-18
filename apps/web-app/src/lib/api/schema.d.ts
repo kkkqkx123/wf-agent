@@ -13390,6 +13390,11 @@ export interface components {
              *     channel, then re-inlined with attributes for storage.
              */
             attachments?: unknown[] | null;
+            /**
+             * @description Per-turn generation override merged over profile generation.
+             *     Strictly parsed; malformed values are a hard validation error.
+             */
+            generation?: unknown;
             /** @description Structured image payload of the turn. Absent stays a pure-text turn. */
             images?: unknown[] | null;
             /** @description The user text of this turn. */
@@ -15473,6 +15478,13 @@ export interface components {
              *     execution then the global default; explicit values override per field.
              */
             file_scope?: unknown;
+            /**
+             * @description Per-run generation override (sampling and thinking), merged over
+             *     profile-level generation by the gateway. Strictly parsed as
+             *     generation parameters; malformed values are a hard validation
+             *     error, absent keeps the profile values.
+             */
+            generation?: unknown;
             hidden_tool_names?: string[] | null;
             hooks?: unknown[] | null;
             /**
@@ -15487,7 +15499,19 @@ export interface components {
             /** Format: int32 */
             max_iterations?: number | null;
             message: string;
+            /**
+             * @description LLM profile id serving the run. The field name is the historic
+             *     transport spelling; the value is a profile id, never a provider
+             *     model name. Empty or `default` resolves through the agent template.
+             */
             model: string;
+            /**
+             * @description Profile id that served the previous turn of this conversation.
+             *     When it differs from `model`, the imported history is migrated to
+             *     the target profile once at the run boundary; absent imports the
+             *     history verbatim (single-shot callers).
+             */
+            previous_model?: string | null;
             /**
              * @description Temporary execution mode of this run (`restricted` for a draft's
              *     fenced first turns, `ephemeral` for a short read-only Q&A without
@@ -15861,6 +15885,12 @@ export interface components {
              *     back to the session-level list configured at creation.
              */
             allowed_tools?: string[] | null;
+            /**
+             * @description Per-turn generation override merged over profile generation. When
+             *     present it also becomes the session-level override stored on the
+             *     tree. Strictly parsed; malformed values are a hard error.
+             */
+            generation?: unknown;
             /** Format: int64 */
             if_version?: number | null;
             images?: unknown[] | null;

@@ -70,7 +70,7 @@ pub fn tool_free_request(
     execution_id: Option<&str>,
 ) -> LlmRequest {
     LlmRequest {
-        parameters: template.parameters.clone(),
+        request_limits: None,
         generation: template.generation.clone(),
         execution_id: execution_id.map(str::to_string),
         token_estimation: template.token_estimation.clone(),
@@ -426,12 +426,18 @@ impl ChatSession {
             })
             .map(|metadata| metadata.supports_image())
             .unwrap_or(true);
-        let migrated = gateway.migrate_history_for_profile_with_image_support(
-            self.conversation.history(),
-            Some(self.template.profile_id.as_str()),
-            new_profile_id,
-            supports_image,
-        );
+        let migrated = gateway
+            .migrate_history_for_profile_with_image_support(
+                self.conversation.history(),
+                Some(self.template.profile_id.as_str()),
+                new_profile_id,
+                supports_image,
+            )
+            .map_err(|err| {
+                ExecutionSharedError::Internal(format!(
+                    "profile switch history migration failed: {err}"
+                ))
+            })?;
         let view = self.conversation.active_view().clone();
         self.conversation.restore_history(migrated, view);
         self.template.profile_id = new_profile_id.to_string();
@@ -475,15 +481,13 @@ mod tests {
             supported_thinking_levels: Vec::new(),
             api_key: Some("sk-test".into()),
             base_url: None,
-            parameters: None,
+            request_limits: None,
             generation: None,
             timeout: None,
             max_retries: None,
             retry_delay: None,
             headers: None,
             tool_call_protocol: None,
-            auth_type: None,
-            custom_headers: None,
             custom_body: None,
             custom_body_enabled: None,
             query_params: None,

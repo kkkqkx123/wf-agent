@@ -70462,6 +70462,13 @@
             "type": "string",
             "description": "LLM profile id serving the run. The field name is the historic\ntransport spelling; the value is a profile id, never a provider\nmodel name. Empty or `default` resolves through the agent template."
           },
+          "previous_model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profile id that served the previous turn of this conversation.\nWhen it differs from `model`, the imported history is migrated to\nthe target profile once at the run boundary; absent imports the\nhistory verbatim (single-shot callers)."
+          },
           "temporary_mode": {
             "type": [
               "string",

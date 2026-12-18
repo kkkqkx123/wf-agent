@@ -124,7 +124,7 @@ pub struct TuiApp {
     tabs_saved_at_ms: u64,
     /// Tab strip snapshot of the last painted frame; drives
     /// change-based redraws for background streaming markers.
-    last_tab_snapshot: Vec<(String, bool, bool)>,
+    last_tab_snapshot: Vec<(String, bool, bool, Option<String>, Option<String>)>,
     /// Built-in UI plugins and the slot content they contribute to the
     /// interactive session (see `tui_core::plugin`).
     plugins: PluginHost<SidebarSnapshot>,

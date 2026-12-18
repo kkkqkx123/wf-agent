@@ -63,6 +63,7 @@ async fn dispatch(
         agent: agent.clone(),
         profile_id: model.clone(),
         generation: None,
+        previous_profile_id: None,
         approve_prefixes: Vec::new(),
         timeout_ms,
         context,

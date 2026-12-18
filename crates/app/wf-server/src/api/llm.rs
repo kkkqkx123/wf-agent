@@ -419,8 +419,18 @@ pub(crate) async fn handle_update_profile(
     Json(mut profile): Json<wf_api::LlmProfile>,
 ) -> impl IntoResponse {
     profile.id = path.id;
-    match wf_api::llm::llm_profile::update(&state.ctx, &profile).await {
-        Ok(()) => ok(profile.id).into_response(),
+    match wf_api::llm::llm_profile::update_with_impact(&state.ctx, &profile).await {
+        Ok(report) => {
+            if report.has_errors() {
+                tracing::warn!(
+                    profile_id = %profile.id,
+                    errors = report.error_count,
+                    warnings = report.warning_count,
+                    "LLM profile updated; dependent resources now fail validation"
+                );
+            }
+            ok(profile.id).into_response()
+        }
         Err(e) => error_response(e),
     }
 }

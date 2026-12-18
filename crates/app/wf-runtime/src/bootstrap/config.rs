@@ -89,6 +89,10 @@ pub struct LlmConfig {
     pub auth: wf_types::config::llm_auth::AuthConfig,
     /// Opt-in online catalog refresh. `None` (default) disables it.
     pub catalog_refresh: Option<CatalogRefreshConfig>,
+    /// Explicit default profile id for empty/sentinel model selections.
+    /// `None` derives the default at registration: a literal `default`
+    /// profile when present, otherwise the first configured profile.
+    pub default_profile_id: Option<String>,
 }
 
 /// File-layer infrastructure config sources resolved through the

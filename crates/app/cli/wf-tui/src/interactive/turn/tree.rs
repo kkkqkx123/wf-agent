@@ -63,6 +63,9 @@ impl InteractiveController {
                 body["generation"] = value;
             }
         }
+        if let Some(profile_id) = self.session_profile_id() {
+            self.last_sent_profile_id = Some(profile_id);
+        }
         let task = tokio::spawn(async move {
             let handle: Result<serde_json::Value, String> = client
                 .post_json(&format!("/api/v1/chat/sessions/{session_id}/turns"), &body)

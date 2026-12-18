@@ -211,8 +211,6 @@ pub struct PluginLlmProviderDefinition {
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
-    pub auth_type: Option<String>,
-    #[serde(default)]
     pub default_headers: Option<HashMap<String, Value>>,
     #[serde(default)]
     pub api_version: Option<String>,
@@ -541,7 +539,6 @@ permissions = ["llm_codec", "llm_auth", "llm_discovery"]
 id = "claude-subscription"
 format = "ANTHROPIC"
 base_url = "https://api.anthropic.com"
-auth_type = "bearer"
 
 [llm_providers.auth]
 provider = "claude-subscription"

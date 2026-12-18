@@ -2,7 +2,7 @@ use serde_json::Value;
 use wf_execution_shared::context::NodeExecutionContext;
 use wf_types::llm::{
     generation::LlmGenerationParams, DeadLoopDetectionConfig, LlmExecutionConfig,
-    ToolCallProtocolConfig, ToolCallProtocolViolationPolicy,
+    ToolCallProtocolConfig,
 };
 
 use crate::error::{WorkflowError, WorkflowResult};
@@ -14,7 +14,6 @@ use crate::error::{WorkflowError, WorkflowResult};
 pub struct LlmNodeConfig {
     pub profile_id: String,
     pub tool_call_protocol: Option<ToolCallProtocolConfig>,
-    pub violation_policy: Option<ToolCallProtocolViolationPolicy>,
     pub stream_enabled: bool,
     pub max_interactions: u64,
     pub max_tools_per_response: Option<u64>,
@@ -66,16 +65,6 @@ pub fn parse_llm_node_config(ctx: &NodeExecutionContext) -> WorkflowResult<LlmNo
             }
         },
     };
-    let violation_policy = match config.get("violation_policy") {
-        None => None,
-        Some(v) => crate::config_parse::parse_node_config_or_warn(
-            &ctx.node_id,
-            "inner.violation_policy",
-            v,
-            None,
-        ),
-    };
-
     let stream_enabled = config
         .get("stream")
         .and_then(|v| v.as_bool())
@@ -166,7 +155,6 @@ pub fn parse_llm_node_config(ctx: &NodeExecutionContext) -> WorkflowResult<LlmNo
     Ok(LlmNodeConfig {
         profile_id,
         tool_call_protocol,
-        violation_policy,
         stream_enabled,
         max_interactions,
         max_tools_per_response,

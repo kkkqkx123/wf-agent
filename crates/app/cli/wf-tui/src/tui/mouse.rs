@@ -293,7 +293,7 @@ impl TuiApp {
             .sessions
             .snapshot()
             .into_iter()
-            .map(|(title, streaming, pinned)| {
+            .map(|(title, streaming, pinned, _profile, _thinking)| {
                 let mut item = SessionTabItem::new(title, streaming);
                 item.pinned = pinned;
                 item

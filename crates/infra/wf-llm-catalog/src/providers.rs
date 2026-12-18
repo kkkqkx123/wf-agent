@@ -128,7 +128,6 @@ fn openai_chat_template(
         name: Some(name.to_string()),
         description: Some(description.to_string()),
         base_url: base_url.map(str::to_string),
-        auth_type: Some("bearer".to_string()),
         default_headers: None,
         format: LlmFormat::OpenaiChat,
         model_discovery: Some(discovery_for(base_url)),
@@ -158,7 +157,6 @@ fn openai_responses_template(
         name: Some(name.to_string()),
         description: Some(description.to_string()),
         base_url: base_url.map(str::to_string),
-        auth_type: Some("bearer".to_string()),
         default_headers: None,
         format: LlmFormat::OpenaiResponse,
         model_discovery: Some(discovery_for(base_url)),
@@ -189,7 +187,6 @@ fn anthropic_template(
         name: Some(name.to_string()),
         description: Some(description.to_string()),
         base_url: base_url.map(str::to_string),
-        auth_type: Some("x-api-key".to_string()),
         default_headers: None,
         format: LlmFormat::Anthropic,
         model_discovery: Some(discovery_for(base_url)),
@@ -242,7 +239,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             name: Some("OpenAI".to_string()),
             description: Some("OpenAI Chat Completions API".to_string()),
             base_url: Some("https://api.openai.com/v1".to_string()),
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(llm_types::llm::ModelDiscovery::ModelsEndpoint {
@@ -266,7 +262,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             name: Some("Anthropic".to_string()),
             description: Some("Anthropic Messages API".to_string()),
             base_url: Some("https://api.anthropic.com/v1".to_string()),
-            auth_type: Some("x-api-key".to_string()),
             default_headers: None,
             format: LlmFormat::Anthropic,
             model_discovery: Some(llm_types::llm::ModelDiscovery::ModelsEndpoint {
@@ -290,7 +285,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             name: Some("Gemini".to_string()),
             description: Some("Google Gemini native API".to_string()),
             base_url: Some("https://generativelanguage.googleapis.com/v1beta".to_string()),
-            auth_type: Some("x-goog-api-key".to_string()),
             default_headers: None,
             format: LlmFormat::GeminiNative,
             model_discovery: Some(llm_types::llm::ModelDiscovery::Disabled),
@@ -311,7 +305,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             name: Some("Ollama".to_string()),
             description: Some("Local Ollama OpenAI-compatible gateway".to_string()),
             base_url: Some("http://localhost:11434/v1".to_string()),
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(llm_types::llm::ModelDiscovery::ModelsEndpoint {
@@ -342,7 +335,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
             name: Some("OpenRouter".to_string()),
             description: Some("OpenRouter OpenAI-compatible gateway".to_string()),
             base_url: Some("https://openrouter.ai/api/v1".to_string()),
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(llm_types::llm::ModelDiscovery::ModelsEndpoint {
@@ -560,7 +552,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
                 "Azure OpenAI (set the deployment base URL, including ?api-version, on the profile)".to_string(),
             ),
             base_url: None,
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(ModelDiscovery::Disabled),
@@ -583,7 +574,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
                 "Cloudflare AI Gateway (set the account/gateway base URL and cf-aig-authorization header on the profile)".to_string(),
             ),
             base_url: None,
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(ModelDiscovery::Disabled),
@@ -606,7 +596,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
                 "Cloudflare Workers AI (set the account-specific base URL on the profile)".to_string(),
             ),
             base_url: None,
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::OpenaiChat,
             model_discovery: Some(ModelDiscovery::Disabled),
@@ -669,7 +658,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
                 "Google Vertex AI native API (set the location-specific base URL on the profile)".to_string(),
             ),
             base_url: None,
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::GeminiNative,
             model_discovery: Some(ModelDiscovery::Disabled),
@@ -696,7 +684,6 @@ pub fn builtin_provider_definitions() -> Vec<LlmProviderDefinition> {
                 "Amazon Bedrock Converse API (set the regional base URL on the profile; requires a BEDROCK_CONVERSE codec plugin)".to_string(),
             ),
             base_url: None,
-            auth_type: Some("bearer".to_string()),
             default_headers: None,
             format: LlmFormat::Custom("BEDROCK_CONVERSE".to_string()),
             model_discovery: Some(ModelDiscovery::Disabled),
@@ -881,7 +868,6 @@ mod tests {
         ] {
             let definition = by_id(id);
             assert_eq!(definition.format, LlmFormat::Anthropic, "{id}");
-            assert_eq!(definition.auth_type.as_deref(), Some("x-api-key"), "{id}");
         }
     }
 

@@ -97,7 +97,7 @@ mod tests {
     fn warn_parse_degrades_with_default() {
         let degraded = parse_node_config_or_warn::<SampleConfig>(
             "n7",
-            "inner.violation_policy",
+            "inner.config",
             &Value::Null,
             SampleConfig {
                 enabled: false,

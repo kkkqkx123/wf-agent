@@ -529,7 +529,6 @@ mod tests {
                 name: None,
                 description: None,
                 base_url: Some("https://api.acme.test".to_string()),
-                auth_type: Some("bearer".to_string()),
                 default_headers: None,
                 format: wf_types::llm::LlmFormat::Custom("ACME_CHAT".to_string()),
                 model_discovery: None,

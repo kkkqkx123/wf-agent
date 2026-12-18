@@ -85,7 +85,7 @@ impl TuiApp {
             let snapshot = self.sessions.snapshot();
             let items: Vec<crate::tab_bar::SessionTabItem> = snapshot
                 .into_iter()
-                .map(|(title, streaming, pinned)| {
+                .map(|(title, streaming, pinned, _profile, _thinking)| {
                     let mut item = crate::tab_bar::SessionTabItem::new(title, streaming);
                     item.pinned = pinned;
                     item

@@ -267,16 +267,16 @@ mod tests {
         let g = graph_with(vec![node(
             "n1",
             "LLM",
-            serde_json::json!({"profile_id": "mock", "violation_policy": "auto-convertt"}),
+            serde_json::json!({"profile_id": "mock", "dead_loop_detection": "bogus"}),
         )]);
         let errors = validate_node_configs(&g);
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("violation_policy"));
+        assert!(errors[0].message.contains("dead_loop_detection"));
 
         let g = graph_with(vec![node(
             "n1",
             "LLM",
-            serde_json::json!({"profile_id": "mock", "violation_policy": "fail"}),
+            serde_json::json!({"profile_id": "mock", "dead_loop_detection": {"enabled": true}}),
         )]);
         assert!(validate_node_configs(&g).is_empty());
     }

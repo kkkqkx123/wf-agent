@@ -42,6 +42,9 @@ pub(super) struct ResolvedTarget {
     pub model: Option<String>,
     /// Values that must never leave the process verbatim.
     pub secrets: Vec<String>,
+    /// Ad-hoc endpoint auth shape override; profile targets leave this
+    /// unset so the codec applies the format-native shape.
+    pub auth_type: Option<String>,
 }
 
 /// Resolve a probe target into a usable profile plus base URL.
@@ -92,6 +95,7 @@ pub(super) async fn resolve_target(
             base_url,
             model,
             secrets,
+            auth_type: None,
         });
     }
 
@@ -123,7 +127,6 @@ fn resolve_endpoint(endpoint: &EndpointTarget, model: Option<String>) -> ApiResu
         "model": model.clone().unwrap_or_default(),
         "api_key": api_key,
         "base_url": base_url,
-        "auth_type": endpoint.auth_type.as_deref().filter(|value| !value.is_empty()),
         "proxy": endpoint.proxy.as_deref().filter(|value| !value.is_empty()),
     }))
     .map_err(|err| ApiError::Validation(format!("invalid endpoint target: {err}")))?;
@@ -133,6 +136,12 @@ fn resolve_endpoint(endpoint: &EndpointTarget, model: Option<String>) -> ApiResu
         base_url: base_url.to_string(),
         model,
         secrets,
+        auth_type: endpoint
+            .auth_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -145,11 +154,6 @@ fn secret_values(profile: &LlmProfile) -> Vec<String> {
         .collect();
     for name in AUTH_HEADERS {
         if let Some(value) = lookup_header(&profile.headers, name) {
-            if value.chars().count() >= MIN_SECRET_CHARS {
-                secrets.push(value);
-            }
-        }
-        if let Some(value) = lookup_header(&profile.custom_headers, name) {
             if value.chars().count() >= MIN_SECRET_CHARS {
                 secrets.push(value);
             }
@@ -221,14 +225,8 @@ pub(super) async fn build_request(
     // below is the single owner of header precedence.
     let mut auth_only = target.profile.clone();
     auth_only.headers = None;
-    auth_only.custom_headers = None;
     auth_only.identity = None;
-    let default_auth = target
-        .profile
-        .auth_type
-        .as_deref()
-        .unwrap_or("bearer")
-        .to_string();
+    let default_auth = target.auth_type.as_deref().unwrap_or("native").to_string();
     builder = apply_auth_and_headers(builder, &auth_only, &default_auth);
 
     for (name, value) in &table {
@@ -380,7 +378,7 @@ fn reject_blocked_host(url: &str) -> ApiResult<()> {
 /// Build the effective header table.
 ///
 /// Precedence, weakest first: identity defaults, `profile.headers`,
-/// `profile.custom_headers`, operator headers. Injected credentials win over
+/// operator headers. Injected credentials win over
 /// all of them — an operator typo there would otherwise surface as a
 /// misleading 401.
 fn header_table(
@@ -401,7 +399,7 @@ fn header_table(
             table.insert("x-title".to_string(), app_name.to_string());
         }
     }
-    for layer in [&profile.headers, &profile.custom_headers] {
+    for layer in [&profile.headers] {
         if let Some(headers) = layer.as_ref() {
             for (name, value) in headers {
                 if let Some(text) = value.as_str() {

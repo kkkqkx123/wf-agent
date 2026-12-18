@@ -147,6 +147,7 @@ impl RunOptions {
             agent: self.agent_id.clone(),
             profile_id: self.model.clone(),
             generation,
+            previous_profile_id: None,
             approve_prefixes: self.approve_prefixes.clone(),
             timeout_ms: self.timeout_ms,
             context: self.context.clone(),

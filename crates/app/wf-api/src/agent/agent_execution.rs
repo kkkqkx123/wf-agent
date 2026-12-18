@@ -72,6 +72,11 @@ pub struct RunAgentLoopParams {
     /// live entity and the persisted record; `None` marks engine-origin
     /// runs without a requesting directory.
     pub directory: Option<String>,
+    /// Profile id that served the previous turn of this conversation,
+    /// when the caller tracked it. The run boundary migrates the imported
+    /// history from this profile to `config.model` once when the two
+    /// differ; `None` (single-shot callers) imports history verbatim.
+    pub previous_model: Option<String>,
 }
 
 impl RunAgentLoopParams {
@@ -84,6 +89,7 @@ impl RunAgentLoopParams {
             approval_options: None,
             approval_handler: None,
             directory: None,
+            previous_model: None,
         }
     }
 }

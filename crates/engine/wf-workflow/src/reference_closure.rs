@@ -262,23 +262,13 @@ fn validate_profile_format_compatibility(
     if node_format == *profile_format {
         return;
     }
-    if node_format.is_compatible_with(profile_format) {
-        report.warnings.push(error(
-            format!("nodes.{}.config.tool_call_protocol", node.id),
-            format!(
-                "Node '{}' tool call format \"{}\" differs from profile '{}' format \"{}\" but both are JSON based",
-                node.id, node_format, profile_id, profile_format
-            ),
-        ));
-    } else {
-        report.errors.push(error(
+    report.errors.push(error(
             format!("nodes.{}.config.tool_call_protocol", node.id),
             format!(
                 "Node '{}' tool call format \"{}\" is incompatible with profile '{}' format \"{}\"",
                 node.id, node_format, profile_id, profile_format
             ),
         ));
-    }
 }
 
 fn check_tool_name(

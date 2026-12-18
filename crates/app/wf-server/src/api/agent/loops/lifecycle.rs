@@ -34,6 +34,12 @@ pub struct RunAgentLoopBody {
     #[serde(default)]
     #[schema(value_type = Option<Value>)]
     generation: Option<Value>,
+    /// Profile id that served the previous turn of this conversation.
+    /// When it differs from `model`, the imported history is migrated to
+    /// the target profile once at the run boundary; absent imports the
+    /// history verbatim (single-shot callers).
+    #[serde(default)]
+    previous_model: Option<String>,
     message: String,
     max_iterations: Option<u32>,
     max_execution_time: Option<u64>,
@@ -252,6 +258,15 @@ pub(crate) async fn params_from_body(
     // Ownership follows the requesting directory, not the sandbox shape:
     // an explicit narrower file scope never moves the stamp.
     params.directory = Some(scope.directory.to_string_lossy().into_owned());
+    let previous_model = body
+        .previous_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    // The sentinel and the concrete id name the same previous profile;
+    // migration itself resolves both through the gateway alias rule.
+    params.previous_model = previous_model;
     Ok(params)
 }
 

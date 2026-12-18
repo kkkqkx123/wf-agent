@@ -370,8 +370,10 @@ pub(crate) fn current_fingerprint(
 ) -> Option<ParamsFingerprint> {
     let profile = ctx.llm_gateway.profile_registry().get(profile_id)?;
     let mut parameters = serde_json::Map::new();
-    if let Some(value) = &profile.parameters {
-        parameters.insert("parameters".to_string(), value.clone());
+    if let Some(limits) = &profile.request_limits {
+        if let Ok(value) = serde_json::to_value(limits) {
+            parameters.insert("request_limits".to_string(), value);
+        }
     }
     let mut effective_generation = profile.generation.clone();
     if let Some(over) = generation_override {

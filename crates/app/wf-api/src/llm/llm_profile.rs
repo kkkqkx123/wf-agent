@@ -47,7 +47,17 @@ pub async fn create(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
     validate_profile(profile)?;
     crate::infra::config::validate_llm_profile(profile)?;
     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
+    let persisted = assembled.clone();
     ctx.llm_gateway.register_profile(assembled)?;
+    // Runtime-managed profiles are durable: persist after registering, and
+    // roll the registration back when the snapshot write fails so memory
+    // and storage never disagree about what exists.
+    let mut managed = load_api_managed(ctx).await;
+    upsert_api_managed(&mut managed, persisted);
+    if let Err(err) = save_api_managed(ctx, &managed).await {
+        ctx.llm_gateway.remove_profile(&profile.id);
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -61,7 +71,22 @@ pub async fn update(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
     validate_profile(profile)?;
     crate::infra::config::validate_llm_profile(profile)?;
     let assembled = super::llm_provider::assemble_check(ctx, profile).await;
+    let previous = ctx.llm_gateway.profile_registry().get(&profile.id);
+    let persisted = assembled.clone();
     ctx.llm_gateway.register_profile(assembled)?;
+    let mut managed = load_api_managed(ctx).await;
+    upsert_api_managed(&mut managed, persisted);
+    if let Err(err) = save_api_managed(ctx, &managed).await {
+        match previous {
+            Some(previous) => {
+                let _ = ctx.llm_gateway.register_profile(previous);
+            }
+            None => {
+                ctx.llm_gateway.remove_profile(&profile.id);
+            }
+        }
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -108,11 +133,35 @@ pub async fn list(ctx: &ApiContext) -> ApiResult<Vec<LlmProfile>> {
 }
 
 /// Delete a profile; errors with `NotFound` when it does not exist.
+/// The deletion is removed from the durable API-managed list (and from
+/// the persisted default when it pointed at this id) so a restart does
+/// not resurrect it; a snapshot failure restores the registration.
 pub async fn delete(ctx: &ApiContext, id: &str) -> ApiResult<()> {
-    ctx.llm_gateway
+    let removed = ctx
+        .llm_gateway
         .remove_profile(id)
-        .map(|_| ())
-        .ok_or_else(|| not_found("profile", id))
+        .ok_or_else(|| not_found("profile", id))?;
+    let mut managed = load_api_managed(ctx).await;
+    managed.retain(|profile| profile.id != id);
+    let persisted_default = load_api_default(ctx).await;
+    let clear_default = persisted_default.as_deref() == Some(id);
+    let persist = async {
+        save_api_managed(ctx, &managed).await?;
+        if clear_default {
+            save_api_default(ctx, None).await?;
+        }
+        Ok::<(), ApiError>(())
+    };
+    if let Err(err) = persist.await {
+        let _ = ctx.llm_gateway.register_profile(removed);
+        if clear_default {
+            if let Some(default_id) = persisted_default.as_deref() {
+                let _ = ctx.llm_gateway.profile_registry().set_default(default_id);
+            }
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Filter the profile list by id/name/format/model.
@@ -148,10 +197,104 @@ pub async fn query(ctx: &ApiContext, filter: &LlmProfileFilter) -> ApiResult<Vec
 
 // ── default profile ─────────────────────────────────────────────
 
-/// Set the default profile (the first registered profile is the implicit
-/// default until one is set explicitly).
+/// Set the default profile explicitly. Until one is set, the gateway
+/// has no default and empty-id resolution fails. The choice is persisted beside
+/// the API-managed list; a snapshot failure rolls the in-memory default
+/// back to its previous value.
 pub async fn set_default(ctx: &ApiContext, id: &str) -> ApiResult<()> {
+    let previous = ctx.llm_gateway.profile_registry().default_id();
     ctx.llm_gateway.profile_registry().set_default(id)?;
+    if let Err(err) = save_api_default(ctx, Some(id)).await {
+        match previous.as_deref() {
+            Some(previous_id) => {
+                let _ = ctx.llm_gateway.profile_registry().set_default(previous_id);
+            }
+            None => ctx.llm_gateway.profile_registry().clear_default(),
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+// ── durable API-managed profiles ────────────────────────────────
+
+/// Snapshot key holding profiles created or updated through this API.
+/// File-layer profiles are not copied here: on restore they are simply
+/// reloaded from their files, and API-managed entries overlay them by id.
+const API_MANAGED_KEY: &str = "llm:api_managed_profiles";
+
+/// Snapshot key holding the API-chosen default profile id.
+const API_DEFAULT_KEY: &str = "llm:api_default_profile";
+
+async fn load_api_managed(ctx: &ApiContext) -> Vec<LlmProfile> {
+    match ctx.persistence.load_snapshot(API_MANAGED_KEY).await {
+        Ok(Some(value)) => match serde_json::from_value::<Vec<LlmProfile>>(value) {
+            Ok(profiles) => profiles,
+            Err(err) => {
+                tracing::warn!(error = %err, "ignoring malformed API-managed profile snapshot");
+                Vec::new()
+            }
+        },
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot load API-managed profile snapshot");
+            Vec::new()
+        }
+    }
+}
+
+async fn save_api_managed(ctx: &ApiContext, profiles: &[LlmProfile]) -> ApiResult<()> {
+    ctx.persistence
+        .save_snapshot(API_MANAGED_KEY, &serde_json::to_value(profiles)?)
+        .await
+}
+
+async fn load_api_default(ctx: &ApiContext) -> Option<String> {
+    ctx.persistence
+        .load_snapshot(API_DEFAULT_KEY)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .filter(|id| !id.is_empty())
+}
+
+async fn save_api_default(ctx: &ApiContext, id: Option<&str>) -> ApiResult<()> {
+    let value = match id {
+        Some(id) => serde_json::Value::String(id.to_string()),
+        None => serde_json::Value::Null,
+    };
+    ctx.persistence.save_snapshot(API_DEFAULT_KEY, &value).await
+}
+
+fn upsert_api_managed(managed: &mut Vec<LlmProfile>, profile: LlmProfile) {
+    match managed.iter_mut().find(|entry| entry.id == profile.id) {
+        Some(entry) => *entry = profile,
+        None => managed.push(profile),
+    }
+}
+
+/// Re-register API-managed profiles after the file layer at startup and
+/// re-apply the persisted default when its target exists. Persisted
+/// entries overlay same-id file profiles (an explicit runtime operation
+/// outranks the file baseline); an entry that no longer validates is
+/// skipped with a warning instead of blocking startup.
+pub async fn restore_persisted(ctx: &ApiContext) -> ApiResult<()> {
+    for profile in load_api_managed(ctx).await {
+        let assembled = super::llm_provider::assemble_check(ctx, &profile).await;
+        if let Err(err) = ctx.llm_gateway.register_profile(assembled) {
+            tracing::warn!(profile_id = %profile.id, error = %err, "skipping unrestorable persisted LLM profile");
+        }
+    }
+    if let Some(default_id) = load_api_default(ctx).await {
+        if ctx.llm_gateway.profile_registry().has(&default_id) {
+            ctx.llm_gateway
+                .profile_registry()
+                .set_default(&default_id)?;
+        } else {
+            tracing::warn!(profile_id = %default_id, "persisted default LLM profile no longer exists");
+        }
+    }
     Ok(())
 }
 
@@ -381,7 +524,7 @@ fn template_profile(
         supported_thinking_levels: Vec::new(),
         api_key: None,
         base_url: None,
-        parameters: None,
+        request_limits: None,
         generation: Some(generation),
         timeout: None,
         max_retries: None,
@@ -389,8 +532,6 @@ fn template_profile(
         headers: None,
         metadata: None,
         tool_call_protocol: None,
-        auth_type: None,
-        custom_headers: None,
         custom_body: None,
         custom_body_enabled: None,
         query_params: None,
@@ -481,6 +622,17 @@ mod tests {
         ))
     }
 
+    fn make_ctx_with_persistence(
+        persistence: Arc<dyn crate::infra::persistence::PersistenceLayer>,
+    ) -> Arc<ApiContext> {
+        let mut ctx = ApiContext::new(
+            StorageContext::new_memory(),
+            Arc::new(ResourceRegistries::new()),
+        );
+        ctx.persistence = persistence;
+        Arc::new(ctx)
+    }
+
     fn profile(id: &str, format: LlmFormat, model: &str, key: Option<&str>) -> LlmProfile {
         LlmProfile {
             id: id.into(),
@@ -513,8 +665,8 @@ mod tests {
         .await
         .unwrap();
 
-        // First registered profile is the implicit default.
-        assert_eq!(get_default_id(&ctx).await.unwrap().as_deref(), Some("p1"));
+        // Registration alone never implies a default.
+        assert_eq!(get_default_id(&ctx).await.unwrap(), None);
 
         // Duplicate id is rejected.
         let err = create(&ctx, &profile("p1", LlmFormat::OpenaiChat, "gpt-5", None))
@@ -532,11 +684,53 @@ mod tests {
         assert_eq!(get_default_id(&ctx).await.unwrap().as_deref(), Some("p2"));
 
         delete(&ctx, "p2").await.unwrap();
-        // Fallback to the first remaining profile after removing the default.
-        assert_eq!(get_default_id(&ctx).await.unwrap().as_deref(), Some("p1"));
+        // Removing the default clears it; no silent retargeting.
+        assert_eq!(get_default_id(&ctx).await.unwrap(), None);
 
         let err = delete(&ctx, "p2").await.unwrap_err();
         assert!(matches!(err, ApiError::NotFound { .. }));
+    }
+
+    #[tokio::test]
+    async fn api_managed_profiles_and_default_survive_rebuild() {
+        let persistence: Arc<dyn crate::infra::persistence::PersistenceLayer> =
+            Arc::new(crate::infra::persistence::StorePersistenceLayer::memory());
+        let first = make_ctx_with_persistence(persistence.clone());
+        create(
+            &first,
+            &profile("p-api", LlmFormat::OpenaiChat, "gpt-4o", Some("sk-1")),
+        )
+        .await
+        .unwrap();
+        set_default(&first, "p-api").await.unwrap();
+
+        // Rebuild: a file-layer profile registers first (implicit default),
+        // then the persisted snapshot overlays and restores the default.
+        let second = make_ctx_with_persistence(persistence.clone());
+        second
+            .llm_gateway
+            .register_profile(profile("p-file", LlmFormat::OpenaiChat, "gpt-4o", None).clone())
+            .unwrap();
+        restore_persisted(&second).await.unwrap();
+        assert!(second.llm_gateway.profile_registry().has("p-api"));
+        assert_eq!(
+            get_default_id(&second).await.unwrap().as_deref(),
+            Some("p-api")
+        );
+
+        // Deletion is durable too: after a delete, a rebuild keeps the
+        // profile gone and the persisted default cleared.
+        delete(&second, "p-api").await.unwrap();
+        let third = make_ctx_with_persistence(persistence);
+        third
+            .llm_gateway
+            .register_profile(profile("p-file", LlmFormat::OpenaiChat, "gpt-4o", None).clone())
+            .unwrap();
+        restore_persisted(&third).await.unwrap();
+        assert!(!third.llm_gateway.profile_registry().has("p-api"));
+        // The persisted default was cleared with the deletion and direct
+        // registration implies no default, so none is in effect.
+        assert_eq!(get_default_id(&third).await.unwrap(), None);
     }
 
     #[tokio::test]

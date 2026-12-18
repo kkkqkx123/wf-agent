@@ -73,7 +73,6 @@ pub fn main_agent_template() -> AgentTemplate {
                 hooks: None,
                 dynamic_context: None,
                 checkpoint: None,
-                violation_policy: None,
                 context_schema: None,
                 context_strict: None,
                 action_policy: None,

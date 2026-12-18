@@ -9,6 +9,38 @@ use crate::entity::AgentLoopEntity;
 use crate::error::AgentResult;
 
 impl AgentLoopCoordinator {
+    /// Freeze the serving profile at loop entry: the caller resolves the
+    /// empty id and the `default` sentinel to a concrete profile (the
+    /// deployment default when no literal `default` profile exists) so
+    /// the persisted loop config never carries a drifting sentinel, and the profile's type-level generation merges
+    /// under the caller's per-run override (kept verbatim in the effective
+    /// config) into the entity's frozen generation, so later registry
+    /// updates cannot reshape sampling mid-run. An unresolvable profile
+    /// keeps the configured model and override untouched.
+    fn freeze_entry_profile(
+        config: &AgentLoopConfig,
+        resolved_profile: Option<&wf_types::llm::LlmProfile>,
+    ) -> (
+        String,
+        Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) {
+        let concrete_model = resolved_profile
+            .map(|profile| profile.id.clone())
+            .unwrap_or_else(|| config.model.clone());
+        let mut frozen = resolved_profile
+            .and_then(|profile| profile.generation.clone())
+            .unwrap_or_default();
+        if let Some(over) = config.generation.as_ref() {
+            frozen.merge_over(over);
+        }
+        let frozen_generation = if frozen.is_empty() {
+            None
+        } else {
+            Some(frozen)
+        };
+        (concrete_model, frozen_generation)
+    }
+
     /// Force the engine-side temporary policy onto a run config.
     ///
     /// A temporary mode overrides the caller-supplied exposure lists,
@@ -157,17 +189,35 @@ impl AgentLoopCoordinator {
         let agent_loop_id = forced_id
             .or_else(|| self.agent_loop_id.clone())
             .unwrap_or_else(|| Id::from(wf_common::generate_id()));
-        let token_estimation = self
+        // The empty id and the `default` sentinel mean the deployment's
+        // explicitly configured default profile (a literal profile named
+        // `default` still wins when one is registered). Resolution happens
+        // here, at the freeze point, so the persisted loop config carries
+        // the concrete id instead of the sentinel.
+        let resolved_profile = self
             .gateway
             .profile_registry()
             .get(&config.model)
-            .and_then(|profile| wf_llm::resolve_profile_token_estimation(&profile));
+            .or_else(|| {
+                if config.model.trim().is_empty() || config.model == "default" {
+                    self.gateway.profile_registry().get_default()
+                } else {
+                    None
+                }
+            });
+        let (concrete_model, frozen_generation) =
+            Self::freeze_entry_profile(config, resolved_profile.as_ref());
+        let token_estimation = resolved_profile
+            .as_ref()
+            .and_then(|profile| wf_llm::resolve_profile_token_estimation(profile));
+        let mut resolved_config = config.clone();
+        resolved_config.model = concrete_model.clone();
         let mut entity = AgentLoopEntity::new(agent_loop_id)
             .with_directory(self.directory.clone())
             .with_definition_id(config.agent_id.clone())
             .with_hooks(hooks)
-            .with_model(config.model.clone())
-            .with_generation(config.generation.clone())
+            .with_model(concrete_model)
+            .with_generation(frozen_generation)
             .with_token_estimation(token_estimation);
 
         // Parent association: the coordinator's typed parent fields are the
@@ -209,7 +259,7 @@ impl AgentLoopCoordinator {
                 }
             }
         }
-        entity = entity.with_effective_config(config.clone());
+        entity = entity.with_effective_config(resolved_config);
 
         if let Some(tools) = config.available_tool_names.clone() {
             entity = entity.with_available_tool_names(tools);
@@ -511,6 +561,43 @@ mod tests {
             .contains(&"custom_blocked".to_string()));
         assert_eq!(forced.enable_general_tool, Some(false));
         assert_eq!(forced.temporary_mode, Some(TemporaryMode::Restricted));
+    }
+
+    #[test]
+    fn freeze_entry_profile_concretizes_sentinel_and_merges_generation() {
+        let profile: wf_types::llm::LlmProfile = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "name": "p1",
+            "format": "openai_chat",
+            "model": "m1",
+            "generation": {
+                "temperature": 0.7,
+                "thinking": {"budget_tokens": 4096, "include_thoughts": true}
+            }
+        }))
+        .expect("profile parses");
+        let mut config = base_config();
+        config.model = "default".to_string();
+        config.generation = Some(wf_types::llm::generation::LlmGenerationParams {
+            temperature: Some(0.2),
+            ..Default::default()
+        });
+        let (model, frozen) = AgentLoopCoordinator::freeze_entry_profile(&config, Some(&profile));
+        assert_eq!(model, "p1");
+        let frozen = frozen.expect("frozen generation present");
+        assert_eq!(frozen.temperature, Some(0.2));
+        let thinking = frozen.thinking.expect("profile thinking survives");
+        assert_eq!(thinking.budget_tokens, Some(4096));
+        assert_eq!(thinking.include_thoughts, Some(true));
+    }
+
+    #[test]
+    fn freeze_entry_profile_without_resolution_keeps_config_verbatim() {
+        let mut config = base_config();
+        config.model = "ghost".to_string();
+        let (model, frozen) = AgentLoopCoordinator::freeze_entry_profile(&config, None);
+        assert_eq!(model, "ghost");
+        assert_eq!(frozen, None);
     }
 
     #[test]

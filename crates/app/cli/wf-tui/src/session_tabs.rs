@@ -163,12 +163,28 @@ impl SessionTabs {
         self.tabs.iter().map(|tab| tab.title.clone()).collect()
     }
 
-    /// Per-tab `(title, streaming, pinned)` snapshot for the tab strip.
-    /// The strip only reads this; it never borrows a controller mutably.
-    pub fn snapshot(&self) -> Vec<(String, bool, bool)> {
+    /// Per-tab `(title, streaming, pinned, profile_id, thinking_intent)`
+    /// snapshot: the strip reads the display triple, the event loop
+    /// watches the settings pair to dirty the persisted tab snapshot
+    /// whenever a model or thinking switch lands. It never borrows a
+    /// controller mutably.
+    pub fn snapshot(&self) -> Vec<(String, bool, bool, Option<String>, Option<String>)> {
         self.tabs
             .iter()
-            .map(|tab| (tab.title.clone(), tab.streaming(), tab.pinned))
+            .map(|tab| {
+                (
+                    tab.title.clone(),
+                    tab.streaming(),
+                    tab.pinned,
+                    tab.controller.session_profile_id(),
+                    tab.controller
+                        .session_generation_intent()
+                        .and_then(|generation| {
+                            wf_cli_shared::turn::thinking_level_of(Some(&generation))
+                        })
+                        .map(|level| level.to_string()),
+                )
+            })
             .collect()
     }
 

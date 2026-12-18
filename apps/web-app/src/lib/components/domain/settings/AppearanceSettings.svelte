@@ -135,7 +135,7 @@
 				>
 					<Icon
 						name={option.value === 'light' ? 'sun' : option.value === 'dark' ? 'moon' : 'monitor'}
-						size={13}
+						size="sm"
 					/>
 					{option.label()}
 				</Button>
@@ -179,7 +179,7 @@
 					onchange={importThemeFile}
 				/>
 				<Button variant="outline" size="sm" onclick={() => themeFileInput?.click()}>
-					<Icon name="file" size={13} />
+					<Icon name="file" size="sm" />
 					{t('page.settings.importTheme')}
 				</Button>
 				{#if preferences.customTheme}

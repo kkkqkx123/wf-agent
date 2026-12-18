@@ -131,7 +131,7 @@
 				aria-label={t('chat.codeBlock.copyCode')}
 				class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 			>
-				<Icon name={copied ? 'check' : 'copy'} size={12} />
+				<Icon name={copied ? 'check' : 'copy'} size="xs" />
 				{copied ? t('common.copied') : t('common.copy')}
 			</button>
 		{/if}

@@ -31,7 +31,7 @@
 	>
 		<Icon
 			name={group.kind === 'edit' ? 'file' : 'search'}
-			size={14}
+			size="sm"
 			class="shrink-0 text-muted-foreground"
 		/>
 		<span class="min-w-0 flex-1 truncate text-caption text-foreground">
@@ -42,7 +42,7 @@
 		</span>
 		<Icon
 			name="chevron-down"
-			size={14}
+			size="sm"
 			class={cn(
 				'shrink-0 text-muted-foreground transition-transform duration-150',
 				open && 'rotate-180',

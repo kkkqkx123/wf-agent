@@ -91,11 +91,11 @@
 		<Card title={previewContent.path}>
 			{#snippet actions()}
 				<Button variant="ghost" size="sm" onclick={onopeninide}>
-					<Icon name="code" size={13} />
+					<Icon name="code" size="sm" />
 					{t('domain.files.openInIde')}
 				</Button>
 				<Button variant="ghost" size="sm" onclick={ondownload}>
-					<Icon name="download" size={13} />
+					<Icon name="download" size="sm" />
 					{t('domain.files.download')}
 				</Button>
 			{/snippet}

@@ -133,7 +133,7 @@
 </script>
 
 {#if hidden}
-	<div class="pointer-events-none absolute right-4 bottom-4 z-30 flex justify-end">
+	<div class="pointer-events-none absolute right-4 bottom-4 z-workbench flex justify-end">
 		<div class="pointer-events-auto">
 			<Button variant="outline" size="sm" onclick={show}>
 				{t('domain.float.showGraph')}
@@ -142,7 +142,7 @@
 	</div>
 {:else if !expanded}
 	<div
-		class="pointer-events-none absolute right-4 bottom-4 z-30 flex w-72 max-w-[calc(100%-2rem)] justify-end"
+		class="pointer-events-none absolute right-4 bottom-4 z-workbench flex w-72 max-w-[calc(100%-2rem)] justify-end"
 		role="complementary"
 		aria-label={t('domain.float.collapsedLabel')}
 	>
@@ -159,14 +159,14 @@
 					<IconButton
 						icon="maximize"
 						label={t('domain.float.expand')}
-						iconSize={13}
+						iconSize="sm"
 						compact
 						onclick={toggleExpand}
 					/>
 					<IconButton
 						icon="x"
 						label={t('domain.float.hide')}
-						iconSize={13}
+						iconSize="sm"
 						compact
 						onclick={hide}
 					/>
@@ -202,7 +202,7 @@
 {:else}
 	<section
 		class={cn(
-			'pointer-events-none absolute right-4 bottom-4 z-30 flex max-w-[calc(100%-2rem)] justify-end',
+			'pointer-events-none absolute right-4 bottom-4 z-workbench flex max-w-[calc(100%-2rem)] justify-end',
 			compact ? 'w-80' : 'w-96',
 		)}
 		role="complementary"
@@ -229,21 +229,21 @@
 					<IconButton
 						icon="minimize"
 						label={t('domain.float.collapse')}
-						iconSize={13}
+						iconSize="sm"
 						compact
 						onclick={toggleExpand}
 					/>
 					<IconButton
 						icon="workflow"
 						label={t('domain.float.viewInGraph')}
-						iconSize={13}
+						iconSize="sm"
 						compact
 						onclick={() => onGoGraph?.()}
 					/>
 					<IconButton
 						icon="x"
 						label={t('domain.float.hide')}
-						iconSize={13}
+						iconSize="sm"
 						compact
 						onclick={hide}
 					/>

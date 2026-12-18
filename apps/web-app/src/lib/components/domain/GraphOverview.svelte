@@ -98,7 +98,7 @@
 		</span>
 		{#if onopenfull}
 			<Button variant="outline" size="sm" onclick={() => onopenfull?.()}>
-				<Icon name="maximize" size={12} />
+				<Icon name="maximize" size="xs" />
 				{t('domain.graph.openFullGraph')}
 			</Button>
 		{/if}

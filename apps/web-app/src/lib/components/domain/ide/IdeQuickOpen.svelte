@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Kbd from '#lib/ui/components/Kbd.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
@@ -288,7 +289,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-overlay px-4 pt-[10vh]"
+		class="fixed inset-0 z-overlay flex items-start justify-center bg-overlay px-4 pt-[10vh]"
 		role="presentation"
 		onclick={(event) => {
 			if (event.target === event.currentTarget) close();
@@ -303,7 +304,7 @@
 			<div class="flex items-center gap-2 border-b border-border px-3">
 				<Icon
 					name={commandMode ? 'command' : 'search'}
-					size={15}
+					size="md"
 					class="shrink-0 text-muted-foreground"
 				/>
 				<input
@@ -316,11 +317,7 @@
 					aria-label={t('page.ide.quickOpenTitle')}
 					class="h-11 min-w-0 flex-1 bg-transparent text-body text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
 				/>
-				<kbd
-					class="rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground"
-				>
-					{t('common.esc')}
-				</kbd>
+				<Kbd>{t('common.esc')}</Kbd>
 			</div>
 
 			<div class="max-h-80 overflow-y-auto p-1">
@@ -348,7 +345,7 @@
 								? 'bg-[hsl(var(--state-selected))] text-foreground'
 								: 'hover:bg-[hsl(var(--state-hover))]'}"
 						>
-							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />
+							<Icon name={item.icon} size="sm" class="shrink-0 text-muted-foreground" />
 							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>
 							<span class="shrink-0 truncate text-micro text-muted-foreground">{item.hint}</span>
 						</button>

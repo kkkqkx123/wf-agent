@@ -277,7 +277,7 @@
 		aria-expanded={open}
 		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
-		<Icon name={icon} size={14} class={cn('shrink-0', tone)} />
+		<Icon name={icon} size="sm" class={cn('shrink-0', tone)} />
 		<span class="min-w-0 flex-1 truncate font-mono text-caption text-foreground">{entry.name}</span>
 		{#if headerHint}
 			<span class="shrink-0 font-mono text-micro tabular-nums text-muted-foreground">
@@ -311,7 +311,7 @@
 		<StatusBadge status={entry.status} size="sm" />
 		<Icon
 			name="chevron-down"
-			size={14}
+			size="sm"
 			class={cn(
 				'shrink-0 text-muted-foreground transition-transform duration-150',
 				open && 'rotate-180',
@@ -401,7 +401,7 @@
 							aria-label={t('domain.toolCall.copyInput')}
 							class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 						>
-							<Icon name={copiedTarget === 'input' ? 'check' : 'copy'} size={12} />
+							<Icon name={copiedTarget === 'input' ? 'check' : 'copy'} size="xs" />
 							{copiedTarget === 'input' ? t('common.copied') : t('common.copy')}
 						</button>
 					{/if}
@@ -442,7 +442,7 @@
 							aria-label={t('domain.toolCall.copyOutput')}
 							class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground disabled:opacity-60"
 						>
-							<Icon name={copiedTarget === 'output' ? 'check' : 'copy'} size={12} />
+							<Icon name={copiedTarget === 'output' ? 'check' : 'copy'} size="xs" />
 							{copiedTarget === 'output' ? t('common.copied') : t('common.copy')}
 						</button>
 					{/if}
@@ -461,7 +461,7 @@
 							disabled={spillState === 'loading'}
 							class="mb-1 flex items-center gap-1 text-micro text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
 						>
-							<Icon name="download" size={12} />
+							<Icon name="download" size="xs" />
 							{spillState === 'loading'
 								? t('domain.toolCall.spillLoading')
 								: t('domain.toolCall.loadFullOutput')}
@@ -480,7 +480,7 @@
 					>
 						<Icon
 							name="chevron-down"
-							size={12}
+							size="xs"
 							class={cn('transition-transform duration-150', showFullOutput && 'rotate-180')}
 						/>
 						{showFullOutput
@@ -526,7 +526,7 @@
 						>
 							<Icon
 								name="chevron-down"
-								size={12}
+								size="xs"
 								class={cn('transition-transform duration-150', showFullOutput && 'rotate-180')}
 							/>
 							{showFullOutput
@@ -558,7 +558,7 @@
 								disabled={decisionPending}
 								onclick={() => void decide(true)}
 							>
-								<Icon name="check" size={13} />
+								<Icon name="check" size="sm" />
 								{t('domain.toolCall.approve')}
 							</Button>
 							<Button
@@ -567,7 +567,7 @@
 								disabled={decisionPending}
 								onclick={() => void decide(false)}
 							>
-								<Icon name="x" size={13} />
+								<Icon name="x" size="sm" />
 								{t('domain.toolCall.reject')}
 							</Button>
 						{:else}
@@ -581,7 +581,7 @@
 			{#if hasLargeOutput}
 				<div class="flex justify-end">
 					<Button variant="ghost" size="sm" onclick={() => (resultOpen = true)}>
-						<Icon name="maximize" size={13} />
+						<Icon name="maximize" size="sm" />
 						{t('domain.toolCall.fullResult')}
 					</Button>
 				</div>

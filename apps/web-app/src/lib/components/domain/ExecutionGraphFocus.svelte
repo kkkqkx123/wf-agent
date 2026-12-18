@@ -78,7 +78,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-[60] flex items-stretch justify-center bg-overlay/70 p-3 backdrop-blur-sm sm:p-6"
+		class="fixed inset-0 z-toast flex items-stretch justify-center bg-overlay/70 p-3 backdrop-blur-sm sm:p-6"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}

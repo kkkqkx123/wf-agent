@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Badge from '#lib/ui/components/Badge.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
@@ -205,11 +206,11 @@
 		<div class="ml-auto flex items-center gap-2">
 			<RefreshButton {refreshing} onclick={() => void reload()} />
 			<Button variant="outline" size="sm" onclick={() => (importOpen = true)}>
-				<Icon name="upload" size={13} />
+				<Icon name="upload" size="sm" />
 				{t('page.templates.import')}
 			</Button>
 			<Button size="sm" onclick={startCreate}>
-				<Icon name="plus" size={13} />
+				<Icon name="plus" size="sm" />
 				{t('page.starters.newStarter')}
 			</Button>
 		</div>
@@ -247,11 +248,7 @@
 						{starter.content}
 					</p>
 					<div class="mt-2 flex flex-wrap items-center gap-1.5">
-						<span
-							class="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
-						>
-							{starter.locale}
-						</span>
+						<Chip mono>{starter.locale}</Chip>
 						{#if starter.isDefault}
 							<Badge variant="outline">
 								{t('page.starters.defaultBadge')}

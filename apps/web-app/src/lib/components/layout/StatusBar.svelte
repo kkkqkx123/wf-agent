@@ -63,7 +63,7 @@
 	<span class="h-3 w-px shrink-0 bg-border" aria-hidden="true"></span>
 
 	<span class="flex min-w-0 items-center gap-1.5">
-		<Icon name="folder" size={11} class="shrink-0" />
+		<Icon name="folder" size="xs" class="shrink-0" />
 		<span class="truncate" title={workspaceDir ?? workspaceLabel}>
 			{workspaceLabel || t('layout.topbar.noWorkspace')}
 		</span>
@@ -74,7 +74,7 @@
 			<span class="truncate">{activeItem.label()}</span>
 		{/if}
 		<span class="hidden shrink-0 items-center gap-1 sm:flex">
-			<Icon name="command" size={11} />
+			<Icon name="command" size="xs" />
 			<span>{t('layout.statusBar.commandHint')}</span>
 		</span>
 	</span>

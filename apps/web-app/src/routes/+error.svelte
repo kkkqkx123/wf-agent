@@ -29,7 +29,7 @@
 	}
 
 	function goHome(): void {
-		void goto(resolve('/executions'));
+		void goto(resolve('/start'));
 	}
 </script>
 

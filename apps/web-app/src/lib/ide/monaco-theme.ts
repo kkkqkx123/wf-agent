@@ -37,6 +37,9 @@ const LIGHT: Record<string, Hsl> = {
 	'state-selected-inactive': { h: 28, s: 20, l: 92 },
 	'state-hover': { h: 214, s: 20, l: 94 },
 	'scrollbar-thumb': { h: 215, s: 14, l: 72 },
+	'diff-add': { h: 142, s: 71, l: 45 },
+	'diff-change': { h: 38, s: 92, l: 50 },
+	'diff-delete': { h: 0, s: 84, l: 60 },
 };
 
 const DARK: Record<string, Hsl> = {
@@ -58,6 +61,9 @@ const DARK: Record<string, Hsl> = {
 	'state-selected-inactive': { h: 220, s: 10, l: 20 },
 	'state-hover': { h: 217, s: 14, l: 18 },
 	'scrollbar-thumb': { h: 217, s: 12, l: 32 },
+	'diff-add': { h: 142, s: 58, l: 52 },
+	'diff-change': { h: 38, s: 88, l: 58 },
+	'diff-delete': { h: 0, s: 78, l: 64 },
 };
 
 function readHsl(styles: CSSStyleDeclaration, token: string, fallback: Hsl): Hsl {
@@ -106,6 +112,18 @@ function hslToHex({ h, s, l }: Hsl, alpha?: number): string {
 		.toString(16)
 		.padStart(2, '0');
 	return `${rgb}${alphaByte.toUpperCase()}`;
+}
+
+/**
+ * Resolve a single design token to the hex color Monaco expects for the given
+ * theme, reading the live root styles so preset changes are reflected.
+ */
+export function resolvedTokenHex(theme: 'light' | 'dark', token: string): string {
+	const fallbacks = theme === 'dark' ? DARK : LIGHT;
+	const fallback = fallbacks[token] ?? fallbacks.foreground;
+	if (typeof document === 'undefined') return `#${hslToHex(fallback)}`;
+	const styles = getComputedStyle(document.documentElement);
+	return `#${hslToHex(readHsl(styles, token, fallback))}`;
 }
 
 /**

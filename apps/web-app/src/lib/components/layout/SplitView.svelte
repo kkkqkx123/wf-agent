@@ -95,7 +95,7 @@
 			aria-label={t('layout.splitView.showDetails')}
 			title={t('layout.splitView.showDetails')}
 		>
-			<Icon name="panel-right" size={14} />
+			<Icon name="panel-right" size="sm" />
 		</button>
 	{/if}
 
@@ -117,7 +117,7 @@
 								aria-label={t('layout.splitView.openFullPage')}
 								title={t('layout.splitView.openFullPage')}
 							>
-								<Icon name="external-link" size={14} />
+								<Icon name="external-link" size="sm" />
 							</a>
 						{/if}
 						<IconButton
@@ -150,7 +150,7 @@
 							aria-label={t('layout.splitView.openFullPage')}
 							title={t('layout.splitView.openFullPage')}
 						>
-							<Icon name="external-link" size={14} />
+							<Icon name="external-link" size="sm" />
 						</a>
 					{/if}
 				</div>
@@ -181,7 +181,7 @@
 					aria-label={t('layout.splitView.openFullPage')}
 					title={t('layout.splitView.openFullPage')}
 				>
-					<Icon name="external-link" size={14} />
+					<Icon name="external-link" size="sm" />
 				</a>
 			{/if}
 		{/snippet}

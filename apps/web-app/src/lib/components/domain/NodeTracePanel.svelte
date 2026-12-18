@@ -121,7 +121,7 @@
 			<div class="relative min-w-40 flex-1">
 				<Icon
 					name="search"
-					size={14}
+					size="sm"
 					class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 				/>
 				<Input

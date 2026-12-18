@@ -1,22 +1,25 @@
 <script lang="ts">
 	import { ICON_PATHS, type IconName } from './paths';
+	import { iconPixels, type IconSizeLike } from './sizes';
 
 	interface Props {
 		name: IconName;
-		size?: number;
+		/** Scale step, or an explicit pixel value for measured contexts. */
+		size?: IconSizeLike;
 		strokeWidth?: number;
 		class?: string;
 	}
 
-	let { name, size = 16, strokeWidth = 1.5, class: className = '' }: Props = $props();
+	let { name, size = 'md', strokeWidth = 1.5, class: className = '' }: Props = $props();
 
 	const paths = $derived(ICON_PATHS[name] ?? []);
+	const pixels = $derived(iconPixels(size));
 </script>
 
 <svg
 	viewBox="0 0 24 24"
-	width={size}
-	height={size}
+	width={pixels}
+	height={pixels}
 	fill="none"
 	stroke="currentColor"
 	stroke-width={strokeWidth}

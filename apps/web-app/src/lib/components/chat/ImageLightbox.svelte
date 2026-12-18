@@ -36,7 +36,7 @@
 <svelte:window {onkeydown} />
 
 {#if src}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
+	<div class="fixed inset-0 z-overlay flex items-center justify-center p-4" role="presentation">
 		<button
 			type="button"
 			aria-label={t('common.closeDialog')}
@@ -60,7 +60,7 @@
 					aria-label={t('page.ide.download')}
 					class="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
-					<Icon name="download" size={14} />
+					<Icon name="download" size="sm" />
 				</button>
 				<button
 					type="button"
@@ -69,7 +69,7 @@
 					aria-label={t('common.close')}
 					class="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				>
-					<Icon name="x" size={14} />
+					<Icon name="x" size="sm" />
 				</button>
 			</div>
 			{#if failed}

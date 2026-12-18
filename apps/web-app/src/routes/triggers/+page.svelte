@@ -406,7 +406,7 @@
 						disabled={dispatchBusy || !hookName.trim()}
 						onclick={() => void dispatch()}
 					>
-						<Icon name="zap" size={13} />
+						<Icon name="zap" size="sm" />
 						{dispatchBusy ? t('page.triggers.sending') : t('page.triggers.sendTest')}
 					</Button>
 				</div>

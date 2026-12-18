@@ -20,7 +20,7 @@
 
 {#if toasts.items.length > 0}
 	<div
-		class="pointer-events-none fixed bottom-3 right-3 z-[60] flex w-80 flex-col gap-2"
+		class="pointer-events-none fixed bottom-3 right-3 z-toast flex w-80 flex-col gap-2"
 		role="region"
 		aria-label={t('layout.toaster.notifications')}
 	>
@@ -31,7 +31,7 @@
 			>
 				<Icon
 					name={TONE_ICON[toast.tone] ?? 'info'}
-					size={15}
+					size="md"
 					class={cn('mt-0.5 shrink-0', toneText(toast.tone, FALLBACK_TEXT))}
 				/>
 				<div class="min-w-0 flex-1">

@@ -2,6 +2,7 @@
 	import { createHotkeyRecorder } from '@tanstack/svelte-hotkeys';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Kbd from '#lib/ui/components/Kbd.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import {
 		effectiveHint,
@@ -103,14 +104,12 @@
 				</div>
 				<div class="flex shrink-0 items-center gap-2">
 					{#if recordingId === row.binding.id}
-						<kbd class="animate-pulse rounded border border-border px-2 py-0.5 text-micro"
-							>{t('domain.git.keymapRecording')}</kbd
-						>
+						<Kbd class="animate-pulse">{t('domain.git.keymapRecording')}</Kbd>
 					{:else}
-						<kbd class="rounded border border-border px-2 py-0.5 text-micro">{row.keys}</kbd>
+						<Kbd>{row.keys}</Kbd>
 					{/if}
 					<Button size="sm" variant="outline" onclick={() => startRecording(row.binding.id)}>
-						<Icon name="pencil" size={12} />
+						<Icon name="pencil" size="xs" />
 						{t('domain.git.keymapRecord')}
 					</Button>
 					{#if row.overridden}

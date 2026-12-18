@@ -97,7 +97,7 @@
 				onclick={() => void sessions.toggleStar(selectedId)}
 			/>
 			<Button variant="outline" size="sm" href={appPath(`/executions/${selectedId}`)}>
-				<Icon name="arrow-right" size={13} />
+				<Icon name="arrow-right" size="sm" />
 				{t('chat.chatSessionHeader.fullDetail')}
 			</Button>
 		{/if}

@@ -6,6 +6,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import RemoteServersPanel from '#lib/components/layout/RemoteServersPanel.svelte';
 	import ShortcutsSettings from '#lib/components/layout/ShortcutsSettings.svelte';
@@ -54,6 +55,8 @@
 	let unsavedBusy = $state(false);
 	let pendingNavUrl = $state<string | null>(null);
 
+	// Settings feedback goes through toast notifications rather than a
+	// page-level tri-state, since each section saves on its own.
 	async function saveBehavior(): Promise<void> {
 		await behavior.save();
 		if (behavior.error) {
@@ -125,10 +128,7 @@
 	{#snippet actions()}
 		{#if serverSection}
 			{#if behavior.dirty}
-				<span
-					class="rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-micro text-warning"
-					>{t('page.settings.unsaved')}</span
-				>
+				<Chip tone="warning">{t('page.settings.unsaved')}</Chip>
 			{/if}
 			<Button
 				variant="outline"
@@ -136,7 +136,7 @@
 				disabled={behavior.saving || serverUnreachable}
 				onclick={() => void restoreBehavior()}
 			>
-				<Icon name="history" size={13} />
+				<Icon name="history" size="sm" />
 				{t('page.settings.restoreDefaults')}
 			</Button>
 			<Button
@@ -144,7 +144,7 @@
 				disabled={behavior.saving || serverUnreachable}
 				onclick={() => void saveBehavior()}
 			>
-				<Icon name="check" size={13} />
+				<Icon name="check" size="sm" />
 				{behavior.saving ? t('page.settings.saving') : t('page.settings.saveServerPrefs')}
 			</Button>
 		{:else}
@@ -159,7 +159,7 @@
 			<div class="relative">
 				<Icon
 					name="search"
-					size={13}
+					size="sm"
 					class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
 				/>
 				<Input
@@ -176,7 +176,7 @@
 						aria-label={t('common.close')}
 						onclick={() => (settingsQuery = '')}
 					>
-						<Icon name="x" size={12} />
+						<Icon name="x" size="xs" />
 					</button>
 				{/if}
 			</div>
@@ -202,7 +202,7 @@
 							>
 								<Icon
 									name={settingsSection(result.section).icon}
-									size={14}
+									size="sm"
 									class="shrink-0 text-muted-foreground"
 								/>
 								<span class="min-w-0 flex-1 truncate">{t(result.label)}</span>
@@ -224,7 +224,7 @@
 									: 'text-muted-foreground hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 							)}
 						>
-							<Icon name={item.icon} size={15} />
+							<Icon name={item.icon} size="md" />
 							<span class="truncate">{t(item.label)}</span>
 						</button>
 					{/each}

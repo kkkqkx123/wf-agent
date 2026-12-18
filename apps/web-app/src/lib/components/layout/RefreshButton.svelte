@@ -18,7 +18,7 @@
 
 {#if refreshing}
 	<span class="flex items-center text-muted-foreground" role="status">
-		<Icon name="loader" size={12} class="animate-spin" />
+		<Icon name="loader" size="xs" class="animate-spin" />
 	</span>
 {/if}
 <IconButton icon="refresh" label={t('common.refresh')} {disabled} {compact} {onclick} />

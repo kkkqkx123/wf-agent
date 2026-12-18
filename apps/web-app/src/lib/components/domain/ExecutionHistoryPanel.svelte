@@ -15,7 +15,7 @@
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import Timeline from './Timeline.svelte';
 	import TimelineOutline from './TimelineOutline.svelte';
-	import { ROW_LIST } from '#lib/ui/components/variants';
+	import { ROW_LIST, chipClass } from '#lib/ui/components/variants';
 	import { getExecutionHistory } from '#lib/services/executions';
 	import { formatDateTime, formatDuration, formatNumber } from '#lib/utils/format';
 	import { cn } from '#lib/ui/cn';
@@ -172,7 +172,7 @@
 				{/if}
 				<Icon
 					name="chevron-down"
-					size={14}
+					size="sm"
 					class={cn(
 						'shrink-0 text-muted-foreground transition-transform duration-150',
 						isExpanded && 'rotate-180',
@@ -240,9 +240,7 @@
 									{#if iteration.toolCalls.length > 0}
 										<ul class="flex flex-wrap gap-1.5 pt-0.5">
 											{#each iteration.toolCalls as tool (tool.name)}
-												<li
-													class="rounded border border-border px-1.5 text-micro text-muted-foreground"
-												>
+												<li class={chipClass()}>
 													{tool.name} · {formatDuration(tool.durationMs)}
 												</li>
 											{/each}

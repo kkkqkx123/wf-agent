@@ -61,6 +61,35 @@ export function badgeClass(variant: BadgeVariant = 'neutral', extra?: string): s
 export const INPUT_BASE =
 	'w-full rounded-md border border-input bg-card px-2.5 text-body text-foreground select-text placeholder:text-muted-foreground transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60';
 
+const CHIP_TONE = {
+	neutral: 'border-border text-muted-foreground',
+	warning: 'border-warning/40 bg-warning/10 text-warning',
+	danger: 'border-destructive/40 text-destructive',
+} as const;
+
+export type ChipTone = keyof typeof CHIP_TONE;
+
+/**
+ * Micro inline label: a bordered fragment that sits inside body text or a
+ * metadata row. Its lightweight sibling of Badge (no pill shape, no fill).
+ */
+export function chipClass(tone: ChipTone = 'neutral', mono = false, extra?: string): string {
+	return cn(
+		'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-micro',
+		CHIP_TONE[tone],
+		mono && 'font-mono',
+		extra,
+	);
+}
+
+/** Keyboard hint cap; the key label itself stays monospace and muted. */
+export function kbdClass(extra?: string): string {
+	return cn(
+		'inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground',
+		extra,
+	);
+}
+
 /**
  * Radius convention. Panels and floating layers use rounded-lg, controls
  * use rounded-md, pills and badges use rounded-full. The bare `rounded`

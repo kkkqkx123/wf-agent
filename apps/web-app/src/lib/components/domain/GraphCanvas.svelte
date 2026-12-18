@@ -1138,7 +1138,7 @@
 				title={t('domain.canvas.dragToConnect', { id: spot.id })}
 				disabled={!spot.enabled}
 				class={cn(
-					'absolute z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border bg-card',
+					'absolute z-canvas h-3 w-3 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border bg-card',
 					spot.port === 'input' && 'border-info hover:bg-info',
 					spot.port === 'output' && 'border-success hover:bg-success',
 					spot.port === 'branch' && 'rounded-full border-warning hover:bg-warning',
@@ -1152,7 +1152,7 @@
 		{/each}
 	{/if}
 	{#if connectDrag}
-		<svg class="pointer-events-none absolute inset-0 z-10 h-full w-full" role="presentation">
+		<svg class="pointer-events-none absolute inset-0 z-canvas h-full w-full" role="presentation">
 			<line
 				x1={connectDrag.sx}
 				y1={connectDrag.sy}
@@ -1182,7 +1182,7 @@
 	{/if}
 	{#if hoverTip}
 		<div
-			class="surface-float pointer-events-none absolute z-20 max-w-56 px-2 py-1 text-micro text-foreground"
+			class="surface-float pointer-events-none absolute z-canvas-float max-w-56 px-2 py-1 text-micro text-foreground"
 			style:left={`${hoverTip.x}px`}
 			style:top={`${hoverTip.y}px`}
 			aria-hidden="true"
@@ -1193,7 +1193,7 @@
 	{#if presence.length > 0}
 		{#each presence as peer (peer.clientId)}
 			<div
-				class="pointer-events-none absolute z-20"
+				class="pointer-events-none absolute z-canvas-float"
 				style:left={`${peer.x}px`}
 				style:top={`${peer.y}px`}
 				aria-hidden="true"

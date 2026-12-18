@@ -495,12 +495,12 @@
 				href={`/templates/workflow/${encodeURIComponent(unified.definitionId.replace(/^workflow:/, ''))}?tab=graph`}
 				title={t('page.executionDetail.openDefinitionGraph')}
 			>
-				<Icon name="workflow" size={13} />
+				<Icon name="workflow" size="sm" />
 				{t('page.executionDetail.viewOnGraph')}
 			</Button>
 		{/if}
 		<Button variant="outline" size="sm" href="/executions">
-			<Icon name="arrow-left" size={13} />
+			<Icon name="arrow-left" size="sm" />
 			{t('page.executionDetail.backToWorkbench')}
 		</Button>
 	{/snippet}

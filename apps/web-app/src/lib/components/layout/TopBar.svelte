@@ -3,6 +3,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import Kbd from '#lib/ui/components/Kbd.svelte';
 	import { NAV_GROUPS, navItemFor } from '#lib/config/navigation';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
@@ -43,7 +44,7 @@
 	>
 		{#if activeGroup}
 			<span class="truncate text-muted-foreground">{activeGroup.label()}</span>
-			<Icon name="chevron-right" size={13} class="shrink-0 text-muted-foreground/60" />
+			<Icon name="chevron-right" size="sm" class="shrink-0 text-muted-foreground/60" />
 		{/if}
 		{#if activeItem}
 			<span class="truncate text-title font-semibold text-foreground">{activeItem.label()}</span>
@@ -73,13 +74,9 @@
 				class="hidden gap-2 sm:inline-flex"
 				onclick={() => ui.setCommandOpen(true)}
 			>
-				<Icon name="search" size={13} />
+				<Icon name="search" size="sm" />
 				<span>{t('common.search')}</span>
-				<kbd
-					class="ml-1 rounded border border-border bg-muted px-1 font-mono text-micro text-muted-foreground"
-				>
-					⌘K
-				</kbd>
+				<Kbd class="ml-1">⌘K</Kbd>
 			</Button>
 
 			<IconButton

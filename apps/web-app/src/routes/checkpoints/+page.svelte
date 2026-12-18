@@ -24,12 +24,12 @@
 	import { fileWorkspace } from '#lib/stores/fileWorkspace.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import type { CheckpointDomain } from '#lib/stores/checkpoints.svelte';
-	import { t } from '#lib/i18n';
+	import { message, t } from '#lib/i18n';
 
 	const TABS = [
-		{ id: 'chain', label: t('page.checkpoints.tabChain') },
-		{ id: 'files', label: t('page.checkpoints.tabFiles') },
-		{ id: 'approvals', label: t('page.checkpoints.tabApprovals') },
+		{ id: 'chain', label: message('page.checkpoints.tabChain') },
+		{ id: 'files', label: message('page.checkpoints.tabFiles') },
+		{ id: 'approvals', label: message('page.checkpoints.tabApprovals') },
 	];
 
 	const initial = parseListParams(page.url as unknown as URL);
@@ -286,7 +286,7 @@
 				createOpen = true;
 			}}
 		>
-			<Icon name="plus" size={13} />
+			<Icon name="plus" size="sm" />
 			{t('page.checkpoints.createCheckpoint')}
 		</Button>
 	{/snippet}

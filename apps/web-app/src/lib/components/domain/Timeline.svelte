@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { TimelineEntry } from '#lib/types/models';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import { statusTone } from '#lib/ui/status';
 	import { formatDateTime } from '#lib/utils/format';
 	import { cn } from '#lib/ui/cn';
@@ -37,9 +38,7 @@
 			></span>
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="text-body font-medium text-foreground">{entry.title}</span>
-				<span class="rounded border border-border px-1.5 text-micro text-muted-foreground"
-					>{entry.kind}</span
-				>
+				<Chip>{entry.kind}</Chip>
 				<StatusBadge status={entry.status} size="sm" />
 			</div>
 			<p class="mt-0.5 text-caption text-muted-foreground">{entry.detail}</p>

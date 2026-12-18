@@ -125,7 +125,7 @@
 					<div
 						class="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-brand text-brand-foreground"
 					>
-						<Icon name="sparkles" size={18} />
+						<Icon name="sparkles" size="md" />
 					</div>
 					<h2 class="text-heading font-semibold text-foreground">{t('page.start.welcome')}</h2>
 					<p class="mt-1 max-w-xl text-body text-muted-foreground">
@@ -134,11 +134,11 @@
 				</div>
 				<div class="flex shrink-0 flex-wrap gap-2">
 					<Button variant="brand" size="md" onclick={openChat}>
-						<Icon name="play" size={14} />
+						<Icon name="play" size="sm" />
 						{t('page.start.newChat')}
 					</Button>
 					<Button variant="outline" size="md" onclick={openDashboard}>
-						<Icon name="gauge" size={14} />
+						<Icon name="gauge" size="sm" />
 						{t('page.start.openDashboard')}
 					</Button>
 				</div>
@@ -163,7 +163,7 @@
 										<span
 											class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
 										>
-											<Icon name="folder" size={14} />
+											<Icon name="folder" size="sm" />
 										</span>
 										<span class="min-w-0 flex-1">
 											<span class="block truncate text-body text-foreground">
@@ -186,19 +186,19 @@
 				<Card title={t('page.start.quickActions')}>
 					<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
 						<Button variant="outline" size="sm" onclick={openChat}>
-							<Icon name="sparkles" size={13} />
+							<Icon name="sparkles" size="sm" />
 							{t('config.navigation.chat')}
 						</Button>
 						<Button variant="outline" size="sm" onclick={() => void goto(resolve('/executions'))}>
-							<Icon name="activity" size={13} />
+							<Icon name="activity" size="sm" />
 							{t('page.start.actionExecutions')}
 						</Button>
 						<Button variant="outline" size="sm" onclick={() => void goto(resolve('/templates'))}>
-							<Icon name="template" size={13} />
+							<Icon name="template" size="sm" />
 							{t('page.start.actionTemplates')}
 						</Button>
 						<Button variant="outline" size="sm" onclick={() => void goto(resolve('/rag'))}>
-							<Icon name="layers" size={13} />
+							<Icon name="layers" size="sm" />
 							{t('page.start.actionKnowledge')}
 						</Button>
 					</div>
@@ -244,7 +244,7 @@
 							<span class="text-foreground">{statusLabel}</span>
 						</div>
 						<div class="flex items-start gap-2 text-caption">
-							<Icon name="folder" size={13} class="mt-0.5 shrink-0 text-muted-foreground" />
+							<Icon name="folder" size="sm" class="mt-0.5 shrink-0 text-muted-foreground" />
 							<div class="min-w-0">
 								<div class="text-micro uppercase tracking-wide text-muted-foreground">
 									{t('page.start.currentWorkspace')}
@@ -255,7 +255,7 @@
 							</div>
 						</div>
 						<Button variant="outline" size="sm" onclick={chooseWorkspace}>
-							<Icon name="sliders" size={13} />
+							<Icon name="sliders" size="sm" />
 							{t('page.start.chooseWorkspace')}
 						</Button>
 					</div>
@@ -281,9 +281,9 @@
 				)}
 			>
 				{#if done}
-					<Icon name="check" size={12} />
+					<Icon name="check" size="xs" />
 				{:else}
-					<Icon name="chevron-right" size={12} />
+					<Icon name="chevron-right" size="xs" />
 				{/if}
 			</span>
 			<span

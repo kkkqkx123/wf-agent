@@ -138,7 +138,7 @@
 	</div>
 	<div class="flex flex-wrap gap-2">
 		<Button variant="outline" size="sm" disabled={workspace.busy} onclick={() => void runUndo()}>
-			<Icon name="arrow-left" size={13} />
+			<Icon name="arrow-left" size="sm" />
 			{t('domain.graph.undo')}
 		</Button>
 		<Button variant="outline" size="sm" disabled={workspace.busy} onclick={() => void runRedo()}>
@@ -158,7 +158,7 @@
 			disabled={workspace.busy}
 			onclick={() => void runRebuildIndex()}
 		>
-			<Icon name="database" size={13} />
+			<Icon name="database" size="sm" />
 			{t('domain.files.rebuildIndex')}
 		</Button>
 		<Button

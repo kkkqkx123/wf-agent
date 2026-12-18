@@ -5,6 +5,7 @@
 	import type { IconName } from '#lib/ui/icons/paths';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Progress from '#lib/ui/components/Progress.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import { statusTone } from '#lib/ui/status';
 	import { formatDuration, formatRelativeTime, shortId } from '#lib/utils/format';
@@ -91,7 +92,7 @@
 			<span class="flex shrink-0 items-center gap-1.5">
 				{#if execution.kind}
 					<span class="shrink-0" title={execution.kind} aria-label={execution.kind}>
-						<Icon name={KIND_ICON[execution.kind]} size={12} class="text-muted-foreground" />
+						<Icon name={KIND_ICON[execution.kind]} size="xs" class="text-muted-foreground" />
 					</span>
 				{/if}
 				<StatusBadge status={execution.status} size="sm" label={false} />
@@ -107,12 +108,7 @@
 				<span class="tabular-nums">{formatDuration(execution.durationMs)}</span>
 			{/if}
 			{#if execution.version}
-				<span
-					class="rounded border border-border px-1 font-mono"
-					title={t('domain.executionCard.pinnedVersion')}
-				>
-					v{execution.version}
-				</span>
+				<Chip mono title={t('domain.executionCard.pinnedVersion')}>v{execution.version}</Chip>
 			{/if}
 			{#if execution.parentExecutionId}
 				<a
@@ -155,7 +151,7 @@
 			<span class="flex min-w-0 items-center gap-1.5">
 				{#if execution.failedNodes > 0}
 					<span class="flex items-center gap-1 text-destructive">
-						<Icon name="alert-triangle" size={11} />
+						<Icon name="alert-triangle" size="xs" />
 						{t('domain.executionCard.failed', { count: execution.failedNodes })}
 					</span>
 				{/if}

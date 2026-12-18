@@ -104,7 +104,7 @@ export function toneColorVar(tone: StatusTone): string {
 
 /** Readable label for a raw status value, keeping unknown values verbatim. */
 export function statusLabel(status: string | null | undefined): string {
-	if (!status) return 'Unknown';
+	if (!status) return t('common.status.unknown');
 	return statusMeta(status).label;
 }
 

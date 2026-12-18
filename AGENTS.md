@@ -72,6 +72,16 @@ cargo clippy --all-targets --all-features            # full compile check
 bash scripts/sync-deploy.sh --check                  # deploy template drift check
 ```
 
+## Web Frontend
+
+`apps/web-app` is the single frontend (SvelteKit + Svelte 5 runes + Tailwind CSS 4). Design tokens live in `src/lib/ui/styles/tokens.css` and map into Tailwind in `src/app.css`; shared atoms live in `src/lib/ui/components/`, shared class builders in `src/lib/ui/components/variants.ts`. The token cheat sheet is `docs/design-tokens.md`.
+
+- `npm run lint:ui` — UI convention check (`node scripts/check-ui-conventions.mjs`); fails when a page or component hand-rolls a surface, shadow, type step, layer, icon size, chip or keycap that a shared atom owns.
+- `npm run lint:i18n` — merges message fragments, then checks that every UI string is referenced and every key resolves (`check-i18n.mjs` + `check-i18n-coverage.mjs`).
+- `npm run check` — regenerates i18n output, syncs SvelteKit and runs `svelte-check`.
+
+Tokens first: colors, radii, shadows, type steps, layers, icon sizes and diff colors are referenced through semantic tokens or the shared utility classes built on them, never as raw literals in a component. New tokens must define both light and dark values and be added to `docs/design-tokens.md`. Repeated class combinations belong in a shared atom or an exported class builder, and the convention check should gain a rule that rejects the raw form.
+
 ## Development Conventions
 
 - Rust standard formatting (`cargo fmt`)

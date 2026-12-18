@@ -42,6 +42,11 @@
 	--running: 252 56% 54%;
 	--running-foreground: 0 0% 100%;
 
+	/* Diff decorations shared by the IDE gutter and minimap ruler. */
+	--diff-add: 142 71% 45%;
+	--diff-change: 38 92% 50%;
+	--diff-delete: 0 84% 60%;
+
 	/* Deep enough for white text at 4.5:1 on the brand surface. */
 	--brand: 24 88% 40%;
 	--brand-foreground: 0 0% 100%;
@@ -175,6 +180,10 @@
 	--running: 252 60% 70%;
 	--running-foreground: 220 20% 10%;
 
+	--diff-add: 142 58% 52%;
+	--diff-change: 38 88% 58%;
+	--diff-delete: 0 78% 64%;
+
 	--brand: 24 90% 62%;
 	--brand-foreground: 220 20% 10%;
 
@@ -254,6 +263,18 @@
 	--text-small: calc(0.75rem * var(--font-scale));
 	/* Compact type must not push metadata below a readable floor. */
 	--text-micro: max(0.6875rem, calc(0.6875rem * var(--font-scale)));
+}
+
+/* Layering ladder. Every floating layer names its step instead of picking a
+ * raw z-index, so tooltips always clear dialogs and toasts stay on top. */
+:root {
+	--z-canvas: 10;
+	--z-canvas-float: 20;
+	--z-workbench: 30;
+	--z-scrim: 40;
+	--z-overlay: 50;
+	--z-tooltip: 60;
+	--z-toast: 70;
 }
 
 /* Shared motion durations so overlays and panels enter at a consistent pace. */

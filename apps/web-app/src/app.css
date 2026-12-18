@@ -29,6 +29,9 @@
 	--color-info-foreground: hsl(var(--info-foreground));
 	--color-running: hsl(var(--running));
 	--color-running-foreground: hsl(var(--running-foreground));
+	--color-diff-add: hsl(var(--diff-add));
+	--color-diff-change: hsl(var(--diff-change));
+	--color-diff-delete: hsl(var(--diff-delete));
 	--color-brand: hsl(var(--brand));
 	--color-brand-foreground: hsl(var(--brand-foreground));
 	--color-overlay: hsl(var(--overlay));
@@ -194,6 +197,35 @@
 	height: var(--status-bar-h);
 }
 
+/* Layered floats read their step from the ladder tokens. */
+@utility z-canvas {
+	z-index: var(--z-canvas);
+}
+
+@utility z-canvas-float {
+	z-index: var(--z-canvas-float);
+}
+
+@utility z-workbench {
+	z-index: var(--z-workbench);
+}
+
+@utility z-scrim {
+	z-index: var(--z-scrim);
+}
+
+@utility z-overlay {
+	z-index: var(--z-overlay);
+}
+
+@utility z-tooltip {
+	z-index: var(--z-tooltip);
+}
+
+@utility z-toast {
+	z-index: var(--z-toast);
+}
+
 /* Newly inserted rows flash once, then settle to the card surface. */
 @utility animate-row-in {
 	animation: panel-enter var(--motion-panel) var(--ease-out-expo) both;
@@ -307,12 +339,12 @@
 	margin-left: 4px;
 }
 .ide-gutter-add {
-	background: hsl(142 71% 45%);
+	background: hsl(var(--diff-add));
 }
 .ide-gutter-change {
-	background: hsl(38 92% 50%);
+	background: hsl(var(--diff-change));
 }
 .ide-gutter-delete {
-	background: hsl(0 84% 60%);
-	border-top: 2px solid hsl(0 84% 60%);
+	background: hsl(var(--diff-delete));
+	border-top: 2px solid hsl(var(--diff-delete));
 }

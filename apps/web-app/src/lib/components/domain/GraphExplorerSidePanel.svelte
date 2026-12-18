@@ -211,7 +211,7 @@
 				{#if canExpand}
 					<div class="mt-2">
 						<Button variant="outline" size="sm" onclick={() => onexpand?.()}>
-							<Icon name="git-commit" size={13} />
+							<Icon name="git-commit" size="sm" />
 							{expandLabel}
 						</Button>
 					</div>

@@ -428,7 +428,7 @@
 >
 	{#snippet actions()}
 		<Button variant="outline" size="sm" onclick={() => void exportAdhocQuery()}>
-			<Icon name="download" size={13} />
+			<Icon name="download" size="sm" />
 			{t('page.insights.export')}
 		</Button>
 	{/snippet}
@@ -446,7 +446,7 @@
 				</p>
 				<div class="mt-2 flex items-center gap-2">
 					<Button size="sm" disabled={queryBusy} onclick={() => void runAdhocQuery()}>
-						<Icon name="play" size={13} />
+						<Icon name="play" size="sm" />
 						{queryBusy ? t('page.insights.running') : t('page.insights.runQuery')}
 					</Button>
 					<Button variant="ghost" size="sm" onclick={() => (statement = '')}

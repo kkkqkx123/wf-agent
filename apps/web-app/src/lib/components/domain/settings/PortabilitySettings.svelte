@@ -120,7 +120,7 @@
 <div class="space-y-3">
 	<Card title={t('page.settings.backup')} description={t('page.settings.backupDesc')}>
 		<Button size="sm" variant="outline" onclick={exportBackup}>
-			<Icon name="download" size={13} />
+			<Icon name="download" size="sm" />
 			{t('page.settings.exportSettings')}
 		</Button>
 		{#if backupMessage && !pendingBackup}
@@ -138,7 +138,7 @@
 			onchange={(event) => void onBackupFileSelected(event)}
 		/>
 		<Button variant="outline" size="sm" onclick={() => backupFileInput?.click()}>
-			<Icon name="file" size={13} />
+			<Icon name="file" size="sm" />
 			{t('page.settings.chooseBackupFile')}
 		</Button>
 		{#if backupError}
@@ -162,7 +162,7 @@
 					disabled={backupBusy || serverUnreachable}
 					onclick={() => void applyFullBackup()}
 				>
-					<Icon name="upload" size={13} />
+					<Icon name="upload" size="sm" />
 					{backupBusy ? t('page.settings.restoring') : t('page.settings.restoreAll')}
 				</Button>
 				<Button

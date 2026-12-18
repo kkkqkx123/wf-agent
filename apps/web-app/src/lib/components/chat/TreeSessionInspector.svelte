@@ -125,7 +125,7 @@
 				disabled={tree.busy}
 				onclick={() => run(() => tree.undo())}
 			>
-				<Icon name="undo" size={12} />
+				<Icon name="undo" size="xs" />
 				{t('chat.treeInspector.undoSurgery')}
 			</Button>
 			<Button
@@ -367,7 +367,7 @@
 			<ul class="space-y-1 text-caption">
 				{#each tree.tools as tool (tool.callId)}
 					<li class="flex items-center gap-2">
-						<Icon name="terminal" size={11} class="text-muted-foreground" />
+						<Icon name="terminal" size="xs" class="text-muted-foreground" />
 						<span class="truncate">{tool.toolName}</span>
 						<span class={tool.success ? 'text-success' : 'text-error'}>
 							{tool.success ? t('chat.treeInspector.okBadge') : t('chat.treeInspector.failedBadge')}

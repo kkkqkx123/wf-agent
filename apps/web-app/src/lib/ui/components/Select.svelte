@@ -62,7 +62,7 @@
 	</select>
 	<Icon
 		name="chevron-down"
-		size={14}
+		size="sm"
 		class="pointer-events-none absolute right-2 text-muted-foreground"
 	/>
 {/snippet}

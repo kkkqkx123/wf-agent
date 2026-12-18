@@ -70,7 +70,7 @@
 					<span class="flex w-full items-center gap-2">
 						<Icon
 							name={mentionIcon(hit.kind, hit.id)}
-							size={12}
+							size="xs"
 							class={cn('shrink-0', mentionClass(hit.kind, hit.id))}
 						/>
 						<span class="min-w-0 flex-1 truncate text-foreground">{hit.label}</span>

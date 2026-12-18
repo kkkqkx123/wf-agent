@@ -2,6 +2,7 @@
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import Icon from '../icons/Icon.svelte';
 	import type { IconName } from '../icons/paths';
+	import type { IconSizeLike } from '../icons/sizes';
 	import { buttonClass, type ButtonVariant } from './variants';
 	import { cn } from '../cn';
 
@@ -9,8 +10,8 @@
 		icon: IconName;
 		label: string;
 		variant?: ButtonVariant;
-		/** Icon size in pixels. Named apart from Button's `size` steps (sm/md/lg). */
-		iconSize?: number;
+		/** Icon scale step or explicit pixel value; named apart from Button's `size` steps. */
+		iconSize?: IconSizeLike;
 		compact?: boolean;
 		active?: boolean;
 		class?: string;
@@ -20,7 +21,7 @@
 		icon,
 		label,
 		variant = 'ghost',
-		iconSize = 16,
+		iconSize = 'md',
 		compact = false,
 		active = false,
 		class: className = '',

@@ -138,7 +138,7 @@
 										: 'text-sidebar-foreground/70 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 								)}
 							>
-								<Icon name={item.icon} size={17} />
+								<Icon name={item.icon} size="md" />
 							</a>
 						</Tooltip>
 					{/each}
@@ -159,7 +159,7 @@
 									: 'text-sidebar-foreground/70 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 							)}
 						>
-							<Icon name={item.icon} size={17} />
+							<Icon name={item.icon} size="md" />
 						</a>
 					</Tooltip>
 				</div>
@@ -175,7 +175,7 @@
 			label={t('layout.sidebar.resize')}
 			axis="x"
 			step={8}
-			class="absolute top-0 right-0 z-10 h-full w-1.5"
+			class="absolute top-0 right-0 z-canvas h-full w-1.5"
 			pillClass="h-full w-full bg-transparent hover:bg-primary/20"
 			pillActiveClass="bg-primary/20"
 			onResize={(delta) =>
@@ -190,7 +190,7 @@
 				<span
 					class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-brand text-brand-foreground"
 				>
-					<Icon name="workflow" size={14} />
+					<Icon name="workflow" size="sm" />
 				</span>
 				{#if !brandHidden}
 					<span class="min-w-0 truncate text-title font-semibold text-sidebar-foreground"
@@ -229,7 +229,7 @@
 										: 'text-sidebar-foreground/80 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 								)}
 							>
-								<Icon name={item.icon} size={15} class="shrink-0" />
+								<Icon name={item.icon} size="md" class="shrink-0" />
 								<span data-nav-label class="min-w-0 truncate">{item.label()}</span>
 							</a>
 						{/each}
@@ -249,7 +249,7 @@
 								: 'text-sidebar-foreground/80 hover:bg-[hsl(var(--state-hover))] hover:text-foreground',
 						)}
 					>
-						<Icon name={item.icon} size={15} class="shrink-0" />
+						<Icon name={item.icon} size="md" class="shrink-0" />
 						<span data-nav-label class="min-w-0 truncate">{item.label()}</span>
 					</a>
 				</div>

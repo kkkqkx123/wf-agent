@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import Kbd from '#lib/ui/components/Kbd.svelte';
 	import type { ResolvedPathname } from '$app/types';
 	import { ui } from '#lib/stores/ui.svelte';
 	import { CANVAS_SHORTCUT_HELP } from '#lib/graph/canvas-shortcuts';
@@ -71,11 +72,7 @@
 			{#each globalShortcuts as shortcut (shortcut.keys)}
 				<li class="flex items-center justify-between px-3 py-2">
 					<span class="text-body">{shortcut.action ?? t(shortcut.actionKey!)}</span>
-					<kbd
-						class="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
-					>
-						{shortcut.keys}
-					</kbd>
+					<Kbd>{shortcut.keys}</Kbd>
 				</li>
 			{/each}
 		</ul>
@@ -89,11 +86,7 @@
 			{#each canvasShortcuts as shortcut (shortcut.keys)}
 				<li class="flex items-center justify-between px-3 py-2">
 					<span class="text-body">{shortcut.action}</span>
-					<kbd
-						class="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
-					>
-						{shortcut.keys}
-					</kbd>
+					<Kbd>{shortcut.keys}</Kbd>
 				</li>
 			{/each}
 		</ul>
@@ -107,11 +100,7 @@
 			{#each ideShortcuts as shortcut (shortcut.keys)}
 				<li class="flex items-center justify-between px-3 py-2">
 					<span class="text-body">{shortcut.action}</span>
-					<kbd
-						class="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground"
-					>
-						{shortcut.keys}
-					</kbd>
+					<Kbd>{shortcut.keys}</Kbd>
 				</li>
 			{/each}
 		</ul>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import type { CanvasPosition } from '#lib/components/domain/GraphCanvas.svelte';
@@ -185,7 +186,7 @@
 		<div class="relative">
 			<Icon
 				name="search"
-				size={15}
+				size="md"
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
 			<Input
@@ -213,9 +214,7 @@
 							{group.name}
 						</p>
 						{#if group.plugin}
-							<span class="rounded border border-border px-1 text-micro text-muted-foreground">
-								{t('domain.addNode.plugin')}
-							</span>
+							<Chip>{t('domain.addNode.plugin')}</Chip>
 						{/if}
 					</div>
 					{#each group.entries as choice (choice.key)}
@@ -231,7 +230,7 @@
 									: 'hover:bg-[hsl(var(--state-hover))]',
 							)}
 						>
-							<Icon name="blocks" size={14} class="shrink-0 text-muted-foreground" />
+							<Icon name="blocks" size="sm" class="shrink-0 text-muted-foreground" />
 							<span class="min-w-0 flex-1 truncate text-body">
 								{choice.name ?? t('domain.addNode.blankStep')}
 							</span>
@@ -262,7 +261,7 @@
 {/snippet}
 
 {#if open && anchored}
-	<div class="fixed inset-0 z-50" role="presentation">
+	<div class="fixed inset-0 z-overlay" role="presentation">
 		<button
 			type="button"
 			aria-label={t('common.close')}

@@ -101,7 +101,7 @@
 						size="sm"
 						onclick={() => preferences.setTheme(option.value)}
 					>
-						<Icon name={option.icon} size={13} />
+						<Icon name={option.icon} size="sm" />
 						{option.label()}
 					</Button>
 				{/each}
@@ -172,11 +172,11 @@
 
 		<div class="flex flex-wrap gap-2 border-t border-border pt-3">
 			<Button variant="outline" size="sm" onclick={openFullSettings}>
-				<Icon name="sliders" size={13} />
+				<Icon name="sliders" size="sm" />
 				{t('layout.quickSettings.fullSettings')}
 			</Button>
 			<Button variant="ghost" size="sm" onclick={openShortcuts}>
-				<Icon name="command" size={13} />
+				<Icon name="command" size="sm" />
 				{t('layout.quickSettings.shortcuts')}
 			</Button>
 		</div>

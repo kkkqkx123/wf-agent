@@ -70,7 +70,7 @@
 									class={ROW_ITEM_BUTTON}
 									onclick={() => goto(resolve('/executions/[id]', { id: execution.id }))}
 								>
-									<Icon name="activity" size={15} class="shrink-0 text-muted-foreground" />
+									<Icon name="activity" size="md" class="shrink-0 text-muted-foreground" />
 									<span class="min-w-0 flex-1 truncate text-body">
 										{execution.workflowName || execution.workflowId || execution.id}
 									</span>

@@ -622,7 +622,7 @@
 				</div>
 			{/if}
 			<Button size="sm" disabled={starting} onclick={() => void start()}>
-				<Icon name="play" size={13} />
+				<Icon name="play" size="sm" />
 				{starting ? t('page.executions.taskStarting') : t('page.executions.taskStart')}
 			</Button>
 		</div>

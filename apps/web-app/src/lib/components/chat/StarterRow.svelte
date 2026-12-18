@@ -46,7 +46,7 @@
 				onclick={() => (expanded = !expanded)}
 				class="inline-flex w-fit items-center gap-1 px-0.5 text-micro text-info hover:underline"
 			>
-				<Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={12} />
+				<Icon name={expanded ? 'chevron-up' : 'chevron-down'} size="xs" />
 				{expanded
 					? t('chat.composer.showLessSuggestions')
 					: t('chat.composer.showAllSuggestions', { count: suggestions.length })}

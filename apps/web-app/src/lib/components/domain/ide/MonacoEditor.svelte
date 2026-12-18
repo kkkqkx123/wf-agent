@@ -18,7 +18,7 @@
 		recallViewState,
 		stashViewState,
 	} from '#lib/ide/editor-models';
-	import { syncIdeTheme } from '#lib/ide/monaco-theme';
+	import { resolvedTokenHex, syncIdeTheme } from '#lib/ide/monaco-theme';
 	import { ide } from '#lib/stores/ide.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import { t } from '#lib/i18n';
@@ -197,6 +197,9 @@
 		if (editor && monacoNs) {
 			const name = syncIdeTheme(monacoNs, theme);
 			monacoNs.editor.setTheme(name);
+			// The ruler colors are baked into the decorations, so they are
+			// rebuilt from the freshly applied tokens after every theme change.
+			applyGutter(untrack(() => gutterMarks));
 		}
 	});
 
@@ -277,6 +280,12 @@
 		try {
 			const RangeCtor = monacoNs.Range;
 			const lane = monacoNs.editor.OverviewRulerLane.Right;
+			const theme = resolvedTheme();
+			const rulerColor: Record<GutterMark['kind'], string> = {
+				add: resolvedTokenHex(theme, 'diff-add'),
+				change: resolvedTokenHex(theme, 'diff-change'),
+				delete: resolvedTokenHex(theme, 'diff-delete'),
+			};
 			const decs = marks.map((mark: GutterMark) => ({
 				range: new RangeCtor(mark.line, 1, mark.line, 1),
 				options: {
@@ -290,7 +299,7 @@
 						? { value: ['```diff', mark.hover, '```'].join('\n') }
 						: undefined,
 					overviewRuler: {
-						color: mark.kind === 'add' ? '#22c55e' : mark.kind === 'change' ? '#f59e0b' : '#ef4444',
+						color: rulerColor[mark.kind],
 						position: lane,
 					},
 				},

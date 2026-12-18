@@ -137,7 +137,7 @@
 			disabled={loading || fit}
 			title={t('domain.graph.zoomOut')}
 		>
-			<Icon name="minus" size={13} />
+			<Icon name="minus" size="sm" />
 		</Button>
 		<span class="w-12 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
 		<Button
@@ -147,10 +147,10 @@
 			disabled={loading || fit}
 			title={t('domain.graph.zoomIn')}
 		>
-			<Icon name="plus" size={13} />
+			<Icon name="plus" size="sm" />
 		</Button>
 		<Button variant="ghost" size="sm" onclick={toggleFit} title={t('domain.graph.fitToView')}>
-			<Icon name={fit ? 'minimize' : 'maximize'} size={13} />
+			<Icon name={fit ? 'minimize' : 'maximize'} size="sm" />
 			{fit ? t('page.ide.actualSize') : t('domain.graph.fitToView')}
 		</Button>
 		{#if objectUrl && !loading && !error && !hasError}
@@ -160,7 +160,7 @@
 				class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-small font-medium text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 				title={t('page.ide.download')}
 			>
-				<Icon name="download" size={13} />
+				<Icon name="download" size="sm" />
 				{t('page.ide.download')}
 			</button>
 		{/if}

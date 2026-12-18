@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ExecutionSubtree, ExecutionSubtreeNode } from '#lib/types/models';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import { ROW_LIST } from '#lib/ui/components/variants';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
@@ -86,11 +87,11 @@
 				})}
 			</p>
 			{#if subtree.truncated}
-				<span class="rounded border border-warning/40 bg-warning/10 px-1.5 text-micro text-warning">
+				<Chip tone="warning">
 					{t('domain.hierarchyTree.truncated', {
 						count: formatNumber(subtree.omitted),
 					})}
-				</span>
+				</Chip>
 			{/if}
 		</div>
 
@@ -110,7 +111,7 @@
 								? t('domain.hierarchyTree.expand')
 								: t('domain.hierarchyTree.collapse')}
 							icon={collapsed.has(row.node.executionId) ? 'chevron-right' : 'chevron-down'}
-							iconSize={14}
+							iconSize="sm"
 							compact
 							onclick={() => toggle(row.node.executionId)}
 						/>
@@ -129,9 +130,7 @@
 						{row.node.executionId}
 					</a>
 
-					<span class="rounded border border-border px-1.5 text-micro text-muted-foreground">
-						{row.node.executionType}
-					</span>
+					<Chip>{row.node.executionType}</Chip>
 
 					{#if row.node.status}
 						<StatusBadge status={row.node.status} size="sm" />

@@ -263,7 +263,7 @@
 				size="sm"
 				onclick={() => void controller.insertIntoCanvas(insertTarget || null)}
 			>
-				<Icon name="blocks" size={13} />
+				<Icon name="blocks" size="sm" />
 				{t('page.templateDetail.insertAs', { type: controller.insertNodeType })}
 			</Button>
 		{/if}
@@ -274,12 +274,12 @@
 				disabled={publishBusy}
 				onclick={() => void runTogglePublish()}
 			>
-				<Icon name={published ? 'archive' : 'upload'} size={13} />
+				<Icon name={published ? 'archive' : 'upload'} size="sm" />
 				{published ? t('page.templateDetail.unpublish') : t('page.templateDetail.publish')}
 			</Button>
 		{/if}
 		<Button variant="ghost" size="sm" href="/templates">
-			<Icon name="arrow-left" size={13} />
+			<Icon name="arrow-left" size="sm" />
 			{t('page.templates.library')}
 		</Button>
 	{/snippet}

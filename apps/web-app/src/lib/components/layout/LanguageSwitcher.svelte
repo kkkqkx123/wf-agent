@@ -27,7 +27,7 @@
 			class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 		>
 			<span lang={current}>{LABELS[current]}</span>
-			<Icon name="chevron-down" size={13} />
+			<Icon name="chevron-down" size="sm" />
 		</span>
 	{/snippet}
 </DropdownMenu>

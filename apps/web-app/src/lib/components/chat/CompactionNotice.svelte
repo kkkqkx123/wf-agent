@@ -32,7 +32,7 @@
 		title={expanded ? t('chat.compaction.hide') : t('chat.compaction.show')}
 		class="flex w-full items-center gap-2 text-left text-micro text-muted-foreground transition-colors hover:text-foreground"
 	>
-		<Icon name="layers" size={13} />
+		<Icon name="layers" size="sm" />
 		<span class="font-medium">{t('chat.compaction.title')}</span>
 		{#if hiddenCount > 0}
 			<span>· {t('chat.compaction.hidden', { count: formatNumber(hiddenCount) })}</span>
@@ -40,7 +40,7 @@
 		{#if hasDetail}
 			<Icon
 				name="chevron-down"
-				size={12}
+				size="xs"
 				class={cn('ml-auto shrink-0 transition-transform duration-150', expanded && 'rotate-180')}
 			/>
 		{/if}

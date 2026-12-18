@@ -3,6 +3,7 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Kbd from '#lib/ui/components/Kbd.svelte';
 	import {
 		SHORTCUT_ACTIONS,
 		clearShortcutOverride,
@@ -113,19 +114,14 @@
 				</div>
 				<div class="flex shrink-0 items-center gap-2">
 					{#if recordingId === row.id}
-						<kbd class="animate-pulse rounded border border-border px-2 py-0.5 text-micro"
-							>{t('layout.shortcuts.recording')}</kbd
-						>
+						<Kbd class="animate-pulse">{t('layout.shortcuts.recording')}</Kbd>
 					{:else}
-						<kbd
-							class="rounded border border-border px-2 py-0.5 text-micro"
-							class:opacity-50={row.disabled}
-						>
+						<Kbd class={row.disabled ? 'opacity-50' : ''}>
 							{row.disabled ? t('layout.shortcuts.disabled') : row.keys}
-						</kbd>
+						</Kbd>
 					{/if}
 					<Button size="sm" variant="outline" onclick={() => startRecording(row.id)}>
-						<Icon name="pencil" size={12} />
+						<Icon name="pencil" size="xs" />
 						{t('layout.shortcuts.record')}
 					</Button>
 					{#if row.disabled || row.keys !== (SHORTCUT_ACTIONS.find((a) => a.id === row.id)?.defaultKeys ?? '')}

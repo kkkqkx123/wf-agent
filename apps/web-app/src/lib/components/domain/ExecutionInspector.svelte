@@ -48,6 +48,7 @@
 	import { formatBytes, formatDateTime, formatDuration, formatNumber } from '#lib/utils/format';
 	import { statusTone } from '#lib/ui/status';
 	import { cn } from '#lib/ui/cn';
+	import { chipClass } from '#lib/ui/components/variants';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import {
 		applyEdgeOverlay,
@@ -1304,7 +1305,7 @@
 								<li class="flex items-center gap-1.5">
 									<button
 										type="button"
-										class="rounded border border-border px-1.5 py-0.5 font-mono text-micro underline-offset-2 hover:underline"
+										class={chipClass('neutral', true, 'underline-offset-2 hover:underline')}
 										title={t('domain.inspector.locateOnGraph')}
 										onclick={() => focusGraphNode(node)}
 									>

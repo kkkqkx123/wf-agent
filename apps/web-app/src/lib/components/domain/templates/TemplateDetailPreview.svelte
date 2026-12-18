@@ -84,16 +84,16 @@
 			href={`/executions?definition=${encodeURIComponent(`workflow:${detail.template.id}`)}`}
 			title={t('page.templateDetail.startRun')}
 		>
-			<Icon name="play" size={13} />
+			<Icon name="play" size="sm" />
 			{t('page.templateDetail.run')}
 		</Button>
 	{/if}
 	<Button variant="outline" size="sm" onclick={() => controller.requestView('edit')}>
-		<Icon name="pencil" size={13} />
+		<Icon name="pencil" size="sm" />
 		{t('common.edit')}
 	</Button>
 	<Button variant="outline" size="sm" onclick={() => void controller.runExport()}>
-		<Icon name="download" size={13} />
+		<Icon name="download" size="sm" />
 		{t('domain.template.export')}
 	</Button>
 	<Button variant="outline" size="sm" onclick={() => void controller.runClone()}>

@@ -55,7 +55,7 @@
 			role="status"
 			title={t('common.refresh')}
 		>
-			<Icon name="loader" size={12} class="animate-spin" />
+			<Icon name="loader" size="xs" class="animate-spin" />
 		</span>
 	{/if}
 	<span class="ml-auto flex items-center gap-1">

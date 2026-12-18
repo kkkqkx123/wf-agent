@@ -95,7 +95,7 @@
 		style:top="{position.top}px"
 		style:left="{position.left}px"
 		class={cn(
-			'pointer-events-none fixed z-50 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-micro text-popover-foreground shadow-popover transition-opacity duration-150',
+			'pointer-events-none fixed z-tooltip whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-micro text-popover-foreground shadow-popover transition-opacity duration-150',
 			open ? 'visible opacity-100' : 'invisible opacity-0',
 		)}
 	>

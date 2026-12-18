@@ -132,7 +132,7 @@
 			class="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2.5"
 		>
 			<div class="flex items-center gap-2">
-				<Icon name="shield" size={14} class="shrink-0 text-warning" />
+				<Icon name="shield" size="sm" class="shrink-0 text-warning" />
 				<span class="text-caption font-medium text-foreground">
 					{t('chat.interactionPrompt.approvalRequired')}
 				</span>
@@ -195,7 +195,7 @@
 					disabled={submitting === interaction.id}
 					onclick={() => void approve(interaction)}
 				>
-					<Icon name="check" size={13} />
+					<Icon name="check" size="sm" />
 					{t('chat.interactionPrompt.approve')}
 				</Button>
 				<Button
@@ -204,7 +204,7 @@
 					disabled={submitting === interaction.id}
 					onclick={() => void reject(interaction)}
 				>
-					<Icon name="x" size={13} />
+					<Icon name="x" size="sm" />
 					{t('chat.interactionPrompt.reject')}
 				</Button>
 			</div>
@@ -216,7 +216,7 @@
 			class="rounded-lg border border-info/40 bg-info/5 px-3 py-2.5"
 		>
 			<div class="flex items-center gap-2">
-				<Icon name="info" size={14} class="shrink-0 text-info" />
+				<Icon name="info" size="sm" class="shrink-0 text-info" />
 				<span class="text-caption font-medium text-foreground">
 					{t('chat.interactionPrompt.needsInfo')}
 				</span>
@@ -266,7 +266,7 @@
 					disabled={submitting === interaction.id}
 					onclick={() => void submitQuestions(interaction)}
 				>
-					<Icon name="arrow-up" size={13} />
+					<Icon name="arrow-up" size="sm" />
 					{t('chat.interactionPrompt.submit')}
 				</Button>
 				<Button

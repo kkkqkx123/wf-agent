@@ -86,7 +86,7 @@
 				<ul class="mt-2 space-y-1">
 					{#each draft.issues as issue, index (index)}
 						<li class="flex items-start gap-1.5 text-caption text-destructive">
-							<Icon name="alert-circle" size={12} class="mt-0.5 shrink-0" />
+							<Icon name="alert-circle" size="xs" class="mt-0.5 shrink-0" />
 							<span>{issue.field ? `${issue.field}: ${issue.message}` : issue.message}</span>
 						</li>
 					{/each}

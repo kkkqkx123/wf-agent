@@ -162,7 +162,7 @@
 									: 'text-foreground hover:bg-[hsl(var(--state-hover))]',
 							)}
 						>
-							<Icon name={item.icon} size={15} />
+							<Icon name={item.icon} size="md" />
 							<span class="truncate">{item.label()}</span>
 						</a>
 					{/each}
@@ -182,7 +182,7 @@
 							: 'text-foreground hover:bg-[hsl(var(--state-hover))]',
 					)}
 				>
-					<Icon name={item.icon} size={15} />
+					<Icon name={item.icon} size="md" />
 					<span class="truncate">{item.label()}</span>
 				</a>
 			</div>

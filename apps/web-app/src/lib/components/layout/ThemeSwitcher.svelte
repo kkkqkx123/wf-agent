@@ -33,9 +33,9 @@
 		<span
 			class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-small text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 		>
-			<Icon name={THEME_ICON[preferences.theme]} size={14} />
+			<Icon name={THEME_ICON[preferences.theme]} size="sm" />
 			<span>{t(THEME_LABEL[preferences.theme])}</span>
-			<Icon name="chevron-down" size={13} />
+			<Icon name="chevron-down" size="sm" />
 		</span>
 	{/snippet}
 </DropdownMenu>

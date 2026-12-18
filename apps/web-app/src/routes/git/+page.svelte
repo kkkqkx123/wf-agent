@@ -230,7 +230,7 @@
 		</div>
 		{#if terminalMounted}
 			<div
-				class="absolute inset-x-0 bottom-0 z-30 max-h-full overflow-y-auto border-t border-border bg-card px-[var(--page-pad)] pt-2 pb-[var(--page-pad-y)] shadow-popover {workbench.terminalOpen
+				class="absolute inset-x-0 bottom-0 z-workbench max-h-full overflow-y-auto border-t border-border bg-card px-[var(--page-pad)] pt-2 pb-[var(--page-pad-y)] shadow-popover {workbench.terminalOpen
 					? ''
 					: 'hidden'}"
 			>

@@ -176,7 +176,7 @@
 		>
 			<span class="flex w-full items-center gap-2">
 				{#if option.icon}
-					<Icon name={option.icon} size={13} class="shrink-0 text-muted-foreground" />
+					<Icon name={option.icon} size="sm" class="shrink-0 text-muted-foreground" />
 				{/if}
 				<span class="min-w-0 flex-1 truncate text-caption text-foreground">
 					{option.label}
@@ -203,7 +203,7 @@
 				onclick={(event) => void togglePin(event, option.id)}
 				class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
 			>
-				<Icon name="star" size={13} />
+				<Icon name="star" size="sm" />
 			</button>
 		{/if}
 	</div>
@@ -219,11 +219,11 @@
 		onclick={() => (open ? close() : openPanel())}
 		class="flex h-9 w-full items-center gap-1.5 rounded-md border border-input bg-card px-2 text-caption text-foreground transition-colors hover:bg-[hsl(var(--state-hover))] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 	>
-		<Icon name={triggerIcon} size={13} class="shrink-0 text-muted-foreground" />
+		<Icon name={triggerIcon} size="sm" class="shrink-0 text-muted-foreground" />
 		<span class={cn('min-w-0 flex-1 truncate text-left', !value && 'text-muted-foreground')}>
 			{selected?.label ?? (value || placeholder)}
 		</span>
-		<Icon name="chevrons-up-down" size={12} class="shrink-0 text-muted-foreground" />
+		<Icon name="chevrons-up-down" size="xs" class="shrink-0 text-muted-foreground" />
 	</button>
 
 	<FloatingPanel
@@ -286,7 +286,7 @@
 						onclick={() => choose(typed)}
 						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 					>
-						<Icon name="pencil" size={13} class="text-muted-foreground" />
+						<Icon name="pencil" size="sm" class="text-muted-foreground" />
 						<span class="min-w-0 flex-1 truncate font-mono text-micro text-foreground">
 							{t('chat.instancePicker.useValue', { value: typed })}
 						</span>

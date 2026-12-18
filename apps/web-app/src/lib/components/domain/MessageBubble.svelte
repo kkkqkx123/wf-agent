@@ -2,6 +2,7 @@
 	import type { LoopMessage } from '#lib/types/models';
 	import type { ResolvedPathname } from '$app/types';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import { chipClass } from '#lib/ui/components/variants';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import StreamMarkdown from '#lib/components/chat/LazyStreamMarkdown.svelte';
@@ -48,9 +49,13 @@
 	const isUser = $derived(message.role === 'user');
 	/** The small label every inline reference in a bubble shares. */
 	const TAG = $derived(
-		isUser
-			? 'rounded border border-border/70 bg-primary-foreground/10 px-1.5 text-micro text-primary-foreground'
-			: 'rounded border border-border/70 bg-muted/60 px-1.5 text-micro text-muted-foreground',
+		chipClass(
+			'neutral',
+			false,
+			isUser
+				? 'border-border/70 bg-primary-foreground/10 text-primary-foreground'
+				: 'border-border/70 bg-muted/60',
+		),
 	);
 	const isAssistant = $derived(message.role === 'assistant');
 	const body = $derived(
@@ -195,7 +200,7 @@
 			isUser ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
 		)}
 	>
-		<Icon name={ROLE_ICON[message.role]} size={13} />
+		<Icon name={ROLE_ICON[message.role]} size="sm" />
 	</div>
 
 	<div class={cn('min-w-0 max-w-[min(46rem,88%)]', isUser && 'text-right')}>
@@ -211,7 +216,7 @@
 			)}
 		>
 			{#if message.toolName}
-				<p class="mb-1 {TAG} inline-block uppercase tracking-wide">
+				<p class={cn('mb-1 inline-block uppercase tracking-wide', TAG)}>
 					{message.toolName}
 				</p>
 			{/if}
@@ -231,7 +236,7 @@
 				>
 					<Icon
 						name="chevron-down"
-						size={12}
+						size="xs"
 						class={cn('transition-transform duration-150', toolExpanded && 'rotate-180')}
 					/>
 					{toolExpanded
@@ -271,7 +276,7 @@
 								{#if outcome}
 									<Icon
 										name={receiptIcon(outcome)}
-										size={11}
+										size="xs"
 										class={outcome === 'attached' || outcome === 'resolved'
 											? 'text-emerald-500'
 											: 'text-amber-500'}
@@ -322,7 +327,7 @@
 							expandedIndex === index && 'border-info/60 text-info',
 						)}
 					>
-						<Icon name="file" size={12} />
+						<Icon name="file" size="xs" />
 						{file.name}
 					</button>
 				{/each}
@@ -335,7 +340,7 @@
 						aria-label={t('domain.messageBubble.copyAttachment')}
 						class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 					>
-						<Icon name={attachmentCopied ? 'check' : 'copy'} size={12} />
+						<Icon name={attachmentCopied ? 'check' : 'copy'} size="xs" />
 						{attachmentCopied ? t('common.copied') : t('domain.messageBubble.copyAttachment')}
 					</button>
 				</div>

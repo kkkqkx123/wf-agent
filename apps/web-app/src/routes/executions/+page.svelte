@@ -520,19 +520,19 @@
 				size="sm"
 				onclick={() => (view = view === 'list' ? 'table' : 'list')}
 			>
-				<Icon name={view === 'list' ? 'blocks' : 'menu'} size={13} />
+				<Icon name={view === 'list' ? 'blocks' : 'menu'} size="sm" />
 				{view === 'list' ? t('page.executions.table') : t('page.executions.cards')}
 			</Button>
 			<Button variant="outline" size="sm" active={compareMode} onclick={toggleCompare}>
-				<Icon name="copy" size={13} />
+				<Icon name="copy" size="sm" />
 				{t('page.executions.compare')}
 			</Button>
 			<Button size="sm" active={showTaskPanel} onclick={() => (showTaskPanel = !showTaskPanel)}>
-				<Icon name="play" size={13} />
+				<Icon name="play" size="sm" />
 				{t('page.executions.newTask')}
 			</Button>
 			<Button size="sm" href="/templates?tab=workflow">
-				<Icon name="blocks" size={13} />
+				<Icon name="blocks" size="sm" />
 				{t('page.executions.startFromWorkflow')}
 			</Button>
 		{/snippet}

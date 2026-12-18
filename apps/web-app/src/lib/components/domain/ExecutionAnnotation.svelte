@@ -96,7 +96,7 @@
 						: 'border-border text-muted-foreground hover:bg-[hsl(var(--state-hover))]',
 				)}
 			>
-				<Icon name="check" size={13} />
+				<Icon name="check" size="sm" />
 			</button>
 			<button
 				type="button"
@@ -110,7 +110,7 @@
 						: 'border-border text-muted-foreground hover:bg-[hsl(var(--state-hover))]',
 				)}
 			>
-				<Icon name="x" size={13} />
+				<Icon name="x" size="sm" />
 			</button>
 		</span>
 	{/snippet}

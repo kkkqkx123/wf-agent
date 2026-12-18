@@ -434,7 +434,7 @@
 									icon="plus"
 									label={t('page.ide.stage')}
 									compact
-									iconSize={14}
+									iconSize="sm"
 									disabled={busy}
 									onclick={() => stageFile(file)}
 									class="h-6 w-6 max-md:h-7 max-md:w-7"
@@ -444,7 +444,7 @@
 										icon="undo"
 										label={t('page.ide.discardChanges')}
 										compact
-										iconSize={14}
+										iconSize="sm"
 										disabled={busy}
 										onclick={() => openDiscard(file)}
 										class="h-6 w-6 max-md:h-7 max-md:w-7"
@@ -455,7 +455,7 @@
 									icon="minus"
 									label={t('page.ide.unstage')}
 									compact
-									iconSize={14}
+									iconSize="sm"
 									disabled={busy}
 									onclick={() => stageFile(file)}
 									class="h-6 w-6 max-md:h-7 max-md:w-7"
@@ -465,7 +465,7 @@
 								icon="file"
 								label={t('page.ide.menuOpen')}
 								compact
-								iconSize={14}
+								iconSize="sm"
 								onclick={() => void openFile(file.path)}
 								class="h-6 w-6 max-md:h-7 max-md:w-7"
 							/>

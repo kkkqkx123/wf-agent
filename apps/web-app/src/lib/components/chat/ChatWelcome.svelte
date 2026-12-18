@@ -67,7 +67,7 @@
 	<div
 		class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-frost"
 	>
-		<Icon name="sparkles" size={22} />
+		<Icon name="sparkles" size="lg" />
 	</div>
 
 	<h1 class="mt-5 text-center text-heading font-semibold tracking-tight text-foreground">
@@ -86,7 +86,7 @@
 					class="group flex flex-col gap-1 surface rounded-xl px-4 py-3 text-left transition-colors hover:border-[hsl(var(--border-strong))] hover:bg-[hsl(var(--state-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					<span class="flex items-center gap-2 text-body font-medium text-foreground">
-						<Icon name="sparkles" size={14} class="shrink-0 text-muted-foreground" />
+						<Icon name="sparkles" size="sm" class="shrink-0 text-muted-foreground" />
 						<span class="truncate">{suggestion.title}</span>
 					</span>
 					<span class="line-clamp-2 text-caption text-muted-foreground">

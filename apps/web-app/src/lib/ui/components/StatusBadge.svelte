@@ -38,11 +38,7 @@
 	class={cn(size === 'sm' && 'px-1.5 py-0 text-micro', className)}
 >
 	{#if icon}
-		<Icon
-			name={iconName}
-			size={size === 'sm' ? 11 : 12}
-			class={tone === 'running' ? 'animate-spin' : ''}
-		/>
+		<Icon name={iconName} size="xs" class={tone === 'running' ? 'animate-spin' : ''} />
 	{/if}
 	{#if label}
 		{text}

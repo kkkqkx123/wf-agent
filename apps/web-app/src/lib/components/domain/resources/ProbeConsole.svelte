@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
@@ -502,9 +503,7 @@
 				{/if}
 				<div class="flex max-h-40 flex-wrap gap-1 overflow-auto">
 					{#each modelsReport.models as name (name)}
-						<span class="rounded border border-border px-1.5 py-0.5 font-mono text-caption"
-							>{name}</span
-						>
+						<Chip mono class="text-caption">{name}</Chip>
 					{/each}
 				</div>
 			</div>

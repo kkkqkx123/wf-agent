@@ -66,7 +66,7 @@
 		aria-expanded={expanded}
 		class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 	>
-		<Icon name="git-commit" size={14} class={cn('shrink-0', tone)} />
+		<Icon name="git-commit" size="sm" class={cn('shrink-0', tone)} />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate font-mono text-caption text-foreground">{title}</span>
 			<span class="block truncate text-micro text-muted-foreground">
@@ -78,7 +78,7 @@
 				class="flex shrink-0 items-center gap-1 text-micro tabular-nums text-warning"
 				title={t('domain.nodeTrace.retries', { count: trace.retryCount })}
 			>
-				<Icon name="refresh" size={12} />
+				<Icon name="refresh" size="xs" />
 				{trace.retryCount}
 			</span>
 		{/if}
@@ -88,7 +88,7 @@
 		<StatusBadge status={trace.status} size="sm" />
 		<Icon
 			name="chevron-down"
-			size={14}
+			size="sm"
 			class={cn(
 				'shrink-0 text-muted-foreground transition-transform duration-150',
 				expanded && 'rotate-180',
@@ -120,7 +120,7 @@
 			{#if trace.error}
 				<div class="rounded-md border border-destructive/25 bg-destructive/10 px-2 py-1.5">
 					<p class="flex items-center gap-1.5 text-micro font-medium text-destructive">
-						<Icon name="alert-triangle" size={12} />
+						<Icon name="alert-triangle" size="xs" />
 						{t('domain.nodeTrace.failure')}
 					</p>
 					<p class="mt-0.5 font-mono text-micro break-words whitespace-pre-wrap text-foreground">
@@ -233,7 +233,7 @@
 
 			<div class="flex items-center gap-2">
 				<Button variant="ghost" size="sm" onclick={() => onlocate?.()}>
-					<Icon name="zoom-in" size={13} />
+					<Icon name="zoom-in" size="sm" />
 					{t('domain.inspector.locateOnGraph')}
 				</Button>
 			</div>

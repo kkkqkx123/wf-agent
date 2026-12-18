@@ -31,7 +31,7 @@
 						class="flex shrink-0 items-center gap-1 font-mono text-micro"
 						title={t('domain.messageBubble.attachedImage')}
 					>
-						<Icon name="image" size={12} />
+						<Icon name="image" size="xs" />
 						{item.images?.length ?? 0}
 					</span>
 				{/if}
@@ -42,7 +42,7 @@
 					class="shrink-0 hover:text-foreground disabled:opacity-40"
 					onclick={() => onmove(index, -1)}
 				>
-					<Icon name="chevron-up" size={13} />
+					<Icon name="chevron-up" size="sm" />
 				</button>
 				<button
 					type="button"
@@ -51,7 +51,7 @@
 					class="shrink-0 hover:text-foreground disabled:opacity-40"
 					onclick={() => onmove(index, 1)}
 				>
-					<Icon name="chevron-down" size={13} />
+					<Icon name="chevron-down" size="sm" />
 				</button>
 				<button
 					type="button"
@@ -59,7 +59,7 @@
 					class="shrink-0 hover:text-foreground"
 					onclick={() => onedit(index)}
 				>
-					<Icon name="pencil" size={13} />
+					<Icon name="pencil" size="sm" />
 				</button>
 				<button
 					type="button"
@@ -67,7 +67,7 @@
 					class="shrink-0 hover:text-foreground"
 					onclick={() => onremove(index)}
 				>
-					<Icon name="x" size={13} />
+					<Icon name="x" size="sm" />
 				</button>
 			</li>
 		{/each}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Card from '#lib/ui/components/Card.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import { LIST_GRID } from '#lib/ui/components/variants';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Switch from '#lib/ui/components/Switch.svelte';
@@ -41,7 +42,7 @@
 					{tool.description}
 				</p>
 				<div class="mt-2 flex items-center justify-between text-micro text-muted-foreground">
-					<span class="rounded border border-border px-1.5 py-0.5">{tool.kind}</span>
+					<Chip>{tool.kind}</Chip>
 					<span class="tabular-nums">
 						{t('page.resources.tools.callsOk', {
 							calls: formatNumber(tool.calls),

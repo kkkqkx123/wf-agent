@@ -393,7 +393,7 @@
 					aria-label={t('chat.transcriptScroller.backToTop')}
 					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-popover transition-colors hover:bg-[hsl(var(--state-hover))]"
 				>
-					<Icon name="chevron-up" size={13} />
+					<Icon name="chevron-up" size="sm" />
 					<span class="hidden sm:inline">{t('chat.transcriptScroller.backToTop')}</span>
 				</button>
 			{/if}
@@ -406,7 +406,7 @@
 						: t('chat.transcriptScroller.backToTail')}
 					class="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-caption text-card-foreground shadow-popover transition-colors hover:bg-[hsl(var(--state-hover))]"
 				>
-					<Icon name="chevron-down" size={13} />
+					<Icon name="chevron-down" size="sm" />
 					<span class="hidden sm:inline">{t('chat.transcriptScroller.backToTail')}</span>
 					{#if increments > 0}
 						<span class="font-mono text-micro text-muted-foreground">

@@ -141,11 +141,11 @@
 					)}
 				>
 					{#if item.icon}
-						<Icon name={item.icon} size={14} />
+						<Icon name={item.icon} size="sm" />
 					{/if}
 					<span class="truncate">{item.label}</span>
 					{#if item.selected}
-						<Icon name="check" size={14} class="ml-auto shrink-0 text-muted-foreground" />
+						<Icon name="check" size="sm" class="ml-auto shrink-0 text-muted-foreground" />
 					{/if}
 				</button>
 			{/each}

@@ -164,7 +164,7 @@
 				disabled={!compareFrom || !compareTo || diffLoading}
 				onclick={() => void runCompare()}
 			>
-				<Icon name="copy" size={13} />
+				<Icon name="copy" size="sm" />
 				{t('domain.versions.compare')}
 			</Button>
 		</div>
@@ -272,7 +272,7 @@
 					disabled={!rollbackTarget}
 					onclick={() => (rollbackArmed = true)}
 				>
-					<Icon name="history" size={13} />
+					<Icon name="history" size="sm" />
 					{t('domain.versions.rollback')}
 				</Button>
 			{/if}
@@ -295,7 +295,7 @@
 					title={t('domain.versions.runTooltip')}
 					onclick={() => void goToVersionRun()}
 				>
-					<Icon name="play" size={13} />
+					<Icon name="play" size="sm" />
 					{t('domain.versions.run', { runTarget })}
 				</Button>
 			</div>

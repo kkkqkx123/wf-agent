@@ -755,7 +755,7 @@
 		<div class="flex items-center gap-1 px-1 py-0.5" data-inline-edit>
 			<Icon
 				name={creating.isDir ? 'folder' : iconForFile(newName)}
-				size={14}
+				size="sm"
 				class="text-muted-foreground"
 			/>
 			<Input
@@ -837,12 +837,12 @@
 					>
 						<Icon
 							name={isOpen ? 'chevron-down' : 'chevron-right'}
-							size={13}
+							size="sm"
 							class="shrink-0 text-muted-foreground"
 						/>
 						<Icon
 							name={iconForEntry(entry.path, true)}
-							size={14}
+							size="sm"
 							class="shrink-0 text-muted-foreground"
 						/>
 						<span class="min-w-0 flex-1 truncate {decoration?.textClass ?? ''}"
@@ -872,7 +872,7 @@
 						<span class="w-4 shrink-0"></span>
 						<Icon
 							name={iconForEntry(entry.path, false)}
-							size={14}
+							size="sm"
 							class="shrink-0 text-muted-foreground"
 						/>
 						<span class="min-w-0 flex-1 truncate {decoration?.textClass ?? ''}">{entry.name}</span>
@@ -1037,7 +1037,7 @@
 			>
 				{#if sections.length > 1}
 					<div class="flex items-center gap-1.5 px-1 py-1">
-						<Icon name="folder" size={13} class="shrink-0 text-muted-foreground" />
+						<Icon name="folder" size="sm" class="shrink-0 text-muted-foreground" />
 						<span class="min-w-0 flex-1 truncate text-body font-medium text-foreground">
 							{sectionLabel(conn)}
 						</span>

@@ -105,7 +105,7 @@
 >
 	<div class="hidden sm:block">
 		<table class="w-full border-collapse text-body">
-			<thead class={cn(active && 'sticky top-0 z-10 bg-card')}>
+			<thead class={cn(active && 'sticky top-0 z-canvas bg-card')}>
 				<tr class="border-b border-border">
 					{#each columns as column (column.key)}
 						<th

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { TemplateIssue } from '#lib/services/templates';
 	import { t } from '#lib/i18n';
+	import Chip from '#lib/ui/components/Chip.svelte';
 
 	interface Props {
 		issues: TemplateIssue[];
@@ -16,9 +17,7 @@
 		{#each issues as issue, index (`${issue.source}-${issue.field ?? ''}-${issue.message}-${index}`)}
 			<li class="flex items-center justify-between gap-2 text-caption text-destructive">
 				<span class="min-w-0 truncate">
-					<span class="mr-1 rounded border border-destructive/40 px-1 text-micro uppercase"
-						>{issue.source}</span
-					>
+					<Chip tone="danger" class="mr-1 uppercase">{issue.source}</Chip>
 					{#if issue.field}<span class="font-mono">{issue.field}</span>:
 					{/if}{issue.message}
 				</span>

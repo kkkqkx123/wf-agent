@@ -29,7 +29,7 @@
 
 <div class="shrink-0 border-t border-border bg-muted/20 px-3 py-2">
 	<div class="mb-1.5 flex items-center gap-2 text-micro text-muted-foreground">
-		<Icon name="git-branch" size={12} />
+		<Icon name="git-branch" size="xs" />
 		<span class="font-semibold uppercase tracking-wide">{t('chat.treeBranchBar.title')}</span>
 		<span
 			>{t('chat.treeBranchBar.nodesCount', {
@@ -64,7 +64,7 @@
 				title={leaf.label ?? leaf.id}
 			>
 				{#if isActive(leaf.id)}
-					<Icon name="check" size={11} class="shrink-0 text-primary" />
+					<Icon name="check" size="xs" class="shrink-0 text-primary" />
 				{/if}
 				<span class="truncate">{leafLabel(leaf, index)}</span>
 				{#if leaf.dirty}
@@ -81,14 +81,14 @@
 		{/each}
 		{#if tree.pool.length > 0}
 			<span class="ml-1 flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
-				<Icon name="archive" size={11} />
+				<Icon name="archive" size="xs" />
 				{t('chat.treeBranchBar.graftedCount', { count: tree.pool.length })}
 			</span>
 		{/if}
 	</div>
 	{#if tree.error}
 		<p class="mt-1.5 flex items-center gap-1 text-micro text-error">
-			<Icon name="alert-triangle" size={11} />
+			<Icon name="alert-triangle" size="xs" />
 			<span class="truncate">{tree.error}</span>
 			<button type="button" class="underline" onclick={() => void tree.refresh()}
 				>{t('common.retry')}</button

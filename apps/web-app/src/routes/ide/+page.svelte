@@ -578,7 +578,7 @@
 		<span
 			class="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground lg:hidden xl:flex"
 		>
-			<Icon name="folder" size={12} class="shrink-0" />
+			<Icon name="folder" size="xs" class="shrink-0" />
 			<span class="truncate font-mono text-micro" title={ide.rootFor(ide.active()?.conn)}>
 				{ide.rootFor(ide.active()?.conn) || t('page.ide.title')}
 			</span>
@@ -750,7 +750,7 @@
 </PageShell>
 
 {#if ide.sidebarOpen}
-	<div class="fixed inset-0 z-30 md:hidden">
+	<div class="fixed inset-0 z-workbench md:hidden">
 		<button
 			type="button"
 			aria-label={t('common.close')}
@@ -766,7 +766,7 @@
 {/if}
 
 {#if ide.historyOpen}
-	<div class="fixed inset-0 z-30 md:hidden">
+	<div class="fixed inset-0 z-workbench md:hidden">
 		<button
 			type="button"
 			aria-label={t('common.close')}

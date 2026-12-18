@@ -53,7 +53,7 @@
 <svelte:window {onkeydown} />
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+	<div class="fixed inset-0 z-overlay flex items-center justify-center p-4">
 		<!-- Backdrop uses the restrained frost reserved for overlays. -->
 		<button
 			type="button"

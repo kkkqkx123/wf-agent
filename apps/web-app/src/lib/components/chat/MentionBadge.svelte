@@ -41,12 +41,12 @@
 		title={t('chat.mentionBadge.openInIde', { kind, text })}
 		aria-label={t('chat.mentionBadge.openInIde', { kind, text })}
 	>
-		<Icon name={mentionIcon(kind, text)} size={size === 'micro' ? 11 : 12} />
+		<Icon name={mentionIcon(kind, text)} size="xs" />
 		{text}
 	</a>
 {:else}
 	<span class={classes} title={text} aria-label={t('chat.mentionBadge.aria', { kind, text })}>
-		<Icon name={mentionIcon(kind, text)} size={size === 'micro' ? 11 : 12} />
+		<Icon name={mentionIcon(kind, text)} size="xs" />
 		{text}
 	</span>
 {/if}

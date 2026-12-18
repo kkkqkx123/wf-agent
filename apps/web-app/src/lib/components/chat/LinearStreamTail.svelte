@@ -97,7 +97,7 @@
 			<div
 				class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-muted-foreground"
 			>
-				<Icon name="sparkles" size={13} />
+				<Icon name="sparkles" size="sm" />
 			</div>
 			<div class="min-w-0 max-w-[min(46rem,88%)] surface px-3 py-2 text-card-foreground">
 				{#if run.executionType}
@@ -157,11 +157,11 @@
 	{#if run.active}
 		<div class="flex items-center gap-2">
 			<p class="flex items-center gap-2 text-caption text-muted-foreground">
-				<Icon name="loader" size={13} class="animate-spin" />
+				<Icon name="loader" size="sm" class="animate-spin" />
 				{runningLabel}
 			</p>
 			<Button variant="outline" size="sm" onclick={() => controller.stop()}>
-				<Icon name="square" size={12} />
+				<Icon name="square" size="xs" />
 				{t('chat.chatTranscript.stop')}
 			</Button>
 		</div>

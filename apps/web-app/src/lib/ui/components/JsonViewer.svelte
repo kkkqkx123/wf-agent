@@ -46,7 +46,7 @@
 		>
 			<Icon
 				name="chevron-down"
-				size={12}
+				size="xs"
 				class={cn('transition-transform duration-150', open && 'rotate-180')}
 			/>
 			{open ? t('common.collapse') : t('common.expand')}

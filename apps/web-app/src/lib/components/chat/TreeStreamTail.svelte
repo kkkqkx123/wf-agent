@@ -26,7 +26,7 @@
 		<StreamMarkdown content={tree.inflight.text} />
 	{:else}
 		<div class="flex items-center gap-2 px-1 py-2 text-caption text-muted-foreground">
-			<Icon name="loader" size={14} class="animate-spin" />
+			<Icon name="loader" size="sm" class="animate-spin" />
 			{tree.inflight ? t('chat.treeTranscript.waitingReply') : t('chat.treeTranscript.busy')}
 		</div>
 	{/if}
@@ -39,7 +39,7 @@
 						? t('chat.treeTranscript.toolOk')
 						: t('chat.treeTranscript.toolFailed')}
 				>
-					<Icon name="terminal" size={11} />
+					<Icon name="terminal" size="xs" />
 					{tool.toolName}
 				</span>
 			{/each}
@@ -48,7 +48,7 @@
 	{#if tree.busy}
 		<div class="mt-2 flex items-center gap-2">
 			<Button variant="outline" size="sm" onclick={() => controller.stop()}>
-				<Icon name="square" size={12} />
+				<Icon name="square" size="xs" />
 				{t('chat.chatTranscript.stop')}
 			</Button>
 		</div>

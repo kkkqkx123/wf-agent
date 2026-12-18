@@ -25,6 +25,8 @@ const OWNERS = new Set([
 	'src/lib/ui/components/Textarea.svelte',
 	'src/lib/ui/components/Segmented.svelte',
 	'src/lib/ui/components/ConfirmButton.svelte',
+	'src/lib/ui/components/Chip.svelte',
+	'src/lib/ui/components/Kbd.svelte',
 	'src/lib/components/layout/PageShell.svelte',
 	'src/lib/components/layout/PageState.svelte',
 ]);
@@ -89,6 +91,11 @@ const LINE_RULES = [
 		pattern: /\b(page-container|page-content|page-body)\b/,
 		routesOnly: true,
 	},
+	{ owner: 'the layer tokens', pattern: /\bz-(?:\[[^\]]*\]|\d+)\b|z-index\s*:/ },
+	{
+		owner: 'the Chip component or chipClass',
+		pattern: /\brounded border\b.*\btext-micro\b|\btext-micro\b.*\brounded border\b/,
+	},
 	{
 		owner: 'the shared chrome and atom selection rules',
 		pattern: /\b(select-none|select-text|select-all|select-auto)\b|user-select\s*:/,
@@ -107,6 +114,17 @@ const ELEMENT_RULES = [
 		owner: 'an input atom',
 		pattern: /<input\b(?:(?!>)[\s\S])*?>/,
 		skip: (tag) => tag.includes('type="file"'),
+	},
+	{ owner: 'the Kbd component', pattern: /<kbd\b(?:(?!>)[\s\S])*?>/ },
+	{
+		owner: 'the icon size scale',
+		pattern: /<Icon\b(?:(?!>)[\s\S])*?>/,
+		skip: (tag) => !/\bsize=\{\d+\}/.test(tag),
+	},
+	{
+		owner: 'the icon size scale',
+		pattern: /<IconButton\b(?:(?!>)[\s\S])*?>/,
+		skip: (tag) => !/\biconSize=\{\d+\}/.test(tag),
 	},
 ];
 

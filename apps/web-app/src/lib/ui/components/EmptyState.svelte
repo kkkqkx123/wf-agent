@@ -35,7 +35,7 @@
 				: 'border-border bg-muted text-muted-foreground',
 		)}
 	>
-		<Icon name={icon} size={18} />
+		<Icon name={icon} size="md" />
 	</div>
 	<h3 class="text-title font-medium text-foreground">{title}</h3>
 	{#if description}

@@ -53,7 +53,7 @@
 	</p>
 	<div class="flex items-center gap-2">
 		{#if loading}
-			<Icon name="loader" size={14} class="animate-spin text-muted-foreground" />
+			<Icon name="loader" size="sm" class="animate-spin text-muted-foreground" />
 		{/if}
 		<Button
 			variant="outline"

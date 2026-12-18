@@ -521,7 +521,7 @@
 		<div class="relative">
 			<Icon
 				name={commandMode ? 'command' : 'search'}
-				size={15}
+				size="md"
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
 			<Input
@@ -559,7 +559,7 @@
 									: 'hover:bg-[hsl(var(--state-hover))]',
 							)}
 						>
-							<Icon name={item.icon} size={14} class="shrink-0 text-muted-foreground" />
+							<Icon name={item.icon} size="sm" class="shrink-0 text-muted-foreground" />
 							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>
 							<span class="shrink-0 truncate text-micro text-muted-foreground">{item.hint}</span>
 						</button>

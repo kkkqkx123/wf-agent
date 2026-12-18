@@ -5,11 +5,10 @@
 
 	interface Props {
 		metrics: Metric[];
-		columns?: number;
 		class?: string;
 	}
 
-	let { metrics, columns = 6, class: className = '' }: Props = $props();
+	let { metrics, class: className = '' }: Props = $props();
 
 	// A metric value without an explicit tone keeps full foreground strength.
 	const NEUTRAL_TEXT = 'text-foreground';
@@ -18,7 +17,6 @@
 <div
 	class={cn('grid gap-2', className)}
 	style:grid-template-columns="repeat(auto-fit, minmax(min(100%, 9rem), 1fr))"
-	style:--max-columns={columns}
 >
 	{#each metrics as metric (metric.label)}
 		<div class="surface px-3 py-2.5">

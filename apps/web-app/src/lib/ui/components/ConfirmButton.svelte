@@ -115,7 +115,7 @@
 {:else}
 	<Button {variant} {size} {disabled} class={className} onclick={() => (armed = true)}>
 		{#if icon}
-			<Icon name={icon} size={13} />
+			<Icon name={icon} size="sm" />
 		{/if}
 		{label}
 	</Button>

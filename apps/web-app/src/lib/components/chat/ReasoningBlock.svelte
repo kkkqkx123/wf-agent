@@ -38,7 +38,7 @@
 		>
 			<Icon
 				name="sparkles"
-				size={13}
+				size="sm"
 				class={cn('shrink-0 text-info', streaming && 'animate-pulse-dot')}
 			/>
 			<span class="flex-1 text-caption font-medium text-muted-foreground">
@@ -46,7 +46,7 @@
 			</span>
 			<Icon
 				name="chevron-down"
-				size={14}
+				size="sm"
 				class={cn(
 					'shrink-0 text-muted-foreground transition-transform duration-150',
 					open && 'rotate-180',
@@ -61,7 +61,7 @@
 				title={copied ? t('common.copied') : t('chat.reasoningBlock.copyReasoning')}
 				class="mr-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
 			>
-				<Icon name={copied ? 'check' : 'copy'} size={12} />
+				<Icon name={copied ? 'check' : 'copy'} size="xs" />
 				{copied ? t('common.copied') : t('common.copy')}
 			</button>
 		{/if}

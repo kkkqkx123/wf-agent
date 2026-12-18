@@ -25,12 +25,12 @@
 	import { CursorPagedList } from '#lib/stores/paged-list.svelte';
 	import { formatDateTime, formatNumber, formatRelativeTime } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
-	import { t } from '#lib/i18n';
+	import { message, t } from '#lib/i18n';
 
 	const TABS = [
-		{ id: 'stream', label: t('page.events.stream') },
-		{ id: 'dependencies', label: t('page.events.dependencies') },
-		{ id: 'operations', label: t('page.events.operations') },
+		{ id: 'stream', label: message('page.events.stream') },
+		{ id: 'dependencies', label: message('page.events.dependencies') },
+		{ id: 'operations', label: message('page.events.operations') },
 	];
 
 	const initial = parseListParams(page.url as unknown as URL);
@@ -282,7 +282,7 @@
 								</span>
 								<Icon
 									name="chevron-down"
-									size={13}
+									size="sm"
 									class="shrink-0 text-muted-foreground transition-transform {expandedId ===
 									event.id
 										? 'rotate-180'
@@ -317,7 +317,7 @@
 							<div class="min-w-0">
 								<p class="truncate text-caption">
 									<span class="font-mono">{dependency.caller}</span>
-									<Icon name="arrow-right" size={12} class="mx-1 inline text-muted-foreground" />
+									<Icon name="arrow-right" size="xs" class="mx-1 inline text-muted-foreground" />
 									<span class="font-mono">{dependency.callee}</span>
 								</p>
 								<p class="mt-0.5 text-micro text-muted-foreground">
@@ -355,7 +355,7 @@
 						size="sm"
 						onclick={() => toasts.info(t('page.events.storageDiagnosticsQueued'))}
 					>
-						<Icon name="database" size={13} />
+						<Icon name="database" size="sm" />
 						{t('page.events.storageDiagnostics')}
 					</Button>
 					<Button
@@ -363,7 +363,7 @@
 						size="sm"
 						onclick={() => toasts.info(t('page.events.systemDiagnosticsQueued'))}
 					>
-						<Icon name="gauge" size={13} />
+						<Icon name="gauge" size="sm" />
 						{t('page.events.systemDiagnostics')}
 					</Button>
 					<Button
@@ -371,7 +371,7 @@
 						size="sm"
 						onclick={() => toasts.info(t('page.events.metricsSnapshotQueued'))}
 					>
-						<Icon name="chart" size={13} />
+						<Icon name="chart" size="sm" />
 						{t('page.events.metricsSnapshot')}
 					</Button>
 					<Button
@@ -379,7 +379,7 @@
 						size="sm"
 						onclick={() => toasts.warning(t('page.events.expiryCleanupConfirm'))}
 					>
-						<Icon name="clock" size={13} />
+						<Icon name="clock" size="sm" />
 						{t('page.events.cleanExpired')}
 					</Button>
 				</div>

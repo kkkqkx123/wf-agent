@@ -187,7 +187,7 @@
 		<div class="relative min-w-40">
 			<Icon
 				name="search"
-				size={14}
+				size="sm"
 				class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
 			/>
 			<Input
@@ -259,7 +259,7 @@
 						<StatusBadge status={row.status} size="sm" />
 						<Icon
 							name="chevron-down"
-							size={14}
+							size="sm"
 							class={cn(
 								'shrink-0 text-muted-foreground transition-transform duration-150',
 								expanded.has(row.id) && 'rotate-180',

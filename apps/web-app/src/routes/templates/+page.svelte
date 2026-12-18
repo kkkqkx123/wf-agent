@@ -9,6 +9,7 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import { LIST_GRID } from '#lib/ui/components/variants';
 	import Badge from '#lib/ui/components/Badge.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
@@ -25,15 +26,15 @@
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { formatNumber } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
-	import { t } from '#lib/i18n';
+	import { message, t } from '#lib/i18n';
 
 	const TABS = [
-		{ id: 'all', label: t('page.templates.tabAll') },
-		{ id: 'node', label: t('page.templates.tabNode') },
-		{ id: 'trigger', label: t('page.templates.tabTrigger') },
-		{ id: 'agent', label: t('page.templates.tabAgent') },
-		{ id: 'workflow', label: t('page.templates.tabWorkflow') },
-		{ id: 'starter', label: t('page.templates.tabStarter') },
+		{ id: 'all', label: message('page.templates.tabAll') },
+		{ id: 'node', label: message('page.templates.tabNode') },
+		{ id: 'trigger', label: message('page.templates.tabTrigger') },
+		{ id: 'agent', label: message('page.templates.tabAgent') },
+		{ id: 'workflow', label: message('page.templates.tabWorkflow') },
+		{ id: 'starter', label: message('page.templates.tabStarter') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;
@@ -181,11 +182,11 @@
 	{#snippet actions()}
 		{#if !isStarterTab}
 			<Button variant="outline" size="sm" onclick={() => (importOpen = true)}>
-				<Icon name="upload" size={13} />
+				<Icon name="upload" size="sm" />
 				{t('page.templates.import')}
 			</Button>
 			<Button size="sm" onclick={startCreate}>
-				<Icon name="plus" size={13} />
+				<Icon name="plus" size="sm" />
 				{t('page.templates.newTemplate')}
 			</Button>
 		{/if}
@@ -200,7 +201,7 @@
 						size="sm"
 						onclick={() => (featuredOnly = !featuredOnly)}
 					>
-						<Icon name="star" size={13} />
+						<Icon name="star" size="sm" />
 						{t('page.templates.featured')}
 					</Button>
 				{/if}
@@ -228,7 +229,7 @@
 						{#snippet actions()}
 							{#if template.featured}
 								<Badge variant="warning">
-									<Icon name="star" size={10} />
+									<Icon name="star" size="xs" />
 									{t('page.templates.featuredBadge')}
 								</Badge>
 							{/if}
@@ -237,12 +238,10 @@
 							{template.description}
 						</p>
 						<div class="mt-2 flex flex-wrap items-center gap-1.5">
-							<span
-								class="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-micro text-muted-foreground"
-							>
-								<Icon name={KIND_ICON[template.kind]} size={11} />
+							<Chip>
+								<Icon name={KIND_ICON[template.kind]} size="xs" />
 								{template.kind}
-							</span>
+							</Chip>
 							<span class="text-micro text-muted-foreground">{template.category}</span>
 						</div>
 						<div class="mt-2 flex flex-wrap gap-1">

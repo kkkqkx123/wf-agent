@@ -2,6 +2,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { ide, type IdeConn } from '#lib/stores/ide.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import { filterFsTree, getFsTreeIndex } from '#lib/utils/fs-tree-index';
 	import { shortWorkspaceName } from '#lib/api/client';
@@ -466,11 +467,9 @@
 								<span class="text-muted-foreground">{isCollapsed ? '▸' : '▾'}</span>
 								<span class="min-w-0 flex-1 truncate">
 									{#if group.conn && group.conn !== ide.mainDir()}
-										<span
-											class="mr-1 rounded border border-border px-1 font-mono text-micro text-muted-foreground"
-										>
+										<Chip mono class="mr-1">
 											{shortWorkspaceName(group.conn) || group.conn}
-										</span>
+										</Chip>
 									{/if}{group.path}
 								</span>
 								<span class="shrink-0 text-micro text-muted-foreground">{group.hits.length}</span>

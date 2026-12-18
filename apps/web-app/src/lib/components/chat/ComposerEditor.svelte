@@ -2,6 +2,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
+	import { chipClass } from '#lib/ui/components/variants';
 	import { cn } from '#lib/ui/cn';
 	import { SLASH_COMMANDS } from '#lib/config/commands';
 	import { isOnFirstLine, isOnLastLine } from '#lib/chat/composer-history';
@@ -253,9 +254,10 @@
 	<div class="mb-2 flex flex-wrap gap-1.5" aria-label={t('chat.composer.mentionsInDraft')}>
 		{#each draft.mentionChips as chip (chip.text)}
 			<span
-				class={cn(
-					'inline-flex items-center gap-1 rounded border border-border/70 bg-muted/60 px-1.5 text-micro font-mono text-muted-foreground',
-					mentionClass(chip.kind ?? '', chip.text),
+				class={chipClass(
+					'neutral',
+					true,
+					cn('border-border/70 bg-muted/60', mentionClass(chip.kind ?? '', chip.text)),
 				)}
 				title={chip.text}
 			>
@@ -271,7 +273,7 @@
 						}
 					}}
 				>
-					<Icon name={mentionIcon(chip.kind ?? '', chip.text)} size={11} />
+					<Icon name={mentionIcon(chip.kind ?? '', chip.text)} size="xs" />
 					{chip.text}
 				</button>
 				<button
@@ -357,7 +359,7 @@
 	</p>
 	{#if busy}
 		<Button size="sm" variant="outline" onclick={onstop}>
-			<Icon name="square" size={13} />
+			<Icon name="square" size="sm" />
 			{t('chat.composer.stop')}
 		</Button>
 	{:else}
@@ -367,7 +369,7 @@
 			disabled={!draft.hasContent && draft.queue.length === 0}
 			onclick={onsubmit}
 		>
-			<Icon name="arrow-up" size={14} />
+			<Icon name="arrow-up" size="sm" />
 			{draft.queue.length > 0
 				? t('chat.composer.sendQueued', {
 						count: draft.queue.length + (draft.hasContent ? 1 : 0),

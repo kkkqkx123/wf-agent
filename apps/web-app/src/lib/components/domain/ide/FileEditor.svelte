@@ -312,7 +312,7 @@
 						? 'border-primary bg-primary/10'
 						: 'border-border bg-muted/40'}"
 				>
-					<Icon name={iconForFile(tab.path)} size={14} class="shrink-0 text-muted-foreground" />
+					<Icon name={iconForFile(tab.path)} size="sm" class="shrink-0 text-muted-foreground" />
 					<button
 						type="button"
 						class="max-w-44 cursor-pointer truncate hover:text-foreground {tab.preview
@@ -358,7 +358,7 @@
 						? 'border-primary bg-primary/10'
 						: 'border-dashed border-border bg-muted/40'}"
 				>
-					<Icon name={iconForFile(diff.path)} size={14} class="shrink-0 text-muted-foreground" />
+					<Icon name={iconForFile(diff.path)} size="sm" class="shrink-0 text-muted-foreground" />
 					<button
 						type="button"
 						class="max-w-44 cursor-pointer truncate hover:text-foreground {diffDecoration?.textClass ??
@@ -426,7 +426,7 @@
 			{#if totalTabs > 6}
 				<DropdownMenu items={overflowItems} label={t('page.ide.moreTabs')} width="16rem">
 					{#snippet trigger()}
-						<Icon name="chevron-down" size={14} class="text-muted-foreground" />
+						<Icon name="chevron-down" size="sm" class="text-muted-foreground" />
 					{/snippet}
 				</DropdownMenu>
 			{/if}

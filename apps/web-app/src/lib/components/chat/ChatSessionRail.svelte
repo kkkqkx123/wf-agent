@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import { sessions } from '#lib/stores/sessions.svelte';
@@ -124,7 +125,7 @@
 				onclick={() => sessions.startDraft()}
 				class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-body font-medium transition-colors hover:bg-[hsl(var(--state-hover))]"
 			>
-				<Icon name="plus" size={14} class="shrink-0" />
+				<Icon name="plus" size="sm" class="shrink-0" />
 				<span class="truncate">{t('chat.sessionRail.newSession')}</span>
 			</button>
 			<IconButton
@@ -144,7 +145,7 @@
 			<div class="relative flex items-center gap-1.5">
 				<Icon
 					name="search"
-					size={13}
+					size="sm"
 					class="pointer-events-none absolute left-2 shrink-0 text-muted-foreground"
 				/>
 				<Input
@@ -165,7 +166,7 @@
 							searchBox?.focus();
 						}}
 					>
-						<Icon name="x" size={12} />
+						<Icon name="x" size="xs" />
 					</button>
 				{/if}
 			</div>
@@ -192,18 +193,13 @@
 						</span>
 						{#if dirBadge(item.id)}
 							{@const badge = dirBadge(item.id)}
-							<span
-								class="shrink-0 truncate rounded border border-border px-1 font-mono text-micro text-muted-foreground"
-								title={badge?.full}
-							>
-								{badge?.short}
-							</span>
+							<Chip mono class="shrink-0 truncate" title={badge?.full}>{badge?.short}</Chip>
 						{/if}
 						{#if item.shape === 'tree'}
-							<Icon name="git-branch" size={12} class="shrink-0 text-info" />
+							<Icon name="git-branch" size="xs" class="shrink-0 text-info" />
 						{/if}
 						{#if showStar}
-							<Icon name="star" size={12} class="shrink-0 text-warning" />
+							<Icon name="star" size="xs" class="shrink-0 text-warning" />
 						{/if}
 					</button>
 				</li>
@@ -279,7 +275,7 @@
 			label={t('layout.sidebar.resize')}
 			axis="x"
 			step={8}
-			class="absolute top-0 right-0 z-10 h-full w-1.5"
+			class="absolute top-0 right-0 z-canvas h-full w-1.5"
 			pillClass="h-full w-full bg-transparent hover:bg-primary/20"
 			pillActiveClass="bg-primary/20"
 			onResize={(delta) => persistWidth(width + delta)}

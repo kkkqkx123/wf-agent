@@ -181,7 +181,7 @@
 					class="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-[hsl(var(--state-hover))]"
 					style:padding-left={`${8 + symbol.depth * 12}px`}
 				>
-					<Icon name={iconFor(symbol.kind)} size={12} class="shrink-0 text-muted-foreground" />
+					<Icon name={iconFor(symbol.kind)} size="xs" class="shrink-0 text-muted-foreground" />
 					<span class="min-w-0 flex-1 truncate">{symbol.label}</span>
 					<span class="shrink-0 text-micro tabular-nums text-muted-foreground">{symbol.line}</span>
 				</button>

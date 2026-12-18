@@ -161,13 +161,15 @@
 		{role}
 		aria-label={ariaLabel}
 		data-floating-panel={side}
-		class={cn('animate-panel-in fixed overflow-hidden surface-float text-body select-none', className)}
+		class={cn(
+			'animate-panel-in fixed overflow-hidden surface-float text-body select-none z-overlay',
+			className,
+		)}
 		style:top="{top}px"
 		style:left="{left}px"
 		style:width
 		style:max-height="{heightBudget}px"
 		style:max-width="{widthBudget}px"
-		style:z-index="50"
 		style:visibility={ready ? 'visible' : 'hidden'}
 	>
 		{@render children()}

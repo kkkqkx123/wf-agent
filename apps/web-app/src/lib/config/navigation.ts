@@ -7,8 +7,6 @@ export interface NavItem {
 	label: () => string;
 	icon: IconName;
 	description: () => string;
-	/** Segments rendered as sub-tabs instead of separate top level routes. */
-	segments?: Array<{ id: string; label: () => string; icon: IconName }>;
 }
 
 export interface NavGroup {
@@ -69,28 +67,6 @@ export const NAV_GROUPS: NavGroup[] = [
 				label: message('config.navigation.resources'),
 				icon: 'cpu',
 				description: message('config.navigation.resourcesDescription'),
-				segments: [
-					{
-						id: 'models',
-						label: message('config.navigation.models'),
-						icon: 'sparkles',
-					},
-					{
-						id: 'tools',
-						label: message('config.navigation.tools'),
-						icon: 'blocks',
-					},
-					{
-						id: 'scripts',
-						label: message('config.navigation.scripts'),
-						icon: 'code',
-					},
-					{
-						id: 'skills',
-						label: message('config.navigation.skills'),
-						icon: 'star',
-					},
-				],
 			},
 		],
 	},
@@ -133,51 +109,12 @@ export const NAV_GROUPS: NavGroup[] = [
 				label: message('config.navigation.insights'),
 				icon: 'chart',
 				description: message('config.navigation.insightsDescription'),
-				segments: [
-					{
-						id: 'query',
-						label: message('config.navigation.query'),
-						icon: 'search',
-					},
-					{
-						id: 'audit',
-						label: message('config.navigation.audit'),
-						icon: 'file',
-					},
-					{
-						id: 'errors',
-						label: message('config.navigation.errors'),
-						icon: 'alert-triangle',
-					},
-					{
-						id: 'performance',
-						label: message('config.navigation.performance'),
-						icon: 'gauge',
-					},
-				],
 			},
 			{
 				href: '/events',
 				label: message('config.navigation.events'),
 				icon: 'radio',
 				description: message('config.navigation.eventsDescription'),
-				segments: [
-					{
-						id: 'stream',
-						label: message('config.navigation.stream'),
-						icon: 'radio',
-					},
-					{
-						id: 'dependencies',
-						label: message('config.navigation.dependencies'),
-						icon: 'layers',
-					},
-					{
-						id: 'operations',
-						label: message('config.navigation.operations'),
-						icon: 'shield',
-					},
-				],
 			},
 		],
 	},

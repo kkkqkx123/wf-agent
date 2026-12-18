@@ -81,7 +81,7 @@
 			disabled={workspace.busy}
 			onclick={() => void runBeginSession()}
 		>
-			<Icon name="plus" size={13} />
+			<Icon name="plus" size="sm" />
 			{t('domain.files.newSession')}
 		</Button>
 	{/snippet}

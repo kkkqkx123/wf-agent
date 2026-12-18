@@ -87,7 +87,7 @@
 				disabled={workspace.busy}
 				onclick={() => void runGcSweep()}
 			>
-				<Icon name="database" size={13} />
+				<Icon name="database" size="sm" />
 				{t('domain.files.runGc')}
 			</Button>
 			<Button variant="ghost" size="sm" disabled={workspace.busy} onclick={() => void loadStats()}>

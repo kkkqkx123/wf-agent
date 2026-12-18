@@ -159,7 +159,7 @@
 			<span
 				class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
 			>
-				<Icon name="folder" size={14} />
+				<Icon name="folder" size="sm" />
 			</span>
 			<span class="min-w-0 flex-1">
 				<span class="block text-micro uppercase tracking-wide text-muted-foreground">
@@ -169,7 +169,7 @@
 					{shortName || label || t('layout.sidebar.noWorkspace')}
 				</span>
 			</span>
-			<Icon name="chevron-down" size={14} class="shrink-0 text-muted-foreground" />
+			<Icon name="chevron-down" size="sm" class="shrink-0 text-muted-foreground" />
 		</button>
 	{/if}
 
@@ -242,7 +242,7 @@
 									title={background}
 									class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 								>
-									<Icon name="layers" size={13} class="shrink-0 text-muted-foreground" />
+									<Icon name="layers" size="sm" class="shrink-0 text-muted-foreground" />
 									<span class="min-w-0 flex-1">
 										<span class="block truncate text-body text-foreground">
 											{shortWorkspaceName(background) || background}
@@ -285,7 +285,7 @@
 									title={entry.directory}
 									class="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
 								>
-									<Icon name="folder" size={13} class="shrink-0 text-muted-foreground" />
+									<Icon name="folder" size="sm" class="shrink-0 text-muted-foreground" />
 									<span class="min-w-0 flex-1">
 										<span class="block truncate text-body text-foreground">
 											{shortWorkspaceName(entry.directory) || entry.directory}
@@ -295,7 +295,7 @@
 										</span>
 									</span>
 									{#if entry.directory === directory}
-										<Icon name="check" size={13} class="shrink-0 text-success" />
+										<Icon name="check" size="sm" class="shrink-0 text-success" />
 									{/if}
 								</button>
 								{#if pinned === undefined && entry.directory !== directory && !backgroundDirs.includes(entry.directory)}
@@ -327,12 +327,12 @@
 									title={entry.directory}
 									class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-[hsl(var(--state-hover))] disabled:cursor-not-allowed disabled:opacity-60"
 								>
-									<Icon name="history" size={13} class="shrink-0 text-muted-foreground" />
+									<Icon name="history" size="sm" class="shrink-0 text-muted-foreground" />
 									<span class="min-w-0 flex-1 truncate font-mono text-foreground">
 										{entry.directory}
 									</span>
 									{#if entry.directory === directory}
-										<Icon name="check" size={13} class="shrink-0 text-success" />
+										<Icon name="check" size="sm" class="shrink-0 text-success" />
 									{/if}
 								</button>
 								{#if pinned === undefined && entry.directory !== directory && !backgroundDirs.includes(entry.directory)}

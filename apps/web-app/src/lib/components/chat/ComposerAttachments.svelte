@@ -29,7 +29,7 @@
 					class="pr-1 font-mono text-micro text-muted-foreground hover:text-foreground"
 					onclick={() => onremoveImage(index)}
 				>
-					<Icon name="x" size={12} />
+					<Icon name="x" size="xs" />
 				</button>
 			</span>
 		{/each}
@@ -37,7 +37,7 @@
 			<span
 				class="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-1 font-mono text-micro text-muted-foreground"
 			>
-				<Icon name="file" size={12} />
+				<Icon name="file" size="xs" />
 				{file.name}
 				{#if file.truncated}
 					<span class="rounded bg-muted px-1" title={t('chat.composer.truncatedHint')}>
@@ -50,7 +50,7 @@
 					class="hover:text-foreground"
 					onclick={() => onremove(index)}
 				>
-					<Icon name="x" size={12} />
+					<Icon name="x" size="xs" />
 				</button>
 			</span>
 		{/each}

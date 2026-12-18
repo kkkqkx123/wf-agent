@@ -201,7 +201,7 @@
 		{/if}
 		{#if controller.viewKind === 'tree' && controller.tree.preview.diverged}
 			<p class="mb-1 flex items-start gap-1.5 px-1 text-micro text-warning">
-				<Icon name="git-branch" size={11} class="mt-0.5 shrink-0" />
+				<Icon name="git-branch" size="xs" class="mt-0.5 shrink-0" />
 				<span>
 					{t('chat.treeBranchBar.previewNotice', {
 						id: controller.tree.preview.previewId?.slice(0, 8) ?? '',

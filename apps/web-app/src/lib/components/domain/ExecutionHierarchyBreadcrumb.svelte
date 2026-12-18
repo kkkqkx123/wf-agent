@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ExecutionHierarchy } from '#lib/types/models';
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import Chip from '#lib/ui/components/Chip.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { resolve } from '$app/paths';
 	import { t } from '#lib/i18n';
@@ -29,7 +30,7 @@
 >
 	{#each crumbs as crumb, index (crumb.executionId)}
 		{#if index > 0}
-			<Icon name="chevron-right" size={12} class="text-muted-foreground" />
+			<Icon name="chevron-right" size="xs" class="text-muted-foreground" />
 		{/if}
 		{#if crumb.current}
 			<span class="font-medium text-foreground">{crumb.executionId}</span>
@@ -42,9 +43,9 @@
 			</a>
 		{/if}
 	{/each}
-	<span class="rounded border border-border px-1.5 text-micro text-muted-foreground">
+	<Chip>
 		{hierarchy.depth === 0
 			? t('domain.hierarchyBreadcrumb.root')
 			: t('domain.hierarchyBreadcrumb.depth', { depth: hierarchy.depth })}
-	</span>
+	</Chip>
 </nav>

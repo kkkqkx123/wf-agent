@@ -71,12 +71,12 @@
 	{#snippet actions()}
 		{#if selectedPending.length > 0}
 			<Button size="sm" onclick={() => batch(true)}>
-				<Icon name="check" size={13} />
+				<Icon name="check" size="sm" />
 				{t('domain.toolCall.approve')}
 				{selectedPending.length}
 			</Button>
 			<Button variant="outline" size="sm" onclick={() => batch(false)}>
-				<Icon name="x" size={13} />
+				<Icon name="x" size="sm" />
 				{t('domain.toolCall.reject')}
 				{selectedPending.length}
 			</Button>
@@ -138,11 +138,11 @@
 					{#if approval.status === 'pending'}
 						<div class="flex items-center gap-2">
 							<Button size="sm" onclick={() => ondecide(approval, true)}>
-								<Icon name="check" size={13} />
+								<Icon name="check" size="sm" />
 								{t('domain.toolCall.approve')}
 							</Button>
 							<Button variant="outline" size="sm" onclick={() => ondecide(approval, false)}>
-								<Icon name="x" size={13} />
+								<Icon name="x" size="sm" />
 								{t('domain.toolCall.reject')}
 							</Button>
 						</div>

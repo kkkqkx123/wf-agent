@@ -75,7 +75,7 @@
 			title={t('page.ide.statusBranch', { branch })}
 			onclick={openGit}
 		>
-			<Icon name="git-branch" size={12} />
+			<Icon name="git-branch" size="xs" />
 			<span class="truncate">{branch}</span>
 			{#if meta && meta.ahead > 0}
 				<span class="tabular-nums">↑{meta.ahead}</span>
@@ -93,7 +93,7 @@
 			title={t('page.ide.statusOpenGit')}
 			onclick={openGit}
 		>
-			<Icon name="git-commit" size={12} />
+			<Icon name="git-commit" size="xs" />
 			<span class="tabular-nums">{t('page.ide.statusChanges', { count: changes })}</span>
 		</button>
 	{/if}
@@ -146,6 +146,6 @@
 		aria-pressed={ide.terminalOpen}
 		onclick={() => ide.setTerminalOpen(!ide.terminalOpen)}
 	>
-		<Icon name="terminal" size={12} />
+		<Icon name="terminal" size="xs" />
 	</button>
 </div>

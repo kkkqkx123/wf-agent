@@ -15,6 +15,7 @@
 - 图表：`chart-1` 至 `chart-5` 用于指标与分析图表。
 - 终端：`ansi-*` 系列用于渲染 shell 输出，亮色与暗色两套。
 - 代码：`code-keyword`、`code-string`、`code-comment`、`code-number`、`code-function`、`code-type` 用于语法高亮。
+- 差异色：`diff-add`、`diff-change`、`diff-delete` 表达新增、修改与删除，供编辑器行号格子与缩略图滚动条共用，编辑器按当前主题换算为十六进制。
 
 明暗两套主题分别在 `:root` 与 `.dark` 下定义，token 均以 HSL 通道存储，便于叠加透明度。
 
@@ -26,13 +27,20 @@
 - 内容宽度：`content-max-width` 约束列表页居中宽度，画布路由保持全幅。
 - 页面留白：`page-pad` 用于横向留白，`page-pad-y` 用于纵向节奏；`card-pad` 用于卡片内边距，三者均随 `space-scale` 缩放。
 - 控件高度：`control-h-sm`、`control-h-md`、`control-h-lg` 固定三档控件高度，`nav-row-h` 约束导航行高。
+- 图标刻度：四档语义尺寸 `xs`、`sm`、`md`、`lg` 分别对应 12、14、16、20 像素，由 `src/lib/ui/icons/sizes.ts` 定义；图标与图标按钮默认接受语义名，仅画布等运行期测量场景才写像素数字。
 
 ## 圆角与阴影
 
 - 圆角：`radius-sm`、`radius-md`、`radius-lg`、`radius-xl` 由基础 `radius` 与密度派生。
 - 阴影：`shadow-card` 用于内容卡，`shadow-frost` 用于固定铬与毛玻璃，`shadow-island` 用于常驻工作台面板（侧栏、编辑区、终端），`shadow-popover` 用于瞬时浮层。所有阴影共用 `shadow-tint` 作为投影色，避免各档阴影色相不一致。
 - 表面工具类：`surface` 用于内容卡（背景、边框、圆角、`shadow-card`），`surface-island` 用于常驻工作台面板，`surface-float` 用于瞬时浮层。组件不得再手写 `rounded-lg border border-border bg-card` 这类组合。
+- 微型原子：`Chip`（类名构造函数 `chipClass`，含常规、警告、危险三种语气与等宽开关）承载状态类微型标记，`Kbd`（`kbdClass`）承载键位提示；调用点不得再手写细边框加极小字号的组合或裸键帽元素。
 - 动效时长：`motion-pop`、`motion-panel`、`motion-toast` 分别统一浮层弹出、面板进入与提示进入的时长；减少动效偏好下全部降级为瞬时。
+
+## 层级与差异色
+
+- 层级阶梯：`z-canvas`（画布内层、吸顶表头、尺寸手柄）、`z-canvas-float`（画布内浮层提示）、`z-workbench`（工作台内嵌面板与移动端覆盖）、`z-scrim`（遮罩）、`z-overlay`（对话框、抽屉、菜单、全屏快速选择、图片灯箱）、`z-tooltip`（工具提示，单列一层以盖过对话框）、`z-toast`（轻提示与全屏聚焦层）。阶梯值由 `--z-*` 令牌定义，工具类在 `app.css` 中翻译；不得再写裸层级数字。
+- 差异色：`--diff-add`、`--diff-change`、`--diff-delete` 在明暗两套主题下各有一组值，行号格子与编辑器缩略图共用同一份来源。
 
 ## 使用原则
 

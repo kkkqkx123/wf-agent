@@ -70,7 +70,7 @@
 <button
 	type="button"
 	aria-label={t('common.closeMenu')}
-	class="fixed inset-0 z-40 cursor-default bg-transparent"
+	class="fixed inset-0 z-scrim cursor-default bg-transparent"
 	onclick={onclose}
 ></button>
 <div
@@ -78,7 +78,7 @@
 	role="menu"
 	aria-label={title}
 	tabindex={-1}
-	class="fixed z-50 w-52 surface-float p-1 outline-none select-none"
+	class="fixed z-overlay w-52 surface-float p-1 outline-none select-none"
 	style:left={`${Math.max(4, Math.min(x, window.innerWidth - 216))}px`}
 	style:top={`${Math.max(4, Math.min(y, window.innerHeight - 40 - items.length * 32))}px`}
 	onkeydown={onKey}

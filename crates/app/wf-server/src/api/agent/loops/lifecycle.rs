@@ -204,6 +204,7 @@ pub(crate) async fn params_from_body(
         checkpoint_message_interval: body.checkpoint_message_interval.filter(|n| *n > 0),
         compaction_engine: None,
         compaction_engine_config: None,
+        dynamic_context: None,
     };
     // Composition boundary: resolve the agent template (built-in
     // `@standard/main` default, user overrides first) into a fully-resolved
@@ -245,7 +246,7 @@ pub(crate) async fn params_from_body(
             .map(|receipt| format!("@{} → {}", receipt.reference, receipt.outcome))
             .collect();
         let mut receipt_message =
-            wf_api::dynamic_context_message(format!("mention receipts: {}", lines.join("; ")));
+            wf_api::mention_context_message(format!("mention receipts: {}", lines.join("; ")));
         if let Ok(json) = serde_json::to_string(&mention_receipts) {
             if let Some(metadata) = receipt_message.metadata.as_mut() {
                 metadata.insert(

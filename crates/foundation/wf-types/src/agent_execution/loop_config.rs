@@ -135,4 +135,9 @@ pub struct AgentLoopConfig {
     /// Private configuration blob passed to the engine factory on resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_engine_config: Option<serde_json::Value>,
+    /// Volatile dynamic-context inputs captured at the task boundary.
+    /// The tail is rendered per request from these inputs and never
+    /// stored in conversation history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_context: Option<crate::dynamic_context::DynamicContextInputs>,
 }

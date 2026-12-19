@@ -369,7 +369,7 @@ pub async fn stream(ctx: &ApiContext, params: ChatTurnParams) -> ApiResult<Execu
             })
             .collect();
         let mut receipt_message =
-            crate::dynamic_context_message(format!("mention receipts: {}", lines.join("; ")));
+            crate::mention_context_message(format!("mention receipts: {}", lines.join("; ")));
         if let Ok(json) = serde_json::to_string(&mention_receipts) {
             if let Some(metadata) = receipt_message.metadata.as_mut() {
                 metadata.insert(

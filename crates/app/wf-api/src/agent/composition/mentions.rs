@@ -63,7 +63,7 @@ pub async fn resolve_mentions(
                             outcome: "attached".to_string(),
                             truncated: false,
                         });
-                        out.push(crate::dynamic_context_message(format!(
+                        out.push(crate::mention_context_message(format!(
                             "image: {id} (attached as structured image)"
                         )));
                         continue;
@@ -174,7 +174,7 @@ pub async fn resolve_mentions(
                 outcome: "resolved".to_string(),
                 truncated,
             });
-            out.push(crate::dynamic_context_message(format!(
+            out.push(crate::mention_context_message(format!(
                 "Referenced {kind} context:\n{summary}"
             )));
         } else {
@@ -193,7 +193,7 @@ pub async fn resolve_mentions(
             outcome: "omitted".to_string(),
             truncated: false,
         });
-        out.push(crate::dynamic_context_message(format!(
+        out.push(crate::mention_context_message(format!(
             "Omitted {omitted} mention(s): turn limit is {TURN_MENTION_LIMIT}; keep the turn focused or split references across turns."
         )));
     }

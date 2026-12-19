@@ -173,6 +173,7 @@ impl TriggerActionRunner for AgentTriggerRunner {
                 .and_then(|n| (n > 0).then_some(n)),
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: None,
         };
         let start = wf_common::now();
         let action_type = "execute_triggered_agent_execution";
@@ -416,6 +417,7 @@ impl AgentTriggerRunner {
                 .and_then(|n| (n > 0).then_some(n)),
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: None,
         };
         let child_input = AgentLoopInput {
             message: prompt.clone().unwrap_or_else(|| template.name.clone()),

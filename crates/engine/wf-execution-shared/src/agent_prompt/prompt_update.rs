@@ -274,8 +274,9 @@ fn classify_sections(
         .filter(|key| active_sections.get(*key) != candidate_sections.get(*key))
         .cloned()
         .collect();
-    let operational_only =
-        !changed.is_empty() && changed.iter().all(|key| is_operational_section(key));
+    let operational_only = !active_sections.is_empty()
+        && !changed.is_empty()
+        && changed.iter().all(|key| is_operational_section(key));
     (changed, operational_only)
 }
 
@@ -446,6 +447,7 @@ fn is_history_message(message: &wf_types::message::Message) -> bool {
         && !super::tail_ops::is_dynamic_context_message(message)
         && !super::tail_ops::is_tool_visibility_message(message)
         && !super::tail_ops::is_tool_change_message(message)
+        && !super::runtime_context::is_runtime_context_message(message)
 }
 
 /// Number of history messages pre-adopt compression would consider.
@@ -457,6 +459,19 @@ pub fn history_message_count(conversation: &[wf_types::message::Message]) -> usi
         .enumerate()
         .filter(|(index, message)| Some(*index) != header_index && is_history_message(message))
         .count()
+}
+
+/// Resolve the concrete profile id used for auxiliary calls such as
+/// pre-adopt summarization. Mirrors the agent entity freeze rule: an
+/// empty id or the `default` sentinel resolves to the deployment default
+/// profile; a literal profile id must exist in the registry.
+pub fn resolve_concrete_profile_id(gateway: &LlmGateway, requested: &str) -> Option<String> {
+    let registry = gateway.profile_registry();
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() && trimmed != "default" {
+        return registry.get(trimmed).map(|profile| profile.id);
+    }
+    registry.get_default().map(|profile| profile.id)
 }
 
 /// Compress the history produced under the previous header before a
@@ -504,7 +519,14 @@ pub async fn compress_history_before_adopt(
     if head.is_empty() {
         return false;
     }
-    let summary = match crate::summarize_once(gateway, profile_id, &head, None).await {
+    let Some(profile_id) = resolve_concrete_profile_id(gateway, profile_id) else {
+        tracing::warn!(
+            profile_id,
+            "pre-adopt history compression has no concrete profile; keeping the full history"
+        );
+        return false;
+    };
+    let summary = match crate::summarize_once(gateway, &profile_id, &head, None).await {
         Ok(message) => message.text_content(),
         Err(error) => {
             tracing::warn!(

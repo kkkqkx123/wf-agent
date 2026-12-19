@@ -151,14 +151,29 @@ pub(crate) async fn resolve_header_adoption(
     let cache_key = frozen_header_key(&wf_execution_shared::agent_prompt::prompt_header_hash(
         source_fingerprint,
     ));
+    let active_header = wf_execution_shared::agent_prompt::stable_header_text(conversation);
     match ctx.variables.get(&cache_key).map(|v| v.clone()) {
-        Some(Value::String(frozen)) => (
-            Some(frozen),
-            HeaderAdoption::Adopt,
-            false,
-            frozen_sections(ctx, &cache_key),
+        Some(Value::String(frozen)) => {
+            // The execution-level freeze stays authoritative, but a carried
+            // conversation with a different header still counts as a
+            // replacement so pre-adopt compression and the boundary note
+            // match the first-decision path.
+            let replaced = active_header
+                .as_deref()
+                .is_some_and(|existing| existing != frozen);
+            (
+                Some(frozen),
+                HeaderAdoption::Adopt,
+                replaced,
+                frozen_sections(ctx, &cache_key),
+            )
+        }
+        Some(Value::Null) => (
+            None,
+            HeaderAdoption::RemoveActive,
+            active_header.is_some(),
+            HashMap::new(),
         ),
-        Some(Value::Null) => (None, HeaderAdoption::RemoveActive, false, HashMap::new()),
         _ => {
             resolve_uncached_header(
                 ctx,
@@ -613,18 +628,37 @@ mod tests {
 
         // A later node in the same execution reuses the frozen text
         // even when its own render differs, without asking again.
+        let applied = conversation_with_header("new header");
         let (effective, adoption, replaced, _) = resolve_header_adoption(
             &ctx,
             "source-a",
             Some("another render".to_string()),
             PromptCandidateSource::Present,
             &HashMap::new(),
-            &conversation,
+            &applied,
         )
         .await;
         assert_eq!(effective.as_deref(), Some("new header"));
         assert_eq!(adoption, HeaderAdoption::Adopt);
         assert!(!replaced);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // A conversation still carrying a different header counts as a
+        // replacement even on a cache hit, so compression semantics match
+        // the first-decision path.
+        let stale = conversation_with_header("old header");
+        let (effective, adoption, replaced, _) = resolve_header_adoption(
+            &ctx,
+            "source-a",
+            Some("another render".to_string()),
+            PromptCandidateSource::Present,
+            &HashMap::new(),
+            &stale,
+        )
+        .await;
+        assert_eq!(effective.as_deref(), Some("new header"));
+        assert_eq!(adoption, HeaderAdoption::Adopt);
+        assert!(replaced);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 

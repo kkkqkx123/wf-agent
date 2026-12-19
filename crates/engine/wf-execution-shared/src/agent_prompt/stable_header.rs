@@ -5,10 +5,21 @@ use wf_core::registry::Registry;
 use wf_resource::registry::ResourceRegistries;
 
 use super::prompt_update::PromptCandidateSource;
+use super::runtime_context::{RuntimeContext, RuntimeSection};
 use super::variables::PromptEnvironment;
 
+/// Full stable-header assembly output: header text, base-prompt source,
+/// per-section fingerprints for the instruction sections, and the
+/// runtime sections delivered through tail declarations.
+pub struct StableHeaderAssembly {
+    pub header: Option<String>,
+    pub source: PromptCandidateSource,
+    pub section_fingerprints: HashMap<String, String>,
+    pub runtime_context: RuntimeContext,
+}
+
 /// Build the stable system header. Returns `None` when no base prompt and no
-/// stable dynamic section is configured.
+/// instruction-bearing dynamic section is configured.
 pub fn build_stable_header(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     env: &PromptEnvironment,
@@ -20,47 +31,51 @@ pub fn build_stable_header(
 
 /// Build the stable header together with the base prompt's candidate
 /// source, so boundary detection can tell a deleted template from a
-/// render failure or an unconfigured assembly. Dynamic sections can
-/// still form a header when the base is absent; the source then only
-/// matters through the rendered candidate text itself.
+/// render failure or an unconfigured assembly. Instruction-bearing
+/// dynamic sections can still form a header when the base is absent;
+/// the source then only matters through the rendered candidate text.
 pub fn build_stable_header_with_source(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     env: &PromptEnvironment,
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
 ) -> (Option<String>, PromptCandidateSource) {
-    let (header, source, _) =
-        build_stable_header_full(agent_config, env, available, working_directory);
-    (header, source)
+    let assembly = build_stable_header_full(agent_config, env, available, working_directory);
+    (assembly.header, assembly.source)
 }
 
-/// Full assembly: header text, base-prompt source, and per-section
-/// content fingerprints for the sections that actually rendered.
-/// A configured base prompt that failed to render invalidates the
-/// whole candidate (dynamic sections never form a header on their
-/// own in that case); a missing template keeps its source so
-/// detection can tell deletion from a dynamic-only assembly.
+/// Full assembly: header text, base-prompt source, per-section
+/// content fingerprints for the instruction sections, and runtime
+/// sections. A configured base prompt that failed to render
+/// invalidates the whole header candidate (instruction sections never
+/// form a header on their own in that case); runtime sections are
+/// assembled independently and still declared. A missing template
+/// keeps its source so detection can tell deletion from a dynamic-only
+/// assembly.
 pub fn build_stable_header_full(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     env: &PromptEnvironment,
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
-) -> (
-    Option<String>,
-    PromptCandidateSource,
-    HashMap<String, String>,
-) {
+) -> StableHeaderAssembly {
     let template_metrics = env.template_metrics();
     let (base, source) = resolve_configured_system_prompt_with_source(
         agent_config,
         env.resource_registries,
         template_metrics.as_deref(),
     );
+    let runtime_context = build_runtime_context(agent_config, env, available, working_directory);
     if base.is_none() && source == PromptCandidateSource::RenderFailed {
-        return (None, source, HashMap::new());
+        return StableHeaderAssembly {
+            header: None,
+            source,
+            section_fingerprints: HashMap::new(),
+            runtime_context,
+        };
     }
     let (dynamic, mut fingerprints) =
-        build_dynamic_system_context(agent_config, env, available, working_directory);
+        build_instruction_dynamic_context(agent_config, working_directory);
+    let base = base.map(|text| strip_skill_metadata_placeholder(&text));
     if let Some(ref base_text) = base {
         fingerprints.insert(
             "base".to_string(),
@@ -73,15 +88,29 @@ pub fn build_stable_header_full(
         (None, block) => block,
     };
     let Some(prompt) = prompt else {
-        return (None, source, HashMap::new());
+        return StableHeaderAssembly {
+            header: None,
+            source,
+            section_fingerprints: HashMap::new(),
+            runtime_context,
+        };
     };
-    let (enriched, enrichment_fingerprints) = enrich_system_prompt(env, &prompt, available);
-    fingerprints.extend(enrichment_fingerprints);
     let effective_source = match source {
         PromptCandidateSource::NotConfigured => PromptCandidateSource::Present,
         other => other,
     };
-    (Some(enriched), effective_source, fingerprints)
+    StableHeaderAssembly {
+        header: Some(prompt),
+        source: effective_source,
+        section_fingerprints: fingerprints,
+        runtime_context,
+    }
+}
+
+/// Skill metadata moved to runtime declarations; the inline anchor in a
+/// base prompt is removed so no literal marker reaches the model.
+fn strip_skill_metadata_placeholder(text: &str) -> String {
+    text.replace(wf_tools::skill::SKILLS_METADATA_PLACEHOLDER, "")
 }
 
 fn resolve_configured_system_prompt_with_source(
@@ -210,105 +239,36 @@ fn pool_has_mcp_tools(
     }
 }
 
-fn build_dynamic_system_context(
+/// Instruction-bearing dynamic sections of the stable header: configured
+/// custom sections (sorted) and the project instruction chain. Runtime
+/// state never enters here.
+fn build_instruction_dynamic_context(
     agent_config: Option<&wf_types::agent::AgentConfig>,
-    env: &PromptEnvironment,
-    available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
 ) -> (Option<String>, HashMap<String, String>) {
     let Some(dyn_cfg) = agent_config.and_then(|c| c.dynamic_context.as_ref()) else {
         return (None, HashMap::new());
     };
-    let has_any = dyn_cfg.include_environment_info.unwrap_or(false)
-        || dyn_cfg.include_skills.unwrap_or(false)
-        || dyn_cfg.include_workflows.unwrap_or(false)
-        || dyn_cfg.include_project_instructions.unwrap_or(false)
-        || dyn_cfg
-            .custom_sections
-            .as_ref()
-            .map(|m| !m.is_empty())
-            .unwrap_or(false);
-    if !has_any {
+    let has_custom = dyn_cfg
+        .custom_sections
+        .as_ref()
+        .map(|m| !m.is_empty())
+        .unwrap_or(false);
+    let include_project = dyn_cfg.include_project_instructions.unwrap_or(false);
+    if !has_custom && !include_project {
         return (None, HashMap::new());
     }
 
     let mut fingerprints: HashMap<String, String> = HashMap::new();
     let mut system_cfg = wf_resource::SystemConfig {
-        include_env: dyn_cfg.include_environment_info.unwrap_or(false),
-        working_directory: working_directory.map(str::to_string),
-        ..Default::default()
+        include_env: false,
+        include_skills: false,
+        include_workflows: false,
+        skills: Vec::new(),
+        workflows: Vec::new(),
+        custom_sections: Vec::new(),
+        working_directory: None,
     };
-    if dyn_cfg.include_environment_info.unwrap_or(false) {
-        let env_only = wf_resource::SystemConfig {
-            include_env: true,
-            include_skills: false,
-            include_workflows: false,
-            skills: Vec::new(),
-            workflows: Vec::new(),
-            custom_sections: Vec::new(),
-            working_directory: working_directory.map(str::to_string),
-        };
-        let rendered_env = wf_resource::build_system_context(&env_only);
-        if !rendered_env.is_empty() {
-            fingerprints.insert(
-                "environment".to_string(),
-                super::prompt_update::prompt_header_hash(&rendered_env),
-            );
-        }
-    }
-    if dyn_cfg.include_skills.unwrap_or(false) {
-        // Progressive disclosure wins: when the `skill` tool is available,
-        // skill presentation moves to the injected skill metadata block
-        // (see `enrich_system_prompt`) and the static list is skipped so
-        // skills are never announced twice. Both paths read the same
-        // loader, so skipping loses nothing when nothing is enabled.
-        let progressive_disclosure = pool_has_tool(available, env.tool_registry, "skill");
-        if !progressive_disclosure {
-            if let Some(loader) = env
-                .tool_registry
-                .and_then(|registry| registry.skill_loader())
-            {
-                system_cfg.include_skills = true;
-                system_cfg.skills = loader
-                    .get_enabled_skills()
-                    .into_iter()
-                    .map(|s| format!("{}: {}", s.name, s.description))
-                    .collect();
-                system_cfg.skills.sort();
-                if !system_cfg.skills.is_empty() {
-                    fingerprints.insert(
-                        "skills".to_string(),
-                        super::prompt_update::prompt_header_hash(&system_cfg.skills.join("\n")),
-                    );
-                }
-            }
-        }
-    }
-    if dyn_cfg.include_workflows.unwrap_or(false) {
-        system_cfg.include_workflows = true;
-        if let Some(regs) = env.resource_registries {
-            system_cfg.workflows = regs
-                .workflows
-                .list()
-                .iter()
-                .filter_map(|key| regs.workflows.get(key))
-                .map(|template| {
-                    if template.description.is_empty() {
-                        template.name.clone()
-                    } else {
-                        format!("{}: {}", template.name, template.description)
-                    }
-                })
-                .collect();
-            system_cfg.workflows.sort();
-            if !system_cfg.workflows.is_empty() {
-                fingerprints.insert(
-                    "workflows".to_string(),
-                    super::prompt_update::prompt_header_hash(&system_cfg.workflows.join("\n")),
-                );
-            }
-        }
-    }
     if let Some(ref sections) = dyn_cfg.custom_sections {
         let mut sorted: Vec<(String, String)> = sections
             .iter()
@@ -323,7 +283,7 @@ fn build_dynamic_system_context(
         }
         system_cfg.custom_sections = sorted;
     }
-    if dyn_cfg.include_project_instructions.unwrap_or(false) {
+    if include_project {
         // One ordered section, appended after the configured custom
         // sections: their HashMap iteration order is unstable, so the
         // instructions must not ride inside that map. No workdir means
@@ -352,61 +312,154 @@ fn build_dynamic_system_context(
     }
 }
 
-fn enrich_system_prompt(
+/// Runtime sections declared through tail user messages: environment,
+/// static skill and workflow lists, skill metadata, and MCP summary.
+/// Order is fixed so repeated renders stay byte-stable.
+fn build_runtime_context(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
     env: &PromptEnvironment,
-    system_prompt: &str,
     available: wf_tools::tool_exposure::AvailablePool<'_>,
-) -> (String, HashMap<String, String>) {
-    let mut fingerprints: HashMap<String, String> = HashMap::new();
+    working_directory: Option<&str>,
+) -> RuntimeContext {
+    let dyn_cfg = agent_config.and_then(|c| c.dynamic_context.as_ref());
+    let mut sections: Vec<RuntimeSection> = Vec::new();
+
+    if dyn_cfg
+        .and_then(|cfg| cfg.include_environment_info)
+        .unwrap_or(false)
+    {
+        let env_only = wf_resource::SystemConfig {
+            include_env: true,
+            include_skills: false,
+            include_workflows: false,
+            skills: Vec::new(),
+            workflows: Vec::new(),
+            custom_sections: Vec::new(),
+            working_directory: working_directory.map(str::to_string),
+        };
+        let rendered = wf_resource::build_system_context(&env_only);
+        if !rendered.is_empty() {
+            sections.push(RuntimeSection {
+                key: "environment".to_string(),
+                content: rendered,
+            });
+        }
+    }
+
+    if dyn_cfg.and_then(|cfg| cfg.include_skills).unwrap_or(false) {
+        // Progressive disclosure wins: when the `skill` tool is available,
+        // skill presentation moves to the skill metadata section so skills
+        // are never announced twice.
+        let progressive_disclosure = pool_has_tool(available, env.tool_registry, "skill");
+        if !progressive_disclosure {
+            if let Some(loader) = env
+                .tool_registry
+                .and_then(|registry| registry.skill_loader())
+            {
+                let mut skills: Vec<String> = loader
+                    .get_enabled_skills()
+                    .into_iter()
+                    .map(|s| format!("{}: {}", s.name, s.description))
+                    .collect();
+                skills.sort();
+                if !skills.is_empty() {
+                    let cfg = wf_resource::SystemConfig {
+                        include_env: false,
+                        include_skills: true,
+                        include_workflows: false,
+                        skills,
+                        workflows: Vec::new(),
+                        custom_sections: Vec::new(),
+                        working_directory: None,
+                    };
+                    let rendered = wf_resource::build_system_context(&cfg);
+                    if !rendered.is_empty() {
+                        sections.push(RuntimeSection {
+                            key: "skills".to_string(),
+                            content: rendered,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if dyn_cfg
+        .and_then(|cfg| cfg.include_workflows)
+        .unwrap_or(false)
+    {
+        if let Some(regs) = env.resource_registries {
+            let mut workflows: Vec<String> = regs
+                .workflows
+                .list()
+                .iter()
+                .filter_map(|key| regs.workflows.get(key))
+                .map(|template| {
+                    if template.description.is_empty() {
+                        template.name.clone()
+                    } else {
+                        format!("{}: {}", template.name, template.description)
+                    }
+                })
+                .collect();
+            workflows.sort();
+            if !workflows.is_empty() {
+                let cfg = wf_resource::SystemConfig {
+                    include_env: false,
+                    include_skills: false,
+                    include_workflows: true,
+                    skills: Vec::new(),
+                    workflows,
+                    custom_sections: Vec::new(),
+                    working_directory: None,
+                };
+                let rendered = wf_resource::build_system_context(&cfg);
+                if !rendered.is_empty() {
+                    sections.push(RuntimeSection {
+                        key: "workflows".to_string(),
+                        content: rendered,
+                    });
+                }
+            }
+        }
+    }
+
     let has_skill_tool = pool_has_tool(available, env.tool_registry, "skill");
-    let skill_injected = if has_skill_tool {
-        match env
+    if has_skill_tool {
+        if let Some(loader) = env
             .tool_registry
             .and_then(|registry| registry.skill_loader())
         {
-            Some(loader) => {
-                let enabled = loader.get_enabled_skills();
-                if enabled.is_empty() {
-                    system_prompt.to_string()
-                } else {
-                    fingerprints.insert(
-                        "skill_metadata".to_string(),
-                        super::prompt_update::prompt_header_hash(
-                            &wf_tools::skill::generate_skill_metadata_prompt(&enabled),
-                        ),
-                    );
-                    wf_tools::skill::inject_skill_metadata(system_prompt, &enabled)
+            let enabled = loader.get_enabled_skills();
+            if !enabled.is_empty() {
+                let block = wf_tools::skill::generate_skill_metadata_prompt(&enabled);
+                if !block.is_empty() {
+                    sections.push(RuntimeSection {
+                        key: "skill_metadata".to_string(),
+                        content: wf_resource::dynamic::wrap_section("skill_metadata", &block),
+                    });
                 }
             }
-            None => system_prompt.to_string(),
         }
-    } else {
-        system_prompt.to_string()
-    };
+    }
 
     let has_mcp_tools = pool_has_mcp_tools(available, env.tool_registry);
-    if !has_mcp_tools {
-        return (skill_injected, fingerprints);
-    }
-    let enriched = match env
-        .tool_registry
-        .and_then(|registry| registry.mcp_manager())
-    {
-        Some(manager) => {
+    if has_mcp_tools {
+        if let Some(manager) = env
+            .tool_registry
+            .and_then(|registry| registry.mcp_manager())
+        {
             let provider = wf_tools::mcp::McpToolsDynamicContextProvider::new((*manager).clone());
             let generated =
                 provider.generate_context(&wf_tools::mcp::McpToolsContextOptions::default());
             if generated.has_servers && !generated.content.is_empty() {
-                fingerprints.insert(
-                    "mcp".to_string(),
-                    super::prompt_update::prompt_header_hash(&generated.content),
-                );
-                format!("{}\n\n{}", skill_injected, generated.content)
-            } else {
-                skill_injected
+                sections.push(RuntimeSection {
+                    key: "mcp".to_string(),
+                    content: wf_resource::dynamic::wrap_section("mcp", &generated.content),
+                });
             }
         }
-        None => skill_injected,
-    };
-    (enriched, fingerprints)
+    }
+
+    RuntimeContext { sections }
 }

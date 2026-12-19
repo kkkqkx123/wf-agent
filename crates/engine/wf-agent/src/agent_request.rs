@@ -41,6 +41,23 @@ fn drift_text_for_workdir(frozen_hash: &str, workdir: &std::path::Path) -> Optio
     )
 }
 
+/// Append the volatile dynamic-context tail rendered for this request.
+/// The message lives only on the request clone; stored history keeps no
+/// volatile tail.
+fn append_volatile_tail(entity: &AgentLoopEntity, messages: &mut Vec<wf_types::message::Message>) {
+    let Some(inputs) = entity
+        .effective_config()
+        .and_then(|config| config.dynamic_context.as_ref())
+    else {
+        return;
+    };
+    if let Some(text) = wf_execution_shared::agent_prompt::build_volatile_tail_from_inputs(inputs) {
+        messages.push(wf_execution_shared::agent_prompt::dynamic_context_message(
+            text,
+        ));
+    }
+}
+
 /// Build the LLM request for one agent iteration.
 ///
 /// Single request construction point shared by blocking and streaming
@@ -75,8 +92,11 @@ pub async fn build_agent_request(
 ) -> AgentResult<LlmRequest> {
     // The LLM sees the projected view (summary + tail when compressed),
     // never the full append-only history: compression shrinks requests
-    // while checkpoints keep everything.
-    let mut messages = entity.conversation().read().await.view_messages();
+    // while checkpoints keep everything. Legacy volatile tails carried
+    // in history are dropped; the fresh tail is rendered per request.
+    let mut messages = wf_execution_shared::agent_prompt::strip_dynamic_context_messages(
+        entity.conversation().read().await.view_messages(),
+    );
     let (activated_tools, authorization) = {
         let state = entity.state.read().await;
         (
@@ -118,6 +138,7 @@ pub async fn build_agent_request(
     // initial or discoverable tools. Renders no tools instead of resolving
     // an empty pool to all registered tools.
     if entity.is_explicit_no_tools() {
+        append_volatile_tail(entity, &mut messages);
         return Ok(LlmRequest {
             tool_call_protocol: entity
                 .tool_call_protocol()
@@ -235,6 +256,7 @@ pub async fn build_agent_request(
         )
     };
 
+    append_volatile_tail(entity, &mut messages);
     Ok(LlmRequest {
         tools,
         tool_call_protocol: entity
@@ -327,10 +349,11 @@ mod tests {
 
     #[tokio::test]
     async fn request_assembly_leaves_skill_anchor_to_prompt_assembly() {
-        // Stage contract: the skill anchor resolves at prompt-assembly time
-        // (stable header), the discoverable anchor per request here. Request
-        // assembly must resolve its own anchor while leaving the skill
-        // anchor untouched for the stage that owns it.
+        // Stage contract: the skill anchor is removed at prompt-assembly time
+        // (skill metadata rides the runtime declaration), the discoverable
+        // anchor resolves per request here. Request assembly must resolve its
+        // own anchor while leaving the skill anchor untouched for the stage
+        // that owns it.
         let entity =
             make_entity("You are a coder.\n{SKILLS_METADATA}\n{DISCOVERABLE_TOOLS_METADATA}").await;
         let request = build_agent_request(&entity, &make_registry(), false, None, None)

@@ -454,13 +454,23 @@ pub async fn resolve_run_params_at_task_boundary(
 }
 
 /// Stable deferral-memory identity for one carried conversation: the
-/// first message id survives across turns of the same session.
-/// Conversations without a usable first id fall back to the active
-/// header hash, which still scopes deferral to the exact transition.
+/// first non-system message id survives across turns and across stable
+/// header replacement or removal. Conversations without one fall back
+/// to the first message id, then to the active header hash, which
+/// still scopes deferral to the exact transition.
 fn conversation_session_key(
     conversation: &[wf_types::message::Message],
     active_before: &Option<String>,
 ) -> String {
+    if let Some(first) = conversation
+        .iter()
+        .find(|message| message.role != wf_types::message::MessageRole::System)
+    {
+        let id = first.id.to_string();
+        if !id.is_empty() {
+            return format!("conversation:{id}");
+        }
+    }
     if let Some(first) = conversation.first() {
         let id = first.id.to_string();
         if !id.is_empty() {
@@ -664,6 +674,7 @@ mod tests {
             checkpoint_message_interval: None,
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: None,
         }
     }
 

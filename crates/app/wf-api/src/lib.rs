@@ -271,11 +271,26 @@ pub use wf_common::time::timestamp_to_iso;
 pub use wf_common::{generate_id, now};
 pub use wf_core::registry::Registry;
 
+/// Marker for mention context messages stored in conversation history.
+/// Distinct from volatile `dynamic_context` tails, which are rendered per
+/// request and never stored.
+pub const MENTION_CONTEXT_MESSAGE_TYPE: &str = "mention_context";
+
+/// Marked user message carrying resolved mention context or receipts.
+pub fn mention_context_message(content: String) -> wf_types::message::Message {
+    let mut message = wf_types::message::Message::user_text(content);
+    message.metadata = Some(std::collections::HashMap::from([(
+        "type".to_string(),
+        serde_json::Value::String(MENTION_CONTEXT_MESSAGE_TYPE.to_string()),
+    )]));
+    message
+}
+
 // Engine approval policy + prompt environment re-exported so the HTTP layer
 // evaluates the same policy objects as the API facade.
 pub use wf_execution_shared::agent_prompt::{
-    adopt_stable_header, detect_prompt_update, dynamic_context_message, stable_header_text,
-    HeaderAdoption, PromptEnvironment, PromptUpdateProposal,
+    adopt_stable_header, detect_prompt_update, stable_header_text, HeaderAdoption,
+    PromptEnvironment, PromptUpdateProposal,
 };
 pub use wf_tools::approval::{ApprovalDecision, McpToolContext, ToolApprovalCoordinator};
 pub use wf_tools::callback::{AgentLoopConfig, AgentLoopInput, AgentLoopOutput};

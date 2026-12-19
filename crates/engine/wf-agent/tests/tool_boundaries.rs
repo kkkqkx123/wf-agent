@@ -89,6 +89,7 @@ fn config(tool: &str) -> AgentLoopConfig {
         checkpoint_message_interval: None,
         compaction_engine: None,
         compaction_engine_config: None,
+        dynamic_context: None,
     }
 }
 

@@ -80,16 +80,18 @@ pub fn assemble_candidate(
 pub fn attach_prompt_assembly(
     env: &PromptEnvironment,
     agent_config: Option<&AgentConfig>,
-    config: &AgentLoopConfig,
+    config: &mut AgentLoopConfig,
     input: &mut wf_tools::callback::AgentLoopInput,
 ) {
     use wf_execution_shared::agent_prompt::{
         apply_assembled_prompt_with_adoption, detect_prompt_update_detailed,
-        stable_header_sections, stable_header_text, DynamicTailBearing, HeaderAdoption,
-        PromptUpdateKind,
+        stable_header_sections, stable_header_text, HeaderAdoption, PromptUpdateKind,
     };
     use wf_types::config::prompt_update::PromptUpdatePolicy;
     let assembled = assemble_candidate(env, agent_config, config, input);
+    // Volatile context is captured here and rendered per request by the
+    // loop; it is never written into the conversation.
+    config.dynamic_context = assembled.volatile_context.clone();
     let adoption = match env.prompt_update_policy {
         PromptUpdatePolicy::Auto => {
             // A deleted template is an explicit removal, not a silent
@@ -112,10 +114,5 @@ pub fn attach_prompt_assembly(
         }
         PromptUpdatePolicy::Snapshot | PromptUpdatePolicy::Ask => HeaderAdoption::KeepActive,
     };
-    apply_assembled_prompt_with_adoption(
-        &mut input.conversation,
-        &assembled,
-        DynamicTailBearing::SeparateUserMessage,
-        adoption,
-    );
+    apply_assembled_prompt_with_adoption(&mut input.conversation, &assembled, adoption);
 }

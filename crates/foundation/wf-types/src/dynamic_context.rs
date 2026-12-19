@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Variable names read through the shared variable view for volatile tail assembly.
 pub const TODO_LIST_VARIABLE: &str = "todo_list";
@@ -15,10 +16,6 @@ pub struct DynamicContextConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_workspace_files: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_file_depth: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ignore_patterns: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub include_pinned_files: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_skills: Option<bool>,
@@ -34,4 +31,14 @@ pub struct DynamicContextConfig {
     pub include_project_instructions: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_sections: Option<std::collections::HashMap<String, String>>,
+}
+
+/// Inputs captured at a task boundary so the volatile dynamic-context
+/// tail can be rendered per request instead of stored in history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DynamicContextInputs {
+    pub config: DynamicContextConfig,
+    /// Only the variable values the volatile tail may read are kept.
+    #[serde(default)]
+    pub variables: std::collections::HashMap<String, Value>,
 }

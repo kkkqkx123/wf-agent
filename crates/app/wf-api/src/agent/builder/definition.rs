@@ -132,12 +132,12 @@ fn empty_agent_config() -> AgentConfig {
         stream: None,
         tool_call_protocol: None,
         hooks: None,
-        dynamic_context: None,
         checkpoint: None,
         context_schema: None,
         context_strict: None,
         action_policy: None,
         decision_policy: None,
+        dynamic_context: None,
     }
 }
 

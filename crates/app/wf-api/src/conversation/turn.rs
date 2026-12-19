@@ -245,7 +245,7 @@ pub async fn submit_turn(ctx: Arc<ApiContext>, request: TurnRequest) -> ApiResul
                 })
                 .collect();
             let mut receipt =
-                crate::dynamic_context_message(format!("mention receipts: {}", lines.join("; ")));
+                crate::mention_context_message(format!("mention receipts: {}", lines.join("; ")));
             if let Ok(json) = serde_json::to_string(&mention_receipts) {
                 if let Some(metadata) = receipt.metadata.as_mut() {
                     metadata.insert(

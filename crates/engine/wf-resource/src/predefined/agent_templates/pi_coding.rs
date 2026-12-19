@@ -75,8 +75,6 @@ pub fn pi_coding_agent_template() -> AgentTemplate {
                     include_current_time: None,
                     include_todo_list: None,
                     include_workspace_files: None,
-                    max_file_depth: None,
-                    ignore_patterns: None,
                     include_pinned_files: None,
                     include_skills: None,
                     include_workflows: None,

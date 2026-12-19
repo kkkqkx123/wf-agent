@@ -4,8 +4,9 @@ use serde_json::Value;
 
 use super::AssembledPrompt;
 
-/// Marker for volatile tail messages, sharing the `type` metadata convention
-/// with `tool_visibility` tail announcements.
+/// Marker for volatile dynamic-context messages. These messages are
+/// rendered per request and never stored in conversation history;
+/// legacy copies carried in imported history are stripped.
 pub const DYNAMIC_CONTEXT_MESSAGE_TYPE: &str = "dynamic_context";
 /// Marker for tool visibility tail announcements.
 pub const TOOL_VISIBILITY_MESSAGE_TYPE: &str = "tool_visibility";
@@ -21,11 +22,6 @@ pub const INCREMENTAL_NOTE_MESSAGE_TYPE: &str = "incremental_note";
 pub const TOOL_CHANGE_NOTE_KEY: &str = "tool_change";
 pub const AUTHORIZATION_NOTE_KEY: &str = "authorization";
 pub const PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY: &str = "project_instructions_drift";
-/// Metadata flag stamped only on dynamic-context messages produced by
-/// prompt assembly, so loop entry can tell a freshly assembled tail
-/// from a stale one carried in imported history.
-pub const DYNAMIC_CONTEXT_SOURCE_KEY: &str = "source";
-pub const DYNAMIC_CONTEXT_ASSEMBLED_SOURCE: &str = "prompt_assembly";
 
 /// One incremental explanation attached to a round conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,15 +50,6 @@ impl IncrementalNote {
             tail: true,
         }
     }
-}
-
-/// How the volatile tail travels: as a separate marked user message, so
-/// dynamic state reads as the latest round user context while the user
-/// task stays pure input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DynamicTailBearing {
-    #[default]
-    SeparateUserMessage,
 }
 
 /// True for tail volatile messages carrying the dynamic marker.
@@ -101,7 +88,7 @@ pub fn strip_incremental_notes(
 /// Render one incremental note as a marked user message.
 pub fn incremental_note_message(note: &IncrementalNote) -> wf_types::message::Message {
     let mut message = wf_types::message::Message::user_text(note.text.clone());
-    message.metadata = Some(std::collections::HashMap::from([
+    message.metadata = Some(HashMap::from([
         (
             "type".to_string(),
             Value::String(INCREMENTAL_NOTE_MESSAGE_TYPE.to_string()),
@@ -160,9 +147,8 @@ pub(crate) fn stable_system_index(conversation: &[wf_types::message::Message]) -
     })
 }
 
-/// Drop every stale volatile tail message from imported history so cross-round
-/// imports never accumulate old tails. Fresh tails are added after this
-/// filter, so unconditional removal is correct at import time.
+/// Drop every volatile tail message from imported history. Fresh tails are
+/// never stored, so removal is unconditional.
 pub fn strip_dynamic_context_messages(
     conversation: Vec<wf_types::message::Message>,
 ) -> Vec<wf_types::message::Message> {
@@ -170,32 +156,6 @@ pub fn strip_dynamic_context_messages(
         .into_iter()
         .filter(|m| !is_dynamic_context_message(m))
         .collect()
-}
-
-/// Split inbound history into filtered history plus a preserved trailing
-/// fresh tail. Stale tails in the middle are dropped; a suffix of marked
-/// messages is treated as the freshly assembled tail and kept. Used where the
-/// fresh tail already sits at the end of the inbound conversation.
-pub fn split_trailing_dynamic_tail(
-    conversation: Vec<wf_types::message::Message>,
-) -> (
-    Vec<wf_types::message::Message>,
-    Vec<wf_types::message::Message>,
-) {
-    let mut trailing = Vec::new();
-    let mut rest = conversation;
-    while rest.last().map(is_dynamic_context_message).unwrap_or(false) {
-        let stale = rest.pop().expect("non-empty");
-        if is_assembled_dynamic_context_message(&stale) {
-            trailing.push(stale);
-        }
-    }
-    trailing.reverse();
-    let filtered: Vec<wf_types::message::Message> = rest
-        .into_iter()
-        .filter(|m| !is_dynamic_context_message(m))
-        .collect();
-    (filtered, trailing)
 }
 
 /// Tail user message carrying an explicit tool change notice. User role
@@ -234,31 +194,14 @@ pub fn stable_system_message(content: String) -> wf_types::message::Message {
 
 /// Independent volatile tail message: user role so dynamic state reads as the
 /// latest round user context, marked so stable checks and transcripts skip it.
+/// Rendered per request and never stored in conversation history.
 pub fn dynamic_context_message(content: String) -> wf_types::message::Message {
     let mut message = wf_types::message::Message::user_text(content);
-    message.metadata = Some(HashMap::from([
-        (
-            "type".to_string(),
-            Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
-        ),
-        (
-            DYNAMIC_CONTEXT_SOURCE_KEY.to_string(),
-            Value::String(DYNAMIC_CONTEXT_ASSEMBLED_SOURCE.to_string()),
-        ),
-    ]));
+    message.metadata = Some(HashMap::from([(
+        "type".to_string(),
+        Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
+    )]));
     message
-}
-
-/// True for dynamic-context messages produced by prompt assembly in
-/// this boundary pass, as opposed to stale marked messages carried
-/// in imported history.
-pub fn is_assembled_dynamic_context_message(msg: &wf_types::message::Message) -> bool {
-    is_dynamic_context_message(msg)
-        && msg
-            .metadata
-            .as_ref()
-            .and_then(|meta| meta.get(DYNAMIC_CONTEXT_SOURCE_KEY))
-            == Some(&Value::String(DYNAMIC_CONTEXT_ASSEMBLED_SOURCE.to_string()))
 }
 
 /// Apply assembled outputs to a round conversation with the default
@@ -268,12 +211,10 @@ pub fn is_assembled_dynamic_context_message(msg: &wf_types::message::Message) ->
 pub fn apply_assembled_prompt(
     conversation: &mut Vec<wf_types::message::Message>,
     assembled: &AssembledPrompt,
-    bearing: DynamicTailBearing,
 ) {
     apply_assembled_prompt_with_adoption(
         conversation,
         assembled,
-        bearing,
         super::prompt_update::HeaderAdoption::Adopt,
     );
 }
@@ -281,9 +222,11 @@ pub fn apply_assembled_prompt(
 /// Apply assembled outputs to a round conversation under an explicit
 /// adoption decision: insert the stable header as the leading system
 /// message once, carry incremental notes at their declared position,
-/// then append the volatile tail. Stored notes and tails are dropped
-/// first, so repeated assembly stays idempotent. The user task
-/// message stays pure input and is never mutated here.
+/// then declare runtime context when it changed. Stored notes and legacy
+/// volatile tails are dropped first, so repeated assembly stays
+/// idempotent. The user task message stays pure input and is never
+/// mutated here; volatile context is rendered per request and never
+/// lands here.
 ///
 /// `KeepActive` leaves an existing stable header untouched (the
 /// candidate is not applied this task); a conversation without one
@@ -296,7 +239,6 @@ pub fn apply_assembled_prompt(
 pub fn apply_assembled_prompt_with_adoption(
     conversation: &mut Vec<wf_types::message::Message>,
     assembled: &AssembledPrompt,
-    bearing: DynamicTailBearing,
     adoption: super::prompt_update::HeaderAdoption,
 ) {
     let mut adoption_note: Option<IncrementalNote> = None;
@@ -359,11 +301,5 @@ pub fn apply_assembled_prompt_with_adoption(
     for note in assembled.notes.iter().filter(|note| note.tail) {
         conversation.push(incremental_note_message(note));
     }
-    if let Some(ref tail) = assembled.volatile_tail {
-        match bearing {
-            DynamicTailBearing::SeparateUserMessage => {
-                conversation.push(dynamic_context_message(tail.clone()));
-            }
-        }
-    }
+    super::runtime_context::apply_runtime_context(conversation, &assembled.runtime_context);
 }

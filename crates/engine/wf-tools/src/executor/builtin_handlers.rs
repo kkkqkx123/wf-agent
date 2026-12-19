@@ -178,6 +178,7 @@ impl BuiltinToolHandler for CallAgentHandler {
             file_scope: params.file_scope,
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: None,
         };
 
         let input = AgentLoopInput {

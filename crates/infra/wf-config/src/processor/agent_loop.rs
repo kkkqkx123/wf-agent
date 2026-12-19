@@ -62,9 +62,6 @@ pub fn validate_agent_definition(definition: &AgentDefinition) -> ConfigResult<(
         if let Some(ref checkpoint) = config.checkpoint {
             validate_agent_checkpoint_config(checkpoint)?;
         }
-        if let Some(ref dynamic_context) = config.dynamic_context {
-            validate_dynamic_context_config(dynamic_context)?;
-        }
     }
     Ok(())
 }
@@ -146,15 +143,6 @@ fn validate_agent_checkpoint_config(
         if let Some(limit) = content.tool_call_limit {
             validate_min(limit, 1, "config.checkpoint.content.tool_call_limit")?;
         }
-    }
-    Ok(())
-}
-
-fn validate_dynamic_context_config(
-    config: &wf_types::dynamic_context::DynamicContextConfig,
-) -> ConfigResult<()> {
-    if let Some(max_depth) = config.max_file_depth {
-        validate_min(max_depth, 1, "config.dynamic_context.max_file_depth")?;
     }
     Ok(())
 }
@@ -283,12 +271,12 @@ mod tests {
             stream: None,
             tool_call_protocol: Some("yaml".to_string()),
             hooks: None,
-            dynamic_context: None,
             checkpoint: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,
             decision_policy: None,
+            dynamic_context: None,
         });
         assert!(validate_agent_definition(&def).is_err());
     }
@@ -314,12 +302,12 @@ mod tests {
             stream: None,
             tool_call_protocol: Some("json_wrapped".to_string()),
             hooks: None,
-            dynamic_context: None,
             checkpoint: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,
             decision_policy: None,
+            dynamic_context: None,
         });
         assert!(validate_agent_definition(&def).is_ok());
     }
@@ -345,12 +333,12 @@ mod tests {
             stream: Some(true),
             tool_call_protocol: None,
             hooks: None,
-            dynamic_context: None,
             checkpoint: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,
             decision_policy: None,
+            dynamic_context: None,
         });
 
         let runtime = transform_to_agent_loop_config(&def);
@@ -388,12 +376,12 @@ mod tests {
             stream: None,
             tool_call_protocol: None,
             hooks: None,
-            dynamic_context: None,
             checkpoint: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,
             decision_policy: None,
+            dynamic_context: None,
         });
 
         let mut known = HashSet::new();
@@ -562,51 +550,6 @@ mod tests {
         assert!(validate_agent_definition(&def).is_ok());
     }
 
-    #[test]
-    fn test_dynamic_context_max_file_depth_zero_rejected() {
-        let mut def = make_definition();
-        def.config = Some(wf_types::agent::config::AgentConfig {
-            dynamic_context: Some(wf_types::dynamic_context::DynamicContextConfig {
-                include_current_time: None,
-                include_todo_list: None,
-                include_workspace_files: None,
-                max_file_depth: Some(0),
-                ignore_patterns: None,
-                include_pinned_files: None,
-                include_skills: None,
-                include_workflows: None,
-                include_environment_info: None,
-                include_project_instructions: None,
-                custom_sections: None,
-            }),
-            ..make_config()
-        });
-        let err = validate_agent_definition(&def).unwrap_err();
-        assert!(err.to_string().contains("max_file_depth"));
-    }
-
-    #[test]
-    fn test_dynamic_context_max_file_depth_positive_accepted() {
-        let mut def = make_definition();
-        def.config = Some(wf_types::agent::config::AgentConfig {
-            dynamic_context: Some(wf_types::dynamic_context::DynamicContextConfig {
-                include_current_time: None,
-                include_todo_list: None,
-                include_workspace_files: None,
-                max_file_depth: Some(3),
-                ignore_patterns: None,
-                include_pinned_files: None,
-                include_skills: None,
-                include_workflows: None,
-                include_environment_info: None,
-                include_project_instructions: None,
-                custom_sections: None,
-            }),
-            ..make_config()
-        });
-        assert!(validate_agent_definition(&def).is_ok());
-    }
-
     fn make_config() -> wf_types::agent::config::AgentConfig {
         wf_types::agent::config::AgentConfig {
             profile_id: None,
@@ -626,12 +569,12 @@ mod tests {
             stream: None,
             tool_call_protocol: None,
             hooks: None,
-            dynamic_context: None,
             checkpoint: None,
             context_schema: None,
             context_strict: None,
             action_policy: None,
             decision_policy: None,
+            dynamic_context: None,
         }
     }
 }

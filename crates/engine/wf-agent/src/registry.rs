@@ -414,6 +414,7 @@ mod tests {
             temporary_mode: None,
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: None,
         };
         let entity = AgentLoopEntity::new(Id::from(id.to_string())).with_effective_config(config);
         let entity = Arc::new(entity);

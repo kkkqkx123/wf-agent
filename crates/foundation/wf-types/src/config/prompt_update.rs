@@ -52,8 +52,8 @@ pub struct PromptUpdateConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compress_min_history_messages: Option<usize>,
     /// How long a deferred candidate stays remembered per session, in
-    /// milliseconds. `None` remembers deferrals for the process
-    /// lifetime; hosts bound the memory by setting a value.
+    /// milliseconds. `None` resolves to
+    /// [`DEFAULT_DEFERRED_CANDIDATE_TTL_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred_candidate_ttl_ms: Option<u64>,
 }
@@ -62,6 +62,10 @@ pub struct PromptUpdateConfig {
 /// short conversations carry no stale-instruction bulk worth a summary
 /// call.
 pub const DEFAULT_COMPRESS_MIN_HISTORY_MESSAGES: usize = 20;
+
+/// Default lifetime of a remembered deferral: one day. Hosts can
+/// override the bound through `deferred_candidate_ttl_ms`.
+pub const DEFAULT_DEFERRED_CANDIDATE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 impl PromptUpdateConfig {
     /// Effective boundary policy with the baseline applied.
@@ -87,10 +91,13 @@ impl PromptUpdateConfig {
             .unwrap_or(DEFAULT_COMPRESS_MIN_HISTORY_MESSAGES)
     }
 
-    /// Effective deferral memory bound. `None` (or `0`) never expires
-    /// entries within the process lifetime.
-    pub fn resolved_deferred_candidate_ttl_ms(&self) -> Option<u64> {
-        self.deferred_candidate_ttl_ms.filter(|ms| *ms > 0)
+    /// Effective deferral memory bound. `None` (or `0`) resolves to
+    /// [`DEFAULT_DEFERRED_CANDIDATE_TTL_MS`] so deferral memory is always
+    /// bounded.
+    pub fn resolved_deferred_candidate_ttl_ms(&self) -> u64 {
+        self.deferred_candidate_ttl_ms
+            .filter(|ms| *ms > 0)
+            .unwrap_or(DEFAULT_DEFERRED_CANDIDATE_TTL_MS)
     }
 }
 
@@ -146,7 +153,10 @@ mod tests {
             config.resolved_compress_min_history_messages(),
             DEFAULT_COMPRESS_MIN_HISTORY_MESSAGES
         );
-        assert_eq!(config.resolved_deferred_candidate_ttl_ms(), None);
+        assert_eq!(
+            config.resolved_deferred_candidate_ttl_ms(),
+            DEFAULT_DEFERRED_CANDIDATE_TTL_MS
+        );
 
         let config = PromptUpdateConfig {
             compress_before_adopt: Some(true),
@@ -156,7 +166,7 @@ mod tests {
         };
         assert!(config.compress_before_adopt_enabled());
         assert_eq!(config.resolved_compress_min_history_messages(), 7);
-        assert_eq!(config.resolved_deferred_candidate_ttl_ms(), Some(60_000));
+        assert_eq!(config.resolved_deferred_candidate_ttl_ms(), 60_000);
         assert!(validate_prompt_update_config(&config).is_ok());
     }
 

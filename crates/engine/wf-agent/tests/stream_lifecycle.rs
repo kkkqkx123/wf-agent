@@ -87,6 +87,7 @@ fn config(max_iterations: u32) -> AgentLoopConfig {
         checkpoint_message_interval: None,
         compaction_engine: None,
         compaction_engine_config: None,
+        dynamic_context: None,
     }
 }
 

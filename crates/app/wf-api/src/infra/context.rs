@@ -179,45 +179,50 @@ pub struct ApiContext {
     browser_driver: Option<wf_tools::predefined::browser::BrowserDriver>,
 }
 
+/// Upper bound on remembered deferrals; reaching it evicts the oldest
+/// entry so long-lived hosts cannot grow the table without bound.
+pub const MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES: usize = 4096;
+
 /// In-memory record of prompt-update candidates a session already
 /// deferred at a task boundary, keyed by (session key, candidate
-/// hash). Entries live for the process lifetime unless the host
-/// configures a TTL, in which case reads prune expired entries.
+/// hash). Entries expire after the configured TTL and the table is
+/// capped so deferral memory stays bounded.
 #[derive(Default)]
 pub struct PromptUpdateDeferrals {
     entries: dashmap::DashMap<(String, String), std::time::Instant>,
 }
 
 impl PromptUpdateDeferrals {
-    pub fn was_deferred(
-        &self,
-        session_key: &str,
-        candidate_hash: &str,
-        ttl_ms: Option<u64>,
-    ) -> bool {
+    pub fn was_deferred(&self, session_key: &str, candidate_hash: &str, ttl_ms: u64) -> bool {
         let key = (session_key.to_string(), candidate_hash.to_string());
         let Some(entry) = self.entries.get(&key) else {
             return false;
         };
-        match ttl_ms {
-            Some(ttl_ms) if entry.elapsed() > std::time::Duration::from_millis(ttl_ms) => {
-                drop(entry);
-                self.entries.remove(&key);
-                false
-            }
-            _ => true,
+        if entry.elapsed() > std::time::Duration::from_millis(ttl_ms) {
+            drop(entry);
+            self.entries.remove(&key);
+            return false;
         }
+        true
     }
 
-    pub fn remember(&self, session_key: &str, candidate_hash: &str, ttl_ms: Option<u64>) {
-        if let Some(ttl_ms) = ttl_ms {
-            let ttl = std::time::Duration::from_millis(ttl_ms);
-            self.entries.retain(|_, seen| seen.elapsed() <= ttl);
+    pub fn remember(&self, session_key: &str, candidate_hash: &str, ttl_ms: u64) {
+        let ttl = std::time::Duration::from_millis(ttl_ms);
+        self.entries.retain(|_, seen| seen.elapsed() <= ttl);
+        let key = (session_key.to_string(), candidate_hash.to_string());
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES
+        {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|entry| *entry.value())
+                .map(|entry| entry.key().clone());
+            if let Some(oldest) = oldest {
+                self.entries.remove(&oldest);
+            }
         }
-        self.entries.insert(
-            (session_key.to_string(), candidate_hash.to_string()),
-            std::time::Instant::now(),
-        );
+        self.entries.insert(key, std::time::Instant::now());
     }
 
     pub fn forget(&self, session_key: &str, candidate_hash: &str) {
@@ -1231,5 +1236,31 @@ mod tests {
             Arc::new(ResourceRegistries::new()),
         );
         ctx.release_managed_backends_for("exec-none").await;
+    }
+
+    #[test]
+    fn deferrals_expire_after_ttl() {
+        let deferrals = PromptUpdateDeferrals::default();
+        deferrals.remember("session", "candidate", 60_000);
+        assert!(deferrals.was_deferred("session", "candidate", 60_000));
+        assert!(
+            !deferrals.was_deferred("session", "candidate", 0),
+            "zero TTL expires the entry"
+        );
+        assert!(!deferrals.was_deferred("session", "candidate", 60_000));
+    }
+
+    #[test]
+    fn deferrals_capacity_evicts_oldest_entry() {
+        let deferrals = PromptUpdateDeferrals::default();
+        for index in 0..=MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES {
+            deferrals.remember("session", &format!("candidate-{index}"), 60_000);
+        }
+        assert_eq!(deferrals.entries.len(), MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES);
+        assert!(
+            !deferrals.was_deferred("session", "candidate-0", 60_000),
+            "oldest entry is evicted when capacity is reached"
+        );
+        assert!(deferrals.was_deferred("session", "candidate-1", 60_000));
     }
 }

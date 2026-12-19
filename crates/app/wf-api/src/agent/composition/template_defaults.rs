@@ -166,7 +166,7 @@ pub fn resolve_and_apply(
     let mut applied = apply_template_defaults(config, &template, &mut input);
     let agent_config = template.definition.config.as_ref();
     super::prompt::attach_exposure_artifacts(env, &mut applied);
-    super::prompt::attach_prompt_assembly(env, agent_config, &applied, &mut input);
+    super::prompt::attach_prompt_assembly(env, agent_config, &mut applied, &mut input);
     Ok((apply_final_defaults(applied), input))
 }
 

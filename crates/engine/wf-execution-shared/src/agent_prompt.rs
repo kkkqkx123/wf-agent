@@ -7,21 +7,23 @@
 //! into texts and into the messages that carry them.
 //!
 //! Stable header: inline `system_prompt` wins, `system_prompt_template_id`
-//! renders next, stable dynamic sections (environment, skills, workflows,
-//! custom sections) prepend, then skill metadata and MCP summary enrich.
-//! Time, todo, pinned and workspace content never enter here.
+//! renders next, instruction-bearing dynamic sections (custom sections and
+//! project instructions) prepend. Time, todo, pinned and workspace content
+//! never enter here.
 //!
-//! The static skills section is skipped when the `skill` tool is available:
-//! progressive disclosure then owns skill presentation through the injected
-//! skill metadata block, so skills are never announced twice.
+//! Runtime context (environment, static skill and workflow lists, skill
+//! metadata, MCP summary) is delivered as append-only tail user messages,
+//! never as part of the stable header, so operational changes do not
+//! rewrite the system prefix or require confirmation.
 //!
 //! Volatile tail: current time plus todo, pinned, workspace tree and custom
-//! data read through [`VariableSource`]. Missing or misshapen values warn
-//! and skip; the engine never fabricates data.
+//! data are captured at the task boundary and rendered per request; the
+//! tail is never inserted into stored conversation history.
 
 pub mod exposure;
 pub mod project_instructions;
 pub mod prompt_update;
+pub mod runtime_context;
 pub mod stable_header;
 pub mod tail_ops;
 pub mod variables;
@@ -36,47 +38,56 @@ pub use prompt_update::{
     detect_prompt_update, detect_prompt_update_detailed, detect_prompt_update_with_source,
     history_message_count, is_operational_section, parse_prompt_update_decision,
     prompt_header_hash, prompt_update_prompt_text, register_prompt_update, remove_stable_header,
-    stable_header_sections, stable_header_text, HeaderAdoption, PromptCandidateSource,
-    PromptUpdateHandler, PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest,
-    PROMPT_SECTIONS_METADATA_KEY, PROMPT_UPDATE_NOTE_KEY, PROMPT_UPDATE_NOTE_TEXT,
-    PROMPT_UPDATE_REMOVAL_NOTE_TEXT, STABLE_HEADER_MESSAGE_TYPE,
+    resolve_concrete_profile_id, stable_header_sections, stable_header_text, HeaderAdoption,
+    PromptCandidateSource, PromptUpdateHandler, PromptUpdateKind, PromptUpdateProposal,
+    PromptUpdateRequest, PROMPT_SECTIONS_METADATA_KEY, PROMPT_UPDATE_NOTE_KEY,
+    PROMPT_UPDATE_NOTE_TEXT, PROMPT_UPDATE_REMOVAL_NOTE_TEXT, STABLE_HEADER_MESSAGE_TYPE,
+};
+pub use runtime_context::{
+    apply_runtime_context, is_runtime_context_message, last_runtime_context_sections,
+    runtime_context_message, runtime_context_sections, RuntimeContext, RuntimeSection,
+    RUNTIME_CONTEXT_MESSAGE_TYPE, RUNTIME_SECTIONS_METADATA_KEY,
 };
 pub use stable_header::{
     build_stable_header, build_stable_header_full, build_stable_header_with_source,
-    resolve_system_prompt_text, resolve_system_prompt_with_source,
+    resolve_system_prompt_text, resolve_system_prompt_with_source, StableHeaderAssembly,
 };
 pub use tail_ops::{
     apply_assembled_prompt, apply_assembled_prompt_with_adoption, dynamic_context_message,
-    has_stable_system_message, incremental_note_message, is_assembled_dynamic_context_message,
-    is_dynamic_context_message, is_incremental_note, is_tool_change_message,
-    is_tool_visibility_message, note_key, split_trailing_dynamic_tail, stable_system_message,
-    strip_dynamic_context_messages, strip_incremental_notes, strip_tool_announcements,
-    tool_change_message, DynamicTailBearing, IncrementalNote, AUTHORIZATION_NOTE_KEY,
-    DYNAMIC_CONTEXT_ASSEMBLED_SOURCE, DYNAMIC_CONTEXT_MESSAGE_TYPE, DYNAMIC_CONTEXT_SOURCE_KEY,
-    INCREMENTAL_NOTE_MESSAGE_TYPE, PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY, TOOL_CHANGE_MESSAGE_TYPE,
-    TOOL_CHANGE_NOTE_KEY, TOOL_VISIBILITY_MESSAGE_TYPE,
+    has_stable_system_message, incremental_note_message, is_dynamic_context_message,
+    is_incremental_note, is_tool_change_message, is_tool_visibility_message, note_key,
+    stable_system_message, strip_dynamic_context_messages, strip_incremental_notes,
+    strip_tool_announcements, tool_change_message, IncrementalNote, AUTHORIZATION_NOTE_KEY,
+    DYNAMIC_CONTEXT_MESSAGE_TYPE, INCREMENTAL_NOTE_MESSAGE_TYPE,
+    PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY, TOOL_CHANGE_MESSAGE_TYPE, TOOL_CHANGE_NOTE_KEY,
+    TOOL_VISIBILITY_MESSAGE_TYPE,
 };
 pub use variables::{PromptEnvironment, VariableSource};
-pub use volatile_tail::build_volatile_tail;
+pub use volatile_tail::{
+    build_volatile_tail, build_volatile_tail_from_inputs, capture_dynamic_context_inputs,
+};
 
-/// Stable header plus volatile tail texts for one run.
+/// Stable header, runtime declarations and volatile inputs for one run.
 pub struct AssembledPrompt {
     pub stable_header: Option<String>,
     /// Why the stable header is present or absent, for boundary
     /// detection: a configured-but-missing template is a removal,
     /// a render failure or an unconfigured assembly is not.
     pub prompt_source: PromptCandidateSource,
-    /// Per-section content fingerprints for the sections that
+    /// Per-section content fingerprints for the instruction sections that
     /// rendered into the stable header, keyed by section name.
     pub section_fingerprints: std::collections::HashMap<String, String>,
-    pub volatile_tail: Option<String>,
+    /// Runtime sections delivered as tail declarations.
+    pub runtime_context: RuntimeContext,
+    /// Captured volatile inputs for per-request tail rendering.
+    pub volatile_context: Option<wf_types::dynamic_context::DynamicContextInputs>,
     /// Incremental explanations carried as marked user messages. Inline notes
     /// do not compete with the volatile tail for the model's attention.
     pub notes: Vec<IncrementalNote>,
 }
 
-/// Assemble both outputs for one run. `working_directory` carries the
-/// execution workdir into the stable environment section so relative
+/// Assemble outputs for one run. `working_directory` carries the
+/// execution workdir into the runtime environment section so relative
 /// tool paths resolve against a model-visible base; `None` keeps the
 /// historical process-cwd fallback.
 pub fn assemble_agent_prompt(
@@ -90,13 +101,13 @@ pub fn assemble_agent_prompt(
     // Path authorization is rendered at the loop boundary from the durable
     // authorization state, not from this caller-supplied scope snapshot.
     let _ = untracked_write_prefixes;
-    let (stable_header, prompt_source, section_fingerprints) =
-        build_stable_header_full(agent_config, env, available, working_directory);
+    let assembly = build_stable_header_full(agent_config, env, available, working_directory);
     AssembledPrompt {
-        stable_header,
-        prompt_source,
-        section_fingerprints,
-        volatile_tail: build_volatile_tail(agent_config, vars),
+        stable_header: assembly.header,
+        prompt_source: assembly.source,
+        section_fingerprints: assembly.section_fingerprints,
+        runtime_context: assembly.runtime_context,
+        volatile_context: capture_dynamic_context_inputs(agent_config, vars),
         notes: Vec::new(),
     }
 }

@@ -1,25 +1,77 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use wf_types::dynamic_context::{
+    DynamicContextConfig, DynamicContextInputs, CUSTOM_DATA_VARIABLE, PINNED_FILES_VARIABLE,
+    TODO_LIST_VARIABLE, WORKSPACE_FILE_TREE_VARIABLE,
+};
 
 use super::variables::VariableSource;
 
-/// Build the volatile tail text. Time comes from the local clock; todo,
-/// pinned, workspace tree and custom data come from variables. Enabled but
-/// missing or misshapen values warn and skip; the engine never fabricates
-/// data. Returns `None` when nothing is enabled or nothing has data.
+/// Capture the volatile dynamic-context inputs at a task boundary so the
+/// tail can be rendered per request instead of stored in history. Returns
+/// `None` when nothing volatile is enabled or configured.
+pub fn capture_dynamic_context_inputs(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    vars: &impl VariableSource,
+) -> Option<DynamicContextInputs> {
+    let config = agent_config?.dynamic_context.clone()?;
+    let wants_time = config.include_current_time.unwrap_or(false);
+    let wants_todo = config.include_todo_list.unwrap_or(false);
+    let wants_workspace = config.include_workspace_files.unwrap_or(false);
+    let wants_pinned = config.include_pinned_files.unwrap_or(false);
+    let custom_data = vars.get_variable(CUSTOM_DATA_VARIABLE);
+    if !wants_time && !wants_todo && !wants_workspace && !wants_pinned && custom_data.is_none() {
+        return None;
+    }
+    let mut variables = HashMap::new();
+    if wants_todo {
+        if let Some(value) = vars.get_variable(TODO_LIST_VARIABLE) {
+            variables.insert(TODO_LIST_VARIABLE.to_string(), value);
+        }
+    }
+    if wants_pinned {
+        if let Some(value) = vars.get_variable(PINNED_FILES_VARIABLE) {
+            variables.insert(PINNED_FILES_VARIABLE.to_string(), value);
+        }
+    }
+    if wants_workspace {
+        if let Some(value) = vars.get_variable(WORKSPACE_FILE_TREE_VARIABLE) {
+            variables.insert(WORKSPACE_FILE_TREE_VARIABLE.to_string(), value);
+        }
+    }
+    if let Some(value) = custom_data {
+        variables.insert(CUSTOM_DATA_VARIABLE.to_string(), value);
+    }
+    Some(DynamicContextInputs { config, variables })
+}
+
+/// Render the volatile tail from captured inputs. Time comes from the
+/// local clock at render time; todo, pinned, workspace tree and custom
+/// data come from the captured variables. Missing or misshapen values
+/// skip; the engine never fabricates data.
+pub fn build_volatile_tail_from_inputs(inputs: &DynamicContextInputs) -> Option<String> {
+    build_volatile_tail_with_config(&inputs.config, &inputs.variables)
+}
+
+/// Build the volatile tail text for an agent config and variable view.
 pub fn build_volatile_tail(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     vars: &impl VariableSource,
 ) -> Option<String> {
-    let dyn_cfg = agent_config?.dynamic_context.as_ref()?;
+    let config = agent_config?.dynamic_context.as_ref()?;
+    build_volatile_tail_with_config(config, vars)
+}
+
+fn build_volatile_tail_with_config(
+    dyn_cfg: &DynamicContextConfig,
+    vars: &impl VariableSource,
+) -> Option<String> {
     let wants_time = dyn_cfg.include_current_time.unwrap_or(false);
     let wants_todo = dyn_cfg.include_todo_list.unwrap_or(false);
     let wants_workspace = dyn_cfg.include_workspace_files.unwrap_or(false);
     let wants_pinned = dyn_cfg.include_pinned_files.unwrap_or(false);
-    let wants_custom = vars
-        .get_variable(wf_types::dynamic_context::CUSTOM_DATA_VARIABLE)
-        .is_some();
+    let wants_custom = vars.get_variable(CUSTOM_DATA_VARIABLE).is_some();
     if !wants_time && !wants_todo && !wants_workspace && !wants_pinned && !wants_custom {
         return None;
     }
@@ -29,16 +81,18 @@ pub fn build_volatile_tail(
         input.current_time = Some(wf_resource::current_time_text());
     }
     if wants_todo {
-        match vars.get_variable(wf_types::dynamic_context::TODO_LIST_VARIABLE) {
+        match vars.get_variable(TODO_LIST_VARIABLE) {
             Some(value) => match parse_todo_items(value) {
                 Some(items) => input.todos = items,
-                None => tracing::warn!("todo_list variable has an unsupported shape; skipped"),
+                None => tracing::debug!("todo_list variable has an unsupported shape; skipped"),
             },
-            None => tracing::warn!("todo_list requested but no todo_list variable is set; skipped"),
+            None => {
+                tracing::debug!("todo_list requested but no todo_list variable is set; skipped")
+            }
         }
     }
     if wants_pinned {
-        match vars.get_variable(wf_types::dynamic_context::PINNED_FILES_VARIABLE) {
+        match vars.get_variable(PINNED_FILES_VARIABLE) {
             Some(value) => {
                 if let Ok(items) =
                     serde_json::from_value::<Vec<wf_types::PinnedFileItem>>(value.clone())
@@ -50,32 +104,32 @@ pub fn build_volatile_tail(
                 } else if let Ok(paths) = serde_json::from_value::<Vec<String>>(value) {
                     input.pinned = paths.into_iter().map(std::path::PathBuf::from).collect();
                 } else {
-                    tracing::warn!("pinned_files variable has an unsupported shape; skipped");
+                    tracing::debug!("pinned_files variable has an unsupported shape; skipped");
                 }
             }
             None => {
-                tracing::warn!(
+                tracing::debug!(
                     "pinned_files requested but no pinned_files variable is set; skipped"
                 )
             }
         }
     }
     if wants_workspace {
-        match vars.get_variable(wf_types::dynamic_context::WORKSPACE_FILE_TREE_VARIABLE) {
+        match vars.get_variable(WORKSPACE_FILE_TREE_VARIABLE) {
             Some(Value::String(tree)) => input.tree = Some(tree),
-            Some(_) => tracing::warn!("workspace_file_tree variable is not a string; skipped"),
+            Some(_) => tracing::debug!("workspace_file_tree variable is not a string; skipped"),
             None => {
-                tracing::warn!(
+                tracing::debug!(
                     "workspace files requested but no workspace_file_tree variable is set; skipped"
                 )
             }
         }
     }
-    if let Some(value) = vars.get_variable(wf_types::dynamic_context::CUSTOM_DATA_VARIABLE) {
+    if let Some(value) = vars.get_variable(CUSTOM_DATA_VARIABLE) {
         match parse_custom_data(value) {
             Some(map) if !map.is_empty() => input.custom_data = Some(map),
             Some(_) => {}
-            None => tracing::warn!("custom_data variable has an unsupported shape; skipped"),
+            None => tracing::debug!("custom_data variable has an unsupported shape; skipped"),
         }
     }
 

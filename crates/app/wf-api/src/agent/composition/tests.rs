@@ -59,6 +59,7 @@ fn empty_config(agent_id: &str) -> AgentLoopConfig {
         checkpoint_message_interval: None,
         compaction_engine: None,
         compaction_engine_config: None,
+        dynamic_context: None,
     }
 }
 
@@ -361,28 +362,26 @@ fn direct_path_tail_is_marked_user_message_and_task_stays_pure() {
         "todo_list".to_string(),
         serde_json::json!([{"content": "write code", "status": "pending"}]),
     );
-    let (_, input) = resolve_and_apply(&env, empty_config("agent-tail"), input).expect("apply");
+    let (config, input) =
+        resolve_and_apply(&env, empty_config("agent-tail"), input).expect("apply");
     assert_eq!(input.message, "do work");
-    assert_eq!(input.conversation.len(), 2);
+    assert_eq!(
+        input.conversation.len(),
+        1,
+        "volatile tail is never stored in conversation history"
+    );
     assert_eq!(input.conversation[0].role, MessageRole::System);
     assert!(matches!(
         &input.conversation[0].content,
         MessageContentValue::Text(t) if t.contains("stable base") && !t.contains("TODO")
     ));
-    assert_eq!(input.conversation[1].role, MessageRole::User);
-    let marker = input.conversation[1]
-        .metadata
+    let inputs = config
+        .dynamic_context
         .as_ref()
-        .and_then(|m| m.get("type"))
-        .expect("tail marker");
-    assert_eq!(
-        marker,
-        &serde_json::Value::String("dynamic_context".to_string())
-    );
-    assert!(matches!(
-        &input.conversation[1].content,
-        MessageContentValue::Text(t) if t.contains("TODO list:") && t.contains("write code")
-    ));
+        .expect("volatile inputs captured on the loop config");
+    let tail = wf_execution_shared::agent_prompt::build_volatile_tail_from_inputs(inputs)
+        .expect("tail renders from captured inputs");
+    assert!(tail.contains("TODO list:") && tail.contains("write code"));
 }
 
 #[test]
@@ -416,7 +415,8 @@ fn direct_path_drops_stale_tail_on_import() {
             serde_json::Value::String("dynamic_context".to_string()),
         )])),
     });
-    let (_, input) = resolve_and_apply(&env, empty_config("agent-stale"), input).expect("apply");
+    let (config, input) =
+        resolve_and_apply(&env, empty_config("agent-stale"), input).expect("apply");
     let tails: Vec<_> = input
         .conversation
         .iter()
@@ -430,9 +430,13 @@ fn direct_path_drops_stale_tail_on_import() {
         .collect();
     assert!(
         tails.is_empty(),
-        "missing todo variable must warn and skip without fabricating a tail"
+        "legacy tails are stripped and never written back into history"
     );
-    assert!(!tails.iter().any(|m| m.id.as_str() == "old-tail"));
+    let inputs = config.dynamic_context.as_ref().expect("volatile inputs");
+    assert!(
+        wf_execution_shared::agent_prompt::build_volatile_tail_from_inputs(inputs).is_none(),
+        "missing todo variable must skip without fabricating a tail"
+    );
     assert_eq!(input.message, "hi");
 }
 

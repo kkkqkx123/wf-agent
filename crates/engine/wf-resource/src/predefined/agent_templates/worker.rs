@@ -77,12 +77,12 @@ pub fn worker_agent_template() -> AgentTemplate {
                 stream: Some(true),
                 tool_call_protocol: Some("native".into()),
                 hooks: None,
-                dynamic_context: None,
                 checkpoint: None,
                 context_schema: None,
                 context_strict: None,
                 action_policy: None,
                 decision_policy: None,
+                dynamic_context: None,
             }),
             metadata: Some(AgentMetadata {
                 author: Some("system".into()),

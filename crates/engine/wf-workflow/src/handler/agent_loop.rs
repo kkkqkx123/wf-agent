@@ -211,7 +211,6 @@ impl AgentLoopHandler {
         wf_execution_shared::agent_prompt::apply_assembled_prompt_with_adoption(
             &mut initial_conversation,
             &assembled,
-            wf_execution_shared::agent_prompt::DynamicTailBearing::SeparateUserMessage,
             adoption,
         );
 
@@ -260,6 +259,7 @@ impl AgentLoopHandler {
             temporary_mode: None,
             compaction_engine: None,
             compaction_engine_config: None,
+            dynamic_context: assembled.volatile_context.clone(),
         };
 
         // Shared fail-fast gate with the direct agent entry: unknown names,

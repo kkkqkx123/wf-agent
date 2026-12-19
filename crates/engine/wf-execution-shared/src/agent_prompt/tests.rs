@@ -39,47 +39,55 @@ fn skills_config() -> wf_types::agent::AgentConfig {
 }
 
 #[test]
-fn stable_header_skips_static_skills_when_skill_tool_present() {
+fn runtime_context_uses_skill_metadata_when_skill_tool_present() {
     let (dir, registry) = registry_with_one_skill("skill-tool");
     let env = PromptEnvironment::new(None, Some(&registry), None);
-    let header = build_stable_header(
+    let assembly = build_stable_header_full(
         Some(&skills_config()),
         &env,
         wf_tools::tool_exposure::AvailablePool::Explicit(&["skill".to_string()]),
         None,
-    )
-    .expect("header");
+    );
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        header.contains("Available skills:"),
-        "progressive disclosure owns skill presentation: {header}"
-    );
-    assert!(
-        !header.contains("<skills>"),
-        "static skill list must not duplicate the metadata block: {header}"
-    );
+    let header = assembly.header.expect("header");
+    assert_eq!(header, "base", "runtime state stays out of the header");
+    let keys: Vec<&str> = assembly
+        .runtime_context
+        .sections
+        .iter()
+        .map(|section| section.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["skill_metadata"]);
+    assert!(assembly.runtime_context.sections[0]
+        .content
+        .contains("Available skills:"));
 }
 
 #[test]
-fn stable_header_keeps_static_skills_without_skill_tool() {
+fn runtime_context_keeps_static_skills_without_skill_tool() {
     let (dir, registry) = registry_with_one_skill("no-skill-tool");
     let env = PromptEnvironment::new(None, Some(&registry), None);
-    let header = build_stable_header(
+    let assembly = build_stable_header_full(
         Some(&skills_config()),
         &env,
         wf_tools::tool_exposure::AvailablePool::Explicit(&[]),
         None,
-    )
-    .expect("header");
+    );
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        header.contains("<skills>"),
-        "static skill list stays without progressive disclosure: {header}"
-    );
-    assert!(
-        !header.contains("Available skills:"),
-        "no metadata injection without the skill tool: {header}"
-    );
+    assert_eq!(assembly.header.as_deref(), Some("base"));
+    let keys: Vec<&str> = assembly
+        .runtime_context
+        .sections
+        .iter()
+        .map(|section| section.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["skills"]);
+    assert!(assembly.runtime_context.sections[0]
+        .content
+        .contains("<skills>"));
+    assert!(!assembly.runtime_context.sections[0]
+        .content
+        .contains("Available skills:"));
 }
 
 #[test]
@@ -100,7 +108,7 @@ fn stable_header_prefers_inline_over_template() {
         &[],
     );
     assert_eq!(assembled.stable_header.as_deref(), Some("inline"));
-    assert!(assembled.volatile_tail.is_none());
+    assert!(assembled.volatile_context.is_none());
 }
 
 #[test]
@@ -155,8 +163,9 @@ fn stable_header_excludes_volatile_time() {
         &[],
     );
     assert_eq!(assembled.stable_header.as_deref(), Some("base"));
-    assert!(assembled.volatile_tail.is_some());
-    assert!(assembled.volatile_tail.unwrap().contains("Current time:"));
+    let inputs = assembled.volatile_context.expect("volatile inputs");
+    let tail = build_volatile_tail_from_inputs(&inputs).expect("tail");
+    assert!(tail.contains("Current time:"));
 }
 
 #[test]
@@ -175,9 +184,17 @@ fn stable_header_reports_execution_workdir() {
         Some("/sessions/abc"),
         &[],
     );
-    let header = assembled.stable_header.expect("header");
-    assert!(header.contains("Working directory: /sessions/abc"));
-    assert!(assembled.volatile_tail.is_none());
+    assert_eq!(assembled.stable_header.as_deref(), Some("base"));
+    let env_section = assembled
+        .runtime_context
+        .sections
+        .iter()
+        .find(|section| section.key == "environment")
+        .expect("environment runtime section");
+    assert!(env_section
+        .content
+        .contains("Working directory: /sessions/abc"));
+    assert!(assembled.volatile_context.is_none());
 }
 
 #[test]
@@ -251,31 +268,7 @@ fn import_filter_drops_stale_tails() {
 }
 
 #[test]
-fn trailing_split_preserves_fresh_tail() {
-    let user = wf_types::message::Message {
-        id: "u".into(),
-        role: wf_types::message::MessageRole::User,
-        content: wf_types::message::MessageContentValue::Text("hi".into()),
-        timestamp: 0,
-        tool_call_id: None,
-        tool_name: None,
-        tool_calls: None,
-        thinking: None,
-        thinking_signature: None,
-        metadata: None,
-    };
-    let stale = dynamic_context_message("old".into());
-    let fresh = dynamic_context_message("new".into());
-    let (filtered, trailing) =
-        split_trailing_dynamic_tail(vec![stale, user.clone(), fresh.clone()]);
-    assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].id, "u");
-    assert_eq!(trailing.len(), 1);
-    assert_eq!(trailing[0].id, fresh.id);
-}
-
-#[test]
-fn apply_inserts_header_once_and_appends_tail() {
+fn apply_inserts_header_once_without_volatile_tail() {
     let mut conversation = Vec::new();
     apply_assembled_prompt(
         &mut conversation,
@@ -283,15 +276,102 @@ fn apply_inserts_header_once_and_appends_tail() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
-            volatile_tail: Some("tail".into()),
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: Vec::new(),
         },
-        DynamicTailBearing::SeparateUserMessage,
+    );
+    assert_eq!(conversation.len(), 1);
+    assert_eq!(conversation[0].role, wf_types::message::MessageRole::System);
+    assert!(!conversation
+        .iter()
+        .any(|message| is_dynamic_context_message(message)));
+}
+
+#[test]
+fn apply_appends_runtime_context_declaration_and_supersedes_it() {
+    let runtime = RuntimeContext {
+        sections: vec![RuntimeSection {
+            key: "environment".to_string(),
+            content: "<environment>\nWorking directory: /a\n</environment>".to_string(),
+        }],
+    };
+    let mut conversation = vec![stable_system_message("header".into())];
+    apply_assembled_prompt(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: Some("header".into()),
+            prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
+            runtime_context: runtime.clone(),
+            volatile_context: None,
+            notes: Vec::new(),
+        },
     );
     assert_eq!(conversation.len(), 2);
-    assert_eq!(conversation[0].role, wf_types::message::MessageRole::System);
-    assert_eq!(conversation[1].role, wf_types::message::MessageRole::User);
-    assert!(is_dynamic_context_message(&conversation[1]));
+    assert!(is_runtime_context_message(&conversation[1]));
+    assert!(conversation[1]
+        .text_content()
+        .contains("Working directory: /a"));
+
+    // Unchanged runtime context appends nothing.
+    apply_assembled_prompt(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: Some("header".into()),
+            prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
+            runtime_context: runtime,
+            volatile_context: None,
+            notes: Vec::new(),
+        },
+    );
+    assert_eq!(conversation.len(), 2);
+
+    // Changed runtime context appends an update that names the superseded
+    // section and carries the new content; old declarations stay.
+    let updated = RuntimeContext {
+        sections: vec![RuntimeSection {
+            key: "environment".to_string(),
+            content: "<environment>\nWorking directory: /b\n</environment>".to_string(),
+        }],
+    };
+    apply_assembled_prompt(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: Some("header".into()),
+            prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
+            runtime_context: updated,
+            volatile_context: None,
+            notes: Vec::new(),
+        },
+    );
+    assert_eq!(conversation.len(), 3);
+    let update = conversation[2].text_content();
+    assert!(update.contains("superseded"));
+    assert!(update.contains("environment"));
+    assert!(update.contains("Working directory: /b"));
+    assert!(conversation[1]
+        .text_content()
+        .contains("Working directory: /a"));
+
+    // Clearing runtime context declares the previous sections unavailable.
+    apply_assembled_prompt(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: Some("header".into()),
+            prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
+            runtime_context: RuntimeContext::default(),
+            volatile_context: None,
+            notes: Vec::new(),
+        },
+    );
+    assert_eq!(conversation.len(), 4);
+    let removal = conversation[3].text_content();
+    assert!(removal.contains("Unavailable"));
+    assert!(removal.contains("environment"));
 }
 
 #[test]
@@ -303,10 +383,10 @@ fn apply_refreshes_stale_header_in_place() {
             stable_header: Some("new".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
-            volatile_tail: None,
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: Vec::new(),
         },
-        DynamicTailBearing::SeparateUserMessage,
     );
     // Replacement stamps the new hash and carries the boundary note
     // next to the header so the model can reconcile earlier history.
@@ -396,10 +476,10 @@ fn apply_replaces_notes_instead_of_accumulating() {
             stable_header: None,
             prompt_source: PromptCandidateSource::NotConfigured,
             section_fingerprints: Default::default(),
-            volatile_tail: None,
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: vec![IncrementalNote::inline(AUTHORIZATION_NOTE_KEY, "new")],
         },
-        DynamicTailBearing::SeparateUserMessage,
     );
     assert_eq!(conversation.len(), 1);
     assert_eq!(conversation[0].text_content(), "new");
@@ -418,7 +498,7 @@ fn prompt_update_detection_skips_first_assembly_and_identical_renders() {
 }
 
 #[test]
-fn keep_active_preserves_existing_header_and_still_carries_tail() {
+fn keep_active_preserves_existing_header_without_storing_tail() {
     let mut conversation = vec![stable_system_message("active".into())];
     apply_assembled_prompt_with_adoption(
         &mut conversation,
@@ -426,15 +506,17 @@ fn keep_active_preserves_existing_header_and_still_carries_tail() {
             stable_header: Some("candidate".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
-            volatile_tail: Some("tail".into()),
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: Vec::new(),
         },
-        DynamicTailBearing::SeparateUserMessage,
         HeaderAdoption::KeepActive,
     );
     assert_eq!(conversation[0].text_content(), "active");
     assert!(!conversation.iter().any(|m| is_incremental_note(m)));
-    assert!(conversation.iter().any(|m| m.text_content() == "tail"));
+    assert!(!conversation
+        .iter()
+        .any(|message| is_dynamic_context_message(message)));
     // The kept header still carries its provenance stamp.
     assert_eq!(
         conversation[0]
@@ -458,10 +540,10 @@ fn remove_active_drops_header_and_carries_removal_note() {
             stable_header: None,
             prompt_source: PromptCandidateSource::MissingTemplate,
             section_fingerprints: Default::default(),
-            volatile_tail: None,
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: Vec::new(),
         },
-        DynamicTailBearing::SeparateUserMessage,
         HeaderAdoption::RemoveActive,
     );
     assert!(!has_stable_system_message(&conversation));
@@ -484,10 +566,10 @@ fn adopt_without_candidate_never_removes_header() {
             stable_header: None,
             prompt_source: PromptCandidateSource::RenderFailed,
             section_fingerprints: Default::default(),
-            volatile_tail: None,
+            runtime_context: Default::default(),
+            volatile_context: None,
             notes: Vec::new(),
         },
-        DynamicTailBearing::SeparateUserMessage,
         HeaderAdoption::Adopt,
     );
     assert_eq!(conversation[0].text_content(), "active");
@@ -564,17 +646,44 @@ fn custom_sections_render_in_sorted_order_across_reparses() {
 }
 
 #[test]
-fn unassembled_trailing_tail_is_not_preserved_as_fresh() {
+fn trailing_volatile_tail_is_not_preserved_as_fresh() {
     let user = wf_types::message::Message::user_text("hi".to_string());
     let mut stale = wf_types::message::Message::user_text("old tail".to_string());
     stale.metadata = Some(HashMap::from([(
         "type".to_string(),
         Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
     )]));
-    let (filtered, trailing) = split_trailing_dynamic_tail(vec![user.clone(), stale]);
-    assert!(trailing.is_empty());
+    let filtered = strip_dynamic_context_messages(vec![user.clone(), stale]);
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].text_content(), "hi");
+}
+
+#[test]
+fn operational_only_requires_active_section_metadata() {
+    let candidate_sections = HashMap::from([("environment".to_string(), "hash".to_string())]);
+    let proposal = detect_prompt_update_detailed(
+        Some("legacy header"),
+        &HashMap::new(),
+        Some("<environment>new</environment>"),
+        &candidate_sections,
+        PromptCandidateSource::Present,
+    )
+    .expect("proposal");
+    assert!(
+        !proposal.operational_only,
+        "missing active section metadata must not allow silent operational sync"
+    );
+
+    let active_sections = HashMap::from([("environment".to_string(), "old".to_string())]);
+    let proposal = detect_prompt_update_detailed(
+        Some("<environment>old</environment>"),
+        &active_sections,
+        Some("<environment>new</environment>"),
+        &candidate_sections,
+        PromptCandidateSource::Present,
+    )
+    .expect("proposal");
+    assert!(proposal.operational_only);
 }
 
 #[test]

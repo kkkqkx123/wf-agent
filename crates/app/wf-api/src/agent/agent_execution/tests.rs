@@ -73,6 +73,7 @@ async fn runs_agent_loop_to_completion() {
                 checkpoint_message_interval: None,
                 compaction_engine: None,
                 compaction_engine_config: None,
+                dynamic_context: None,
             },
             AgentLoopInput {
                 message: "hi".to_string(),
@@ -161,6 +162,7 @@ async fn persisted_agent_execution_readable_after_restart() {
                 checkpoint_message_interval: None,
                 compaction_engine: None,
                 compaction_engine_config: None,
+                dynamic_context: None,
             },
             AgentLoopInput {
                 message: "hi".to_string(),
@@ -228,6 +230,7 @@ async fn streams_agent_loop_events() {
                 checkpoint_message_interval: None,
                 compaction_engine: None,
                 compaction_engine_config: None,
+                dynamic_context: None,
             },
             AgentLoopInput {
                 message: "hi".to_string(),
@@ -315,6 +318,7 @@ fn resume_config() -> AgentLoopConfig {
         checkpoint_message_interval: Some(1),
         compaction_engine: None,
         compaction_engine_config: None,
+        dynamic_context: None,
     }
 }
 

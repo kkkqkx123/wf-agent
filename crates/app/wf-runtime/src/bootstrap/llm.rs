@@ -289,15 +289,13 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
     // else the first configured profile (config order is deterministic).
     let registry = gateway.profile_registry();
     let explicit = config.default_profile_id.as_deref();
-    let chosen = explicit
-        .map(|id| Some(id.to_string()))
-        .unwrap_or_else(|| {
-            if registry.has("default") {
-                Some("default".to_string())
-            } else {
-                config.profiles.first().map(|profile| profile.id.clone())
-            }
-        });
+    let chosen = explicit.map(|id| Some(id.to_string())).unwrap_or_else(|| {
+        if registry.has("default") {
+            Some("default".to_string())
+        } else {
+            config.profiles.first().map(|profile| profile.id.clone())
+        }
+    });
     if let Some(default_id) = chosen {
         if !registry.has(&default_id) {
             return Err(crate::error::RuntimeError::Config(format!(

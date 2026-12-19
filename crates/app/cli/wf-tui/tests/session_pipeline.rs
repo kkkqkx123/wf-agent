@@ -9,7 +9,7 @@ use wf_tui::approval_overlay::ApprovalView;
 use wf_tui::footer::{Footer, FooterView};
 use wf_tui::keymap::KeymapContext;
 use wf_tui::question_overlay::QuestionView;
-use wf_tui::reducer::{SessionCommit, Phase, SessionReducer};
+use wf_tui::reducer::{Phase, SessionCommit, SessionReducer};
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::interaction::tool_approval::ToolApprovalRequestData;
 

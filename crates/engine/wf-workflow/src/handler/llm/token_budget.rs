@@ -1108,8 +1108,9 @@ pub async fn record_non_stream_usage(
     if let Some(ref tracker) = ctx.token_tracker {
         let mut tracker = tracker.lock().await;
         let completion = response.content.as_deref().unwrap_or_default();
-        let prompt_est = wf_llm::estimate_request_tokens(request);
-        let completion_est = wf_llm::estimate_tokens(completion) as u32;
+        let estimator = wf_llm::estimator_for_request(request);
+        let prompt_est = wf_llm::estimate_request_tokens_with(request, &estimator);
+        let completion_est = estimator.estimate_text(completion) as u32;
         if let Some(usage) = &response.usage {
             tracker.update_api_usage(usage);
             tracker.accumulate_estimated_usage(prompt_est, completion_est);

@@ -306,9 +306,10 @@ impl AgentIterationCoordinator {
             return;
         }
         let execution_id = entity.id().clone();
-        let prompt_est = wf_llm::estimate_request_tokens(request);
+        let estimator = wf_llm::estimator_for_request(request);
+        let prompt_est = wf_llm::estimate_request_tokens_with(request, &estimator);
         let completion_est =
-            wf_llm::estimate_tokens(&super::llm_call::text_of(&assistant_msg.content)) as u32;
+            estimator.estimate_text(&super::llm_call::text_of(&assistant_msg.content)) as u32;
         let mut conversation = entity.conversation().write().await;
         if let Some(usage) = request_usage {
             conversation.accumulate_stream_usage(usage);

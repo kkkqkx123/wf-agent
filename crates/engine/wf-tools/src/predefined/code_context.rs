@@ -385,9 +385,10 @@ pub fn code_definition_handler(
 }
 
 /// Create the async handler for the read_file_folded tool: file-system
-/// read composed with optional symbol folding. The fold gate shares the
-/// message token estimator with the compression path so threshold behavior
-/// stays consistent. Folding is explicit per call; every service failure
+/// read composed with optional symbol folding. The fold gate counts with
+/// the default token estimator, matching the default-track accounting of
+/// the compression path so threshold behavior stays consistent. Folding
+/// is explicit per call; every service failure
 /// degrades to the plain file content with a skip reason instead of a
 /// tool error.
 pub fn read_file_folded_handler(
@@ -410,7 +411,7 @@ pub fn read_file_folded_handler(
                 return Ok(serde_json::json!({ "content": text, "folded": false }));
             }
             let config = service.config();
-            if wf_llm::estimate_tokens(&text) < config.fold.min_tokens {
+            if wf_llm::TokenEstimator::default().estimate_text(&text) < config.fold.min_tokens {
                 return Ok(serde_json::json!({ "content": text, "folded": false }));
             }
             let Some(base) = service.endpoint() else {

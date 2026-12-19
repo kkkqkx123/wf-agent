@@ -21,6 +21,6 @@ pub use usage_merge::merge_usage_non_zero;
 
 pub use llm_types::llm::*;
 pub use llm_types::llm::{
-    generation, message_stream_events, model_discovery, model_info, profile,
-    provider_definition, request, response, state, tool_call_protocol, usage,
+    generation, message_stream_events, model_discovery, model_info, profile, provider_definition,
+    request, response, state, tool_call_protocol, usage,
 };

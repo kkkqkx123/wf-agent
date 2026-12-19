@@ -106,8 +106,9 @@ impl ShrinkProof {
 /// default.
 pub fn recompute_shrink_proof(call: &CompactionCall<'_>, replacement: &Replacement) -> ShrinkProof {
     let old_tokens = replacement.proof_hint.old_tokens.max(call.hot_tokens);
-    let new_tokens =
-        wf_llm::estimate_tokens(&wf_llm::extract_text_content(&replacement.summary)) as u64;
+    let new_tokens = wf_llm::TokenEstimator::default()
+        .estimate_text(&wf_llm::extract_text_content(&replacement.summary))
+        as u64;
     ShrinkProof {
         old_tokens,
         new_tokens,

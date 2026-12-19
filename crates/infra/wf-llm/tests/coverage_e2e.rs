@@ -148,12 +148,19 @@ async fn locked_protocol_conflict_is_a_hard_error_without_http() {
         .expect("register");
 
     let req = conflicting_request("p1", ToolCallProtocol::JsonWrapped);
-    let err = gateway.generate(&req, None).await.expect_err("conflict must fail");
+    let err = gateway
+        .generate(&req, None)
+        .await
+        .expect_err("conflict must fail");
     assert!(
         matches!(err, LlmError::ConfigError(_)),
         "conflict must interrupt before dispatch: {err:?}"
     );
-    assert_eq!(server.call_count(), 0, "no HTTP call on a protocol conflict");
+    assert_eq!(
+        server.call_count(),
+        0,
+        "no HTTP call on a protocol conflict"
+    );
 }
 
 #[tokio::test]

@@ -6,22 +6,20 @@
 
 ## count（估算）
 
-- `estimate_tokens(text, estimator)`：文本 token 估算。
-- `estimate_message_tokens(message)` / `estimate_messages(messages)`：消息级估算。
-- `estimate_request_tokens(request)`：请求级估算（含工具声明）。
+- `estimate_message_tokens(message)` / `estimate_messages(messages)`：消息级估算（默认估算器）；`_with` 变体接受显式估算器。
+- `estimate_request_tokens(request)`：请求级估算（含工具声明），按请求的 `token_estimation` 选择估算器。
 - `estimate_tool_declarations(tools)`：工具声明 token 估算。
 - `estimate_image_tokens`：图像 token 估算。
-- `TokenEstimator`：估算器 trait/实现。
 
 ## estimation
 
-- `estimate_tokens`：便捷入口。
-- `TokenEstimator`：可插拔估算器；配置了本地分词器时文本走分词器，否则走系数启发式。
+- `TokenEstimator`：估算器；配置了本地分词器时文本走分词器，否则走系数启发式。无进程级默认入口：纯文本用 `TokenEstimator::default().estimate_text(text)`，请求相关计数用 `estimator_for_request(request)` 派生的同一估算器，保证 prompt 与 completion 同尺。
+- `find_split_point(text, max_tokens)`：在 token 预算内切分文本；分词器能给出 token ends 时按真实 token 边界切分，否则走系数行走。当前无主线调用方，为后续按 token 预算截断的预留能力。
 - `estimate_request_tokens_detailed`：返回 token 数与实际使用的分词器 id，供诊断与展示。
 
 ## tokenizer
 
-- `Tokenizer`：同步文本分词器契约（`encode_len` / `id`）。
+- `Tokenizer`：同步文本分词器契约（`encode_len` / `encode_token_ends` / `id`）；ends 默认不可用，tiktoken 与 HF 后端可给出每 token 的结束字节偏移，HF 编码失败回退系数估算而不返回零。
 - `TokenizerSpec` / `TokenizerKind` / `TiktokenEncoding`：profile/request 上的声明式配置。
 - `resolve_tokenizer`：热路径解析，失败时告警并回退系数。
 - `resolve_tokenizer_checked`：诊断与启动校验使用，返回具体错误。

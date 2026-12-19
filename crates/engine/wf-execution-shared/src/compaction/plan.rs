@@ -230,7 +230,8 @@ pub fn sanitize_directive(raw: Option<&str>) -> Result<Option<String>, Directive
         return Ok(None);
     };
     if trimmed.chars().count() > DIRECTIVE_MAX_CHARS
-        || wf_llm::estimate_tokens(trimmed) as u64 > DIRECTIVE_MAX_EST_TOKENS
+        || wf_llm::TokenEstimator::default().estimate_text(trimmed) as u64
+            > DIRECTIVE_MAX_EST_TOKENS
     {
         return Err(DirectiveTooLong);
     }

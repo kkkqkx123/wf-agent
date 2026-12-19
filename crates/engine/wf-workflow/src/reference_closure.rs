@@ -263,12 +263,12 @@ fn validate_profile_format_compatibility(
         return;
     }
     report.errors.push(error(
-            format!("nodes.{}.config.tool_call_protocol", node.id),
-            format!(
-                "Node '{}' tool call format \"{}\" is incompatible with profile '{}' format \"{}\"",
-                node.id, node_format, profile_id, profile_format
-            ),
-        ));
+        format!("nodes.{}.config.tool_call_protocol", node.id),
+        format!(
+            "Node '{}' tool call format \"{}\" is incompatible with profile '{}' format \"{}\"",
+            node.id, node_format, profile_id, profile_format
+        ),
+    ));
 }
 
 fn check_tool_name(

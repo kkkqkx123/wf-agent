@@ -23,9 +23,8 @@ pub use llm_client::token_stream;
 pub use llm_client::TokenRecordingStream;
 pub use llm_codec::CodecRegistry;
 pub use llm_codec::{
-    apply_anthropic, apply_gemini_generation_config, apply_openai_chat,
-    apply_openai_responses, resolve_generation,
-    validate_generation,
+    apply_anthropic, apply_gemini_generation_config, apply_openai_chat, apply_openai_responses,
+    resolve_generation, validate_generation,
 };
 pub use llm_codec::{
     create_codec, AnthropicCodec, GeminiNativeCodec, LlmCodec, OpenaiChatCodec, OpenaiResponseCodec,
@@ -80,6 +79,20 @@ pub fn resolve_profile_token_estimation(
 ) -> Option<TokenEstimationConfig> {
     resolve_token_estimation(&profile.model, profile.token_estimation.as_ref())
 }
+
+/// The estimator a request's local estimates must use: its request-level
+/// `token_estimation` override (populated from the selected profile, see
+/// [`resolve_profile_token_estimation`]) resolved through
+/// [`TokenEstimator::from_config`], or the built-in defaults when absent.
+/// Prompt and completion estimates recorded on the same track derive from
+/// one estimator so calibration stays on a single scale.
+pub fn estimator_for_request(request: &llm_types::llm::LlmRequest) -> TokenEstimator {
+    request
+        .token_estimation
+        .as_ref()
+        .map(TokenEstimator::from_config)
+        .unwrap_or_default()
+}
 // Credential storage and provider-owned authentication: the gateway's
 // optional auth registry, the store contract and the OAuth/login
 // primitives hosts wire into it.
@@ -108,7 +121,7 @@ pub use llm_token::count::{
     estimate_tool_declarations, estimate_tool_declarations_with, EstimateSummary,
 };
 pub use llm_token::estimation;
-pub use llm_token::estimation::{estimate_tokens, TokenEstimator};
+pub use llm_token::estimation::TokenEstimator;
 pub use llm_token::pricing;
 pub use llm_token::pricing::{
     compute_baseline_cost, compute_cache_savings, compute_cost, CacheTokenScope, TokenCost,

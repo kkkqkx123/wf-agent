@@ -73,10 +73,7 @@ pub fn workspace_history_file(workspace_root: &std::path::Path) -> Option<PathBu
 /// Resolve the backing file for a scope. `workspace_root` is the project
 /// directory (usually the process cwd); it is ignored for the global
 /// scope. `None` when no home is discoverable.
-pub fn history_file(
-    scope: InputHistoryScope,
-    workspace_root: &std::path::Path,
-) -> Option<PathBuf> {
+pub fn history_file(scope: InputHistoryScope, workspace_root: &std::path::Path) -> Option<PathBuf> {
     match scope {
         InputHistoryScope::Global => global_history_file(),
         InputHistoryScope::Workspace => workspace_history_file(workspace_root),

@@ -213,10 +213,7 @@ mod tests {
             Some(project_dir.path()),
         );
         assert_eq!(
-            layer
-                .config
-                .input_history
-                .and_then(|cfg| cfg.scope),
+            layer.config.input_history.and_then(|cfg| cfg.scope),
             Some(crate::input_history::InputHistoryScope::Global)
         );
     }

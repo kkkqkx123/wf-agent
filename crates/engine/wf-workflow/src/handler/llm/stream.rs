@@ -191,8 +191,9 @@ pub async fn run_streaming_request(
             // Decision track: every request is estimated locally,
             // regardless of provider usage reporting.
             let completion = content_parts.concat();
-            let prompt_est = wf_llm::estimate_request_tokens(request);
-            let completion_est = wf_llm::estimate_tokens(&completion) as u32;
+            let estimator = wf_llm::estimator_for_request(request);
+            let prompt_est = wf_llm::estimate_request_tokens_with(request, &estimator);
+            let completion_est = estimator.estimate_text(&completion) as u32;
             if !stream_usage_seen {
                 // Cost track fallback: the provider streamed no
                 // usage; the history entry carries the estimated

@@ -5,9 +5,7 @@
 use wf_llm::http_mock::{MockRequest, MockResponse, MockServer};
 use wf_llm::LlmError;
 use wf_llm::LlmGateway;
-use wf_types::llm::{
-    LlmFormat, LlmProfile, LlmRequest, ToolCallProtocol, ToolCallProtocolConfig,
-};
+use wf_types::llm::{LlmFormat, LlmProfile, LlmRequest, ToolCallProtocol, ToolCallProtocolConfig};
 use wf_types::message::{Message, MessageContentValue, MessageRole};
 use wf_types::tool::Tool;
 
@@ -200,7 +198,11 @@ async fn locked_format_conflict_is_a_hard_error() {
         matches!(err, LlmError::ConfigError(_)),
         "a locked protocol conflict must interrupt: {err:?}"
     );
-    assert_eq!(server.call_count(), 0, "no HTTP when the conflict is rejected");
+    assert_eq!(
+        server.call_count(),
+        0,
+        "no HTTP when the conflict is rejected"
+    );
 }
 
 #[tokio::test]

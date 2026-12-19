@@ -377,5 +377,4 @@ mod tests {
         );
         assert!(validate_llm_profile(&headed).is_err());
     }
-
 }

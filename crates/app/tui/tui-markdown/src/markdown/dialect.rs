@@ -89,5 +89,4 @@ mod tests {
         assert!(has_reference_definition("[l]: https://x.test\n"));
         assert!(!has_reference_definition("plain **bold** text\n"));
     }
-
 }

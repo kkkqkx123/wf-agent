@@ -144,6 +144,16 @@ impl<'a> WorkflowHost<'a> {
         exec_ctx = exec_ctx.with_hierarchy_manager(entity.hierarchy_manager());
         exec_ctx.variables = entity.variables().clone();
         exec_ctx = self.wire(exec_ctx);
+        // Workflow prompt-update asks share the direct path's
+        // persisted confirmation flow (one record shape, one event,
+        // one timeout rule); the config snapshot carries the
+        // compression knobs into node contexts.
+        if let Some(config) = ctx.prompt_update.clone() {
+            exec_ctx = exec_ctx.with_prompt_update_config(config);
+        }
+        exec_ctx = exec_ctx.with_prompt_update_handler(Some(Arc::new(
+            crate::agent::composition::PersistedPromptUpdateHandler::new(ctx),
+        )));
         if exec_ctx.tool_approval_handler.is_none() && exec_ctx.tool_approval_options.is_none() {
             if let Some(wiring) = crate::workflow::tool_approval_handler::host_tool_approval(
                 ctx,

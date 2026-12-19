@@ -107,6 +107,8 @@ impl WorkflowCoordinator {
         ctx.middleware_chain = self.ctx.middleware_chain.clone();
         ctx.tool_approval_handler = self.ctx.tool_approval_handler.clone();
         ctx.tool_approval_options = self.ctx.tool_approval_options.clone();
+        ctx.prompt_update_handler = self.ctx.prompt_update_handler.clone();
+        ctx.prompt_update_config = self.ctx.prompt_update_config.clone();
         ctx.fork_registries = self.ctx.fork_registries.clone();
         ctx.signal_bus = self.ctx.signal_bus.clone();
         // Carry the owning execution's resolved budgets so a TRIGGER

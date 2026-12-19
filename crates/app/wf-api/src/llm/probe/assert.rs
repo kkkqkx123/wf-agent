@@ -190,8 +190,10 @@ fn parse_op<'a>(input: &'a str, line: &str) -> Result<(Op, &'a str), AssertSynta
         other => {
             return Err(syntax(
                 line,
-                &format!("unknown operator '{other}'; expected ==, !=, contains, matches, exists or a comparison"),
-            ))
+                &format!(
+                    "unknown operator '{other}'; expected ==, !=, contains, matches, exists or a comparison"
+                ),
+            ));
         }
     };
     if op == Op::Exists && !rest.trim().is_empty() {

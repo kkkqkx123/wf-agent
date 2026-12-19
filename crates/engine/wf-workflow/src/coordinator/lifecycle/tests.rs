@@ -121,6 +121,7 @@ async fn test_execute_then_resume() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
 
     let first = lifecycle
@@ -215,6 +216,7 @@ async fn test_checkpoints_disabled_execution_skips_checkpointing() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
 
     let output = lifecycle
@@ -317,6 +319,7 @@ async fn test_workflow_hooks_publish_events_per_node() {
         input: None,
         hooks,
         variables: None,
+        prompt_update_handler: None,
     };
 
     let output = lifecycle
@@ -465,6 +468,7 @@ async fn test_workflow_scope_and_error_hooks_fire() {
         input: None,
         hooks,
         variables: None,
+        prompt_update_handler: None,
     };
 
     let result = lifecycle.execute_workflow(params).await;
@@ -553,6 +557,7 @@ async fn test_max_execution_timeout_interrupts_workflow() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
 
     let err = lifecycle
@@ -626,6 +631,7 @@ async fn test_before_node_checkpoint_persisted() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
 
     lifecycle
@@ -705,6 +711,7 @@ async fn test_hook_opt_in_forces_checkpoint_under_triggerless_strategy() {
             input: None,
             hooks,
             variables: None,
+            prompt_update_handler: None,
         }
     }
 
@@ -851,6 +858,7 @@ async fn test_node_force_flags_checkpoint_under_triggerless_strategy() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         }
     }
 
@@ -998,6 +1006,7 @@ async fn test_node_checkpoint_config_skips_disabled_node_snapshots() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
 
     lifecycle
@@ -1075,6 +1084,7 @@ async fn test_resume_from_before_node_checkpoint() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
     lifecycle
         .execute_workflow(params)
@@ -1166,6 +1176,7 @@ async fn test_resume_from_before_node_checkpoint_reruns_incomplete_node() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
     lifecycle
         .execute_workflow(params)

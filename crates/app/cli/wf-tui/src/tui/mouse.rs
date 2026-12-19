@@ -174,11 +174,11 @@ impl TuiApp {
         if !self.modals.is_empty() {
             return true;
         }
-        if self
-            .sessions
-            .active()
-            .is_some_and(|session| session.approval_active() || session.footer.question.is_some())
-        {
+        if self.sessions.active().is_some_and(|session| {
+            session.approval_active()
+                || session.footer.question.is_some()
+                || session.footer.prompt_update.is_some()
+        }) {
             return true;
         }
         matches!(

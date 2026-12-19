@@ -10,11 +10,12 @@
 - `estimate_request_tokens(request)`：请求级估算（含工具声明），按请求的 `token_estimation` 选择估算器。
 - `estimate_tool_declarations(tools)`：工具声明 token 估算。
 - `estimate_image_tokens`：图像 token 估算。
+- `TokenCountResult`：一次请求计数的数值与来源。`source` 三层各一值（`provider` / `local_tokenizer` / `local_heuristic`），命中本地分词器时同时带 `tokenizer_id`；`raw` 只是 provider 响应载荷，不再兼任来源判据。来源在 llm-suite-client 的回退判定处一次定死：有计数端点走接口且失败向上抛错，无端点才本地回退并如实标记（mock 客户端同理标记本地层）。预检精化（`refine_request_estimate`）是全仓唯一允许在决策路径调用 provider 计数的点：只喂警告事件、永不阻塞请求，失败保留本地值并标记本地来源。
 
 ## estimation
 
 - `TokenEstimator`：估算器；配置了本地分词器时文本走分词器，否则走系数启发式。无进程级默认入口：纯文本用 `TokenEstimator::default().estimate_text(text)`，请求相关计数用 `estimator_for_request(request)` 派生的同一估算器，保证 prompt 与 completion 同尺。
-- `find_split_point(text, max_tokens)`：在 token 预算内切分文本；分词器能给出 token ends 时按真实 token 边界切分，否则走系数行走。当前无主线调用方，为后续按 token 预算截断的预留能力。
+- `find_split_point(text, max_tokens)`：在 token 预算内切分文本；分词器能给出 token ends 时按真实 token 边界切分，否则走系数行走。当前无主线调用方。准入规则：只有以 token 为预算单位对文本切分的需求才可接入，且必须用会话冻结的估算器调用；字节、行、字符与 UI 呈现截断不在改造范围。
 - `estimate_request_tokens_detailed`：返回 token 数与实际使用的分词器 id，供诊断与展示。
 
 ## tokenizer
@@ -27,6 +28,7 @@
 - 后端由 feature 控制：`tokenizer-tiktoken`（OpenAI BPE）、`tokenizer-hf`（本地 `tokenizer.json`）。
 - 解析结果按规范化 spec 进程内缓存；HF 缓存键包含路径、文件大小与修改时间。
 - 模型默认映射由 `wf-llm-catalog` 提供，当前只覆盖 OpenAI 系列；未知模型保持启发式。
+- 启动校验（wf-runtime）：显式规格在启动组装期 checked 解析，后端未编译或文件不可加载直接终止启动并指明 profile；自动映射的失败保持 best-effort，告警后回退启发式。config 层只验文件存在、普通文件与大小，加载责任归启动校验。
 
 ## pricing（成本计算）
 
@@ -51,6 +53,8 @@
 
 ## 语义约定
 
+- **三层职责**：provider 计量（响应 usage 与计数接口）是事后实际用量与计费的权威，不进每轮决策热路径；本地分词器是与目标模型同源时文本计量的本地精确值与 token 边界依据，但不冒充请求总量精确（结构开销仍由系数计量）；启发式估算是任何时刻可用的同步兜底与结构开销的唯一定量来源，不用于计费。决策轨（准入、上下文预算、压缩触发、截断）只用本地计量；计费轨 provider usage 优先，估算回退必须带 estimated 标记端到端；校准偏置（实际减估算的 EWMA）是 provider 数进入决策轨的唯一通道。
+- **同尺与会话冻结**：任何比较、减法与预算判断两边必须出自同一估算器。一个会话冻结一个估算器（agent 在 loop 入口按 profile 解析、workflow 在消息上下文窗口建立时按节点请求解析），冻结配置存入会话/数组的 compaction 状态随检查点持久化；模型在轮边界切换并重新冻结时，用存储消息同步重算热值与块尺寸，持久化尺寸不按新尺度重新解释。压缩账本（块尺寸、热估算、稳定投影、计划成本、写回计数与 shrink proof 两侧）全程走冻结估算器；`CompactionCall.hot_tokens` 是已校准的本地估算热值，不是 billed 累计。无模型上下文的纯闸门（directive 长度、文件/工具结果折叠门槛）列为默认轨豁免：只计数、不与模型窗口比较。
 - **双计数视图**：同时保留 provider 原始计数（prompt/completion/reported_total）与
   归一化计数（input/output/total），reported_total 仅用于对账。
 - **缓存 token 归属**：Anthropic 风格（缓存创建成本存在）时 prompt_tokens 不含缓存

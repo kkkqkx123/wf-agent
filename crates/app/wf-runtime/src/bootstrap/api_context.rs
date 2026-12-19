@@ -65,6 +65,7 @@ impl Runtime {
             // through the persisted interaction flow (the library default
             // without a handler stays auto-approve).
             ctx = ctx.with_tool_approval(self.tool_approval.clone());
+            ctx = ctx.with_prompt_update(self.prompt_update.clone());
             // Apply the resolved limits so executions launched through this
             // context seed node/total budgets from `execution_defaults`.
             ctx = ctx.with_execution_limits(self.limits.clone());

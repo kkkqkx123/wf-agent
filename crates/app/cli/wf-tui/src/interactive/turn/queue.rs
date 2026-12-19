@@ -197,6 +197,19 @@ impl InteractiveController {
                                     }
                                     Err(_) => continue,
                                 }
+                            } else if kind == "prompt_update" {
+                                let request =
+                                    item.get("request_data").cloned().unwrap_or(item.clone());
+                                if tx
+                                    .send(InteractiveEvent::PromptUpdateRequested {
+                                        interaction_id: id,
+                                        request,
+                                    })
+                                    .is_err()
+                                {
+                                    closed = true;
+                                    break;
+                                }
                             } else {
                                 let request =
                                     item.get("request_data").cloned().unwrap_or(item.clone());
@@ -267,6 +280,21 @@ impl InteractiveController {
                         tui_terminal::terminal::state::ProgramStatusKind::Question,
                     );
                     self.footer.present(crate::footer::FooterView::Question);
+                }
+                InteractiveEvent::PromptUpdateRequested {
+                    interaction_id,
+                    request,
+                } => {
+                    self.footer.prompt_update = Some(
+                        crate::prompt_update_overlay::PromptUpdateView::from_request(
+                            interaction_id,
+                            &request,
+                        ),
+                    );
+                    self.note_blocker_opened(
+                        tui_terminal::terminal::state::ProgramStatusKind::Question,
+                    );
+                    self.footer.present(crate::footer::FooterView::PromptUpdate);
                 }
                 InteractiveEvent::TurnEvent(event) => self.handle_turn_event(event),
                 InteractiveEvent::TreeTurnDelta { session_id, text } => {

@@ -406,7 +406,8 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     let bias = tracker.calibration_bias();
     let limits =
         wf_execution_shared::resolve_effective_compaction_limits(ctx.compaction_limits.clone());
-    let stable = wf_execution_shared::stable_projection(&active);
+    let estimator = crate::message_context::context_estimator(&ctx.variables, context_id);
+    let stable = wf_execution_shared::stable_projection(&active, &estimator);
     let estimated = wf_execution_shared::writer_hot(stable, bias);
     let version = crate::message_context::array_version(&ctx.variables, context_id);
     let version_guard =
@@ -430,6 +431,8 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
     let engine =
         crate::handler::llm::token_budget::engine_or_builtin(ctx.compaction_engine.as_ref());
     let cancel = ctx.cancellation.clone().unwrap_or_default();
+    let token_estimation =
+        crate::message_context::compaction_state(&ctx.variables, context_id).token_estimation;
     let inputs = crate::handler::llm::token_budget::ArrayPlanInputs {
         variables: &ctx.variables,
         execution_id: &ctx.execution_id,
@@ -437,6 +440,7 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         context_limit,
         version,
         limits: &limits,
+        token_estimation: token_estimation.clone(),
     };
     let Some((plan_items, plan_aggressive, plan_directive)) =
         crate::handler::llm::token_budget::prepare_array_plan(
@@ -462,6 +466,7 @@ async fn maybe_emit_trigger_writer_compaction(ctx: &TriggerContext, context_id: 
         messages: &active,
         plan: &plan_items,
         directive: &plan_directive,
+        token_estimation: token_estimation.as_ref(),
         execution_id: &ctx.execution_id,
         agent_loop_id: None,
         static_defs: &ctx.hook_definitions,

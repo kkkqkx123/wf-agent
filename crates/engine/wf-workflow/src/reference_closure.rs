@@ -262,6 +262,18 @@ fn validate_profile_format_compatibility(
     if node_format == *profile_format {
         return;
     }
+    if crate::protocol_consistency::is_json_tool_call_format(&node_format)
+        && crate::protocol_consistency::is_json_tool_call_format(profile_format)
+    {
+        report.warnings.push(error(
+            format!("nodes.{}.config.tool_call_protocol", node.id),
+            format!(
+                "Node '{}' tool call format \"{}\" differs from profile '{}' format \"{}\" within the JSON family",
+                node.id, node_format, profile_id, profile_format
+            ),
+        ));
+        return;
+    }
     report.errors.push(error(
         format!("nodes.{}.config.tool_call_protocol", node.id),
         format!(

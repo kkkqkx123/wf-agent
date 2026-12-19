@@ -6,8 +6,8 @@ use super::keys::{
     KEY_COMPRESSION_ERROR, KEY_COMPRESSION_RUN_ID, KEY_CURRENT_VERSION, KEY_DEGRADED,
     KEY_DEGRADED_DROPPED, KEY_DIRECTIVE, KEY_DISCARD_REASON, KEY_FORCED, KEY_MESSAGES,
     KEY_MESSAGE_COUNT, KEY_NO_TAKER, KEY_PLAN, KEY_STILL_OVER_BUDGET, KEY_TAIL_KEEP,
-    KEY_TARGET_CONTEXT_ID, KEY_TOKENS_AFTER, KEY_TOKENS_USED, KEY_TOKEN_LIMIT,
-    KEY_USAGE_PERCENTAGE, KEY_WRITEBACK_OPERATION,
+    KEY_TARGET_CONTEXT_ID, KEY_TOKENS_AFTER, KEY_TOKENS_USED, KEY_TOKEN_ESTIMATION,
+    KEY_TOKEN_LIMIT, KEY_USAGE_PERCENTAGE, KEY_WRITEBACK_OPERATION,
 };
 
 /// Error returned when an event cannot be parsed into a typed metadata
@@ -64,6 +64,9 @@ pub struct ContextCompressionRequestedMeta {
     /// Request-level instruction; empty when the suggestion carried none
     /// and on old events predating the key.
     pub directive: String,
+    /// Token-estimation config frozen by the emitter; present on routed
+    /// handoffs that carry it, `None` on audit copies and old events.
+    pub token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
 }
 
 /// Typed metadata of a [`EventType::ContextCompressionCompleted`] event.
@@ -248,6 +251,9 @@ impl TryFrom<&BaseEvent> for ContextCompressionRequestedMeta {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string(),
+            token_estimation: meta
+                .get(KEY_TOKEN_ESTIMATION)
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
         })
     }
 }

@@ -19,7 +19,8 @@ pub use tui_clock::clock;
 pub use tui_components::{
     approval_overlay, bottom_pane, composer, confirm_modal, context_sidebar, file_selection,
     file_viewer, footer, header, help_modal, mention, modal, model_picker, overlay, panels,
-    password_modal, prompt_modal, question_overlay, queue, select, tab_bar, transcript,
+    password_modal, prompt_modal, prompt_update_overlay, question_overlay, queue, select, tab_bar,
+    transcript,
 };
 pub use tui_core::{
     anchor, copy, event_dispatch, events, frame_metrics, framer, keymap, panel_select, panel_wrap,

@@ -21,6 +21,7 @@ pub mod overlay;
 pub mod panels;
 pub mod password_modal;
 pub mod prompt_modal;
+pub mod prompt_update_overlay;
 pub mod property_list;
 pub mod question_overlay;
 pub mod queue;

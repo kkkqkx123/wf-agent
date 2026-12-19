@@ -37,6 +37,7 @@ use crate::composer::Composer;
 use crate::panels::{
     AuthPanel, CommandPalette, MentionPanel, ModelPanel, QueuedPanel, SkillPanel, WorkflowPanel,
 };
+use crate::prompt_update_overlay::PromptUpdateView;
 use crate::question_overlay::QuestionView;
 use crate::transcript::Role;
 use tui_core::reducer::{Phase, UsageMeta};
@@ -51,6 +52,7 @@ pub const FOOTER_BASE_HEIGHT: u16 = 3;
 pub const PANEL_MAIN_HEIGHT: u16 = 16;
 pub const PERMISSION_MAIN_HEIGHT: u16 = 12;
 pub const QUESTION_MAIN_HEIGHT: u16 = 14;
+pub const PROMPT_UPDATE_MAIN_HEIGHT: u16 = 10;
 
 /// Minimum height of the composer input line drawn below the footer.
 pub const COMPOSER_MIN_HEIGHT: u16 = 1;
@@ -87,6 +89,9 @@ pub enum FooterView {
     Permission,
     /// Follow-up question (blocking; keys go to the question view).
     Question,
+    /// Prompt-update confirmation (blocking; keys go to the
+    /// prompt-update view).
+    PromptUpdate,
 }
 
 /// Route inside the prompt view.
@@ -170,6 +175,9 @@ pub struct Footer {
     pub approval: Option<ApprovalView>,
     /// Pending follow-up question (rendered while `FooterView::Question`).
     pub question: Option<QuestionView>,
+    /// Pending prompt-update confirmation (rendered while
+    /// `FooterView::PromptUpdate`).
+    pub prompt_update: Option<PromptUpdateView>,
     /// Injected millisecond clock (spinner / notice expiry).
     now_ms: u64,
     /// Performance tier marker shown in the status line (no digest impact).
@@ -186,6 +194,7 @@ impl Default for Footer {
             panel: None,
             approval: None,
             question: None,
+            prompt_update: None,
             now_ms: 0,
             tier_label: None,
         }
@@ -217,6 +226,7 @@ impl Footer {
             // Returning to the prompt view drops any blocking view state.
             self.approval = None;
             self.question = None;
+            self.prompt_update = None;
         }
     }
 
@@ -254,6 +264,7 @@ impl Footer {
             (FooterView::Prompt, _) => PANEL_MAIN_HEIGHT,
             (FooterView::Permission, _) => PERMISSION_MAIN_HEIGHT,
             (FooterView::Question, _) => QUESTION_MAIN_HEIGHT,
+            (FooterView::PromptUpdate, _) => PROMPT_UPDATE_MAIN_HEIGHT,
         };
         FOOTER_BASE_HEIGHT + main
     }
@@ -276,6 +287,7 @@ impl Footer {
         match self.view {
             FooterView::Permission => KeymapContext::Approval,
             FooterView::Question => KeymapContext::Question,
+            FooterView::PromptUpdate => KeymapContext::PromptUpdate,
             FooterView::Prompt => match self.route {
                 FooterRoute::Composer | FooterRoute::Command => KeymapContext::Composer,
                 FooterRoute::Model
@@ -371,6 +383,13 @@ impl Footer {
             (FooterView::Question, _) => {
                 if let Some(question) = &self.question {
                     let lines = question.render_lines(usize::from(area.width.max(1)));
+                    render_rows(area, buf, &lines, theme, Role::Accent);
+                }
+            }
+            (FooterView::PromptUpdate, _) => {
+                if let Some(view) = &self.prompt_update {
+                    let lines =
+                        view.render_lines(usize::from(area.width.max(1)), usize::from(area.height));
                     render_rows(area, buf, &lines, theme, Role::Accent);
                 }
             }
@@ -853,6 +872,11 @@ mod tests {
             footer.apply_height(),
             FOOTER_BASE_HEIGHT + QUESTION_MAIN_HEIGHT
         );
+        footer.present(FooterView::PromptUpdate);
+        assert_eq!(
+            footer.apply_height(),
+            FOOTER_BASE_HEIGHT + PROMPT_UPDATE_MAIN_HEIGHT
+        );
     }
 
     #[test]
@@ -897,6 +921,17 @@ mod tests {
         assert_eq!(footer.keymap_context(), KeymapContext::Approval);
         footer.present(FooterView::Question);
         assert_eq!(footer.keymap_context(), KeymapContext::Question);
+        footer.present(FooterView::PromptUpdate);
+        assert_eq!(footer.keymap_context(), KeymapContext::PromptUpdate);
+        // Returning to the prompt view drops the blocking view state.
+        footer.prompt_update = Some(
+            crate::prompt_update_overlay::PromptUpdateView::from_request(
+                "ui-9",
+                &serde_json::json!({}),
+            ),
+        );
+        footer.present(FooterView::Prompt);
+        assert!(footer.prompt_update.is_none());
     }
 
     #[test]

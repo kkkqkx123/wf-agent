@@ -72,7 +72,7 @@ pub(super) async fn resolve_target(
                 Err(err) => {
                     return Err(ApiError::Validation(format!(
                         "credential resolution failed: {err}"
-                    )))
+                    )));
                 }
             }
         }

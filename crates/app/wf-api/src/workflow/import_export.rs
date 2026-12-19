@@ -82,7 +82,7 @@ pub async fn import_workflows(
         _ => {
             return Err(crate::ApiError::Validation(
                 "expected a JSON object or array".into(),
-            ))
+            ));
         }
     }
     Ok(ids)

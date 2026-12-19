@@ -240,6 +240,7 @@ pub fn parse_context(name: Option<&str>) -> Option<KeymapContext> {
             "panel" => KeymapContext::Panel,
             "approval" => KeymapContext::Approval,
             "question" => KeymapContext::Question,
+            "prompt_update" => KeymapContext::PromptUpdate,
             _ => return None,
         },
     )
@@ -287,6 +288,12 @@ pub enum KeyAction {
     /// Deny this tool call only; later calls ask again.
     DenyOnce,
     Deny,
+    /// Apply the candidate system prompt in the prompt-update view.
+    Apply,
+    /// Keep the active system prompt in the prompt-update view.
+    Defer,
+    /// Toggle the full-screen diff viewer in the prompt-update view.
+    ToggleDiff,
     /// Pick the n-th option in the question view (1..=9).
     Pick(u8),
     /// Open a new chat session tab.
@@ -335,6 +342,8 @@ pub enum KeymapContext {
     Approval,
     /// Follow-up question view (captures keys while active).
     Question,
+    /// Prompt-update confirmation view (captures keys while active).
+    PromptUpdate,
 }
 
 /// A `(context → key → command)` resolution table with global fallback.
@@ -555,6 +564,7 @@ mod tests {
             KeymapContext::Panel,
             KeymapContext::Approval,
             KeymapContext::Question,
+            KeymapContext::PromptUpdate,
         ] {
             assert_eq!(
                 km.resolve_action(ctx, Key::ctrl(CKey::Char('q'))),
@@ -702,6 +712,37 @@ mod tests {
         assert_eq!(
             km.resolve_action(ctx, Key::plain(CKey::Char('0'))),
             Option::None
+        );
+    }
+
+    #[test]
+    fn prompt_update_offers_apply_defer_and_diff_keys() {
+        let km = Keymap::new();
+        let ctx = KeymapContext::PromptUpdate;
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Char('y'))),
+            Some(KeyAction::Apply)
+        );
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Enter)),
+            Some(KeyAction::Apply)
+        );
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Char('n'))),
+            Some(KeyAction::Defer)
+        );
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Esc)),
+            Some(KeyAction::Defer)
+        );
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Char('d'))),
+            Some(KeyAction::ToggleDiff)
+        );
+        // Digits feed no picks here; the question bindings must not leak.
+        assert_eq!(
+            km.resolve_action(ctx, Key::plain(CKey::Char('1'))),
+            Option::<KeyAction>::None
         );
     }
 

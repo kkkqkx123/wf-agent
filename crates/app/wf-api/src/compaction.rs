@@ -128,13 +128,14 @@ async fn drive_manual_view_signal(
     engine: String,
 ) -> ApiResult<CompactResult> {
     use wf_execution_shared::context_store::CompressionSettleOutcome;
-    let (version, hot, context_limit, snapshot) = {
+    let (version, hot, context_limit, snapshot, token_estimation) = {
         let conversation = entity.conversation().read().await;
         (
             conversation.conversation_version(),
             conversation.view_token_estimate(),
             conversation.context_limit(),
             conversation.view_messages(),
+            conversation.compaction_state().token_estimation.clone(),
         )
     };
     let items = plan.items;
@@ -154,6 +155,7 @@ async fn drive_manual_view_signal(
         messages: &snapshot,
         plan: &items,
         directive: &directive,
+        token_estimation: token_estimation.as_ref(),
         execution_id: entity.id(),
         agent_loop_id: Some(entity.id()),
         static_defs: &[],

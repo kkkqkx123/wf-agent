@@ -196,17 +196,22 @@ pub fn merge_compressed_with_tail(
 /// the same suffix rule: zero budget or fitting input keeps everything,
 /// otherwise the largest fitting suffix, always keeping at least one
 /// message so the current turn can still run.
-pub fn fitting_tail_len(messages: &[Message], limit: u64) -> usize {
+pub fn fitting_tail_len(
+    messages: &[Message],
+    limit: u64,
+    estimator: &wf_llm::TokenEstimator,
+) -> usize {
     if messages.is_empty() || limit == 0 {
         return messages.len();
     }
-    if wf_llm::count::estimate_messages(messages) as u64 <= limit {
+    if wf_llm::count::estimate_messages_with(messages, estimator) as u64 <= limit {
         return messages.len();
     }
     let mut used = 0u64;
     let mut kept = 0usize;
     for message in messages.iter().rev() {
-        used = used.saturating_add(wf_llm::count::estimate_message_tokens(message) as u64);
+        used = used
+            .saturating_add(wf_llm::count::estimate_message_tokens_with(message, estimator) as u64);
         if used > limit {
             break;
         }
@@ -219,11 +224,15 @@ pub fn fitting_tail_len(messages: &[Message], limit: u64) -> usize {
 /// per-request budget. History stays intact at the caller; only the
 /// returned request narrows. Thin wrapper over `fitting_tail_len` so
 /// chat and tree share one suffix rule instead of two reverse loops.
-pub fn truncate_to_budget(messages: Vec<Message>, limit: u64) -> (Vec<Message>, usize) {
+pub fn truncate_to_budget(
+    messages: Vec<Message>,
+    limit: u64,
+    estimator: &wf_llm::TokenEstimator,
+) -> (Vec<Message>, usize) {
     if limit == 0 || messages.is_empty() {
         return (messages, 0);
     }
-    let kept = fitting_tail_len(&messages, limit);
+    let kept = fitting_tail_len(&messages, limit, estimator);
     let dropped = messages.len().saturating_sub(kept);
     if dropped == 0 {
         return (messages, 0);
@@ -413,12 +422,20 @@ mod tests {
             msg(MessageRole::User, "second message here"),
             msg(MessageRole::User, "third message here"),
         ];
-        assert_eq!(fitting_tail_len(&[], 10), 0);
-        assert_eq!(fitting_tail_len(&base, 0), base.len());
-        let (kept, dropped) = truncate_to_budget(base.clone(), 1);
+        assert_eq!(
+            fitting_tail_len(&[], 10, &wf_llm::TokenEstimator::default()),
+            0
+        );
+        assert_eq!(
+            fitting_tail_len(&base, 0, &wf_llm::TokenEstimator::default()),
+            base.len()
+        );
+        let (kept, dropped) =
+            truncate_to_budget(base.clone(), 1, &wf_llm::TokenEstimator::default());
         assert_eq!(kept.len(), 1);
         assert_eq!(dropped, 2);
-        let (kept, dropped) = truncate_to_budget(base.clone(), 0);
+        let (kept, dropped) =
+            truncate_to_budget(base.clone(), 0, &wf_llm::TokenEstimator::default());
         assert_eq!(kept.len(), base.len());
         assert_eq!(dropped, 0);
     }

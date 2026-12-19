@@ -26,6 +26,12 @@ pub struct DynamicContextConfig {
     pub include_workflows: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_environment_info: Option<bool>,
+    /// Include project instruction files (`AGENTS.md` chain from the
+    /// global config directory and the execution workdir ancestors) as
+    /// one `project_instructions` section of the stable header. Opt-in:
+    /// `None`/false keeps the historical header composition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_project_instructions: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_sections: Option<std::collections::HashMap<String, String>>,
 }

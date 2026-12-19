@@ -172,6 +172,10 @@ pub(crate) struct ArrayPlanInputs<'a> {
     pub version: u64,
     /// Array shaping limits.
     pub limits: &'a wf_types::config::limits::CompactionLimits,
+    /// Token-estimation config frozen for this array (from the node
+    /// request on reader paths, from the stored compaction state on
+    /// writer paths). Every plan count derives its estimator from it.
+    pub token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
 }
 
 /// Engine decision for one named array over variable-map state.
@@ -211,6 +215,11 @@ async fn plan_with_engine_on_variables(
     let state = message_context::compaction_state(variables, context_id);
     let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
     let fold_anchors = message_context::context_anchors(variables, context_id);
+    let estimator = inputs
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
     let call = wf_execution_shared::CompactionCall {
         execution_id,
         messages: &active,
@@ -221,6 +230,7 @@ async fn plan_with_engine_on_variables(
         state: &state,
         limits,
         hot_tokens: hot,
+        estimator: &estimator,
         window_tokens: window,
         context_limit,
         version,
@@ -317,8 +327,11 @@ fn build_compact_plan(
     let active_seq_list = message_context::active_seqs(variables, context_id);
     let state = message_context::compaction_state(variables, context_id);
     let view = message_context::synthetic_view_for_active(&active, &active_seq_list, &state);
+    // The stored frozen scale (prepare_array_plan froze the inputs
+    // config before planning), read back through the shared accessor.
+    let estimator = message_context::context_estimator(variables, context_id);
     let plan = wf_execution_shared::build_plan(
-        &state, &view, &active, &history, &seqs, hot, limits, aggressive,
+        &state, &view, &active, &history, &seqs, hot, limits, aggressive, &estimator,
     );
     if plan.is_empty() {
         return None;
@@ -377,12 +390,18 @@ fn finalize_decided_plan(
         record_plan_capped_shared(metrics);
     }
     if legacy {
+        let estimator = inputs
+            .token_estimation
+            .as_ref()
+            .map(wf_llm::TokenEstimator::from_config)
+            .unwrap_or_default();
         let fallback = wf_execution_shared::forced_stateless_plan(
             context_messages,
             estimated,
             context_limit,
             limits,
             version,
+            &estimator,
         );
         message_context::set_pending_compaction(variables, context_id, Vec::new(), drops);
         (fallback, aggressive, directive)
@@ -412,6 +431,14 @@ pub(crate) async fn prepare_array_plan(
     if wf_execution_shared::unknown_window_holds(window, false) {
         return None;
     }
+    // Window establishment freezes the estimator scale for the array
+    // (a changed config recomputes sizes from storage), then sync and
+    // planning measure on that frozen scale.
+    message_context::freeze_context_estimator(
+        variables,
+        context_id,
+        inputs.token_estimation.as_ref(),
+    );
     message_context::sync_array_blocks(variables, context_id, window, limits);
     let decided = plan_with_engine_on_variables(inputs, engine, hot, window, cancel).await?;
     Some(finalize_decided_plan(
@@ -502,11 +529,15 @@ pub async fn emit_token_usage_events(
     // dynamic overhead beyond the read array applies to every declared
     // target, and the bias synthesis stays on the shared helper so agent
     // and workflow emitters agree on the full hot formula.
-    let request_estimate = u64::from(wf_llm::estimate_request_tokens(request));
-    let read_stable = wf_execution_shared::stable_projection(&message_context::get_context(
-        &ctx.variables,
-        read_context_id(config),
-    ));
+    // One estimator for the whole emission: the request estimate and
+    // every stable projection it is subtracted from share the scale the
+    // request itself was assembled with.
+    let estimator = wf_llm::estimator_for_request(request);
+    let request_estimate = u64::from(wf_llm::estimate_request_tokens_with(request, &estimator));
+    let read_stable = wf_execution_shared::stable_projection(
+        &message_context::get_context(&ctx.variables, read_context_id(config)),
+        &estimator,
+    );
     let bias = tracker.calibration_bias();
     for context_id in declared_contexts(config) {
         let context_messages = message_context::get_context(&ctx.variables, &context_id);
@@ -514,7 +545,7 @@ pub async fn emit_token_usage_events(
             // No named array to compress: nothing to write back to.
             continue;
         }
-        let stable = wf_execution_shared::stable_projection(&context_messages);
+        let stable = wf_execution_shared::stable_projection(&context_messages, &estimator);
         let estimated =
             wf_execution_shared::reader_hot(stable, request_estimate, read_stable, bias);
         let version = message_context::array_version(&ctx.variables, &context_id);
@@ -542,6 +573,7 @@ pub async fn emit_token_usage_events(
             context_limit,
             version,
             limits: &limits,
+            token_estimation: request.token_estimation.clone(),
         };
         let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
             &inputs,
@@ -566,6 +598,7 @@ pub async fn emit_token_usage_events(
                 messages: &context_messages,
                 plan: &stateless_plan,
                 directive: &plan_directive,
+                token_estimation: request.token_estimation.as_ref(),
                 execution_id: &ctx.execution_id,
                 agent_loop_id: None,
                 static_defs: &ctx.hook_definitions,
@@ -659,7 +692,10 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
         if context_messages.is_empty() {
             continue;
         }
-        let stable = wf_execution_shared::stable_projection(&context_messages);
+        // Writers carry no request: the scale is the one the array
+        // froze at its last reader-side window establishment.
+        let estimator = message_context::context_estimator(&ctx.variables, context_id);
+        let stable = wf_execution_shared::stable_projection(&context_messages, &estimator);
         let estimated = wf_execution_shared::writer_hot(stable, bias);
         let version = message_context::array_version(&ctx.variables, context_id);
         let version_guard =
@@ -677,6 +713,8 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
         let window = message_context::window_for_limit(context_limit);
         let engine = engine_for_ctx(ctx);
         let cancel = ctx.cancellation.clone().unwrap_or_default();
+        let token_estimation =
+            message_context::compaction_state(&ctx.variables, context_id).token_estimation;
         let inputs = ArrayPlanInputs {
             variables: &ctx.variables,
             execution_id: &ctx.execution_id,
@@ -684,6 +722,7 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             context_limit,
             version,
             limits: &limits,
+            token_estimation: token_estimation.clone(),
         };
         let Some((stateless_plan, plan_aggressive, plan_directive)) = prepare_array_plan(
             &inputs,
@@ -707,6 +746,7 @@ pub async fn maybe_emit_writer_compaction(ctx: &NodeExecutionContext, context_id
             messages: &context_messages,
             plan: &stateless_plan,
             directive: &plan_directive,
+            token_estimation: token_estimation.as_ref(),
             execution_id: &ctx.execution_id,
             agent_loop_id: None,
             static_defs: &ctx.hook_definitions,
@@ -1045,13 +1085,14 @@ pub async fn check_preflight_budget(
     if context_limit == 0 {
         return;
     }
-    let estimated = wf_execution_shared::context_store::refine_request_estimate(
+    let refined = wf_execution_shared::context_store::refine_request_estimate(
         gateway,
         request,
         context_limit,
         ctx.cancellation.clone(),
     )
     .await;
+    let estimated = refined.tokens;
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     let warned_version = declared_contexts(config)
         .iter()
@@ -1064,16 +1105,17 @@ pub async fn check_preflight_budget(
             let mut event = wf_execution_shared::context_store::build_preflight_warning_event(
                 &ctx.execution_id,
                 Some(&ctx.node_id),
-                estimated,
+                &refined,
                 context_limit,
             );
+            let estimator = wf_llm::estimator_for_request(request);
             let array_details: Vec<Value> = declared_contexts(config)
                 .iter()
                 .map(|id| {
                     let msgs = message_context::get_context(&ctx.variables, id);
                     serde_json::json!({
                         "context_id": id,
-                        "tokens": wf_execution_shared::stable_projection(&msgs),
+                        "tokens": wf_execution_shared::stable_projection(&msgs, &estimator),
                         "message_count": msgs.len(),
                     })
                 })

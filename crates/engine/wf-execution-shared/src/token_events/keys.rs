@@ -93,6 +93,18 @@ pub const KEY_PLAN_COUNT: &str = "plan_count";
 /// suggestion, carried by every slice of the emission. Empty means the
 /// suggestion carried none; the forced safety-net path never carries one.
 pub const KEY_DIRECTIVE: &str = "directive";
+/// Hook data and routed-handoff key: serialized token-estimation config
+/// frozen by the emitter for the target array. The compression service
+/// derives its estimator from it so trimming and write-back counts stay
+/// on the emitter's scale; absent means the built-in estimator.
+pub const KEY_TOKEN_ESTIMATION: &str = "token_estimation";
+/// Metadata key: layer a preflight token count came from (provider,
+/// local tokenizer, or local heuristic); see the count source vocabulary
+/// on the token count result type.
+pub const KEY_TOKEN_COUNT_SOURCE: &str = "token_count_source";
+/// Metadata key: resolved local tokenizer id when the preflight count
+/// came from the local tokenizer layer.
+pub const KEY_TOKENIZER_ID: &str = "tokenizer_id";
 /// Payload key: serialized conversation messages carried by the compression
 pub const KEY_MESSAGES: &str = "messages";
 /// Metadata key: per-block outcomes of a plan-mode compression completion.

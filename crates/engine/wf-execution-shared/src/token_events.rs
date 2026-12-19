@@ -17,10 +17,10 @@ pub use compression::{
     build_context_compression_completed_event, build_context_compression_discarded_event,
     build_context_compression_failed_event, build_context_compression_requested_event,
     build_context_compression_routed_event, compression_request_hook_data,
-    compression_routed_messages, compression_routed_plan, compression_run_id,
-    is_compression_routed_event, match_compression_failure, set_compression_run_id,
-    CompressionAttachment, CompressionFailureMatch, ContextCompressionCompleted,
-    ContextCompressionRequest,
+    compression_routed_messages, compression_routed_plan, compression_routed_token_estimation,
+    compression_run_id, is_compression_routed_event, match_compression_failure,
+    set_compression_run_id, CompressionAttachment, CompressionFailureMatch,
+    ContextCompressionCompleted, ContextCompressionRequest,
 };
 pub use keys::{
     COMPRESSION_SETTLE_POLL_MS, COMPRESSION_SIGNAL_HOOK_TYPE, COMPRESSION_TAKEOVER_HANDLER_NAME,
@@ -32,7 +32,8 @@ pub use keys::{
     KEY_INJECTED_MESSAGE_COUNT, KEY_MESSAGES, KEY_MESSAGE_COUNT, KEY_MODEL, KEY_NO_TAKER, KEY_PLAN,
     KEY_PLAN_COUNT, KEY_PROFILE_ID, KEY_PROMPT_TOKENS, KEY_STILL_OVER_BUDGET,
     KEY_STREAM_ABORT_REASON, KEY_STREAM_ERROR, KEY_TAIL_KEEP, KEY_TARGET_CONTEXT_ID,
-    KEY_TOKENS_AFTER, KEY_TOKENS_USED, KEY_TOKEN_LIMIT, KEY_TOOL_COUNT, KEY_USAGE_PERCENTAGE,
+    KEY_TOKENIZER_ID, KEY_TOKENS_AFTER, KEY_TOKENS_USED, KEY_TOKEN_COUNT_SOURCE,
+    KEY_TOKEN_ESTIMATION, KEY_TOKEN_LIMIT, KEY_TOOL_COUNT, KEY_USAGE_PERCENTAGE,
     KEY_WRITEBACK_OPERATION, WRITEBACK_OPERATION_APPEND, WRITEBACK_OPERATION_REPLACE,
 };
 pub use meta::{

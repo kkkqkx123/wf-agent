@@ -100,7 +100,9 @@ impl TuiApp {
                 // Blocking footer views own their keys: running a panel
                 // command now would drop the pending approval or question.
                 if self.sessions.active().is_some_and(|session| {
-                    session.approval_active() || session.footer.question.is_some()
+                    session.approval_active()
+                        || session.footer.question.is_some()
+                        || session.footer.prompt_update.is_some()
                 }) {
                     self.app
                         .notice

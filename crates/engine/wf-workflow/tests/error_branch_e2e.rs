@@ -662,6 +662,7 @@ async fn suspend_parks_and_resumes_from_branch_target() {
         input: None,
         hooks: Vec::new(),
         variables: None,
+        prompt_update_handler: None,
     };
     let err = lifecycle
         .execute_workflow(params)

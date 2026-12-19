@@ -164,6 +164,7 @@ impl WorkflowExecutor {
             input: None,
             hooks,
             variables,
+            prompt_update_handler: None,
         };
 
         let mut lifecycle = WorkflowLifecycleCoordinator::new(self.event_bus.clone());

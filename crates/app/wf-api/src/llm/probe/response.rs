@@ -124,7 +124,7 @@ async fn try_once(built: &BuiltRequest, stream: bool) -> ProbeResponse {
                 network_error: Some(classify(&err)),
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 ..ProbeResponse::default()
-            }
+            };
         }
     };
 

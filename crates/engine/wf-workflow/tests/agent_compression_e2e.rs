@@ -247,6 +247,7 @@ async fn agent_conversation_compression_chain_closes_via_self_consumption() {
         &snapshot,
         &[],
         "",
+        None,
     );
     let outcome = wf_execution_shared::context_store::dispatch_compression_signal(
         Some(hook_handlers.as_ref()),
@@ -374,6 +375,7 @@ async fn agent_request_does_not_consult_the_registry() {
         &messages,
         &[],
         "",
+        None,
     );
     let outcome = wf_execution_shared::context_store::dispatch_compression_signal(
         Some(hook_handlers.as_ref()),

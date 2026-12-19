@@ -627,14 +627,14 @@ pub async fn restore_bundle(
                 "execution '{}' already exists with {} content; create mode refuses to overwrite it",
                 bundle.execution_id,
                 reason.label()
-            )))
+            )));
         }
         (TargetState::Divergent(reason), RestoreMode::Auto) => {
             return Err(ApiError::Conflict(format!(
                 "execution '{}' exists with {} content; retry with replace to overwrite it",
                 bundle.execution_id,
                 reason.label()
-            )))
+            )));
         }
     };
 

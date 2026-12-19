@@ -137,6 +137,7 @@ pub fn stateless_plan_for_estimate(
     context_limit: u64,
     limits: &CompactionLimits,
     array_version: u64,
+    estimator: &wf_llm::TokenEstimator,
 ) -> Vec<CompactionPlanItem> {
     if context_limit == 0 {
         return Vec::new();
@@ -152,7 +153,7 @@ pub fn stateless_plan_for_estimate(
     let cap = plan_max_items(limits);
     let costs: Vec<u64> = messages
         .iter()
-        .map(|message| wf_llm::count::estimate_message_tokens(message) as u64)
+        .map(|message| wf_llm::count::estimate_message_tokens_with(message, estimator) as u64)
         .collect();
     build_stateless_plan(&costs, budget, cap, array_version)
 }
@@ -225,6 +226,11 @@ pub struct DirectiveTooLong;
 /// trim, drop empties, and reject over-long values under the dual
 /// constraint. `Ok(None)` means no directive was supplied; `Err` means one
 /// was supplied but over-long, and the caller must reject the outcome.
+///
+/// Default-track exemption: the length gate counts with the built-in
+/// estimator on purpose. It guards a fixed character/token allowance and
+/// never compares against a model window, so no frozen per-session scale
+/// applies (same exemption class as the file-fold minimum-size gate).
 pub fn sanitize_directive(raw: Option<&str>) -> Result<Option<String>, DirectiveTooLong> {
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -288,6 +294,7 @@ pub fn build_plan(
     hot_tokens: u64,
     limits: &CompactionLimits,
     aggressive: bool,
+    estimator: &wf_llm::TokenEstimator,
 ) -> CompactionPlan {
     let thresholds = resolve_compaction_thresholds(state.window_tokens, limits);
     if state.window_tokens == 0 || hot_tokens <= thresholds.h_target {
@@ -307,7 +314,7 @@ pub fn build_plan(
     let item_cap = plan_max_items(limits);
     let costs: Vec<u64> = snapshot
         .iter()
-        .map(|message| wf_llm::count::estimate_message_tokens(message) as u64)
+        .map(|message| wf_llm::count::estimate_message_tokens_with(message, estimator) as u64)
         .collect();
     let snap_seqs = snapshot_seq_map(view, snapshot, history, seqs);
     let present: HashSet<u64> = snap_seqs.iter().filter_map(|s| *s).collect();

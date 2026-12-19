@@ -15,6 +15,7 @@ use crate::footer::{FooterRoute, FooterView};
 use crate::interactive::anchors::{first_line_label, AnchorKind};
 use crate::interactive::{InteractiveAction, InteractiveController, InteractiveEvent};
 use crate::keymap::{CKey, Key, KeyAction, KeymapContext};
+use crate::prompt_update_overlay::{outcome_for_action, PromptUpdateOutcome, PromptUpdateView};
 use crate::question_overlay::QuestionOutcome;
 use crate::terminal::PressOutcome;
 use crate::transcript::{HistoryLine, Role};
@@ -228,6 +229,7 @@ impl InteractiveController {
         match self.footer.view {
             FooterView::Permission => self.handle_approval_key(key),
             FooterView::Question => self.handle_question_key(key),
+            FooterView::PromptUpdate => self.handle_prompt_update_key(key),
             FooterView::Prompt => self.handle_prompt_key(key),
         }
     }
@@ -584,6 +586,56 @@ impl InteractiveController {
                 )));
             }
         });
+    }
+
+    pub(crate) fn handle_prompt_update_key(&mut self, key: Key) -> InteractiveAction {
+        if self.footer.prompt_update.is_none() {
+            self.footer.present(FooterView::Prompt);
+            return InteractiveAction::Continue;
+        }
+        let Some(action) = self.keymap.resolve_action(KeymapContext::PromptUpdate, key) else {
+            return InteractiveAction::Continue;
+        };
+        match action {
+            KeyAction::ToggleDiff => {
+                if let Some(view) = self.footer.prompt_update.as_ref() {
+                    self.viewer_request =
+                        Some(crate::interactive::tool_blocks::ToolViewerRequest {
+                            title: view.diff_title(),
+                            content: view.unified_diff_text(),
+                            is_diff: true,
+                        });
+                }
+            }
+            _ => {
+                if let Some(outcome) = outcome_for_action(action) {
+                    self.finish_prompt_update(outcome);
+                }
+            }
+        }
+        InteractiveAction::Continue
+    }
+
+    pub(crate) fn finish_prompt_update(&mut self, outcome: PromptUpdateOutcome) {
+        let Some(view) = self.footer.prompt_update.take() else {
+            return;
+        };
+        let answer = view.answer_text(outcome);
+        let response = PromptUpdateView::response_value(outcome);
+        let interaction_id = view.interaction_id().to_string();
+        self.flush_activity();
+        let mut rows = vec![HistoryLine::new_role(format!("◆ {answer}"), Role::Accent)];
+        self.assign_seq(&mut rows);
+        let seq = rows.first().map(|row| row.seq_no()).unwrap_or(0);
+        self.record_anchor(
+            AnchorKind::Decision,
+            &format!("decision-{seq}"),
+            first_line_label(&answer, 60),
+            seq,
+        );
+        self.pending_scroll.extend(rows);
+        self.send_question_reply(&interaction_id, response);
+        self.footer.present(FooterView::Prompt);
     }
 
     pub(crate) fn handle_prompt_key(&mut self, key: Key) -> InteractiveAction {

@@ -113,6 +113,51 @@ impl ConversationSession {
         );
     }
 
+    /// Freeze the estimator every session count measures with, derived
+    /// from `config` (the profile-resolved estimation config; `None`
+    /// freezes the built-in coefficient estimator). The config persists
+    /// in the compaction state so checkpoints and restores keep the
+    /// same scale. Re-freezing at a model switch synchronously
+    /// recomputes the hot estimate, every block size and the ledger
+    /// estimate from the stored messages: persisted sizes are never
+    /// reinterpreted under the new scale.
+    pub fn freeze_estimator(&mut self, config: Option<&wf_types::llm::TokenEstimationConfig>) {
+        self.set_estimator_from_config(config);
+        self.state.compaction.token_estimation = config.cloned();
+        crate::compaction::recompute_block_sizes(
+            &mut self.state.compaction,
+            &self.state.messages,
+            &self.state.seqs,
+            &self.estimator,
+        );
+        if self
+            .state
+            .ledger
+            .entries
+            .contains_key(super::CONVERSATION_CONTEXT_ID)
+        {
+            let estimated =
+                wf_llm::count::estimate_messages_with(&self.state.messages, &self.estimator) as u64;
+            self.state.ledger.recompute(
+                super::CONVERSATION_CONTEXT_ID,
+                estimated,
+                self.state.messages.len(),
+            );
+        }
+        self.refresh_hot_estimate();
+    }
+
+    /// The estimator frozen for this session.
+    pub fn estimator(&self) -> &wf_llm::TokenEstimator {
+        &self.estimator
+    }
+
+    fn set_estimator_from_config(&mut self, config: Option<&wf_types::llm::TokenEstimationConfig>) {
+        self.estimator = config
+            .map(wf_llm::TokenEstimator::from_config)
+            .unwrap_or_default();
+    }
+
     /// Whether appends maintain the layered block table (false under the
     /// single-summary strategy, where thresholds still gate emission).
     pub fn block_tracking_enabled(&self) -> bool {
@@ -125,6 +170,7 @@ impl ConversationSession {
             &self.state.messages,
             &self.state.seqs,
             &self.state.active_view,
+            &self.estimator,
         );
         self.state.compaction.dirty = false;
     }
@@ -199,6 +245,7 @@ impl ConversationSession {
             hot_tokens,
             limits,
             aggressive,
+            &self.estimator,
         )
     }
 
@@ -335,7 +382,8 @@ impl ConversationSession {
                 .iter()
                 .find(|m| m.id == outcome.summary_message_id)
             {
-                block.size_tokens = wf_llm::count::estimate_message_tokens(summary) as u64;
+                block.size_tokens =
+                    wf_llm::count::estimate_message_tokens_with(summary, &self.estimator) as u64;
                 let topic: String = Self::summary_text_of(summary)
                     .lines()
                     .next()

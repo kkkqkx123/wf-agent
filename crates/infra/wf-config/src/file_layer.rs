@@ -7,7 +7,7 @@
 //! global dir; services pass an explicit `--settings-dir` or `None` to
 //! disable the ambient layer entirely. This layer
 //! covers only the small set of host knobs operators expect in a dotfile
-//! (`storage`, `log_level`, `log_format`, `tool_approval`); fixed infrastructure files stay in
+//! (`storage`, `log_level`, `log_format`, `tool_approval`, `prompt_update`); fixed infrastructure files stay in
 //! the orchestrator, which applies on top with higher priority. File
 //! checkpoint and sandbox settings are deliberately excluded here so the
 //! dotfile layer can never shadow the fixed infrastructure files with a
@@ -23,6 +23,7 @@ use serde::Deserialize;
 
 use crate::error::ConfigError;
 
+use wf_types::config::prompt_update::PromptUpdateConfig;
 use wf_types::config::storage::StorageConfig;
 use wf_types::config::tool_approval::ToolApprovalConfig;
 
@@ -34,6 +35,7 @@ pub struct FileLayerConfig {
     pub log_level: Option<String>,
     pub log_format: Option<String>,
     pub tool_approval: Option<ToolApprovalConfig>,
+    pub prompt_update: Option<PromptUpdateConfig>,
     pub input_history: Option<crate::input_history::InputHistoryConfig>,
 }
 
@@ -139,6 +141,7 @@ mod tests {
         assert!(layer.config.log_level.is_none());
         assert!(layer.config.log_format.is_none());
         assert!(layer.config.tool_approval.is_none());
+        assert!(layer.config.prompt_update.is_none());
         assert!(layer.warnings.is_empty());
     }
 

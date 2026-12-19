@@ -18,6 +18,7 @@ pub(super) fn trim_messages_to_budget(
     mut messages: Vec<Message>,
     budget_tokens: u64,
     min_keep: usize,
+    estimator: &wf_llm::TokenEstimator,
 ) -> Vec<Message> {
     if messages.is_empty() {
         return messages;
@@ -25,7 +26,7 @@ pub(super) fn trim_messages_to_budget(
     let min_keep = min_keep.max(1).min(messages.len());
     let costs: Vec<u64> = messages
         .iter()
-        .map(|message| wf_llm::count::estimate_message_tokens(message) as u64)
+        .map(|message| wf_llm::count::estimate_message_tokens_with(message, estimator) as u64)
         .collect();
     let mut total: u64 = costs.iter().fold(0, |acc, cost| acc.saturating_add(*cost));
     let mut drop_count = 0usize;
@@ -58,6 +59,7 @@ pub(super) fn trim_snapshot(
     token_limit: u64,
     directive: &str,
     tail_keep: usize,
+    estimator: &wf_llm::TokenEstimator,
 ) -> (Vec<Message>, usize) {
     if token_limit == 0 {
         return (messages, 0);
@@ -65,8 +67,9 @@ pub(super) fn trim_snapshot(
     let directive_tokens = if directive.is_empty() {
         0
     } else {
-        u64::from(wf_llm::count::estimate_message_tokens(
+        u64::from(wf_llm::count::estimate_message_tokens_with(
             &Message::system_text(directive.to_string()),
+            estimator,
         ))
     };
     let original_len = messages.len();
@@ -75,6 +78,7 @@ pub(super) fn trim_snapshot(
         (token_limit * SUMMARY_INPUT_HEADROOM_NUM / SUMMARY_INPUT_HEADROOM_DEN)
             .saturating_sub(directive_tokens),
         tail_keep,
+        estimator,
     );
     let dropped = original_len.saturating_sub(trimmed.len());
     (trimmed, dropped)

@@ -136,7 +136,10 @@ pub use llm_token::usage::{
     normalize_usage, token_accounting, LlmCallContext, LlmUsageReport, NormalizedUsage,
     ReasoningTokenScope, TokenAccounting,
 };
-pub use llm_types::llm::{TiktokenEncoding, TokenEstimationConfig, TokenizerKind, TokenizerSpec};
+pub use llm_types::llm::{
+    TiktokenEncoding, TokenCountResult, TokenCountSource, TokenEstimationConfig, TokenizerKind,
+    TokenizerSpec,
+};
 // Image generation capability (provider trait + OpenAI-compatible HTTP +
 // mock), following the embedding/decision shape.
 pub use llm_images;

@@ -13,6 +13,7 @@ use crate::handler::NodeHandler;
 
 pub(crate) mod conversation;
 pub(crate) mod coordinator;
+pub(crate) mod prompt_adoption;
 pub(crate) mod settings;
 pub(crate) mod stream;
 
@@ -87,7 +88,7 @@ impl AgentLoopHandler {
             ctx.tool_registry.as_deref(),
             ctx.metrics.as_deref(),
         );
-        let assembled = wf_execution_shared::agent_prompt::assemble_agent_prompt(
+        let mut assembled = wf_execution_shared::agent_prompt::assemble_agent_prompt(
             agent_config,
             &*ctx,
             &env,
@@ -168,10 +169,43 @@ impl AgentLoopHandler {
         // volatile tail instead of after it. The merged entry notice keeps
         // the tail order history, volatile tail, merged notice, user task.
         let message = settings.input_text.clone();
-        wf_execution_shared::agent_prompt::apply_assembled_prompt(
+        // Task-boundary adoption: the first node of this execution to
+        // render this agent configuration freezes the effective
+        // header; later nodes reuse it, so template changes landing
+        // mid-workflow only apply after the execution stops. A
+        // carried conversation whose header differs is decided by
+        // the node boundary policy (snapshot/ask/auto).
+        let source_fingerprint = settings
+            .agent_config()
+            .map(|config| serde_json::to_string(config).unwrap_or_default())
+            .unwrap_or_default();
+        let (effective_header, adoption, replaced_existing) =
+            prompt_adoption::resolve_header_adoption(
+                ctx,
+                &source_fingerprint,
+                assembled.stable_header.clone(),
+                assembled.prompt_source,
+                &initial_conversation,
+            )
+            .await;
+        assembled.stable_header = effective_header;
+        if replaced_existing {
+            // The carried history was produced under the previous
+            // header; compress it before the new header lands when
+            // the host configuration enables pre-adopt compression.
+            prompt_adoption::compress_if_adopted(
+                ctx,
+                &self.gateway,
+                &settings.model,
+                &mut initial_conversation,
+            )
+            .await;
+        }
+        wf_execution_shared::agent_prompt::apply_assembled_prompt_with_adoption(
             &mut initial_conversation,
             &assembled,
             wf_execution_shared::agent_prompt::DynamicTailBearing::SeparateUserMessage,
+            adoption,
         );
 
         let loop_config = AgentLoopConfig {

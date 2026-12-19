@@ -120,6 +120,16 @@ pub struct ApiContext {
     /// through this context route every tool call through the persisted
     /// interaction flow. `None` keeps the library default (auto-approve).
     pub tool_approval: Option<wf_types::config::tool_approval::ToolApprovalConfig>,
+    /// Host prompt adoption configuration consulted at task
+    /// boundaries when a carried conversation's header differs from
+    /// the freshly rendered candidate. `None` keeps the historical
+    /// auto-apply behavior.
+    pub prompt_update: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
+    /// Deferred prompt-update candidates remembered per session, so
+    /// a candidate the user already declined at this boundary is not
+    /// asked again on the next task. Engine layers stay stateless;
+    /// the memory lives with the host context.
+    pub prompt_update_deferrals: Arc<PromptUpdateDeferrals>,
     /// Resolved infrastructure limits. `execution_defaults` seeds the
     /// node/total wall-clock budgets of executions launched through this
     /// context when the caller and definition leave them unset, making the
@@ -167,6 +177,53 @@ pub struct ApiContext {
     /// Live browser driver retained for execution-end release. `None`
     /// while the section is disabled or degraded.
     browser_driver: Option<wf_tools::predefined::browser::BrowserDriver>,
+}
+
+/// In-memory record of prompt-update candidates a session already
+/// deferred at a task boundary, keyed by (session key, candidate
+/// hash). Entries live for the process lifetime unless the host
+/// configures a TTL, in which case reads prune expired entries.
+#[derive(Default)]
+pub struct PromptUpdateDeferrals {
+    entries: dashmap::DashMap<(String, String), std::time::Instant>,
+}
+
+impl PromptUpdateDeferrals {
+    pub fn was_deferred(
+        &self,
+        session_key: &str,
+        candidate_hash: &str,
+        ttl_ms: Option<u64>,
+    ) -> bool {
+        let key = (session_key.to_string(), candidate_hash.to_string());
+        let Some(entry) = self.entries.get(&key) else {
+            return false;
+        };
+        match ttl_ms {
+            Some(ttl_ms) if entry.elapsed() > std::time::Duration::from_millis(ttl_ms) => {
+                drop(entry);
+                self.entries.remove(&key);
+                false
+            }
+            _ => true,
+        }
+    }
+
+    pub fn remember(&self, session_key: &str, candidate_hash: &str, ttl_ms: Option<u64>) {
+        if let Some(ttl_ms) = ttl_ms {
+            let ttl = std::time::Duration::from_millis(ttl_ms);
+            self.entries.retain(|_, seen| seen.elapsed() <= ttl);
+        }
+        self.entries.insert(
+            (session_key.to_string(), candidate_hash.to_string()),
+            std::time::Instant::now(),
+        );
+    }
+
+    pub fn forget(&self, session_key: &str, candidate_hash: &str) {
+        self.entries
+            .remove(&(session_key.to_string(), candidate_hash.to_string()));
+    }
 }
 
 impl ApiContext {
@@ -254,6 +311,8 @@ impl ApiContext {
             signal_bus: None,
             file_checkpoint_manager: None,
             tool_approval: None,
+            prompt_update: None,
+            prompt_update_deferrals: Arc::new(PromptUpdateDeferrals::default()),
             execution_limits: None,
             retention: None,
             stale_workflows: Arc::new(dashmap::DashSet::new()),
@@ -275,6 +334,41 @@ impl ApiContext {
     ) -> Self {
         self.tool_approval = Some(config);
         self
+    }
+
+    /// Inject the host prompt adoption configuration.
+    pub fn with_prompt_update(
+        mut self,
+        config: wf_types::config::prompt_update::PromptUpdateConfig,
+    ) -> Self {
+        self.prompt_update = Some(config);
+        self
+    }
+
+    /// Effective prompt adoption policy (`Auto` when unconfigured).
+    pub fn resolved_prompt_update_policy(
+        &self,
+    ) -> wf_types::config::prompt_update::PromptUpdatePolicy {
+        self.prompt_update
+            .as_ref()
+            .map(|config| config.resolved_policy())
+            .unwrap_or_default()
+    }
+
+    /// Effective ask wait bound in milliseconds; `None` waits
+    /// unbounded (or when unconfigured).
+    pub fn resolved_prompt_update_ask_timeout_ms(&self) -> Option<u64> {
+        self.prompt_update
+            .as_ref()
+            .and_then(|config| config.resolved_ask_timeout_ms())
+    }
+
+    /// Effective prompt update configuration snapshot (library
+    /// default when unconfigured).
+    pub fn resolved_prompt_update_config(
+        &self,
+    ) -> wf_types::config::prompt_update::PromptUpdateConfig {
+        self.prompt_update.clone().unwrap_or_default()
     }
 
     /// Inject the resolved infrastructure limits so executions launched

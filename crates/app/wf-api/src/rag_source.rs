@@ -802,7 +802,7 @@ async fn delete_source_scope(
         Err(err) => {
             return Err(ApiError::execution(format!(
                 "delete source scope failed: {err}"
-            )))
+            )));
         }
     };
     Ok(removed)

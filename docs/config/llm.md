@@ -112,9 +112,10 @@ kind = "auto"
 - `heuristic`：强制使用系数估算，便于对比与排障。
 - `tiktoken`：`encoding` 必填，支持 `o200k_base`、`cl100k_base`、`p50k_base`、`p50k_edit`、`r50k_base`。
 - `hf`：`path` 必填，只接受本地普通文件，禁止 URL 与运行时下载；`add_special_tokens` 默认 `false`。
-- 后端未编译、文件不可读或解析失败时记录告警并回退系数，不阻断请求；应用启动时对显式指定但未编译的后端报错。
+- 显式指定（`tiktoken`/`hf`）在应用启动时做 checked 解析：后端未编译进当前构建、HF 文件不可加载或规格无效时直接终止启动并指明 profile，不静默降级为系数。`auto` 映射失败保持 best-effort：告警一次后回退系数，不阻断运行。请求热路径上的分词器解析/编码失败同样告警一次并回退系数。
 - Anthropic Claude 与 Google Gemini 未公开分词器，本地无法精确，仍以 provider `count_tokens` 为准。
 - 解析顺序不变：请求级 > profile > 模型自动映射 > 系数默认值。
+- 计量来源：计数结果（`count_tokens`）一律带来源层（provider 接口 / 本地分词器并给出分词器 id / 本地启发式）；配置层只校验 HF 文件的存在、类型与大小，文件内容能否加载由启动校验负责。
 
 ## llm-auth/
 

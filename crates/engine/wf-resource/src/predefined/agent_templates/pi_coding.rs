@@ -81,6 +81,7 @@ pub fn pi_coding_agent_template() -> AgentTemplate {
                     include_skills: None,
                     include_workflows: None,
                     include_environment_info: Some(true),
+                    include_project_instructions: None,
                     custom_sections: None,
                 }),
                 checkpoint: None,

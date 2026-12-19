@@ -3,6 +3,7 @@ use wf_types::config::file_checkpoint::FileCheckpointConfig;
 use wf_types::config::limits::LimitsConfig;
 use wf_types::config::metrics::MetricsConfig;
 use wf_types::config::presets::PresetsConfig;
+use wf_types::config::prompt_update::PromptUpdateConfig;
 use wf_types::config::retention::RetentionConfig;
 use wf_types::config::storage::StorageConfig;
 use wf_types::config::tool_approval::ToolApprovalConfig;
@@ -17,6 +18,7 @@ pub struct SdkOptions {
     pub tools: Option<ToolConfigs>,
     pub file_checkpoint: Option<FileCheckpointConfig>,
     pub tool_approval: Option<ToolApprovalConfig>,
+    pub prompt_update: Option<PromptUpdateConfig>,
     pub limits: Option<LimitsConfig>,
     /// Server-owned retention policy override.
     pub retention: Option<RetentionConfig>,
@@ -64,6 +66,11 @@ impl SdkOptions {
         self
     }
 
+    pub fn with_prompt_update(mut self, config: PromptUpdateConfig) -> Self {
+        self.prompt_update = Some(config);
+        self
+    }
+
     pub fn with_limits(mut self, config: LimitsConfig) -> Self {
         self.limits = Some(config);
         self
@@ -94,6 +101,7 @@ impl SdkOptions {
             tools: self.tools,
             file_checkpoint: self.file_checkpoint,
             tool_approval: self.tool_approval,
+            prompt_update: self.prompt_update,
             limits: self.limits,
             retention: self.retention,
         }

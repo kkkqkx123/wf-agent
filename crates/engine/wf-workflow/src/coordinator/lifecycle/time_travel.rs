@@ -378,6 +378,12 @@ impl WorkflowLifecycleCoordinator {
         if let Some(ref bus) = self.signal_bus {
             ctx = ctx.with_signal_bus(bus.clone());
         }
+        if let Some(ref handler) = self.prompt_update_handler {
+            ctx = ctx.with_prompt_update_handler(Some(handler.clone()));
+        }
+        if let Some(ref config) = self.prompt_update_config {
+            ctx = ctx.with_prompt_update_config(config.clone());
+        }
         if let Some(ref metrics) = self.metrics {
             ctx = ctx.with_metrics(metrics.clone());
         }

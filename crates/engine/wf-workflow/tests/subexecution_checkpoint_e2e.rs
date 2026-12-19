@@ -205,6 +205,7 @@ async fn fork_completion_snapshot_carries_live_aggregation() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect("fork workflow completes");
@@ -314,6 +315,7 @@ async fn subgraph_completion_snapshot_preserves_child_linkage() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect("subgraph workflow completes");

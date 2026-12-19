@@ -281,6 +281,7 @@ fn apply_inserts_header_once_and_appends_tail() {
         &mut conversation,
         &AssembledPrompt {
             stable_header: Some("header".into()),
+            prompt_source: PromptCandidateSource::Present,
             volatile_tail: Some("tail".into()),
             notes: Vec::new(),
         },
@@ -299,13 +300,18 @@ fn apply_refreshes_stale_header_in_place() {
         &mut conversation,
         &AssembledPrompt {
             stable_header: Some("new".into()),
+            prompt_source: PromptCandidateSource::Present,
             volatile_tail: None,
             notes: Vec::new(),
         },
         DynamicTailBearing::SeparateUserMessage,
     );
-    assert_eq!(conversation.len(), 1);
+    // Replacement stamps the new hash and carries the boundary note
+    // next to the header so the model can reconcile earlier history.
+    assert_eq!(conversation.len(), 2);
     assert_eq!(conversation[0].text_content(), "new");
+    assert!(is_incremental_note(&conversation[1]));
+    assert_eq!(note_key(&conversation[1]), Some(PROMPT_UPDATE_NOTE_KEY));
 }
 
 #[test]
@@ -386,6 +392,7 @@ fn apply_replaces_notes_instead_of_accumulating() {
         &mut conversation,
         &AssembledPrompt {
             stable_header: None,
+            prompt_source: PromptCandidateSource::NotConfigured,
             volatile_tail: None,
             notes: vec![IncrementalNote::inline(AUTHORIZATION_NOTE_KEY, "new")],
         },
@@ -394,4 +401,112 @@ fn apply_replaces_notes_instead_of_accumulating() {
     assert_eq!(conversation.len(), 1);
     assert_eq!(conversation[0].text_content(), "new");
     assert!(is_incremental_note(&conversation[0]));
+}
+
+#[test]
+fn prompt_update_detection_skips_first_assembly_and_identical_renders() {
+    assert!(detect_prompt_update(None, "candidate").is_none());
+    assert!(detect_prompt_update(Some("same"), "same").is_none());
+    let proposal = detect_prompt_update(Some("old line\nkeep"), "new line\nkeep")
+        .expect("changed render proposes");
+    assert_eq!(proposal.added_lines, 1);
+    assert_eq!(proposal.removed_lines, 1);
+    assert_ne!(proposal.active_hash, proposal.candidate_hash);
+}
+
+#[test]
+fn keep_active_preserves_existing_header_and_still_carries_tail() {
+    let mut conversation = vec![stable_system_message("active".into())];
+    apply_assembled_prompt_with_adoption(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: Some("candidate".into()),
+            prompt_source: PromptCandidateSource::Present,
+            volatile_tail: Some("tail".into()),
+            notes: Vec::new(),
+        },
+        DynamicTailBearing::SeparateUserMessage,
+        HeaderAdoption::KeepActive,
+    );
+    assert_eq!(conversation[0].text_content(), "active");
+    assert!(!conversation.iter().any(|m| is_incremental_note(m)));
+    assert!(conversation.iter().any(|m| m.text_content() == "tail"));
+    // The kept header still carries its provenance stamp.
+    assert_eq!(
+        conversation[0]
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.get("prompt_hash"))
+            .and_then(|value| value.as_str()),
+        Some(prompt_header_hash("active").as_str())
+    );
+}
+
+#[test]
+fn remove_active_drops_header_and_carries_removal_note() {
+    let mut conversation = vec![
+        stable_system_message("active".into()),
+        wf_types::message::Message::user_text("task".into()),
+    ];
+    apply_assembled_prompt_with_adoption(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: None,
+            prompt_source: PromptCandidateSource::MissingTemplate,
+            volatile_tail: None,
+            notes: Vec::new(),
+        },
+        DynamicTailBearing::SeparateUserMessage,
+        HeaderAdoption::RemoveActive,
+    );
+    assert!(!has_stable_system_message(&conversation));
+    let note = conversation
+        .iter()
+        .find(|m| is_incremental_note(m))
+        .expect("removal note carried");
+    assert_eq!(note.text_content(), PROMPT_UPDATE_REMOVAL_NOTE_TEXT);
+    assert!(conversation.iter().any(|m| m.text_content() == "task"));
+}
+
+#[test]
+fn adopt_without_candidate_never_removes_header() {
+    // Historical default entry: a missing candidate under Adopt
+    // keeps the carried header; only RemoveActive drops it.
+    let mut conversation = vec![stable_system_message("active".into())];
+    apply_assembled_prompt_with_adoption(
+        &mut conversation,
+        &AssembledPrompt {
+            stable_header: None,
+            prompt_source: PromptCandidateSource::RenderFailed,
+            volatile_tail: None,
+            notes: Vec::new(),
+        },
+        DynamicTailBearing::SeparateUserMessage,
+        HeaderAdoption::Adopt,
+    );
+    assert_eq!(conversation[0].text_content(), "active");
+}
+
+#[test]
+fn prompt_update_decision_parsing_fails_closed() {
+    assert_eq!(
+        parse_prompt_update_decision(&serde_json::json!({"decision": "apply"})),
+        HeaderAdoption::Adopt
+    );
+    assert_eq!(
+        parse_prompt_update_decision(&serde_json::json!("apply")),
+        HeaderAdoption::Adopt
+    );
+    assert_eq!(
+        parse_prompt_update_decision(&serde_json::json!({"decision": "defer"})),
+        HeaderAdoption::KeepActive
+    );
+    assert_eq!(
+        parse_prompt_update_decision(&serde_json::json!({"decision": 1})),
+        HeaderAdoption::KeepActive
+    );
+    assert_eq!(
+        parse_prompt_update_decision(&Value::Null),
+        HeaderAdoption::KeepActive
+    );
 }

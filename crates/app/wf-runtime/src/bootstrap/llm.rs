@@ -309,22 +309,59 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
     Ok(())
 }
 
-/// Fail startup when a profile requests a tokenizer backend that this build
-/// did not compile. `auto` and `heuristic` are always available.
+/// Validate the profile's tokenizer intent at startup.
+///
+/// An explicit (non-`auto`) spec is the deployer's stated intent for
+/// exact local counting, so it must resolve now: a backend this build
+/// did not compile, an unloadable HF file, or an invalid spec fails
+/// startup naming the profile instead of silently degrading to the
+/// heuristic at first request. `auto` (explicit or via the model
+/// default mapping) stays best-effort: a failed resolution warns once
+/// here and keeps the heuristic fallback.
 fn validate_profile_tokenizer(profile: &wf_types::llm::LlmProfile) -> RuntimeResult<()> {
-    let Some(spec) = profile
+    let declared = profile
         .token_estimation
         .as_ref()
-        .and_then(|config| config.tokenizer.as_ref())
-    else {
-        return Ok(());
-    };
-    if !wf_llm::backend_available(spec) {
-        return Err(crate::error::RuntimeError::Config(format!(
-            "LLM profile '{}' requests tokenizer backend '{}' but this build does not enable it",
-            profile.id,
-            spec.kind.as_str()
-        )));
+        .and_then(|config| config.tokenizer.as_ref());
+    let explicit = declared.filter(|spec| spec.kind != wf_types::llm::TokenizerKind::Auto);
+    if let Some(spec) = explicit {
+        // An explicit heuristic spec states the opposite intent (no
+        // local tokenizer), so its empty resolution is success.
+        if spec.kind == wf_types::llm::TokenizerKind::Heuristic {
+            return Ok(());
+        }
+        return match wf_llm::resolve_tokenizer_checked(Some(spec)) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(crate::error::RuntimeError::Config(format!(
+                "LLM profile '{}' requests tokenizer '{}' but it does not resolve to a local tokenizer",
+                profile.id,
+                spec.kind.as_str()
+            ))),
+            Err(error) => Err(crate::error::RuntimeError::Config(format!(
+                "LLM profile '{}' requests tokenizer '{}' but it cannot be loaded: {error}",
+                profile.id,
+                spec.kind.as_str()
+            ))),
+        };
+    }
+    // Best-effort: the catalog-mapped default for this model, when one
+    // exists. Failure warns and never blocks startup.
+    if let Some(spec) = wf_llm::resolve_profile_token_estimation(profile)
+        .and_then(|config| config.tokenizer)
+        .filter(|spec| {
+            !matches!(
+                spec.kind,
+                wf_types::llm::TokenizerKind::Auto | wf_types::llm::TokenizerKind::Heuristic
+            )
+        })
+    {
+        if let Err(error) = wf_llm::resolve_tokenizer_checked(Some(&spec)) {
+            tracing::warn!(
+                profile = %profile.id,
+                error = %error,
+                "auto-mapped tokenizer unavailable; falling back to the heuristic estimator"
+            );
+        }
     }
     Ok(())
 }
@@ -343,6 +380,108 @@ pub fn init_llm_gateway(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn profile_with_tokenizer(
+        spec: Option<wf_types::llm::TokenizerSpec>,
+    ) -> wf_types::llm::LlmProfile {
+        wf_types::llm::LlmProfile {
+            id: "tok-profile".to_string(),
+            name: "tok".to_string(),
+            format: wf_types::llm::LlmFormat::OpenaiChat,
+            provider_id: None,
+            model: "gpt-4o".to_string(),
+            supported_thinking_levels: Vec::new(),
+            api_key: None,
+            base_url: None,
+            request_limits: None,
+            generation: None,
+            timeout: None,
+            max_retries: None,
+            retry_delay: None,
+            headers: None,
+            metadata: None,
+            tool_call_protocol: None,
+            custom_body: None,
+            custom_body_enabled: None,
+            query_params: None,
+            stream_options: None,
+            context_window_size: None,
+            max_output_tokens: None,
+            proxy: None,
+            no_proxy: None,
+            circuit_breaker: None,
+            prompt_caching: None,
+            token_estimation: spec.map(|tokenizer| wf_types::llm::TokenEstimationConfig {
+                tokenizer: Some(tokenizer),
+                ..Default::default()
+            }),
+            auth: None,
+            compat: None,
+            identity: None,
+            transport: None,
+            ws: None,
+            env: None,
+        }
+    }
+
+    #[test]
+    fn explicit_tokenizer_spec_must_resolve_at_startup() {
+        // Explicit intent that cannot resolve fails startup naming the
+        // profile: no silent degradation to the heuristic.
+        let invalid_tiktoken = profile_with_tokenizer(Some(wf_types::llm::TokenizerSpec {
+            kind: wf_types::llm::TokenizerKind::Tiktoken,
+            encoding: None,
+            ..Default::default()
+        }));
+        let error = validate_profile_tokenizer(&invalid_tiktoken)
+            .expect_err("explicit spec without encoding must fail")
+            .to_string();
+        assert!(error.contains("tok-profile"), "{error}");
+
+        let missing_hf = profile_with_tokenizer(Some(wf_types::llm::TokenizerSpec {
+            kind: wf_types::llm::TokenizerKind::Hf,
+            path: Some(std::path::PathBuf::from("/definitely/not/a/tokenizer.json")),
+            ..Default::default()
+        }));
+        let error = validate_profile_tokenizer(&missing_hf)
+            .expect_err("explicit HF spec with a missing file must fail")
+            .to_string();
+        assert!(error.contains("tok-profile"), "{error}");
+
+        // A present but unloadable HF file also fails at startup, not at
+        // the first request.
+        let corrupt = std::env::temp_dir().join("wf-agent-corrupt-tokenizer.json");
+        std::fs::write(&corrupt, b"this is not a tokenizer file").expect("write fixture");
+        let corrupt_hf = profile_with_tokenizer(Some(wf_types::llm::TokenizerSpec {
+            kind: wf_types::llm::TokenizerKind::Hf,
+            path: Some(corrupt.clone()),
+            ..Default::default()
+        }));
+        let result = validate_profile_tokenizer(&corrupt_hf);
+        let _ = std::fs::remove_file(&corrupt);
+        let error = result
+            .expect_err("explicit HF spec with an unloadable file must fail")
+            .to_string();
+        assert!(error.contains("tok-profile"), "{error}");
+    }
+
+    #[test]
+    fn heuristic_and_auto_specs_never_block_startup() {
+        let heuristic = profile_with_tokenizer(Some(wf_types::llm::TokenizerSpec {
+            kind: wf_types::llm::TokenizerKind::Heuristic,
+            ..Default::default()
+        }));
+        validate_profile_tokenizer(&heuristic).expect("heuristic intent passes");
+
+        let auto = profile_with_tokenizer(Some(wf_types::llm::TokenizerSpec {
+            kind: wf_types::llm::TokenizerKind::Auto,
+            ..Default::default()
+        }));
+        validate_profile_tokenizer(&auto).expect("auto mapping is best-effort");
+
+        let unmapped = profile_with_tokenizer(None);
+        validate_profile_tokenizer(&unmapped).expect("absent spec passes");
+    }
 
     fn provider_with_preset(preset: &str) -> AuthProviderConfig {
         AuthProviderConfig {

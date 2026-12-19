@@ -104,6 +104,90 @@ describe('parsePendingInteractions', () => {
 		expect(interaction.additionalInfoLabel).toBe('Other');
 	});
 
+	it('projects the prompt_update payload with both header texts', () => {
+		const [interaction] = parsePendingInteractions(
+			page([
+				{
+					id: 'i-pu',
+					execution_id: 'loop-1',
+					interaction_type: 'prompt_update',
+					status: 'pending',
+					created_at: 7,
+					request_data: {
+						kind: 'prompt_update',
+						update_kind: 'replacement',
+						prompt: 'System prompt changed (+1 / -1 lines).',
+						options: ['apply', 'defer'],
+						active_hash: 'aaa',
+						candidate_hash: 'bbb',
+						active_chars: 10,
+						candidate_chars: 12,
+						added_lines: 1,
+						removed_lines: 1,
+						active_text: 'old header',
+						candidate_text: 'new header',
+					},
+				},
+			]),
+		);
+		expect(interaction.approval).toBeNull();
+		expect(interaction.promptUpdate).toEqual({
+			prompt: 'System prompt changed (+1 / -1 lines).',
+			updateKind: 'replacement',
+			activeChars: 10,
+			candidateChars: 12,
+			addedLines: 1,
+			removedLines: 1,
+			activeHash: 'aaa',
+			candidateHash: 'bbb',
+			activeText: 'old header',
+			candidateText: 'new header',
+		});
+	});
+
+	it('marks a removal prompt update with an empty candidate', () => {
+		const [interaction] = parsePendingInteractions(
+			page([
+				{
+					id: 'i-rm',
+					interaction_type: 'prompt_update',
+					status: 'pending',
+					request_data: {
+						prompt: 'System prompt template removed.',
+						update_kind: 'removal',
+						active_text: 'old header',
+						candidate_text: '',
+					},
+				},
+			]),
+		);
+		expect(interaction.promptUpdate?.updateKind).toBe('removal');
+		expect(interaction.promptUpdate?.candidateText).toBe('');
+	});
+
+	it('synthesizes one question from a flat prompt/options pair', () => {
+		const [interaction] = parsePendingInteractions(
+			page([
+				{
+					id: 'i-flat',
+					interaction_type: 'followup_question',
+					status: 'pending',
+					request_data: { prompt: 'Continue?', options: ['yes', 'no'] },
+				},
+			]),
+		);
+		expect(interaction.questions).toEqual([
+			{
+				index: 0,
+				text: 'Continue?',
+				options: [
+					{ label: 'yes', value: 'yes', description: null },
+					{ label: 'no', value: 'no', description: null },
+				],
+			},
+		]);
+	});
+
 	it('ignores records without an id or type', () => {
 		expect(
 			parsePendingInteractions(

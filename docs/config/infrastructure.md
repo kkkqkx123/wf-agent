@@ -1,6 +1,6 @@
 # 基础设施配置（infrastructure/）
 
-基础设施配置位于 `{layer}/infrastructure/`，共九个固定文件名。由 `ConfigOrchestrator` 按优先级链加载并合并，随后应用 `WF_*` 环境覆盖与程序化覆盖。
+基础设施配置位于 `{layer}/infrastructure/`，共十个固定文件名。由 `ConfigOrchestrator` 按优先级链加载并合并，随后应用 `WF_*` 环境覆盖与程序化覆盖。
 
 | 文件 | 配置类型 | 作用 |
 |---|---|---|
@@ -9,6 +9,7 @@
 | `sandbox.toml` | `SandboxGlobalConfig` | 脚本沙箱 profile 与路由规则 |
 | `file-checkpoint.toml` | `FileCheckpointConfig` | 工作区文件快照与恢复 |
 | `tool-approval.toml` | `ToolApprovalConfig` | 工具级审批策略 |
+| `prompt-update.toml` | `PromptUpdateConfig` | 任务边界系统提示词采纳策略 |
 | `presets.toml` | `PresetsConfig` | 预定义工具 / 提示词启用 |
 | `tools.toml` | `ToolConfigs` | 文件工具与 shell / code-context 覆盖 |
 | `limits.toml` | `LimitsConfig` | agent / workflow / 执行 / 压缩限制 |
@@ -75,6 +76,16 @@
 - `[presets.<name>]`：`paths`、`operation`（`read`/`write`/`read_write`）、`checkpointed`、`ttl_secs`、`disclosure`（`paths`/`category`/`none`）；工作区外路径必须设 `checkpointed = false`，路径支持 `~/` 与 `{{TEMP_DIR}}` 展开
 - 路径授权只放宽审批判定；落盘仍由执行作用域与检查点门裁决；密钥、凭据与证书不受授权影响
 - 空 `[options]` 仍解析为基线，不会退化为全部询问
+
+## prompt-update.toml
+
+- `policy`：`auto`（默认，边界处直接应用新提示词）| `snapshot`（保持既有提示词）| `ask`（阻塞边界等待用户确认）。非法策略值在启动期即报错退出，不静默回落
+- `ask_timeout_ms`：`ask` 的应答等待上限（毫秒）；未设置或 `0` 表示不限时等待，无应答时按延后处理并保留记录
+- `compress_before_adopt`：采纳新提示词前是否先把旧提示词下产生的历史压缩为摘要 + 最近尾部；默认关闭（仅落边界说明）
+- `compress_min_history_messages`：触发压缩的最小历史条数，默认 `20`，低于阈值不压缩
+- `deferred_candidate_ttl_ms`：同一会话延后过的候选在多少毫秒内不再重复询问；未设置表示进程生命周期内不再询问
+- 程序化显式值（`SdkOptions` / `ConfigOverrides`）优先于本文件；`config.toml` 点文件层（`[prompt_update]`）只作默认值
+- 策略仅作用于任务边界：同一 agent run 的迭代内、同一 workflow 执行的节点间永不采纳
 
 ## presets.toml
 

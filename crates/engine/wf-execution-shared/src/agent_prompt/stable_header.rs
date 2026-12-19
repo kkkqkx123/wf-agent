@@ -4,6 +4,7 @@ use serde_json::Value;
 use wf_core::registry::Registry;
 use wf_resource::registry::ResourceRegistries;
 
+use super::prompt_update::PromptCandidateSource;
 use super::variables::PromptEnvironment;
 
 /// Build the stable system header. Returns `None` when no base prompt and no
@@ -14,8 +15,22 @@ pub fn build_stable_header(
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
 ) -> Option<String> {
+    build_stable_header_with_source(agent_config, env, available, working_directory).0
+}
+
+/// Build the stable header together with the base prompt's candidate
+/// source, so boundary detection can tell a deleted template from a
+/// render failure or an unconfigured assembly. Dynamic sections can
+/// still form a header when the base is absent; the source then only
+/// matters through the rendered candidate text itself.
+pub fn build_stable_header_with_source(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    env: &PromptEnvironment,
+    available: wf_tools::tool_exposure::AvailablePool<'_>,
+    working_directory: Option<&str>,
+) -> (Option<String>, PromptCandidateSource) {
     let template_metrics = env.template_metrics();
-    let base = resolve_configured_system_prompt(
+    let (base, source) = resolve_configured_system_prompt_with_source(
         agent_config,
         env.resource_registries,
         template_metrics.as_deref(),
@@ -25,17 +40,25 @@ pub fn build_stable_header(
         (Some(sp), Some(block)) => Some(format!("{}\n\n{}", block, sp)),
         (Some(sp), None) => Some(sp),
         (None, block) => block,
-    }?;
-    Some(enrich_system_prompt(env, &prompt, available))
+    };
+    let Some(prompt) = prompt else {
+        return (None, source);
+    };
+    (
+        Some(enrich_system_prompt(env, &prompt, available)),
+        PromptCandidateSource::Present,
+    )
 }
 
-fn resolve_configured_system_prompt(
+fn resolve_configured_system_prompt_with_source(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     regs: Option<&ResourceRegistries>,
     template_metrics: Option<&wf_metrics::TemplateMetricsCollector>,
-) -> Option<String> {
-    let config = agent_config?;
-    resolve_system_prompt_text(
+) -> (Option<String>, PromptCandidateSource) {
+    let Some(config) = agent_config else {
+        return (None, PromptCandidateSource::NotConfigured);
+    };
+    resolve_system_prompt_with_source(
         config.system_prompt.as_deref(),
         config.system_prompt_template_id.as_deref(),
         config.system_prompt_template_variables.as_ref(),
@@ -58,6 +81,29 @@ pub fn resolve_system_prompt_text(
     regs: Option<&ResourceRegistries>,
     template_metrics: Option<&wf_metrics::TemplateMetricsCollector>,
 ) -> Option<String> {
+    resolve_system_prompt_with_source(
+        system_prompt,
+        template_id,
+        variables,
+        regs,
+        template_metrics,
+    )
+    .0
+}
+
+/// Source-aware variant of [`resolve_system_prompt_text`]: a
+/// configured template id whose template is absent from the registry
+/// (and renders nothing, built-in fallback included) reports
+/// `MissingTemplate`; a registered template that fails to render
+/// reports `RenderFailed`. Inline text and successful renders are
+/// `Present`.
+pub fn resolve_system_prompt_with_source(
+    system_prompt: Option<&str>,
+    template_id: Option<&str>,
+    variables: Option<&HashMap<String, Value>>,
+    regs: Option<&ResourceRegistries>,
+    template_metrics: Option<&wf_metrics::TemplateMetricsCollector>,
+) -> (Option<String>, PromptCandidateSource) {
     if let Some(sp) = system_prompt {
         if template_id.is_some() {
             tracing::warn!(
@@ -69,13 +115,31 @@ pub fn resolve_system_prompt_text(
                 "inline system_prompt contains placeholder shapes but inline text is never rendered; use system_prompt_template_id for interpolation"
             );
         }
-        return Some(sp.to_string());
+        return (Some(sp.to_string()), PromptCandidateSource::Present);
     }
-    let template_id = template_id?;
-    let regs = regs?;
+    let Some(template_id) = template_id else {
+        return (None, PromptCandidateSource::NotConfigured);
+    };
+    let Some(regs) = regs else {
+        tracing::warn!(
+            template_id,
+            "system prompt template configured but no resource registries are available to render it"
+        );
+        return (None, PromptCandidateSource::RenderFailed);
+    };
     let empty = HashMap::new();
     let variables = variables.unwrap_or(&empty);
-    wf_resource::render_template_for_model(regs, template_id, variables, template_metrics)
+    match wf_resource::render_template_for_model(regs, template_id, variables, template_metrics) {
+        Some(text) => (Some(text), PromptCandidateSource::Present),
+        None => {
+            use wf_core::registry::Registry as _;
+            if regs.templates.has(template_id) {
+                (None, PromptCandidateSource::RenderFailed)
+            } else {
+                (None, PromptCandidateSource::MissingTemplate)
+            }
+        }
+    }
 }
 
 fn pool_has_tool(
@@ -122,6 +186,7 @@ fn build_dynamic_system_context(
     let has_any = dyn_cfg.include_environment_info.unwrap_or(false)
         || dyn_cfg.include_skills.unwrap_or(false)
         || dyn_cfg.include_workflows.unwrap_or(false)
+        || dyn_cfg.include_project_instructions.unwrap_or(false)
         || dyn_cfg
             .custom_sections
             .as_ref()
@@ -180,6 +245,22 @@ fn build_dynamic_system_context(
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+    }
+    if dyn_cfg.include_project_instructions.unwrap_or(false) {
+        // One ordered section, appended after the configured custom
+        // sections: their HashMap iteration order is unstable, so the
+        // instructions must not ride inside that map. No workdir means
+        // no instructions — never the process cwd, matching the
+        // working-directory semantics of the environment section.
+        if let Some(workdir) = working_directory {
+            if let Some(instructions) = super::project_instructions::load_project_instructions(
+                std::path::Path::new(workdir),
+            ) {
+                system_cfg
+                    .custom_sections
+                    .push(("project_instructions".to_string(), instructions));
+            }
+        }
     }
 
     let rendered = wf_resource::build_system_context(&system_cfg);

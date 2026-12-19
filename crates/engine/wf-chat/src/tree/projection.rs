@@ -32,8 +32,11 @@ pub struct ProjectedRef {
 /// stays structure-only; callers load bodies and reuse this shared counter
 /// so path budgets agree with every other emitter instead of growing a
 /// tree-local estimator. Structure-only chunk compression stays out of scope.
-pub fn estimate_projected_messages(messages: &[wf_types::message::Message]) -> u64 {
-    wf_execution_shared::context_store::stable_projection(messages)
+pub fn estimate_projected_messages(
+    messages: &[wf_types::message::Message],
+    estimator: &wf_llm::TokenEstimator,
+) -> u64 {
+    wf_execution_shared::context_store::stable_projection(messages, estimator)
 }
 
 /// Narrow materialized path messages to the largest fitting suffix for a
@@ -43,8 +46,9 @@ pub fn estimate_projected_messages(messages: &[wf_types::message::Message]) -> u
 pub fn truncate_to_budget(
     messages: Vec<wf_types::message::Message>,
     limit: u64,
+    estimator: &wf_llm::TokenEstimator,
 ) -> (Vec<wf_types::message::Message>, usize) {
-    wf_execution_shared::message_ops::truncate_to_budget(messages, limit)
+    wf_execution_shared::message_ops::truncate_to_budget(messages, limit, estimator)
 }
 
 /// Project the path ending at `leaf`.
@@ -125,7 +129,7 @@ mod tests {
     #[test]
     fn fitting_path_passes_through() {
         let messages = vec![text("a", "hi")];
-        let (kept, dropped) = truncate_to_budget(messages, 0);
+        let (kept, dropped) = truncate_to_budget(messages, 0, &wf_llm::TokenEstimator::default());
         assert_eq!(dropped, 0);
         assert_eq!(kept.len(), 1);
     }
@@ -137,9 +141,10 @@ mod tests {
             text("b", "second message here"),
             text("c", "third message here"),
         ];
-        let full = estimate_projected_messages(&messages);
+        let estimator = wf_llm::TokenEstimator::default();
+        let full = estimate_projected_messages(&messages, &estimator);
         assert!(full > 1);
-        let (kept, dropped) = truncate_to_budget(messages, 1);
+        let (kept, dropped) = truncate_to_budget(messages, 1, &estimator);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "c");
         assert_eq!(dropped, 2);
@@ -148,7 +153,7 @@ mod tests {
     #[test]
     fn single_huge_message_still_runs() {
         let messages = vec![text("only", "a very long message body here")];
-        let (kept, dropped) = truncate_to_budget(messages, 1);
+        let (kept, dropped) = truncate_to_budget(messages, 1, &wf_llm::TokenEstimator::default());
         assert_eq!(kept.len(), 1);
         assert_eq!(dropped, 0);
     }

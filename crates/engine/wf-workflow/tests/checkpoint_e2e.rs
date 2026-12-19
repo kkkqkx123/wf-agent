@@ -182,6 +182,7 @@ async fn checkpoint_pause_and_resume_completes_linear_workflow() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect_err("first run must pause on the script body");
@@ -242,9 +243,184 @@ async fn checkpoint_disabled_runs_without_store() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect("checkpoint-disabled run must complete directly");
     assert_eq!(*count.lock().unwrap(), 1);
     assert_eq!(output.execution_id, "exec-no-checkpoint");
+}
+
+/// Script handler for the frozen-header roundtrip: the `freeze` step
+/// writes the per-execution frozen prompt header as an internal
+/// variable and then parks the run through the pause signal; the
+/// `probe` step (which only runs after resume) reads the internal
+/// variable back and records what it found.
+#[derive(Clone)]
+struct FrozenHeaderScript {
+    freeze_count: Arc<std::sync::Mutex<u32>>,
+    probed_header: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+#[async_trait]
+impl NodeHandler for FrozenHeaderScript {
+    fn node_type(&self) -> StaticNodeType {
+        StaticNodeType::Script
+    }
+
+    async fn execute(
+        &self,
+        ctx: &mut NodeExecutionContext,
+    ) -> wf_execution_shared::error::ExecutionSharedResult<NodeExecutionResult> {
+        let script_name = ctx
+            .node_config
+            .as_ref()
+            .and_then(|config| config.get("script_name"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        match script_name.as_str() {
+            "freeze" => {
+                ctx.set_internal_variable(
+                    "__prompt_header__src1",
+                    serde_json::json!("frozen header"),
+                );
+                let mut count = self.freeze_count.lock().unwrap();
+                *count += 1;
+                if *count == 1 {
+                    if let Some(ref bus) = ctx.signal_bus {
+                        bus.publish(wf_core::internal_signal::InternalSignal::PauseWorkflow {
+                            source: ctx.execution_id.clone(),
+                            target_execution_id: ctx.execution_id.clone(),
+                            reason: Some("pause after freezing the prompt header".to_string()),
+                        });
+                    }
+                }
+            }
+            "probe" => {
+                let value = ctx.get_variable("__prompt_header__src1");
+                *self.probed_header.lock().unwrap() =
+                    value.and_then(|v| v.as_str().map(str::to_string));
+            }
+            _ => {}
+        }
+        Ok(NodeExecutionResult::simple(serde_json::json!({})))
+    }
+}
+
+fn frozen_header_graph() -> WorkflowGraphStructure {
+    WorkflowGraphStructure {
+        nodes: vec![
+            node("start", "START", serde_json::json!({})),
+            node(
+                "freeze",
+                "SCRIPT",
+                serde_json::json!({"script_name": "freeze", "risk": "medium"}),
+            ),
+            node(
+                "probe",
+                "SCRIPT",
+                serde_json::json!({"script_name": "probe", "risk": "medium"}),
+            ),
+            node("end", "END", serde_json::json!({})),
+        ],
+        edges: vec![
+            edge("start", "freeze"),
+            edge("freeze", "probe"),
+            edge("probe", "end"),
+        ],
+        start_node_id: Some("start".to_string()),
+        end_node_ids: vec!["end".to_string()],
+        error_default: None,
+    }
+}
+
+fn frozen_header_handlers(
+    script: FrozenHeaderScript,
+) -> Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> {
+    let mut reg = HandlerRegistry::new();
+    reg.register_defaults(Arc::new(wf_llm::LlmGateway::new()));
+    reg.register(Box::new(script));
+    reg.into_arc()
+}
+
+#[tokio::test]
+async fn checkpoint_roundtrip_preserves_frozen_prompt_header() {
+    // The frozen prompt header lives in an internal
+    // (`__prompt_header__*`) variable. Checkpoint capture must carry
+    // internal variables into the snapshot and restore must put them
+    // back, so the resumed execution keeps rendering under the header
+    // it froze even if the template changed while parked.
+    let store = Arc::new(StorageBackend::new_memory());
+    let signal_bus = Arc::new(wf_core::internal_signal::InternalSignalBus::new());
+    let lifecycle = WorkflowLifecycleCoordinator::with_store(None, store.clone())
+        .with_checkpoint_strategy(NodeCheckpointStrategy::every_node())
+        .with_signal_bus(signal_bus);
+    let workflow_id = wf_types::Id::from("wf-frozen-header".to_string());
+    let tool_registry = Arc::new(ToolRegistry::new());
+    let script = FrozenHeaderScript {
+        freeze_count: Arc::new(std::sync::Mutex::new(0)),
+        probed_header: Arc::new(std::sync::Mutex::new(None)),
+    };
+    let g = frozen_header_graph();
+
+    let options = WorkflowExecutionOptions {
+        policy_pause: None,
+        file_scope: None,
+        input: None,
+        max_steps: None,
+        timeout: None,
+        max_execution_time: None,
+        enable_checkpoints: Some(true),
+        node_timeout: None,
+        max_pause_duration: None,
+        max_navigation_multiplier: None,
+        loop_max_iterations_cap: None,
+        cycle_max_revisits_per_node: None,
+    };
+    let err = lifecycle
+        .execute_workflow(WorkflowExecutionParams {
+            execution_id: wf_types::Id::from("exec-frozen-header".to_string()),
+            workflow_id: workflow_id.clone(),
+            graph: g.clone(),
+            options,
+            handlers: frozen_header_handlers(script.clone()),
+            tool_registry: tool_registry.clone(),
+            resource_registries: None,
+            input: None,
+            hooks: Vec::new(),
+            variables: None,
+            prompt_update_handler: None,
+        })
+        .await
+        .expect_err("first run must pause after freezing the header");
+    assert!(
+        err.to_string().contains("paused"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        script.probed_header.lock().unwrap().is_none(),
+        "probe must not run before the pause"
+    );
+
+    let resumed = lifecycle
+        .resume_workflow(
+            "exec-frozen-header",
+            ResumeWorkflowParams {
+                workflow_id,
+                graph: g,
+                handlers: frozen_header_handlers(script.clone()),
+                tool_registry,
+                hooks: Vec::new(),
+                variables: None,
+            },
+        )
+        .await
+        .expect("resume must complete the workflow");
+    assert_eq!(resumed.execution_id, "exec-frozen-header");
+    assert_eq!(
+        script.probed_header.lock().unwrap().as_deref(),
+        Some("frozen header"),
+        "the frozen header internal variable must survive checkpoint/restore"
+    );
 }

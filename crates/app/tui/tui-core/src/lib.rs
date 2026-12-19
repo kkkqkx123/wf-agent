@@ -26,6 +26,7 @@ pub mod selectable_panel;
 pub mod status_line;
 pub mod stream_pacer;
 pub mod tail;
+pub mod text_diff;
 pub mod tool_output;
 pub mod visual_capture;
 pub mod width;

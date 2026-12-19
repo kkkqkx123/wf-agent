@@ -65,6 +65,7 @@ impl CompressionService {
             signal.plan.clone(),
             signal.directive.clone(),
             signal.agent_loop_id.clone(),
+            signal.token_estimation.clone(),
         ))
     }
 
@@ -82,6 +83,7 @@ impl CompressionService {
             messages: &[],
             plan: &[],
             directive: &signal.directive,
+            token_estimation: signal.token_estimation.as_ref(),
         };
         let event = wf_execution_shared::build_context_compression_requested_event(
             execution_id,
@@ -110,6 +112,7 @@ impl CompressionService {
             messages: &signal.messages,
             plan: &signal.plan,
             directive: &signal.directive,
+            token_estimation: signal.token_estimation.as_ref(),
         };
         let event = wf_execution_shared::build_context_compression_routed_event(
             execution_id,

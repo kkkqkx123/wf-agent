@@ -1073,6 +1073,7 @@ async fn loop_resume_completes_counting_loop_without_repeats() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect_err("first run must pause mid-loop");
@@ -1148,6 +1149,7 @@ async fn loop_resume_preserves_data_driven_items() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect_err("first run must pause mid-loop");
@@ -1243,6 +1245,7 @@ async fn nested_loop_resume_keeps_both_levels_continuous() {
             input: None,
             hooks: Vec::new(),
             variables: None,
+            prompt_update_handler: None,
         })
         .await
         .expect_err("first run must pause mid-loop");

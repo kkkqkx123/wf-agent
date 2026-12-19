@@ -207,14 +207,14 @@ pub(crate) async fn params_from_body(
     };
     // Composition boundary: resolve the agent template (built-in
     // `@standard/main` default, user overrides first) into a fully-resolved
-    // config before the request reaches the execution APIs. The shared prompt
-    // module renders the stable header, volatile tail and tool exposure blocks
-    // from the full application context.
-    let env = wf_api::PromptEnvironment::new(
-        Some(state.ctx.registries.as_ref()),
-        Some(state.ctx.tool_registry.as_ref()),
-        state.ctx.metrics.as_deref(),
-    );
+    // config before the request reaches the execution APIs. The shared
+    // prompt module renders the stable header, volatile tail and tool
+    // exposure blocks from the full application context. A new user
+    // instruction after a finished run is the task boundary where a
+    // changed system prompt may be adopted, so resolution goes through
+    // the boundary helper: assembly keeps the active header, then the
+    // configured policy (snapshot / ask / auto, with optional pre-adopt
+    // compression) decides.
     let (mention_messages, mention_images, mention_receipts) =
         wf_api::agent::composition::resolve_mentions(&state.ctx, &message).await;
     let input = wf_api::AgentLoopInput {
@@ -223,10 +223,11 @@ pub(crate) async fn params_from_body(
         conversation: body.conversation.unwrap_or_default(),
         images,
     };
-    let mut params = wf_api::agent::composition::resolve_run_params(
-        &env,
+    let mut params = wf_api::agent::composition::resolve_run_params_at_task_boundary(
+        &state.ctx,
         wf_api::agent::agent_execution::RunAgentLoopParams::new(config, input),
-    )?;
+    )
+    .await?;
 
     for message in mention_messages {
         // Supplemental context from inline mentions.

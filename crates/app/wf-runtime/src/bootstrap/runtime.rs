@@ -96,6 +96,9 @@ pub struct Runtime {
     /// so executions launched through it route tool calls through the
     /// persisted interaction flow when enabled.
     pub(super) tool_approval: wf_types::config::tool_approval::ToolApprovalConfig,
+    /// Host prompt adoption configuration, applied to the API context
+    /// so task boundaries follow the configured snapshot/ask/auto policy.
+    pub(super) prompt_update: wf_types::config::prompt_update::PromptUpdateConfig,
     /// Resolved infrastructure values retained from bootstrap for downstream
     /// readers. `limits` drives the agent executor and trigger subsystem;
     /// `presets` and `tools` are resolved (file layer or programmatic) and

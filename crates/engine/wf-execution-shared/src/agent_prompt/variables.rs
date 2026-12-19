@@ -42,11 +42,13 @@ impl VariableSource for crate::context::NodeExecutionContext {
 }
 
 /// Environment the assembly reads through: resource templates, tool state
-/// for skill and MCP enrichment, and metrics for template observability.
+/// for skill and MCP enrichment, metrics for template observability, and
+/// the host-resolved prompt adoption policy for task boundaries.
 pub struct PromptEnvironment<'a> {
     pub resource_registries: Option<&'a ResourceRegistries>,
     pub tool_registry: Option<&'a ToolRegistry>,
     pub metrics: Option<&'a MetricsRegistry>,
+    pub prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy,
 }
 
 impl<'a> PromptEnvironment<'a> {
@@ -59,6 +61,7 @@ impl<'a> PromptEnvironment<'a> {
             resource_registries,
             tool_registry,
             metrics,
+            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::Auto,
         }
     }
 
@@ -67,7 +70,20 @@ impl<'a> PromptEnvironment<'a> {
             resource_registries: None,
             tool_registry: None,
             metrics: None,
+            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::Auto,
         }
+    }
+
+    /// Attach the host-resolved prompt adoption policy. Callers that
+    /// resolve an `Ask` decision themselves (async boundaries) pass
+    /// Ask here so synchronous assembly keeps the active header; the
+    /// approved candidate lands through the adoption helper.
+    pub fn with_prompt_update_policy(
+        mut self,
+        policy: wf_types::config::prompt_update::PromptUpdatePolicy,
+    ) -> Self {
+        self.prompt_update_policy = policy;
+        self
     }
 
     pub(super) fn template_metrics(

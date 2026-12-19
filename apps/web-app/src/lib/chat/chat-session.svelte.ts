@@ -54,6 +54,7 @@ import { recordSessionDirectory, sessionDirectory } from '#lib/chat/session-dire
 import {
 	cancelInteraction as cancelInteractionRequest,
 	listPendingInteractions,
+	respondPromptUpdate as respondPromptUpdateRequest,
 	respondToQuestions,
 	respondToolApproval,
 	type InteractionAnswer,
@@ -893,6 +894,21 @@ export class ChatSessionController {
 	): Promise<boolean> {
 		try {
 			await respondToQuestions(interaction.id, answers);
+		} catch {
+			toasts.error(t('chat.session.answerFailed'));
+			return false;
+		}
+		this.refreshInteractions(true);
+		return true;
+	}
+
+	/** Decide a prompt-update confirmation; returns false on failure. */
+	async respondPromptUpdate(
+		interaction: PendingInteraction,
+		decision: 'apply' | 'defer',
+	): Promise<boolean> {
+		try {
+			await respondPromptUpdateRequest(interaction.id, decision);
 		} catch {
 			toasts.error(t('chat.session.answerFailed'));
 			return false;

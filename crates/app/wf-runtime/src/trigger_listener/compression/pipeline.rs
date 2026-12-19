@@ -37,6 +37,10 @@ pub(crate) struct CompressionRequest {
     /// slice after extraction. Empty when the suggestion carried none.
     pub(crate) directive: String,
     pub(crate) agent_loop_id: Option<String>,
+    /// Token-estimation config frozen by the emitter for the target
+    /// array; `None` falls back to the target's stored frozen config,
+    /// then the built-in estimator.
+    pub(crate) token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
 }
 
 impl CompressionRequest {
@@ -51,6 +55,7 @@ impl CompressionRequest {
         plan: Vec<wf_execution_shared::CompactionPlanItem>,
         directive: String,
         agent_loop_id: Option<String>,
+        token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
     ) -> Self {
         Self {
             execution_id,
@@ -62,6 +67,7 @@ impl CompressionRequest {
             plan,
             directive,
             agent_loop_id,
+            token_estimation,
         }
     }
 }
@@ -196,6 +202,7 @@ impl CompressionPipeline {
             plan,
             directive,
             event.agent_loop_id.as_ref().map(|id| id.to_string()),
+            meta.token_estimation.clone(),
         ));
         Ok(())
     }
@@ -251,7 +258,21 @@ impl CompressionPipeline {
             plan,
             directive,
             agent_loop_id,
+            token_estimation,
         } = request;
+        // One estimator for the whole run: the emitter's frozen config
+        // when the signal carries it, else the target's stored frozen
+        // config, else the built-in estimator.
+        let estimator = token_estimation
+            .as_ref()
+            .map(wf_llm::TokenEstimator::from_config)
+            .unwrap_or_else(|| {
+                crate::trigger_listener::write_back::estimator_for_target(
+                    &self.contexts,
+                    &execution_id,
+                    &target_context_id,
+                )
+            });
         // Spawned single-shot run: the emitter blocks until the terminal
         // event lands. Aborted at listener shutdown so in-flight summary
         // runs are stopped.
@@ -271,8 +292,13 @@ impl CompressionPipeline {
         // the spawned run so offline analysis can link each terminal back to
         // its summary run.
         let run_id = wf_common::generate_id();
-        let (snapshot, dropped) =
-            input_window::trim_snapshot(messages, token_limit, &directive, policy.tail_keep);
+        let (snapshot, dropped) = input_window::trim_snapshot(
+            messages,
+            token_limit,
+            &directive,
+            policy.tail_keep,
+            &estimator,
+        );
         // Plan indices address the untrimmed snapshot: shift them past the
         // trimmed head so slices cover the intended content. A fully
         // trimmed plan falls back to the single-summary mode.
@@ -326,6 +352,7 @@ impl CompressionPipeline {
                 outcomes: chain_output.outcomes,
                 attempts: chain_output.attempts,
                 status: chain_output.status,
+                estimator,
             })
             .await;
         };

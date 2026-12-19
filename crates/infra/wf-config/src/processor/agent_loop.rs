@@ -576,6 +576,7 @@ mod tests {
                 include_skills: None,
                 include_workflows: None,
                 include_environment_info: None,
+                include_project_instructions: None,
                 custom_sections: None,
             }),
             ..make_config()
@@ -598,6 +599,7 @@ mod tests {
                 include_skills: None,
                 include_workflows: None,
                 include_environment_info: None,
+                include_project_instructions: None,
                 custom_sections: None,
             }),
             ..make_config()

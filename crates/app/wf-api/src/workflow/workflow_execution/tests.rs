@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::checkpoint::{create_checkpoint, restore_and_resume, restore_checkpoint};
+use super::checkpoint::{
+    create_checkpoint, entity_resume_snapshot, restore_and_resume, restore_checkpoint,
+};
 use super::graph::definition_to_graph;
 use super::lifecycle::{
     default_options, entry_timeout_ms, execute, resume, status, validate_workflow_input,
@@ -961,4 +963,31 @@ async fn debug_marker_persists_and_rerun_preserves_it() {
             .await
             .expect("rerun record must be persisted");
     assert_eq!(rerun_record.debug, Some(true));
+}
+
+#[tokio::test]
+async fn resume_snapshot_carries_frozen_prompt_headers() {
+    // The per-execution frozen prompt header lives in an internal
+    // (`__`-prefixed) variable. The resume snapshot is the restore
+    // input for a checkpointed execution, so the frozen header must
+    // ride it verbatim: after a checkpoint/restore roundtrip the
+    // execution must keep rendering under the header it froze, even
+    // if the template changed in between.
+    let ctx = make_ctx();
+    let entity = Arc::new(wf_workflow::entity::WorkflowExecutionEntity::new(
+        wf_types::Id::from("exec-frozen-header"),
+        wf_types::Id::from("wf-frozen"),
+    ));
+    entity.variables().insert(
+        "__prompt_header__abc123".to_string(),
+        Value::String("frozen header text".to_string()),
+    );
+    let snapshot = entity_resume_snapshot(&ctx, &entity).await;
+    assert_eq!(
+        snapshot
+            .variable_state
+            .variables
+            .get("__prompt_header__abc123"),
+        Some(&Value::String("frozen header text".to_string()))
+    );
 }

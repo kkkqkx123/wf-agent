@@ -10,7 +10,7 @@ pub mod strategy;
 #[cfg(test)]
 mod tests;
 
-pub use blocks::{rebuild_after_truncate, sync_blocks};
+pub use blocks::{rebuild_after_truncate, recompute_block_sizes, sync_blocks};
 pub use budget::{
     builtin_compaction_limits, compaction_ratios_valid, context_budget_from_profile,
     context_budget_from_window, context_budget_from_window_with_percent,

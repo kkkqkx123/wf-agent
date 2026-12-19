@@ -303,9 +303,9 @@ pub fn parse_log_entries(output: &str) -> Vec<CommitEntry> {
 }
 
 pub fn log_format_args() -> Vec<String> {
-    vec![
-        format!("--format=%H{LOG_SEP}%P{LOG_SEP}%an{LOG_SEP}%ae{LOG_SEP}%ct{LOG_SEP}%s{LOG_SEP}%b{LOG_SEP}%D{LOG_END}"),
-    ]
+    vec![format!(
+        "--format=%H{LOG_SEP}%P{LOG_SEP}%an{LOG_SEP}%ae{LOG_SEP}%ct{LOG_SEP}%s{LOG_SEP}%b{LOG_SEP}%D{LOG_END}"
+    )]
 }
 
 pub fn parse_branches(output: &str) -> Vec<BranchEntry> {

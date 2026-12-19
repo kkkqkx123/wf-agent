@@ -66,6 +66,12 @@ pub struct WorkflowExecutionCallback {
     /// default handler set (fallback path only; ignored when `handlers` is
     /// supplied explicitly).
     agent_loop_registry: Option<Arc<wf_agent::registry::AgentLoopRegistry>>,
+    /// Prompt-update confirmation handler installed into every
+    /// lifecycle built here. `None` keeps the engine fallback.
+    prompt_update_handler: Option<Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>>,
+    /// Host prompt-update configuration snapshot installed into every
+    /// lifecycle built here.
+    prompt_update_config: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
 }
 
 impl WorkflowExecutionCallback {
@@ -87,6 +93,8 @@ impl WorkflowExecutionCallback {
             workflow_variables: std::sync::RwLock::new(HashMap::new()),
             sandbox: None,
             agent_loop_registry: None,
+            prompt_update_handler: None,
+            prompt_update_config: None,
         }
     }
 
@@ -157,6 +165,26 @@ impl WorkflowExecutionCallback {
 
     pub fn with_hooks(mut self, hooks: Vec<HookDefinition>) -> Self {
         self.hooks = hooks;
+        self
+    }
+
+    /// Install the prompt-update confirmation handler into executions
+    /// started through this callback (its lifecycle build point).
+    pub fn with_prompt_update_handler(
+        mut self,
+        handler: Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>,
+    ) -> Self {
+        self.prompt_update_handler = Some(handler);
+        self
+    }
+
+    /// Install the host prompt-update configuration snapshot into
+    /// executions started through this callback.
+    pub fn with_prompt_update_config(
+        mut self,
+        config: wf_types::config::prompt_update::PromptUpdateConfig,
+    ) -> Self {
+        self.prompt_update_config = Some(config);
         self
     }
 
@@ -272,6 +300,7 @@ impl WorkflowExecutionCallback {
             input,
             hooks,
             variables,
+            prompt_update_handler: self.prompt_update_handler.clone(),
         })
     }
 
@@ -289,6 +318,12 @@ impl WorkflowExecutionCallback {
         }
         if let Some(ref bus) = self.signal_bus {
             lifecycle = lifecycle.with_signal_bus(bus.clone());
+        }
+        if let Some(ref handler) = self.prompt_update_handler {
+            lifecycle = lifecycle.with_prompt_update_handler(handler.clone());
+        }
+        if let Some(ref config) = self.prompt_update_config {
+            lifecycle = lifecycle.with_prompt_update_config(config.clone());
         }
         lifecycle
     }

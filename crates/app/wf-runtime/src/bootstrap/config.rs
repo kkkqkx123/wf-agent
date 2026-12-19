@@ -160,6 +160,10 @@ pub struct RuntimeConfig {
     /// disabled (library contract: auto-approve); hosts enable it in their
     /// infrastructure config as a product decision.
     pub tool_approval: ToolApprovalConfig,
+    /// System prompt adoption at task boundaries. The default keeps
+    /// the historical auto-apply behavior; hosts opt into snapshot or
+    /// ask semantics as a product decision.
+    pub prompt_update: wf_types::config::prompt_update::PromptUpdateConfig,
     /// Resource limits (agent/workflow) resolved from the infrastructure
     /// file layer via `bootstrap_with_source`; defaults otherwise.
     pub limits: LimitsConfig,
@@ -367,6 +371,7 @@ pub async fn resolve_infra_config(
     let defaults = ConfigDefaults {
         storage: file_layer.storage.clone(),
         tool_approval: file_layer.tool_approval.clone(),
+        prompt_update: file_layer.prompt_update.clone(),
         ..Default::default()
     };
 
@@ -402,6 +407,14 @@ pub async fn resolve_infra_config(
     config.tools = assembled.tools;
     apply_shell_tool_config(&mut config.shell, config.tools.shell.as_ref());
     config.tool_approval = assembled.tool_approval;
+    // Prompt update differs from tool approval here: a programmatic
+    // RuntimeConfig value (any field set) wins over the file layer,
+    // while an untouched default is filled from the assembled domain
+    // (which already carries dotfile defaults, the fixed
+    // prompt-update.toml, and SdkOptions overrides).
+    if config.prompt_update == wf_types::config::prompt_update::PromptUpdateConfig::default() {
+        config.prompt_update = assembled.prompt_update;
+    }
     // User git has no dedicated infrastructure domain file yet; the
     // programmatic value wins when present, otherwise a disabled default
     // keeps the domain off until the host configures a repo root.

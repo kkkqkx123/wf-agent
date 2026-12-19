@@ -582,6 +582,11 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                                 degraded_dropped: 0,
                                 run_id: None,
                                 block_outcomes: &[],
+                                estimator: super::write_back::estimator_for_target(
+                                    &contexts,
+                                    event.execution_id.as_deref().unwrap_or_default(),
+                                    &target_context_id,
+                                ),
                             },
                             &output,
                         )
@@ -679,6 +684,11 @@ impl SubworkflowActionRunner {
                 degraded_dropped: 0,
                 run_id: None,
                 block_outcomes: &[],
+                estimator: super::write_back::estimator_for_target(
+                    &self.contexts,
+                    event.execution_id.as_deref().unwrap_or_default(),
+                    target_context_id,
+                ),
             },
             &output,
         )

@@ -249,7 +249,9 @@ fn truncate_mention_body(body: &str, total_chars: usize, what: &str) -> String {
         return body.to_string();
     }
     let kept: String = body.chars().take(MAX_MENTION_FILE_CHARS).collect();
-    format!("{kept}\n… truncated (showing {MAX_MENTION_FILE_CHARS} of {total_chars} chars; narrow the {what} range)")
+    format!(
+        "{kept}\n… truncated (showing {MAX_MENTION_FILE_CHARS} of {total_chars} chars; narrow the {what} range)"
+    )
 }
 
 fn resolve_file_mention(ctx: &ApiContext, raw: &str) -> Option<(String, bool)> {

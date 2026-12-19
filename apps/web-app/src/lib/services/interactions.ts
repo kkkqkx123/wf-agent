@@ -46,6 +46,26 @@ export interface InteractionApproval {
 	totalTools: number | null;
 }
 
+/**
+ * Prompt-update payload of a pending interaction: the statistics a
+ * confirmation card needs, plus both rendered headers for the
+ * separate diff entry. `updateKind` distinguishes a replacement
+ * render from a removal (the configured template no longer exists,
+ * so the candidate text is empty).
+ */
+export interface InteractionPromptUpdate {
+	prompt: string;
+	updateKind: 'replacement' | 'removal';
+	activeChars: number | null;
+	candidateChars: number | null;
+	addedLines: number | null;
+	removedLines: number | null;
+	activeHash: string;
+	candidateHash: string;
+	activeText: string;
+	candidateText: string;
+}
+
 /** One pending interaction as the session surface consumes it. */
 export interface PendingInteraction {
 	id: string;
@@ -54,6 +74,8 @@ export interface PendingInteraction {
 	createdAt: number;
 	/** Tool approval payload; null for follow-up questions. */
 	approval: InteractionApproval | null;
+	/** Prompt-update payload; null unless the type is `prompt_update`. */
+	promptUpdate: InteractionPromptUpdate | null;
 	/** Follow-up questions; empty for approvals. */
 	questions: InteractionQuestion[];
 	additionalInfoLabel: string | null;
@@ -151,20 +173,54 @@ function toApproval(request: Record<string, unknown>): InteractionApproval {
 	};
 }
 
+function toPromptUpdate(request: Record<string, unknown>): InteractionPromptUpdate {
+	return {
+		prompt: asString(request.prompt),
+		updateKind: asString(request.update_kind) === 'removal' ? 'removal' : 'replacement',
+		activeChars: asNumber(request.active_chars),
+		candidateChars: asNumber(request.candidate_chars),
+		addedLines: asNumber(request.added_lines),
+		removedLines: asNumber(request.removed_lines),
+		activeHash: asString(request.active_hash),
+		candidateHash: asString(request.candidate_hash),
+		activeText: asString(request.active_text),
+		candidateText: asString(request.candidate_text),
+	};
+}
+
+/**
+ * Synthesize one question from a top-level `prompt`/`options` pair.
+ * Generic question surfaces post that flat shape; without questions
+ * the record would render as a blank card, so the flat pair becomes
+ * a single question (the dedicated `prompt_update` branch still
+ * takes precedence in the UI).
+ */
+function synthesizedQuestion(request: Record<string, unknown>): InteractionQuestion[] {
+	const text = asString(request.prompt);
+	if (!text) return [];
+	const options = asArray(request.options)
+		.map(toOption)
+		.filter((option): option is InteractionOption => option !== null);
+	return [{ index: 0, text, options }];
+}
+
 function toPendingInteraction(dto: InteractionDto): PendingInteraction | null {
 	const id = asString(dto.id);
 	const type = asString(dto.interaction_type);
 	if (!id || !type) return null;
 	const request = asRecord(dto.request_data) ?? {};
-	const questions = asArray(request.questions)
+	const parsedQuestions = asArray(request.questions)
 		.map((raw, index) => toQuestion(raw, index))
 		.filter((question): question is InteractionQuestion => question !== null);
+	const questions =
+		parsedQuestions.length > 0 ? parsedQuestions : synthesizedQuestion(request);
 	return {
 		id,
 		executionId: asString(dto.execution_id),
 		type,
 		createdAt: asNumber(dto.created_at) ?? 0,
 		approval: type === 'tool_approval' ? toApproval(request) : null,
+		promptUpdate: type === 'prompt_update' ? toPromptUpdate(request) : null,
 		questions,
 		additionalInfoLabel: asString(request.additional_info_label) || null,
 	};
@@ -219,6 +275,21 @@ export async function respondToQuestions(
 		client.POST('/api/v1/interactions/{id}/respond', {
 			params: { path: { id: interactionId } },
 			body: { response_data },
+		}),
+	);
+}
+
+/** Answer a prompt-update confirmation directly (never through the
+ * questions channel): `apply` adopts the candidate, `defer` keeps
+ * the active header for this task. */
+export async function respondPromptUpdate(
+	interactionId: string,
+	decision: 'apply' | 'defer',
+): Promise<void> {
+	await call<unknown>(
+		client.POST('/api/v1/interactions/{id}/respond', {
+			params: { path: { id: interactionId } },
+			body: { response_data: { decision } },
 		}),
 	);
 }

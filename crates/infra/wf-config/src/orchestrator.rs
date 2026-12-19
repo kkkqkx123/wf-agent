@@ -36,6 +36,7 @@ use wf_types::config::file_checkpoint::FileCheckpointConfig;
 use wf_types::config::limits::LimitsConfig;
 use wf_types::config::metrics::MetricsConfig;
 use wf_types::config::presets::PresetsConfig;
+use wf_types::config::prompt_update::{validate_prompt_update_config, PromptUpdateConfig};
 use wf_types::config::retention::RetentionConfig;
 use wf_types::config::storage::{StorageConfig, StorageType};
 use wf_types::config::tool_approval::{validate_tool_approval_config, ToolApprovalConfig};
@@ -49,6 +50,7 @@ pub struct InfrastructurePresetFiles {
     pub sandbox: String,
     pub file_checkpoint: String,
     pub tool_approval: String,
+    pub prompt_update: String,
     pub presets: String,
     pub retention: String,
     pub tools: String,
@@ -65,6 +67,7 @@ impl InfrastructurePresetFiles {
             sandbox: "sandbox.toml".to_string(),
             file_checkpoint: "file-checkpoint.toml".to_string(),
             tool_approval: "tool-approval.toml".to_string(),
+            prompt_update: "prompt-update.toml".to_string(),
             presets: "presets.toml".to_string(),
             retention: "retention.toml".to_string(),
             tools: "tools.toml".to_string(),
@@ -110,6 +113,7 @@ pub struct AssembledConfig {
     pub sandbox: Option<SandboxGlobalConfig>,
     pub file_checkpoint: FileCheckpointConfig,
     pub tool_approval: wf_types::config::tool_approval::ToolApprovalConfig,
+    pub prompt_update: PromptUpdateConfig,
     pub presets: PresetsConfig,
     pub tools: ToolConfigs,
     pub limits: LimitsConfig,
@@ -126,6 +130,7 @@ pub struct ConfigDefaults {
     pub sandbox: Option<SandboxGlobalConfig>,
     pub file_checkpoint: Option<FileCheckpointConfig>,
     pub tool_approval: Option<ToolApprovalConfig>,
+    pub prompt_update: Option<PromptUpdateConfig>,
     pub presets: Option<PresetsConfig>,
     pub tools: Option<ToolConfigs>,
     pub limits: Option<LimitsConfig>,
@@ -140,6 +145,7 @@ pub struct ConfigOverrides {
     pub sandbox: Option<SandboxGlobalConfig>,
     pub file_checkpoint: Option<FileCheckpointConfig>,
     pub tool_approval: Option<wf_types::config::tool_approval::ToolApprovalConfig>,
+    pub prompt_update: Option<PromptUpdateConfig>,
     pub presets: Option<PresetsConfig>,
     pub tools: Option<ToolConfigs>,
     pub limits: Option<LimitsConfig>,
@@ -374,6 +380,12 @@ impl ConfigOrchestratorLoaded {
             metrics,
         )?;
         apply_path_grants_to_file_checkpoint(&mut file_checkpoint, &tool_approval)?;
+        let prompt_update = load_merged_domain_config_with_metrics::<PromptUpdateConfig>(
+            &candidates(&files.prompt_update),
+            defaults.prompt_update.clone().unwrap_or_default(),
+            metrics,
+        )?;
+        validate_prompt_update_config(&prompt_update).map_err(ConfigError::Validation)?;
         let presets =
             transform_presets_config(load_merged_domain_config_with_metrics::<PresetsConfig>(
                 &candidates(&files.presets),
@@ -415,6 +427,7 @@ impl ConfigOrchestratorLoaded {
             sandbox,
             file_checkpoint,
             tool_approval,
+            prompt_update,
             presets,
             tools,
             limits,
@@ -598,6 +611,10 @@ impl ConfigOrchestratorLoaded {
             validate_tool_approval_config(&tool_approval).map_err(ConfigError::Validation)?;
             apply_path_grants_to_file_checkpoint(&mut config.file_checkpoint, &tool_approval)?;
             config.tool_approval = tool_approval;
+        }
+        if let Some(prompt_update) = overrides.prompt_update {
+            validate_prompt_update_config(&prompt_update).map_err(ConfigError::Validation)?;
+            config.prompt_update = prompt_update;
         }
         if let Some(presets) = overrides.presets {
             config.presets = transform_presets_config(presets)?;

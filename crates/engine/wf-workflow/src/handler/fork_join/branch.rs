@@ -33,6 +33,9 @@ pub struct BranchContext {
     pub parent_variables: Arc<dashmap::DashMap<String, Value>>,
     pub tool_approval_options: Option<wf_types::tool::approval::ToolApprovalOptions>,
     pub tool_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
+    pub prompt_update_handler:
+        Option<Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>>,
+    pub prompt_update_config: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
     /// All fork registries of the parent execution (keyed by fork node id),
     /// so nested forks and SYNC nodes inside the branch resolve their forks.
     pub fork_registries: Arc<std::collections::HashMap<String, Arc<ForkRegistry>>>,
@@ -338,6 +341,13 @@ async fn execute_branch(
             branch_ctx.tool_approval_options.clone(),
             branch_ctx.tool_approval_handler.clone(),
         );
+    }
+    // Branches inherit the parent's prompt-update handler and config.
+    if branch_ctx.prompt_update_handler.is_some() || branch_ctx.prompt_update_config.is_some() {
+        exec_ctx = exec_ctx.with_prompt_update_handler(branch_ctx.prompt_update_handler.clone());
+        if let Some(ref config) = branch_ctx.prompt_update_config {
+            exec_ctx = exec_ctx.with_prompt_update_config(config.clone());
+        }
     }
     // Branches inherit the parent's fork registries so SYNC/JOIN nodes inside
     // the branch resolve their fork.

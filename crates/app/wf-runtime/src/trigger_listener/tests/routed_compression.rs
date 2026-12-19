@@ -53,6 +53,7 @@ async fn compression_fire_takes_over_immediately() {
         &messages,
         &[],
         "",
+        None,
     );
 
     // Dispatch returns as soon as the routed handoff is published,
@@ -117,6 +118,7 @@ async fn run_routed_rejects_non_handoff_without_spawn() {
             messages: &messages,
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let template = super::super::compression::builtin_compression_template();

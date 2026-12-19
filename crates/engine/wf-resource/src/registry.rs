@@ -190,6 +190,18 @@ impl ResourceRegistries {
         self.trigger_templates.unregister(name).is_some()
     }
 
+    /// Atomically upsert one prompt template: the candidate is
+    /// fully validated (including fragment reference resolution)
+    /// before it replaces any existing entry, so readers never
+    /// observe an unregister/register gap. Validation failures
+    /// leave the registered template untouched.
+    pub fn upsert_prompt_template(&self, template: Template) -> Result<(), String> {
+        let id = template.id.clone();
+        validate_prompt_template(self, &template).map_err(|e| e.to_string())?;
+        self.templates.register_or_replace(id, Arc::new(template));
+        Ok(())
+    }
+
     pub fn remove_prompt_template(&self, id: &str) -> bool {
         self.templates.unregister(id).is_some()
     }
@@ -248,20 +260,23 @@ fn register_item_inner<T: Send + Sync>(
 /// reported as failures instead of being silently stored.
 /// Fragment references resolve against the live registry so missing
 /// compositions fail here instead of at render time.
+fn validate_prompt_template(regs: &ResourceRegistries, template: &Template) -> Result<(), String> {
+    wf_config::processor::prompt::validate_prompt_template_with_fragments(template, |fid| {
+        regs.fragments
+            .get(fid)
+            .map(|fragment| fragment.variables.clone().unwrap_or_default())
+    })
+    .map_err(|e| e.to_string())
+}
+
 pub fn register_template(
     regs: &ResourceRegistries,
     template: Template,
     skip_if_exists: bool,
 ) -> Summary {
     let id = template.id.clone();
-    if let Err(e) =
-        wf_config::processor::prompt::validate_prompt_template_with_fragments(&template, |fid| {
-            regs.fragments
-                .get(fid)
-                .map(|fragment| fragment.variables.clone().unwrap_or_default())
-        })
-    {
-        return Summary::err(&id, e.to_string());
+    if let Err(e) = validate_prompt_template(regs, &template) {
+        return Summary::err(&id, e);
     }
     if skip_if_exists {
         register_item_skip(&regs.templates, id, template)
@@ -662,6 +677,36 @@ mod tests {
             vec!["system.one"]
         );
         assert!(list_templates_by_category(&regs, "rules").is_empty());
+    }
+
+    #[test]
+    fn upsert_prompt_template_replaces_atomically_and_validates_first() {
+        let regs = ResourceRegistries::new();
+        regs.upsert_prompt_template(template("system.up", "system", None))
+            .expect("first upsert registers");
+        assert!(regs.templates.has("system.up"));
+
+        let mut updated = template("system.up", "system", None);
+        updated.content = "updated body".into();
+        regs.upsert_prompt_template(updated)
+            .expect("update upserts");
+        assert_eq!(
+            regs.templates.get("system.up").expect("present").content,
+            "updated body"
+        );
+
+        // A candidate that fails validation never replaces the live entry.
+        let invalid = template("system.up", "nope", None);
+        assert!(regs.upsert_prompt_template(invalid).is_err());
+        assert_eq!(
+            regs.templates.get("system.up").expect("present").content,
+            "updated body"
+        );
+
+        // Fragment references resolve at upsert time like registration.
+        let missing_fragment = template("system.up2", "system", Some(vec!["f.nope".into()]));
+        assert!(regs.upsert_prompt_template(missing_fragment).is_err());
+        assert!(!regs.templates.has("system.up2"));
     }
 
     #[test]

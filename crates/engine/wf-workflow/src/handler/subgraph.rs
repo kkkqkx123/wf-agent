@@ -254,6 +254,21 @@ pub(crate) async fn execute_subgraph(
         (None, None) => exec_ctx,
         (options, handler) => exec_ctx.with_tool_approval(options, handler),
     };
+    // Subgraphs inherit the parent's prompt-update handler and config
+    // so boundary confirmation stays one persisted flow.
+    let exec_ctx = match (
+        ctx.prompt_update_config.clone(),
+        ctx.prompt_update_handler.clone(),
+    ) {
+        (None, None) => exec_ctx,
+        (config, handler) => {
+            let exec_ctx = exec_ctx.with_prompt_update_handler(handler);
+            match config {
+                Some(config) => exec_ctx.with_prompt_update_config(config),
+                None => exec_ctx,
+            }
+        }
+    };
 
     crate::handler::variable_mapping::apply_variable_inputs(
         config,

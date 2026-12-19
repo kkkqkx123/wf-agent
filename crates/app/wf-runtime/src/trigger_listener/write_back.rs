@@ -42,6 +42,28 @@ pub(crate) struct CompressionWriteBack<'a> {
     /// Per-block outcomes for plan-mode completions; empty on legacy
     /// single-summary and degraded-fallback write-backs.
     pub block_outcomes: &'a [wf_execution_shared::BlockOutcome],
+    /// Estimator frozen for the target array by the emitter (carried on
+    /// the compression signal) or derived from its stored compaction
+    /// state: the write-back count and its still-over-budget verdict
+    /// measure on the emitter's scale, never the built-in one.
+    pub estimator: wf_llm::TokenEstimator,
+}
+
+/// Derive the estimator for a write-back target from the config frozen
+/// in its stored compaction state. Targets without a frozen config (or
+/// without workflow variables, such as agent conversations reached
+/// outside the signal path) measure with the built-in estimator.
+pub(crate) fn estimator_for_target(
+    contexts: &Arc<ExecutionContextRegistry>,
+    execution_id: &str,
+    target_context_id: &str,
+) -> wf_llm::TokenEstimator {
+    contexts
+        .variables_for(execution_id)
+        .map(|variables| {
+            wf_workflow::message_context::context_estimator(&variables, target_context_id)
+        })
+        .unwrap_or_default()
 }
 
 /// Typed outcome of a compression write-back: stale-version expiry is normal
@@ -186,7 +208,7 @@ pub(crate) async fn handle_subworkflow_output(
             );
         }
     }
-    let tokens_after = wf_llm::estimate_messages(&messages) as u64;
+    let tokens_after = wf_llm::count::estimate_messages_with(&messages, &target.estimator) as u64;
     let still_over_budget = target.token_limit > 0 && tokens_after > target.token_limit;
     if still_over_budget {
         tracing::warn!(

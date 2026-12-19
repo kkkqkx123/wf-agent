@@ -11,7 +11,9 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import MonacoDiffEditor from '#lib/components/domain/ide/MonacoDiffEditor.svelte';
 	import type { BadgeVariant } from '#lib/ui/components/variants';
 	import type { InteractionAnswer, PendingInteraction } from '#lib/services/interactions';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
@@ -30,6 +32,9 @@
 	let custom = $state<Record<string, Record<number, string>>>({});
 	let reasons = $state<Record<string, string>>({});
 	let submitting = $state<string | null>(null);
+	// Full-diff modal: the interaction whose headers are being compared.
+	let diffInteraction = $state<PendingInteraction | null>(null);
+	let diffOpen = $state(false);
 
 	function riskVariant(risk: string | null): BadgeVariant {
 		switch (risk) {
@@ -109,6 +114,23 @@
 		} finally {
 			submitting = null;
 		}
+	}
+
+	async function decidePromptUpdate(
+		interaction: PendingInteraction,
+		decision: 'apply' | 'defer',
+	): Promise<void> {
+		submitting = interaction.id;
+		try {
+			await controller.respondPromptUpdate(interaction, decision);
+		} finally {
+			submitting = null;
+		}
+	}
+
+	function openDiff(interaction: PendingInteraction): void {
+		diffInteraction = interaction;
+		diffOpen = true;
 	}
 
 	async function cancel(interaction: PendingInteraction): Promise<void> {
@@ -209,6 +231,72 @@
 				</Button>
 			</div>
 		</div>
+	{:else if interaction.promptUpdate}
+		{@const update = interaction.promptUpdate}
+		<div
+			role="group"
+			aria-label={t('chat.interactionPrompt.promptUpdateTitle')}
+			class="rounded-lg border border-info/40 bg-info/5 px-3 py-2.5"
+		>
+			<div class="flex items-center gap-2">
+				<Icon name="refresh" size="sm" class="shrink-0 text-info" />
+				<span class="text-caption font-medium text-foreground">
+					{t('chat.interactionPrompt.promptUpdateTitle')}
+				</span>
+			</div>
+
+			{#if update.prompt}
+				<p class="mt-1.5 text-caption text-foreground">{update.prompt}</p>
+			{/if}
+			{#if update.updateKind === 'removal'}
+				<p class="mt-1 font-mono text-micro text-muted-foreground">
+					{t('chat.interactionPrompt.promptUpdateRemovalStats', {
+						removed: update.removedLines ?? 0,
+						activeChars: update.activeChars ?? 0,
+					})}
+				</p>
+			{:else}
+				<p class="mt-1 font-mono text-micro text-muted-foreground">
+					{t('chat.interactionPrompt.promptUpdateStats', {
+						added: update.addedLines ?? 0,
+						removed: update.removedLines ?? 0,
+						activeChars: update.activeChars ?? 0,
+						candidateChars: update.candidateChars ?? 0,
+					})}
+				</p>
+			{/if}
+			<p class="mt-1 text-micro text-muted-foreground">
+				{t('chat.interactionPrompt.promptUpdateCacheWarning')}
+			</p>
+
+			<div class="mt-2 flex items-center gap-2">
+				<Button
+					size="sm"
+					disabled={submitting === interaction.id}
+					onclick={() => void decidePromptUpdate(interaction, 'apply')}
+				>
+					<Icon name="check" size="sm" />
+					{t('chat.interactionPrompt.promptUpdateApply')}
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={submitting === interaction.id}
+					onclick={() => openDiff(interaction)}
+				>
+					<Icon name="eye" size="sm" />
+					{t('chat.interactionPrompt.promptUpdateViewDiff')}
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={submitting === interaction.id}
+					onclick={() => void decidePromptUpdate(interaction, 'defer')}
+				>
+					{t('chat.interactionPrompt.promptUpdateDefer')}
+				</Button>
+			</div>
+		</div>
 	{:else if interaction.questions.length > 0}
 		<div
 			role="group"
@@ -281,3 +369,25 @@
 		</div>
 	{/if}
 {/each}
+
+<Dialog
+	bind:open={diffOpen}
+	title={t('chat.interactionPrompt.promptUpdateDiffTitle')}
+	width="72rem"
+	onclose={() => {
+		diffInteraction = null;
+	}}
+>
+	{#if diffInteraction?.promptUpdate}
+		{@const update = diffInteraction.promptUpdate}
+		<div class="h-[60vh]">
+			<MonacoDiffEditor
+				diffKey={`prompt-update-${diffInteraction.id}`}
+				filePath={null}
+				originalText={update.activeText}
+				modifiedText={update.candidateText}
+				language="plaintext"
+			/>
+		</div>
+	{/if}
+</Dialog>

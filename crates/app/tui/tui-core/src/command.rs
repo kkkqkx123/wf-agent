@@ -1178,6 +1178,46 @@ pub static COMMANDS: &[CommandSpec] = &[
         slash: None,
         palette: false,
     },
+    // Prompt-update confirmation.
+    CommandSpec {
+        id: "prompt_update.apply",
+        title: "Apply prompt",
+        group: "Prompt Update",
+        description: "Apply the candidate system prompt for this task",
+        action: Some(KeyAction::Apply),
+        scopes: &[scope(
+            KeymapContext::PromptUpdate,
+            &[key(CKey::Char('y')), key(CKey::Enter)],
+        )],
+        leader: &[],
+        slash: None,
+        palette: false,
+    },
+    CommandSpec {
+        id: "prompt_update.defer",
+        title: "Defer prompt",
+        group: "Prompt Update",
+        description: "Keep the active system prompt for this task",
+        action: Some(KeyAction::Defer),
+        scopes: &[scope(
+            KeymapContext::PromptUpdate,
+            &[key(CKey::Char('n')), key(CKey::Esc)],
+        )],
+        leader: &[],
+        slash: None,
+        palette: false,
+    },
+    CommandSpec {
+        id: "prompt_update.toggle_diff",
+        title: "Toggle diff",
+        group: "Prompt Update",
+        description: "Open the full-screen diff of the prompt change",
+        action: Some(KeyAction::ToggleDiff),
+        scopes: &[scope(KeymapContext::PromptUpdate, &[key(CKey::Char('d'))])],
+        leader: &[],
+        slash: None,
+        palette: false,
+    },
 ];
 
 /// Look a command up by its stable id.

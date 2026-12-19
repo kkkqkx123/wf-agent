@@ -31,6 +31,7 @@ fn parse_context(name: &str) -> Option<KeymapContext> {
         "panel" => KeymapContext::Panel,
         "approval" => KeymapContext::Approval,
         "question" => KeymapContext::Question,
+        "prompt_update" => KeymapContext::PromptUpdate,
         _ => return None,
     })
 }

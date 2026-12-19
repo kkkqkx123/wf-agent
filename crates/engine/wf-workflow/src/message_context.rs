@@ -202,7 +202,9 @@ pub fn append_context(
         return;
     }
     ensure_seq_for_messages(variables, context_id, &messages);
-    let added_tokens = wf_llm::estimate_messages(&messages) as u64;
+    let added_tokens =
+        wf_llm::count::estimate_messages_with(&messages, &context_estimator(variables, context_id))
+            as u64;
     let added_count = messages.len();
     let mut existing = get_context(variables, context_id);
     existing.extend(messages);
@@ -248,7 +250,8 @@ pub fn register_context(
     ledger.replace(&normalize_id(context_id));
     ledger.recompute(
         &normalize_id(context_id),
-        wf_llm::estimate_messages(&messages) as u64,
+        wf_llm::count::estimate_messages_with(&messages, &context_estimator(variables, context_id))
+            as u64,
         messages.len(),
     );
     store_ledger(variables, &ledger);
@@ -296,7 +299,8 @@ pub fn restore_full_history(variables: &DashMap<String, Value>, context_id: &str
     ledger.replace(&normalize_id(context_id));
     ledger.recompute(
         &normalize_id(context_id),
-        wf_llm::estimate_messages(&full) as u64,
+        wf_llm::count::estimate_messages_with(&full, &context_estimator(variables, context_id))
+            as u64,
         full.len(),
     );
     store_ledger(variables, &ledger);
@@ -609,7 +613,10 @@ pub fn has_context(variables: &DashMap<String, Value>, context_id: &str) -> bool
 /// decision (decisions rescan the projection at the call site). The ledger
 /// estimate is retained only as a cached observability field.
 pub fn ledger_estimated_tokens(variables: &DashMap<String, Value>, context_id: &str) -> u64 {
-    wf_execution_shared::stable_projection(&get_context(variables, context_id))
+    wf_execution_shared::stable_projection(
+        &get_context(variables, context_id),
+        &context_estimator(variables, context_id),
+    )
 }
 
 /// Decision track: current version of a named array (0 when not tracked).
@@ -767,6 +774,57 @@ pub fn active_seqs(variables: &DashMap<String, Value>, context_id: &str) -> Vec<
         .collect()
 }
 
+/// Estimator frozen for one named array, derived from the config the
+/// last window establishment stored in its compaction state (`None`
+/// config means the built-in coefficient estimator). Every count on
+/// this array — ledger increments, block sizes, hot estimates, plans —
+/// measures on this one scale.
+pub fn context_estimator(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+) -> wf_llm::TokenEstimator {
+    compaction_state(variables, context_id)
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default()
+}
+
+/// Freeze `config` as the estimator scale of one named array. Called
+/// when the array's window is established from a node request: a changed
+/// config (model switch at a round boundary) synchronously recomputes
+/// block sizes, the hot estimate and the ledger estimate from the stored
+/// messages, so persisted sizes never survive under the previous scale.
+/// An unchanged config is a no-op.
+pub fn freeze_context_estimator(
+    variables: &DashMap<String, Value>,
+    context_id: &str,
+    config: Option<&wf_types::llm::TokenEstimationConfig>,
+) {
+    let mut state = compaction_state(variables, context_id);
+    if state.token_estimation.as_ref() == config {
+        return;
+    }
+    state.token_estimation = config.cloned();
+    let estimator = config
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
+    let (history, seqs) = history_with_seqs(variables, context_id);
+    wf_execution_shared::recompute_block_sizes(&mut state, &history, &seqs, &estimator);
+    let active = get_context(variables, context_id);
+    state.hot_tokens = wf_execution_shared::stable_projection(&active, &estimator);
+    store_compaction_state(variables, context_id, &state);
+    let mut stored = ledger(variables);
+    if stored.entries.contains_key(&normalize_id(context_id)) {
+        stored.recompute(
+            &normalize_id(context_id),
+            wf_llm::count::estimate_messages_with(&active, &estimator) as u64,
+            active.len(),
+        );
+        store_ledger(variables, &stored);
+    }
+}
+
 /// Derive the model window backing the thresholds from the execution
 /// context budget. The budget is the window share reserved for one request
 /// input, so the inverse recovers the window. Zero stays zero meaning the
@@ -822,9 +880,14 @@ pub fn sync_array_blocks(
         return;
     }
     let mut state = compaction_state(variables, context_id);
-    wf_execution_shared::sync_blocks(&mut state, &history, &seqs);
+    let estimator = state
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
+    wf_execution_shared::sync_blocks(&mut state, &history, &seqs, &estimator);
     let active = get_context(variables, context_id);
-    state.hot_tokens = wf_execution_shared::stable_projection(&active);
+    state.hot_tokens = wf_execution_shared::stable_projection(&active, &estimator);
     state.dirty = false;
     store_compaction_state(variables, context_id, &state);
 }
@@ -940,6 +1003,11 @@ pub fn apply_block_outcomes(
     limits: &wf_types::config::limits::CompactionLimits,
 ) -> bool {
     let mut state = compaction_state(variables, context_id);
+    let estimator = state
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
     if state.pending_plan.is_empty() && state.pending_drops.is_empty() {
         return false;
     }
@@ -961,7 +1029,7 @@ pub fn apply_block_outcomes(
         }
         state.blocks.retain(|b| b.active);
         let active = get_context(variables, context_id);
-        state.hot_tokens = wf_execution_shared::stable_projection(&active);
+        state.hot_tokens = wf_execution_shared::stable_projection(&active, &estimator);
         state.dirty = false;
         store_compaction_state(variables, context_id, &state);
         return true;
@@ -998,7 +1066,8 @@ pub fn apply_block_outcomes(
         };
         block.compressed_at = Some(now);
         if let Some(summary) = summaries.get(outcome.summary_message_id.as_str()) {
-            block.size_tokens = wf_llm::count::estimate_message_tokens(summary) as u64;
+            block.size_tokens =
+                wf_llm::count::estimate_message_tokens_with(summary, &estimator) as u64;
         }
     }
     for block_id in &drops {
@@ -1008,7 +1077,7 @@ pub fn apply_block_outcomes(
     }
     state.blocks.retain(|b| b.active);
     let refreshed = get_context(variables, context_id);
-    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed, &estimator);
     state.dirty = false;
     store_compaction_state(variables, context_id, &state);
     true
@@ -1097,7 +1166,12 @@ pub fn apply_engine_replacement(
     state.pending_plan.clear();
     state.pending_drops.clear();
     let refreshed = get_context(variables, context_id);
-    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    let estimator = state
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed, &estimator);
     state.dirty = false;
     store_compaction_state(variables, context_id, &state);
     Some(snap.absorbed)
@@ -1137,7 +1211,12 @@ pub fn drop_oldest_active_block(variables: &DashMap<String, Value>, context_id: 
     }
     let refreshed = get_context(variables, context_id);
     let mut state = compaction_state(variables, context_id);
-    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed);
+    let estimator = state
+        .token_estimation
+        .as_ref()
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
+    state.hot_tokens = wf_execution_shared::stable_projection(&refreshed, &estimator);
     state.dirty = false;
     store_compaction_state(variables, context_id, &state);
     true

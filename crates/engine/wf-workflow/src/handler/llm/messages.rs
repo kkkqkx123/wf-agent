@@ -112,19 +112,49 @@ fn resolve_llm_system_prompt(config: &Value, ctx: &NodeExecutionContext) -> Opti
     if let Some(inline) = system {
         warn_for_unserved_anchors("inline system_prompt", inline);
     }
-    let variables = config
+    let variables: Option<std::collections::HashMap<String, Value>> = config
         .get("system_prompt_template_variables")
         .and_then(|v| v.as_object())
         .map(|obj| obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    // Per-execution freeze: the first node rendering this exact
+    // prompt source (template id or inline text plus its variables)
+    // stores the rendered text in the execution variables; later
+    // nodes in the same execution reuse it, so template changes
+    // landing mid-workflow apply only after the execution stops.
+    let cache_key = {
+        let mut material = format!(
+            "{}|{}",
+            template_id.unwrap_or_default(),
+            system.unwrap_or_default()
+        );
+        if let Some(vars) = variables.as_ref() {
+            let mut entries: Vec<(&String, &Value)> = vars.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            for (key, value) in entries {
+                material.push_str(&format!(";{key}={value}"));
+            }
+        }
+        format!(
+            "__prompt_header_llm__{}",
+            wf_execution_shared::agent_prompt::prompt_header_hash(&material)
+        )
+    };
+    if let Some(Value::String(frozen)) = ctx.get_variable(&cache_key) {
+        return Some(frozen);
+    }
     let template_metrics = ctx.metrics.as_ref().map(|m| m.template());
-    wf_execution_shared::agent_prompt::resolve_system_prompt_text(
+    let rendered = wf_execution_shared::agent_prompt::resolve_system_prompt_text(
         system,
         template_id,
         variables.as_ref(),
         ctx.resource_registries.as_deref(),
         template_metrics.as_deref(),
     )
-    .map(|text| strip_unserved_anchors(&text))
+    .map(|text| strip_unserved_anchors(&text));
+    if let Some(ref text) = rendered {
+        ctx.set_internal_variable(cache_key, Value::String(text.clone()));
+    }
+    rendered
 }
 
 /// Strip post-render anchors the lightweight path never resolves so they

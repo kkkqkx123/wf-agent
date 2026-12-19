@@ -5,11 +5,17 @@ use wf_types::message::{
 };
 
 /// Sync history appended since the last sync into the trailing `Raw` block.
-/// Estimates come from the same counter the view estimate uses, so block
-/// sizes and the hot estimate stay on one scale. Freshness means nothing
-/// was ever synced: an emptied block table (post-handoff or post-GC
-/// collection) must not resurrect already-synced history.
-pub fn sync_blocks(state: &mut CompactionState, messages: &[Message], seqs: &[u64]) {
+/// Estimates come from the array's frozen estimator (the same scale the
+/// view estimate uses), so block sizes and the hot estimate stay on one
+/// scale. Freshness means nothing was ever synced: an emptied block table
+/// (post-handoff or post-GC collection) must not resurrect already-synced
+/// history.
+pub fn sync_blocks(
+    state: &mut CompactionState,
+    messages: &[Message],
+    seqs: &[u64],
+    estimator: &wf_llm::TokenEstimator,
+) {
     if messages.len() != seqs.len() || messages.is_empty() {
         return;
     }
@@ -39,7 +45,7 @@ pub fn sync_blocks(state: &mut CompactionState, messages: &[Message], seqs: &[u6
             last_seq = last_seq.max(*seq);
             continue;
         }
-        let size = wf_llm::count::estimate_message_tokens(message) as u64;
+        let size = wf_llm::count::estimate_message_tokens_with(message, estimator) as u64;
         match spans.last_mut() {
             Some(span) if span.end.saturating_add(1) == *seq => {
                 span.end = *seq;
@@ -94,6 +100,46 @@ pub fn sync_blocks(state: &mut CompactionState, messages: &[Message], seqs: &[u6
         }
     }
     state.synced_through_seq = last_seq;
+}
+
+/// Recompute every block size from the stored messages under `estimator`:
+/// the source cost sums the messages covered by the block spans, and a
+/// compressed block measures its summary message instead. Called when an
+/// array re-freezes its estimator at a model switch so persisted sizes
+/// never survive under the previous scale.
+pub fn recompute_block_sizes(
+    state: &mut CompactionState,
+    messages: &[Message],
+    seqs: &[u64],
+    estimator: &wf_llm::TokenEstimator,
+) {
+    let by_seq: std::collections::HashMap<u64, &Message> = messages
+        .iter()
+        .zip(seqs.iter())
+        .map(|(m, s)| (*s, m))
+        .collect();
+    let by_id: std::collections::HashMap<&str, &Message> =
+        messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    for block in state.blocks.iter_mut() {
+        let mut source = 0u64;
+        for span in &block.spans {
+            for seq in span.start..=span.end {
+                if let Some(message) = by_seq.get(&seq) {
+                    source = source.saturating_add(wf_llm::count::estimate_message_tokens_with(
+                        message, estimator,
+                    ) as u64);
+                }
+            }
+        }
+        block.source_tokens = source;
+        block.size_tokens = if block.state == BlockState::Raw {
+            source
+        } else if let Some(summary) = by_id.get(block.summary_message_id.as_str()) {
+            wf_llm::count::estimate_message_tokens_with(summary, estimator) as u64
+        } else {
+            source
+        };
+    }
 }
 
 /// Rebuild block bookkeeping after a branch truncation: drop blocks whose

@@ -97,7 +97,10 @@ impl InteractiveController {
         now_ms: u64,
         timeout_secs: u64,
     ) -> Result<(), String> {
-        if self.footer.approval.is_some() || self.footer.question.is_some() {
+        if self.footer.approval.is_some()
+            || self.footer.question.is_some()
+            || self.footer.prompt_update.is_some()
+        {
             return Err("another dialog owns focus".to_string());
         }
         if let tui_core::dialog::DialogRequest::Select { options, .. } = &request {
@@ -181,7 +184,8 @@ impl InteractiveController {
                 ProgramStatusKind::Permission if self.footer.approval.is_some()
             ) || matches!(
                 kind,
-                ProgramStatusKind::Question if self.footer.question.is_some()
+                ProgramStatusKind::Question
+                    if self.footer.question.is_some() || self.footer.prompt_update.is_some()
             )
         })
     }
@@ -204,14 +208,22 @@ impl InteractiveController {
                     .approval
                     .as_ref()
                     .map(|approval| approval.request().tool_name.clone()),
-                ProgramStatusKind::Question => self.footer.question.as_ref().map(|question| {
-                    let prompt = question.prompt().lines().next().unwrap_or("").trim();
-                    if prompt.is_empty() {
-                        "Question".to_string()
-                    } else {
-                        prompt.to_string()
-                    }
-                }),
+                ProgramStatusKind::Question => {
+                    let prompt = self
+                        .footer
+                        .question
+                        .as_ref()
+                        .map(|question| question.prompt())
+                        .or_else(|| self.footer.prompt_update.as_ref().map(|view| view.prompt()));
+                    prompt.map(|prompt| {
+                        let first = prompt.lines().next().unwrap_or("").trim();
+                        if first.is_empty() {
+                            "Question".to_string()
+                        } else {
+                            first.to_string()
+                        }
+                    })
+                }
                 ProgramStatusKind::Auth => None,
             };
             if let Some(message) = message {

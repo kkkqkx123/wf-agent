@@ -17,6 +17,7 @@ futures = { workspace = true }
 serde_json = { workspace = true }
 unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
+similar = { workspace = true }
 tui-clock = { version = "0.1.0", path = "../tui-clock" }
 tui-style = { version = "0.1.0", path = "../tui-style" }
 tui-markdown = { version = "0.1.0", path = "../tui-markdown" }

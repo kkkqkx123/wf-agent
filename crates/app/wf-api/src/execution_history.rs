@@ -79,7 +79,7 @@ impl ExecutionHistorySections {
                     return Err(ApiError::Validation(format!(
                         "unknown history section [{other}]: expected one of \
                          timeline,nodes,iterations,variables,context,transitions"
-                    )))
+                    )));
                 }
             }
         }

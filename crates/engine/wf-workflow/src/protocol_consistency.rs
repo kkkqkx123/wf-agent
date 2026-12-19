@@ -134,6 +134,19 @@ fn validate_profile_references(
     errors
 }
 
+/// Whether a tool-call format belongs to the JSON family. The two
+/// JSON formats are mutually compatible for validation purposes: a
+/// node pinned to one against a profile configured for the other
+/// still produces parseable tool calls, so validators treat the
+/// pairing as a warning (reference closure) or no issue (protocol
+/// consistency), never as a hard incompatibility.
+pub(crate) fn is_json_tool_call_format(format: &ToolCallProtocol) -> bool {
+    matches!(
+        format,
+        ToolCallProtocol::JsonWrapped | ToolCallProtocol::JsonRaw
+    )
+}
+
 /// A node with an explicit format must be compatible with the format the
 /// referenced profile is configured for (same rule as the runtime merge).
 fn validate_node_profile_compatibility(
@@ -168,7 +181,9 @@ fn validate_node_profile_compatibility(
             continue;
         };
 
-        if node_format != profile_format {
+        let both_json =
+            is_json_tool_call_format(&node_format) && is_json_tool_call_format(&profile_format);
+        if node_format != profile_format && !both_json {
             errors.push(ValidationError::new(
                 format!("nodes.{}.config.tool_call_protocol", node.id),
                 format!(

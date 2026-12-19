@@ -933,6 +933,12 @@ pub trait ResourceAssembler: Send + Sync {
 /// skip-existing semantics stay identical. Prompts, fragments, and triggers
 /// go through their validated registration helpers; the remaining kinds
 /// have no extra validation and use strict/skip item registration.
+///
+/// The two modes differ per kind: `skip_if_exists` keeps the first
+/// registration for every kind. Without it, prompts atomically upsert
+/// (an updated bundle updates the live template, matching the "install
+/// the bundle" intent), while the remaining kinds keep strict
+/// duplicate failures.
 pub fn install_bundle(
     registries: &ResourceRegistries,
     tool_registry: &ToolRegistry,
@@ -964,11 +970,15 @@ pub fn install_bundle(
         skip_if_exists,
     ));
     for prompt in &bundle.prompts {
-        total.merge(register_template(
-            registries,
-            prompt.clone(),
-            skip_if_exists,
-        ));
+        let key = prompt.id.clone();
+        total.merge(if skip_if_exists {
+            register_template(registries, prompt.clone(), true)
+        } else {
+            match registries.upsert_prompt_template(prompt.clone()) {
+                Ok(()) => Summary::ok(key),
+                Err(error) => Summary::err(key, error),
+            }
+        });
     }
     for fragment in &bundle.fragments {
         total.merge(register_fragment(
@@ -1148,7 +1158,45 @@ mod tests {
         assert!(first.is_ok());
         let second = install_bundle(&regs, &tool_registry, &bundle, false);
         assert!(!second.is_ok());
-        assert_eq!(second.failed.len(), 3);
+        // The two agent templates fail strict duplicates; the prompt
+        // upserts instead of failing.
+        assert_eq!(second.failed.len(), 2);
+        assert!(second.succeeded.iter().any(|id| id == "test.prompt"));
+    }
+
+    #[test]
+    fn install_strict_updates_existing_prompt() {
+        let regs = ResourceRegistries::new();
+        let tool_registry = ToolRegistry::new();
+        let mut bundle = ResourceBundle::new();
+        bundle.prompts.push(Template {
+            id: "test.prompt".into(),
+            name: "Test Prompt".into(),
+            description: None,
+            category: "system".into(),
+            content: "version one".into(),
+            variables: None,
+            fragments: None,
+        });
+        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        assert!(summary.is_ok());
+
+        bundle.prompts[0].content = "version two".into();
+        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        assert!(summary.is_ok());
+        assert_eq!(
+            regs.templates.get("test.prompt").expect("prompt").content,
+            "version two"
+        );
+
+        // Skip mode keeps the first registration instead.
+        bundle.prompts[0].content = "version three".into();
+        let summary = install_bundle(&regs, &tool_registry, &bundle, true);
+        assert!(summary.is_ok());
+        assert_eq!(
+            regs.templates.get("test.prompt").expect("prompt").content,
+            "version two"
+        );
     }
 
     #[test]

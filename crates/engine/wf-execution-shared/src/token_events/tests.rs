@@ -35,6 +35,7 @@ fn test_compression_requested_event() {
             messages: &[],
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     assert_eq!(event.r#type, EventType::ContextCompressionRequested);
@@ -60,6 +61,7 @@ fn test_compression_requested_event() {
             messages: &[],
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let forced_meta = forced.metadata.unwrap();
@@ -81,6 +83,7 @@ fn test_compression_requested_event() {
             messages: &[],
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let unknown_meta = unknown.metadata.unwrap();
@@ -111,6 +114,7 @@ fn test_compression_requested_event() {
         messages: std::slice::from_ref(&msg),
         plan: &[],
         directive: "",
+        token_estimation: None,
     };
     let event = build_context_compression_requested_event("exec-1", None, &request);
     let meta = event.metadata.unwrap();
@@ -255,6 +259,7 @@ fn test_parse_compression_requested_meta() {
             messages: std::slice::from_ref(&msg),
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let meta = ContextCompressionRequestedMeta::try_from(&event).unwrap();
@@ -286,6 +291,7 @@ fn test_parse_compression_requested_meta() {
             messages: &[],
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let meta = ContextCompressionRequestedMeta::try_from(&bare).unwrap();
@@ -325,6 +331,7 @@ fn test_compression_plan_roundtrips_through_routed_event() {
         messages: std::slice::from_ref(&msg),
         plan: &plan,
         directive: "focus on decisions",
+        token_estimation: None,
     };
     // The audit copy carries the plan length, never the plan itself.
     let audit = build_context_compression_requested_event("exec-1", None, &request);
@@ -458,6 +465,7 @@ fn test_writeback_completed_event_roundtrip() {
             messages: &[],
             plan: &[],
             directive: "",
+            token_estimation: None,
         },
     );
     let err = ConversationWritebackCompletedMeta::try_from(&compression).unwrap_err();

@@ -49,6 +49,13 @@ pub struct WorkflowLifecycleCoordinator {
     /// checkpoint persistence and restored after workflow restore
     /// (best-effort).
     file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
+    /// Prompt-update confirmation handler attached to executions
+    /// started here. `None` keeps the engine fallback (registry wait,
+    /// then snapshot deferral).
+    prompt_update_handler: Option<Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>>,
+    /// Host prompt-update configuration snapshot attached to
+    /// executions started here (compression knobs).
+    prompt_update_config: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
 }
 
 impl WorkflowLifecycleCoordinator {
@@ -70,6 +77,8 @@ impl WorkflowLifecycleCoordinator {
             debug_breakpoints: Vec::new(),
             policy_pause: None,
             file_checkpoint_manager: None,
+            prompt_update_handler: None,
+            prompt_update_config: None,
         }
     }
 
@@ -143,6 +152,27 @@ impl WorkflowLifecycleCoordinator {
         self
     }
 
+    /// Attach the prompt-update confirmation handler to executions
+    /// started here. It rides the lifecycle coordinator (like the
+    /// signal bus), never the graph definition or a checkpoint.
+    pub fn with_prompt_update_handler(
+        mut self,
+        handler: Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>,
+    ) -> Self {
+        self.prompt_update_handler = Some(handler);
+        self
+    }
+
+    /// Attach the host prompt-update configuration snapshot to
+    /// executions started here.
+    pub fn with_prompt_update_config(
+        mut self,
+        config: wf_types::config::prompt_update::PromptUpdateConfig,
+    ) -> Self {
+        self.prompt_update_config = Some(config);
+        self
+    }
+
     /// Build the checkpoint integration for a checkpoint-enabled execution,
     /// wired with every optional manager/bus/registry the lifecycle
     /// coordinator holds. Returns `None` when no strategy is configured.
@@ -182,6 +212,7 @@ impl WorkflowLifecycleCoordinator {
             input,
             hooks,
             variables,
+            prompt_update_handler,
         } = params;
         let workflow_id_metrics = workflow_id.clone();
 
@@ -270,6 +301,15 @@ impl WorkflowLifecycleCoordinator {
         }
         if let Some(ref regs) = resource_registries {
             ctx = ctx.with_resource_registries(regs.clone());
+        }
+        // A per-run handler from the params wins over the
+        // lifecycle-installed default.
+        let prompt_handler = prompt_update_handler.or_else(|| self.prompt_update_handler.clone());
+        if let Some(handler) = prompt_handler {
+            ctx = ctx.with_prompt_update_handler(Some(handler));
+        }
+        if let Some(ref config) = self.prompt_update_config {
+            ctx = ctx.with_prompt_update_config(config.clone());
         }
         if let Some(ref metrics) = self.metrics {
             metrics

@@ -109,12 +109,17 @@ impl ChatSession {
     }
 
     pub fn with_template(template: ChatTemplate) -> Self {
-        Self {
+        let frozen = template.token_estimation.clone();
+        let mut session = Self {
             template,
             conversation: ConversationSession::new(),
             overflow: OverflowStrategy::Truncate,
             summary_tail: wf_execution_shared::RECENT_RAW_TURNS_DEFAULT.saturating_mul(2),
-        }
+        };
+        // The template's estimation config is the session scale from the
+        // first message on, matching the agent loop-entry freeze.
+        session.conversation.freeze_estimator(frozen.as_ref());
+        session
     }
 
     /// Overflow handling used once the session is bounded. Defaults to
@@ -154,6 +159,8 @@ impl ChatSession {
         context_limit: u64,
         limits: &wf_types::config::limits::CompactionLimits,
     ) {
+        self.conversation
+            .freeze_estimator(self.template.token_estimation.as_ref());
         self.conversation
             .set_compaction_window(window_tokens, limits);
         self.conversation.set_context_limit(context_limit);
@@ -198,8 +205,11 @@ impl ChatSession {
         if self.conversation.view_token_estimate() <= limit {
             return 0;
         }
-        let bounded =
-            wf_execution_shared::message_ops::fitting_tail_len(self.conversation.history(), limit);
+        let bounded = wf_execution_shared::message_ops::fitting_tail_len(
+            self.conversation.history(),
+            limit,
+            self.conversation.estimator(),
+        );
         if bounded >= self.conversation.view_messages().len() {
             return 0;
         }
@@ -308,7 +318,11 @@ impl ChatSession {
             return Ok(self.ensure_within_budget());
         }
         let older = &history[..older_len];
-        let input_keep = wf_execution_shared::message_ops::fitting_tail_len(older, limit);
+        let input_keep = wf_execution_shared::message_ops::fitting_tail_len(
+            older,
+            limit,
+            self.conversation.estimator(),
+        );
         let input = &older[older_len.saturating_sub(input_keep)..];
         let summary =
             wf_execution_shared::summarize_once(gateway, &self.template.profile_id, input, cancel)

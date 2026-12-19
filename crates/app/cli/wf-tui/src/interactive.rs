@@ -157,6 +157,11 @@ pub enum InteractiveEvent {
         interaction_id: String,
         request: Value,
     },
+    /// A system prompt update awaits the user's apply/defer decision.
+    PromptUpdateRequested {
+        interaction_id: String,
+        request: Value,
+    },
     /// One execution stream event from the active turn.
     TurnEvent(ExecutionStreamEvent),
     /// One text delta from the active tree turn. Rendered through the same

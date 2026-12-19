@@ -288,6 +288,58 @@ fn single_summary_strategy_skips_block_sync() {
 }
 
 #[test]
+fn refreeze_recomputes_hot_and_block_sizes_on_the_new_scale() {
+    // A large per-message overhead separates the frozen scale from the
+    // built-in one: after re-freezing, the hot estimate, the raw block
+    // size and a checkpoint restore must all agree on the new scale.
+    let mut session = ConversationSession::new();
+    session.set_compaction_window(100_000, &crate::compaction::builtin_compaction_limits());
+    for i in 0..4 {
+        session.add_message(user(&format!("message {i} with some body text")));
+    }
+    session.refresh_hot_estimate();
+    let builtin_hot = session.compaction_state().hot_tokens;
+    let builtin_block = session.compaction_blocks()[0].size_tokens;
+    assert!(builtin_hot > 0 && builtin_block > 0);
+
+    let config = wf_types::llm::TokenEstimationConfig {
+        message_overhead: Some(500),
+        ..Default::default()
+    };
+    session.freeze_estimator(Some(&config));
+    let estimator = wf_llm::TokenEstimator::from_config(&config);
+    let expected_hot = wf_llm::count::estimate_messages_with(session.messages(), &estimator) as u64;
+    assert_eq!(session.compaction_state().hot_tokens, expected_hot);
+    assert_eq!(session.view_token_estimate(), expected_hot);
+    assert_eq!(
+        session.compaction_blocks()[0].size_tokens,
+        expected_hot,
+        "the raw block covers every stored message, so its size is the hot estimate"
+    );
+    assert!(expected_hot > builtin_hot + 4 * 400);
+    assert_eq!(
+        session.compaction_state().token_estimation.as_ref(),
+        Some(&config),
+        "the frozen config persists with the compaction state"
+    );
+
+    // Checkpoint restore derives the same scale from the persisted
+    // config without an explicit re-freeze.
+    let snapshot = session.snapshot_state();
+    let mut restored = ConversationSession::new();
+    restored.restore_state(snapshot);
+    assert_eq!(
+        restored.estimator().tokenizer_id(),
+        session.estimator().tokenizer_id()
+    );
+    assert_eq!(
+        restored.view_token_estimate(),
+        expected_hot,
+        "restored sessions keep measuring on the frozen scale"
+    );
+}
+
+#[test]
 fn applied_drops_leave_the_block_table() {
     let mut session = ConversationSession::new();
     for i in 0..6 {

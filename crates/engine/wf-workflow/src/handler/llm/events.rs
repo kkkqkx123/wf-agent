@@ -111,7 +111,16 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         .first()
         .cloned()
         .unwrap_or_else(|| message_context::DEFAULT_CONTEXT_ID.to_string());
-    let tokens_used = u64::from(wf_llm::estimate_request_tokens(request));
+    let estimator = wf_llm::estimator_for_request(request);
+    let tokens_used = u64::from(wf_llm::estimate_request_tokens_with(request, &estimator));
+    // The safety net over this request also (re)freezes the target
+    // array's scale from the request that overflowed, so its ledger and
+    // blocks measure consistently from here on.
+    message_context::freeze_context_estimator(
+        &ctx.variables,
+        &target,
+        request.token_estimation.as_ref(),
+    );
     let message_count = request.messages.len();
     let array_version = message_context::array_version(&ctx.variables, &target);
     // Dedup: a regular compression signal for this version already fired.
@@ -176,6 +185,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
             state: &state,
             limits: &limits,
             hot_tokens: tokens_used,
+            estimator: &estimator,
             window_tokens: window,
             context_limit: effective_limit,
             version: array_version,
@@ -215,6 +225,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                     state: &state,
                     limits: &limits,
                     hot_tokens: tokens_used,
+                    estimator: &estimator,
                     window_tokens: window,
                     context_limit: effective_limit,
                     version: array_version,
@@ -260,6 +271,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
                     effective_limit,
                     &limits,
                     array_version,
+                    &estimator,
                 );
                 crate::message_context::set_pending_compaction(
                     &ctx.variables,
@@ -282,6 +294,7 @@ pub async fn publish_forced_compression(ctx: &NodeExecutionContext, request: &Ll
         messages: &request.messages,
         plan: &stateless_plan,
         directive: &forced_directive,
+        token_estimation: request.token_estimation.as_ref(),
         execution_id: &ctx.execution_id,
         agent_loop_id: None,
         static_defs: &ctx.hook_definitions,

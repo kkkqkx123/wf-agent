@@ -239,6 +239,72 @@ fn question_view() -> crate::question_overlay::QuestionView {
     )
 }
 
+fn prompt_update_view() -> crate::prompt_update_overlay::PromptUpdateView {
+    crate::prompt_update_overlay::PromptUpdateView::from_request(
+        "pu-1",
+        &serde_json::json!({
+            "prompt": "System prompt changed. Apply?",
+            "update_kind": "replacement",
+            "active_text": "keep\nold\n",
+            "candidate_text": "keep\nnew\n",
+        }),
+    )
+}
+
+#[tokio::test]
+async fn prompt_update_apply_key_finishes_and_clears_view() {
+    let mut ctl = started_controller().await;
+    ctl.footer.prompt_update = Some(prompt_update_view());
+    ctl.footer.present(crate::footer::FooterView::PromptUpdate);
+    assert_eq!(
+        ctl.footer.keymap_context(),
+        crate::keymap::KeymapContext::PromptUpdate
+    );
+    ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Char('y')));
+    assert!(ctl.footer.prompt_update.is_none());
+    assert_eq!(ctl.footer.view, crate::footer::FooterView::Prompt);
+}
+
+#[tokio::test]
+async fn prompt_update_defer_key_finishes_and_clears_view() {
+    let mut ctl = started_controller().await;
+    ctl.footer.prompt_update = Some(prompt_update_view());
+    ctl.footer.present(crate::footer::FooterView::PromptUpdate);
+    ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Char('n')));
+    assert!(ctl.footer.prompt_update.is_none());
+    assert_eq!(ctl.footer.view, crate::footer::FooterView::Prompt);
+}
+
+#[tokio::test]
+async fn prompt_update_diff_key_queues_full_diff_viewer() {
+    let mut ctl = started_controller().await;
+    ctl.footer.prompt_update = Some(prompt_update_view());
+    ctl.footer.present(crate::footer::FooterView::PromptUpdate);
+    ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Char('d')));
+    // Viewing the diff must not decide the update.
+    assert_eq!(ctl.footer.view, crate::footer::FooterView::PromptUpdate);
+    assert!(ctl.footer.prompt_update.is_some());
+    let request = ctl.take_tool_viewer().expect("diff viewer request");
+    assert!(request.is_diff);
+    assert!(request.content.contains("-old"), "{}", request.content);
+    assert!(request.content.contains("+new"), "{}", request.content);
+}
+
+#[tokio::test]
+async fn prompt_update_blocker_reports_question_status() {
+    use tui_terminal::terminal::state::ProgramStatusKind;
+    let mut ctl = started_controller().await;
+    ctl.footer.prompt_update = Some(prompt_update_view());
+    ctl.note_blocker_opened(ProgramStatusKind::Question);
+    let status = ctl.terminal_program_status(None);
+    assert_eq!(status.kind, Some(ProgramStatusKind::Question));
+    assert_eq!(
+        status.message.as_deref(),
+        Some("System prompt changed. Apply?")
+    );
+    assert!(!ctl.footer.prompt_update.is_none());
+}
+
 #[tokio::test]
 async fn blocker_reports_the_most_recently_opened_dialog() {
     use tui_terminal::terminal::state::ProgramStatusKind;

@@ -77,6 +77,7 @@ impl CompactionEngine for BuiltinEngine {
             call.context_limit,
             call.limits,
             call.version,
+            call.estimator,
         );
         if items.is_empty() {
             return Ok(CompactionOutcome::Noop);
@@ -109,6 +110,7 @@ impl BuiltinEngine {
             call.hot_tokens,
             call.limits,
             aggressive,
+            call.estimator,
         );
         let single_summary = is_single_summary_strategy(&compaction_strategy_name(call.limits));
         if plan.is_empty() && !single_summary {

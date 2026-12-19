@@ -225,7 +225,7 @@ pub async fn append(
         Some(other) => {
             return Err(ApiError::Validation(format!(
                 "unknown append source: {other}"
-            )))
+            )));
         }
     };
     let mode = match as_mode {
@@ -236,7 +236,7 @@ pub async fn append(
         Some(other) => {
             return Err(ApiError::Validation(format!(
                 "unknown append mode: {other}"
-            )))
+            )));
         }
         None => None,
     };
@@ -321,7 +321,7 @@ pub async fn set_append_mode(
         other => {
             return Err(ApiError::Validation(format!(
                 "unknown append mode: {other}"
-            )))
+            )));
         }
     };
     entity.set_append_mode(mode).await;

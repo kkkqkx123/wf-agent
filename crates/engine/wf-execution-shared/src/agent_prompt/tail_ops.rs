@@ -214,9 +214,13 @@ pub fn strip_tool_announcements(
         .collect()
 }
 
-/// Leading stable system message carrying the cacheable header.
+/// Leading stable system message carrying the cacheable header. The
+/// prompt hash rides in metadata so stored conversations and
+/// checkpoints record which render governed the run.
 pub fn stable_system_message(content: String) -> wf_types::message::Message {
-    wf_types::message::Message::system_text(content)
+    let mut message = wf_types::message::Message::system_text(content);
+    super::prompt_update::stamp_prompt_hash(&mut message);
+    message
 }
 
 /// Independent volatile tail message: user role so dynamic state reads as the
@@ -230,36 +234,81 @@ pub fn dynamic_context_message(content: String) -> wf_types::message::Message {
     message
 }
 
-/// Apply assembled outputs to a round conversation: insert the stable header
-/// as the leading system message once, carry incremental notes at their
-/// declared position, then append the volatile tail. Stored notes and tails
-/// are dropped first, so repeated assembly stays idempotent. The user task
-/// message stays pure input and is never mutated here.
+/// Apply assembled outputs to a round conversation with the default
+/// adoption behavior: the candidate header replaces an existing
+/// different one. This is the historical entry; boundary-aware
+/// callers use [`apply_assembled_prompt_with_adoption`].
 pub fn apply_assembled_prompt(
     conversation: &mut Vec<wf_types::message::Message>,
     assembled: &AssembledPrompt,
     bearing: DynamicTailBearing,
 ) {
-    if let Some(ref header) = assembled.stable_header {
+    apply_assembled_prompt_with_adoption(
+        conversation,
+        assembled,
+        bearing,
+        super::prompt_update::HeaderAdoption::Adopt,
+    );
+}
+
+/// Apply assembled outputs to a round conversation under an explicit
+/// adoption decision: insert the stable header as the leading system
+/// message once, carry incremental notes at their declared position,
+/// then append the volatile tail. Stored notes and tails are dropped
+/// first, so repeated assembly stays idempotent. The user task
+/// message stays pure input and is never mutated here.
+///
+/// `KeepActive` leaves an existing stable header untouched (the
+/// candidate is not applied this task); a conversation without one
+/// still receives the candidate. `Adopt` replacing a different
+/// existing header stamps the new prompt hash and carries a boundary
+/// note so the model can reconcile earlier history with the new
+/// instructions. `RemoveActive` drops the existing header and
+/// carries the removal note instead; it is only produced for an
+/// explicit removal proposal.
+pub fn apply_assembled_prompt_with_adoption(
+    conversation: &mut Vec<wf_types::message::Message>,
+    assembled: &AssembledPrompt,
+    bearing: DynamicTailBearing,
+    adoption: super::prompt_update::HeaderAdoption,
+) {
+    let mut adoption_note: Option<IncrementalNote> = None;
+    if adoption == super::prompt_update::HeaderAdoption::RemoveActive {
+        if let Some(index) = stable_system_index(conversation) {
+            conversation.remove(index);
+            adoption_note = Some(IncrementalNote::inline(
+                super::prompt_update::PROMPT_UPDATE_NOTE_KEY,
+                super::prompt_update::PROMPT_UPDATE_REMOVAL_NOTE_TEXT,
+            ));
+        }
+    } else if let Some(ref header) = assembled.stable_header {
         match stable_system_index(conversation) {
             None => conversation.insert(0, stable_system_message(header.clone())),
             Some(index) => {
-                if conversation[index].text_content() != *header {
+                if conversation[index].text_content() != *header
+                    && adoption == super::prompt_update::HeaderAdoption::Adopt
+                {
                     conversation[index].content =
                         wf_types::message::MessageContentValue::Text(header.clone());
+                    super::prompt_update::stamp_prompt_hash(&mut conversation[index]);
+                    adoption_note = Some(IncrementalNote::inline(
+                        super::prompt_update::PROMPT_UPDATE_NOTE_KEY,
+                        super::prompt_update::PROMPT_UPDATE_NOTE_TEXT,
+                    ));
                 }
             }
         }
     }
     conversation.retain(|m| !is_dynamic_context_message(m) && !is_incremental_note(m));
-    let inline_start = if assembled.stable_header.is_some() {
-        1
-    } else {
-        0
-    };
-    for (inline_index, note) in
-        (inline_start..).zip(assembled.notes.iter().filter(|note| !note.tail))
-    {
+    let inline_start = stable_system_index(conversation)
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let mut inline_notes: Vec<&IncrementalNote> = Vec::new();
+    if let Some(ref note) = adoption_note {
+        inline_notes.push(note);
+    }
+    inline_notes.extend(assembled.notes.iter().filter(|note| !note.tail));
+    for (inline_index, note) in (inline_start..).zip(inline_notes.iter()) {
         conversation.insert(inline_index, incremental_note_message(note));
     }
     for note in assembled.notes.iter().filter(|note| note.tail) {

@@ -763,7 +763,7 @@ async fn drive_turn(
             Err(error) => {
                 return TurnOutcome::Failed {
                     error: error.to_string(),
-                }
+                };
             }
         };
         let frame = match action {

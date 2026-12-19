@@ -808,8 +808,16 @@ async fn prepare_request(
             )
         })
         .unwrap_or(0);
+    // The narrowing tail measures on the same profile-resolved scale
+    // the assembled request below carries.
+    let estimator = profile
+        .as_ref()
+        .and_then(|profile| wf_llm::resolve_profile_token_estimation(profile))
+        .map(|config| wf_llm::TokenEstimator::from_config(&config))
+        .unwrap_or_default();
     let messages = if context_budget > 0 {
-        let (kept, dropped) = conversation_tree::truncate_to_budget(messages, context_budget);
+        let (kept, dropped) =
+            conversation_tree::truncate_to_budget(messages, context_budget, &estimator);
         super::runtime::runtime_for(session_id).note_path_dropped(dropped);
         if dropped > 0 {
             tracing::warn!(

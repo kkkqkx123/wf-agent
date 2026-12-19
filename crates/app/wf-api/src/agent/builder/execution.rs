@@ -60,15 +60,11 @@ impl AgentExecutionBuilder {
             conversation: Vec::new(),
             images: self.images,
         };
-        let env = wf_execution_shared::agent_prompt::PromptEnvironment::new(
-            Some(ctx.registries.as_ref()),
-            Some(ctx.tool_registry.as_ref()),
-            ctx.metrics.as_deref(),
-        );
-        let params = crate::agent::composition::resolve_run_params(
-            &env,
+        let params = crate::agent::composition::resolve_run_params_at_task_boundary(
+            ctx,
             RunAgentLoopParams::new(self.config.clone(), input),
-        )?;
+        )
+        .await?;
         let output = crate::agent::agent_execution::run(ctx, params).await?;
         if let Some(callback) = &self.on_completed {
             callback(&output.agent_loop_id.to_string());

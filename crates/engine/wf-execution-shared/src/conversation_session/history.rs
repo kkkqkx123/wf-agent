@@ -1,4 +1,3 @@
-use wf_llm::count::estimate_message_tokens;
 use wf_types::message::{Message, MessageView, ViewSegment};
 
 use super::{ConversationSession, ConversationState, CONVERSATION_CONTEXT_ID};
@@ -9,25 +8,29 @@ pub(super) fn projected_view_estimate(
     history: &[Message],
     seqs: &[u64],
     view: &MessageView,
+    estimator: &wf_llm::TokenEstimator,
 ) -> u64 {
     match view {
-        MessageView::Full => wf_llm::count::estimate_messages(history) as u64,
+        MessageView::Full => wf_llm::count::estimate_messages_with(history, estimator) as u64,
         MessageView::Compacted { .. } => {
-            wf_llm::count::estimate_messages(&view.project_with_seqs(history, seqs)) as u64
+            wf_llm::count::estimate_messages_with(&view.project_with_seqs(history, seqs), estimator)
+                as u64
         }
         MessageView::Tail { last_n } => {
             let start = history.len().saturating_sub(*last_n);
-            wf_llm::count::estimate_messages(&history[start..]) as u64
+            wf_llm::count::estimate_messages_with(&history[start..], estimator) as u64
         }
-        MessageView::NoSystem => wf_llm::count::estimate_messages(
+        MessageView::NoSystem => wf_llm::count::estimate_messages_with(
             &history
                 .iter()
                 .filter(|m| m.role != wf_types::message::MessageRole::System)
                 .cloned()
                 .collect::<Vec<_>>(),
+            estimator,
         ) as u64,
         MessageView::Range { .. } => {
-            wf_llm::count::estimate_messages(&view.project_with_seqs(history, seqs)) as u64
+            wf_llm::count::estimate_messages_with(&view.project_with_seqs(history, seqs), estimator)
+                as u64
         }
     }
 }
@@ -36,7 +39,8 @@ impl ConversationSession {
     pub fn add_message(&mut self, message: Message) {
         // Decision track: incrementally estimate the new message only for
         // the ledger; the hot estimate is refreshed from the projection.
-        let estimated = estimate_message_tokens(&message) as u64;
+        let estimated =
+            wf_llm::count::estimate_message_tokens_with(&message, &self.estimator) as u64;
         self.state
             .ledger
             .append(CONVERSATION_CONTEXT_ID, estimated, 1);
@@ -52,6 +56,7 @@ impl ConversationSession {
                 &mut self.state.compaction,
                 &self.state.messages,
                 &self.state.seqs,
+                &self.estimator,
             );
         }
         // The hot tail always includes later appends: extend a trailing
@@ -209,6 +214,7 @@ impl ConversationSession {
             &self.state.messages,
             &self.state.seqs,
             &self.state.active_view,
+            &self.estimator,
         )
     }
 
@@ -304,7 +310,7 @@ impl ConversationSession {
     /// emission guard. Budget decisions rescan the projection at the call
     /// site and never read a cached estimate.
     pub fn estimated_conversation_tokens(&self) -> u64 {
-        crate::context_store::stable_projection(&self.state.messages)
+        crate::context_store::stable_projection(&self.state.messages, &self.estimator)
     }
 
     /// Current version of the conversation array (ledger).

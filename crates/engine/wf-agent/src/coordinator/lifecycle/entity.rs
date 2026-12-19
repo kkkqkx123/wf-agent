@@ -453,6 +453,16 @@ impl AgentLoopCoordinator {
                 .write()
                 .await
                 .set_context_limit(context_budget);
+            // Freeze the session estimator at the same point as the
+            // window: every later session count (hot estimate, block
+            // sizes, plans) measures on this profile-resolved scale,
+            // and messages appended before this point are re-measured
+            // from storage by the freeze itself.
+            entity
+                .conversation()
+                .write()
+                .await
+                .freeze_estimator(entity.token_estimation());
             // Compaction derives its thresholds from the same model
             // window; a zero limit leaves compaction disabled and the
             // legacy single-summary path applies.

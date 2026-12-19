@@ -51,6 +51,14 @@ pub struct ExecutorContext {
     /// `None` falls back to `tool_approval_options` (policy engine) and
     /// then to auto-approval.
     pub tool_approval_handler: Option<Arc<dyn crate::approval::ToolApprovalHandler>>,
+    /// Prompt-update confirmation handler consulted at task boundaries
+    /// inside this execution (the `Ask` policy). `None` falls back to
+    /// the interaction registry wait, then to keeping the active
+    /// header. Mirrors the tool approval handler slot.
+    pub prompt_update_handler: Option<Arc<dyn crate::agent_prompt::PromptUpdateHandler>>,
+    /// Host prompt-update configuration snapshot for this execution
+    /// (compression knobs). `None` keeps compression off.
+    pub prompt_update_config: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
     /// Tool-level approval policy options (auto-approval presets / patterns /
     /// risk rules). Evaluated first on every tool call; only `Ask` decisions
     /// consult the `tool_approval_handler`.
@@ -110,6 +118,8 @@ impl ExecutorContext {
             hook_handler_registry: None,
             middleware_chain: crate::middleware::MiddlewareChain::installed(),
             tool_approval_handler: None,
+            prompt_update_handler: None,
+            prompt_update_config: None,
             tool_approval_options: None,
             readonly_variables: None,
             merge_strategies: None,
@@ -242,6 +252,26 @@ impl ExecutorContext {
         self
     }
 
+    /// Inject the prompt-update confirmation handler for this execution
+    /// (mirrors [`Self::with_tool_approval`]).
+    pub fn with_prompt_update_handler(
+        mut self,
+        handler: Option<Arc<dyn crate::agent_prompt::PromptUpdateHandler>>,
+    ) -> Self {
+        self.prompt_update_handler = handler;
+        self
+    }
+
+    /// Snapshot the host prompt-update configuration for this execution
+    /// so node contexts inherit the compression knobs explicitly.
+    pub fn with_prompt_update_config(
+        mut self,
+        config: wf_types::config::prompt_update::PromptUpdateConfig,
+    ) -> Self {
+        self.prompt_update_config = Some(config);
+        self
+    }
+
     /// Inject the set of variables declared `readonly` in the workflow
     /// definition. VARIABLE nodes targeting them are skipped at runtime.
     pub fn with_readonly_variables(
@@ -370,6 +400,12 @@ pub struct NodeExecutionContext {
     /// final). `None` falls back to `tool_approval_options` (policy engine)
     /// and then to auto-approval.
     pub tool_approval_handler: Option<Arc<dyn crate::approval::ToolApprovalHandler>>,
+    /// Prompt-update confirmation handler inherited from the parent
+    /// execution (mirrors [`ExecutorContext::prompt_update_handler`]).
+    pub prompt_update_handler: Option<Arc<dyn crate::agent_prompt::PromptUpdateHandler>>,
+    /// Host prompt-update configuration inherited from the parent
+    /// execution. `None` keeps pre-adopt compression off at this node.
+    pub prompt_update_config: Option<wf_types::config::prompt_update::PromptUpdateConfig>,
     /// Tool-level approval policy options inherited from the parent
     /// execution. Evaluated first on every tool call; only `Ask` decisions
     /// consult the handler.
@@ -465,6 +501,8 @@ impl NodeExecutionContext {
             hook_handler_registry: None,
             middleware_chain: crate::middleware::MiddlewareChain::installed(),
             tool_approval_handler: None,
+            prompt_update_handler: None,
+            prompt_update_config: None,
             tool_approval_options: None,
             readonly_variables: None,
             merge_strategies: None,
@@ -636,6 +674,26 @@ impl NodeExecutionContext {
     ) -> Self {
         self.tool_approval_options = options;
         self.tool_approval_handler = handler;
+        self
+    }
+
+    /// Inject the prompt-update confirmation handler for this node
+    /// execution (mirrors [`ExecutorContext::with_prompt_update_handler`]).
+    pub fn with_prompt_update_handler(
+        mut self,
+        handler: Option<Arc<dyn crate::agent_prompt::PromptUpdateHandler>>,
+    ) -> Self {
+        self.prompt_update_handler = handler;
+        self
+    }
+
+    /// Inject the host prompt-update configuration snapshot for this
+    /// node execution (mirrors [`ExecutorContext::with_prompt_update_config`]).
+    pub fn with_prompt_update_config(
+        mut self,
+        config: wf_types::config::prompt_update::PromptUpdateConfig,
+    ) -> Self {
+        self.prompt_update_config = Some(config);
         self
     }
 

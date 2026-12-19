@@ -56,6 +56,7 @@ pub fn compression_request<'a>(
     messages: &'a [Message],
     plan: &'a [crate::CompactionPlanItem],
     directive: &'a str,
+    token_estimation: Option<&'a wf_types::llm::TokenEstimationConfig>,
 ) -> crate::ContextCompressionRequest<'a> {
     crate::ContextCompressionRequest {
         target_context_id,
@@ -67,6 +68,7 @@ pub fn compression_request<'a>(
         messages,
         plan,
         directive,
+        token_estimation,
     }
 }
 
@@ -111,20 +113,35 @@ pub fn annotate_compression_audit(event: &mut BaseEvent, outcome: &CompressionSi
 /// Build the pre-request budget warning event with one percentage
 /// definition shared by every emitter. Warning only, never blocks the
 /// request; the single-shot guard and any array details stay with the
-/// caller.
+/// caller. The refined estimate's source layer and tokenizer id ride
+/// the metadata so consumers can tell an exact provider count from a
+/// local estimate.
 pub fn build_preflight_warning_event(
     execution_id: &str,
     emitter_id: Option<&str>,
-    estimated: u64,
+    refined: &RefinedRequestEstimate,
     context_limit: u64,
 ) -> BaseEvent {
-    crate::build_token_usage_warning_event(
+    let mut event = crate::build_token_usage_warning_event(
         execution_id,
         emitter_id,
-        estimated,
+        refined.tokens,
         context_limit,
-        estimated as f64 / context_limit as f64 * 100.0,
-    )
+        refined.tokens as f64 / context_limit as f64 * 100.0,
+    );
+    if let Some(meta) = event.metadata.as_mut() {
+        meta.insert(
+            crate::KEY_TOKEN_COUNT_SOURCE.to_string(),
+            Value::String(refined.source.as_str().to_string()),
+        );
+        if let Some(tokenizer_id) = &refined.tokenizer_id {
+            meta.insert(
+                crate::KEY_TOKENIZER_ID.to_string(),
+                Value::String(tokenizer_id.clone()),
+            );
+        }
+    }
+    event
 }
 
 /// Build the version-mismatch discarded event shared by both write-back
@@ -331,10 +348,13 @@ async fn publish_replacement(
             reason: "compression replacement without event bus".to_string(),
         };
     };
-    let tokens_after: u64 = summaries
-        .iter()
-        .map(|message| wf_llm::count::estimate_message_tokens(message) as u64)
-        .sum();
+    // Measured on the emitter's frozen scale (the config it froze for
+    // this array travels with the request), never the built-in one.
+    let estimator = request
+        .token_estimation
+        .map(wf_llm::TokenEstimator::from_config)
+        .unwrap_or_default();
+    let tokens_after = wf_llm::count::estimate_messages_with(&summaries, &estimator) as u64;
     let run_id = wf_common::generate_id();
     let mut completed = crate::build_context_compression_completed_event(
         &execution_id.to_string(),
@@ -480,10 +500,17 @@ pub fn apply_calibration_bias(stable_estimate: u64, bias: i64) -> u64 {
 
 /// Stable projection from a read projection: the single source for every
 /// budget decision. Callers pass the projected messages (the view the LLM
-/// request is assembled from); the ledger estimate is never read for a
+/// request is assembled from) and the array's frozen estimator, so the
+/// projection and the assembled-request estimate it is subtracted from
+/// always share one scale; the ledger estimate is never read for a
 /// decision and serves only as a versioned guard alongside the count.
-pub fn stable_projection(messages: &[Message]) -> u64 {
-    wf_llm::count::estimate_messages(messages) as u64
+///
+/// Default-track exemptions (counted with the built-in estimator because
+/// they never compare against a model window): the compaction directive
+/// length gate, the file/tool-result fold minimum-size gates, the RAG
+/// chunker whitespace counter and tantivy indexing tokens.
+pub fn stable_projection(messages: &[Message], estimator: &wf_llm::TokenEstimator) -> u64 {
+    wf_llm::count::estimate_messages_with(messages, estimator) as u64
 }
 
 /// Hot estimate from a stable projection plus an already-shared dynamic
@@ -596,6 +623,10 @@ pub struct CompressionSignalRequest<'a> {
     pub messages: &'a [Message],
     pub plan: &'a [crate::CompactionPlanItem],
     pub directive: &'a str,
+    /// Token-estimation config frozen for the target array. The service
+    /// derives its estimator from it so trimming and write-back counts
+    /// stay on the emitter's scale.
+    pub token_estimation: Option<&'a wf_types::llm::TokenEstimationConfig>,
     pub execution_id: &'a Id,
     pub agent_loop_id: Option<&'a Id>,
     pub static_defs: &'a [crate::hooks::HookDefinition],
@@ -623,6 +654,7 @@ pub async fn deliver_compression_signal(
         signal.messages,
         signal.plan,
         signal.directive,
+        signal.token_estimation,
     );
     let outcome = dispatch_compression_signal(
         registry,
@@ -688,6 +720,7 @@ pub fn forced_stateless_plan(
     context_limit: u64,
     limits: &wf_types::config::limits::CompactionLimits,
     array_version: u64,
+    estimator: &wf_llm::TokenEstimator,
 ) -> Vec<crate::CompactionPlanItem> {
     crate::compaction::stateless_plan_for_estimate(
         messages,
@@ -695,6 +728,7 @@ pub fn forced_stateless_plan(
         context_limit,
         limits,
         array_version,
+        estimator,
     )
 }
 
@@ -739,22 +773,47 @@ pub fn install_compression_budgets(
     crate::compaction::set_process_compaction_limits(compaction);
 }
 
+/// A refined whole-request estimate with its provenance: the token
+/// value, the layer that produced it, and the local tokenizer id when
+/// the tokenizer layer produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefinedRequestEstimate {
+    pub tokens: u64,
+    pub source: wf_types::llm::TokenCountSource,
+    pub tokenizer_id: Option<String>,
+}
+
 /// Refined whole-request estimate for preflight warnings. Uses the local
 /// estimate below the precision threshold and the provider count when near
 /// or over budget. Warning only, never blocks the request.
+///
+/// This is the single sanctioned provider-count upgrade point on a
+/// decision path: no other decision code may call the provider counting
+/// endpoint. When the count call fails, the local estimate is kept and
+/// stays marked with its local source layer.
 pub async fn refine_request_estimate(
     gateway: &LlmGateway,
     request: &LlmRequest,
     context_limit: u64,
     cancel: Option<tokio_util::sync::CancellationToken>,
-) -> u64 {
-    let mut estimated = u64::from(wf_llm::estimate_request_tokens(request));
-    if context_limit > 0 && estimated as f64 > context_limit as f64 * 0.8 {
+) -> RefinedRequestEstimate {
+    let summary = wf_llm::estimate_request_tokens_detailed(request);
+    let mut refined = RefinedRequestEstimate {
+        tokens: u64::from(summary.tokens),
+        source: match &summary.tokenizer {
+            Some(_) => wf_types::llm::TokenCountSource::LocalTokenizer,
+            None => wf_types::llm::TokenCountSource::LocalHeuristic,
+        },
+        tokenizer_id: summary.tokenizer.clone(),
+    };
+    if context_limit > 0 && refined.tokens as f64 > context_limit as f64 * 0.8 {
         if let Ok(count) = gateway.count_tokens(request, cancel).await {
-            estimated = u64::from(count.input_tokens);
+            refined.tokens = u64::from(count.input_tokens);
+            refined.source = count.source;
+            refined.tokenizer_id = count.tokenizer_id.clone();
         }
     }
-    estimated
+    refined
 }
 
 #[cfg(test)]
@@ -801,7 +860,8 @@ mod tests {
     #[test]
     fn compression_request_carries_snapshot() {
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         assert_eq!(request.target_context_id, "chat");
         assert_eq!(request.array_version, 7);
         assert!(!request.forced);
@@ -885,7 +945,8 @@ mod tests {
         );
         let bus = EventBus::new(16);
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let outcome = dispatch_compression_signal(
             Some(&registry),
             Some(&bus),
@@ -915,7 +976,8 @@ mod tests {
         let registry = dispatch_registry(calls.clone());
         let bus = EventBus::new(16);
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let outcome = dispatch_compression_signal(
             Some(&registry),
             Some(&bus),
@@ -942,7 +1004,8 @@ mod tests {
         let bus = EventBus::new(16);
         let mut sub = bus.subscribe();
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let outcome = dispatch_compression_signal(
             Some(&registry),
             Some(&bus),
@@ -1013,7 +1076,8 @@ mod tests {
         })));
         let bus = EventBus::new(16);
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let defs = vec![static_def(
             crate::token_events::COMPRESSION_SIGNAL_HOOK_TYPE,
             Some("test-veto"),
@@ -1053,7 +1117,8 @@ mod tests {
         })));
         let bus = EventBus::new(16);
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let defs = vec![static_def(
             crate::token_events::COMPRESSION_SIGNAL_HOOK_TYPE,
             Some("test-veto"),
@@ -1079,7 +1144,8 @@ mod tests {
         let registry = dispatch_registry(calls.clone());
         let bus = EventBus::new(16);
         let messages = vec![msg(MessageRole::User, "hi")];
-        let request = compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+        let request =
+            compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let defs = vec![static_def(
             crate::token_events::COMPRESSION_SIGNAL_HOOK_TYPE,
             Some("not-registered"),
@@ -1117,10 +1183,46 @@ mod tests {
         assert_eq!(super::apply_calibration_bias(1200, 50), 1250);
     }
 
+    #[tokio::test]
+    async fn refine_keeps_local_marked_estimate_when_provider_count_fails() {
+        // An empty gateway fails the count call (no such profile): the
+        // preflight keeps the local estimate and its local source mark
+        // instead of silently presenting a bare number.
+        let gateway = LlmGateway::new();
+        let request = LlmRequest {
+            profile_id: "missing".to_string(),
+            messages: vec![msg(MessageRole::User, "hello world hello world")],
+            request_limits: None,
+            generation: None,
+            tools: None,
+            tool_call_protocol: None,
+            locked_tool_call_protocol: None,
+            execution_id: None,
+            stream: None,
+            dead_loop_detection: None,
+            timeout_ms: None,
+            prompt_caching: None,
+            token_estimation: None,
+            cached_content: None,
+            extra_headers: None,
+            conversation: None,
+        };
+        let refined = refine_request_estimate(&gateway, &request, 1, None).await;
+        assert_eq!(
+            refined.source,
+            wf_types::llm::TokenCountSource::LocalHeuristic
+        );
+        assert!(
+            refined.tokens > 0,
+            "local estimate must survive the failure"
+        );
+        assert_eq!(refined.tokenizer_id, None);
+    }
+
     #[test]
     fn same_snapshot_same_hot_across_emitters() {
         let messages = vec![msg(MessageRole::User, "hello world")];
-        let stable = super::stable_projection(&messages);
+        let stable = super::stable_projection(&messages, &wf_llm::TokenEstimator::default());
         let request_estimate = stable.saturating_add(200);
         let via_request = super::request_hot_estimate(stable, request_estimate, 50);
         let shared = super::dynamic_request_overhead(request_estimate, stable);
@@ -1181,7 +1283,7 @@ mod tests {
     fn untaken_and_veto_audit_markers_differ() {
         let messages = vec![msg(MessageRole::User, "hi")];
         let request =
-            super::compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "");
+            super::compression_request("chat", 1200, 1000, 1, 7, false, &messages, &[], "", None);
         let mut vetoed = super::compression_event("exec-1", None, &request);
         super::annotate_compression_audit(
             &mut vetoed,

@@ -5,7 +5,9 @@
 use wf_llm::http_mock::{MockRequest, MockResponse, MockServer};
 use wf_llm::LlmError;
 use wf_llm::LlmGateway;
-use wf_types::llm::{LlmFormat, LlmProfile, LlmRequest, ToolCallProtocol, ToolCallProtocolConfig};
+use wf_types::llm::{
+    LlmFormat, LlmProfile, LlmRequest, TokenCountSource, ToolCallProtocol, ToolCallProtocolConfig,
+};
 use wf_types::message::{Message, MessageContentValue, MessageRole};
 use wf_types::tool::Tool;
 
@@ -341,6 +343,7 @@ async fn gateway_count_tokens_uses_provider_api_when_available() {
         .expect("count");
     assert_eq!(server.call_count(), 1, "provider API must be called");
     assert_eq!(result.input_tokens, 42);
+    assert_eq!(result.source, TokenCountSource::Provider);
 }
 
 #[tokio::test]
@@ -368,6 +371,7 @@ async fn gateway_count_tokens_uses_openai_responses_api_when_available() {
         .expect("count");
     assert_eq!(server.call_count(), 1, "provider API must be called");
     assert_eq!(result.input_tokens, 13);
+    assert_eq!(result.source, TokenCountSource::Provider);
     assert!(result.raw.is_some());
 }
 
@@ -397,4 +401,5 @@ async fn gateway_count_tokens_uses_gemini_api_when_available() {
         .expect("count");
     assert_eq!(server.call_count(), 1, "provider API must be called");
     assert_eq!(result.input_tokens, 21);
+    assert_eq!(result.source, TokenCountSource::Provider);
 }

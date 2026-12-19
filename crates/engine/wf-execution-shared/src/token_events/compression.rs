@@ -9,7 +9,7 @@ use super::keys::{
     KEY_COMPRESSION_RUN_ID, KEY_CURRENT_VERSION, KEY_DEGRADED, KEY_DIRECTIVE, KEY_DISCARD_REASON,
     KEY_FORCED, KEY_MESSAGES, KEY_MESSAGE_COUNT, KEY_NO_TAKER, KEY_PLAN, KEY_PLAN_COUNT,
     KEY_STILL_OVER_BUDGET, KEY_TAIL_KEEP, KEY_TARGET_CONTEXT_ID, KEY_TOKENS_AFTER, KEY_TOKENS_USED,
-    KEY_TOKEN_LIMIT,
+    KEY_TOKEN_ESTIMATION, KEY_TOKEN_LIMIT,
 };
 use super::meta::{get_messages, ContextCompressionFailedMeta};
 
@@ -52,6 +52,11 @@ pub struct ContextCompressionRequest<'a> {
     /// as a system message to every slice. Empty when the suggestion
     /// carried none; the forced safety-net path always leaves it empty.
     pub directive: &'a str,
+    /// Token-estimation config frozen by the emitter for the target
+    /// array. Travels on the hook channel (and the routed handoff) so
+    /// the compression service measures trimming and write-back counts
+    /// on the emitter's scale; `None` means the built-in estimator.
+    pub token_estimation: Option<&'a wf_types::llm::TokenEstimationConfig>,
 }
 
 /// Convert a [`ContextCompressionRequest`] into the hook payload map shared
@@ -97,6 +102,11 @@ pub fn compression_request_hook_data(
         KEY_DIRECTIVE.to_string(),
         serde_json::json!(request.directive),
     );
+    if let Some(config) = request.token_estimation {
+        if let Ok(value) = serde_json::to_value(config) {
+            data.insert(KEY_TOKEN_ESTIMATION.to_string(), value);
+        }
+    }
     data
 }
 
@@ -175,6 +185,11 @@ pub fn build_context_compression_routed_event(
     }
     meta.insert(KEY_COMPRESSION_ROUTED.to_string(), serde_json::json!(true));
     meta.insert(KEY_COMPRESSION_DEPTH.to_string(), serde_json::json!(depth));
+    if let Some(config) = request.token_estimation {
+        if let Ok(value) = serde_json::to_value(config) {
+            meta.insert(KEY_TOKEN_ESTIMATION.to_string(), value);
+        }
+    }
     event
 }
 
@@ -204,6 +219,18 @@ pub fn compression_routed_messages(event: &BaseEvent) -> Vec<Message> {
 /// Work plan embedded on a routed compression event under [`KEY_PLAN`];
 /// absent or malformed plans degrade to an empty plan (legacy
 /// single-summary mode) rather than failing the handoff.
+/// Token-estimation config embedded on a routed compression handoff;
+/// absent on audit copies and old events (built-in estimator applies).
+pub fn compression_routed_token_estimation(
+    event: &BaseEvent,
+) -> Option<wf_types::llm::TokenEstimationConfig> {
+    event
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get(KEY_TOKEN_ESTIMATION))
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
 pub fn compression_routed_plan(event: &BaseEvent) -> Vec<crate::compaction::CompactionPlanItem> {
     event
         .metadata

@@ -9,7 +9,7 @@ use wf_llm::create_codec;
 use wf_llm::http_mock::{MockRequest, MockResponse, MockServer};
 use wf_llm::LlmError;
 use wf_llm::{LlmClient, LlmClientImpl};
-use wf_types::llm::{LlmFormat, LlmProfile, LlmRequest, MessageStreamEvent};
+use wf_types::llm::{LlmFormat, LlmProfile, LlmRequest, MessageStreamEvent, TokenCountSource};
 use wf_types::message::{Message, MessageContentValue, MessageRole};
 
 const OPENAI_CHAT_RESPONSE: &str = r#"{
@@ -324,7 +324,16 @@ async fn count_tokens_falls_back_to_local_estimate() {
         0,
         "estimation must not hit the network"
     );
-    assert_eq!(result.input_tokens, 10);
+    // "a b c d e f g h": 8 letters * 0.25 + 7 spaces * 0.2 = 3.4 -> 3,
+    // plus 4 tokens message overhead -> 7 (same figure the llm-suite
+    // mock counting test pins).
+    assert_eq!(result.input_tokens, 7);
+    assert_eq!(
+        result.source,
+        TokenCountSource::LocalHeuristic,
+        "the no-endpoint fallback must be marked as the local layer"
+    );
+    assert_eq!(result.tokenizer_id, None);
     assert!(result.raw.is_none());
 }
 

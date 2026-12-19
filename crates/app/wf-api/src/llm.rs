@@ -199,7 +199,11 @@ pub async fn generate_stream(
         .map_err(Into::into)
 }
 
-/// Token count of a request without executing it.
+/// Token count of a request without executing it. Explicit counting
+/// contract: a provider count endpoint when the format offers one
+/// (failures propagate to the caller), local estimation only when no
+/// endpoint exists; the result always carries its source layer
+/// (provider, local tokenizer with its id, or local heuristic).
 pub async fn count_tokens(ctx: &ApiContext, request: &LlmRequest) -> ApiResult<TokenCountResult> {
     ctx.llm_gateway
         .count_tokens(request, None)

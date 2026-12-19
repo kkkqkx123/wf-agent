@@ -581,14 +581,14 @@ impl AgentIterationCoordinator {
             if let Some(ref bus) = self.event_bus {
                 let context_limit = entity.conversation().read().await.context_limit();
                 if context_limit > 0 {
-                    let estimated = wf_execution_shared::context_store::refine_request_estimate(
+                    let refined = wf_execution_shared::context_store::refine_request_estimate(
                         &self.gateway,
                         &request,
                         context_limit,
                         Some(entity.get_abort_signal()),
                     )
                     .await;
-                    if estimated > context_limit {
+                    if refined.tokens > context_limit {
                         let mut conversation = entity.conversation().write().await;
                         let version = conversation.conversation_version();
                         if conversation.consume_preflight_warning(version) {
@@ -596,7 +596,7 @@ impl AgentIterationCoordinator {
                                 wf_execution_shared::context_store::build_preflight_warning_event(
                                     &execution_id,
                                     Some(entity.id()),
-                                    estimated,
+                                    &refined,
                                     context_limit,
                                 ),
                             );

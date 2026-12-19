@@ -280,6 +280,8 @@ impl InteractionPoller {
             .unwrap_or("");
         if kind == "tool_approval" {
             self.answer_approval(id, item).await;
+        } else if kind == "prompt_update" {
+            self.answer_prompt_update(id, item).await;
         } else {
             self.answer_followup(id, item).await;
         }
@@ -340,6 +342,38 @@ impl InteractionPoller {
             serde_json::json!({"approved": false, "rejection_reason": "denied from stdin"})
         };
         let _ = self.respond(id, body).await;
+    }
+
+    /// Prompt-update confirmations are never auto-approved: neither
+    /// `--assume-yes` nor the tool-prefix whitelist applies to them.
+    /// Only `--interactive` presents the stdin prompt; otherwise the
+    /// record stays pending and the server-side ask timeout defers to
+    /// the snapshot (headless runs must not adopt silently).
+    async fn answer_prompt_update(&self, id: &str, item: &Value) {
+        if !self.policy.interactive {
+            let mut diag = wf_common::lock::lock_ok(self.diag.lock());
+            let _ = diag.warn(
+                "system prompt update requested; headless mode defers to the active prompt \
+                 (re-run with --interactive to decide from stdin)",
+            );
+            return;
+        }
+        let request = item.get("request_data").cloned().unwrap_or(Value::Null);
+        let prompt_text = extract_followup_prompt(&request);
+        let options = extract_followup_options(&request);
+        let line = render_followup_prompt(id, &prompt_text, &options, self.policy.json);
+        {
+            let mut diag = wf_common::lock::lock_ok(self.diag.lock());
+            let _ = diag.line(&line);
+        }
+        let response = match &self.prompt {
+            Some(prompt) => match prompt.next_answer(self.policy.approval_timeout).await {
+                Some(text) => parse_followup_answer(&text, &request),
+                None => serde_json::json!({"decision": "defer"}),
+            },
+            None => serde_json::json!({"decision": "defer"}),
+        };
+        let _ = self.respond(id, response).await;
     }
 
     async fn answer_followup(&self, id: &str, item: &Value) {

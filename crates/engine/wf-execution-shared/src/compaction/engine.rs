@@ -54,8 +54,16 @@ pub struct CompactionCall<'a> {
     pub state: &'a CompactionState,
     /// Effective tuning for this execution.
     pub limits: &'a CompactionLimits,
-    /// Projected hot size used for threshold decisions.
+    /// Projected hot size used for threshold decisions: a calibrated
+    /// local estimate on the call's frozen estimator scale (stable
+    /// projection plus explicit dynamic overhead plus the
+    /// actual-minus-estimated calibration bias). It is never a billed
+    /// cumulative: provider usage enters decisions only through that
+    /// bias, and decision estimates never flow back into billing.
     pub hot_tokens: u64,
+    /// The array's frozen estimator: every count an engine or the host
+    /// proof gate performs on this call uses this one scale.
+    pub estimator: &'a wf_llm::TokenEstimator,
     /// Model window size backing the thresholds.
     pub window_tokens: u64,
     /// Model context limit used by the host when emitting a view outcome.
@@ -105,10 +113,22 @@ impl ShrinkProof {
 /// is the hard gate that makes destructive replacement safe to enable by
 /// default.
 pub fn recompute_shrink_proof(call: &CompactionCall<'_>, replacement: &Replacement) -> ShrinkProof {
-    let old_tokens = replacement.proof_hint.old_tokens.max(call.hot_tokens);
-    let new_tokens = wf_llm::TokenEstimator::default()
-        .estimate_text(&wf_llm::extract_text_content(&replacement.summary))
-        as u64;
+    // Both sides measured from stored messages on the call's frozen
+    // estimator: the old side sums the history messages the covered
+    // range spans, the new side measures the summary message. The
+    // engine hint and any caller-supplied hot value stay out of the
+    // proof entirely.
+    let old_tokens: u64 = call
+        .history
+        .iter()
+        .zip(call.seqs.iter())
+        .filter(|(_, seq)| replacement.start_seq <= **seq && **seq <= replacement.end_seq)
+        .map(|(message, _)| {
+            wf_llm::count::estimate_message_tokens_with(message, call.estimator) as u64
+        })
+        .sum();
+    let new_tokens =
+        wf_llm::count::estimate_message_tokens_with(&replacement.summary, call.estimator) as u64;
     ShrinkProof {
         old_tokens,
         new_tokens,
@@ -346,6 +366,7 @@ mod tests {
 
     #[test]
     fn replacement_rejected_without_declared_capability() {
+        let estimator = wf_llm::TokenEstimator::default();
         let call = CompactionCall {
             execution_id: "exec-1",
             messages: &[],
@@ -356,6 +377,7 @@ mod tests {
             state: &compaction_state_for_tests(),
             limits: &CompactionLimits::default(),
             hot_tokens: 1000,
+            estimator: &estimator,
             window_tokens: 1000,
             context_limit: 1000,
             version: 1,
@@ -387,6 +409,7 @@ mod tests {
     #[test]
     fn replacement_rejected_when_reclaim_below_threshold() {
         let cancel = CancellationToken::new();
+        let estimator = wf_llm::TokenEstimator::default();
         let state = compaction_state_for_tests();
         let limits = CompactionLimits::default();
         let call = CompactionCall {
@@ -399,6 +422,7 @@ mod tests {
             state: &state,
             limits: &limits,
             hot_tokens: 1000,
+            estimator: &estimator,
             window_tokens: 1000,
             context_limit: 1000,
             version: 1,
@@ -423,6 +447,63 @@ mod tests {
             result,
             Err(CompactionEngineError::Rejected { .. })
         ));
+    }
+
+    #[test]
+    fn shrink_proof_recomputes_both_sides_from_messages_on_one_scale() {
+        // A custom overhead separates the frozen scale from the built-in
+        // one: the hint claims a huge reclaim, but the recomputed proof
+        // measures only the stored messages and the summary.
+        let estimator =
+            wf_llm::TokenEstimator::from_config(&wf_types::llm::TokenEstimationConfig {
+                message_overhead: Some(100),
+                ..Default::default()
+            });
+        let cancel = CancellationToken::new();
+        let state = compaction_state_for_tests();
+        let limits = CompactionLimits::default();
+        let history = vec![summary("alpha beta gamma"), summary("delta epsilon")];
+        let seqs = vec![1u64, 2];
+        let call = CompactionCall {
+            execution_id: "exec-1",
+            messages: &history,
+            history: &history,
+            seqs: &seqs,
+            fold_anchors: &[],
+            view: &MessageView::Full,
+            state: &state,
+            limits: &limits,
+            hot_tokens: 999_999,
+            estimator: &estimator,
+            window_tokens: 1000,
+            context_limit: 1000,
+            version: 1,
+            cancel: &cancel,
+        };
+        let replacement = Replacement {
+            start_seq: 1,
+            end_seq: 2,
+            summary: summary("x"),
+            archive_ref: "archive-1".to_string(),
+            proof_hint: ShrinkProof {
+                old_tokens: 999_999,
+                new_tokens: 1,
+            },
+        };
+        let proof = recompute_shrink_proof(&call, &replacement);
+        let expected_old: u64 = history
+            .iter()
+            .map(|m| wf_llm::count::estimate_message_tokens_with(m, &estimator) as u64)
+            .sum();
+        assert_eq!(proof.old_tokens, expected_old);
+        assert!(
+            proof.old_tokens < 999_999,
+            "the borrowed hot value and hint must not enter the proof"
+        );
+        assert_eq!(
+            proof.new_tokens,
+            wf_llm::count::estimate_message_tokens_with(&replacement.summary, &estimator) as u64
+        );
     }
 
     fn compaction_state_for_tests() -> CompactionState {

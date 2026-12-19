@@ -20,6 +20,10 @@ pub(super) struct CompressionSignal {
     /// Present when the emitting execution is an agent loop (its conversation
     /// self-consumes the completed event); absent for workflow targets.
     pub(super) agent_loop_id: Option<String>,
+    /// Token-estimation config frozen by the emitter for the target array;
+    /// the pipeline derives its estimator from it so trimming and
+    /// write-back counts stay on the emitter's scale.
+    pub(super) token_estimation: Option<wf_types::llm::TokenEstimationConfig>,
 }
 
 /// Parse the compression signal payload from a hook context; `None` when the
@@ -68,6 +72,8 @@ pub(super) fn parse_compression_signal(ctx: &HookContext) -> Option<CompressionS
             .get("agent_loop_id")
             .and_then(|v| v.as_str())
             .map(String::from),
+        token_estimation: get(wf_execution_shared::KEY_TOKEN_ESTIMATION)
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 

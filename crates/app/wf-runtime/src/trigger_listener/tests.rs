@@ -252,6 +252,7 @@ async fn fire_compression_signal(
         &messages,
         &plan,
         directive,
+        None,
     );
     let outcome = wf_execution_shared::context_store::dispatch_compression_signal(
         Some(registry.as_ref()),

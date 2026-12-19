@@ -168,16 +168,24 @@ impl AgentIterationCoordinator {
         let Some(ref bus) = self.event_bus else {
             return;
         };
-        let (version, context_limit, may_emit) = {
+        let (version, context_limit, may_emit, estimator, token_estimation) = {
             let conversation = entity.conversation().read().await;
             let version = conversation.conversation_version();
             let may_emit = conversation.should_emit_compression(version);
-            (version, conversation.context_limit(), may_emit)
+            (
+                version,
+                conversation.context_limit(),
+                may_emit,
+                conversation.estimator().clone(),
+                conversation.compaction_state().token_estimation.clone(),
+            )
         };
         if !may_emit {
             return;
         }
-        let tokens_used = u64::from(wf_llm::estimate_request_tokens(request));
+        // The forced count measures on the session's frozen scale, the
+        // same scale the request was assembled and recorded with.
+        let tokens_used = u64::from(wf_llm::estimate_request_tokens_with(request, &estimator));
         // With no model window the budget is unknown: report a zero limit
         // with the unknown-budget marker instead of a fabricated ratio.
         let effective_limit = if context_limit > 0 {
@@ -215,6 +223,7 @@ impl AgentIterationCoordinator {
                 state: conversation.compaction_state(),
                 limits: &limits,
                 hot_tokens: tokens_used,
+                estimator: &estimator,
                 window_tokens: conversation.compaction_window(),
                 context_limit: effective_limit,
                 version,
@@ -236,6 +245,7 @@ impl AgentIterationCoordinator {
                 effective_limit,
                 &limits,
                 version,
+                &estimator,
             ),
         };
         // Forced path carries the same pending contract as the regular
@@ -268,6 +278,7 @@ impl AgentIterationCoordinator {
             messages: &messages,
             plan: &forced_plan,
             directive: "",
+            token_estimation: token_estimation.as_ref(),
             execution_id: entity.id(),
             agent_loop_id: Some(entity.id()),
             static_defs: &[],
@@ -460,6 +471,7 @@ impl AgentIterationCoordinator {
                         state: conversation.compaction_state(),
                         limits: &limits,
                         hot_tokens: hot,
+                        estimator: conversation.estimator(),
                         window_tokens: conversation.compaction_window(),
                         context_limit,
                         version,
@@ -492,6 +504,7 @@ impl AgentIterationCoordinator {
                                 state: conversation.compaction_state(),
                                 limits: &limits,
                                 hot_tokens: hot,
+                                estimator: conversation.estimator(),
                                 window_tokens: conversation.compaction_window(),
                                 context_limit,
                                 version,
@@ -565,6 +578,7 @@ impl AgentIterationCoordinator {
                 conversation.set_pending_compaction(items.clone(), plan.drops);
                 let capped = plan.capped;
                 let directive = plan.directive.unwrap_or_default();
+                let token_estimation = conversation.compaction_state().token_estimation.clone();
                 drop(conversation);
                 if self
                     .emit_compaction_signal(
@@ -575,6 +589,7 @@ impl AgentIterationCoordinator {
                         snapshot,
                         items,
                         directive,
+                        token_estimation.as_ref(),
                     )
                     .await
                 {
@@ -603,6 +618,7 @@ impl AgentIterationCoordinator {
         messages: Vec<wf_types::message::Message>,
         plan: Vec<wf_execution_shared::CompactionPlanItem>,
         directive: String,
+        token_estimation: Option<&wf_types::llm::TokenEstimationConfig>,
     ) -> bool {
         // Snapshot the pre-compression state; the compacted view lands in
         // a post-compression checkpoint when the summary workflow writes
@@ -625,6 +641,7 @@ impl AgentIterationCoordinator {
             messages: &messages,
             plan: &plan,
             directive: &directive,
+            token_estimation,
             execution_id: entity.id(),
             agent_loop_id: Some(entity.id()),
             static_defs: &[],

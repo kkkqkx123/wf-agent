@@ -1,6 +1,8 @@
 const DEFAULT_PROTECTED_PATTERNS: &[&str] = &[
     ".agentignore",
     ".agentrules*",
+    "AGENTS.md",
+    "CLAUDE.md",
     ".agentconfig",
     ".vscode/**",
     ".idea/**",
@@ -127,6 +129,11 @@ mod tests {
         assert!(pc.is_write_protected(".git/config"));
         assert!(pc.is_write_protected("package.json"));
         assert!(pc.is_write_protected("tsconfig.json"));
+        // Project/global instruction files govern the agent itself;
+        // writing them always goes through approval.
+        assert!(pc.is_write_protected("AGENTS.md"));
+        assert!(pc.is_write_protected("docs/AGENTS.md"));
+        assert!(pc.is_write_protected("CLAUDE.md"));
     }
 
     #[test]

@@ -489,3 +489,60 @@ fn test_assemble_sandbox_override_merges_and_revalidates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn prompt_update_domain_loads_and_programmatic_wins() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    clear_wf_env_vars();
+
+    let dir = std::env::temp_dir().join(format!("wf-orch-prompt-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    setup_test_project(&dir);
+    let infra = dir.join(".wf").join("infrastructure");
+    std::fs::write(
+        infra.join("prompt-update.toml"),
+        "policy = \"ask\"\nask_timeout_ms = 45000\ncompress_before_adopt = true\n",
+    )
+    .unwrap();
+
+    let config = ConfigOrchestrator::assemble(Some(&dir), None).unwrap();
+    assert_eq!(
+        config.prompt_update.policy,
+        Some(wf_types::config::prompt_update::PromptUpdatePolicy::Ask)
+    );
+    assert_eq!(config.prompt_update.ask_timeout_ms, Some(45_000));
+    assert!(config.prompt_update.compress_before_adopt_enabled());
+
+    // A programmatic override replaces the file value wholesale.
+    let overrides = ConfigOverrides {
+        prompt_update: Some(PromptUpdateConfig {
+            policy: Some(wf_types::config::prompt_update::PromptUpdatePolicy::Snapshot),
+            ..PromptUpdateConfig::default()
+        }),
+        ..Default::default()
+    };
+    let config = ConfigOrchestrator::assemble(Some(&dir), Some(overrides)).unwrap();
+    assert_eq!(
+        config.prompt_update.policy,
+        Some(wf_types::config::prompt_update::PromptUpdatePolicy::Snapshot)
+    );
+    assert_eq!(config.prompt_update.ask_timeout_ms, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prompt_update_invalid_policy_fails_assembly() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    clear_wf_env_vars();
+
+    let dir = std::env::temp_dir().join(format!("wf-orch-prompt-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    setup_test_project(&dir);
+    let infra = dir.join(".wf").join("infrastructure");
+    std::fs::write(infra.join("prompt-update.toml"), "policy = \"sometimes\"\n").unwrap();
+
+    assert!(ConfigOrchestrator::assemble(Some(&dir), None).is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

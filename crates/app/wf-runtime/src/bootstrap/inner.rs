@@ -676,7 +676,22 @@ impl Runtime {
                 .with_sandbox(sandbox_runtime.clone())
                 .with_agent_loop_registry(agent_registry.clone())
                 .with_hook_handler_registry(hook_handler_registry.clone())
-                .with_signal_bus(signal_bus.clone());
+                .with_signal_bus(signal_bus.clone())
+                .with_prompt_update_config(config.prompt_update.clone());
+        // Callback-launched workflows share the direct path's persisted
+        // prompt-update confirmation flow. The handler slot starts
+        // empty (nothing registers a notification handler on this
+        // bootstrap path); persistence and bus events carry the ask.
+        if let Some(storage_ctx) = storage_manager.shared_context() {
+            let handler = wf_api::agent::composition::PersistedPromptUpdateHandler::from_parts(
+                storage_ctx,
+                event_bus.clone(),
+                Arc::new(tokio::sync::RwLock::new(None)),
+                config.prompt_update.clone(),
+                Arc::new(wf_api::infra::context::PromptUpdateDeferrals::default()),
+            );
+            workflow_callback = workflow_callback.with_prompt_update_handler(Arc::new(handler));
+        }
         if let Some(metrics) = metrics.as_ref() {
             workflow_callback = workflow_callback.with_metrics(metrics.registry().clone());
         }
@@ -821,6 +836,7 @@ impl Runtime {
             api_ctx: std::sync::OnceLock::new(),
             file_checkpoint_manager,
             tool_approval: config.tool_approval.clone(),
+            prompt_update: config.prompt_update.clone(),
             manual_change_service,
             checkpoint_event_bridge_handle,
             gc_timer_handle,

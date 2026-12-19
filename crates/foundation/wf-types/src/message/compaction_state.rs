@@ -174,6 +174,14 @@ pub struct CompactionState {
     pub hot_tokens: u64,
     #[serde(default)]
     pub window_tokens: u64,
+    /// Token-estimation config frozen for this array: the single scale
+    /// every persisted block size, hot estimate and plan cost on this
+    /// array is measured with. `None` means the built-in coefficient
+    /// estimator. Re-freezing (model switch at a round boundary) stores
+    /// a new config and recomputes the sizes from the stored messages;
+    /// persisted sizes are never reinterpreted under a different scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimation: Option<crate::llm::TokenEstimationConfig>,
     #[serde(default)]
     pub thresholds: CompactionThresholds,
     /// The next compaction emission should enter handoff directly (a

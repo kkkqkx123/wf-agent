@@ -27,6 +27,11 @@ pub struct WorkflowExecutionParams {
     /// `None` keeps the historical unchecked behavior for definitions
     /// without declarations.
     pub variables: Option<Vec<wf_types::workflow_execution::VariableDefinition>>,
+    /// Per-run prompt-update confirmation handler. Wins over the
+    /// lifecycle-installed handler when set; `None` keeps the
+    /// lifecycle default (registry wait, then snapshot deferral).
+    pub prompt_update_handler:
+        Option<Arc<dyn wf_execution_shared::agent_prompt::PromptUpdateHandler>>,
 }
 
 /// Inputs shared by every resume and time-travel entry point. Bundling

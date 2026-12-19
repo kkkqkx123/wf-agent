@@ -49,6 +49,10 @@ pub(super) struct TerminalSettlement {
     pub(super) outcomes: Vec<wf_execution_shared::BlockOutcome>,
     pub(super) attempts: u32,
     pub(super) status: Option<ChainStatus>,
+    /// Estimator for the whole run, derived once at spawn from the
+    /// emitter's frozen config: degraded trimming and write-back counts
+    /// measure on it.
+    pub(super) estimator: wf_llm::TokenEstimator,
 }
 
 /// Settle one finished chain run: single aggregated write-back, degraded
@@ -78,6 +82,7 @@ pub(super) async fn settle_terminal(params: TerminalSettlement) {
         outcomes,
         attempts,
         status,
+        estimator,
     } = params;
     let status: ChainStatus = match status {
         Some(finished) => finished,
@@ -100,6 +105,7 @@ pub(super) async fn settle_terminal(params: TerminalSettlement) {
                     degraded_dropped: 0,
                     run_id: Some(run_id.clone()),
                     block_outcomes: &outcomes,
+                    estimator: estimator.clone(),
                 },
                 &output,
             )
@@ -154,7 +160,8 @@ pub(super) async fn settle_terminal(params: TerminalSettlement) {
     {
         let last_error = error.clone().unwrap_or_default();
         let original_len = snapshot.len();
-        let mut degraded_messages = trim_messages_to_budget(snapshot, token_limit, tail_keep);
+        let mut degraded_messages =
+            trim_messages_to_budget(snapshot, token_limit, tail_keep, &estimator);
         let dropped = original_len.saturating_sub(degraded_messages.len());
         degraded_messages.insert(0, build_degraded_notice(&last_error, dropped));
         match serde_json::to_value(&degraded_messages) {
@@ -173,6 +180,7 @@ pub(super) async fn settle_terminal(params: TerminalSettlement) {
                         degraded_dropped: dropped,
                         run_id: Some(run_id.clone()),
                         block_outcomes: &[],
+                        estimator: estimator.clone(),
                     },
                     &output,
                 )

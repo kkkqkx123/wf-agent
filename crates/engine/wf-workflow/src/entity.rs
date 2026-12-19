@@ -300,7 +300,8 @@ impl WorkflowExecutionEntity {
         }
         let win = crate::message_context::window_for_limit(context_limit);
         crate::message_context::sync_array_blocks(&variables, context_id, win, &limits);
-        let hot = wf_execution_shared::stable_projection(&active);
+        let estimator = crate::message_context::context_estimator(&variables, context_id);
+        let hot = wf_execution_shared::stable_projection(&active, &estimator);
         let (history, seqs) = crate::message_context::history_with_seqs(&variables, context_id);
         let active_seqs = crate::message_context::active_seqs(&variables, context_id);
         let state = crate::message_context::compaction_state(&variables, context_id);
@@ -317,6 +318,7 @@ impl WorkflowExecutionEntity {
             state: &state,
             limits: &limits,
             hot_tokens: hot,
+            estimator: &estimator,
             window_tokens: win,
             context_limit,
             version,

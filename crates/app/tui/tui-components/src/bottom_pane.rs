@@ -42,6 +42,9 @@ impl BottomPaneLayout {
             (crate::footer::FooterView::Prompt, _) => PANEL_MAIN_HEIGHT,
             (crate::footer::FooterView::Permission, _) => PERMISSION_MAIN_HEIGHT,
             (crate::footer::FooterView::Question, _) => QUESTION_MAIN_HEIGHT,
+            (crate::footer::FooterView::PromptUpdate, _) => {
+                crate::footer::PROMPT_UPDATE_MAIN_HEIGHT
+            }
         };
         Self {
             total_height: FOOTER_BASE_HEIGHT + main,

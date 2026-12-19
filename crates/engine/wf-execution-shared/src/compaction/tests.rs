@@ -199,6 +199,7 @@ fn plan_stops_at_item_cap() {
         90_000,
         &capped,
         false,
+        &wf_llm::TokenEstimator::default(),
     );
     assert_eq!(plan.items.len(), 2);
     assert_eq!(plan.items[0].block_id, "b0000");
@@ -229,6 +230,7 @@ fn oversized_block_splits_against_call_budget() {
         90_000,
         &budgeted,
         false,
+        &wf_llm::TokenEstimator::default(),
     );
     assert_eq!(plan.items.len(), 2);
     assert_eq!((plan.items[0].start, plan.items[0].end), (0, 2));
@@ -245,7 +247,12 @@ fn sync_after_table_clear_only_covers_new_messages() {
     };
     let messages: Vec<Message> = (0..7).map(|i| plan_message(&format!("m{i}"))).collect();
     let seqs: Vec<u64> = (0..7).collect();
-    sync_blocks(&mut state, &messages, &seqs);
+    sync_blocks(
+        &mut state,
+        &messages,
+        &seqs,
+        &wf_llm::TokenEstimator::default(),
+    );
     assert_eq!(state.blocks.len(), 1);
     assert_eq!(state.blocks[0].spans, vec![SeqRange { start: 6, end: 6 }]);
     assert_eq!(state.synced_through_seq, 6);
@@ -347,6 +354,7 @@ fn adjacent_small_items_merge() {
         90_000,
         &budgeted,
         false,
+        &wf_llm::TokenEstimator::default(),
     );
     assert_eq!(plan.items.len(), 1);
     assert_eq!(plan.items[0].block_id, "b0000");

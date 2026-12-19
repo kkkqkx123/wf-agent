@@ -20,6 +20,7 @@ wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
 wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
 wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
+wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
 wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
 
 async-trait.workspace = true
@@ -35,9 +36,11 @@ blake3.workspace = true
 rand.workspace = true
 moka.workspace = true
 regex.workspace = true
+similar.workspace = true
 
 [dev-dependencies]
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
+tempfile.workspace = true
 
 [features]
 default = []

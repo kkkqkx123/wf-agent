@@ -1,0 +1,35 @@
+# System prompt adoption at task boundaries.
+#
+# When a freshly rendered system prompt differs from the header a
+# carried conversation was produced under, this policy decides what
+# happens at the boundary where execution has stopped and control is
+# back with the user. Iterations inside one run and node-to-node
+# transitions inside one workflow execution never adopt under any
+# policy.
+#
+# `auto` keeps the historical behavior: adopt at the boundary.
+# `snapshot` keeps the active header for the new task (the candidate
+# is re-detected at the next boundary). `ask` blocks the boundary on
+# a persisted confirmation showing the change statistics; applying
+# invalidates the cached prompt prefix. Unanswered asks defer to the
+# snapshot instead of stalling unattended runs.
+
+# policy = "auto"
+# policy = "snapshot"
+policy = "ask"
+
+# How long an `ask` decision may wait, in milliseconds. Unset or 0
+# waits without a bound while an interactive responder is attached.
+ask_timeout_ms = 300000
+
+# Compress the history produced under the previous header before
+# adopting, so the new instructions do not sit on top of a long
+# history written under conflicting ones. Off by default; the
+# boundary note alone records the change.
+# compress_before_adopt = true
+# compress_min_history_messages = 20
+
+# How long a candidate the user already deferred stays remembered
+# per session, in milliseconds. Unset remembers for the process
+# lifetime, so the same candidate is not asked again next turn.
+# deferred_candidate_ttl_ms = 3600000

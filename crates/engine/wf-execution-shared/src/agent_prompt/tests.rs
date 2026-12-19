@@ -282,6 +282,7 @@ fn apply_inserts_header_once_and_appends_tail() {
         &AssembledPrompt {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
             volatile_tail: Some("tail".into()),
             notes: Vec::new(),
         },
@@ -301,6 +302,7 @@ fn apply_refreshes_stale_header_in_place() {
         &AssembledPrompt {
             stable_header: Some("new".into()),
             prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
             volatile_tail: None,
             notes: Vec::new(),
         },
@@ -393,6 +395,7 @@ fn apply_replaces_notes_instead_of_accumulating() {
         &AssembledPrompt {
             stable_header: None,
             prompt_source: PromptCandidateSource::NotConfigured,
+            section_fingerprints: Default::default(),
             volatile_tail: None,
             notes: vec![IncrementalNote::inline(AUTHORIZATION_NOTE_KEY, "new")],
         },
@@ -422,6 +425,7 @@ fn keep_active_preserves_existing_header_and_still_carries_tail() {
         &AssembledPrompt {
             stable_header: Some("candidate".into()),
             prompt_source: PromptCandidateSource::Present,
+            section_fingerprints: Default::default(),
             volatile_tail: Some("tail".into()),
             notes: Vec::new(),
         },
@@ -453,6 +457,7 @@ fn remove_active_drops_header_and_carries_removal_note() {
         &AssembledPrompt {
             stable_header: None,
             prompt_source: PromptCandidateSource::MissingTemplate,
+            section_fingerprints: Default::default(),
             volatile_tail: None,
             notes: Vec::new(),
         },
@@ -478,6 +483,7 @@ fn adopt_without_candidate_never_removes_header() {
         &AssembledPrompt {
             stable_header: None,
             prompt_source: PromptCandidateSource::RenderFailed,
+            section_fingerprints: Default::default(),
             volatile_tail: None,
             notes: Vec::new(),
         },
@@ -485,6 +491,90 @@ fn adopt_without_candidate_never_removes_header() {
         HeaderAdoption::Adopt,
     );
     assert_eq!(conversation[0].text_content(), "active");
+}
+
+#[test]
+fn render_failed_base_discards_dynamic_only_candidate() {
+    use wf_core::registry::MutableRegistry;
+    let regs = ResourceRegistries::new();
+    regs.templates
+        .register(
+            "tpl-fail".to_string(),
+            std::sync::Arc::new(wf_types::Template {
+                id: "tpl-fail".into(),
+                name: "tpl".into(),
+                description: None,
+                category: "test".into(),
+                content: "hello {{missing}}".into(),
+                variables: None,
+                fragments: None,
+            }),
+        )
+        .unwrap();
+    let env = PromptEnvironment::new(Some(&regs), None, None);
+    let vars = HashMap::new();
+    let config = agent_config_with(serde_json::json!({
+        "system_prompt_template_id": "tpl-fail",
+        "dynamic_context": {"include_environment_info": true},
+    }));
+    let assembled = assemble_agent_prompt(
+        Some(&config),
+        &vars,
+        &env,
+        wf_tools::tool_exposure::AvailablePool::Explicit(&[]),
+        Some("/tmp"),
+        &[],
+    );
+    assert_eq!(assembled.stable_header, None);
+    assert_eq!(assembled.prompt_source, PromptCandidateSource::RenderFailed);
+}
+
+#[test]
+fn custom_sections_render_in_sorted_order_across_reparses() {
+    let env = PromptEnvironment::empty();
+    let vars = HashMap::new();
+    let mut headers = Vec::new();
+    let mut fingerprints = Vec::new();
+    for _ in 0..2 {
+        let config = agent_config_with(serde_json::json!({
+            "system_prompt": "base",
+            "dynamic_context": {
+                "custom_sections": {"zeta": "Z", "alpha": "A", "mid": "M"}
+            },
+        }));
+        let assembled = assemble_agent_prompt(
+            Some(&config),
+            &vars,
+            &env,
+            wf_tools::tool_exposure::AvailablePool::Explicit(&[]),
+            None,
+            &[],
+        );
+        headers.push(assembled.stable_header.clone().expect("header"));
+        fingerprints.push(assembled.section_fingerprints.clone());
+    }
+    assert_eq!(headers[0], headers[1]);
+    assert_eq!(fingerprints[0], fingerprints[1]);
+    let header = &headers[0];
+    let alpha = header.find("<alpha>").expect("alpha section");
+    let mid = header.find("<mid>").expect("mid section");
+    let zeta = header.find("<zeta>").expect("zeta section");
+    assert!(alpha < mid && mid < zeta, "{header}");
+    assert!(fingerprints[0].contains_key("custom:alpha"));
+}
+
+#[test]
+fn unassembled_trailing_tail_is_not_preserved_as_fresh() {
+    let user = wf_types::message::Message::user_text("hi".to_string());
+    let mut stale = wf_types::message::Message::user_text("old tail".to_string());
+    stale.metadata = Some(HashMap::from([(
+        "type".to_string(),
+        Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
+    )]));
+    let (filtered, trailing) = split_trailing_dynamic_tail(vec![user.clone(), stale]);
+    assert!(trailing.is_empty());
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].text_content(), "hi");
 }
 
 #[test]

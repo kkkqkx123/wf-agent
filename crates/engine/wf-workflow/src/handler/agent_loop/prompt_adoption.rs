@@ -21,9 +21,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 use wf_execution_shared::agent_prompt::{
-    detect_prompt_update_with_source, parse_prompt_update_decision, prompt_update_prompt_text,
-    register_prompt_update, stable_header_text, HeaderAdoption, PromptCandidateSource,
-    PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest,
+    detect_prompt_update_detailed, parse_prompt_update_decision, prompt_update_prompt_text,
+    register_prompt_update, stable_header_sections, stable_header_text, HeaderAdoption,
+    PromptCandidateSource, PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest,
 };
 use wf_execution_shared::context::NodeExecutionContext;
 use wf_types::config::prompt_update::PromptUpdatePolicy;
@@ -32,6 +32,54 @@ use wf_types::events::{BaseEvent, EventType};
 /// Internal variable prefix for frozen per-execution headers.
 const FROZEN_HEADER_PREFIX: &str = "__prompt_header__";
 
+/// Recursively sort object keys so serialization is independent of
+/// HashMap iteration order (serde_json preserves insertion order
+/// in this workspace, so the sort must be explicit).
+fn canonicalize_value(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map
+                .into_iter()
+                .map(|(key, item)| (key, canonicalize_value(item)))
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(canonicalize_value).collect()),
+        other => other,
+    }
+}
+
+/// Canonical freeze identity for one agent configuration render.
+/// Object keys (including HashMap-backed config fields) serialize
+/// in sorted order through the explicit canonicalization, so the
+/// same logical configuration always hashes to the same key; the
+/// workdir and tool pool ride along because the rendered header
+/// depends on them (environment section, project instructions,
+/// enrichment).
+pub(crate) fn canonical_source_fingerprint(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    workdir: Option<&str>,
+    available_unset: bool,
+    available: &[String],
+    initial: &[String],
+    discoverable: &[String],
+    hidden: &[String],
+) -> String {
+    let value = serde_json::json!({
+        "agent_config": agent_config
+            .map(|config| serde_json::to_value(config).unwrap_or(Value::Null))
+            .unwrap_or(Value::Null),
+        "workdir": workdir,
+        "available_unset": available_unset,
+        "available": available,
+        "initial": initial,
+        "discoverable": discoverable,
+        "hidden": hidden,
+    });
+    serde_json::to_string(&canonicalize_value(value)).unwrap_or_default()
+}
+
 /// Execution-scoped cache key for one agent configuration render.
 pub(crate) fn frozen_header_key(source_fingerprint: &str) -> String {
     format!("{FROZEN_HEADER_PREFIX}{source_fingerprint}")
@@ -39,7 +87,8 @@ pub(crate) fn frozen_header_key(source_fingerprint: &str) -> String {
 
 /// Boundary policy declared on the node (`prompt_update_policy`).
 /// Absent keeps the historical auto-apply; unknown values warn and
-/// fall back to auto-apply rather than failing the node.
+/// fall back to snapshot (keep the active header) rather than
+/// silently adopting under a misspelled policy.
 pub(crate) fn node_policy(ctx: &NodeExecutionContext) -> PromptUpdatePolicy {
     let config = ctx.node_config.as_ref().unwrap_or(&Value::Null);
     match config
@@ -54,9 +103,9 @@ pub(crate) fn node_policy(ctx: &NodeExecutionContext) -> PromptUpdatePolicy {
                 tracing::warn!(
                     node_id = %ctx.node_id,
                     policy = other,
-                    "unknown prompt_update_policy on agent loop node; falling back to auto"
+                    "unknown prompt_update_policy on agent loop node; falling back to snapshot"
                 );
-                PromptUpdatePolicy::Auto
+                PromptUpdatePolicy::Snapshot
             }
         },
         None => PromptUpdatePolicy::Auto,
@@ -91,16 +140,77 @@ pub(crate) async fn resolve_header_adoption(
     source_fingerprint: &str,
     candidate: Option<String>,
     source: PromptCandidateSource,
+    candidate_sections: &HashMap<String, String>,
     conversation: &[wf_types::message::Message],
-) -> (Option<String>, HeaderAdoption, bool) {
+) -> (
+    Option<String>,
+    HeaderAdoption,
+    bool,
+    HashMap<String, String>,
+) {
     let cache_key = frozen_header_key(&wf_execution_shared::agent_prompt::prompt_header_hash(
         source_fingerprint,
     ));
     match ctx.variables.get(&cache_key).map(|v| v.clone()) {
-        Some(Value::String(frozen)) => (Some(frozen), HeaderAdoption::Adopt, false),
-        Some(Value::Null) => (None, HeaderAdoption::RemoveActive, false),
-        _ => resolve_uncached_header(ctx, &cache_key, candidate, source, conversation).await,
+        Some(Value::String(frozen)) => (
+            Some(frozen),
+            HeaderAdoption::Adopt,
+            false,
+            frozen_sections(ctx, &cache_key),
+        ),
+        Some(Value::Null) => (None, HeaderAdoption::RemoveActive, false, HashMap::new()),
+        _ => {
+            resolve_uncached_header(
+                ctx,
+                &cache_key,
+                candidate,
+                source,
+                candidate_sections,
+                conversation,
+            )
+            .await
+        }
     }
+}
+
+fn frozen_sections_key(cache_key: &str) -> String {
+    format!("{cache_key}:sections")
+}
+
+fn freeze_sections(
+    ctx: &NodeExecutionContext,
+    cache_key: &str,
+    sections: &HashMap<String, String>,
+) {
+    let object = sections
+        .iter()
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect();
+    ctx.set_internal_variable(frozen_sections_key(cache_key), Value::Object(object));
+}
+
+fn frozen_sections(ctx: &NodeExecutionContext, cache_key: &str) -> HashMap<String, String> {
+    let Some(object) = ctx
+        .variables
+        .get(&frozen_sections_key(cache_key))
+        .and_then(|v| v.clone().as_object().cloned())
+    else {
+        return HashMap::new();
+    };
+    object
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|text| (k.clone(), text.to_string())))
+        .collect()
+}
+
+fn freeze_header(
+    ctx: &NodeExecutionContext,
+    cache_key: &str,
+    text: &str,
+    sections: &HashMap<String, String>,
+) {
+    ctx.set_internal_variable(cache_key, Value::String(text.to_string()));
+    freeze_sections(ctx, cache_key, sections);
 }
 
 async fn resolve_uncached_header(
@@ -108,40 +218,94 @@ async fn resolve_uncached_header(
     cache_key: &str,
     candidate: Option<String>,
     source: PromptCandidateSource,
+    candidate_sections: &HashMap<String, String>,
     conversation: &[wf_types::message::Message],
-) -> (Option<String>, HeaderAdoption, bool) {
+) -> (
+    Option<String>,
+    HeaderAdoption,
+    bool,
+    HashMap<String, String>,
+) {
     let active = stable_header_text(conversation);
-    let proposal =
-        detect_prompt_update_with_source(active.as_deref(), candidate.as_deref(), source);
+    let active_sections = stable_header_sections(conversation);
+    let proposal = detect_prompt_update_detailed(
+        active.as_deref(),
+        &active_sections,
+        candidate.as_deref(),
+        candidate_sections,
+        source,
+    );
     let Some(proposal) = proposal else {
         // Nothing to decide: identical renders, a first assembly, or
         // a candidate whose absence is a render failure / no opinion
         // rather than a deletion. Freeze a rendered candidate so
-        // later nodes reuse it; an absent candidate freezes nothing,
-        // letting a later node render afresh.
+        // later nodes reuse it. On a render failure with a carried
+        // header, freeze that header instead, so a later node whose
+        // render recovers does not flip this execution mid-flight.
         if let Some(candidate) = candidate {
-            ctx.set_internal_variable(cache_key, Value::String(candidate.clone()));
-            return (Some(candidate), HeaderAdoption::Adopt, false);
+            freeze_header(ctx, cache_key, &candidate, candidate_sections);
+            return (
+                Some(candidate),
+                HeaderAdoption::Adopt,
+                false,
+                candidate_sections.clone(),
+            );
         }
         if source == PromptCandidateSource::RenderFailed {
             tracing::warn!(
                 node_id = %ctx.node_id,
                 "system prompt template failed to render; keeping any carried header for this execution"
             );
+            if let Some(active_text) = &active {
+                freeze_header(ctx, cache_key, active_text, &active_sections);
+                return (
+                    Some(active_text.clone()),
+                    HeaderAdoption::Adopt,
+                    false,
+                    active_sections,
+                );
+            }
         }
-        return (None, HeaderAdoption::Adopt, false);
+        return (None, HeaderAdoption::Adopt, false, HashMap::new());
     };
 
     let active_text = active.clone().unwrap_or_default();
     let candidate_text = candidate.clone().unwrap_or_default();
+    if proposal.operational_only {
+        let (header, adoption, _) =
+            apply_adopted(ctx, cache_key, &proposal, &candidate, candidate_sections);
+        let sections = match proposal.kind {
+            PromptUpdateKind::Replacement => candidate_sections.clone(),
+            PromptUpdateKind::Removal => HashMap::new(),
+        };
+        return (header, adoption, false, sections);
+    }
     match node_policy(ctx) {
-        PromptUpdatePolicy::Auto => apply_adopted(ctx, cache_key, &proposal, &candidate),
-        PromptUpdatePolicy::Snapshot => keep_active(ctx, cache_key, &active_text, &candidate),
+        PromptUpdatePolicy::Auto => {
+            apply_adopted_full(ctx, cache_key, &proposal, &candidate, candidate_sections)
+        }
+        PromptUpdatePolicy::Snapshot => keep_active(
+            ctx,
+            cache_key,
+            &active_text,
+            &candidate,
+            candidate_sections,
+            &active_sections,
+        ),
         PromptUpdatePolicy::Ask => {
             let decision = ask_user(ctx, &proposal, &active_text, &candidate_text).await;
             match decision {
-                HeaderAdoption::Adopt => apply_adopted(ctx, cache_key, &proposal, &candidate),
-                _ => keep_active(ctx, cache_key, &active_text, &candidate),
+                HeaderAdoption::Adopt => {
+                    apply_adopted_full(ctx, cache_key, &proposal, &candidate, candidate_sections)
+                }
+                _ => keep_active(
+                    ctx,
+                    cache_key,
+                    &active_text,
+                    &candidate,
+                    candidate_sections,
+                    &active_sections,
+                ),
             }
         }
     }
@@ -156,20 +320,43 @@ fn apply_adopted(
     cache_key: &str,
     proposal: &PromptUpdateProposal,
     candidate: &Option<String>,
+    candidate_sections: &HashMap<String, String>,
 ) -> (Option<String>, HeaderAdoption, bool) {
     match proposal.kind {
         PromptUpdateKind::Replacement => {
             let candidate = candidate
                 .clone()
                 .expect("replacement proposal has a candidate");
-            ctx.set_internal_variable(cache_key, Value::String(candidate.clone()));
+            freeze_header(ctx, cache_key, &candidate, candidate_sections);
             (Some(candidate), HeaderAdoption::Adopt, true)
         }
         PromptUpdateKind::Removal => {
             ctx.set_internal_variable(cache_key, Value::Null);
+            freeze_sections(ctx, cache_key, &HashMap::new());
             (None, HeaderAdoption::RemoveActive, true)
         }
     }
+}
+
+fn apply_adopted_full(
+    ctx: &NodeExecutionContext,
+    cache_key: &str,
+    proposal: &PromptUpdateProposal,
+    candidate: &Option<String>,
+    candidate_sections: &HashMap<String, String>,
+) -> (
+    Option<String>,
+    HeaderAdoption,
+    bool,
+    HashMap<String, String>,
+) {
+    let sections = match proposal.kind {
+        PromptUpdateKind::Replacement => candidate_sections.clone(),
+        PromptUpdateKind::Removal => HashMap::new(),
+    };
+    let (header, adoption, replaced) =
+        apply_adopted(ctx, cache_key, proposal, candidate, candidate_sections);
+    (header, adoption, replaced, sections)
 }
 
 /// Freeze and return the outcome of keeping the active header: the
@@ -180,8 +367,16 @@ fn keep_active(
     cache_key: &str,
     active_text: &str,
     candidate: &Option<String>,
-) -> (Option<String>, HeaderAdoption, bool) {
-    let kept = if candidate.as_deref() == Some(active_text) || active_text.is_empty() {
+    candidate_sections: &HashMap<String, String>,
+    active_sections: &HashMap<String, String>,
+) -> (
+    Option<String>,
+    HeaderAdoption,
+    bool,
+    HashMap<String, String>,
+) {
+    let from_candidate = candidate.as_deref() == Some(active_text) || active_text.is_empty();
+    let kept = if from_candidate {
         candidate.clone().unwrap_or_else(|| active_text.to_string())
     } else {
         active_text.to_string()
@@ -191,8 +386,13 @@ fn keep_active(
     } else {
         HeaderAdoption::KeepActive
     };
-    ctx.set_internal_variable(cache_key, Value::String(kept.clone()));
-    (Some(kept), adoption, false)
+    let sections = if from_candidate && candidate.is_some() {
+        candidate_sections.clone()
+    } else {
+        active_sections.clone()
+    };
+    freeze_header(ctx, cache_key, &kept, &sections);
+    (Some(kept), adoption, false, sections)
 }
 
 /// Block on a user decision for one detected prompt change. The
@@ -397,11 +597,12 @@ mod tests {
         let ctx = context_with_handler(HeaderAdoption::Adopt, calls.clone());
         let conversation = conversation_with_header("old header");
 
-        let (effective, adoption, replaced) = resolve_header_adoption(
+        let (effective, adoption, replaced, _) = resolve_header_adoption(
             &ctx,
             "source-a",
             Some("new header".to_string()),
             PromptCandidateSource::Present,
+            &HashMap::new(),
             &conversation,
         )
         .await;
@@ -412,11 +613,12 @@ mod tests {
 
         // A later node in the same execution reuses the frozen text
         // even when its own render differs, without asking again.
-        let (effective, adoption, replaced) = resolve_header_adoption(
+        let (effective, adoption, replaced, _) = resolve_header_adoption(
             &ctx,
             "source-a",
             Some("another render".to_string()),
             PromptCandidateSource::Present,
+            &HashMap::new(),
             &conversation,
         )
         .await;
@@ -432,11 +634,12 @@ mod tests {
         let ctx = context_with_handler(HeaderAdoption::KeepActive, calls);
         let conversation = conversation_with_header("old header");
 
-        let (effective, adoption, replaced) = resolve_header_adoption(
+        let (effective, adoption, replaced, _) = resolve_header_adoption(
             &ctx,
             "source-b",
             Some("new header".to_string()),
             PromptCandidateSource::Present,
+            &HashMap::new(),
             &conversation,
         )
         .await;
@@ -452,11 +655,12 @@ mod tests {
         ctx = ctx.with_node_config(serde_json::json!({"prompt_update_policy": "auto"}));
         let conversation = conversation_with_header("old header");
 
-        let (effective, adoption, replaced) = resolve_header_adoption(
+        let (effective, adoption, replaced, _) = resolve_header_adoption(
             &ctx,
             "source-c",
             None,
             PromptCandidateSource::MissingTemplate,
+            &HashMap::new(),
             &conversation,
         )
         .await;
@@ -465,15 +669,119 @@ mod tests {
         assert!(replaced);
 
         // The frozen marker replays for later nodes with any render.
-        let (effective, adoption, _) = resolve_header_adoption(
+        let (effective, adoption, _, _) = resolve_header_adoption(
             &ctx,
             "source-c",
             Some("resurrected".to_string()),
             PromptCandidateSource::Present,
+            &HashMap::new(),
             &conversation,
         )
         .await;
         assert_eq!(effective, None);
         assert_eq!(adoption, HeaderAdoption::RemoveActive);
+    }
+
+    fn conversation_with_sections(text: &str, sections: &HashMap<String, String>) -> Vec<Message> {
+        let mut header = Message::system_text(text.to_string());
+        let object = sections
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
+        header.metadata = Some(HashMap::from([(
+            wf_execution_shared::agent_prompt::PROMPT_SECTIONS_METADATA_KEY.to_string(),
+            Value::Object(object),
+        )]));
+        vec![header]
+    }
+
+    #[tokio::test]
+    async fn operational_only_change_syncs_without_asking() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ctx = context_with_handler(HeaderAdoption::Adopt, calls.clone());
+        let active_sections: HashMap<String, String> = HashMap::from([
+            ("base".to_string(), "hash-base".to_string()),
+            ("environment".to_string(), "hash-env-old".to_string()),
+        ]);
+        let conversation = conversation_with_sections("old env header", &active_sections);
+        let candidate_sections: HashMap<String, String> = HashMap::from([
+            ("base".to_string(), "hash-base".to_string()),
+            ("environment".to_string(), "hash-env-new".to_string()),
+        ]);
+
+        let (effective, adoption, replaced, sections) = resolve_header_adoption(
+            &ctx,
+            "source-operational",
+            Some("new env header".to_string()),
+            PromptCandidateSource::Present,
+            &candidate_sections,
+            &conversation,
+        )
+        .await;
+        assert_eq!(effective.as_deref(), Some("new env header"));
+        assert_eq!(adoption, HeaderAdoption::Adopt);
+        assert!(!replaced, "operational sync must not trigger compression");
+        assert_eq!(
+            sections.get("environment").map(String::as_str),
+            Some("hash-env-new")
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "operational sync never asks"
+        );
+    }
+
+    #[test]
+    fn canonical_fingerprint_ignores_map_construction_order() {
+        let config_a: wf_types::agent::AgentConfig = serde_json::from_value(serde_json::json!({
+            "system_prompt_template_variables": {"b": "2", "a": "1"}
+        }))
+        .expect("config a");
+        let config_b: wf_types::agent::AgentConfig = serde_json::from_value(serde_json::json!({
+            "system_prompt_template_variables": {"a": "1", "b": "2"}
+        }))
+        .expect("config b");
+        let fp_a =
+            canonical_source_fingerprint(Some(&config_a), Some("/work"), true, &[], &[], &[], &[]);
+        let fp_b =
+            canonical_source_fingerprint(Some(&config_b), Some("/work"), true, &[], &[], &[], &[]);
+        assert_eq!(fp_a, fp_b);
+        let fp_other_workdir =
+            canonical_source_fingerprint(Some(&config_a), Some("/other"), true, &[], &[], &[], &[]);
+        assert_ne!(fp_a, fp_other_workdir);
+    }
+
+    #[tokio::test]
+    async fn render_failure_freezes_active_header_for_the_execution() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ctx = context_with_handler(HeaderAdoption::Adopt, calls.clone());
+        let conversation = conversation_with_header("old header");
+
+        let (effective, adoption, _, _) = resolve_header_adoption(
+            &ctx,
+            "source-render-failed",
+            None,
+            PromptCandidateSource::RenderFailed,
+            &HashMap::new(),
+            &conversation,
+        )
+        .await;
+        assert_eq!(effective.as_deref(), Some("old header"));
+        assert_eq!(adoption, HeaderAdoption::Adopt);
+
+        // Once frozen, a recovered render later in the same execution
+        // does not flip the header.
+        let (effective, _, _, _) = resolve_header_adoption(
+            &ctx,
+            "source-render-failed",
+            Some("recovered header".to_string()),
+            PromptCandidateSource::Present,
+            &HashMap::new(),
+            &conversation,
+        )
+        .await;
+        assert_eq!(effective.as_deref(), Some("old header"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }

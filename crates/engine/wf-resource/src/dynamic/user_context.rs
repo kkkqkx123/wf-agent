@@ -60,7 +60,9 @@ pub fn build_user_context(input: &UserInput) -> String {
     }
 
     if let Some(ref custom) = input.custom_data {
-        for (key, value) in custom {
+        let mut entries: Vec<(&String, &String)> = custom.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, value) in entries {
             sections.push(format!("{}: {}", key, value));
         }
     }

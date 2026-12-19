@@ -8,6 +8,39 @@ use crate::entity::AgentLoopEntity;
 use crate::error::AgentResult;
 use crate::tool_router::ToolRouter;
 
+/// Drift text when the project-instruction files on disk no longer
+/// match the fingerprint frozen into the active header at loop
+/// entry. Returns `None` when the header carries no
+/// project-instructions section, when no workdir is known, or when
+/// the files are unchanged.
+fn project_instructions_drift_text(
+    entity: &AgentLoopEntity,
+    messages: &[wf_types::message::Message],
+) -> Option<String> {
+    let sections = wf_execution_shared::agent_prompt::stable_header_sections(messages);
+    let frozen = sections.get("project_instructions")?;
+    let workdir = entity
+        .effective_config()
+        .and_then(|config| config.file_scope.as_ref())
+        .and_then(|scope| scope.workdir.as_deref())?;
+    drift_text_for_workdir(frozen, std::path::Path::new(workdir))
+}
+
+fn drift_text_for_workdir(frozen_hash: &str, workdir: &std::path::Path) -> Option<String> {
+    let current =
+        wf_execution_shared::agent_prompt::project_instructions::load_project_instructions(workdir);
+    let current_hash = current
+        .as_deref()
+        .map(wf_execution_shared::agent_prompt::prompt_header_hash);
+    if current_hash.as_deref() == Some(frozen_hash) {
+        return None;
+    }
+    Some(
+        "Project instruction files (AGENTS.md) changed on disk during this run. The system prompt above still governs; the updated instructions take effect at the next task boundary."
+            .to_string(),
+    )
+}
+
 /// Build the LLM request for one agent iteration.
 ///
 /// Single request construction point shared by blocking and streaming
@@ -61,6 +94,23 @@ pub async fn build_agent_request(
     if let Some(note) = wf_execution_shared::agent_prompt::authorization_note(&authorization) {
         messages.push(wf_execution_shared::agent_prompt::incremental_note_message(
             &note,
+        ));
+    }
+    // Project-instruction drift inside a long-running loop: the
+    // governing header stays frozen, but a changed instruction file
+    // is announced on the per-request clone so the model does not
+    // treat the frozen copy as current on disk. Adoption still
+    // waits for the next task boundary.
+    messages = wf_execution_shared::agent_prompt::strip_incremental_notes(
+        messages,
+        Some(wf_execution_shared::agent_prompt::PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY),
+    );
+    if let Some(text) = project_instructions_drift_text(entity, &messages) {
+        messages.push(wf_execution_shared::agent_prompt::incremental_note_message(
+            &wf_execution_shared::agent_prompt::IncrementalNote::inline(
+                wf_execution_shared::agent_prompt::PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY,
+                text,
+            ),
         ));
     }
 
@@ -351,6 +401,24 @@ mod tests {
             Some(wf_types::llm::generation::ThinkingLevel::High)
         );
         assert_eq!(request.profile_id, "mock");
+    }
+
+    #[test]
+    fn project_instructions_drift_detects_disk_change() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("git dir");
+        std::fs::write(repo.join("AGENTS.md"), "rules v1").expect("write instructions");
+        let frozen_text =
+            wf_execution_shared::agent_prompt::project_instructions::load_project_instructions(
+                &repo,
+            )
+            .expect("instructions present");
+        let frozen_hash = wf_execution_shared::agent_prompt::prompt_header_hash(&frozen_text);
+        assert!(drift_text_for_workdir(&frozen_hash, &repo).is_none());
+        std::fs::write(repo.join("AGENTS.md"), "rules v2").expect("rewrite instructions");
+        let drift = drift_text_for_workdir(&frozen_hash, &repo).expect("drift detected");
+        assert!(drift.contains("next task boundary"), "{drift}");
     }
 
     #[tokio::test]

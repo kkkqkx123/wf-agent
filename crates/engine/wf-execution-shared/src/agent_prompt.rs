@@ -32,26 +32,29 @@ mod tests;
 
 pub use exposure::{build_exposure_artifacts, ExposureArtifacts};
 pub use prompt_update::{
-    adopt_stable_header, compress_history_before_adopt, detect_prompt_update,
-    detect_prompt_update_with_source, history_message_count, parse_prompt_update_decision,
+    adopt_stable_header, adopt_stable_header_with_sections, compress_history_before_adopt,
+    detect_prompt_update, detect_prompt_update_detailed, detect_prompt_update_with_source,
+    history_message_count, is_operational_section, parse_prompt_update_decision,
     prompt_header_hash, prompt_update_prompt_text, register_prompt_update, remove_stable_header,
-    stable_header_text, HeaderAdoption, PromptCandidateSource, PromptUpdateHandler,
-    PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest, PROMPT_UPDATE_NOTE_KEY,
-    PROMPT_UPDATE_NOTE_TEXT, PROMPT_UPDATE_REMOVAL_NOTE_TEXT,
+    stable_header_sections, stable_header_text, HeaderAdoption, PromptCandidateSource,
+    PromptUpdateHandler, PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest,
+    PROMPT_SECTIONS_METADATA_KEY, PROMPT_UPDATE_NOTE_KEY, PROMPT_UPDATE_NOTE_TEXT,
+    PROMPT_UPDATE_REMOVAL_NOTE_TEXT, STABLE_HEADER_MESSAGE_TYPE,
 };
 pub use stable_header::{
-    build_stable_header, build_stable_header_with_source, resolve_system_prompt_text,
-    resolve_system_prompt_with_source,
+    build_stable_header, build_stable_header_full, build_stable_header_with_source,
+    resolve_system_prompt_text, resolve_system_prompt_with_source,
 };
 pub use tail_ops::{
     apply_assembled_prompt, apply_assembled_prompt_with_adoption, dynamic_context_message,
-    has_stable_system_message, incremental_note_message, is_dynamic_context_message,
-    is_incremental_note, is_tool_change_message, is_tool_visibility_message, note_key,
-    split_trailing_dynamic_tail, stable_system_message, strip_dynamic_context_messages,
-    strip_incremental_notes, strip_tool_announcements, tool_change_message, DynamicTailBearing,
-    IncrementalNote, AUTHORIZATION_NOTE_KEY, DYNAMIC_CONTEXT_MESSAGE_TYPE,
-    INCREMENTAL_NOTE_MESSAGE_TYPE, TOOL_CHANGE_MESSAGE_TYPE, TOOL_CHANGE_NOTE_KEY,
-    TOOL_VISIBILITY_MESSAGE_TYPE,
+    has_stable_system_message, incremental_note_message, is_assembled_dynamic_context_message,
+    is_dynamic_context_message, is_incremental_note, is_tool_change_message,
+    is_tool_visibility_message, note_key, split_trailing_dynamic_tail, stable_system_message,
+    strip_dynamic_context_messages, strip_incremental_notes, strip_tool_announcements,
+    tool_change_message, DynamicTailBearing, IncrementalNote, AUTHORIZATION_NOTE_KEY,
+    DYNAMIC_CONTEXT_ASSEMBLED_SOURCE, DYNAMIC_CONTEXT_MESSAGE_TYPE, DYNAMIC_CONTEXT_SOURCE_KEY,
+    INCREMENTAL_NOTE_MESSAGE_TYPE, PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY, TOOL_CHANGE_MESSAGE_TYPE,
+    TOOL_CHANGE_NOTE_KEY, TOOL_VISIBILITY_MESSAGE_TYPE,
 };
 pub use variables::{PromptEnvironment, VariableSource};
 pub use volatile_tail::build_volatile_tail;
@@ -63,6 +66,9 @@ pub struct AssembledPrompt {
     /// detection: a configured-but-missing template is a removal,
     /// a render failure or an unconfigured assembly is not.
     pub prompt_source: PromptCandidateSource,
+    /// Per-section content fingerprints for the sections that
+    /// rendered into the stable header, keyed by section name.
+    pub section_fingerprints: std::collections::HashMap<String, String>,
     pub volatile_tail: Option<String>,
     /// Incremental explanations carried as marked user messages. Inline notes
     /// do not compete with the volatile tail for the model's attention.
@@ -84,11 +90,12 @@ pub fn assemble_agent_prompt(
     // Path authorization is rendered at the loop boundary from the durable
     // authorization state, not from this caller-supplied scope snapshot.
     let _ = untracked_write_prefixes;
-    let (stable_header, prompt_source) =
-        build_stable_header_with_source(agent_config, env, available, working_directory);
+    let (stable_header, prompt_source, section_fingerprints) =
+        build_stable_header_full(agent_config, env, available, working_directory);
     AssembledPrompt {
         stable_header,
         prompt_source,
+        section_fingerprints,
         volatile_tail: build_volatile_tail(agent_config, vars),
         notes: Vec::new(),
     }

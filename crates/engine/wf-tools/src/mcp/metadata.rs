@@ -226,7 +226,8 @@ impl McpToolsDynamicContextProvider {
             return GeneratedMcpToolsContext::default();
         }
 
-        let servers: Vec<McpServerEntry> = self.manager.registry().list();
+        let mut servers: Vec<McpServerEntry> = self.manager.registry().list();
+        servers.sort_by(|a, b| a.name.cmp(&b.name));
         if servers.is_empty() {
             return GeneratedMcpToolsContext {
                 has_servers: false,
@@ -261,11 +262,13 @@ impl McpToolsDynamicContextProvider {
                 lines.push(format!("Status: {}", Self::entry_status(server)));
             }
 
-            if !server.tools.is_empty() {
+            let mut sorted_tools = server.tools.clone();
+            sorted_tools.sort_by(|a, b| a.name.cmp(&b.name));
+            if !sorted_tools.is_empty() {
                 let tools_to_show = if options.tools_per_server == 0 {
-                    &server.tools[..]
+                    &sorted_tools[..]
                 } else {
-                    &server.tools[..server.tools.len().min(options.tools_per_server)]
+                    &sorted_tools[..sorted_tools.len().min(options.tools_per_server)]
                 };
                 tool_count += tools_to_show.len();
 

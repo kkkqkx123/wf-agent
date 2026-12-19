@@ -88,6 +88,11 @@ impl AgentLoopHandler {
             ctx.tool_registry.as_deref(),
             ctx.metrics.as_deref(),
         );
+        let prompt_workdir = wf_execution_shared::agent_prompt::normalize_prompt_workdir(
+            ctx.file_scope
+                .as_ref()
+                .and_then(|scope| scope.workdir.as_deref()),
+        );
         let mut assembled = wf_execution_shared::agent_prompt::assemble_agent_prompt(
             agent_config,
             &*ctx,
@@ -99,12 +104,7 @@ impl AgentLoopHandler {
                     settings.available_tool_names.as_slice(),
                 )
             },
-            wf_execution_shared::agent_prompt::normalize_prompt_workdir(
-                ctx.file_scope
-                    .as_ref()
-                    .and_then(|scope| scope.workdir.as_deref()),
-            )
-            .as_deref(),
+            prompt_workdir.as_deref(),
             ctx.file_scope
                 .as_ref()
                 .map(|scope| scope.untracked_write_prefixes.as_slice())
@@ -175,20 +175,27 @@ impl AgentLoopHandler {
         // mid-workflow only apply after the execution stops. A
         // carried conversation whose header differs is decided by
         // the node boundary policy (snapshot/ask/auto).
-        let source_fingerprint = settings
-            .agent_config()
-            .map(|config| serde_json::to_string(config).unwrap_or_default())
-            .unwrap_or_default();
-        let (effective_header, adoption, replaced_existing) =
+        let source_fingerprint = prompt_adoption::canonical_source_fingerprint(
+            settings.agent_config(),
+            prompt_workdir.as_deref(),
+            settings.available_is_unset,
+            &settings.available_tool_names,
+            &settings.initial_tool_names,
+            &settings.discoverable_tool_names,
+            &settings.hidden_tool_names,
+        );
+        let (effective_header, adoption, replaced_existing, effective_sections) =
             prompt_adoption::resolve_header_adoption(
                 ctx,
                 &source_fingerprint,
                 assembled.stable_header.clone(),
                 assembled.prompt_source,
+                &assembled.section_fingerprints,
                 &initial_conversation,
             )
             .await;
         assembled.stable_header = effective_header;
+        assembled.section_fingerprints = effective_sections;
         if replaced_existing {
             // The carried history was produced under the previous
             // header; compress it before the new header lands when

@@ -84,8 +84,9 @@ pub fn attach_prompt_assembly(
     input: &mut wf_tools::callback::AgentLoopInput,
 ) {
     use wf_execution_shared::agent_prompt::{
-        apply_assembled_prompt_with_adoption, detect_prompt_update_with_source, stable_header_text,
-        DynamicTailBearing, HeaderAdoption, PromptUpdateKind,
+        apply_assembled_prompt_with_adoption, detect_prompt_update_detailed,
+        stable_header_sections, stable_header_text, DynamicTailBearing, HeaderAdoption,
+        PromptUpdateKind,
     };
     use wf_types::config::prompt_update::PromptUpdatePolicy;
     let assembled = assemble_candidate(env, agent_config, config, input);
@@ -95,9 +96,12 @@ pub fn attach_prompt_assembly(
             // keep: only the removal proposal changes the historical
             // replace-or-keep behavior of a missing candidate.
             let active = stable_header_text(&input.conversation);
-            match detect_prompt_update_with_source(
+            let active_sections = stable_header_sections(&input.conversation);
+            match detect_prompt_update_detailed(
                 active.as_deref(),
+                &active_sections,
                 assembled.stable_header.as_deref(),
+                &assembled.section_fingerprints,
                 assembled.prompt_source,
             ) {
                 Some(proposal) if proposal.kind == PromptUpdateKind::Removal => {

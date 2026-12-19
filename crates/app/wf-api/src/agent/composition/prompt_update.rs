@@ -17,9 +17,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 use wf_execution_shared::agent_prompt::{
-    detect_prompt_update_with_source, history_message_count, parse_prompt_update_decision,
-    prompt_update_prompt_text, stable_header_text, HeaderAdoption, PromptUpdateHandler,
-    PromptUpdateKind, PromptUpdateProposal, PromptUpdateRequest,
+    adopt_stable_header_with_sections, detect_prompt_update_detailed, history_message_count,
+    parse_prompt_update_decision, prompt_update_prompt_text, stable_header_sections,
+    stable_header_text, HeaderAdoption, PromptUpdateHandler, PromptUpdateKind,
+    PromptUpdateProposal, PromptUpdateRequest,
 };
 use wf_types::config::prompt_update::{PromptUpdateConfig, PromptUpdatePolicy};
 use wf_types::events::{BaseEvent, EventType};
@@ -340,6 +341,7 @@ pub async fn resolve_run_params_at_task_boundary(
     let config = ctx.resolved_prompt_update_config();
     let policy = config.resolved_policy();
     let active_before = stable_header_text(&params.input.conversation);
+    let active_sections_before = stable_header_sections(&params.input.conversation);
     let session_key = conversation_session_key(&params.input.conversation, &active_before);
 
     // Assembly must keep the active header for every policy here:
@@ -360,9 +362,11 @@ pub async fn resolve_run_params_at_task_boundary(
         .and_then(|template| template.definition.config);
     let assembled =
         super::assemble_candidate(&env, agent_config.as_ref(), &params.config, &params.input);
-    let Some(proposal) = detect_prompt_update_with_source(
+    let Some(proposal) = detect_prompt_update_detailed(
         active_before.as_deref(),
+        &active_sections_before,
         assembled.stable_header.as_deref(),
+        &assembled.section_fingerprints,
         assembled.prompt_source,
     ) else {
         if assembled.stable_header.is_none()
@@ -380,36 +384,41 @@ pub async fn resolve_run_params_at_task_boundary(
     let candidate_text = assembled.stable_header.clone().unwrap_or_default();
     let active_text = active_before.clone().unwrap_or_default();
 
-    let adopted = match policy {
-        PromptUpdatePolicy::Auto => true,
-        PromptUpdatePolicy::Ask => {
-            let execution_id = format!(
-                "prompt-update-{}",
-                proposal
-                    .candidate_hash
-                    .get(..16)
-                    .unwrap_or(&proposal.candidate_hash)
-            );
-            let flow = PromptUpdateFlow::from_context(ctx);
-            let decision = request_prompt_update_decision_in(
-                &flow,
-                &execution_id,
-                &session_key,
-                &proposal,
-                &active_text,
-                &candidate_text,
-                None,
-            )
-            .await?;
-            decision == HeaderAdoption::Adopt
+    let adopted = if proposal.operational_only {
+        true
+    } else {
+        match policy {
+            PromptUpdatePolicy::Auto => true,
+            PromptUpdatePolicy::Ask => {
+                let execution_id = format!(
+                    "prompt-update-{}",
+                    proposal
+                        .candidate_hash
+                        .get(..16)
+                        .unwrap_or(&proposal.candidate_hash)
+                );
+                let flow = PromptUpdateFlow::from_context(ctx);
+                let decision = request_prompt_update_decision_in(
+                    &flow,
+                    &execution_id,
+                    &session_key,
+                    &proposal,
+                    &active_text,
+                    &candidate_text,
+                    None,
+                )
+                .await?;
+                decision == HeaderAdoption::Adopt
+            }
+            PromptUpdatePolicy::Snapshot => false,
         }
-        PromptUpdatePolicy::Snapshot => false,
     };
     if !adopted {
         return Ok(params);
     }
 
-    if config.compress_before_adopt_enabled()
+    if !proposal.operational_only
+        && config.compress_before_adopt_enabled()
         && history_message_count(&params.input.conversation)
             >= config.resolved_compress_min_history_messages()
     {
@@ -431,9 +440,10 @@ pub async fn resolve_run_params_at_task_boundary(
     }
     match proposal.kind {
         PromptUpdateKind::Replacement => {
-            wf_execution_shared::agent_prompt::adopt_stable_header(
+            adopt_stable_header_with_sections(
                 &mut params.input.conversation,
                 &candidate_text,
+                &assembled.section_fingerprints,
             );
         }
         PromptUpdateKind::Removal => {
@@ -470,6 +480,7 @@ fn conversation_session_key(
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use wf_execution_shared::agent_prompt::detect_prompt_update_with_source;
     use wf_resource::registry::ResourceRegistries;
     use wf_storage::context::StorageContext;
     use wf_types::message::{Message, MessageContentValue, MessageRole};

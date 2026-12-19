@@ -20,6 +20,12 @@ pub const TOOL_CHANGE_MESSAGE_TYPE: &str = "tool_change";
 pub const INCREMENTAL_NOTE_MESSAGE_TYPE: &str = "incremental_note";
 pub const TOOL_CHANGE_NOTE_KEY: &str = "tool_change";
 pub const AUTHORIZATION_NOTE_KEY: &str = "authorization";
+pub const PROJECT_INSTRUCTIONS_DRIFT_NOTE_KEY: &str = "project_instructions_drift";
+/// Metadata flag stamped only on dynamic-context messages produced by
+/// prompt assembly, so loop entry can tell a freshly assembled tail
+/// from a stale one carried in imported history.
+pub const DYNAMIC_CONTEXT_SOURCE_KEY: &str = "source";
+pub const DYNAMIC_CONTEXT_ASSEMBLED_SOURCE: &str = "prompt_assembly";
 
 /// One incremental explanation attached to a round conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +150,7 @@ pub fn has_stable_system_message(conversation: &[wf_types::message::Message]) ->
     stable_system_index(conversation).is_some()
 }
 
-fn stable_system_index(conversation: &[wf_types::message::Message]) -> Option<usize> {
+pub(crate) fn stable_system_index(conversation: &[wf_types::message::Message]) -> Option<usize> {
     conversation.iter().position(|m| {
         m.role == wf_types::message::MessageRole::System
             && !is_tool_visibility_message(m)
@@ -179,7 +185,10 @@ pub fn split_trailing_dynamic_tail(
     let mut trailing = Vec::new();
     let mut rest = conversation;
     while rest.last().map(is_dynamic_context_message).unwrap_or(false) {
-        trailing.push(rest.pop().expect("non-empty"));
+        let stale = rest.pop().expect("non-empty");
+        if is_assembled_dynamic_context_message(&stale) {
+            trailing.push(stale);
+        }
     }
     trailing.reverse();
     let filtered: Vec<wf_types::message::Message> = rest
@@ -227,11 +236,29 @@ pub fn stable_system_message(content: String) -> wf_types::message::Message {
 /// latest round user context, marked so stable checks and transcripts skip it.
 pub fn dynamic_context_message(content: String) -> wf_types::message::Message {
     let mut message = wf_types::message::Message::user_text(content);
-    message.metadata = Some(HashMap::from([(
-        "type".to_string(),
-        Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
-    )]));
+    message.metadata = Some(HashMap::from([
+        (
+            "type".to_string(),
+            Value::String(DYNAMIC_CONTEXT_MESSAGE_TYPE.to_string()),
+        ),
+        (
+            DYNAMIC_CONTEXT_SOURCE_KEY.to_string(),
+            Value::String(DYNAMIC_CONTEXT_ASSEMBLED_SOURCE.to_string()),
+        ),
+    ]));
     message
+}
+
+/// True for dynamic-context messages produced by prompt assembly in
+/// this boundary pass, as opposed to stale marked messages carried
+/// in imported history.
+pub fn is_assembled_dynamic_context_message(msg: &wf_types::message::Message) -> bool {
+    is_dynamic_context_message(msg)
+        && msg
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.get(DYNAMIC_CONTEXT_SOURCE_KEY))
+            == Some(&Value::String(DYNAMIC_CONTEXT_ASSEMBLED_SOURCE.to_string()))
 }
 
 /// Apply assembled outputs to a round conversation with the default
@@ -283,7 +310,14 @@ pub fn apply_assembled_prompt_with_adoption(
         }
     } else if let Some(ref header) = assembled.stable_header {
         match stable_system_index(conversation) {
-            None => conversation.insert(0, stable_system_message(header.clone())),
+            None => {
+                let mut message = stable_system_message(header.clone());
+                super::prompt_update::stamp_section_fingerprints(
+                    &mut message,
+                    &assembled.section_fingerprints,
+                );
+                conversation.insert(0, message);
+            }
             Some(index) => {
                 if conversation[index].text_content() != *header
                     && adoption == super::prompt_update::HeaderAdoption::Adopt
@@ -291,10 +325,21 @@ pub fn apply_assembled_prompt_with_adoption(
                     conversation[index].content =
                         wf_types::message::MessageContentValue::Text(header.clone());
                     super::prompt_update::stamp_prompt_hash(&mut conversation[index]);
+                    super::prompt_update::stamp_section_fingerprints(
+                        &mut conversation[index],
+                        &assembled.section_fingerprints,
+                    );
                     adoption_note = Some(IncrementalNote::inline(
                         super::prompt_update::PROMPT_UPDATE_NOTE_KEY,
                         super::prompt_update::PROMPT_UPDATE_NOTE_TEXT,
                     ));
+                } else if conversation[index].text_content() == *header
+                    && adoption == super::prompt_update::HeaderAdoption::Adopt
+                {
+                    super::prompt_update::stamp_section_fingerprints(
+                        &mut conversation[index],
+                        &assembled.section_fingerprints,
+                    );
                 }
             }
         }

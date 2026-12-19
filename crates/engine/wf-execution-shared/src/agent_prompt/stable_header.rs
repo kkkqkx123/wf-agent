@@ -29,25 +29,59 @@ pub fn build_stable_header_with_source(
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
 ) -> (Option<String>, PromptCandidateSource) {
+    let (header, source, _) =
+        build_stable_header_full(agent_config, env, available, working_directory);
+    (header, source)
+}
+
+/// Full assembly: header text, base-prompt source, and per-section
+/// content fingerprints for the sections that actually rendered.
+/// A configured base prompt that failed to render invalidates the
+/// whole candidate (dynamic sections never form a header on their
+/// own in that case); a missing template keeps its source so
+/// detection can tell deletion from a dynamic-only assembly.
+pub fn build_stable_header_full(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    env: &PromptEnvironment,
+    available: wf_tools::tool_exposure::AvailablePool<'_>,
+    working_directory: Option<&str>,
+) -> (
+    Option<String>,
+    PromptCandidateSource,
+    HashMap<String, String>,
+) {
     let template_metrics = env.template_metrics();
     let (base, source) = resolve_configured_system_prompt_with_source(
         agent_config,
         env.resource_registries,
         template_metrics.as_deref(),
     );
-    let dynamic = build_dynamic_system_context(agent_config, env, available, working_directory);
+    if base.is_none() && source == PromptCandidateSource::RenderFailed {
+        return (None, source, HashMap::new());
+    }
+    let (dynamic, mut fingerprints) =
+        build_dynamic_system_context(agent_config, env, available, working_directory);
+    if let Some(ref base_text) = base {
+        fingerprints.insert(
+            "base".to_string(),
+            super::prompt_update::prompt_header_hash(base_text),
+        );
+    }
     let prompt = match (base, dynamic) {
         (Some(sp), Some(block)) => Some(format!("{}\n\n{}", block, sp)),
         (Some(sp), None) => Some(sp),
         (None, block) => block,
     };
     let Some(prompt) = prompt else {
-        return (None, source);
+        return (None, source, HashMap::new());
     };
-    (
-        Some(enrich_system_prompt(env, &prompt, available)),
-        PromptCandidateSource::Present,
-    )
+    let (enriched, enrichment_fingerprints) = enrich_system_prompt(env, &prompt, available);
+    fingerprints.extend(enrichment_fingerprints);
+    let effective_source = match source {
+        PromptCandidateSource::NotConfigured => PromptCandidateSource::Present,
+        other => other,
+    };
+    (Some(enriched), effective_source, fingerprints)
 }
 
 fn resolve_configured_system_prompt_with_source(
@@ -181,8 +215,10 @@ fn build_dynamic_system_context(
     env: &PromptEnvironment,
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
-) -> Option<String> {
-    let dyn_cfg = agent_config?.dynamic_context.as_ref()?;
+) -> (Option<String>, HashMap<String, String>) {
+    let Some(dyn_cfg) = agent_config.and_then(|c| c.dynamic_context.as_ref()) else {
+        return (None, HashMap::new());
+    };
     let has_any = dyn_cfg.include_environment_info.unwrap_or(false)
         || dyn_cfg.include_skills.unwrap_or(false)
         || dyn_cfg.include_workflows.unwrap_or(false)
@@ -193,14 +229,33 @@ fn build_dynamic_system_context(
             .map(|m| !m.is_empty())
             .unwrap_or(false);
     if !has_any {
-        return None;
+        return (None, HashMap::new());
     }
 
+    let mut fingerprints: HashMap<String, String> = HashMap::new();
     let mut system_cfg = wf_resource::SystemConfig {
         include_env: dyn_cfg.include_environment_info.unwrap_or(false),
         working_directory: working_directory.map(str::to_string),
         ..Default::default()
     };
+    if dyn_cfg.include_environment_info.unwrap_or(false) {
+        let env_only = wf_resource::SystemConfig {
+            include_env: true,
+            include_skills: false,
+            include_workflows: false,
+            skills: Vec::new(),
+            workflows: Vec::new(),
+            custom_sections: Vec::new(),
+            working_directory: working_directory.map(str::to_string),
+        };
+        let rendered_env = wf_resource::build_system_context(&env_only);
+        if !rendered_env.is_empty() {
+            fingerprints.insert(
+                "environment".to_string(),
+                super::prompt_update::prompt_header_hash(&rendered_env),
+            );
+        }
+    }
     if dyn_cfg.include_skills.unwrap_or(false) {
         // Progressive disclosure wins: when the `skill` tool is available,
         // skill presentation moves to the injected skill metadata block
@@ -219,6 +274,13 @@ fn build_dynamic_system_context(
                     .into_iter()
                     .map(|s| format!("{}: {}", s.name, s.description))
                     .collect();
+                system_cfg.skills.sort();
+                if !system_cfg.skills.is_empty() {
+                    fingerprints.insert(
+                        "skills".to_string(),
+                        super::prompt_update::prompt_header_hash(&system_cfg.skills.join("\n")),
+                    );
+                }
             }
         }
     }
@@ -238,13 +300,28 @@ fn build_dynamic_system_context(
                     }
                 })
                 .collect();
+            system_cfg.workflows.sort();
+            if !system_cfg.workflows.is_empty() {
+                fingerprints.insert(
+                    "workflows".to_string(),
+                    super::prompt_update::prompt_header_hash(&system_cfg.workflows.join("\n")),
+                );
+            }
         }
     }
     if let Some(ref sections) = dyn_cfg.custom_sections {
-        system_cfg.custom_sections = sections
+        let mut sorted: Vec<(String, String)> = sections
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        for (key, value) in &sorted {
+            fingerprints.insert(
+                format!("custom:{key}"),
+                super::prompt_update::prompt_header_hash(value),
+            );
+        }
+        system_cfg.custom_sections = sorted;
     }
     if dyn_cfg.include_project_instructions.unwrap_or(false) {
         // One ordered section, appended after the configured custom
@@ -256,6 +333,10 @@ fn build_dynamic_system_context(
             if let Some(instructions) = super::project_instructions::load_project_instructions(
                 std::path::Path::new(workdir),
             ) {
+                fingerprints.insert(
+                    "project_instructions".to_string(),
+                    super::prompt_update::prompt_header_hash(&instructions),
+                );
                 system_cfg
                     .custom_sections
                     .push(("project_instructions".to_string(), instructions));
@@ -265,9 +346,9 @@ fn build_dynamic_system_context(
 
     let rendered = wf_resource::build_system_context(&system_cfg);
     if rendered.is_empty() {
-        None
+        (None, HashMap::new())
     } else {
-        Some(rendered)
+        (Some(rendered), fingerprints)
     }
 }
 
@@ -275,7 +356,8 @@ fn enrich_system_prompt(
     env: &PromptEnvironment,
     system_prompt: &str,
     available: wf_tools::tool_exposure::AvailablePool<'_>,
-) -> String {
+) -> (String, HashMap<String, String>) {
+    let mut fingerprints: HashMap<String, String> = HashMap::new();
     let has_skill_tool = pool_has_tool(available, env.tool_registry, "skill");
     let skill_injected = if has_skill_tool {
         match env
@@ -287,6 +369,12 @@ fn enrich_system_prompt(
                 if enabled.is_empty() {
                     system_prompt.to_string()
                 } else {
+                    fingerprints.insert(
+                        "skill_metadata".to_string(),
+                        super::prompt_update::prompt_header_hash(
+                            &wf_tools::skill::generate_skill_metadata_prompt(&enabled),
+                        ),
+                    );
                     wf_tools::skill::inject_skill_metadata(system_prompt, &enabled)
                 }
             }
@@ -298,9 +386,9 @@ fn enrich_system_prompt(
 
     let has_mcp_tools = pool_has_mcp_tools(available, env.tool_registry);
     if !has_mcp_tools {
-        return skill_injected;
+        return (skill_injected, fingerprints);
     }
-    match env
+    let enriched = match env
         .tool_registry
         .and_then(|registry| registry.mcp_manager())
     {
@@ -309,11 +397,16 @@ fn enrich_system_prompt(
             let generated =
                 provider.generate_context(&wf_tools::mcp::McpToolsContextOptions::default());
             if generated.has_servers && !generated.content.is_empty() {
+                fingerprints.insert(
+                    "mcp".to_string(),
+                    super::prompt_update::prompt_header_hash(&generated.content),
+                );
                 format!("{}\n\n{}", skill_injected, generated.content)
             } else {
                 skill_injected
             }
         }
         None => skill_injected,
-    }
+    };
+    (enriched, fingerprints)
 }

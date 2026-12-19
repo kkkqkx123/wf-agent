@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::Value;
 use wf_llm::LlmGateway;
 
@@ -7,6 +9,25 @@ use crate::interaction::{register_interaction, InteractionWait};
 /// replaces the previous one during assembly, and the note is cleared
 /// together with the other incremental notes at the next assembly.
 pub const PROMPT_UPDATE_NOTE_KEY: &str = "prompt_update";
+
+/// Metadata type stamped on the stable header message so the header
+/// can be located by marker rather than by position alone.
+pub const STABLE_HEADER_MESSAGE_TYPE: &str = "stable_header";
+
+/// Metadata key carrying the per-section fingerprint map on the
+/// stable header message.
+pub const PROMPT_SECTIONS_METADATA_KEY: &str = "prompt_sections";
+
+/// Operational section keys: runtime state rendered into the header
+/// (environment, skill/workflow inventories, MCP summary). Changes
+/// confined to these sections sync at the task boundary without a
+/// user confirmation; every other section is instruction-bearing.
+pub fn is_operational_section(key: &str) -> bool {
+    matches!(
+        key,
+        "environment" | "skills" | "workflows" | "skill_metadata" | "mcp"
+    )
+}
 
 /// Model-visible note recorded when a candidate header replaces the
 /// active one at a task boundary.
@@ -158,6 +179,12 @@ pub struct PromptUpdateProposal {
     /// Line-level churn between the two rendered headers.
     pub added_lines: usize,
     pub removed_lines: usize,
+    /// Section keys whose fingerprints differ (empty for proposals
+    /// detected without section information).
+    pub changed_sections: Vec<String>,
+    /// True when every changed section is operational, so the
+    /// boundary may sync it without asking and without compression.
+    pub operational_only: bool,
 }
 
 /// Compare the active header text (if any) with a rendered candidate.
@@ -177,25 +204,93 @@ pub fn detect_prompt_update_with_source(
     candidate: Option<&str>,
     source: PromptCandidateSource,
 ) -> Option<PromptUpdateProposal> {
+    detect_prompt_update_detailed(active, &HashMap::new(), candidate, &HashMap::new(), source)
+}
+
+/// Section-aware detection: compares per-section fingerprints when
+/// both sides carry them, classifies the change, and treats a
+/// vanished instruction-bearing section set as a removal even when
+/// the base-prompt source alone would stay silent (the sections
+/// were the whole header). Render failures never propose, whatever
+/// candidate text dynamic sections may have produced.
+pub fn detect_prompt_update_detailed(
+    active: Option<&str>,
+    active_sections: &HashMap<String, String>,
+    candidate: Option<&str>,
+    candidate_sections: &HashMap<String, String>,
+    source: PromptCandidateSource,
+) -> Option<PromptUpdateProposal> {
     let active = active?;
+    if source == PromptCandidateSource::RenderFailed {
+        return None;
+    }
     match candidate {
         Some(candidate) => {
             if active == candidate {
                 return None;
             }
-            Some(build_proposal(
+            Some(build_proposal_detailed(
                 PromptUpdateKind::Replacement,
                 active,
                 candidate,
+                active_sections,
+                candidate_sections,
             ))
         }
         None => {
-            if source != PromptCandidateSource::MissingTemplate {
-                return None;
+            if source == PromptCandidateSource::MissingTemplate {
+                return Some(build_proposal_detailed(
+                    PromptUpdateKind::Removal,
+                    active,
+                    "",
+                    active_sections,
+                    candidate_sections,
+                ));
             }
-            Some(build_proposal(PromptUpdateKind::Removal, active, ""))
+            if !active_sections.is_empty() && candidate_sections.is_empty() {
+                return Some(build_proposal_detailed(
+                    PromptUpdateKind::Removal,
+                    active,
+                    "",
+                    active_sections,
+                    candidate_sections,
+                ));
+            }
+            None
         }
     }
+}
+
+fn classify_sections(
+    active_sections: &HashMap<String, String>,
+    candidate_sections: &HashMap<String, String>,
+) -> (Vec<String>, bool) {
+    let mut keys: Vec<&String> = active_sections.keys().collect();
+    keys.extend(candidate_sections.keys());
+    keys.sort();
+    keys.dedup();
+    let changed: Vec<String> = keys
+        .into_iter()
+        .filter(|key| active_sections.get(*key) != candidate_sections.get(*key))
+        .cloned()
+        .collect();
+    let operational_only =
+        !changed.is_empty() && changed.iter().all(|key| is_operational_section(key));
+    (changed, operational_only)
+}
+
+fn build_proposal_detailed(
+    kind: PromptUpdateKind,
+    active: &str,
+    candidate: &str,
+    active_sections: &HashMap<String, String>,
+    candidate_sections: &HashMap<String, String>,
+) -> PromptUpdateProposal {
+    let mut proposal = build_proposal(kind, active, candidate);
+    let (changed, operational_only) = classify_sections(active_sections, candidate_sections);
+    proposal.changed_sections = changed;
+    proposal.operational_only = operational_only;
+    proposal
 }
 
 fn build_proposal(kind: PromptUpdateKind, active: &str, candidate: &str) -> PromptUpdateProposal {
@@ -217,6 +312,8 @@ fn build_proposal(kind: PromptUpdateKind, active: &str, candidate: &str) -> Prom
         candidate_chars: candidate.chars().count(),
         added_lines,
         removed_lines,
+        changed_sections: Vec::new(),
+        operational_only: false,
     }
 }
 
@@ -243,15 +340,33 @@ pub fn prompt_update_prompt_text(proposal: &PromptUpdateProposal) -> String {
 
 /// Index of the stable header message, when one is present. Marked
 /// announcements never count, matching the stable header location
-/// rule used during assembly.
+/// rule used during assembly. The locator itself lives in
+/// `tail_ops` so assembly and detection cannot drift apart.
 fn stable_header_index(conversation: &[wf_types::message::Message]) -> Option<usize> {
-    conversation.iter().position(|message| {
-        message.role == wf_types::message::MessageRole::System
-            && !super::tail_ops::is_tool_visibility_message(message)
-            && !super::tail_ops::is_incremental_note(message)
-            && !super::tail_ops::is_tool_change_message(message)
-            && !super::tail_ops::is_dynamic_context_message(message)
-    })
+    super::tail_ops::stable_system_index(conversation)
+}
+
+/// Per-section fingerprints recorded on the active stable header,
+/// when the header carries them. Empty-handled by callers as
+/// "unknown", which falls back to whole-text classification.
+pub fn stable_header_sections(
+    conversation: &[wf_types::message::Message],
+) -> HashMap<String, String> {
+    let Some(index) = stable_header_index(conversation) else {
+        return HashMap::new();
+    };
+    let Some(object) = conversation[index]
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get(PROMPT_SECTIONS_METADATA_KEY))
+        .and_then(|value| value.as_object())
+    else {
+        return HashMap::new();
+    };
+    object
+        .iter()
+        .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string())))
+        .collect()
 }
 
 /// Text of the stable system header in a conversation, if one is
@@ -269,21 +384,33 @@ pub fn adopt_stable_header(
     conversation: &mut Vec<wf_types::message::Message>,
     candidate: &str,
 ) -> bool {
+    adopt_stable_header_with_sections(conversation, candidate, &HashMap::new())
+}
+
+/// As [`adopt_stable_header`], recording the candidate's per-section
+/// fingerprints on the adopted header so the next boundary can
+/// classify changes against them.
+pub fn adopt_stable_header_with_sections(
+    conversation: &mut Vec<wf_types::message::Message>,
+    candidate: &str,
+    candidate_sections: &HashMap<String, String>,
+) -> bool {
     match stable_header_index(conversation) {
         None => {
-            conversation.insert(
-                0,
-                super::tail_ops::stable_system_message(candidate.to_string()),
-            );
+            let mut message = super::tail_ops::stable_system_message(candidate.to_string());
+            stamp_section_fingerprints(&mut message, candidate_sections);
+            conversation.insert(0, message);
             true
         }
         Some(index) => {
             if conversation[index].text_content() == candidate {
+                stamp_section_fingerprints(&mut conversation[index], candidate_sections);
                 return false;
             }
             conversation[index].content =
                 wf_types::message::MessageContentValue::Text(candidate.to_string());
             stamp_prompt_hash(&mut conversation[index]);
+            stamp_section_fingerprints(&mut conversation[index], candidate_sections);
             let note = super::tail_ops::IncrementalNote::inline(
                 PROMPT_UPDATE_NOTE_KEY,
                 PROMPT_UPDATE_NOTE_TEXT,
@@ -443,6 +570,32 @@ pub(crate) fn stamp_prompt_hash(message: &mut wf_types::message::Message) {
     let hash = prompt_header_hash(&message.text_content());
     let metadata = message.metadata.get_or_insert_with(Default::default);
     metadata.insert("prompt_hash".to_string(), Value::String(hash));
+    metadata.insert(
+        "type".to_string(),
+        Value::String(STABLE_HEADER_MESSAGE_TYPE.to_string()),
+    );
+}
+
+/// Record per-section fingerprints on a stable header message. An
+/// empty map removes any stale record so detection falls back to
+/// whole-text classification instead of stale attribution.
+pub(crate) fn stamp_section_fingerprints(
+    message: &mut wf_types::message::Message,
+    fingerprints: &HashMap<String, String>,
+) {
+    let metadata = message.metadata.get_or_insert_with(Default::default);
+    if fingerprints.is_empty() {
+        metadata.remove(PROMPT_SECTIONS_METADATA_KEY);
+        return;
+    }
+    let object = fingerprints
+        .iter()
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect();
+    metadata.insert(
+        PROMPT_SECTIONS_METADATA_KEY.to_string(),
+        Value::Object(object),
+    );
 }
 
 #[cfg(test)]
@@ -635,6 +788,60 @@ mod tests {
             compress_history_before_adopt(&gateway, "mock-sum", &mut conversation, 5).await;
         assert!(!compressed);
         assert_eq!(conversation.len(), 6);
+    }
+
+    #[test]
+    fn detailed_detection_classifies_operational_only_changes() {
+        let active_sections: HashMap<String, String> = HashMap::from([
+            ("base".to_string(), "hb".to_string()),
+            ("environment".to_string(), "he1".to_string()),
+        ]);
+        let candidate_sections: HashMap<String, String> = HashMap::from([
+            ("base".to_string(), "hb".to_string()),
+            ("environment".to_string(), "he2".to_string()),
+        ]);
+        let proposal = detect_prompt_update_detailed(
+            Some("old header"),
+            &active_sections,
+            Some("new header"),
+            &candidate_sections,
+            PromptCandidateSource::Present,
+        )
+        .expect("env-only change proposes");
+        assert_eq!(proposal.changed_sections, vec!["environment".to_string()]);
+        assert!(proposal.operational_only);
+    }
+
+    #[test]
+    fn detailed_detection_proposes_removal_when_sections_vanish() {
+        let active_sections: HashMap<String, String> =
+            HashMap::from([("project_instructions".to_string(), "hp".to_string())]);
+        let proposal = detect_prompt_update_detailed(
+            Some("instructions only"),
+            &active_sections,
+            None,
+            &HashMap::new(),
+            PromptCandidateSource::NotConfigured,
+        )
+        .expect("sole-section deletion proposes removal");
+        assert_eq!(proposal.kind, PromptUpdateKind::Removal);
+        assert_eq!(
+            proposal.changed_sections,
+            vec!["project_instructions".to_string()]
+        );
+        assert!(!proposal.operational_only);
+    }
+
+    #[test]
+    fn detailed_detection_never_proposes_on_render_failure() {
+        let proposal = detect_prompt_update_detailed(
+            Some("old header"),
+            &HashMap::new(),
+            Some("partial dynamic header"),
+            &HashMap::new(),
+            PromptCandidateSource::RenderFailed,
+        );
+        assert!(proposal.is_none());
     }
 
     #[test]

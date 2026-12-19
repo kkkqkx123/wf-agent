@@ -17,8 +17,10 @@ pub fn generate_skill_metadata_prompt(skills: &[SkillMetadata]) -> String {
     if skills.is_empty() {
         return String::new();
     }
+    let mut sorted = skills.to_vec();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
     let mut lines = vec!["Available skills:".to_string()];
-    for skill in skills {
+    for skill in &sorted {
         let mut line = format!("  - {}: {}", skill.name, skill.description);
         if let Some(version) = &skill.version {
             line.push_str(&format!(" (v{})", version));

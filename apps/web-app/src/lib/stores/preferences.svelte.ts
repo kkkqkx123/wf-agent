@@ -377,9 +377,13 @@ class PreferencesStore {
 		this.setToolOutputDetail(order[(index + 1) % order.length]);
 	}
 
-	/** Replace every local field from a validated backup and persist. */
+	/** Replace every local field from a validated backup and persist.
+	 * Fields absent from an older backup fall back to their defaults. */
 	applyBackup(backup: LocalPreferencesBackup): void {
 		this.theme = backup.theme;
+		this.themePreset = backup.themePreset ?? 'default';
+		this.accent = backup.accent ?? 'orange';
+		this.customTheme = backup.customTheme ?? null;
 		this.density = backup.density;
 		this.fontSize = backup.fontSize ?? 'default';
 		this.sidebarCollapsed = backup.sidebarCollapsed;
@@ -387,13 +391,18 @@ class PreferencesStore {
 		this.inspectorWidth = clampInspectorWidth(backup.inspectorWidth);
 		this.inspectorPinned = backup.inspectorPinned;
 		this.minimapMode = backup.minimapMode;
-		this.executionFloatExpanded = false;
-		this.executionFloatHidden = false;
-		this.executionFloatLegend = false;
-		this.executionFloatSize = 'standard';
+		this.executionFloatExpanded = backup.executionFloatExpanded ?? false;
+		this.executionFloatHidden = backup.executionFloatHidden ?? false;
+		this.executionFloatLegend = backup.executionFloatLegend ?? false;
+		this.executionFloatSize = backup.executionFloatSize ?? 'standard';
+		this.editorFontSize = clampEditorFontSize(backup.editorFontSize ?? EDITOR_FONT_SIZE_DEFAULT);
+		this.editorWordWrap = backup.editorWordWrap ?? false;
 		this.toolOutputPreviews = backup.toolOutputPreviews;
 		this.toolOutputDetail = parseToolOutputDetail(backup.toolOutputDetail);
 		this.reasoningVisible = backup.reasoningVisible;
+		this.recapEnabled = backup.recapEnabled ?? true;
+		this.autoTitleMode = backup.autoTitleMode ?? 'truncate';
+		this.titleModel = backup.titleModel ?? '';
 		this.chatExecutionType = backup.chatExecutionType;
 		this.persist();
 	}

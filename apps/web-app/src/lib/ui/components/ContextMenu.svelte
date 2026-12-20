@@ -23,15 +23,23 @@
 
 	let { x, y, title, items, onaction, onclose }: Props = $props();
 
-	// Focus follows the current item list; hover and arrow keys override it.
-	// The menu remounts on every open, so no effect is needed to resync.
+	// Roving tabindex: one item owns the tab stop, arrow keys move real DOM
+	// focus between items, and Enter/Space activate the focused item natively.
+	// Hover and focus both track the same index; the menu remounts on every
+	// open, so no effect is needed to resync.
 	const firstEnabled = $derived(items.findIndex((item) => !item.disabled));
 	let touched = $state(false);
 	let hovered = $state(-1);
 	const focused = $derived(touched ? hovered : firstEnabled);
 	let menu: HTMLDivElement | null = $state(null);
+	let itemRefs: (HTMLButtonElement | null)[] = [];
+	/** Element that owned focus when the menu opened; Escape restores it. */
+	let opener: HTMLElement | null = null;
+
 	onMount(() => {
-		menu?.focus();
+		opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const initial = firstEnabled >= 0 ? itemRefs[firstEnabled] : null;
+		(initial ?? menu)?.focus();
 		const closeOnWheel = (): void => onclose();
 		window.addEventListener('wheel', closeOnWheel, { capture: true });
 		return () => window.removeEventListener('wheel', closeOnWheel, { capture: true });
@@ -46,11 +54,15 @@
 		}
 		hovered = next;
 		touched = true;
+		itemRefs[next]?.focus();
 	}
 
 	function onKey(event: KeyboardEvent): void {
 		if (event.key === 'Escape') {
 			event.preventDefault();
+			// Hand focus back to the element that opened the menu before the
+			// menu unmounts and the reference would be lost.
+			opener?.focus();
 			onclose();
 		} else if (event.key === 'ArrowDown') {
 			event.preventDefault();
@@ -88,6 +100,8 @@
 		<button
 			type="button"
 			role="menuitem"
+			bind:this={itemRefs[index]}
+			tabindex={focused === index ? 0 : -1}
 			disabled={item.disabled}
 			title={item.disabled && item.reason ? item.reason : undefined}
 			aria-disabled={item.disabled ? 'true' : undefined}

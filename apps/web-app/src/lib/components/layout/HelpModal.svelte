@@ -5,6 +5,8 @@
 	import { ui } from '#lib/stores/ui.svelte';
 	import { CANVAS_SHORTCUT_HELP } from '#lib/graph/canvas-shortcuts';
 	import { IDE_SHORTCUT_HELP } from '#lib/ide/ide-shortcuts';
+	import { effectiveHotkey } from '#lib/shortcuts/registry';
+	import { formatShortcut } from '#lib/shortcuts/display';
 	import { t, type MessageKey } from '#lib/i18n';
 
 	interface Shortcut {
@@ -30,11 +32,19 @@
 	type Link = DocLink | ExternalLink;
 
 	// Actions are stored as keys so the labels follow the active locale.
-	const globalShortcuts: Shortcut[] = [
-		{ keys: 'Ctrl+K', actionKey: 'layout.help.globalSearch' },
-		{ keys: 'F1 or ?', actionKey: 'layout.help.toggleHelp' },
-		{ keys: 'Esc', actionKey: 'layout.help.closeDialogs' },
-	];
+	// Keycaps are derived from the shortcut catalog: platform-appropriate
+	// formatting plus any user override, re-derived when overrides change.
+	const globalShortcuts: Shortcut[] = $derived([
+		{
+			keys: formatShortcut(effectiveHotkey('app.commandPalette')),
+			actionKey: 'layout.help.globalSearch',
+		},
+		{
+			keys: `${formatShortcut(effectiveHotkey('app.help'))} or ?`,
+			actionKey: 'layout.help.toggleHelp',
+		},
+		{ keys: formatShortcut('Escape'), actionKey: 'layout.help.closeDialogs' },
+	]);
 
 	// Canvas entries live in the shared shortcut catalog, so their labels
 	// stay as-is instead of being duplicated as layout.* keys.

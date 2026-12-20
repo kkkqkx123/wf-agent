@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import {
 	clearComposerHistory,
 	composerHistoryKey,
@@ -46,8 +47,10 @@ function loadImageDetail(): ImageDetail | null {
 
 /**
  * Draft state for one composer: text, history recall, staged files and the
- * outgoing queue. Each draft key (session id, or `new`) persists separately, so
- * switching sessions keeps what the user typed in both.
+ * outgoing queue. Each draft key (session id, or `new`) persists separately,
+ * so switching sessions keeps what the user typed in both. The outgoing queue
+ * is keyed the same way: queued turns always belong to the session that
+ * queued them and never leak into another one.
  *
  * Caret placement is left to the editor: text mutations return the caret offset
  * they produced instead of touching the DOM.
@@ -56,7 +59,6 @@ export class ComposerDraft {
 	draft = $state('');
 	attachments = $state<MessageAttachment[]>([]);
 	images = $state<ImageAttachment[]>([]);
-	queue = $state<OutgoingMessage[]>([]);
 	historyIndex = $state(-1);
 	imageDetail = $state<ImageDetail | null>(loadImageDetail());
 	mediaLimits = $state<MediaLimits>(currentMediaLimits());
@@ -65,7 +67,10 @@ export class ComposerDraft {
 	#historyDraft = $state('');
 	#historyLoaded = false;
 	#historyKey = '';
-	#key = '';
+	#key = $state('');
+	/** Queued messages per draft key; the queue follows the same per-key
+	 * persistence as the rest of the draft. */
+	#queues = new SvelteMap<string, OutgoingMessage[]>();
 
 	readonly mentionChips = $derived(textRuns(this.draft).filter((run) => run.kind !== null));
 
@@ -108,6 +113,7 @@ export class ComposerDraft {
 		this.draft = sessions.draft(key);
 		this.attachments = sessions.draftAttachments(key);
 		this.images = sessions.draftImages(key);
+		this.#queues.set(key, sessions.draftQueue(key));
 	}
 
 	/** Load server-reported media limits; the builtin set applies until then. */
@@ -259,42 +265,60 @@ export class ComposerDraft {
 
 	// ---- queue -----------------------------------------------------------
 
+	/** Queue of the attached draft key; each session keeps its own. */
+	get queue(): OutgoingMessage[] {
+		return this.#queues.get(this.#key) ?? [];
+	}
+
+	#persistQueue(): void {
+		if (!this.#key) return;
+		sessions.setDraftQueue(this.#key, this.#queues.get(this.#key) ?? []);
+	}
+
 	enqueue(message: OutgoingMessage): void {
-		this.queue = [...this.queue, message];
+		this.#queues.set(this.#key, [...this.queue, message]);
+		this.#persistQueue();
 	}
 
 	/** Take the head of the queue after a successful send. */
 	shiftQueue(): OutgoingMessage | undefined {
-		const next = this.queue[0];
+		const current = this.queue;
+		const next = current[0];
 		if (next === undefined) return undefined;
-		this.queue = this.queue.slice(1);
+		this.#queues.set(this.#key, current.slice(1));
+		this.#persistQueue();
 		return next;
 	}
 
 	/** Move a queued message one slot toward the head or tail. */
 	moveQueued(index: number, delta: number): void {
+		const current = this.queue;
 		const target = index + delta;
-		if (target < 0 || target >= this.queue.length) return;
-		const next = [...this.queue];
+		if (target < 0 || target >= current.length) return;
+		const next = [...current];
 		const [item] = next.splice(index, 1);
 		next.splice(target, 0, item);
-		this.queue = next;
+		this.#queues.set(this.#key, next);
+		this.#persistQueue();
 	}
 
 	/** Pull a queued message back into the editor; its attachments and images
 	 * return with it so nothing is lost. */
 	editQueued(index: number): void {
-		const item = this.queue[index];
+		const current = this.queue;
+		const item = current[index];
 		if (!item) return;
 		this.draft = this.draft.trim() ? `${this.draft}\n${item.text}` : item.text;
 		this.attachments = [...this.attachments, ...item.attachments];
 		this.images = [...this.images, ...(item.images ?? [])];
-		this.queue = this.queue.filter((_, current) => current !== index);
+		this.#queues.set(this.#key, current.filter((_, at) => at !== index));
+		this.#persistQueue();
 		this.persist();
 	}
 
 	removeQueued(index: number): void {
-		this.queue = this.queue.filter((_, current) => current !== index);
+		this.#queues.set(this.#key, this.queue.filter((_, at) => at !== index));
+		this.#persistQueue();
 	}
 
 	// ---- staged files ----------------------------------------------------

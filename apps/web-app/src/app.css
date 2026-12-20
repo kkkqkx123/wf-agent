@@ -85,6 +85,7 @@
 	--spacing-sidebar: 15rem;
 	--spacing-inspector: 22.5rem;
 	--spacing-content: var(--content-max-width);
+	--spacing-chat-content: var(--chat-content-max-width);
 
 	--text-canvas-node: var(--canvas-node-font-size);
 	--text-canvas-edge: var(--canvas-edge-font-size);
@@ -310,7 +311,7 @@
 }
 
 @utility animate-overlay-in {
-	animation: overlay-enter 150ms var(--ease-standard) both;
+	animation: overlay-enter var(--motion-fast) var(--ease-standard) both;
 }
 
 @utility animate-toast-in {
@@ -329,6 +330,18 @@
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 	}
+}
+
+/* The in-app reduce-motion preference (mirrored onto <html> by AppShell) is
+ * additive to the OS media query above, never a replacement. It also
+ * collapses CSS-controlled smooth scrolling. */
+html[data-reduce-motion='true'] *,
+html[data-reduce-motion='true'] *::before,
+html[data-reduce-motion='true'] *::after {
+	animation-duration: 0.01ms !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0.01ms !important;
+	scroll-behavior: auto !important;
 }
 
 /* IDE git gutter: read-only per-line change decorations in Monaco. */

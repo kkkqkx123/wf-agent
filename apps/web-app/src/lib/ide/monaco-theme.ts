@@ -1,4 +1,5 @@
 import { applyTheme } from '#lib/stores/theme.svelte';
+import { hslToHex, readHsl, type Hsl } from '#lib/ui/styles/hsl';
 
 /**
  * Editor theme derived from the live design tokens. Monaco uses flat hex
@@ -9,14 +10,6 @@ import { applyTheme } from '#lib/stores/theme.svelte';
 type Monaco = typeof import('monaco-editor');
 
 export const IDE_THEME_NAME = 'wf-ide-workbench';
-
-interface Hsl {
-	h: number;
-	s: number;
-	l: number;
-}
-
-const CHANNELS = /^(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%$/;
 
 const LIGHT: Record<string, Hsl> = {
 	'code-keyword': { h: 265, s: 55, l: 48 },
@@ -65,54 +58,6 @@ const DARK: Record<string, Hsl> = {
 	'diff-change': { h: 38, s: 88, l: 58 },
 	'diff-delete': { h: 0, s: 78, l: 64 },
 };
-
-function readHsl(styles: CSSStyleDeclaration, token: string, fallback: Hsl): Hsl {
-	const raw = styles.getPropertyValue(`--${token}`).trim();
-	const match = CHANNELS.exec(raw);
-	if (!match) return fallback;
-	return { h: Number(match[1]), s: Number(match[2]), l: Number(match[3]) };
-}
-
-function hslToHex({ h, s, l }: Hsl, alpha?: number): string {
-	const sat = s / 100;
-	const light = l / 100;
-	const chroma = (1 - Math.abs(2 * light - 1)) * sat;
-	const hue = (((h % 360) + 360) % 360) / 60;
-	const second = chroma * (1 - Math.abs((hue % 2) - 1));
-	let red = 0;
-	let green = 0;
-	let blue = 0;
-	if (hue < 1) {
-		red = chroma;
-		green = second;
-	} else if (hue < 2) {
-		red = second;
-		green = chroma;
-	} else if (hue < 3) {
-		green = chroma;
-		blue = second;
-	} else if (hue < 4) {
-		green = second;
-		blue = chroma;
-	} else if (hue < 5) {
-		red = second;
-		blue = chroma;
-	} else {
-		red = chroma;
-		blue = second;
-	}
-	const offset = light - chroma / 2;
-	const byte = (value: number): string =>
-		Math.round((value + offset) * 255)
-			.toString(16)
-			.padStart(2, '0');
-	const rgb = `${byte(red)}${byte(green)}${byte(blue)}`.toUpperCase();
-	if (alpha === undefined) return rgb;
-	const alphaByte = Math.round(Math.min(1, Math.max(0, alpha)) * 255)
-		.toString(16)
-		.padStart(2, '0');
-	return `${rgb}${alphaByte.toUpperCase()}`;
-}
 
 /**
  * Resolve a single design token to the hex color Monaco expects for the given

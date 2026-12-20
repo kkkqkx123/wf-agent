@@ -8,6 +8,7 @@
 	import { resolveHref } from '#lib/ui/link';
 	import { ui } from '#lib/stores/ui.svelte';
 	import { preferences, INSPECTOR_WIDTH_DEFAULT } from '#lib/stores/preferences.svelte';
+	import { clampSheetWidth, computeColumnsBudget } from '#lib/layout/columns-budget';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
 
@@ -51,8 +52,23 @@
 	const resolvedSecondaryTitle = $derived(secondaryTitle || t('layout.splitView.compare'));
 
 	// The pane width is one persisted value: dragging its edge is the only way
-	// to change it, so the divider needs no separate toggle.
-	const widthCss = $derived(`${preferences.inspectorWidth}px`);
+	// to change it, so the divider needs no separate toggle. Dragging writes
+	// the preference; the column budget decides the rendered docked width,
+	// and the overlay sheet width is clamped to the live viewport.
+	const layoutBudget = $derived(
+		computeColumnsBudget({
+			containerWidth: ui.viewportWidth,
+			sidebarWidth: preferences.sidebarWidth,
+			sidebarCollapsed: preferences.sidebarCollapsed,
+			inspectorWidth: preferences.inspectorWidth,
+			inspectorOpen,
+			inspectorPinned: preferences.inspectorPinned,
+		}),
+	);
+	const dockedWidthCss = $derived(`${layoutBudget.inspectorWidth}px`);
+	const sheetWidthCss = $derived(
+		`${clampSheetWidth(preferences.inspectorWidth, ui.viewportWidth)}px`,
+	);
 
 	let collapsed = $state(false);
 
@@ -60,23 +76,28 @@
 		if (!inspectorOpen) collapsed = false;
 	});
 
-	// Wide viewports dock the inspector; narrower ones overlay it as a sheet.
-	const docked = $derived(ui.inspectorDocked && inspectorOpen && !collapsed);
+	// The budget owns the mode: wide viewports dock the inspector, narrower
+	// ones overlay it as a sheet, and a pinned inspector keeps its dock below
+	// the breakpoint until even minimum widths no longer fit.
+	const docked = $derived(layoutBudget.inspectorMode === 'docked' && !collapsed);
 	const secondaryVisible = $derived(
 		!collapsed && dual && secondary !== undefined && (secondaryOpen ?? true),
 	);
-	const dockedSecondary = $derived(ui.inspectorDocked && secondaryVisible);
+	const dockedSecondary = $derived(layoutBudget.inspectorMode === 'docked' && secondaryVisible);
 	const sheetTitle = $derived(
 		secondaryVisible
 			? `${resolvedInspectorTitle} · ${resolvedSecondaryTitle}`
 			: resolvedInspectorTitle,
 	);
 
+	// Mirror the open state unconditionally so the top bar inspector toggle
+	// only shows on pages that actually provide inspector content, whatever
+	// mode the budget picked.
 	$effect(() => {
 		const anyOpen = (inspectorOpen && !collapsed) || secondaryVisible;
 		if (!anyOpen) {
 			ui.closeInspector();
-		} else if (!ui.inspectorDocked) {
+		} else {
 			ui.openInspector(resolvedInspectorTitle);
 		}
 	});
@@ -101,7 +122,7 @@
 
 	{#if inspector && docked}
 		{@render divider()}
-		<aside style:width={widthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
+		<aside style:width={dockedWidthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
 			<div class="flex h-full min-h-0 flex-col">
 				<div
 					class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3"
@@ -135,7 +156,7 @@
 	{/if}
 	{#if secondary && dockedSecondary}
 		{@render divider()}
-		<aside style:width={widthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
+		<aside style:width={dockedWidthCss} class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-card">
 			<div class="flex h-full min-h-0 flex-col">
 				<div
 					class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3"
@@ -167,7 +188,7 @@
 		open={ui.inspectorOpen}
 		title={sheetTitle}
 		side="right"
-		width={widthCss}
+		width={sheetWidthCss}
 		onclose={() => {
 			ui.closeInspector();
 			oninspectorclose?.();

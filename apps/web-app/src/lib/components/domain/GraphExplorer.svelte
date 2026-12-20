@@ -378,6 +378,12 @@
 		const nodeIds = ids.filter((id) => !isGroupTitleId(id));
 		if (groupIds.length > 0) ondeletegroups?.(groupIds);
 		if (nodeIds.length > 0) ondeletenodes?.(nodeIds);
+		// Edges delete only when no node/group holds the selection, so box
+		// selections keep deleting nodes first. Single-edge taps select the
+		// edge (see GraphCanvas), which clears the node selection.
+		if (ids.length > 0) return;
+		const edgeIds = canvas?.selectedEdgeIds() ?? [];
+		for (const edgeId of edgeIds) ondeleteedge?.(edgeId);
 	}
 
 	// Search-locate: every capped node already matches the query. Matches
@@ -914,7 +920,6 @@
 					if (visible.length > 0) onmovenodes?.(visible);
 				}}
 				onbackgrounddoubleclick={(position, client) => openAddNode(position, client)}
-				ondeleteedge={(id) => ondeleteedge?.(id)}
 				onconnect={(source, target) => {
 					if (guardConnect(source, target)) onconnect?.(source, target);
 				}}

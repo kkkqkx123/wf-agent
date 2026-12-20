@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import type { ImageAttachment, MessageAttachment } from '#lib/types/models';
+import type { ImageAttachment, MessageAttachment, OutgoingMessage } from '#lib/types/models';
 
 /** Draft key for a composer that has not produced a loop yet. */
 export const NEW_SESSION = 'new';
@@ -9,12 +9,17 @@ const RECENTS_KEY = 'wf-session-recents';
 const DRAFTS_KEY = 'wf-session-drafts';
 const DRAFT_ATTACHMENTS_KEY = 'wf-session-draft-attachments';
 const DRAFT_IMAGES_KEY = 'wf-session-draft-images';
+const DRAFT_QUEUES_KEY = 'wf-session-draft-queues';
 
 export const RECENT_LIMIT = 12;
 
 /** Upper bound on persisted draft image payloads per session. Larger stages
  * stay memory-only so base64 drafts cannot exhaust the storage quota. */
 export const DRAFT_IMAGES_PERSIST_LIMIT = 300_000;
+
+/** Upper bound on persisted queued-message image payloads per session.
+ * Larger queues stay memory-only for the same quota reason as images. */
+export const DRAFT_QUEUES_PERSIST_LIMIT = 300_000;
 
 function readRecord(key: string): Record<string, string> {
 	if (!browser) return {};
@@ -82,6 +87,33 @@ function readImageRecord(key: string): Record<string, ImageAttachment[]> {
 	}
 }
 
+function isOutgoingMessage(value: unknown): value is OutgoingMessage {
+	if (typeof value !== 'object' || value === null) return false;
+	const message = value as { text?: unknown; attachments?: unknown; images?: unknown };
+	return (
+		typeof message.text === 'string' &&
+		Array.isArray(message.attachments) &&
+		Array.isArray(message.images)
+	);
+}
+
+function readQueueRecord(key: string): Record<string, OutgoingMessage[]> {
+	if (!browser) return {};
+	try {
+		const raw = localStorage.getItem(key);
+		const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+		const next: Record<string, OutgoingMessage[]> = {};
+		for (const [id, value] of Object.entries(parsed)) {
+			if (!Array.isArray(value)) continue;
+			const messages = (value as unknown[]).filter(isOutgoingMessage);
+			if (messages.length > 0) next[id] = messages;
+		}
+		return next;
+	} catch {
+		return {};
+	}
+}
+
 function write(key: string, value: unknown): void {
 	if (!browser) return;
 	try {
@@ -104,6 +136,9 @@ export class SessionLocalState {
 	);
 	private draftImageMap = $state<Record<string, ImageAttachment[]>>(
 		readImageRecord(DRAFT_IMAGES_KEY),
+	);
+	private draftQueues = $state<Record<string, OutgoingMessage[]>>(
+		readQueueRecord(DRAFT_QUEUES_KEY),
 	);
 
 	get recentIds(): string[] {
@@ -224,5 +259,35 @@ export class SessionLocalState {
 		delete images[id];
 		this.draftImageMap = images;
 		write(DRAFT_IMAGES_KEY, images);
+	}
+
+	draftQueue(id: string): OutgoingMessage[] {
+		return this.draftQueues[id] ?? [];
+	}
+
+	setDraftQueue(id: string, messages: OutgoingMessage[]): void {
+		const next = { ...this.draftQueues };
+		if (messages.length > 0) next[id] = messages;
+		else delete next[id];
+		this.draftQueues = next;
+		// Queues carrying large image payloads stay memory-only past the
+		// persist budget: writing multi-megabyte base64 on every queue edit
+		// would exhaust the storage quota and evict unrelated keys.
+		const payloadBytes = messages.reduce(
+			(total, message) =>
+				total + message.images.reduce((sum, image) => sum + image.dataUrl.length, 0),
+			0,
+		);
+		if (payloadBytes > DRAFT_QUEUES_PERSIST_LIMIT) {
+			try {
+				const stored = readQueueRecord(DRAFT_QUEUES_KEY);
+				delete stored[id];
+				write(DRAFT_QUEUES_KEY, stored);
+			} catch {
+				// Storage may be unavailable; the memory queue still sends.
+			}
+			return;
+		}
+		write(DRAFT_QUEUES_KEY, next);
 	}
 }

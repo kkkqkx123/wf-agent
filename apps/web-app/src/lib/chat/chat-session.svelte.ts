@@ -488,7 +488,9 @@ export class ChatSessionController {
 
 	showLive = $derived(
 		this.viewKind === 'tree'
-			? this.tree.inflight !== null
+			? // The settled turn keeps its terminal state visible the way the
+				// linear stream does, until the next turn starts.
+				this.tree.inflight !== null || this.tree.lastOutcome !== null
 			: this.run.belongsTo(this.selectedId ?? NEW_SESSION) &&
 					(this.run.active ||
 						this.run.done ||
@@ -829,11 +831,6 @@ export class ChatSessionController {
 			}
 		}
 		toasts.error(t('chat.session.noMessageRetry'));
-	}
-
-	recordFeedback(kind: 'up' | 'down'): void {
-		if (kind === 'up') toasts.success(t('chat.session.feedbackThanks'));
-		else toasts.info(t('chat.session.feedbackNoted'));
 	}
 
 	/**

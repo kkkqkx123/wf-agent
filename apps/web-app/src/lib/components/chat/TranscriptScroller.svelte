@@ -12,6 +12,7 @@
 	} from '#lib/config/virtualization';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
+	import { behavior } from '#lib/stores/behavior.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import { effectiveHotkey, isShortcutDisabled } from '#lib/shortcuts/registry';
 
@@ -97,6 +98,10 @@
 	const padTop = $derived(windowed ? offsets[first] : 0);
 	const padBottom = $derived(windowed ? offsets[rows.length] - offsets[last] : 0);
 	const increments = $derived(Math.max(0, activity - baseline));
+	/** Whether arriving content may scroll the viewport on its own. Turning
+	 * stream follow off detaches on growth instead; manual resume, the
+	 * to-bottom shortcut and scrolling back to the tail still work. */
+	const autoFollow = $derived(behavior.streamFollow);
 	const awayFromTop = $derived(scrollTop > FOLLOW_TAIL_SLACK_PX);
 	const canScroll = $derived(contentHeight - viewHeight > FOLLOW_TAIL_SLACK_PX);
 	const showTop = $derived(canScroll && awayFromTop);
@@ -279,10 +284,17 @@
 
 	$effect(() => {
 		const current = activity;
-		if (following) {
+		if (!following) return;
+		// Stream follow off: arriving content detaches the viewport instead of
+		// scrolling. Baseline tracks the detach point so the tail badge only
+		// counts growth after it, and the user resumes manually.
+		if (!autoFollow) {
 			baseline = current;
-			toTail();
+			following = false;
+			return;
 		}
+		baseline = current;
+		toTail();
 	});
 
 	// Detached growth never fires a viewport scroll event, so the top-button
@@ -365,8 +377,12 @@
 		bind:clientHeight={viewHeight}
 		onscroll={onScroll}
 		class="min-h-0 flex-1 overflow-y-auto"
+		style:mask-image="linear-gradient(to bottom, black calc(100% - min(var(--composer-dock-height, 0px), 2rem)), transparent 100%)"
 	>
-		<div class={cn('flex flex-col gap-3', contentClass)}>
+		<div
+			class={cn('flex flex-col gap-3', contentClass)}
+			style:padding-bottom="var(--composer-dock-height, 0px)"
+		>
 			{#if padTop > 0}
 				<div aria-hidden="true" style:height="{padTop}px"></div>
 			{/if}

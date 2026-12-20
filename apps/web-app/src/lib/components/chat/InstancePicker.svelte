@@ -3,12 +3,17 @@
 	 * Shared picker for the composer instances (agents, models). The list is
 	 * grouped: pinned entries first, then recently used ones, then the full
 	 * list, so opening the panel always shows every option with no manual
-	 * expand step. The filter narrows across all three groups.
+	 * expand step. The filter input sits outside the listbox and drives it
+	 * as a combobox (aria-controls / aria-activedescendant), with the
+	 * shared keyboard model handling movement and confirmation.
 	 */
 	import { tick } from 'svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import FloatingPanel from '#lib/ui/components/FloatingPanel.svelte';
+	import ComboboxList from '#lib/ui/components/ComboboxList.svelte';
+	import ComboboxOption from '#lib/ui/components/ComboboxOption.svelte';
+	import { comboboxOptionId, moveComboboxActive } from '#lib/ui/combobox';
 	import { cn } from '#lib/ui/cn';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { t } from '#lib/i18n';
@@ -80,11 +85,15 @@
 		onPin,
 	}: Props = $props();
 
+	/** DOM id of the listbox, shared with the filter input's aria wiring. */
+	const listId = $props.id();
+
 	let internalOpen = $state(false);
 	const open = $derived(activePicker === undefined ? internalOpen : activePicker === pickerKey);
 	let query = $state('');
 	let trigger: HTMLButtonElement | null = $state(null);
 	let filter: HTMLInputElement | null = $state(null);
+	let activeIndex = $state(0);
 
 	$effect(() => {
 		if (open) void tick().then(() => filter?.focus());
@@ -121,6 +130,31 @@
 		filtered.filter((option) => !pinnedIds.includes(option.id) && !recentIds.includes(option.id)),
 	);
 
+	/** A typed freeform value that matches no listed entry gets its own row. */
+	const freeformPending = $derived(
+		allowFreeform && typed !== '' && !options.some((option) => option.id === typed),
+	);
+
+	/** Every selectable row in render order: pinned, recent, rest, freeform. */
+	const flatOptions = $derived.by<PickerOption[]>(() => {
+		const flat: PickerOption[] = [...pinned, ...recent, ...remaining];
+		if (freeformPending) flat.push({ id: typed, label: typed, icon: 'pencil' });
+		return flat;
+	});
+
+	// Keeps the highlight inside range when the result set shrinks.
+	const clampedActive = $derived(Math.min(activeIndex, Math.max(0, flatOptions.length - 1)));
+	const activeOptionId = $derived(
+		flatOptions.length > 0 ? comboboxOptionId(listId, clampedActive) : null,
+	);
+
+	$effect(() => {
+		// Reading the query restarts the highlight at the first row on every
+		// keystroke; opening the panel does the same once.
+		query.trim();
+		if (open) activeIndex = 0;
+	});
+
 	/** The selected entry, so the trigger can show its label. */
 	const selected = $derived(options.find((option) => option.id === value));
 	const triggerIcon = $derived(selected?.icon ?? icon);
@@ -153,60 +187,68 @@
 	}
 
 	function onFilterKeydown(event: KeyboardEvent): void {
-		if (event.key === 'Enter' && typed && allowFreeform) {
+		const next = moveComboboxActive(clampedActive, flatOptions.length, event.key, {
+			wrap: true,
+			pageSize: 8,
+		});
+		if (next !== null) {
 			event.preventDefault();
-			choose(typed);
+			activeIndex = next;
+			return;
+		}
+		if ((event.key === 'Enter' || event.key === 'Tab') && flatOptions.length > 0) {
+			event.preventDefault();
+			const option = flatOptions[clampedActive];
+			if (option) choose(option.id);
 		}
 	}
 </script>
 
-{#snippet row(option: PickerOption)}
-	<div
-		class={cn(
-			'flex w-full items-center gap-1 rounded-md px-1 transition-colors hover:bg-[hsl(var(--state-hover))]',
-			value === option.id && 'bg-[hsl(var(--state-selected))]',
-		)}
+{#snippet row(option: PickerOption, index: number)}
+	<ComboboxOption
+		id={comboboxOptionId(listId, index)}
+		active={index === clampedActive}
+		selected={value === option.id}
+		onmouseover={() => (activeIndex = index)}
+		onclick={() => choose(option.id)}
+		class="px-1"
 	>
-		<button
-			type="button"
-			role="option"
-			aria-selected={value === option.id}
-			onclick={() => choose(option.id)}
-			class="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md px-1 py-1.5 text-left"
-		>
-			<span class="flex w-full items-center gap-2">
-				{#if option.icon}
-					<Icon name={option.icon} size="sm" class="shrink-0 text-muted-foreground" />
-				{/if}
-				<span class="min-w-0 flex-1 truncate text-caption text-foreground">
-					{option.label}
+		<div class="flex w-full items-center gap-1">
+			<div class="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md px-1 py-1.5">
+				<span class="flex w-full items-center gap-2">
+					{#if option.icon}
+						<Icon name={option.icon} size="sm" class="shrink-0 text-muted-foreground" />
+					{/if}
+					<span class="min-w-0 flex-1 truncate text-caption text-foreground">
+						{option.label}
+					</span>
+					{#if option.badge}
+						<span class="shrink-0 font-mono text-micro text-info">
+							{option.badge}
+						</span>
+					{/if}
 				</span>
-				{#if option.badge}
-					<span class="shrink-0 font-mono text-micro text-info">
-						{option.badge}
+				{#if option.detail}
+					<span class="w-full truncate font-mono text-micro text-muted-foreground">
+						{option.detail}
 					</span>
 				{/if}
-			</span>
-			{#if option.detail}
-				<span class="w-full truncate font-mono text-micro text-muted-foreground">
-					{option.detail}
-				</span>
+			</div>
+			{#if onPin}
+				<button
+					type="button"
+					aria-label={isPinned(option.id)
+						? t('chat.instancePicker.unpin', { name: option.label })
+						: t('chat.instancePicker.pin', { name: option.label })}
+					aria-pressed={isPinned(option.id)}
+					onclick={(event) => void togglePin(event, option.id)}
+					class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
+				>
+					<Icon name="star" size="sm" />
+				</button>
 			{/if}
-		</button>
-		{#if onPin}
-			<button
-				type="button"
-				aria-label={isPinned(option.id)
-					? t('chat.instancePicker.unpin', { name: option.label })
-					: t('chat.instancePicker.pin', { name: option.label })}
-				aria-pressed={isPinned(option.id)}
-				onclick={(event) => void togglePin(event, option.id)}
-				class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
-			>
-				<Icon name="star" size="sm" />
-			</button>
-		{/if}
-	</div>
+		</div>
+	</ComboboxOption>
 {/snippet}
 
 <div class={cn(triggerClass, className)}>
@@ -232,67 +274,74 @@
 		side="top"
 		align="start"
 		width="18rem"
-		role="listbox"
-		{ariaLabel}
+		role="presentation"
 		onClose={close}
 	>
 		<div class="p-1">
-			<div class="mb-1 flex items-center gap-1">
-				<Input
-					bind:element={filter}
-					bind:value={query}
-					size="sm"
-					onkeydown={onFilterKeydown}
-					placeholder={filterPlaceholder}
-					aria-label={filterPlaceholder}
-					class="min-w-0 flex-1"
-				/>
-			</div>
-			<div class="max-h-64 overflow-y-auto">
+			<Input
+				bind:element={filter}
+				bind:value={query}
+				size="sm"
+				role="combobox"
+				aria-expanded={open}
+				aria-haspopup="listbox"
+				aria-autocomplete="list"
+				aria-controls={listId}
+				aria-activedescendant={activeOptionId ?? undefined}
+				onkeydown={onFilterKeydown}
+				placeholder={filterPlaceholder}
+				aria-label={filterPlaceholder}
+				class="min-w-0 flex-1"
+			/>
+			<ComboboxList
+				id={listId}
+				activeId={activeOptionId}
+				label={ariaLabel}
+				empty={filtered.length === 0 && !freeformPending}
+				emptyLabel={emptyLabel}
+				class="mt-1 max-h-64"
+			>
 				{#if pinned.length > 0}
-					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
+					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground" aria-hidden="true">
 						{t('chat.instancePicker.pinned')}
 					</p>
 					{#each pinned as option (option.id)}
-						{@render row(option)}
+						{@render row(option, flatOptions.indexOf(option))}
 					{/each}
 				{/if}
 				{#if recent.length > 0}
-					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
+					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground" aria-hidden="true">
 						{t('chat.instancePicker.recent')}
 					</p>
 					{#each recent as option (option.id)}
-						{@render row(option)}
+						{@render row(option, flatOptions.indexOf(option))}
 					{/each}
 				{/if}
 				{#if remaining.length > 0}
-					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
+					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground" aria-hidden="true">
 						{t('chat.instancePicker.all', { count: filtered.length })}
 					</p>
 					{#each remaining as option (option.id)}
-						{@render row(option)}
+						{@render row(option, flatOptions.indexOf(option))}
 					{/each}
 				{/if}
-				{#if filtered.length === 0}
-					<p class="px-2 py-1.5 text-micro text-muted-foreground">
-						{emptyLabel}
-					</p>
-				{/if}
-				{#if allowFreeform && typed && !options.some((option) => option.id === typed)}
-					<button
-						type="button"
-						role="option"
-						aria-selected="false"
+				{#if freeformPending}
+					<ComboboxOption
+						id={comboboxOptionId(listId, flatOptions.length - 1)}
+						active={flatOptions.length - 1 === clampedActive}
+						selected={false}
+						onmouseover={() => (activeIndex = flatOptions.length - 1)}
 						onclick={() => choose(typed)}
-						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[hsl(var(--state-hover))]"
 					>
-						<Icon name="pencil" size="sm" class="text-muted-foreground" />
-						<span class="min-w-0 flex-1 truncate font-mono text-micro text-foreground">
-							{t('chat.instancePicker.useValue', { value: typed })}
-						</span>
-					</button>
+						<div class="flex w-full items-center gap-2 py-0.5">
+							<Icon name="pencil" size="sm" class="text-muted-foreground" />
+							<span class="min-w-0 flex-1 truncate font-mono text-micro text-foreground">
+								{t('chat.instancePicker.useValue', { value: typed })}
+							</span>
+						</div>
+					</ComboboxOption>
 				{/if}
-			</div>
+			</ComboboxList>
 		</div>
 	</FloatingPanel>
 </div>

@@ -7,13 +7,8 @@
 	import TreeBranchBar from '#lib/components/chat/TreeBranchBar.svelte';
 	import { NEW_SESSION } from '#lib/stores/sessions.svelte';
 	import { getLocale, t, type MessageKey } from '#lib/i18n';
-	import {
-		listStarters,
-		normalizeStarterLocale,
-		recordStarterUsage,
-		toSuggestion,
-		type StarterSuggestion,
-	} from '#lib/services/starters';
+	import { recordStarterUsage, type StarterSuggestion } from '#lib/services/starters';
+	import { starters } from '#lib/chat/starter-store.svelte';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 
 	// Fallback chips when the backend is unreachable or returns nothing.
@@ -39,9 +34,7 @@
 	const selectedId = $derived(controller.selectedId);
 	const locale = $derived(getLocale());
 
-	let starters = $state<StarterSuggestion[] | null>(null);
-	let backendOk = $state(true);
-	let request = 0;
+	let root = $state<HTMLDivElement | null>(null);
 	let composerHeight = $state<number | null>(null);
 
 	$effect(() => {
@@ -61,60 +54,38 @@
 		}
 	});
 
-	/** Backend chips for the active locale; null while loading, so the
-	 *  composer renders nothing instead of a layout-shifting skeleton.
-	 *  Probing includes disabled rows so an intentional hide (rows exist
-	 *  but all disabled) stays hidden instead of falling back to English;
-	 *  only a locale with no rows at all falls back. An unreachable
-	 *  backend keeps the i18n fallback (older servers lack the endpoint). */
-	async function loadStarters(rawLocale: string, attempt: number): Promise<void> {
-		const locale = normalizeStarterLocale(rawLocale) || 'en';
-		try {
-			const all = await listStarters({ locale, includeDisabled: true });
-			if (attempt !== request) return;
-			const enabled = all.filter((item) => item.enabled);
-			if (enabled.length > 0) {
-				starters = enabled.map(toSuggestion);
-				backendOk = true;
-				return;
-			}
-			if (all.length > 0) {
-				starters = [];
-				backendOk = true;
-				return;
-			}
-			if (locale === 'en') {
-				starters = [];
-				backendOk = true;
-				return;
-			}
-			try {
-				const englishAll = await listStarters({ locale: 'en', includeDisabled: true });
-				if (attempt !== request) return;
-				starters = englishAll.filter((item) => item.enabled).map(toSuggestion);
-				backendOk = true;
-			} catch {
-				if (attempt !== request) return;
-				starters = [];
-				backendOk = false;
-			}
-		} catch {
-			if (attempt !== request) return;
-			starters = [];
-			backendOk = false;
-		}
-	}
-
+	// The rendered bar height becomes --composer-dock-height on the chat
+	// column, so the transcript can reserve bottom room and fade its tail
+	// while the input, attachments and queued messages grow the dock.
 	$effect(() => {
-		request += 1;
-		starters = null;
-		void loadStarters(locale, request);
+		const node = root;
+		if (!node) return;
+		const host = node.closest<HTMLElement>('[data-chat-dock]') ?? document.documentElement;
+		const publish = () => {
+			host.style.setProperty('--composer-dock-height', `${node.offsetHeight}px`);
+		};
+		publish();
+		const observer = new ResizeObserver(publish);
+		observer.observe(node);
+		return () => {
+			observer.disconnect();
+			host.style.removeProperty('--composer-dock-height');
+		};
 	});
 
-	// A locale switch re-renders `t()`, so fallback chips follow live.
+	// Starters come from the shared store; the welcome screen and this bar
+	// read the same request and the same fallback decision.
+	$effect(() => {
+		void starters.load(locale);
+	});
+
 	const fallback = $derived(SUGGESTION_KEYS.map((key) => ({ title: t(key), content: t(key) })));
 	const suggestions = $derived(
-		starters === null ? [] : starters.length > 0 || backendOk ? starters : fallback,
+		starters.suggestions === null
+			? []
+			: starters.suggestions.length > 0 || starters.backendOk
+				? starters.suggestions
+				: fallback,
 	);
 
 	/** Starter awaiting usage credit; cleared on session switch. */
@@ -171,6 +142,7 @@
 <svelte:window {onkeydown} />
 
 <div
+	bind:this={root}
 	class="relative border-t border-border px-3 pt-1 pb-2.5 {fullscreen
 		? 'min-h-0 flex-1 overflow-y-auto'
 		: 'shrink-0'}"
@@ -187,7 +159,7 @@
 		/>
 	{/if}
 	<div
-		class="w-full {composerHeight !== null && !fullscreen
+		class="mx-auto w-full max-w-chat-content {composerHeight !== null && !fullscreen
 			? 'flex min-h-0 flex-col'
 			: ''} {fullscreen ? 'flex h-full min-h-0 flex-col' : ''}"
 		style:height={composerHeight !== null && !fullscreen ? `${composerHeight}px` : undefined}

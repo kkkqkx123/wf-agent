@@ -57,13 +57,13 @@
 	<ChatWelcome {controller} />
 {:else if controller.showTranscript}
 	{#if view.contextHidden > 0}
-		<div class="mx-auto max-w-3xl px-4 pt-2 text-micro text-muted-foreground">
-			{t('chat.chatTranscript.contextHidden', { count: view.contextHidden })}
-		</div>
+	<div class="mx-auto max-w-chat-content px-4 pt-2 text-micro text-muted-foreground">
+		{t('chat.chatTranscript.contextHidden', { count: view.contextHidden })}
+	</div>
 	{/if}
 	{#if controller.anchors.length > 0}
-		<div class="mx-auto max-w-3xl px-4 pt-2 text-micro text-muted-foreground">
-			<details>
+	<div class="mx-auto max-w-chat-content px-4 pt-2 text-micro text-muted-foreground">
+		<details>
 				<summary class="cursor-pointer underline-offset-2 hover:underline">
 					{t('chat.anchors.title')} ({controller.anchors.length})
 				</summary>
@@ -97,17 +97,18 @@
 		isAnchor={isTranscriptAnchor}
 		activity={controller.activity}
 		{resetKey}
-		contentClass="mx-auto max-w-3xl px-4 py-4"
+		contentClass="mx-auto max-w-chat-content px-4 py-4"
 		class="min-h-0 flex-1"
 	>
 		{#snippet renderItem(message: LoopMessage)}
 			{@const shownAnchor = view.anchors.shown.get(message.id)}
 			{@const creatable = view.anchors.creatable.has(message.id)}
+			<!-- No onfeedback: message feedback has no backend persistence, so
+				rendering the controls would only pretend to record something. -->
 			<MessageBubble
 				{message}
 				onretry={() => controller.retryLast()}
 				oncontinue={() => controller.sendPrompt('Continue')}
-				onfeedback={(kind) => controller.recordFeedback(kind)}
 			/>
 			{#if shownAnchor}
 				<div
@@ -169,7 +170,7 @@
 	</TranscriptScroller>
 {:else}
 	<div class="min-h-0 flex-1 overflow-y-auto">
-		<div class="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
+		<div class="mx-auto flex max-w-chat-content flex-col gap-3 px-4 py-4">
 			{#if view.loading}
 				<Skeleton shape="block" height="72px" class="rounded-lg" />
 				<Skeleton shape="block" height="72px" class="rounded-lg" />

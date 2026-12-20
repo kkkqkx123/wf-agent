@@ -13,6 +13,9 @@ function validBackup(): SettingsBackup {
 		version: 1,
 		preferences: {
 			theme: 'dark',
+			themePreset: 'slate',
+			accent: 'blue',
+			customTheme: null,
 			density: 'default',
 			fontSize: 'default',
 			sidebarCollapsed: false,
@@ -20,9 +23,18 @@ function validBackup(): SettingsBackup {
 			inspectorWidth: 360,
 			inspectorPinned: false,
 			minimapMode: 'auto',
+			executionFloatExpanded: true,
+			executionFloatHidden: false,
+			executionFloatLegend: true,
+			executionFloatSize: 'compact',
+			editorFontSize: 14,
+			editorWordWrap: true,
 			toolOutputPreviews: true,
 			toolOutputDetail: 'balanced',
 			reasoningVisible: true,
+			recapEnabled: false,
+			autoTitleMode: 'llm',
+			titleModel: 'glm-5',
 			chatExecutionType: 'agent',
 		},
 		shortcuts: { 'app.commandPalette': 'Mod+K' },
@@ -44,6 +56,72 @@ describe('settings backup roundtrip', () => {
 
 	it('summarizes the replaced sections', () => {
 		expect(describeBackup(validBackup())).toContain('Appearance');
+	});
+});
+
+describe('settings backup compatibility', () => {
+	/** Preferences subset the first release exported; newer fields absent. */
+	function legacyPreferences(): Record<string, unknown> {
+		const { preferences } = validBackup();
+		return {
+			theme: preferences.theme,
+			density: preferences.density,
+			sidebarCollapsed: preferences.sidebarCollapsed,
+			sidebarWidth: preferences.sidebarWidth,
+			inspectorWidth: preferences.inspectorWidth,
+			inspectorPinned: preferences.inspectorPinned,
+			minimapMode: preferences.minimapMode,
+			toolOutputPreviews: preferences.toolOutputPreviews,
+			toolOutputDetail: preferences.toolOutputDetail,
+			reasoningVisible: preferences.reasoningVisible,
+			chatExecutionType: preferences.chatExecutionType,
+		};
+	}
+
+	it('fills fields missing from older backups with defaults', () => {
+		const backup = validBackup();
+		const parsed = validateBackupDocument({ ...backup, preferences: legacyPreferences() });
+		expect(parsed.preferences.themePreset).toBe('default');
+		expect(parsed.preferences.accent).toBe('orange');
+		expect(parsed.preferences.customTheme).toBeNull();
+		expect(parsed.preferences.executionFloatExpanded).toBe(false);
+		expect(parsed.preferences.executionFloatHidden).toBe(false);
+		expect(parsed.preferences.executionFloatLegend).toBe(false);
+		expect(parsed.preferences.executionFloatSize).toBe('standard');
+		expect(parsed.preferences.editorFontSize).toBe(13);
+		expect(parsed.preferences.editorWordWrap).toBe(false);
+		expect(parsed.preferences.recapEnabled).toBe(true);
+		expect(parsed.preferences.autoTitleMode).toBe('truncate');
+		expect(parsed.preferences.titleModel).toBe('');
+	});
+
+	it('still defaults missing reasoning visibility for old backups', () => {
+		const backup = validBackup();
+		const legacy = legacyPreferences();
+		delete legacy.reasoningVisible;
+		const parsed = validateBackupDocument({ ...backup, preferences: legacy });
+		expect(parsed.preferences.reasoningVisible).toBe(true);
+	});
+
+	it('rejects an invalid custom theme payload', () => {
+		const backup = validBackup();
+		const raw = {
+			...backup,
+			preferences: {
+				...backup.preferences,
+				customTheme: { name: 'x', mode: 'neon', tokens: {} },
+			},
+		};
+		expect(() => validateBackupDocument(raw)).toThrow(/customTheme/);
+	});
+
+	it('rejects an out-of-range editor font size', () => {
+		const backup = validBackup();
+		const raw = {
+			...backup,
+			preferences: { ...backup.preferences, editorFontSize: 40 },
+		};
+		expect(() => validateBackupDocument(raw)).toThrow(/editorFontSize/);
 	});
 });
 

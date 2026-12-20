@@ -49,8 +49,9 @@ export interface CanvasShortcutHandlers {
  * only from within it). Typing in fields never triggers shortcuts, except
  * Escape which exits edit mode even from inputs. Write operations are
  * gated by `canWrite`; read-only presses report through `onreadonlywrite`
- * without side effects. Zoom and focus are view operations and stay
- * available read-only. Returns a dispose function.
+ * without side effects. Zoom, focus and the edit-mode toggle are mode or
+ * view operations and stay available on a read-only canvas. Returns a
+ * dispose function.
  */
 export function registerCanvasShortcuts(
 	root: HTMLElement,
@@ -112,8 +113,12 @@ export function registerCanvasShortcuts(
 	bindView('canvas.toggleLogs', (h) => h.toggleLogs());
 	bindView('canvas.toggleFilters', (h) => h.toggleFilters());
 
+	// Entering/leaving edit mode is a mode switch, not a write: it must
+	// stay reachable on a read-only canvas so the keyboard can enter edit
+	// mode at all. Actual mutations remain gated below.
+	bindView('canvas.toggleEdit', (h) => h.toggleEdit());
+
 	// Write operations are gated by edit mode.
-	bindWrite('canvas.toggleEdit', (h) => h.toggleEdit());
 	bindWrite('canvas.saveDraft', (h) => h.save());
 	bindWrite('canvas.undo', (h) => h.undo());
 	bindWrite('canvas.redo', (h) => h.redo());

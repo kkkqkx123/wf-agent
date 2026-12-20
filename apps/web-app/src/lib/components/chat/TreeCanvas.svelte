@@ -2,6 +2,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { t } from '#lib/i18n';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import { trapFocus } from '#lib/ui/focus-trap';
 	import { cn } from '#lib/ui/cn';
 	import { pathToRoot, columnLayout } from '#lib/chat/tree-layout';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
@@ -21,6 +22,22 @@
 	const tree = $derived(controller.tree);
 	let expanded = $state(false);
 	let zoom = $state(1);
+	let expandedOverlay: HTMLDivElement | null = $state(null);
+
+	// The expanded canvas behaves like a local overlay: Tab cycles inside it
+	// and focus returns to the chip that opened it once it collapses.
+	$effect(() => {
+		if (!expanded || !expandedOverlay) return;
+		const trap = trapFocus(expandedOverlay);
+		return () => trap.destroy();
+	});
+
+	function onWindowKeydown(event: KeyboardEvent): void {
+		if (event.key === 'Escape' && expanded) {
+			event.stopPropagation();
+			expanded = false;
+		}
+	}
 
 	const nodes = $derived(tree.nodes.filter((node) => !node.deleted && node.id !== 'root'));
 	const layout = $derived(columnLayout(nodes));
@@ -155,8 +172,11 @@
 	{/if}
 </div>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 {#if expanded}
 	<div
+		bind:this={expandedOverlay}
 		class="absolute inset-0 z-canvas-float flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm"
 	>
 		<div class="flex h-full w-full max-w-5xl flex-col overflow-hidden surface-float rounded-xl">

@@ -1,4 +1,6 @@
 import { SHORTCUT_ACTIONS } from '#lib/shortcuts/actions';
+import { validateCustomTheme } from '#lib/theme/custom-theme';
+import type { CustomTheme } from '#lib/stores/preferences.svelte';
 import { t } from '#lib/i18n';
 
 /**
@@ -6,18 +8,27 @@ import { t } from '#lib/i18n';
  * server behavior document in one versioned file. Version stays at one;
  * unknown versions, unknown keys and type errors are rejected, never
  * repaired. Session drafts, lock identity and secrets never enter a backup.
+ * Fields added after the first release stay optional so older backup files
+ * keep importing; missing fields fall back to store defaults.
  */
 
 export const BACKUP_VERSION = 1;
 
 export type BackupTheme = 'light' | 'dark' | 'system';
+export type BackupThemePreset = 'default' | 'paper' | 'slate' | 'warm' | 'custom';
+export type BackupAccent = 'orange' | 'blue' | 'violet' | 'green';
 export type BackupDensity = 'compact' | 'default' | 'comfortable';
 export type BackupFontSize = 'small' | 'default' | 'large';
 export type BackupMinimap = 'auto' | 'on' | 'off';
+export type BackupExecutionFloatSize = 'compact' | 'standard';
 export type BackupToolDetail = 'compact' | 'balanced' | 'verbose';
+export type BackupAutoTitleMode = 'off' | 'truncate' | 'llm';
 export type BackupChatExecution = 'agent' | 'workflow' | 'chat' | 'tree';
 export interface LocalPreferencesBackup {
 	theme: BackupTheme;
+	themePreset?: BackupThemePreset;
+	accent?: BackupAccent;
+	customTheme?: CustomTheme | null;
 	density: BackupDensity;
 	fontSize?: BackupFontSize;
 	sidebarCollapsed: boolean;
@@ -25,9 +36,18 @@ export interface LocalPreferencesBackup {
 	inspectorWidth: number;
 	inspectorPinned: boolean;
 	minimapMode: BackupMinimap;
+	executionFloatExpanded?: boolean;
+	executionFloatHidden?: boolean;
+	executionFloatLegend?: boolean;
+	executionFloatSize?: BackupExecutionFloatSize;
+	editorFontSize?: number;
+	editorWordWrap?: boolean;
 	toolOutputPreviews: boolean;
 	toolOutputDetail: BackupToolDetail;
 	reasoningVisible: boolean;
+	recapEnabled?: boolean;
+	autoTitleMode?: BackupAutoTitleMode;
+	titleModel?: string;
 	chatExecutionType: BackupChatExecution;
 }
 
@@ -50,6 +70,9 @@ const KNOWN_ACTION_IDS = new Set(SHORTCUT_ACTIONS.map((action) => action.id));
 
 const PREFERENCE_KEYS: ReadonlyArray<keyof LocalPreferencesBackup> = [
 	'theme',
+	'themePreset',
+	'accent',
+	'customTheme',
 	'density',
 	'fontSize',
 	'sidebarCollapsed',
@@ -57,9 +80,18 @@ const PREFERENCE_KEYS: ReadonlyArray<keyof LocalPreferencesBackup> = [
 	'inspectorWidth',
 	'inspectorPinned',
 	'minimapMode',
+	'executionFloatExpanded',
+	'executionFloatHidden',
+	'executionFloatLegend',
+	'executionFloatSize',
+	'editorFontSize',
+	'editorWordWrap',
 	'toolOutputPreviews',
 	'toolOutputDetail',
 	'reasoningVisible',
+	'recapEnabled',
+	'autoTitleMode',
+	'titleModel',
 	'chatExecutionType',
 ];
 
@@ -118,6 +150,28 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	) {
 		reject('Invalid preferences.toolOutputDetail');
 	}
+	const themePreset = raw.themePreset ?? 'default';
+	if (
+		themePreset !== 'default' &&
+		themePreset !== 'paper' &&
+		themePreset !== 'slate' &&
+		themePreset !== 'warm' &&
+		themePreset !== 'custom'
+	) {
+		reject('Invalid preferences.themePreset');
+	}
+	const accent = raw.accent ?? 'orange';
+	if (accent !== 'orange' && accent !== 'blue' && accent !== 'violet' && accent !== 'green') {
+		reject('Invalid preferences.accent');
+	}
+	const customTheme = raw.customTheme ?? null;
+	if (customTheme !== null && !validateCustomTheme(customTheme)) {
+		reject('Invalid preferences.customTheme');
+	}
+	const executionFloatSize = raw.executionFloatSize ?? 'standard';
+	if (executionFloatSize !== 'compact' && executionFloatSize !== 'standard') {
+		reject('Invalid preferences.executionFloatSize');
+	}
 	const sidebarWidth = raw.sidebarWidth;
 	const inspectorWidth = raw.inspectorWidth;
 	const chatExecutionType = raw.chatExecutionType ?? 'agent';
@@ -145,8 +199,28 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 	) {
 		reject('Invalid preferences.inspectorWidth');
 	}
+	const editorFontSize = raw.editorFontSize ?? 13;
+	if (
+		typeof editorFontSize !== 'number' ||
+		!Number.isFinite(editorFontSize) ||
+		editorFontSize < 10 ||
+		editorFontSize > 24
+	) {
+		reject('Invalid preferences.editorFontSize');
+	}
+	const autoTitleMode = raw.autoTitleMode ?? 'truncate';
+	if (autoTitleMode !== 'off' && autoTitleMode !== 'truncate' && autoTitleMode !== 'llm') {
+		reject('Invalid preferences.autoTitleMode');
+	}
+	const titleModel = raw.titleModel ?? '';
+	if (typeof titleModel !== 'string') {
+		reject('Invalid preferences.titleModel');
+	}
 	return {
 		theme: theme as BackupTheme,
+		themePreset: themePreset as BackupThemePreset,
+		accent: accent as BackupAccent,
+		customTheme: customTheme as CustomTheme | null,
 		density: density as BackupDensity,
 		fontSize: fontSize as BackupFontSize,
 		sidebarCollapsed: checkBoolean(raw.sidebarCollapsed, 'preferences.sidebarCollapsed'),
@@ -154,12 +228,30 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 		inspectorWidth: inspectorWidth as number,
 		inspectorPinned: checkBoolean(raw.inspectorPinned, 'preferences.inspectorPinned'),
 		minimapMode: minimapMode as BackupMinimap,
+		executionFloatExpanded: checkBoolean(
+			raw.executionFloatExpanded ?? false,
+			'preferences.executionFloatExpanded',
+		),
+		executionFloatHidden: checkBoolean(
+			raw.executionFloatHidden ?? false,
+			'preferences.executionFloatHidden',
+		),
+		executionFloatLegend: checkBoolean(
+			raw.executionFloatLegend ?? false,
+			'preferences.executionFloatLegend',
+		),
+		executionFloatSize: executionFloatSize as BackupExecutionFloatSize,
+		editorFontSize: editorFontSize as number,
+		editorWordWrap: checkBoolean(raw.editorWordWrap ?? false, 'preferences.editorWordWrap'),
 		toolOutputPreviews: checkBoolean(raw.toolOutputPreviews, 'preferences.toolOutputPreviews'),
 		toolOutputDetail: toolOutputDetail as BackupToolDetail,
 		reasoningVisible: checkBoolean(
 			(raw as Record<string, unknown>).reasoningVisible ?? true,
 			'preferences.reasoningVisible',
 		),
+		recapEnabled: checkBoolean(raw.recapEnabled ?? true, 'preferences.recapEnabled'),
+		autoTitleMode: autoTitleMode as BackupAutoTitleMode,
+		titleModel: titleModel as string,
 		chatExecutionType: chatExecutionType as BackupChatExecution,
 	};
 }

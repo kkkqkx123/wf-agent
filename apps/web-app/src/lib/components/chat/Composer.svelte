@@ -17,6 +17,7 @@
 	import { ComposerDraft } from '#lib/chat/composer-draft.svelte';
 	import { FILE_KIND, MENTION_KINDS, MentionSearch } from '#lib/chat/mention-search.svelte';
 	import { entityMention } from '#lib/utils/mentions';
+	import { cn } from '#lib/ui/cn';
 	import type { OutgoingMessage } from '#lib/types/models';
 	import type { StarterSuggestion } from '#lib/services/starters';
 	import { t } from '#lib/i18n';
@@ -70,6 +71,9 @@
 	let activePicker = $state<string | null>(null);
 	let mentionDismissed = $state(false);
 	let handledKey = $state('');
+	let commandIndex = $state(0);
+	let commandDismissed = $state(false);
+	let commandList = $state<HTMLDivElement | null>(null);
 
 	const imagesBlocked = $derived(executionType === 'workflow');
 
@@ -122,6 +126,9 @@
 		draft.draft.startsWith('/') ? matchCommands(draft.draft.slice(1).split(/\s+/)[0]) : [],
 	);
 
+	/** The slash picker hides on Escape and returns on the next keystroke. */
+	const commandVisible = $derived(commandHints.length > 0 && !commandDismissed);
+
 	// Candidates come from the shared search channel, so the newest query wins.
 	$effect(() => {
 		if (!mention) {
@@ -156,6 +163,85 @@
 
 	function insertKind(kind: string): void {
 		placeCaret(draft.insertReference(`@${kind}:`, box?.selectionStart ?? draft.draft.length));
+	}
+
+	// A fresh hint list restarts the keyboard cursor at the first match.
+	$effect(() => {
+		void commandHints.length;
+		commandIndex = 0;
+	});
+
+	function scrollCommandIntoView(): void {
+		requestAnimationFrame(() => {
+			commandList?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+		});
+	}
+
+	function moveCommand(delta: number): void {
+		const count = commandHints.length;
+		if (count === 0) return;
+		commandIndex = (commandIndex + delta + count) % count;
+		scrollCommandIntoView();
+	}
+
+	/**
+	 * Run the active hint. A fully typed command submits with the user's
+	 * argument; a partial prefix completes first — argument-less commands
+	 * run right away, argument commands wait for the argument.
+	 */
+	function runActiveCommand(): void {
+		const command = commandHints[commandIndex] ?? commandHints[0];
+		if (!command) return;
+		const parsed = parseCommand(draft.draft.trim());
+		if (parsed && parsed.command.name === command.name) {
+			onSubmit();
+			return;
+		}
+		if (!command.arg) {
+			draft.draft = `/${command.name}`;
+			onSubmit();
+			return;
+		}
+		draft.draft = `/${command.name} `;
+		focusEditor();
+	}
+
+	function dismissCommands(): void {
+		commandDismissed = true;
+	}
+
+	/**
+	 * Capture-phase guard: the editor textarea owns Enter/Escape/arrow
+	 * handling, so the slash picker claims those keys before they reach it.
+	 * Only keys from the textarea are claimed; toolbar and queue rows keep
+	 * their own keyboard semantics, and an open mention picker wins.
+	 */
+	function onCommandKeydown(event: KeyboardEvent): void {
+		if (!commandVisible || mentionVisible) return;
+		if (event.target !== box) return;
+		switch (event.key) {
+			case 'ArrowDown':
+				event.preventDefault();
+				event.stopPropagation();
+				moveCommand(1);
+				return;
+			case 'ArrowUp':
+				event.preventDefault();
+				event.stopPropagation();
+				moveCommand(-1);
+				return;
+			case 'Enter':
+			case 'Tab':
+				event.preventDefault();
+				event.stopPropagation();
+				runActiveCommand();
+				return;
+			case 'Escape':
+				event.preventDefault();
+				event.stopPropagation();
+				dismissCommands();
+				return;
+		}
 	}
 
 	function submit(message: OutgoingMessage, current: boolean): void {
@@ -202,7 +288,9 @@
 		submit(message, true);
 	}
 
-	// A message waiting in the queue leaves as soon as the turn ends.
+	// A message waiting in the attached session's queue leaves as soon as that
+	// session's turn ends. The queue follows the draft key, so switching
+	// sessions can never send another session's queued turns.
 	$effect(() => {
 		if (!busy && draft.queue.length > 0) sendNext();
 	});
@@ -231,7 +319,7 @@
 
 <svelte:window onkeydown={onGlobalKeydown} />
 
-<div class="flex min-h-0 flex-1 flex-col gap-2">
+<div class="flex min-h-0 flex-1 flex-col gap-2" onkeydowncapture={onCommandKeydown}>
 	{#if showSuggestions && suggestions.length > 0}
 		{#key draftKey}
 			<StarterRow {suggestions} onSelect={useSuggestion} />
@@ -282,16 +370,32 @@
 		/>
 	{/if}
 
-	{#if commandHints.length > 0}
-		<div class="mb-2 flex flex-col gap-1" role="listbox" aria-label={t('chat.composer.commands')}>
-			{#each commandHints as command (command.name)}
+	{#if commandVisible}
+		<div
+			bind:this={commandList}
+			class="mb-2 flex flex-col gap-1"
+			role="listbox"
+			tabindex={-1}
+			aria-label={t('chat.composer.commands')}
+			aria-activedescendant={`composer-command-${commandHints[commandIndex]?.name ?? ''}`}
+		>
+			{#each commandHints as command, index (command.name)}
 				<button
 					type="button"
+					role="option"
+					id={`composer-command-${command.name}`}
+					aria-selected={index === commandIndex}
 					onclick={() => {
 						draft.draft = `/${command.name}${command.arg ? ' ' : ''}`;
 						focusEditor();
 					}}
-					class="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-left text-caption transition-colors hover:bg-[hsl(var(--state-hover))]"
+					onmousemove={() => (commandIndex = index)}
+					class={cn(
+						'flex items-center gap-2 rounded-md border px-2 py-1 text-left text-caption transition-colors hover:bg-[hsl(var(--state-hover))]',
+						index === commandIndex
+							? 'border-border bg-[hsl(var(--state-selected))]'
+							: 'border-border bg-card',
+					)}
 				>
 					<span class="font-mono text-micro text-info">{commandLabel(command)}</span>
 					<span class="min-w-0 flex-1 truncate text-muted-foreground">
@@ -331,6 +435,9 @@
 		onstop={() => onstop?.()}
 		onpick={pickMention}
 		ondismissMentions={dismissMentions}
-		onTyped={() => (mentionDismissed = false)}
+		onTyped={() => {
+			mentionDismissed = false;
+			commandDismissed = false;
+		}}
 	/>
 </div>

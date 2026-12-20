@@ -1,13 +1,8 @@
 <script lang="ts">
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { getLocale, t, type MessageKey } from '#lib/i18n';
-	import {
-		listStarters,
-		normalizeStarterLocale,
-		recordStarterUsage,
-		toSuggestion,
-		type StarterSuggestion,
-	} from '#lib/services/starters';
+	import { recordStarterUsage, type StarterSuggestion } from '#lib/services/starters';
+	import { starters } from '#lib/chat/starter-store.svelte';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 
 	interface Props {
@@ -16,44 +11,31 @@
 
 	let { controller }: Props = $props();
 
-	// Fallback entries when the backend is unreachable or returns nothing.
-	// They carry no id, so a pick records no usage.
+	// Fallback entries when the backend is unreachable. They carry no id,
+	// so a pick records no usage. A reachable backend keeps its own list
+	// even when the rows are all disabled (an intentional hide).
 	const FALLBACK_KEYS = [
 		'chat.chatComposerBar.suggestSummary',
 		'chat.chatComposerBar.suggestTools',
 		'chat.chatComposerBar.suggestPlan',
 	] as const satisfies readonly MessageKey[];
 
-	let starters = $state<StarterSuggestion[] | null>(null);
-	let request = 0;
-
 	const locale = $derived(getLocale());
 	const fallback = $derived<StarterSuggestion[]>(
 		FALLBACK_KEYS.map((key) => ({ title: t(key), content: t(key) })),
 	);
-	const suggestions = $derived(starters === null ? [] : starters.length > 0 ? starters : fallback);
+	const suggestions = $derived(
+		starters.suggestions === null
+			? []
+			: starters.suggestions.length > 0 || starters.backendOk
+				? starters.suggestions
+				: fallback,
+	);
 
-	async function load(rawLocale: string, attempt: number): Promise<void> {
-		const lang = normalizeStarterLocale(rawLocale) || 'en';
-		try {
-			let rows = await listStarters({ locale: lang });
-			if (attempt !== request) return;
-			if (rows.length === 0 && lang !== 'en') {
-				rows = await listStarters({ locale: 'en' });
-			}
-			if (attempt !== request) return;
-			starters = rows.filter((row) => row.enabled).map(toSuggestion);
-		} catch {
-			if (attempt !== request) return;
-			// An unreachable backend keeps the i18n fallback.
-			starters = [];
-		}
-	}
-
+	// The shared store owns the request: this screen and the composer bar
+	// consume one fetch and one fallback decision.
 	$effect(() => {
-		request += 1;
-		starters = null;
-		void load(locale, request);
+		void starters.load(locale);
 	});
 
 	async function select(suggestion: StarterSuggestion): Promise<void> {
@@ -78,7 +60,7 @@
 	</p>
 
 	{#if suggestions.length > 0}
-		<div class="mt-8 grid w-full max-w-3xl gap-3 sm:grid-cols-2">
+		<div class="mt-8 grid w-full max-w-chat-content gap-3 sm:grid-cols-2">
 			{#each suggestions as suggestion (suggestion.id ?? suggestion.title)}
 				<button
 					type="button"

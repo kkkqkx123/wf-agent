@@ -7,13 +7,8 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import { behavior } from '#lib/stores/behavior.svelte';
-	import {
-		DEFAULT_RETENTION_SETTINGS,
-		loadRetentionSettings,
-		saveRetentionSettings,
-		scanRetention,
-		type RetentionSettings,
-	} from '#lib/services/retention';
+	import { retention } from '#lib/stores/retention.svelte';
+	import { scanRetention } from '#lib/services/retention';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { t } from '#lib/i18n';
 
@@ -35,42 +30,25 @@
 
 	let pageSize = $derived(String(behavior.pageSize));
 
-	let retention = $state<RetentionSettings>(structuredClone(DEFAULT_RETENTION_SETTINGS));
-	let retentionLoading = $state(false);
-	let retentionBusy = $state(false);
+	let scanBusy = $state(false);
 	let retentionScanResult = $state('');
 
+	// Retention edits go through the shared session store so the page-level
+	// dirty/save model covers them; loading is skipped once the document is
+	// in memory so revisiting the section never discards pending edits.
 	async function loadRetention(): Promise<void> {
-		retentionLoading = true;
 		try {
-			retention = await loadRetentionSettings();
+			await retention.load();
 		} catch (error) {
 			toasts.error(
 				t('page.settings.serverPrefsUnavailable'),
 				error instanceof Error ? error.message : String(error),
 			);
-		} finally {
-			retentionLoading = false;
-		}
-	}
-
-	async function saveRetention(): Promise<void> {
-		retentionBusy = true;
-		try {
-			retention = await saveRetentionSettings(retention);
-			toasts.success(t('page.settings.retentionSaved'));
-		} catch (error) {
-			toasts.error(
-				t('page.settings.retentionSaveFailed'),
-				error instanceof Error ? error.message : String(error),
-			);
-		} finally {
-			retentionBusy = false;
 		}
 	}
 
 	async function previewRetention(): Promise<void> {
-		retentionBusy = true;
+		scanBusy = true;
 		try {
 			const report = await scanRetention(true);
 			retentionScanResult = t('page.settings.retentionScanResult', {
@@ -86,12 +64,12 @@
 				error instanceof Error ? error.message : String(error),
 			);
 		} finally {
-			retentionBusy = false;
+			scanBusy = false;
 		}
 	}
 
 	onMount(() => {
-		void loadRetention();
+		if (!retention.loaded) void loadRetention();
 	});
 </script>
 
@@ -115,77 +93,68 @@
 			{/if}
 			<Card title={t('page.settings.retention')} description={t('page.settings.retentionDesc')}>
 				<Switch
-					checked={retention.enabled}
+					checked={retention.settings.enabled}
 					label={t('page.settings.retentionEnabled')}
-					onchange={(value) => (retention.enabled = Boolean(value))}
+					onchange={(value) => (retention.settings.enabled = Boolean(value))}
 				/>
 				<Switch
-					checked={retention.dry_run}
+					checked={retention.settings.dry_run}
 					label={t('page.settings.retentionDryRun')}
 					class="mt-2"
-					onchange={(value) => (retention.dry_run = Boolean(value))}
+					onchange={(value) => (retention.settings.dry_run = Boolean(value))}
 				/>
 				<div class="mt-3 grid gap-3 sm:grid-cols-2">
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionCheckpointDays')}
-						bind:value={retention.checkpoints.max_age_days}
+						bind:value={retention.settings.checkpoints.max_age_days}
 						class="w-32"
 					/>
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionCheckpointLimit')}
-						bind:value={retention.checkpoints.max_checkpoints}
+						bind:value={retention.settings.checkpoints.max_checkpoints}
 						class="w-32"
 					/>
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionFileDays')}
-						bind:value={retention.file_checkpoints.history_max_age_days}
+						bind:value={retention.settings.file_checkpoints.history_max_age_days}
 						class="w-32"
 					/>
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionHistoryDays')}
-						bind:value={retention.executions.history_retention_days}
+						bind:value={retention.settings.executions.history_retention_days}
 						class="w-32"
 					/>
 					<NumberInput
 						min={0}
 						label={t('page.settings.retentionKeepRecent')}
-						bind:value={retention.executions.keep_recent}
+						bind:value={retention.settings.executions.keep_recent}
 						class="w-32"
 					/>
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionTaskDays')}
-						bind:value={retention.tasks.retention_days}
+						bind:value={retention.settings.tasks.retention_days}
 						class="w-32"
 					/>
 					<NumberInput
 						min={1}
 						label={t('page.settings.retentionTriggerDays')}
-						bind:value={retention.tasks.trigger_retention_days}
+						bind:value={retention.settings.tasks.trigger_retention_days}
 						class="w-32"
 					/>
 				</div>
 				<div class="mt-3 flex flex-wrap gap-2">
 					<Button
 						size="sm"
-						disabled={retentionBusy || retentionLoading}
-						onclick={() => void saveRetention()}
-					>
-						{t('page.settings.retentionSave')}
-					</Button>
-					<Button
-						size="sm"
 						variant="outline"
-						disabled={retentionBusy || retentionLoading}
+						disabled={scanBusy}
 						onclick={() => void previewRetention()}
 					>
-						{retentionBusy
-							? t('page.settings.retentionScanning')
-							: t('page.settings.retentionScan')}
+						{scanBusy ? t('page.settings.retentionScanning') : t('page.settings.retentionScan')}
 					</Button>
 				</div>
 				{#if retentionScanResult}

@@ -41,7 +41,11 @@
 		MiniOverview,
 		PresenceCursor,
 	} from '#lib/graph/canvas-model';
-	import { canvasZoomCompensation, resolveCanvasStylesheet } from '#lib/graph/canvas-style';
+	import {
+		canvasCameraDuration,
+		canvasZoomCompensation,
+		resolveCanvasStylesheet,
+	} from '#lib/graph/canvas-style';
 	import { isGroupTitleId, type GroupTitle } from '#lib/graph/group-view';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
@@ -101,7 +105,6 @@
 		/** Right-click context, positioned in client coordinates. */
 		oncontext?: (info: CanvasContext) => void;
 		onbackgrounddoubleclick?: (position: CanvasPosition, client?: { x: number; y: number }) => void;
-		ondeleteedge?: (id: string) => void;
 		onconnect?: (source: string, target: string) => void;
 		/** Rejected connect attempt with a human-readable reason. */
 		onconnectreject?: (reason: string) => void;
@@ -140,7 +143,6 @@
 		ongroupmove,
 		oncontext,
 		onbackgrounddoubleclick,
-		ondeleteedge,
 		onconnect,
 		onconnectreject,
 	}: Props = $props();
@@ -716,7 +718,7 @@
 		if (target.empty() || !target.isNode()) return;
 		void core.animate(
 			{ center: { eles: target }, zoom: Math.max(core.zoom(), 1.2) },
-			{ duration: 250 },
+			{ duration: canvasCameraDuration(250) },
 		);
 	}
 
@@ -742,7 +744,7 @@
 					y: container.clientHeight / 2 - y * zoom,
 				},
 			},
-			{ duration: 200 },
+			{ duration: canvasCameraDuration(200) },
 		);
 	}
 
@@ -780,7 +782,16 @@
 				.filter((node) => !node.isParent())
 				.map((node) => node.id() as string) ?? [];
 		if (boxed.length > 0) return boxed;
+		// A selected edge owns the selection until the user taps a node or
+		// the background; the prop fallback must not resurrect a node on
+		// top of it, or Delete would remove the wrong element.
+		if ((cy?.edges(':selected').length ?? 0) > 0) return [];
 		return selectedId ? [selectedId] : [];
+	}
+
+	/** Ids of currently selected edges (Delete key / context menu path). */
+	export function selectedEdgeIds(): string[] {
+		return cy?.edges(':selected').map((edge) => edge.id() as string) ?? [];
 	}
 
 	export function exportPng(): boolean {
@@ -871,9 +882,12 @@
 			});
 			// Edit intents: the canvas never mutates business state itself,
 			// it only reports what the user did back to the edit store.
+			// Tapping an edge selects it; deletion goes through the Delete
+			// key and the edge context menu, never a bare click.
 			instance.on('tap', 'edge', (event) => {
 				if (!editMode) return;
-				ondeleteedge?.(event.target.id() as string);
+				if (connectDrag) return;
+				event.target.select();
 			});
 			instance.on('grab', 'node', (event) => {
 				clearHoverTip();
@@ -1110,14 +1124,24 @@
 	});
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<!-- Focusable shortcut host: bare-key bindings bubble from here, so the
+     workspace needs a focus entry point for keyboard use. -->
 <div
 	bind:this={wrapper}
 	role="application"
 	aria-label={t('domain.canvas.workspace')}
+	tabindex="0"
 	style:--canvas-zoom-compensation={String(zoomCompensation)}
-	class={cn('relative overflow-hidden rounded-lg border border-border bg-muted/30 select-none', className)}
+	class={cn('relative overflow-hidden rounded-lg border border-border bg-muted/30 select-none outline-none', className)}
 	oncontextmenu={(event) => event.preventDefault()}
 	onpointermove={reportCursorMove}
+	onpointerdown={(event) => {
+		// Clicking the canvas pulls focus here so shortcuts fire; never
+		// steal focus from interactive children (port buttons, minimap).
+		if ((event.target as HTMLElement).closest('button, input, select, textarea')) return;
+		wrapper?.focus();
+	}}
 >
 	<div
 		bind:this={container}

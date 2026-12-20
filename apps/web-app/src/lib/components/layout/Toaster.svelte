@@ -16,6 +16,20 @@
 
 	// An unrecognized toast tone still reads as informational, not muted.
 	const FALLBACK_TEXT = 'text-info';
+
+	// Informational tones announce politely; failures interrupt as alerts.
+	const TONE_LIVENESS: Record<string, { role: 'status' | 'alert'; live: 'polite' | 'assertive' }> =
+		{
+			success: { role: 'status', live: 'polite' },
+			info: { role: 'status', live: 'polite' },
+			warning: { role: 'alert', live: 'assertive' },
+			danger: { role: 'alert', live: 'assertive' },
+		};
+	const FALLBACK_LIVENESS = { role: 'status', live: 'polite' } as const;
+
+	function livenessOf(tone: string): { role: 'status' | 'alert'; live: 'polite' | 'assertive' } {
+		return TONE_LIVENESS[tone] ?? FALLBACK_LIVENESS;
+	}
 </script>
 
 {#if toasts.items.length > 0}
@@ -27,7 +41,13 @@
 		{#each toasts.items as toast (toast.id)}
 			<div
 				class="animate-toast-in pointer-events-auto flex items-start gap-2 surface-float px-3 py-2.5"
-				role="status"
+				role={livenessOf(toast.tone).role}
+				aria-live={livenessOf(toast.tone).live}
+				aria-atomic="true"
+				onmouseenter={() => toasts.pause(toast.id)}
+				onmouseleave={() => toasts.resume(toast.id)}
+				onfocusin={() => toasts.pause(toast.id)}
+				onfocusout={() => toasts.resume(toast.id)}
 			>
 				<Icon
 					name={TONE_ICON[toast.tone] ?? 'info'}

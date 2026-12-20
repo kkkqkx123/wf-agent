@@ -15,6 +15,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
+	import { behavior } from '#lib/stores/behavior.svelte';
 	import { cn } from '#lib/ui/cn';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import { effectiveHotkey, isShortcutDisabled } from '#lib/shortcuts/registry';
@@ -39,6 +40,23 @@
 		onresize();
 		window.addEventListener('resize', onresize);
 		return () => window.removeEventListener('resize', onresize);
+	});
+
+	// Composite motion preference: an explicit user setting (server behavior
+	// track) forces reduce even when the OS query disagrees, and the OS query
+	// alone applies until that preference loads. The effective value is
+	// mirrored onto <html> so CSS and canvas code share one source of truth.
+	$effect(() => {
+		if (!browser) return;
+		const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const sync = (): void => {
+			document.documentElement.dataset.reduceMotion = String(
+				behavior.reduceMotion === true || media.matches,
+			);
+		};
+		sync();
+		media.addEventListener('change', sync);
+		return () => media.removeEventListener('change', sync);
 	});
 
 	function isActive(href: string): boolean {
@@ -71,33 +89,35 @@
 	// overrides apply); the bare `?` alias is fixed so help stays reachable
 	// from any layout. createHotkey manages its own lifecycle and is a
 	// no-op during SSR.
+	//
+	// Bindings and enabled flags are getters over the reactive override
+	// store: saving a shortcut override re-runs these effects, which
+	// re-registers only the affected hotkeys — no reload needed.
 	createHotkey(
-		effectiveHotkey('app.help'),
+		() => effectiveHotkey('app.help'),
 		(event) => {
 			if (isTerminalTarget(event.target)) return;
 			ui.toggleHelp();
 		},
-		{
-			enabled: !isShortcutDisabled('app.help'),
-		},
+		() => ({ enabled: !isShortcutDisabled('app.help') }),
 	);
 	createHotkey(
-		effectiveHotkey('app.commandPalette'),
+		() => effectiveHotkey('app.commandPalette'),
 		(event) => {
 			if (isTerminalTarget(event.target)) return;
 			event.preventDefault();
 			ui.toggleCommand();
 		},
-		{ enabled: !isShortcutDisabled('app.commandPalette') },
+		() => ({ enabled: !isShortcutDisabled('app.commandPalette') }),
 	);
 	createHotkey(
-		effectiveHotkey('app.quickSettings'),
+		() => effectiveHotkey('app.quickSettings'),
 		(event) => {
 			if (isTerminalTarget(event.target)) return;
 			event.preventDefault();
 			ui.toggleQuickSettings();
 		},
-		{ enabled: !isShortcutDisabled('app.quickSettings') },
+		() => ({ enabled: !isShortcutDisabled('app.quickSettings') }),
 	);
 	createHotkey('?', (event) => {
 		if (isTerminalTarget(event.target)) return;
@@ -108,16 +128,16 @@
 	// Tool output detail cycles through the same presets the settings page
 	// exposes, so the transcript can be tightened without leaving it.
 	createHotkey(
-		effectiveHotkey('transcript.detailLevel'),
+		() => effectiveHotkey('transcript.detailLevel'),
 		(event) => {
 			if (isTerminalTarget(event.target)) return;
 			preferences.cycleToolOutputDetail();
 		},
-		{ enabled: !isShortcutDisabled('transcript.detailLevel') },
+		() => ({ enabled: !isShortcutDisabled('transcript.detailLevel') }),
 	);
 </script>
 
-<div class="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
+<div class="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
 	<div class="flex min-h-0 flex-1">
 		<div class="hidden lg:flex">
 			<Sidebar />

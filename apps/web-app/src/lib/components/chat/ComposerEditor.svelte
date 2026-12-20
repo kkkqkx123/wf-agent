@@ -4,10 +4,11 @@
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { chipClass } from '#lib/ui/components/variants';
 	import { cn } from '#lib/ui/cn';
+	import { comboboxOptionId, moveComboboxActive } from '#lib/ui/combobox';
 	import { SLASH_COMMANDS } from '#lib/config/commands';
 	import { isOnFirstLine, isOnLastLine } from '#lib/chat/composer-history';
 	import type { ComposerDraft } from '#lib/chat/composer-draft.svelte';
-	import type { MentionSearch } from '#lib/chat/mention-search.svelte';
+	import { mentionOptionKey, type MentionSearch } from '#lib/chat/mention-search.svelte';
 	import type { MentionCandidate } from '#lib/services/mentions';
 	import { mentionClass, mentionIcon } from '#lib/utils/mention-style';
 	import { t } from '#lib/i18n';
@@ -54,6 +55,15 @@
 
 	let clearArmed = $state(false);
 
+	// While the mention popup is open the textarea drives the shared
+	// combobox list: aria-controls points at the picker's listbox and the
+	// active descendant at the highlighted option row.
+	const activeOptionId = $derived(
+		mentionVisible && search.listId && search.selected
+			? comboboxOptionId(search.listId, mentionOptionKey(search.selected))
+			: undefined,
+	);
+
 	// Leaving history browsing disarms the clear action raised inside it.
 	$effect(() => {
 		if (!draft.historyBrowsing) clearArmed = false;
@@ -63,12 +73,6 @@
 		if (offset === null) return;
 		element?.focus();
 		element?.setSelectionRange(offset, offset);
-	}
-
-	function scrollSelected(): void {
-		requestAnimationFrame(() => {
-			document.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
-		});
 	}
 
 	function onInput(): void {
@@ -129,49 +133,29 @@
 		return true;
 	}
 
+	/**
+	 * Mention popup keyboard model, driven by the shared combobox math:
+	 * movement through the shared primitive, Enter/Tab confirm, Escape
+	 * falling through to the dismiss branch in `onKey`. Scrolling of the
+	 * active row is owned by `ComboboxOption` itself.
+	 */
 	function handleMentionKey(event: KeyboardEvent): boolean {
-		if (search.filtered.length === 0) {
-			if (event.key !== 'Escape') return false;
+		if (search.filtered.length === 0 && event.key !== 'Escape') return false;
+		const next = moveComboboxActive(search.selectedIndex, search.filtered.length, event.key, {
+			wrap: true,
+			pageSize: MENTION_PAGE_SIZE,
+		});
+		if (next !== null) {
+			event.preventDefault();
+			search.selectedIndex = next;
+			return true;
 		}
-		switch (event.key) {
-			case 'ArrowDown':
-				event.preventDefault();
-				search.moveBy(1);
-				scrollSelected();
-				return true;
-			case 'ArrowUp':
-				event.preventDefault();
-				search.moveBy(-1);
-				scrollSelected();
-				return true;
-			case 'PageDown':
-				event.preventDefault();
-				search.moveByPage(MENTION_PAGE_SIZE);
-				scrollSelected();
-				return true;
-			case 'PageUp':
-				event.preventDefault();
-				search.moveByPage(-MENTION_PAGE_SIZE);
-				scrollSelected();
-				return true;
-			case 'Home':
-				event.preventDefault();
-				search.moveToStart();
-				scrollSelected();
-				return true;
-			case 'End':
-				event.preventDefault();
-				search.moveToEnd();
-				scrollSelected();
-				return true;
-			case 'Enter':
-			case 'Tab':
-				event.preventDefault();
-				if (search.selected) onpick(search.selected);
-				return true;
-			default:
-				return false;
+		if ((event.key === 'Enter' || event.key === 'Tab') && search.selected) {
+			event.preventDefault();
+			onpick(search.selected);
+			return true;
 		}
+		return false;
 	}
 
 	function onKey(event: KeyboardEvent): void {
@@ -344,6 +328,12 @@
 	rows={4}
 	placeholder={t('chat.composer.placeholder')}
 	aria-label={t('chat.composer.ariaLabel')}
+	role={mentionVisible ? 'combobox' : undefined}
+	aria-expanded={mentionVisible}
+	aria-haspopup={mentionVisible ? 'listbox' : undefined}
+	aria-autocomplete={mentionVisible ? 'list' : undefined}
+	aria-controls={mentionVisible ? (search.listId ?? undefined) : undefined}
+	aria-activedescendant={activeOptionId}
 	class={cn(
 		'resize-none overflow-y-auto',
 		fullscreen ? 'min-h-48 flex-1' : grow ? 'min-h-28 flex-1' : 'max-h-[32vh] min-h-28',

@@ -8,7 +8,9 @@
 	import { connectPty, createTerminalWriter, getPty } from '#lib/services/pty';
 	import type { PtySession } from '#lib/services/pty';
 	import type { PtySessionStore } from '#lib/stores/pty-session.svelte';
+	import { preferences } from '#lib/stores/preferences.svelte';
 	import { resolvedTheme } from '#lib/stores/theme.svelte';
+	import { syncTerminalTheme } from '#lib/pty/terminal-theme';
 
 	interface Props {
 		session: {
@@ -380,17 +382,16 @@
 		});
 
 		const applyTheme = (): void => {
-			const theme = resolvedTheme();
-			term.options.theme = {
-				background: theme === 'dark' ? '#16181d' : '#ffffff',
-				foreground: theme === 'dark' ? '#d4d4d4' : '#1f2328',
-				cursor: theme === 'dark' ? '#d4d4d4' : '#1f2328',
-				selectionBackground: theme === 'dark' ? '#d4d4d433' : '#1f232833',
-			};
+			term.options.theme = syncTerminalTheme(resolvedTheme());
 		};
 		applyTheme();
 		$effect(() => {
 			resolvedTheme();
+			// Re-apply when the surface preset, accent or custom theme changes;
+			// the tokens are re-read from the root styles each time.
+			void preferences.themePreset;
+			void preferences.accent;
+			void preferences.customTheme;
 			applyTheme();
 		});
 

@@ -93,6 +93,13 @@
 		graphView = 'inline',
 	}: Props = $props();
 
+	// Instance-scoped ids keep repeated inspectors from colliding in the
+	// document-wide id space: the tab panel stays wired to the tablist and
+	// the analysis anchors resolve through the same prefix.
+	const panelId = $props.id();
+	const analysisAnchorId = (anchorKind: 'slow' | 'critical' | 'decision'): string =>
+		`${panelId}-analysis-${anchorKind}`;
+
 	let graphFocusOpen = $state(false);
 
 	// Which engine owns this execution decides the tab strip and the extra
@@ -393,7 +400,7 @@
 	function revealInAnalysis(kind: 'slow' | 'critical' | 'decision'): void {
 		tab = 'analysis';
 		queueMicrotask(() =>
-			document.getElementById(`analysis-${kind}`)?.scrollIntoView({ block: 'nearest' }),
+			document.getElementById(analysisAnchorId(kind))?.scrollIntoView({ block: 'nearest' }),
 		);
 	}
 
@@ -816,10 +823,10 @@
 		</dl>
 	</div>
 
-	<Segmented items={kindTabs} bind:value={tab} size="sm" class="px-2" panelId="execution-panel" />
+	<Segmented items={kindTabs} bind:value={tab} size="sm" class="px-2" {panelId} />
 
 	<div
-		id="execution-panel"
+		id={panelId}
 		role="tabpanel"
 		aria-label={t('domain.inspector.sections')}
 		class="min-h-0 flex-1 overflow-y-auto px-3 py-3"
@@ -1277,7 +1284,7 @@
 						</Card>
 					{/if}
 					<Card title={t('domain.inspector.slowNodes')}>
-						<ul class="space-y-1.5" id="analysis-slow">
+						<ul class="space-y-1.5" id={analysisAnchorId('slow')}>
 							{#each slowDisplay as node (node.node)}
 								<li class="flex items-center justify-between gap-2 text-caption">
 									<button
@@ -1300,7 +1307,7 @@
 						</ul>
 					</Card>
 					<Card title={t('domain.inspector.criticalPath')}>
-						<ol class="flex flex-wrap items-center gap-1.5" id="analysis-critical">
+						<ol class="flex flex-wrap items-center gap-1.5" id={analysisAnchorId('critical')}>
 							{#each criticalAll as node (node)}
 								<li class="flex items-center gap-1.5">
 									<button
@@ -1323,7 +1330,7 @@
 						</ol>
 					</Card>
 					<Card title={t('domain.inspector.decisionPoints')}>
-						<div class="flex flex-wrap gap-1.5" id="analysis-decision">
+						<div class="flex flex-wrap gap-1.5" id={analysisAnchorId('decision')}>
 							{#each decisionAll as node (node)}
 								<button
 									type="button"

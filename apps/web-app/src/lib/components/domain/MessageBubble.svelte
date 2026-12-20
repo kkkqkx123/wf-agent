@@ -277,9 +277,9 @@
 									<Icon
 										name={receiptIcon(outcome)}
 										size="xs"
-										class={outcome === 'attached' || outcome === 'resolved'
-											? 'text-emerald-500'
-											: 'text-amber-500'}
+									class={outcome === 'attached' || outcome === 'resolved'
+										? 'text-success'
+										: 'text-warning'}
 									/>
 									<span class="sr-only">{receiptTitle(outcome)}</span>
 								{/if}

@@ -369,7 +369,7 @@
 					<li class="flex items-center gap-2">
 						<Icon name="terminal" size="xs" class="text-muted-foreground" />
 						<span class="truncate">{tool.toolName}</span>
-						<span class={tool.success ? 'text-success' : 'text-error'}>
+						<span class={tool.success ? 'text-success' : 'text-destructive'}>
 							{tool.success ? t('chat.treeInspector.okBadge') : t('chat.treeInspector.failedBadge')}
 						</span>
 					</li>

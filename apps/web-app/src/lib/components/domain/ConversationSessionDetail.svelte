@@ -90,7 +90,7 @@
 
 	<div class="min-h-0 flex-1 overflow-y-auto p-4">
 		{#if error}
-			<p class="text-caption text-error">{error}</p>
+			<p class="text-caption text-destructive">{error}</p>
 		{:else if tab === 'overview'}
 			<dl class="grid max-w-xl grid-cols-2 gap-x-4 gap-y-2 text-caption">
 				<dt class="text-muted-foreground">{t('domain.sessionDetail.session')}</dt>

@@ -53,6 +53,7 @@ const SELECTION_OWNERS = new Set([
 	'src/lib/components/layout/TopBar.svelte',
 	'src/lib/components/layout/WorkspaceSwitcher.svelte',
 	'src/lib/components/chat/ChatSessionRail.svelte',
+	'src/lib/components/chat/ChatSessionList.svelte',
 	'src/lib/components/chat/TreeCanvas.svelte',
 	'src/lib/components/domain/GraphCanvas.svelte',
 	'src/lib/components/domain/GraphOverview.svelte',
@@ -76,16 +77,48 @@ const EXEMPT = new Map([
 	],
 ]);
 
+/** Raw Tailwind palette hues; semantic tokens own every color role. */
+const PALETTE_HUES = [
+	'slate',
+	'gray',
+	'zinc',
+	'neutral',
+	'stone',
+	'red',
+	'orange',
+	'amber',
+	'yellow',
+	'lime',
+	'green',
+	'emerald',
+	'teal',
+	'cyan',
+	'sky',
+	'blue',
+	'indigo',
+	'violet',
+	'purple',
+	'fuchsia',
+	'pink',
+	'rose',
+];
+
 /** Rules matched against a single line. */
 const LINE_RULES = [
 	{
 		owner: 'the `surface` utility',
 		pattern: /rounded-(lg|xl) border border-border bg-(card|popover)/,
 	},
-	{ owner: 'the shared shadow tokens', pattern: /\bshadow-(sm|md|xl|2xl)\b/ },
+	{ owner: 'the shared shadow tokens', pattern: /\bshadow-(sm|md|lg|xl|2xl)\b/ },
 	{ owner: 'the radius tokens', pattern: /\brounded-sm\b/ },
 	{ owner: 'the type scale tokens', pattern: /\btext-(xs|sm|base|lg|xl|2xl|3xl)\b/ },
 	{ owner: 'the type scale tokens', pattern: /:global\(\.text-/ },
+	{
+		owner: 'the semantic status tokens (success / warning / destructive / info)',
+		pattern: new RegExp(
+			`\\b(?:text|bg|border|ring|fill|stroke|decoration|outline)-(${PALETTE_HUES.join('|')})-\\d{2,3}\\b`,
+		),
+	},
 	{
 		owner: 'the page shell',
 		pattern: /\b(page-container|page-content|page-body)\b/,
@@ -128,6 +161,121 @@ const ELEMENT_RULES = [
 	},
 ];
 
+/** Color names defined by @theme in app.css, keyed by their first segment. */
+function collectThemeColorTokens() {
+	const names = new Set();
+	try {
+		const css = readFileSync(path.join(root, 'src', 'app.css'), 'utf8');
+		for (const match of css.matchAll(/--color-([a-z0-9-]+):/g)) {
+			names.add(match[1].split('-')[0]);
+		}
+	} catch {
+		// A missing stylesheet leaves the check to the built-in colors below.
+	}
+	return names;
+}
+
+/** Colors Tailwind ships regardless of the @theme mapping. */
+const BUILTIN_COLORS = new Set([
+	...PALETTE_HUES,
+	'black',
+	'white',
+	'transparent',
+	'current',
+	'inherit',
+	'none',
+]);
+
+/** First segments after a color-capable prefix that are not colors at all:
+ * type steps, alignment and transforms, border and background shapes, and
+ * custom renderer classes that merely look like colors. */
+const NON_COLORS = new Set([
+	'xs',
+	'sm',
+	'base',
+	'lg',
+	'xl',
+	'heading',
+	'title',
+	'body',
+	'caption',
+	'small',
+	'micro',
+	'left',
+	'center',
+	'right',
+	'justify',
+	'start',
+	'end',
+	'wrap',
+	'nowrap',
+	'pretty',
+	'balance',
+	'ellipsis',
+	'uppercase',
+	'lowercase',
+	'capitalize',
+	't',
+	'r',
+	'b',
+	'l',
+	'x',
+	'y',
+	's',
+	'e',
+	'solid',
+	'dashed',
+	'dotted',
+	'double',
+	'hidden',
+	'collapse',
+	'separate',
+	'inset',
+	'offset',
+	'gradient',
+	'no',
+	'cover',
+	'contain',
+	'fixed',
+	'local',
+	'scroll',
+	'repeat',
+	'round',
+	'space',
+	'clip',
+	'bottom',
+	'top',
+	'origin',
+	'spacing',
+	'node',
+]);
+
+/** Utility prefixes that accept a color, matched up to the first segment. */
+const COLOR_CLASS = /\b(?:text|bg|border|ring|fill|stroke|decoration|outline)-([a-z][a-z0-9]*)/g;
+
+/** Flags color utilities whose name resolves to no token. With the @theme
+ * mapping, the built-in palette and the known non-color shapes covered
+ * above, leftovers are typos like `text-error` that silently render
+ * nothing. */
+function checkColorClasses(rel, source, definedColors) {
+	source.split('\n').forEach((line, index) => {
+		if (!/\bclass\b/.test(line)) return;
+		for (const match of line.matchAll(new RegExp(COLOR_CLASS.source, 'g'))) {
+			// Inside var(--border-strong) the token reference itself matches
+			// the prefix; a leading dash means a custom property, not a class.
+			if (line.charAt(match.index - 1) === '-') continue;
+			// CSS properties (`stroke-width:`) and SVG attributes
+			// (`stroke-linecap=`) share the prefixes but are not classes.
+			const after = line.charAt(match.index + match[0].length);
+			if (after === ':' || after === '=') continue;
+			const name = match[1];
+			if (definedColors.has(name) || BUILTIN_COLORS.has(name) || NON_COLORS.has(name)) continue;
+			errors += 1;
+			console.error(`${rel}:${index + 1}: "${match[0]}" bypasses the @theme color tokens`);
+		}
+	});
+}
+
 function walk(dir, out = []) {
 	for (const entry of readdirSync(dir)) {
 		const full = path.join(dir, entry);
@@ -150,6 +298,7 @@ function lineOf(text, offset) {
 }
 
 let errors = 0;
+const themeColors = collectThemeColorTokens();
 for (const file of walk(srcDir)) {
 	const rel = path.relative(root, file).split(path.sep).join('/');
 	if (OWNERS.has(rel)) continue;
@@ -167,6 +316,8 @@ for (const file of walk(srcDir)) {
 			console.error(`${rel}:${index + 1}: "${match[0]}" bypasses ${rule.owner}`);
 		}
 	});
+
+	checkColorClasses(rel, source, themeColors);
 
 	if (exempt) continue;
 

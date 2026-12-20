@@ -548,7 +548,15 @@ export type TreeEvent =
 	| { kind: 'turn.usage'; turnId: string; nodeId: string }
 	| { kind: 'turn.tool'; tool: TreeTurnTool }
 	| { kind: 'turn.completed'; turnId: string; nodeId: string }
-	| { kind: 'turn.failed'; turnId: string; nodeId: string; error: string }
+	| {
+			kind: 'turn.failed';
+			turnId: string;
+			nodeId: string;
+			error: string;
+			/** Server-side end reason: `cancelled` keeps a stopped turn apart
+			 * from a real failure. Older servers omit it and count as failed. */
+			reason: string;
+	  }
 	| { kind: 'turn.cancelled'; turnId: string; nodeId: string }
 	| { kind: 'tree.changed'; version: number; change: string; nodeId?: string }
 	| {
@@ -636,6 +644,7 @@ export function decodeTreeEvent(event: string, raw: unknown): TreeEvent | null {
 						turnId: text(data.turn_id),
 						nodeId: text(data.node_id),
 						error: text(data.error),
+						reason: text(data.reason),
 					}
 				: null;
 		case 'turn.cancelled':

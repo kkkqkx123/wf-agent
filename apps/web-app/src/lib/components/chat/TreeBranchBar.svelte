@@ -87,7 +87,7 @@
 		{/if}
 	</div>
 	{#if tree.error}
-		<p class="mt-1.5 flex items-center gap-1 text-micro text-error">
+		<p class="mt-1.5 flex items-center gap-1 text-micro text-destructive">
 			<Icon name="alert-triangle" size="xs" />
 			<span class="truncate">{tree.error}</span>
 			<button type="button" class="underline" onclick={() => void tree.refresh()}

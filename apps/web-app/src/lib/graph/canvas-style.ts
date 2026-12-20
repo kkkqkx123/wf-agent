@@ -152,6 +152,16 @@ export const CANVAS_STYLESHEET = [
 		},
 	},
 	{
+		// Tap-to-select visual for edges (edit mode); same selection color
+		// and ring treatment as node.selected.
+		selector: 'edge:selected',
+		style: {
+			width: 2.5,
+			'line-color': 'hsl(220 20% 40%)',
+			'target-arrow-color': 'hsl(220 20% 40%)',
+		},
+	},
+	{
 		selector: 'node.group-title',
 		style: {
 			width: 160,
@@ -272,10 +282,23 @@ export function canvasZoomCompensation(zoom: number): number {
 	return Math.min(2, Math.max(0.5, 1 / zoom));
 }
 
-/** Whether the canvas should skip continuous motion for this user. */
+/** Whether the canvas should skip continuous motion for this user. The
+ * composite preference is mirrored onto <html> by AppShell, so the
+ * attribute check makes the explicit user setting apply wherever the OS
+ * query does not. */
 export function prefersReducedMotion(): boolean {
 	if (!browser || typeof window === 'undefined') return false;
+	if (document.documentElement.dataset.reduceMotion === 'true') return true;
 	return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Near-zero duration used instead of animated moves when motion is reduced. */
+export const REDUCED_MOTION_DURATION_MS = 1;
+
+/** Camera-move duration for canvas animations; collapses when the user or
+ * the OS asks for reduced motion. */
+export function canvasCameraDuration(baseMs: number): number {
+	return prefersReducedMotion() ? REDUCED_MOTION_DURATION_MS : baseMs;
 }
 
 /** Running and waiting outline durations; reduced motion collapses them. */
@@ -291,6 +314,7 @@ const ZOOM_RING_WIDTH: Record<string, number> = {
 	'node.running': 3,
 	'node.heat-3': 3,
 	'node.highlighted': 3,
+	'edge.selected': 2.5,
 };
 
 /** Ring width for a selector at the given zoom. */
@@ -389,6 +413,11 @@ export function resolveCanvasStylesheet(zoom = 1): cytoscape.StylesheetJson {
 		},
 		'node.connect-ok': { 'border-color': palette.connectOk },
 		'edge.cycle': { 'line-color': palette.cycle, 'target-arrow-color': palette.cycle },
+		'edge:selected': {
+			'line-color': palette.selection,
+			'target-arrow-color': palette.selection,
+			width: zoomRingWidth('edge.selected', zoom),
+		},
 	};
 	return base.map((entry) => ({
 		selector: entry.selector,

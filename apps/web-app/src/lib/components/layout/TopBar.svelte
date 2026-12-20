@@ -11,6 +11,8 @@
 	import ThemeSwitcher from './ThemeSwitcher.svelte';
 	import RefreshButton from './RefreshButton.svelte';
 	import { getPageBar } from './page-bar.svelte';
+	import { effectiveHotkey } from '#lib/shortcuts/registry';
+	import { formatShortcut } from '#lib/shortcuts/display';
 	import { t } from '#lib/i18n';
 
 	const activeItem = $derived(navItemFor(page.url.pathname));
@@ -74,9 +76,10 @@
 				class="hidden gap-2 sm:inline-flex"
 				onclick={() => ui.setCommandOpen(true)}
 			>
-				<Icon name="search" size="sm" />
-				<span>{t('common.search')}</span>
-				<Kbd class="ml-1">⌘K</Kbd>
+			<Icon name="search" size="sm" />
+			<span>{t('common.search')}</span>
+			<!-- Follows the palette's effective binding: platform keycaps plus user overrides. -->
+			<Kbd class="ml-1">{formatShortcut(effectiveHotkey('app.commandPalette'))}</Kbd>
 			</Button>
 
 			<IconButton
@@ -85,12 +88,16 @@
 				class="sm:hidden"
 				onclick={() => ui.toggleCommand()}
 			/>
-			<IconButton
-				icon="panel-right"
-				label={t('layout.topbar.toggleInspector')}
-				active={preferences.inspectorPinned}
-				onclick={() => preferences.toggleInspectorPinned()}
-			/>
+			{#if ui.inspectorOpen}
+				<!-- The toggle only exists on pages that provide inspector content;
+				     SplitView mirrors that state into ui.inspectorOpen. -->
+				<IconButton
+					icon="panel-right"
+					label={t('layout.topbar.toggleInspector')}
+					active={preferences.inspectorPinned}
+					onclick={() => preferences.toggleInspectorPinned()}
+				/>
+			{/if}
 			<IconButton
 				icon="sliders"
 				label={t('layout.topbar.quickSettings')}

@@ -114,6 +114,24 @@
 	--nav-row-h: calc(1.875rem * var(--space-scale));
 	--status-bar-h: 1.5rem;
 
+	/* Minimum width the main content column keeps before the column budget
+	 * (lib/layout/columns-budget.ts) shrinks the inspector, degrades it to a
+	 * sheet or collapses the sidebar to the rail. A size, so both themes
+	 * carry the same value. */
+	--layout-content-min: 480px;
+
+	/* Chat reading axis: the transcript body, the welcome screen and the
+	 * composer input area share one content max width so prose and the
+	 * input box align on the same column. A size, so both themes carry
+	 * the same value. */
+	--chat-content-max-width: 48rem;
+
+	/* Live height of the composer dock (ChatComposerBar). The bar publishes
+	 * its rendered height through a ResizeObserver at runtime; the
+	 * transcript reserves this much bottom room and fades its tail into
+	 * the dock. Defaults to zero outside the chat page. */
+	--composer-dock-height: 0px;
+
 	/* Shadow hue follows the surface preset so warm canvases do not cast
 	 * cool-tinted shadows. */
 	--shadow-tint: 220 20% 12%;
@@ -251,6 +269,9 @@
 	--canvas-edge-font-size: 0.6875rem;
 	--canvas-zoom-compensation: 1;
 	--content-max-width: 88rem;
+	--layout-content-min: 480px;
+	--chat-content-max-width: 48rem;
+	--composer-dock-height: 0px;
 }
 
 /* Font scale steps. Multiplied by --font-scale so the density preference can
@@ -277,11 +298,26 @@
 	--z-toast: 70;
 }
 
-/* Shared motion durations so overlays and panels enter at a consistent pace. */
+/* Shared motion durations. The speed ladder is fast=150ms, normal=200ms and
+ * slow=300ms; the semantic names below map onto it so overlay kinds keep
+ * their meaning while every animation draws from the same three steps.
+ * Durations are theme-independent, so a single :root value serves light and
+ * dark without a .dark override.
+ *
+ * Easing convention: entrances ease out (fast start, soft landing) — prefer
+ * --ease-out-expo for transforms and --ease-standard for plain fades; exits
+ * ease in (slow start, quick departure). Looping animations (pulse dots,
+ * skeleton shimmer) stay outside the ladder and keep their own cycles.
+ * Under reduced motion the clamp blocks in app.css collapse every duration
+ * to 0.01ms, so individual rules never need their own opt-out. */
 :root {
-	--motion-pop: 140ms;
-	--motion-panel: 250ms;
-	--motion-toast: 300ms;
+	--motion-fast: 150ms;
+	--motion-normal: 200ms;
+	--motion-slow: 300ms;
+
+	--motion-pop: var(--motion-fast);
+	--motion-panel: var(--motion-normal);
+	--motion-toast: var(--motion-slow);
 }
 
 /* Workbench overlays enter with a short, low-amplitude motion so the focus

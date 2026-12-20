@@ -13,6 +13,11 @@
 
 	let { text, side = 'top', class: className = '', children }: Props = $props();
 
+	// Stable instance id wires the trigger to the bubble through
+	// aria-describedby; the bubble stays in the DOM (invisible when closed),
+	// so the reference is always valid.
+	const tooltipId = $props.id();
+
 	let trigger: HTMLElement | null = $state(null);
 	let bubble: HTMLElement | null = $state(null);
 	let open = $state(false);
@@ -87,10 +92,11 @@
 	});
 </script>
 
-<span bind:this={trigger} class={cn('inline-flex', className)}>
+<span bind:this={trigger} aria-describedby={tooltipId} class={cn('inline-flex', className)}>
 	{@render children()}
 	<span
 		bind:this={bubble}
+		id={tooltipId}
 		role="tooltip"
 		style:top="{position.top}px"
 		style:left="{position.left}px"

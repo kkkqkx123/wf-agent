@@ -30,6 +30,7 @@
 		{ value: 'default', label: message('page.settings.presetDefault') },
 		{ value: 'paper', label: message('page.settings.presetPaper') },
 		{ value: 'slate', label: message('page.settings.presetSlate') },
+		{ value: 'warm', label: message('page.settings.presetWarm') },
 	];
 
 	const presetOptions = $derived([

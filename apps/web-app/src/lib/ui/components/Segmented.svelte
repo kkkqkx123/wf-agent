@@ -29,9 +29,20 @@
 		panelId,
 	}: Props = $props();
 
+	// Instance-scoped tab ids keep repeated tablists from colliding in the
+	// document-wide id space; keyboard navigation resolves inside the
+	// component instead of a global getElementById lookup.
+	const tablistId = $props.id();
+
+	let tablist: HTMLDivElement | null = $state(null);
+
 	function select(id: string): void {
 		value = id;
 		onchange?.(id);
+	}
+
+	function focusTab(id: string): void {
+		tablist?.querySelector<HTMLButtonElement>(`[data-tab-id="${CSS.escape(id)}"]`)?.focus();
 	}
 
 	function onKeyDown(event: KeyboardEvent): void {
@@ -47,7 +58,7 @@
 		else return;
 		event.preventDefault();
 		select(items[next].id);
-		document.getElementById(`segment-${items[next].id}`)?.focus();
+		focusTab(items[next].id);
 	}
 </script>
 
@@ -55,6 +66,7 @@
 	class={cn('relative flex items-center justify-between gap-2 border-b border-border', className)}
 >
 	<div
+		bind:this={tablist}
 		role="tablist"
 		aria-label={t('common.sections')}
 		class="segmented-scroll flex items-center gap-1 overflow-x-auto scrollbar-none"
@@ -62,7 +74,8 @@
 		{#each items as item (item.id)}
 			<button
 				type="button"
-				id={`segment-${item.id}`}
+				id={`${tablistId}-tab-${item.id}`}
+				data-tab-id={item.id}
 				role="tab"
 				aria-selected={value === item.id}
 				aria-controls={panelId}

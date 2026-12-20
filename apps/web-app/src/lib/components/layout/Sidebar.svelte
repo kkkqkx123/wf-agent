@@ -14,6 +14,7 @@
 		preferences,
 	} from '#lib/stores/preferences.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
+	import { computeColumnsBudget } from '#lib/layout/columns-budget';
 	import { tick } from 'svelte';
 	import { cn } from '#lib/ui/cn';
 	import { t } from '#lib/i18n';
@@ -25,6 +26,20 @@
 	const SIDEBAR_LABEL_CHROME = 56;
 	// Breathing room after the longest label so text never kisses the edge.
 	const SIDEBAR_CONTENT_FUDGE = 8;
+
+	// Dragging writes the persisted preference; the column budget decides the
+	// rendered width and can force the rail while the inspector needs room.
+	// The suggestion is never persisted: it yields as space recovers.
+	const layoutBudget = $derived(
+		computeColumnsBudget({
+			containerWidth: ui.viewportWidth,
+			sidebarWidth: preferences.sidebarWidth,
+			sidebarCollapsed: preferences.sidebarCollapsed,
+			inspectorWidth: preferences.inspectorWidth,
+			inspectorOpen: ui.inspectorOpen,
+			inspectorPinned: preferences.inspectorPinned,
+		}),
+	);
 
 	let navElement: HTMLElement | null = $state(null);
 	let headerElement: HTMLElement | null = $state(null);
@@ -55,7 +70,7 @@
 	function syncBrandVisibility(): void {
 		if (!headerElement) return;
 		if (brandHidden) {
-			if (preferences.sidebarWidth < brandNeed) return;
+			if (layoutBudget.sidebarWidth < brandNeed) return;
 			brandHidden = false;
 			// The title renders on the next flush; verify the fit afterwards.
 			void tick().then(() => {
@@ -89,9 +104,10 @@
 	});
 
 	$effect(() => {
-		// The brand title drops out or returns as the width crosses its need.
-		void preferences.sidebarWidth;
-		void preferences.sidebarCollapsed;
+		// The brand title drops out or returns as the width crosses its need;
+		// the budget width is what actually renders.
+		void layoutBudget.sidebarWidth;
+		void layoutBudget.sidebarCollapsed;
 		syncBrandVisibility();
 	});
 
@@ -105,7 +121,7 @@
 	}
 </script>
 
-{#if preferences.sidebarCollapsed}
+{#if layoutBudget.sidebarCollapsed}
 	<aside
 		class="flex shrink-0 cursor-default flex-col border-r border-sidebar-border bg-sidebar select-none"
 		style:width={RAIL_WIDTH}
@@ -130,6 +146,7 @@
 							<a
 								href={resolveAppPath(item.href)}
 								onclick={navigate}
+								aria-label={item.label()}
 								aria-current={isActive(item.href) ? 'page' : undefined}
 								class={cn(
 									'flex h-8 w-full items-center justify-center rounded-md transition-colors',
@@ -151,6 +168,7 @@
 						<a
 							href={resolveAppPath(item.href)}
 							onclick={navigate}
+							aria-label={item.label()}
 							aria-current={isActive(item.href) ? 'page' : undefined}
 							class={cn(
 								'flex h-8 w-full items-center justify-center rounded-md transition-colors',
@@ -169,7 +187,7 @@
 {:else}
 	<aside
 		class="relative flex shrink-0 cursor-default flex-col border-r border-sidebar-border bg-sidebar select-none"
-		style:width="{preferences.sidebarWidth}px"
+		style:width={`${layoutBudget.sidebarWidth}px`}
 	>
 		<ResizeHandle
 			label={t('layout.sidebar.resize')}

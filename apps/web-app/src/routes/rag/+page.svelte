@@ -3,6 +3,7 @@
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
+	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
@@ -38,6 +39,10 @@
 	let hits = $state<RagPreviewHit[]>([]);
 	let causes = $state<string[]>([]);
 	let previewed = $state(false);
+	/** Separate in-flight guards: overlapping runs would race the shared
+	 * query inputs and interleave result updates out of order. */
+	let previewBusy = $state(false);
+	let diagnoseBusy = $state(false);
 
 	let source = $state('');
 	let uri = $state('');
@@ -90,6 +95,8 @@
 	}
 
 	async function preview(): Promise<void> {
+		if (previewBusy || diagnoseBusy) return;
+		previewBusy = true;
 		previewed = true;
 		hits = [];
 		try {
@@ -101,10 +108,14 @@
 			});
 		} catch (err) {
 			toasts.error(t('page.rag.actionFailed', { message: messageOf(err) }));
+		} finally {
+			previewBusy = false;
 		}
 	}
 
 	async function diagnose(): Promise<void> {
+		if (previewBusy || diagnoseBusy) return;
+		diagnoseBusy = true;
 		causes = [];
 		try {
 			const result = await ragDiagnose({
@@ -116,6 +127,8 @@
 			causes = result.likely_causes;
 		} catch (err) {
 			toasts.error(t('page.rag.actionFailed', { message: messageOf(err) }));
+		} finally {
+			diagnoseBusy = false;
 		}
 	}
 
@@ -305,11 +318,20 @@
 							<Input label={t('page.rag.excerptChars')} bind:value={excerptChars} size="sm" />
 						</div>
 						<div class="flex gap-2">
-							<Button size="sm" onclick={() => void preview()}>
-								{t('page.rag.previewAction')}
+							<Button
+								size="sm"
+								disabled={previewBusy || diagnoseBusy}
+								onclick={() => void preview()}
+							>
+								{previewBusy ? t('page.rag.busy') : t('page.rag.previewAction')}
 							</Button>
-							<Button variant="outline" size="sm" onclick={() => void diagnose()}>
-								{t('page.rag.diagnoseAction')}
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={previewBusy || diagnoseBusy}
+								onclick={() => void diagnose()}
+							>
+								{diagnoseBusy ? t('page.rag.busy') : t('page.rag.diagnoseAction')}
 							</Button>
 						</div>
 						{#if previewed && hits.length === 0}
@@ -358,7 +380,7 @@
 {/snippet}
 
 {#snippet sourceActionsCell(entry: RagSourceStatusEntry)}
-	<div class="flex gap-1">
+	<div class="flex items-center gap-1">
 		<Button
 			variant="ghost"
 			size="sm"
@@ -367,13 +389,14 @@
 		>
 			{t('page.rag.reindex')}
 		</Button>
-		<Button
+		<ConfirmButton
 			variant="ghost"
-			size="sm"
+			confirmVariant="destructive"
+			label={t('page.rag.delete')}
+			confirmLabel={t('page.rag.deleteConfirm')}
+			cancelLabel={t('common.cancel')}
 			disabled={busy}
-			onclick={() => void runAction(() => remove(entry))}
-		>
-			{t('page.rag.delete')}
-		</Button>
+			onconfirm={() => void runAction(() => remove(entry))}
+		/>
 	</div>
 {/snippet}

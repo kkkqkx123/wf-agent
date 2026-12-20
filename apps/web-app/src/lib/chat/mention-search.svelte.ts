@@ -39,6 +39,11 @@ const GROUP_PRIORITY: Record<string, number> = {
 
 export type MentionMode = 'all' | 'files-and-dirs' | 'files' | 'directories' | 'resources';
 
+/** Stable per-candidate key used as the option row's DOM id suffix. */
+export function mentionOptionKey(hit: MentionCandidate): string {
+	return `${hit.kind}-${hit.id}`;
+}
+
 export const MENTION_MODES: readonly MentionMode[] = [
 	'all',
 	'files-and-dirs',
@@ -99,6 +104,10 @@ export class MentionSearch {
 	searching = $state(false);
 	failed = $state(false);
 	selectedIndex = $state(0);
+	/** DOM id of the picker's listbox, published by the picker while it is
+	 * mounted so the textarea can point its combobox aria wiring at the
+	 * list and the active option. */
+	listId = $state<string | null>(null);
 
 	#extraVisible = $state(0);
 	#request = 0;
@@ -157,27 +166,6 @@ export class MentionSearch {
 	setMode(mode: MentionMode): void {
 		this.mode = mode;
 		this.#resetPaging();
-	}
-
-	/** Move by rows; the picker wraps at both ends. */
-	moveBy(delta: number): void {
-		const total = this.filtered.length;
-		if (total === 0) return;
-		this.selectedIndex = (this.selectedIndex + delta + total) % total;
-	}
-
-	moveByPage(delta: number): void {
-		const total = this.filtered.length;
-		if (total === 0) return;
-		this.selectedIndex = Math.min(total - 1, Math.max(0, this.selectedIndex + delta));
-	}
-
-	moveToStart(): void {
-		this.selectedIndex = 0;
-	}
-
-	moveToEnd(): void {
-		this.selectedIndex = Math.max(0, this.filtered.length - 1);
 	}
 
 	showMore(): void {

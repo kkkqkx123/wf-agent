@@ -105,6 +105,10 @@
 		class: className = '',
 	}: Props = $props();
 
+	// Instance-scoped panel id keeps repeated inspectors from colliding in
+	// the document-wide id space while staying wired to the tablist.
+	const panelId = $props.id();
+
 	let graphFocusOpen = $state(false);
 
 	const summary = createResource(() => getAgentLoop(sessionId));
@@ -333,10 +337,10 @@
 </script>
 
 <div class={cn('flex min-h-0 flex-col', className)}>
-	<Segmented {items} bind:value={tab} size="sm" class="shrink-0 px-1" panelId="session-panel" />
+	<Segmented {items} bind:value={tab} size="sm" class="shrink-0 px-1" {panelId} />
 
 	<div
-		id="session-panel"
+		id={panelId}
 		role="tabpanel"
 		aria-label={t('domain.session.sections')}
 		class={cn('min-h-0 flex-1', showTranscript ? 'flex flex-col' : 'overflow-y-auto px-3 py-3')}

@@ -140,6 +140,14 @@ class SessionStore {
 		this.local.setDraftImages(id, images);
 	}
 
+	draftQueue(id: string): import('#lib/types/models').OutgoingMessage[] {
+		return this.local.draftQueue(id);
+	}
+
+	setDraftQueue(id: string, messages: import('#lib/types/models').OutgoingMessage[]): void {
+		this.local.setDraftQueue(id, messages);
+	}
+
 	clearDraftFiles(id: string): void {
 		this.local.clearDraftFiles(id);
 	}

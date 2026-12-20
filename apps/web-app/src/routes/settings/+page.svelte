@@ -17,6 +17,7 @@
 	import ServerSettings from '#lib/components/domain/settings/ServerSettings.svelte';
 	import WorkspaceSettings from '#lib/components/domain/settings/WorkspaceSettings.svelte';
 	import { behavior } from '#lib/stores/behavior.svelte';
+	import { retention } from '#lib/stores/retention.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { t } from '#lib/i18n';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
@@ -55,15 +56,27 @@
 	let unsavedBusy = $state(false);
 	let pendingNavUrl = $state<string | null>(null);
 
+	// Server-preference edits are explicit, so leaving the page asks first.
+	// The retention policy edits the same shared save action through its own
+	// session store, so its dirty state joins the guard here.
+	const serverDirty = $derived(behavior.dirty || retention.dirty);
+
 	// Settings feedback goes through toast notifications rather than a
 	// page-level tri-state, since each section saves on its own.
 	async function saveBehavior(): Promise<void> {
 		await behavior.save();
 		if (behavior.error) {
 			toasts.error(t('page.settings.prefsSaveFailed'), behavior.error);
-		} else {
-			toasts.success(t('page.settings.prefsSaved'));
+			return;
 		}
+		if (retention.dirty) {
+			await retention.save();
+			if (retention.error) {
+				toasts.error(t('page.settings.retentionSaveFailed'), retention.error);
+				return;
+			}
+		}
+		toasts.success(t('page.settings.prefsSaved'));
 	}
 
 	async function restoreBehavior(): Promise<void> {
@@ -86,7 +99,7 @@
 		unsavedBusy = true;
 		try {
 			await saveBehavior();
-			if (behavior.error) return;
+			if (behavior.error || retention.error) return;
 			unsavedOpen = false;
 			proceedPending();
 		} finally {
@@ -98,6 +111,16 @@
 		unsavedBusy = true;
 		try {
 			await behavior.load();
+			// Drop pending retention edits by re-reading the stored document;
+			// a failed reload keeps them pending so the guard stays honest.
+			try {
+				await retention.load();
+			} catch (error) {
+				toasts.error(
+					t('page.settings.retentionSaveFailed'),
+					error instanceof Error ? error.message : String(error),
+				);
+			}
 			unsavedOpen = false;
 			proceedPending();
 		} finally {
@@ -108,7 +131,7 @@
 	onMount(() => {
 		void behavior.load();
 		const guardUnload = (event: BeforeUnloadEvent): void => {
-			if (behavior.dirty) event.preventDefault();
+			if (serverDirty) event.preventDefault();
 		};
 		window.addEventListener('beforeunload', guardUnload);
 		return () => window.removeEventListener('beforeunload', guardUnload);
@@ -117,7 +140,7 @@
 	// Server-preference edits are explicit, so leaving the page asks first.
 	beforeNavigate((navigation) => {
 		if (navigation.willUnload) return;
-		if (!behavior.dirty) return;
+		if (!serverDirty) return;
 		navigation.cancel();
 		pendingNavUrl = navigation.to?.url.toString() ?? null;
 		unsavedOpen = true;
@@ -127,7 +150,7 @@
 <PageShell title={t('page.settings.title')} contentClass="overflow-hidden">
 	{#snippet actions()}
 		{#if serverSection}
-			{#if behavior.dirty}
+			{#if serverDirty}
 				<Chip tone="warning">{t('page.settings.unsaved')}</Chip>
 			{/if}
 			<Button

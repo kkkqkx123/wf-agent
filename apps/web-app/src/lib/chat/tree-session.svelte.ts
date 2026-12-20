@@ -121,6 +121,12 @@ export class TreeSessionStore {
 	);
 	tools = $state<TreeTurnTool[]>([]);
 	error = $state('');
+	/** Terminal state of the last settled turn, kept until the next turn
+	 * starts so the tail can render it the way the linear stream does. */
+	lastOutcome = $state<'completed' | 'failed' | 'cancelled' | null>(null);
+	/** Failure text of the settled turn; survives the path refresh that
+	 * clears `error` right after the turn ends. */
+	lastError = $state('');
 	loading = $state(false);
 	step = $state<TreeStepState | null>(null);
 	streamState = $state<'closed' | 'connecting' | 'open' | 'reconnecting'>('closed');
@@ -216,6 +222,8 @@ export class TreeSessionStore {
 		this.tools = [];
 		this.step = null;
 		this.error = '';
+		this.lastOutcome = null;
+		this.lastError = '';
 		this.loading = false;
 		this.streamState = 'closed';
 		this.reconnectAttempt = 0;
@@ -334,6 +342,8 @@ export class TreeSessionStore {
 				this.loadedVersion = event.snapshot.version;
 				this.error = '';
 				this.tools = [];
+				this.lastOutcome = null;
+				this.lastError = '';
 				this.streamState = 'open';
 				this.reconnectAttempt = 0;
 				if (event.snapshot.inflight) {
@@ -367,6 +377,8 @@ export class TreeSessionStore {
 					reasoning: '',
 				};
 				this.tools = [];
+				this.lastOutcome = null;
+				this.lastError = '';
 				break;
 			case 'turn.delta':
 				if (this.inflight?.turnId === event.turnId) {
@@ -391,12 +403,24 @@ export class TreeSessionStore {
 			}
 			case 'turn.completed':
 			case 'turn.failed':
-			case 'turn.cancelled':
-				if (event.kind === 'turn.failed') this.error = event.error;
+			case 'turn.cancelled': {
+				// The settled turn keeps its terminal state until the next one
+				// starts, so the tail can present it the way the linear stream
+				// does; the path refresh clears `error`, hence the copy.
+				if (event.kind === 'turn.failed') {
+					this.error = event.error;
+					const cancelled = event.reason === 'cancelled';
+					this.lastOutcome = cancelled ? 'cancelled' : 'failed';
+					this.lastError = cancelled ? '' : event.error;
+				} else {
+					this.lastOutcome = event.kind === 'turn.cancelled' ? 'cancelled' : 'completed';
+					this.lastError = '';
+				}
 				this.inflight = null;
 				this.selectedNodeId = event.nodeId;
 				this.scheduleRefresh();
 				break;
+			}
 			case 'tree.changed':
 				// Reload only when the structure moved past the snapshot the
 				// tree was built from; a stale frame never costs a round trip.
@@ -508,6 +532,8 @@ export class TreeSessionStore {
 			};
 			this.selectedNodeId = handle.node_id;
 			this.tools = [];
+			this.lastOutcome = null;
+			this.lastError = '';
 			return true;
 		} catch (cause) {
 			this.error = errorText(cause);

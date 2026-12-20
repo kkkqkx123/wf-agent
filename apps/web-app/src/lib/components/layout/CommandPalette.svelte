@@ -6,6 +6,9 @@
 	import Input from '#lib/ui/components/Input.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import ComboboxList from '#lib/ui/components/ComboboxList.svelte';
+	import ComboboxOption from '#lib/ui/components/ComboboxOption.svelte';
+	import { comboboxOptionId, moveComboboxActive } from '#lib/ui/combobox';
 	import { NAV_ITEMS } from '#lib/config/navigation';
 	import { resolveAppPath } from '#lib/utils/route';
 	import { listUnifiedExecutions } from '#lib/services/executions';
@@ -15,11 +18,14 @@
 	import { buildIdeUrl } from '#lib/utils/ide-url';
 	import { filterFsTree, getFsTreeIndex } from '#lib/utils/fs-tree-index';
 	import { ide, type IdeCommand } from '#lib/stores/ide.svelte';
+	import { SETTINGS_SECTIONS } from '#lib/settings/sections';
 	import type { AgentLoop, Execution, Workflow } from '#lib/types/models';
 	import { ui } from '#lib/stores/ui.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
-	import { cn } from '#lib/ui/cn';
 	import { t, type MessageKey } from '#lib/i18n';
+
+	/** DOM id of the results listbox, shared with the input's aria wiring. */
+	const listId = $props.id();
 
 	// Group names double as filter tokens, so they stay internal ids and are
 	// translated only at render time.
@@ -31,6 +37,7 @@
 		Workflows: 'layout.commandPalette.groupWorkflows',
 		'Agent loops': 'layout.commandPalette.groupLoops',
 		Search: 'layout.commandPalette.groupSearch',
+		Settings: 'layout.commandPalette.groupSettings',
 		Commands: 'layout.commandPalette.commandMode',
 	};
 
@@ -41,7 +48,12 @@
 		icon: IconName;
 		hint: string;
 		run: () => void;
+		/** Greyed row: shown with an explanation, Enter and clicks ignored. */
+		disabled?: boolean;
 	}
+
+	/** Fetch lifecycle of one result source. */
+	type FetchState = 'idle' | 'loading' | 'ready' | 'error';
 
 	let query = $state('');
 	let rawIndex = $state(0);
@@ -52,37 +64,58 @@
 	let remoteHits = $state<SearchHit[]>([]);
 	let fileHits = $state<Array<{ path: string; is_dir: boolean; conn: string }>>([]);
 	let fileTruncated = $state(false);
+	let baseState = $state<FetchState>('idle');
+	let fileState = $state<FetchState>('idle');
+	let remoteState = $state<FetchState>('idle');
+	let retryToken = $state(0);
+
+	const isIdeRoute = $derived(page.url.pathname.startsWith('/ide'));
 
 	$effect(() => {
 		if (!ui.commandOpen) return;
-		if (executions.length > 0 && workflows.length > 0 && agentLoops.length > 0) return;
-		void Promise.all([
+		if (baseState !== 'idle' && baseState !== 'error') return;
+		let cancelled = false;
+		baseState = 'loading';
+		const runs: Array<Promise<boolean>> = [
 			listUnifiedExecutions({ limit: 50 })
-				.then((page) => {
-					executions = page.items;
+				.then((result) => {
+					executions = result.items;
+					return true;
 				})
-				.catch(() => {}),
+				.catch(() => false),
 			listWorkflows({ limit: 50 })
-				.then((page) => {
-					workflows = page.items;
+				.then((result) => {
+					workflows = result.items;
+					return true;
 				})
-				.catch(() => {}),
+				.catch(() => false),
 			listAgentLoops({ limit: 50 })
-				.then((page) => {
-					agentLoops = page.items;
+				.then((result) => {
+					agentLoops = result.items;
+					return true;
 				})
-				.catch(() => {}),
-		]);
+				.catch(() => false),
+		];
+		void Promise.all(runs).then((oks) => {
+			if (!cancelled) baseState = oks.every(Boolean) ? 'ready' : 'error';
+		});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	$effect(() => {
 		const needle = query.trim();
-		if (!ui.commandOpen || commandMode || needle.length < 2) {
+		// retryToken keeps this effect reactive to the retry action; the
+		// comparison never fires, reading the token is what matters.
+		if (!ui.commandOpen || commandMode || needle.length < 2 || retryToken < 0) {
 			fileHits = [];
 			fileTruncated = false;
+			fileState = 'idle';
 			return;
 		}
 		let cancelled = false;
+		fileState = 'loading';
 		const timer = setTimeout(() => {
 			const conns = ide.connectionDirs();
 			void Promise.all(
@@ -104,11 +137,13 @@
 					}
 					fileTruncated = cut;
 					fileHits = merged.slice(0, 10);
+					fileState = 'ready';
 				})
 				.catch(() => {
 					if (!cancelled) {
 						fileHits = [];
 						fileTruncated = false;
+						fileState = 'error';
 					}
 				});
 		}, 200);
@@ -120,18 +155,25 @@
 
 	$effect(() => {
 		const needle = query.trim();
-		if (commandMode || !needle) {
+		if (commandMode || !needle || retryToken < 0) {
 			remoteHits = [];
+			remoteState = 'idle';
 			return;
 		}
 		let cancelled = false;
+		remoteState = 'loading';
 		const timer = setTimeout(() => {
 			void unifiedSearch({ q: needle, limit: 20 })
 				.then((outcome) => {
-					if (!cancelled) remoteHits = outcome.items;
+					if (cancelled) return;
+					remoteHits = outcome.items;
+					remoteState = 'ready';
 				})
 				.catch(() => {
-					if (!cancelled) remoteHits = [];
+					if (!cancelled) {
+						remoteHits = [];
+						remoteState = 'error';
+					}
 				});
 		}, 300);
 		return () => {
@@ -147,18 +189,26 @@
 	function runIdeCommand(command: IdeCommand): void {
 		dismiss();
 		ide.requestCommand(command);
-		if (!page.url.pathname.startsWith('/ide')) void goto(resolve('/ide'));
+		// The IDE page is the only consumer of the command queue, so a hit
+		// from another route navigates there first.
+		if (!isIdeRoute) void goto(resolve('/ide'));
 	}
 
 	function runIdeToggle(panel: 'sidebar' | 'terminal' | 'history'): void {
 		dismiss();
-		if (!page.url.pathname.startsWith('/ide')) {
+		if (!isIdeRoute) {
 			void goto(resolve('/ide'));
 			return;
 		}
 		if (panel === 'sidebar') ide.setSidebarOpen(!ide.sidebarOpen);
 		else if (panel === 'terminal') ide.setTerminalOpen(!ide.terminalOpen);
 		else ide.setHistoryOpen(!ide.historyOpen);
+	}
+
+	/** Re-run every failed result source for the current query. */
+	function retryFailed(): void {
+		if (baseState === 'error') baseState = 'idle';
+		retryToken += 1;
 	}
 
 	const commandItems = $derived<CommandItem[]>([
@@ -256,18 +306,26 @@
 		},
 	]);
 
+	// Deep links into each settings section, matching the `?tab=` addressable
+	// sections the settings page reads back.
+	const settingsItems = $derived<CommandItem[]>(
+		SETTINGS_SECTIONS.map((section) => ({
+			id: `settings:${section.id}`,
+			label: t(section.label),
+			group: 'Settings',
+			icon: section.icon,
+			hint: '',
+			run: () => {
+				dismiss();
+				void goto(resolve(`/settings?tab=${section.id}`));
+			},
+		})),
+	);
+
 	const items = $derived.by<CommandItem[]>(() => {
 		const needle = commandMode
 			? query.trimStart().slice(1).trim().toLowerCase()
 			: query.trim().toLowerCase();
-
-		if (commandMode) {
-			if (!needle) return commandItems;
-			return commandItems.filter(
-				(item) =>
-					item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
-			);
-		}
 
 		const nav: CommandItem[] = NAV_ITEMS.map((item) => ({
 			id: `nav:${item.href}`,
@@ -355,100 +413,100 @@
 					id: 'ide:focusSearchFiles',
 					label: t('page.ide.quickOpenTitle'),
 					icon: 'search' as IconName,
-					command: 'quickOpen',
+					command: 'quickOpen' as IdeCommand,
 				},
 				{
 					id: 'ide:focusSearchContent',
 					label: t('page.ide.searchTitle'),
 					icon: 'search' as IconName,
-					command: 'focusSearch',
+					command: 'focusSearch' as IdeCommand,
 				},
 				{
 					id: 'ide:newFile',
 					label: t('page.ide.newFile'),
 					icon: 'plus' as IconName,
-					command: 'newFile',
+					command: 'newFile' as IdeCommand,
 				},
 				{
 					id: 'ide:newFolder',
 					label: t('page.ide.newFolder'),
 					icon: 'folder' as IconName,
-					command: 'newFolder',
+					command: 'newFolder' as IdeCommand,
 				},
 				{
 					id: 'ide:saveFile',
 					label: t('page.ide.saveFile'),
 					icon: 'check' as IconName,
-					command: 'saveFile',
+					command: 'saveFile' as IdeCommand,
 				},
 				{
 					id: 'ide:saveAll',
 					label: t('page.ide.saveAll'),
 					icon: 'check-circle' as IconName,
-					command: 'saveAll',
+					command: 'saveAll' as IdeCommand,
 				},
 				{
 					id: 'ide:reveal',
 					label: t('page.ide.locateInTree'),
 					icon: 'folder' as IconName,
-					command: 'reveal',
+					command: 'reveal' as IdeCommand,
 				},
 				{
 					id: 'ide:copyPath',
 					label: t('page.ide.copyPath'),
 					icon: 'file' as IconName,
-					command: 'copyPath',
+					command: 'copyPath' as IdeCommand,
 				},
-				{ id: 'ide:cut', label: t('page.ide.cut'), icon: 'file' as IconName, command: 'cut' },
-				{ id: 'ide:copy', label: t('page.ide.copy'), icon: 'file' as IconName, command: 'copy' },
-				{ id: 'ide:paste', label: t('page.ide.paste'), icon: 'file' as IconName, command: 'paste' },
+				{ id: 'ide:cut', label: t('page.ide.cut'), icon: 'file' as IconName, command: 'cut' as IdeCommand },
+				{ id: 'ide:copy', label: t('page.ide.copy'), icon: 'file' as IconName, command: 'copy' as IdeCommand },
+				{ id: 'ide:paste', label: t('page.ide.paste'), icon: 'file' as IconName, command: 'paste' as IdeCommand },
 				{
 					id: 'ide:selectAll',
 					label: t('page.ide.selectAll'),
 					icon: 'file' as IconName,
-					command: 'selectAll',
+					command: 'selectAll' as IdeCommand,
 				},
 				{
 					id: 'ide:clearSelection',
 					label: t('page.ide.clearSelection'),
 					icon: 'x' as IconName,
-					command: 'clearSelection',
+					command: 'clearSelection' as IdeCommand,
 				},
 				{
 					id: 'ide:upload',
 					label: t('page.ide.uploadFiles'),
 					icon: 'plus' as IconName,
-					command: 'upload',
+					command: 'upload' as IdeCommand,
 				},
 				{
 					id: 'ide:download',
 					label: t('page.ide.download'),
 					icon: 'file' as IconName,
-					command: 'download',
+					command: 'download' as IdeCommand,
 				},
 				{
 					id: 'ide:toggleHistory',
 					label: t('page.ide.historyTitle'),
 					icon: 'activity' as IconName,
-					command: 'toggleHistory',
+					command: 'toggleHistory' as IdeCommand,
 				},
 				{
 					id: 'ide:nextChange',
 					label: t('page.ide.nextChange'),
 					icon: 'activity' as IconName,
-					command: 'nextChange',
+					command: 'nextChange' as IdeCommand,
 				},
 				{
 					id: 'ide:prevChange',
 					label: t('page.ide.prevChange'),
 					icon: 'activity' as IconName,
-					command: 'prevChange',
+					command: 'prevChange' as IdeCommand,
 				},
 				{
 					id: 'ide:viewDiff',
 					label: t('page.ide.viewDiff'),
 					icon: 'activity' as IconName,
-					command: 'viewDiff',
+					command: 'viewDiff' as IdeCommand,
 				},
 			] as Array<{ id: string; label: string; icon: IconName; command: IdeCommand }>
 		).map(({ id, label, icon, command }) => ({
@@ -457,14 +515,44 @@
 			group: 'IDE',
 			icon,
 			hint: '',
-			run: () => {
-				ui.setCommandOpen(false);
-				ide.requestCommand(command);
-			},
+			run: () => runIdeCommand(command),
 		}));
 
-		const all = [...nav, ...ideCommands, ...files, ...execs, ...flows, ...loops, ...remote];
-		if (!needle) return all.filter((item) => item.group === 'Navigate' || item.group === 'IDE');
+		if (commandMode) {
+			// Typing `>` is the explicit request, so editor commands stay
+			// runnable here and navigate to /ide through runIdeCommand.
+			const pool = [...commandItems, ...ideCommands];
+			if (!needle) return pool;
+			return pool.filter(
+				(item) =>
+					item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
+			);
+		}
+
+		// Editor commands only act inside the IDE; elsewhere they stay listed
+		// but greyed with an explanation instead of silently doing nothing.
+		const ideEntries: CommandItem[] = ideCommands.map((item) =>
+			isIdeRoute
+				? item
+				: { ...item, disabled: true, hint: t('layout.commandPalette.ideNeedsEditor') },
+		);
+
+		const all = [
+			...nav,
+			...ideEntries,
+			...files,
+			...execs,
+			...flows,
+			...loops,
+			...remote,
+			...settingsItems,
+		];
+		if (!needle) {
+			return all.filter(
+				(item) =>
+					item.group === 'Navigate' || item.group === 'IDE' || item.group === 'Settings',
+			);
+		}
 		return all.filter(
 			(item) =>
 				item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
@@ -486,20 +574,32 @@
 
 	const flat = $derived(grouped.flatMap((group) => group.entries));
 
+	const anyLoading = $derived(
+		baseState === 'loading' || fileState === 'loading' || remoteState === 'loading',
+	);
+	const anyError = $derived(
+		baseState === 'error' || fileState === 'error' || remoteState === 'error',
+	);
+
 	// Keeps the highlight inside range when the result set shrinks.
 	const activeIndex = $derived(Math.min(rawIndex, Math.max(0, flat.length - 1)));
+	const activeOptionId = $derived(flat.length > 0 ? comboboxOptionId(listId, activeIndex) : null);
 
 	function onkeydown(event: KeyboardEvent): void {
 		if (!ui.commandOpen) return;
-		if (event.key === 'ArrowDown') {
+		const next = moveComboboxActive(activeIndex, flat.length, event.key, {
+			wrap: true,
+			pageSize: 10,
+		});
+		if (next !== null) {
 			event.preventDefault();
-			rawIndex = (activeIndex + 1) % Math.max(1, flat.length);
-		} else if (event.key === 'ArrowUp') {
+			rawIndex = next;
+			return;
+		}
+		if (event.key === 'Enter') {
 			event.preventDefault();
-			rawIndex = (activeIndex - 1 + flat.length) % Math.max(1, flat.length);
-		} else if (event.key === 'Enter') {
-			event.preventDefault();
-			flat[activeIndex]?.run();
+			const item = flat[activeIndex];
+			if (item && !item.disabled) item.run();
 		}
 	}
 
@@ -507,7 +607,13 @@
 		if (!ui.commandOpen) {
 			query = '';
 			rawIndex = 0;
+			return;
 		}
+		// Reading the query restarts the highlight at the first row on every
+		// keystroke; hover-set indices survive because they change neither
+		// state here.
+		query.trim();
+		rawIndex = 0;
 	});
 </script>
 
@@ -517,7 +623,7 @@
 	description={t('layout.commandPalette.description')}
 	width="34rem"
 >
-	<div {onkeydown} role="presentation">
+	<div role="presentation">
 		<div class="relative">
 			<Icon
 				name={commandMode ? 'command' : 'search'}
@@ -530,47 +636,74 @@
 					? t('layout.commandPalette.commandPlaceholder')
 					: t('layout.commandPalette.placeholder')}
 				aria-label={t('layout.commandPalette.searchLabel')}
+				role="combobox"
+				aria-expanded="true"
+				aria-haspopup="listbox"
+				aria-autocomplete="list"
+				aria-controls={listId}
+				aria-activedescendant={activeOptionId ?? undefined}
+				onkeydown={onkeydown}
 				class="pl-8"
 			/>
 		</div>
 
-		<div class="mt-2 max-h-80 overflow-y-auto select-none">
-			{#if flat.length === 0}
-				<p class="px-2 py-6 text-center text-caption text-muted-foreground">
-					{commandMode
-						? t('layout.commandPalette.noCommands')
-						: t('layout.commandPalette.noMatches')}
+		<ComboboxList
+			id={listId}
+			activeId={activeOptionId}
+			label={t('layout.commandPalette.resultsLabel')}
+			loading={flat.length === 0 && anyLoading}
+			error={flat.length === 0 && !anyLoading && anyError}
+			empty={flat.length === 0 && !anyLoading && !anyError}
+			loadingLabel={t('layout.commandPalette.loading')}
+			errorLabel={t('layout.commandPalette.error')}
+			emptyLabel={commandMode
+				? t('layout.commandPalette.noCommands')
+				: t('layout.commandPalette.noMatches')}
+			retryLabel={t('layout.commandPalette.retry')}
+			onretry={retryFailed}
+			class="mt-2 max-h-80 select-none"
+		>
+			{#each grouped as group (group.name)}
+				<p
+					class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground"
+					aria-hidden="true"
+				>
+					{t(GROUP_LABEL[group.name] ?? group.name)}
 				</p>
-			{:else}
-				{#each grouped as group (group.name)}
-					<p class="px-2 py-1 text-micro uppercase tracking-wide text-muted-foreground">
-						{t(GROUP_LABEL[group.name] ?? group.name)}
-					</p>
-					{#each group.entries as item (item.id)}
-						{@const index = flat.indexOf(item)}
-						<button
-							type="button"
-							onclick={item.run}
-							onmouseenter={() => (rawIndex = index)}
-							class={cn(
-								'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-								index === activeIndex
-									? 'bg-[hsl(var(--state-selected))] text-foreground'
-									: 'hover:bg-[hsl(var(--state-hover))]',
-							)}
-						>
+				{#each group.entries as item (item.id)}
+					{@const index = flat.indexOf(item)}
+					<ComboboxOption
+						id={comboboxOptionId(listId, index)}
+						active={index === activeIndex}
+						disabled={item.disabled === true}
+						onmouseover={() => (rawIndex = index)}
+						onclick={item.disabled ? undefined : item.run}
+					>
+						<div class="flex w-full items-center gap-2">
 							<Icon name={item.icon} size="sm" class="shrink-0 text-muted-foreground" />
 							<span class="min-w-0 flex-1 truncate text-body">{item.label}</span>
 							<span class="shrink-0 truncate text-micro text-muted-foreground">{item.hint}</span>
-						</button>
-					{/each}
-					{#if group.name === 'Files' && fileTruncated}
-						<p class="px-2 py-1 text-micro text-muted-foreground">
-							{t('layout.commandPalette.filesTruncated')}
-						</p>
-					{/if}
+						</div>
+					</ComboboxOption>
 				{/each}
+				{#if group.name === 'Files' && fileTruncated}
+					<p class="px-2 py-1 text-micro text-muted-foreground" aria-hidden="true">
+						{t('layout.commandPalette.filesTruncated')}
+					</p>
+				{/if}
+			{/each}
+			{#if flat.length > 0 && anyError}
+				<div class="flex items-center gap-2 px-2 py-1">
+					<p class="text-micro text-muted-foreground">{t('layout.commandPalette.error')}</p>
+					<button
+						type="button"
+						class="text-micro text-info hover:underline"
+						onclick={retryFailed}
+					>
+						{t('layout.commandPalette.retry')}
+					</button>
+				</div>
 			{/if}
-		</div>
+		</ComboboxList>
 	</div>
 </Dialog>

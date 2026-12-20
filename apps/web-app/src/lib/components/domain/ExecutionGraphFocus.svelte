@@ -7,6 +7,7 @@
 	} from '#lib/graph/display-model';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
+	import { trapFocus } from '#lib/ui/focus-trap';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -72,13 +73,24 @@
 	function handleKeydown(event: KeyboardEvent): void {
 		if (open && event.key === 'Escape') onclose();
 	}
+
+	let overlay: HTMLDivElement | null = $state(null);
+
+	// Full-screen focus mode shares the dialog pattern: Tab cycles inside
+	// the surface and focus returns to the opener when it closes.
+	$effect(() => {
+		if (!open || !overlay) return;
+		const trap = trapFocus(overlay);
+		return () => trap.destroy();
+	});
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
-		class="fixed inset-0 z-toast flex items-stretch justify-center bg-overlay/70 p-3 backdrop-blur-sm sm:p-6"
+		bind:this={overlay}
+		class="fixed inset-0 z-overlay flex items-stretch justify-center bg-overlay/70 p-3 backdrop-blur-sm sm:p-6"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}

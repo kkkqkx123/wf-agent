@@ -10,6 +10,7 @@
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
+	import Sheet from '#lib/ui/components/Sheet.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import FileTree from '#lib/components/domain/ide/FileTree.svelte';
@@ -750,40 +751,42 @@
 </PageShell>
 
 {#if ide.sidebarOpen}
-	<div class="fixed inset-0 z-workbench md:hidden">
-		<button
-			type="button"
-			aria-label={t('common.close')}
-			class="absolute inset-0 bg-overlay"
-			onclick={() => ide.setSidebarOpen(false)}
-		></button>
-		<div
-			class="absolute top-0 bottom-0 left-0 flex w-72 max-w-[85vw] flex-col overflow-hidden bg-card shadow-lg"
+	<div class="md:hidden">
+		<Sheet
+			open={ide.sidebarOpen}
+			side="left"
+			width="min(18rem, 85vw)"
+			class="bg-card border-l-0 shadow-island"
+			onclose={() => ide.setSidebarOpen(false)}
 		>
-			{@render sidebar()}
-		</div>
+			<!-- Cancel the sheet's body padding so the sidebar keeps its
+				edge-to-edge workbench layout. -->
+			<div class="-mx-4 -my-3 flex h-[calc(100%+1.5rem)] min-h-0 flex-col overflow-hidden">
+				{@render sidebar()}
+			</div>
+		</Sheet>
 	</div>
 {/if}
 
 {#if ide.historyOpen}
-	<div class="fixed inset-0 z-workbench md:hidden">
-		<button
-			type="button"
-			aria-label={t('common.close')}
-			class="absolute inset-0 bg-overlay"
-			onclick={() => ide.setHistoryOpen(false)}
-		></button>
-		<div
-			class="absolute top-0 right-0 bottom-0 flex w-72 max-w-[85vw] flex-col overflow-hidden bg-card shadow-lg"
+	<div class="md:hidden">
+		<Sheet
+			open={ide.historyOpen}
+			side="right"
+			width="min(18rem, 85vw)"
+			class="bg-card border-r-0 shadow-island"
+			onclose={() => ide.setHistoryOpen(false)}
 		>
-			<IdeHistoryPanel
-				onViewFileDiff={(target) => {
-					ide.setHistoryOpen(false);
-					openDiffTab(target);
-				}}
-				onOpenInGit={() => void goto(resolve('/git'))}
-			/>
-		</div>
+			<div class="-mx-4 -my-3 flex h-[calc(100%+1.5rem)] min-h-0 flex-col overflow-hidden">
+				<IdeHistoryPanel
+					onViewFileDiff={(target) => {
+						ide.setHistoryOpen(false);
+						openDiffTab(target);
+					}}
+					onOpenInGit={() => void goto(resolve('/git'))}
+				/>
+			</div>
+		</Sheet>
 	</div>
 {/if}
 

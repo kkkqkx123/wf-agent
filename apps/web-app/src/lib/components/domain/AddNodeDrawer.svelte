@@ -7,6 +7,7 @@
 	import { DEFAULT_NODE_TYPE, isBuiltinNodeType, normalizeNodeType } from '#lib/graph/node-kind';
 	import { listNodeTemplates, type NodeTemplateSummary } from '#lib/services/node-templates';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { trapFocus } from '#lib/ui/focus-trap';
 	import { t } from '#lib/i18n';
 	import { cn } from '#lib/ui/cn';
 
@@ -166,6 +167,19 @@
 
 	let searchInput: HTMLInputElement | null = $state(null);
 
+	// The anchored variant shares the overlay pattern: Tab cycles inside the
+	// picker and focus returns to the opener when it closes. Declared before
+	// the search focus effect so the input ends up as the initial focus.
+	let anchoredOverlay: HTMLDivElement | null = $state(null);
+
+	$effect(() => {
+		if (!open || !anchored) return;
+		const node = anchoredOverlay;
+		if (!node) return;
+		const trap = trapFocus(node);
+		return () => trap.destroy();
+	});
+
 	$effect(() => {
 		if (open) searchInput?.focus();
 	});
@@ -261,7 +275,7 @@
 {/snippet}
 
 {#if open && anchored}
-	<div class="fixed inset-0 z-overlay" role="presentation">
+	<div bind:this={anchoredOverlay} class="fixed inset-0 z-overlay" role="presentation">
 		<button
 			type="button"
 			aria-label={t('common.close')}

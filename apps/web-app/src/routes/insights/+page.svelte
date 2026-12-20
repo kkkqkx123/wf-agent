@@ -6,7 +6,6 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
-	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
 	import type { PluginBackendStatusDto } from '#lib/services/insights';
 	import type { Column } from '#lib/ui/components/table';
@@ -64,9 +63,6 @@
 			tab: tab === 'query' ? '' : tab,
 		});
 	});
-	let statement = $state(
-		"SELECT execution_id, workflow, status, duration_ms\nFROM executions\nWHERE status != 'completed'\nORDER BY duration_ms DESC\nLIMIT 50;",
-	);
 	let queryResult = $state<QueryResult>({
 		columns: [],
 		rows: [],
@@ -440,18 +436,16 @@
 	{#if tab === 'query'}
 		<div class="space-y-3">
 			<Card title={t('page.insights.adhocQuery')}>
-				<Textarea bind:value={statement} class="min-h-28 font-mono text-caption" />
-				<p class="mt-1 text-micro text-muted-foreground">
-					{t('page.insights.statementDraftNote')}
+				<!-- The query endpoint accepts structured filters only, so there is no
+					statement editor here: Run executes the fixed default scope. -->
+				<p class="max-w-prose text-caption text-muted-foreground">
+					{t('page.insights.defaultScopeDescription')}
 				</p>
 				<div class="mt-2 flex items-center gap-2">
 					<Button size="sm" disabled={queryBusy} onclick={() => void runAdhocQuery()}>
 						<Icon name="play" size="sm" />
 						{queryBusy ? t('page.insights.running') : t('page.insights.runQuery')}
 					</Button>
-					<Button variant="ghost" size="sm" onclick={() => (statement = '')}
-						>{t('page.insights.clear')}</Button
-					>
 					<span class="ml-auto text-micro tabular-nums text-muted-foreground">
 						{t('page.insights.elapsedMs', { ms: queryResult.elapsedMs })}
 						{queryResult.truncated ? ` · ${t('page.insights.truncated')}` : ''}
@@ -516,11 +510,6 @@
 									toolCalls: formatNumber(report.toolCalls),
 								})}
 							</p>
-							{#snippet footer()}
-								<Button variant="ghost" size="sm" href="/insights"
-									>{t('page.insights.openReport')}</Button
-								>
-							{/snippet}
 						</Card>
 					{/each}
 				</div>

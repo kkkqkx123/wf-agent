@@ -24,7 +24,7 @@
 - 字号档：`text-heading`、`text-title`、`text-body`、`text-caption`、`text-small`、`text-micro`，均随 `font-scale` 缩放。
 - 密度档：`compact`、`default`、`comfortable` 三档，分别调整 `font-scale` 与 `space-scale`（间距与控件高度）。偏好保存在本地并在首屏前应用，避免闪烁。
 - 画布字号：`canvas-node-font-size`、`canvas-edge-font-size` 随界面字号流动，缩放补偿由 `canvas-zoom-compensation` 在运行时写入。
-- 内容宽度：`content-max-width` 约束列表页居中宽度，画布路由保持全幅。
+- 内容宽度：`content-max-width` 约束列表页居中宽度，画布路由保持全幅；`layout-content-min` 是三列布局主内容列的硬下限（480px），列预算 `src/lib/layout/columns-budget.ts` 以此决定检查器压缩、检查器降级 Sheet 与侧栏折叠 Rail 的顺序，明暗两套取值相同（尺寸不随主题变化）。`chat-content-max-width`（48rem）是聊天阅读宽度轴：会话正文、欢迎屏与 Composer 输入区共享同一列宽，经 `--spacing-chat-content` 映射为 `max-w-chat-content` 工具类；`composer-dock-height` 是运行时令牌，由 `ChatComposerBar` 的 ResizeObserver 把 Composer 实际高度写入聊天列容器，Transcript 底部预留与尾部渐隐按它取值，聊天页之外保持 0px。
 - 页面留白：`page-pad` 用于横向留白，`page-pad-y` 用于纵向节奏；`card-pad` 用于卡片内边距，三者均随 `space-scale` 缩放。
 - 控件高度：`control-h-sm`、`control-h-md`、`control-h-lg` 固定三档控件高度，`nav-row-h` 约束导航行高。
 - 图标刻度：四档语义尺寸 `xs`、`sm`、`md`、`lg` 分别对应 12、14、16、20 像素，由 `src/lib/ui/icons/sizes.ts` 定义；图标与图标按钮默认接受语义名，仅画布等运行期测量场景才写像素数字。
@@ -35,7 +35,7 @@
 - 阴影：`shadow-card` 用于内容卡，`shadow-frost` 用于固定铬与毛玻璃，`shadow-island` 用于常驻工作台面板（侧栏、编辑区、终端），`shadow-popover` 用于瞬时浮层。所有阴影共用 `shadow-tint` 作为投影色，避免各档阴影色相不一致。
 - 表面工具类：`surface` 用于内容卡（背景、边框、圆角、`shadow-card`），`surface-island` 用于常驻工作台面板，`surface-float` 用于瞬时浮层。组件不得再手写 `rounded-lg border border-border bg-card` 这类组合。
 - 微型原子：`Chip`（类名构造函数 `chipClass`，含常规、警告、危险三种语气与等宽开关）承载状态类微型标记，`Kbd`（`kbdClass`）承载键位提示；调用点不得再手写细边框加极小字号的组合或裸键帽元素。
-- 动效时长：`motion-pop`、`motion-panel`、`motion-toast` 分别统一浮层弹出、面板进入与提示进入的时长；减少动效偏好下全部降级为瞬时。
+- 动效时长：速度阶梯三档 `motion-fast`（150ms）、`motion-normal`（200ms）、`motion-slow`（300ms）；语义名 `motion-pop`、`motion-panel`、`motion-toast` 分别映射 fast/normal/slow，统一浮层弹出、面板进入与提示进入的节奏。时长与主题无关，单一 `:root` 值同时服务明暗两套主题。缓动约定：进入动画 ease-out（位移变换优先 `ease-out-expo`，纯淡入用 `ease-standard`），退出动画 ease-in；循环动画（脉冲点、骨架屏）不取三档，保留各自周期。减少动效偏好下全部经 0.01ms 钳制降级为瞬时。
 
 ## 层级与差异色
 

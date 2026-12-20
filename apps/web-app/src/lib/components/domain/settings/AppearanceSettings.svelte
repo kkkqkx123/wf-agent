@@ -119,14 +119,7 @@
 
 <div class="space-y-3">
 	<Card title={t('page.settings.theme')} description={t('page.settings.themeDesc')}>
-		<Select
-			value={preferences.theme}
-			options={THEME_OPTIONS}
-			placeholder={t('page.settings.theme')}
-			class="w-56"
-			onchange={(value) => preferences.setTheme(value as ThemeMode)}
-		/>
-		<div class="mt-3 flex flex-wrap gap-2">
+		<div class="flex flex-wrap gap-2">
 			{#each THEME_OPTIONS as option (option.value)}
 				<Button
 					variant={preferences.theme === option.value ? 'secondary' : 'outline'}

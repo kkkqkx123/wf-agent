@@ -350,38 +350,33 @@
 
 			<Card title={t('page.events.runtimeOperations')} class="mt-3">
 				<div class="flex flex-wrap gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() => toasts.info(t('page.events.storageDiagnosticsQueued'))}
-					>
-						<Icon name="database" size="sm" />
-						{t('page.events.storageDiagnostics')}
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() => toasts.info(t('page.events.systemDiagnosticsQueued'))}
-					>
-						<Icon name="gauge" size="sm" />
-						{t('page.events.systemDiagnostics')}
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() => toasts.info(t('page.events.metricsSnapshotQueued'))}
-					>
-						<Icon name="chart" size="sm" />
-						{t('page.events.metricsSnapshot')}
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() => toasts.warning(t('page.events.expiryCleanupConfirm'))}
-					>
-						<Icon name="clock" size="sm" />
-						{t('page.events.cleanExpired')}
-					</Button>
+					<!-- These operations have no backend endpoints yet. The disabled
+						state of the shared button blocks pointer events, so the
+						explanation lives on the wrapper span instead. -->
+					<span title={t('page.events.operationsUnavailable')}>
+						<Button variant="outline" size="sm" disabled>
+							<Icon name="database" size="sm" />
+							{t('page.events.storageDiagnostics')}
+						</Button>
+					</span>
+					<span title={t('page.events.operationsUnavailable')}>
+						<Button variant="outline" size="sm" disabled>
+							<Icon name="gauge" size="sm" />
+							{t('page.events.systemDiagnostics')}
+						</Button>
+					</span>
+					<span title={t('page.events.operationsUnavailable')}>
+						<Button variant="outline" size="sm" disabled>
+							<Icon name="chart" size="sm" />
+							{t('page.events.metricsSnapshot')}
+						</Button>
+					</span>
+					<span title={t('page.events.operationsUnavailable')}>
+						<Button variant="outline" size="sm" disabled>
+							<Icon name="clock" size="sm" />
+							{t('page.events.cleanExpired')}
+						</Button>
+					</span>
 				</div>
 			</Card>
 		{/if}

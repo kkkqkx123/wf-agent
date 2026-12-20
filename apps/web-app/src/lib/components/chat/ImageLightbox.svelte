@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import { trapFocus } from '#lib/ui/focus-trap';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -11,6 +12,15 @@
 	let { src, alt = '', onclose }: Props = $props();
 
 	let failed = $state(false);
+	let overlay: HTMLDivElement | null = $state(null);
+
+	// The lightbox keeps native Tab cycling inside itself and hands focus
+	// back to the opener when it closes.
+	$effect(() => {
+		if (!src || !overlay) return;
+		const trap = trapFocus(overlay);
+		return () => trap.destroy();
+	});
 
 	$effect(() => {
 		void src;
@@ -36,7 +46,11 @@
 <svelte:window {onkeydown} />
 
 {#if src}
-	<div class="fixed inset-0 z-overlay flex items-center justify-center p-4" role="presentation">
+	<div
+		bind:this={overlay}
+		class="fixed inset-0 z-overlay flex items-center justify-center p-4"
+		role="presentation"
+	>
 		<button
 			type="button"
 			aria-label={t('common.closeDialog')}

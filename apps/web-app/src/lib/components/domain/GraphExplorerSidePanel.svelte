@@ -229,7 +229,7 @@
 							variant="outline"
 							size="sm"
 							disabled
-							title={t('domain.graph.noDefinitionPanel')}
+							disabledReason={t('domain.graph.noDefinitionPanel')}
 						>
 							{t('domain.graph.locateInDefinition')}
 						</Button>

@@ -27,11 +27,17 @@
 	// Server controls stay disabled until the backend document arrives.
 	const serverUnreachable = $derived(!behavior.loaded && behavior.error !== null);
 
+	// Export mirrors the full persisted preferences document so a backup
+	// restores every user-visible local setting; see preferences.svelte.ts
+	// for the canonical field list.
 	function exportBackup(): void {
 		const backup: SettingsBackup = {
 			version: 1,
 			preferences: {
 				theme: preferences.theme,
+				themePreset: preferences.themePreset,
+				accent: preferences.accent,
+				customTheme: preferences.customTheme,
 				density: preferences.density,
 				fontSize: preferences.fontSize,
 				sidebarCollapsed: preferences.sidebarCollapsed,
@@ -39,9 +45,18 @@
 				inspectorWidth: preferences.inspectorWidth,
 				inspectorPinned: preferences.inspectorPinned,
 				minimapMode: preferences.minimapMode,
+				executionFloatExpanded: preferences.executionFloatExpanded,
+				executionFloatHidden: preferences.executionFloatHidden,
+				executionFloatLegend: preferences.executionFloatLegend,
+				executionFloatSize: preferences.executionFloatSize,
+				editorFontSize: preferences.editorFontSize,
+				editorWordWrap: preferences.editorWordWrap,
 				toolOutputPreviews: preferences.toolOutputPreviews,
 				toolOutputDetail: preferences.toolOutputDetail,
 				reasoningVisible: preferences.reasoningVisible,
+				recapEnabled: preferences.recapEnabled,
+				autoTitleMode: preferences.autoTitleMode,
+				titleModel: preferences.titleModel,
 				chatExecutionType: preferences.chatExecutionType,
 			},
 			shortcuts: shortcutOverrides(),

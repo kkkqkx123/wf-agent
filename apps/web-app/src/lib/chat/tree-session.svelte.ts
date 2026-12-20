@@ -139,6 +139,10 @@ export class TreeSessionStore {
 	private loadToken = 0;
 	private refreshQueued = false;
 	private reconnectAttempt = 0;
+	/** `Retry-After` wait hint from the last failed handshake, consumed by
+	 * the next reconnect so a rate-limited client waits what the server
+	 * asked for instead of the plain backoff curve. */
+	private retryHintMs: number | null = null;
 	/** Version of the snapshot the tree is currently built from. */
 	private loadedVersion = 0;
 
@@ -325,7 +329,8 @@ export class TreeSessionStore {
 		).finally(() => {
 			if (controller.signal.aborted || this.sessionId !== sessionId) return;
 			this.streamState = 'reconnecting';
-			const delay = reconnectDelay(this.reconnectAttempt);
+			const delay = reconnectDelay(this.reconnectAttempt, Math.random, this.retryHintMs);
+			this.retryHintMs = null;
 			this.reconnectAttempt += 1;
 			this.reconnectTimer = setTimeout(() => {
 				this.reconnectTimer = null;
@@ -457,6 +462,7 @@ export class TreeSessionStore {
 				break;
 			case 'error':
 				this.error = event.message;
+				this.retryHintMs = event.retryAfterMs;
 				break;
 		}
 	}

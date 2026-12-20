@@ -11,6 +11,7 @@
 
 use wf_types::events::{BaseEvent, EventType};
 use wf_types::llm::TokenUsageStats;
+use wf_types::tool::ToolExecutionResult;
 use wf_types::Metadata;
 
 use super::query::DirtyList;
@@ -120,6 +121,11 @@ pub fn turn_usage(
 }
 
 /// One allow-listed tool executed during a read-only tool round.
+///
+/// `parameters` and the result fields (inline output, error text, duration
+/// in milliseconds, truncation marker) let subscribers render the full
+/// call instead of its name only. The server-local spill pointer never
+/// crosses the API boundary, so a truncated result carries the marker only.
 pub fn turn_tool(
     ctx: &ApiContext,
     session_id: &str,
@@ -127,19 +133,32 @@ pub fn turn_tool(
     node_id: &str,
     tool_name: &str,
     call_id: &str,
-    success: bool,
+    parameters: &serde_json::Value,
+    result: &ToolExecutionResult,
 ) {
+    let mut pairs = vec![
+        ("turn_id", serde_json::json!(turn_id)),
+        ("node_id", serde_json::json!(node_id)),
+        ("tool_name", serde_json::json!(tool_name)),
+        ("call_id", serde_json::json!(call_id)),
+        ("success", serde_json::json!(result.success)),
+        ("input", parameters.clone()),
+        ("duration_ms", serde_json::json!(result.execution_time)),
+    ];
+    if let Some(output) = &result.result {
+        pairs.push(("output", output.clone()));
+    }
+    if let Some(error) = &result.error {
+        pairs.push(("error", serde_json::json!(error)));
+    }
+    if result.spill.is_truncated() {
+        pairs.push(("truncated", serde_json::json!(true)));
+    }
     publish(
         ctx,
         EventType::ConversationTurnTool,
         session_id,
-        metadata(vec![
-            ("turn_id", serde_json::json!(turn_id)),
-            ("node_id", serde_json::json!(node_id)),
-            ("tool_name", serde_json::json!(tool_name)),
-            ("call_id", serde_json::json!(call_id)),
-            ("success", serde_json::json!(success)),
-        ]),
+        metadata(pairs),
     );
 }
 

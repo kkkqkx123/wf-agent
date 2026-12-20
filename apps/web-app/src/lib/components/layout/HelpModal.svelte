@@ -47,14 +47,15 @@
 	]);
 
 	// Canvas entries live in the shared shortcut catalog, so their labels
-	// stay as-is instead of being duplicated as layout.* keys.
+	// stay as-is instead of being duplicated as layout.* keys. Keycaps go
+	// through the shared formatter so every section renders platform keys.
 	const canvasShortcuts: Shortcut[] = CANVAS_SHORTCUT_HELP.map((entry) => ({
-		keys: entry.keys,
+		keys: formatShortcut(entry.keys),
 		action: entry.action,
 	}));
 
 	const ideShortcuts: Shortcut[] = IDE_SHORTCUT_HELP.map((entry) => ({
-		keys: entry.keys,
+		keys: formatShortcut(entry.keys),
 		action: entry.action,
 	}));
 

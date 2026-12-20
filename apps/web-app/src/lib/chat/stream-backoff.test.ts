@@ -29,4 +29,21 @@ describe('reconnectDelay', () => {
 	it('treats a negative attempt as the first retry', () => {
 		expect(reconnectDelay(-1, middle)).toBe(RECONNECT_BASE_MS);
 	});
+
+	it('honors a server retry hint over the backoff curve', () => {
+		expect(reconnectDelay(6, middle, 9000)).toBe(9000);
+		// The hint wins even when the curve would wait longer.
+		expect(reconnectDelay(64, middle, 5000)).toBe(5000);
+	});
+
+	it('clamps a server hint to the base delay and the cap', () => {
+		expect(reconnectDelay(0, middle, 100)).toBe(RECONNECT_BASE_MS);
+		expect(reconnectDelay(0, middle, 600_000)).toBe(RECONNECT_MAX_MS);
+	});
+
+	it('ignores absent or malformed server hints', () => {
+		expect(reconnectDelay(0, middle, null)).toBe(RECONNECT_BASE_MS);
+		expect(reconnectDelay(0, middle, undefined)).toBe(RECONNECT_BASE_MS);
+		expect(reconnectDelay(0, middle, Number.NaN)).toBe(RECONNECT_BASE_MS);
+	});
 });

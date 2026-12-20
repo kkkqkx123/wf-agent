@@ -43,6 +43,9 @@ pub struct ReadonlyTurnOutcome {
 pub struct ReadonlyToolExecution {
     pub tool_call_id: String,
     pub tool_name: String,
+    /// Model-supplied arguments of the call, published on the `turn.tool`
+    /// frame so subscribers can render the full call, not just its name.
+    pub parameters: serde_json::Value,
     pub result: ToolExecutionResult,
 }
 
@@ -117,6 +120,7 @@ pub async fn generate_readonly_turn(
         executions.push(ReadonlyToolExecution {
             tool_call_id: execution.tool_call_id,
             tool_name: execution.tool_name,
+            parameters: execution.parameters,
             result: execution.result,
         });
     }
@@ -289,6 +293,10 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.executions.len(), 1);
         assert_eq!(outcome.executions[0].tool_name, "echo_tool");
+        assert_eq!(
+            outcome.executions[0].parameters,
+            serde_json::json!({"key": "value"})
+        );
         // assistant tool_calls + one tool result.
         assert_eq!(outcome.trace.len(), 2);
         assert_eq!(outcome.trace[1].role, MessageRole::Tool);

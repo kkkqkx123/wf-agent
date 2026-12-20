@@ -12,6 +12,7 @@
 		setShortcutOverride,
 		validateShortcut,
 	} from '#lib/shortcuts/registry';
+	import { formatShortcut } from '#lib/shortcuts/display';
 	import { t } from '#lib/i18n';
 
 	interface Row {
@@ -116,8 +117,10 @@
 					{#if recordingId === row.id}
 						<Kbd class="animate-pulse">{t('layout.shortcuts.recording')}</Kbd>
 					{:else}
+						<!-- Display only: platform formatting never touches the stored
+							binding, which stays the raw catalog string for comparison. -->
 						<Kbd class={row.disabled ? 'opacity-50' : ''}>
-							{row.disabled ? t('layout.shortcuts.disabled') : row.keys}
+							{row.disabled ? t('layout.shortcuts.disabled') : formatShortcut(row.keys)}
 						</Kbd>
 					{/if}
 					<Button size="sm" variant="outline" onclick={() => startRecording(row.id)}>

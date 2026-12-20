@@ -1,12 +1,14 @@
 <script lang="ts">
 	import Icon from '#lib/ui/icons/Icon.svelte';
+	import ToolCallCard from '#lib/components/domain/ToolCallCard.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
-	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import ReasoningBlock from '#lib/components/chat/ReasoningBlock.svelte';
 	import StreamMarkdown from '#lib/components/chat/LazyStreamMarkdown.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { t } from '#lib/i18n';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
+	import type { ToolCallEntry } from '#lib/types/models';
+	import type { TreeTurnTool } from '#lib/services/conversation-tree';
 
 	/** Live tail of a tree turn: the answer streams under the previewed node,
 	 * so it renders below the projected path instead of inside it. */
@@ -18,6 +20,37 @@
 
 	const tree = $derived(controller.tree);
 	const outcome = $derived(tree.lastOutcome);
+
+	/** Serialize an optional wire payload into the card's text field;
+	 * absent detail fields (older servers) collapse to an empty body. */
+	function payloadText(value: unknown): string {
+		if (value === undefined || value === null) return '';
+		if (typeof value === 'string') return value;
+		try {
+			return JSON.stringify(value, null, 2);
+		} catch {
+			return String(value);
+		}
+	}
+
+	/** Lift a tree tool frame into the shared card entry shape. The card
+	 * owns preview, expansion, copy and duration rendering; no spill fetch
+	 * happens here because tree frames never carry a spill ref. */
+	function toEntry(tool: TreeTurnTool): ToolCallEntry {
+		return {
+			id: tool.callId,
+			name: tool.toolName,
+			kind: '',
+			status: tool.success ? 'completed' : 'failed',
+			startedAt: '',
+			durationMs: tool.durationMs ?? 0,
+			input: payloadText(tool.input),
+			output: payloadText(tool.output),
+			error: tool.error,
+			truncated: tool.truncated,
+			nodeId: tool.nodeId,
+		};
+	}
 </script>
 
 {#if tree.inflight || tree.busy}
@@ -51,14 +84,7 @@
 {#if tree.tools.length > 0}
 	<div class="mt-2 flex flex-col gap-1">
 		{#each tree.tools as tool (tool.callId)}
-			<!-- Tree turn.tool frames carry only the name and the success flag:
-				no input, output or duration exists to expand into a full card. -->
-			<div class="surface flex items-center gap-2 px-3 py-2">
-				<StatusBadge status={tool.success ? 'completed' : 'failed'} size="sm" />
-				<span class="min-w-0 flex-1 truncate font-mono text-caption text-foreground">
-					{tool.toolName}
-				</span>
-			</div>
+			<ToolCallCard entry={toEntry(tool)} />
 		{/each}
 	</div>
 {/if}

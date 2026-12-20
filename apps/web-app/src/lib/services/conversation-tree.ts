@@ -514,9 +514,21 @@ export interface TreeTurnTool {
 	toolName: string;
 	callId: string;
 	success: boolean;
+	/** Model-supplied arguments of the call; absent on older server frames. */
+	input?: unknown;
+	/** Inline tool result payload; absent on older server frames. */
+	output?: unknown;
+	/** Failure text for a failed call. */
+	error?: string;
+	/** Wall-clock execution duration in milliseconds. */
+	durationMs?: number;
+	/** Whether the inline result was cut by the overflow policy. */
+	truncated?: boolean;
 }
 
-/** Decode a `turn.tool` frame; malformed frames are dropped. */
+/** Decode a `turn.tool` frame; malformed frames are dropped. The detail
+ * fields (input, output, duration) are optional so frames from servers
+ * that only carry the five base fields still decode. */
 export function decodeTreeTurnTool(data: unknown): TreeTurnTool | null {
 	if (typeof data !== 'object' || data === null) return null;
 	const frame = data as Record<string, unknown>;
@@ -530,13 +542,21 @@ export function decodeTreeTurnTool(data: unknown): TreeTurnTool | null {
 	) {
 		return null;
 	}
-	return {
+	const tool: TreeTurnTool = {
 		turnId: turn_id,
 		nodeId: node_id,
 		toolName: tool_name,
 		callId: call_id,
 		success,
 	};
+	if (frame.input !== undefined) tool.input = frame.input;
+	if (frame.output !== undefined) tool.output = frame.output;
+	if (typeof frame.error === 'string') tool.error = frame.error;
+	if (typeof frame.duration_ms === 'number' && Number.isFinite(frame.duration_ms)) {
+		tool.durationMs = Math.max(0, frame.duration_ms);
+	}
+	if (frame.truncated === true) tool.truncated = true;
+	return tool;
 }
 
 /** A decoded stream frame of one tree session. */
@@ -569,7 +589,13 @@ export type TreeEvent =
 	| { kind: 'step.started'; jobId: string; mode: string; plan: string[] }
 	| { kind: 'step.progress'; jobId: string; done: number; total: number; nodeId?: string }
 	| { kind: 'step.completed'; jobId: string; reason: string }
-	| { kind: 'error'; message: string };
+	| {
+			kind: 'error';
+			message: string;
+			/** Server wait hint from a rejected handshake (`Retry-After`),
+			 * in milliseconds; null when the failure carried no hint. */
+			retryAfterMs: number | null;
+	  };
 
 function text(value: unknown): string {
 	return typeof value === 'string' ? value : '';
@@ -705,14 +731,25 @@ export function decodeTreeEvent(event: string, raw: unknown): TreeEvent | null {
 						reason: text(data.reason),
 					}
 				: null;
-		case 'session.error':
+		case 'session.error': {
+			// The failure object is the local StreamFailure, not a wire frame;
+			// keep its wait hint so the reconnect pacing can honor it.
+			const failure = (typeof raw === 'object' && raw !== null ? raw : {}) as {
+				message?: unknown;
+				retryAfterMs?: unknown;
+			};
 			return {
 				kind: 'error',
 				message:
-					typeof raw === 'object' && raw !== null && 'message' in raw
-						? text((raw as { message?: unknown }).message)
+					typeof failure.message === 'string'
+						? failure.message
 						: 'Tree session stream failed',
+				retryAfterMs:
+					typeof failure.retryAfterMs === 'number' && Number.isFinite(failure.retryAfterMs)
+						? failure.retryAfterMs
+						: null,
 			};
+		}
 		default:
 			return null;
 	}

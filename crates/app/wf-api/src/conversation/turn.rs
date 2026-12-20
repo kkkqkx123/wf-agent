@@ -674,7 +674,8 @@ async fn generate_readonly_answer(
             node_id,
             &execution.tool_name,
             &execution.tool_call_id,
-            execution.result.success,
+            &execution.parameters,
+            &execution.result,
         );
     }
 

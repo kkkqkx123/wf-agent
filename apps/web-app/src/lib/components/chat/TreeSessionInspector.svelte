@@ -6,6 +6,7 @@
 	import Select from '#lib/ui/components/Select.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { t } from '#lib/i18n';
+	import { formatDuration } from '#lib/utils/format';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
 	import type { TreeNodeView, TreePoolView } from '#lib/services/conversation-tree';
 
@@ -369,6 +370,11 @@
 					<li class="flex items-center gap-2">
 						<Icon name="terminal" size="xs" class="text-muted-foreground" />
 						<span class="truncate">{tool.toolName}</span>
+						{#if tool.durationMs !== undefined}
+							<span class="shrink-0 tabular-nums text-micro text-muted-foreground">
+								{formatDuration(tool.durationMs)}
+							</span>
+						{/if}
 						<span class={tool.success ? 'text-success' : 'text-destructive'}>
 							{tool.success ? t('chat.treeInspector.okBadge') : t('chat.treeInspector.failedBadge')}
 						</span>

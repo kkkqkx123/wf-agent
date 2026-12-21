@@ -27,9 +27,17 @@
 		controller: ChatSessionController;
 		fullscreen?: boolean;
 		onToggleFullscreen?: () => void;
+		externalDrop?: File[] | null;
+		onexternalDropConsumed?: () => void;
 	}
 
-	let { controller, fullscreen = $bindable(false), onToggleFullscreen }: Props = $props();
+	let {
+		controller,
+		fullscreen = $bindable(false),
+		onToggleFullscreen,
+		externalDrop = null,
+		onexternalDropConsumed,
+	}: Props = $props();
 
 	const selectedId = $derived(controller.selectedId);
 	const locale = $derived(getLocale());
@@ -208,6 +216,8 @@
 				onSuggestionSelect={(suggestion) => {
 					pendingStarterId = suggestion.id ?? null;
 				}}
+				{externalDrop}
+				{onexternalDropConsumed}
 			/>
 		</div>
 	</div>

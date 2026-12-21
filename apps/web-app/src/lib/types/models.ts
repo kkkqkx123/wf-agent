@@ -773,6 +773,14 @@ export interface MessageAttachment {
 	originalChars?: number;
 }
 
+/** One folded paste body kept beside the draft text behind its label. */
+export interface PastedPart {
+	/** One-based numbering shared with the visible `[Pasted N ...]` label. */
+	index: number;
+	label: string;
+	body: string;
+}
+
 /** Render detail hint for one staged image; absent means provider default. */
 export type ImageDetail = 'auto' | 'low' | 'high' | 'original';
 

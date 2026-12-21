@@ -392,8 +392,8 @@ impl InteractiveController {
         if normalized.is_empty() {
             return false;
         }
-        if let Some(specs) = Self::paste_image_specs(&normalized) {
-            let notice = self.stage_tui_images(&specs);
+        if let Some(specs) = wf_cli_shared::paste_paths::paste_path_specs(&normalized) {
+            let notice = self.stage_tui_pasted_paths(&specs);
             self.footer.show_notice(notice);
             return true;
         }

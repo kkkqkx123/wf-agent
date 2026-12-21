@@ -234,6 +234,7 @@ impl Composer {
         self.leave_browsing();
         self.suppressed = false;
         self.prefer_col = None;
+        self.cursor = self.snap_outside_placeholders(self.cursor);
         self.buf.insert(self.cursor, c);
         self.cursor += c.len_utf8();
     }
@@ -250,6 +251,7 @@ impl Composer {
         self.leave_browsing();
         self.suppressed = false;
         self.prefer_col = None;
+        self.cursor = self.snap_outside_placeholders(self.cursor);
         self.buf.insert_str(self.cursor, text);
         self.cursor += text.len();
     }
@@ -458,6 +460,13 @@ impl Composer {
 
     fn step_left(&mut self) {
         self.prefer_col = None;
+        if let Some(span) = parse_attachments(&self.buf)
+            .into_iter()
+            .find(|span| span.range.start < self.cursor && self.cursor <= span.range.end)
+        {
+            self.cursor = span.range.start;
+            return;
+        }
         if let Some((len, _)) = self.grapheme_before() {
             self.cursor -= len;
         }
@@ -471,6 +480,13 @@ impl Composer {
 
     fn step_right(&mut self) {
         self.prefer_col = None;
+        if let Some(span) = parse_attachments(&self.buf)
+            .into_iter()
+            .find(|span| span.range.start <= self.cursor && self.cursor < span.range.end)
+        {
+            self.cursor = span.range.end;
+            return;
+        }
         if let Some((len, _)) = self.grapheme_after() {
             self.cursor += len;
         }
@@ -506,10 +522,39 @@ impl Composer {
         self.selection_range().is_some()
     }
 
-    /// Selected text, empty when there is no selection.
+    /// Byte range expanded so every placeholder the raw selection touches
+    /// is included whole instead of being cut at an arbitrary character.
+    fn atomic_range(&self, range: Range<usize>) -> Range<usize> {
+        let mut lo = range.start.min(self.buf.len());
+        let mut hi = range.end.min(self.buf.len());
+        for span in parse_attachments(&self.buf) {
+            if span.range.start < hi && span.range.end > lo {
+                lo = lo.min(span.range.start);
+                hi = hi.max(span.range.end);
+            }
+        }
+        lo..hi
+    }
+
+    /// Whether a byte offset falls strictly inside a placeholder label.
+    fn snap_outside_placeholders(&self, byte: usize) -> usize {
+        let at = byte.min(self.buf.len());
+        for span in parse_attachments(&self.buf) {
+            if at > span.range.start && at < span.range.end {
+                return span.range.end;
+            }
+        }
+        at
+    }
+
+    /// Selected text, empty when there is no selection. A selection that
+    /// touches a staged placeholder expands to cover the whole label.
     pub fn selected_text(&self) -> String {
         match self.selection_range() {
-            Some(range) => self.buf[range].to_string(),
+            Some(range) => {
+                let range = self.atomic_range(range);
+                self.buf[range].to_string()
+            }
             None => String::new(),
         }
     }
@@ -594,6 +639,7 @@ impl Composer {
         let Some(range) = self.selection_range() else {
             return false;
         };
+        let range = self.atomic_range(range);
         self.buf.drain(range.clone());
         self.cursor = range.start;
         self.anchor = None;
@@ -607,7 +653,10 @@ impl Composer {
         if text.is_empty() {
             return None;
         }
-        self.delete_selection();
+        let removed = self.delete_selection();
+        if !removed {
+            return None;
+        }
         self.kill_buffer = text.clone();
         self.suppressed = true;
         Some(text)
@@ -1085,7 +1134,8 @@ impl Composer {
         let current_col = self.buf[rows[idx].start..self.cursor].width() as u16;
         let goal = self.prefer_col.unwrap_or(current_col);
         let target = &rows[idx - 1];
-        self.cursor = Self::byte_for_column(&self.buf, target, goal);
+        let next = Self::byte_for_column(&self.buf, target, goal);
+        self.cursor = self.snap_outside_placeholders(next);
         self.prefer_col = Some(goal);
         self.scroll_x.set(0);
         true
@@ -1105,7 +1155,8 @@ impl Composer {
         let current_col = self.buf[rows[idx].start..self.cursor].width() as u16;
         let goal = self.prefer_col.unwrap_or(current_col);
         let target = &rows[idx + 1];
-        self.cursor = Self::byte_for_column(&self.buf, target, goal);
+        let next = Self::byte_for_column(&self.buf, target, goal);
+        self.cursor = self.snap_outside_placeholders(next);
         self.prefer_col = Some(goal);
         self.scroll_x.set(0);
         true
@@ -1397,6 +1448,41 @@ impl Composer {
         self.cursor += insert.len();
     }
 
+    /// Remove a malformed placeholder fragment beginning at `prefix` (an
+    /// unclosed label left behind by external edits), bounded to its closing
+    /// bracket or a short window so unrelated text is never swept away.
+    pub fn remove_dangling_prefix(&mut self, prefix: &str) -> bool {
+        let Some(pos) = self.buf.find(prefix) else {
+            return false;
+        };
+        let after = pos + prefix.len();
+        let end = if let Some(offset) = self.buf[after..].find(']') {
+            after + offset + 1
+        } else if let Some(offset) = self.buf[after..].find('\n') {
+            after + offset
+        } else {
+            let mut bound = (after + 128).min(self.buf.len());
+            while bound > after && !self.buf.is_char_boundary(bound) {
+                bound -= 1;
+            }
+            bound
+        };
+        let mut end = end;
+        if self.buf[end..].starts_with(' ') {
+            end += 1;
+        }
+        self.buf.drain(pos..end);
+        if self.cursor > end {
+            self.cursor -= end - pos;
+        } else if self.cursor > pos {
+            self.cursor = pos;
+        }
+        self.anchor = None;
+        self.scroll_x.set(0);
+        self.prefer_col = None;
+        true
+    }
+
     /// Remove every occurrence of `labels` from the buffer, collapsing a
     /// following space when present so clearing a stage leaves no gaps.
     pub fn remove_attachment_labels(&mut self, labels: &[String]) {
@@ -1653,7 +1739,7 @@ impl Composer {
     /// Returns whether the cursor moved.
     pub fn set_cursor(&mut self, byte: usize) -> bool {
         self.anchor = None;
-        let snapped = self.snap_to_boundary(byte);
+        let snapped = self.snap_outside_placeholders(self.snap_to_boundary(byte));
         if snapped == self.cursor {
             return false;
         }
@@ -2408,6 +2494,41 @@ mod tests {
         assert_eq!(c.content(), "hello ");
         assert!(c.yank());
         assert_eq!(c.content(), "hello world");
+    }
+
+    #[test]
+    fn pasted_placeholder_backspace_removes_the_whole_label() {
+        let label = "[Pasted 1 ~3 lines | hello… …world]";
+        let mut c = Composer::new();
+        c.set_text(&format!("{label} tail"));
+        c.set_cursor(label.len());
+        c.backspace();
+        assert_eq!(c.content(), "tail");
+        assert_eq!(c.cursor(), 0);
+    }
+
+    #[test]
+    fn pasted_placeholder_is_skipped_by_cursor_movement() {
+        let label = "[Pasted 1 ~3 lines | hello… …world]";
+        let mut c = Composer::new();
+        c.set_text(&format!("{label} tail"));
+        c.home();
+        c.move_right();
+        assert_eq!(c.cursor(), label.len());
+        c.move_left();
+        assert_eq!(c.cursor(), 0);
+        assert_eq!(c.content(), format!("{label} tail"));
+    }
+
+    #[test]
+    fn selection_touching_a_pasted_placeholder_expands_to_the_whole_label() {
+        let label = "[Pasted 1 ~3 lines | hello… …world]";
+        let mut c = Composer::new();
+        c.set_text(&format!("{label} tail"));
+        c.select_range(3, 8);
+        assert_eq!(c.selected_text(), label);
+        assert!(c.delete_selection());
+        assert_eq!(c.content(), " tail");
     }
 
     #[test]

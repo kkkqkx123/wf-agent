@@ -184,12 +184,51 @@ pub fn sanitize_pasted_text(text: &str) -> String {
     out
 }
 
-/// Placeholder label for a collapsed paste body: carries both the
-/// unique index frontends key their side table by and the line count
-/// so the folded size is visible without expanding.
+/// Preview characters sampled from each end of a collapsed paste body.
+const PASTED_PREVIEW_CHARS: usize = 10;
+/// Hard cap on the rendered preview so a pathological body cannot widen
+/// the placeholder past a readable label.
+const PASTED_PREVIEW_MAX_CHARS: usize = 64;
+
+/// Single-line, bracket-safe preview for a folded paste body. Long bodies
+/// show both ends separated by ellipses so the user can confirm the copied
+/// span without expanding; short bodies show their collapsed text once.
+pub fn pasted_preview(body: &str) -> Option<String> {
+    let normalized: String = body
+        .chars()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            c if c.is_control() => ' ',
+            _ => c,
+        })
+        .collect();
+    let collapsed = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = collapsed.chars().collect();
+    let preview = if chars.len() <= PASTED_PREVIEW_CHARS * 2 {
+        collapsed
+    } else {
+        let head: String = chars[..PASTED_PREVIEW_CHARS].iter().collect();
+        let tail: String = chars[chars.len() - PASTED_PREVIEW_CHARS..]
+            .iter()
+            .collect();
+        format!("{head}… …{tail}")
+    };
+    Some(preview.chars().take(PASTED_PREVIEW_MAX_CHARS).collect())
+}
+
+/// Placeholder label for a collapsed paste body: carries the unique index
+/// frontends key their side table by, the line count and a head/tail
+/// preview so the folded content is recognizable without expanding.
 pub fn pasted_label(index: usize, body: &str) -> String {
     let lines = body.matches('\n').count() + 1;
-    format!("[Pasted {index} ~{lines} lines]")
+    match pasted_preview(body) {
+        Some(preview) => format!("[Pasted {index} ~{lines} lines | {preview}]"),
+        None => format!("[Pasted {index} ~{lines} lines]"),
+    }
 }
 
 /// Whether a paste body is large enough to fold behind a placeholder:
@@ -204,11 +243,39 @@ pub fn paste_should_collapse(text: &str) -> bool {
     trimmed.matches('\n').count() + 1 >= 3 || trimmed.chars().count() > 150
 }
 
-/// Whether pasted text is solely stageable image references: existing
-/// local image files or inline `data:image/...` URLs, one per token.
-/// Remote URLs deliberately return `None` so a pasted link stays text.
-/// Any token that fails the check rejects the whole paste.
-pub fn paste_image_specs(text: &str) -> Option<Vec<String>> {
+/// One token classified from a pasted path list, preserving paste order so
+/// the frontend can insert placeholders in the same sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PastedPathSpec {
+    Image(String),
+    File(String),
+}
+
+/// Whether a token looks like a filesystem path rather than a bare word, so
+/// pasting ordinary prose that happens to name an existing file never stages.
+fn has_path_shape(token: &str) -> bool {
+    token.starts_with('/')
+        || token.starts_with('~')
+        || token.starts_with("./")
+        || token.starts_with("../")
+        || token.contains('/')
+        || token.contains('\\')
+}
+
+/// Expand a leading `~/` against `HOME` so pasted home-relative paths stage.
+fn expand_tilde(token: &str) -> Option<String> {
+    if token == "~" {
+        return std::env::var("HOME").ok();
+    }
+    let rest = token.strip_prefix("~/")?;
+    let home = std::env::var("HOME").ok()?;
+    Some(format!("{home}/{rest}"))
+}
+
+/// Classify a pasted path body into ordered image and text-file specs.
+/// Returns `None` when any token is remote, malformed, missing or lacks a
+/// path shape, so the caller falls back to inserting plain text.
+pub fn paste_path_specs(text: &str) -> Option<Vec<PastedPathSpec>> {
     let tokens = tokenize_pasted_paths(text)?;
     if tokens.is_empty() {
         return None;
@@ -227,17 +294,40 @@ pub fn paste_image_specs(text: &str) -> Option<Vec<String>> {
             if !served {
                 return None;
             }
-            specs.push(token);
+            specs.push(PastedPathSpec::Image(token));
             continue;
         }
-        let path = std::path::Path::new(&token);
+        if !has_path_shape(&token) {
+            return None;
+        }
+        let resolved = expand_tilde(&token).unwrap_or_else(|| token.clone());
+        let path = std::path::Path::new(&resolved);
         if !path.is_file() {
             return None;
         }
-        wf_types::message::media_type_for_image_path(&token)?;
-        specs.push(token);
+        if wf_types::message::media_type_for_image_path(&resolved).is_some() {
+            specs.push(PastedPathSpec::Image(resolved));
+        } else {
+            specs.push(PastedPathSpec::File(resolved));
+        }
     }
     Some(specs)
+}
+
+/// Whether pasted text is solely stageable image references: existing
+/// local image files or inline `data:image/...` URLs, one per token.
+/// Remote URLs deliberately return `None` so a pasted link stays text.
+/// Any token that fails the check rejects the whole paste.
+pub fn paste_image_specs(text: &str) -> Option<Vec<String>> {
+    let specs = paste_path_specs(text)?;
+    let mut images = Vec::with_capacity(specs.len());
+    for spec in specs {
+        match spec {
+            PastedPathSpec::Image(spec) => images.push(spec),
+            PastedPathSpec::File(_) => return None,
+        }
+    }
+    (!images.is_empty()).then_some(images)
 }
 
 #[cfg(test)]
@@ -304,6 +394,35 @@ mod tests {
     }
 
     #[test]
+    fn path_specs_classify_images_and_text_files_in_order() {
+        let image = temp_image("mixed.png");
+        let text = std::env::temp_dir().join(format!(
+            "wf-paste-paths-{}-note.txt",
+            std::process::id()
+        ));
+        std::fs::write(&text, b"hello").expect("write temp text");
+        let quoted = format!(
+            "\"{}\" \"{}\"",
+            image.display(),
+            text.display()
+        );
+        let specs = paste_path_specs(&quoted).expect("specs");
+        assert_eq!(
+            specs,
+            vec![
+                PastedPathSpec::Image(image.to_string_lossy().into_owned()),
+                PastedPathSpec::File(text.to_string_lossy().into_owned()),
+            ]
+        );
+        assert_eq!(paste_image_specs(&quoted), None);
+        let _ = std::fs::remove_file(&image);
+        let _ = std::fs::remove_file(&text);
+        // A bare word naming an existing file must not stage.
+        let bare = "README";
+        assert_eq!(paste_path_specs(bare), None);
+    }
+
+    #[test]
     fn sanitize_strips_ansi_and_controls_but_keeps_newlines_and_tabs() {
         assert_eq!(
             sanitize_pasted_text("\u{1b}[31mred\u{1b}[0m\r\nplain\ttab"),
@@ -318,8 +437,30 @@ mod tests {
     }
 
     #[test]
-    fn pasted_label_carries_index_and_line_count() {
-        assert_eq!(pasted_label(2, "one\ntwo\nthree"), "[Pasted 2 ~3 lines]");
-        assert_eq!(pasted_label(1, "single"), "[Pasted 1 ~1 lines]");
+    fn pasted_label_carries_index_count_and_preview() {
+        assert_eq!(
+            pasted_label(2, "one\ntwo\nthree"),
+            "[Pasted 2 ~3 lines | one two three]"
+        );
+        assert_eq!(pasted_label(1, "single"), "[Pasted 1 ~1 lines | single]");
+    }
+
+    #[test]
+    fn pasted_preview_shows_both_ends_and_sanitizes_brackets() {
+        let body = "const alpha = 1;\nreturn alpha;";
+        let preview = pasted_preview(body).expect("preview");
+        assert!(preview.contains('…'));
+        assert_eq!(
+            pasted_preview("has [bracket]"),
+            Some("has (bracket)".to_string())
+        );
+        assert_eq!(pasted_preview(" \n\t "), None);
+        let label = pasted_label(3, body);
+        assert!(label.starts_with("[Pasted 3 ~2 lines | "));
+        let preview = label
+            .strip_prefix("[Pasted 3 ~2 lines | ")
+            .and_then(|rest| rest.strip_suffix(']'))
+            .expect("preview suffix");
+        assert!(!preview.contains('['));
     }
 }

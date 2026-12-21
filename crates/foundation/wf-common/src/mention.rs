@@ -193,8 +193,8 @@ pub fn parse_reference(token: &str) -> Option<(String, String)> {
     None
 }
 
-/// Parts of a staged `[Image N]` or `[File N]` placeholder at the start of
-/// `rest`: tag name, one-based index and byte length.
+/// Parts of a staged `[Image N]`, `[File N]` or folded paste placeholder at
+/// the start of `rest`: tag name, one-based index and byte length.
 pub fn staged_placeholder_parts(rest: &str) -> Option<(&'static str, usize, usize)> {
     for (prefix, tag) in [("[Image ", "Image"), ("[File ", "File")] {
         let Some(tail) = rest.strip_prefix(prefix) else {
@@ -216,7 +216,66 @@ pub fn staged_placeholder_parts(rest: &str) -> Option<(&'static str, usize, usiz
         }
         return Some((tag, index, prefix.len() + digits + 1));
     }
-    None
+    parse_pasted_placeholder(rest)
+}
+
+/// Parse the folded-paste shape: `[Pasted N ~L lines]` with an optional
+/// ` | preview` suffix. Preview text is single-line and bracket-free, so
+/// the closing bracket terminates the placeholder unambiguously.
+fn parse_pasted_placeholder(rest: &str) -> Option<(&'static str, usize, usize)> {
+    const PREFIX: &str = "[Pasted ";
+    const MAX_PREVIEW_CHARS: usize = 64;
+    let tail = rest.strip_prefix(PREFIX)?;
+    let digits = tail.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || digits > 6 || tail[..digits].starts_with('0') {
+        return None;
+    }
+    let index: usize = tail[..digits].parse().ok()?;
+    if index == 0 || !tail[digits..].starts_with(" ~") {
+        return None;
+    }
+    let mut cursor = digits + 2;
+    let line_digits = tail[cursor..]
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if line_digits == 0
+        || line_digits > 6
+        || tail[cursor..cursor + line_digits].starts_with('0')
+    {
+        return None;
+    }
+    let lines: usize = tail[cursor..cursor + line_digits].parse().ok()?;
+    if lines == 0 {
+        return None;
+    }
+    cursor += line_digits;
+    if !tail[cursor..].starts_with(" lines") {
+        return None;
+    }
+    cursor += " lines".len();
+    match tail[cursor..].as_bytes().first()? {
+        b']' => Some(("Pasted", index, PREFIX.len() + cursor + 1)),
+        b' ' => {
+            if !tail[cursor..].starts_with(" | ") {
+                return None;
+            }
+            cursor += " | ".len();
+            let preview = &tail[cursor..];
+            let close = preview.find(']')?;
+            let text = &preview[..close];
+            if text.is_empty()
+                || text.chars().count() > MAX_PREVIEW_CHARS
+                || text
+                    .chars()
+                    .any(|c| c == '[' || c == '\n' || c == '\r' || c.is_control())
+            {
+                return None;
+            }
+            Some(("Pasted", index, PREFIX.len() + cursor + close + 1))
+        }
+        _ => None,
+    }
 }
 
 /// Byte length of a leading staged placeholder.
@@ -436,6 +495,27 @@ mod tests {
         assert_eq!(staged_placeholder_parts("[Image 0]"), None);
         assert_eq!(staged_placeholder_parts("[Image ]"), None);
         assert_eq!(staged_placeholder_parts("[Note 1]"), None);
+    }
+
+    #[test]
+    fn pasted_placeholders_parse_with_and_without_preview() {
+        assert_eq!(
+            staged_placeholder_parts("[Pasted 2 ~3 lines] tail"),
+            Some(("Pasted", 2, 19))
+        );
+        let with_preview = "[Pasted 1 ~12 lines | head… …tail] rest";
+        assert_eq!(
+            staged_placeholder_parts(with_preview),
+            Some(("Pasted", 1, with_preview.len() - " rest".len()))
+        );
+        assert_eq!(staged_placeholder_parts("[Pasted 0 ~3 lines]"), None);
+        assert_eq!(staged_placeholder_parts("[Pasted 1 ~0 lines]"), None);
+        assert_eq!(staged_placeholder_parts("[Pasted 1 3 lines]"), None);
+        assert_eq!(staged_placeholder_parts("[Pasted 1 ~3 lines | ]"), None);
+        assert_eq!(
+            staged_placeholder_parts("[Pasted 1 ~3 lines | bad\npreview]"),
+            None
+        );
     }
 
     #[test]

@@ -19,11 +19,20 @@ import {
 	stagedDecodedBytes,
 } from '#lib/utils/image-preflight';
 import { textRuns } from '#lib/utils/mentions';
+import {
+	describePastedPart,
+	expandPastedText as expandPastedBody,
+	pasteShouldCollapse,
+	pastedLabel,
+	sanitizePastedText,
+	textChars,
+} from '#lib/chat/composer-pasted';
 import type {
 	ImageAttachment,
 	ImageDetail,
 	MessageAttachment,
 	OutgoingMessage,
+	PastedPart,
 } from '#lib/types/models';
 import { t } from '#lib/i18n';
 
@@ -59,6 +68,7 @@ export class ComposerDraft {
 	draft = $state('');
 	attachments = $state<MessageAttachment[]>([]);
 	images = $state<ImageAttachment[]>([]);
+	pastedParts = $state<PastedPart[]>([]);
 	historyIndex = $state(-1);
 	imageDetail = $state<ImageDetail | null>(loadImageDetail());
 	mediaLimits = $state<MediaLimits>(currentMediaLimits());
@@ -73,6 +83,13 @@ export class ComposerDraft {
 	#queues = new SvelteMap<string, OutgoingMessage[]>();
 
 	readonly mentionChips = $derived(textRuns(this.draft).filter((run) => run.kind !== null));
+
+	/** Registered fold chips still referenced by the draft text. */
+	readonly pastedViews = $derived(
+		this.pastedParts
+			.filter((part) => this.draft.includes(part.label))
+			.map(describePastedPart),
+	);
 
 	/** Positive when the draft references more distinct entities than the cap. */
 	readonly mentionOverLimit = $derived(
@@ -113,6 +130,7 @@ export class ComposerDraft {
 		this.draft = sessions.draft(key);
 		this.attachments = sessions.draftAttachments(key);
 		this.images = sessions.draftImages(key);
+		this.pastedParts = sessions.draftPastedParts(key);
 		this.#queues.set(key, sessions.draftQueue(key));
 	}
 
@@ -126,6 +144,7 @@ export class ComposerDraft {
 		sessions.setDraft(this.#key, this.draft);
 		sessions.setDraftAttachments(this.#key, this.attachments);
 		sessions.setDraftImages(this.#key, this.images);
+		sessions.setDraftPastedParts(this.#key, this.pastedParts);
 	}
 
 	/** Reset the editor after a send, leaving the persisted draft empty too. */
@@ -134,6 +153,7 @@ export class ComposerDraft {
 		this.draft = '';
 		this.attachments = [];
 		this.images = [];
+		this.pastedParts = [];
 		if (!this.#key) return;
 		sessions.setDraft(this.#key, '');
 		sessions.clearDraftFiles(this.#key);
@@ -177,6 +197,111 @@ export class ComposerDraft {
 	/** Offset of a token in the draft, for focusing it in place. */
 	offsetOf(token: string): number {
 		return this.draft.indexOf(token);
+	}
+
+	// ---- folded pastes ---------------------------------------------------
+
+	/** Replace the range with plain text, returning the new caret offset. */
+	insertRaw(text: string, start: number, end: number): number {
+		const lo = Math.max(0, Math.min(start, this.draft.length));
+		const hi = Math.max(lo, Math.min(end, this.draft.length));
+		this.draft = this.draft.slice(0, lo) + text + this.draft.slice(hi);
+		this.persist();
+		return lo + text.length;
+	}
+
+	/** Delete the range, returning the caret offset at its start. */
+	deleteRange(start: number, end: number): number {
+		return this.insertRaw('', start, end);
+	}
+
+	/**
+	 * Insert pasted text at a selection. Large bodies fold behind a
+	 * `[Pasted N ~L lines | preview]` label stored in the side table;
+	 * small bodies insert inline. Returns the caret offset to restore.
+	 */
+	insertPasted(raw: string, start: number, end: number): number {
+		const cleaned = sanitizePastedText(raw);
+		if (!cleaned.trim()) return start;
+		if (!pasteShouldCollapse(cleaned)) return this.insertRaw(cleaned, start, end);
+		const body = cleaned.trim();
+		const used = this.pastedParts.reduce((total, part) => total + textChars(part.body), 0);
+		if (used + textChars(body) > this.mediaLimits.attachmentTotalLimit) {
+			toasts.error(t('chat.composer.pastedOverBudget'));
+			return this.insertRaw(cleaned, start, end);
+		}
+		const index = this.pastedParts.reduce((max, part) => Math.max(max, part.index), 0) + 1;
+		const label = pastedLabel(index, body);
+		this.pastedParts = [...this.pastedParts, { index, label, body }];
+		return this.insertRaw(`${label} `, start, end);
+	}
+
+	/** Expand one folded paste back into the draft, returning its new caret. */
+	expandPasted(index: number): number | null {
+		const part = this.pastedParts.find((item) => item.index === index);
+		if (!part) return null;
+		const at = this.draft.indexOf(part.label);
+		if (at < 0) {
+			this.prunePastedParts();
+			return null;
+		}
+		this.pastedParts = this.pastedParts.filter((item) => item !== part);
+		const caret = this.insertRaw(part.body, at, at + part.label.length);
+		return caret;
+	}
+
+	/** Remove one folded paste label, dropping its body with it. */
+	removePasted(index: number): number | null {
+		const part = this.pastedParts.find((item) => item.index === index);
+		if (!part) return null;
+		const at = this.draft.indexOf(part.label);
+		this.pastedParts = this.pastedParts.filter((item) => item !== part);
+		if (at < 0) {
+			this.persist();
+			return null;
+		}
+		let end = at + part.label.length;
+		if (this.draft[end] === ' ') end += 1;
+		return this.insertRaw('', at, end);
+	}
+
+	/** Text with every registered paste label replaced by its body. */
+	expandPastedText(text: string): string {
+		return expandPastedBody(text, this.pastedParts);
+	}
+
+	/**
+	 * Drop parts whose label left the draft and remove a malformed label
+	 * fragment so the buffer never keeps half a placeholder after its body
+	 * was released.
+	 */
+	prunePastedParts(): void {
+		if (this.pastedParts.length === 0) return;
+		let text = this.draft;
+		let changed = false;
+		const kept: PastedPart[] = [];
+		for (const part of this.pastedParts) {
+			if (text.includes(part.label)) {
+				kept.push(part);
+				continue;
+			}
+			changed = true;
+			const marker = `[Pasted ${part.index} `;
+			const at = text.indexOf(marker);
+			if (at < 0) continue;
+			const close = text.indexOf(']', at + marker.length);
+			let end = close >= 0 ? close + 1 : Math.min(text.length, at + marker.length + 128);
+			if (text[end] === ' ') end += 1;
+			text = text.slice(0, at) + text.slice(end);
+		}
+		if (kept.length !== this.pastedParts.length) {
+			this.pastedParts = kept;
+			changed = true;
+		}
+		if (changed) {
+			this.draft = text;
+			this.persist();
+		}
 	}
 
 	// ---- history ---------------------------------------------------------

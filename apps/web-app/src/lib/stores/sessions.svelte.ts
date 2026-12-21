@@ -140,6 +140,14 @@ class SessionStore {
 		this.local.setDraftImages(id, images);
 	}
 
+	draftPastedParts(id: string) {
+		return this.local.draftPastedParts(id);
+	}
+
+	setDraftPastedParts(id: string, parts: import('#lib/types/models').PastedPart[]): void {
+		this.local.setDraftPastedParts(id, parts);
+	}
+
 	draftQueue(id: string): import('#lib/types/models').OutgoingMessage[] {
 		return this.local.draftQueue(id);
 	}

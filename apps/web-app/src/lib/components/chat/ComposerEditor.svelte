@@ -9,6 +9,13 @@
 	import { isOnFirstLine, isOnLastLine } from '#lib/chat/composer-history';
 	import type { ComposerDraft } from '#lib/chat/composer-draft.svelte';
 	import { mentionOptionKey, type MentionSearch } from '#lib/chat/mention-search.svelte';
+	import {
+		atomicPastedRange,
+		expandPastedText,
+		pasteShouldCollapse,
+		registeredPastedSpans,
+		sanitizePastedText,
+	} from '#lib/chat/composer-pasted';
 	import type { MentionCandidate } from '#lib/services/mentions';
 	import { mentionClass, mentionIcon } from '#lib/utils/mention-style';
 	import { t } from '#lib/i18n';
@@ -78,17 +85,8 @@
 	function onInput(): void {
 		onTyped();
 		draft.exitHistory();
+		draft.prunePastedParts();
 		draft.persist();
-	}
-
-	/** Insert clipboard text at the caret when files stage alongside it,
-	 * so a paste carrying both keeps its caption instead of dropping the text. */
-	function insertTextAtCaret(text: string): void {
-		const start = element?.selectionStart ?? draft.draft.length;
-		const end = element?.selectionEnd ?? start;
-		draft.draft = draft.draft.slice(0, start) + text + draft.draft.slice(end);
-		onInput();
-		placeCaret(start + text.length);
 	}
 
 	function onPaste(event: ClipboardEvent): void {
@@ -102,11 +100,56 @@
 			return file ? [file] : [];
 		});
 		const files = fromItems.length > 0 ? fromItems : Array.from(data.files ?? []);
-		if (files.length === 0) return;
-		const text = data.getData('text/plain');
+		const raw = data.getData('text/plain');
+		if (files.length > 0) {
+			event.preventDefault();
+			void draft.addFiles(files, imagesBlocked);
+			if (raw.trim()) {
+				const start = element?.selectionStart ?? draft.draft.length;
+				const end = element?.selectionEnd ?? start;
+				const caret = draft.insertPasted(raw, start, end);
+				onInput();
+				placeCaret(caret);
+			}
+			return;
+		}
+		if (!raw) return;
+		const cleaned = sanitizePastedText(raw);
+		if (!cleaned.trim()) {
+			event.preventDefault();
+			return;
+		}
+		// Short clean text keeps the browser's native paste and undo stack;
+		// cleaned or oversized bodies are inserted through the draft model.
+		if (cleaned === raw && !pasteShouldCollapse(cleaned)) return;
 		event.preventDefault();
-		void draft.addFiles(files, imagesBlocked);
-		if (text.trim()) insertTextAtCaret(text);
+		const start = element?.selectionStart ?? draft.draft.length;
+		const end = element?.selectionEnd ?? start;
+		const caret = draft.insertPasted(raw, start, end);
+		onInput();
+		placeCaret(caret);
+	}
+
+	function onCopy(event: ClipboardEvent): void {
+		const start = element?.selectionStart ?? 0;
+		const end = element?.selectionEnd ?? start;
+		if (start === end) return;
+		const spans = registeredPastedSpans(draft.draft, draft.pastedParts);
+		if (!spans.some((span) => span.start < end && span.end > start)) return;
+		event.preventDefault();
+		const range = atomicPastedRange(start, end, spans);
+		const selected = draft.draft.slice(range.start, range.end);
+		event.clipboardData?.setData('text/plain', expandPastedText(selected, draft.pastedParts));
+	}
+
+	function onClick(): void {
+		const current = element;
+		if (!current || current.selectionStart !== current.selectionEnd) return;
+		const pos = current.selectionStart;
+		const hit = registeredPastedSpans(draft.draft, draft.pastedParts).find(
+			(span) => span.start < pos && pos < span.end,
+		);
+		if (hit) placeCaret(hit.end);
 	}
 
 	function onDrop(event: DragEvent): void {
@@ -209,6 +252,90 @@
 						return;
 					}
 				}
+			}
+		}
+		if (
+			!mentionVisible &&
+			(event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			!event.shiftKey
+		) {
+			const pos = element?.selectionStart ?? draft.draft.length;
+			if (pos === (element?.selectionEnd ?? pos)) {
+				const spans = registeredPastedSpans(draft.draft, draft.pastedParts);
+				const hit =
+					event.key === 'ArrowLeft'
+						? spans.find((span) => span.start < pos && pos <= span.end)
+						: spans.find((span) => span.start <= pos && pos < span.end);
+				if (hit) {
+					event.preventDefault();
+					placeCaret(event.key === 'ArrowLeft' ? hit.start : hit.end);
+					return;
+				}
+			}
+		}
+		// Treat folded pastes as atomic chips for selection and deletion so
+		// a partial edit can never strand half a label behind its body.
+		if (
+			(event.key === 'Backspace' || event.key === 'Delete') &&
+			!event.shiftKey &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey
+		) {
+			const start = element?.selectionStart ?? draft.draft.length;
+			const end = element?.selectionEnd ?? start;
+			const spans = registeredPastedSpans(draft.draft, draft.pastedParts);
+			if (start !== end) {
+				if (spans.some((span) => span.start < end && span.end > start)) {
+					event.preventDefault();
+					const range = atomicPastedRange(start, end, spans);
+					const caret = draft.deleteRange(range.start, range.end);
+					draft.prunePastedParts();
+					onInput();
+					placeCaret(caret);
+					return;
+				}
+			} else {
+				const hit =
+					event.key === 'Backspace'
+						? spans.find((span) => span.start < start && start <= span.end)
+						: spans.find((span) => span.start <= start && start < span.end);
+				if (hit) {
+					event.preventDefault();
+					let delEnd = hit.end;
+					if (draft.draft[delEnd] === ' ') delEnd += 1;
+					const caret = draft.deleteRange(hit.start, delEnd);
+					draft.prunePastedParts();
+					onInput();
+					placeCaret(caret);
+					return;
+				}
+			}
+		}
+		// Typing while the caret sits inside a chip appends after the chip
+		// instead of splitting its label.
+		const active = element;
+		if (
+			event.key.length === 1 &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			active &&
+			active.selectionStart === active.selectionEnd
+		) {
+			const pos = active.selectionStart;
+			const hit = registeredPastedSpans(draft.draft, draft.pastedParts).find(
+				(span) => span.start < pos && pos < span.end,
+			);
+			if (hit) {
+				event.preventDefault();
+				const caret = draft.insertRaw(event.key, hit.end, hit.end);
+				onInput();
+				placeCaret(caret);
+				return;
 			}
 		}
 		// Delete an entire mention token when Backspace lands at its end,
@@ -323,6 +450,8 @@
 	oninput={onInput}
 	onkeydown={onKey}
 	onpaste={onPaste}
+	oncopy={onCopy}
+	onclick={onClick}
 	ondrop={onDrop}
 	ondragover={(event) => event.preventDefault()}
 	rows={4}

@@ -159,13 +159,131 @@ impl InteractiveController {
         }
     }
 
-    /// Stage one PNG read from the host clipboard. Returns the user
-    /// notice; a validation failure leaves the stage untouched.
+    /// Stage a pasted path list as images and/or text files in paste order.
+    /// Both loads and the combined budgets validate before any placeholder
+    /// or payload is committed, so a rejected mixed list leaves the
+    /// existing stage untouched.
+    pub fn stage_tui_pasted_paths(
+        &mut self,
+        specs: &[wf_cli_shared::paste_paths::PastedPathSpec],
+    ) -> String {
+        use wf_cli_shared::paste_paths::PastedPathSpec;
+        if specs.is_empty() {
+            return "cannot stage files: empty path list".to_string();
+        }
+        let image_specs: Vec<String> = specs
+            .iter()
+            .filter_map(|spec| match spec {
+                PastedPathSpec::Image(path) => Some(path.clone()),
+                PastedPathSpec::File(_) => None,
+            })
+            .collect();
+        let file_paths: Vec<std::path::PathBuf> = specs
+            .iter()
+            .filter_map(|spec| match spec {
+                PastedPathSpec::File(path) => Some(std::path::PathBuf::from(path)),
+                PastedPathSpec::Image(_) => None,
+            })
+            .collect();
+        let loaded_images = if image_specs.is_empty() {
+            Vec::new()
+        } else {
+            match wf_cli_shared::turn::load_user_image_specs(&image_specs, self.staged_image_detail)
+            {
+                Ok(loaded) => loaded,
+                Err(err) => return format!("cannot stage images: {err}"),
+            }
+        };
+        let loaded_files = if file_paths.is_empty() {
+            Vec::new()
+        } else {
+            match wf_cli_shared::turn::load_user_attachment_specs(&file_paths) {
+                Ok(loaded) => loaded,
+                Err(err) => return format!("cannot stage files: {err}"),
+            }
+        };
+        let mut combined_images = self.staged_images.clone();
+        combined_images.extend(loaded_images.iter().cloned());
+        if let Err(reason) = wf_types::message::validate_user_images(&combined_images) {
+            return format!("cannot stage images: {reason} (stage unchanged)");
+        }
+        let mut combined_files = self.staged_attachments.clone();
+        combined_files.extend(loaded_files.iter().cloned());
+        if let Err(reason) = wf_types::message::validate_user_attachments(&combined_files) {
+            return format!("cannot stage files: {reason} (stage unchanged)");
+        }
+        let image_base = self.next_image_index();
+        let file_base = self.next_attachment_index();
+        let mut image_cursor = 0usize;
+        let mut file_cursor = 0usize;
+        let mut image_labels = Vec::new();
+        let mut file_labels = Vec::new();
+        let mut labels = Vec::new();
+        for spec in specs {
+            match spec {
+                PastedPathSpec::Image(_) => {
+                    let label = tui_components::mention::attachment_label(
+                        tui_components::mention::AttachmentKind::Image,
+                        image_base + image_cursor,
+                    );
+                    image_cursor += 1;
+                    self.footer.composer.insert_attachment_label(&label);
+                    image_labels.push(label.clone());
+                    labels.push(label);
+                }
+                PastedPathSpec::File(_) => {
+                    let label = tui_components::mention::attachment_label(
+                        tui_components::mention::AttachmentKind::File,
+                        file_base + file_cursor,
+                    );
+                    file_cursor += 1;
+                    self.footer.composer.insert_attachment_label(&label);
+                    file_labels.push(label.clone());
+                    labels.push(label);
+                }
+            }
+        }
+        self.staged_images = combined_images;
+        self.staged_image_labels.extend(image_labels);
+        self.staged_attachments = combined_files;
+        self.staged_attachment_labels.extend(file_labels);
+        self.sync_mention_route();
+        let mut parts = Vec::new();
+        if !loaded_images.is_empty() {
+            parts.push(format!(
+                "{} image{}",
+                loaded_images.len(),
+                if loaded_images.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if !loaded_files.is_empty() {
+            parts.push(format!(
+                "{} file{}",
+                loaded_files.len(),
+                if loaded_files.len() == 1 { "" } else { "s" }
+            ));
+        }
+        format!(
+            "staged {} ({} images, {} files total, {} inserted, sent with the next turn)",
+            parts.join(", "),
+            self.staged_images.len(),
+            self.staged_attachments.len(),
+            labels.join(" "),
+        )
+    }
+
+    /// Stage one image read from the host clipboard. The MIME type is
+    /// sniffed from its magic bytes so JPEG/WebP payloads are not
+    /// mislabelled as PNG; unknown formats are rejected with a notice and
+    /// leave the existing stage untouched.
     pub(crate) fn stage_clipboard_image(&mut self, bytes: &[u8]) -> String {
         use base64::Engine;
+        let Some(mime) = crate::clipboard::image_mime_type(bytes) else {
+            return "cannot stage image: unsupported clipboard image format".to_string();
+        };
         let mut input = wf_types::message::UserImageInput::inline(
             base64::engine::general_purpose::STANDARD.encode(bytes),
-            "image/png",
+            mime,
         );
         input.detail = self.staged_image_detail;
         self.commit_staged_images(vec![input])
@@ -274,7 +392,22 @@ impl InteractiveController {
         self.staged_attachments = kept_files;
         self.staged_attachment_labels = kept_file_labels;
         // Collapsed paste parts follow the same rule: a part whose
-        // placeholder left the buffer frees its body immediately.
+        // placeholder left the buffer frees its body immediately. A broken
+        // prefix left by external edits is removed from the buffer instead
+        // of stranding half a label after the body is dropped.
+        let mut stale_markers = Vec::new();
+        for (label, _) in &self.pasted_parts {
+            if content.contains(label.as_str()) {
+                continue;
+            }
+            if let Some(index) = parse_placeholder_index(label, "Pasted") {
+                stale_markers.push(format!("[Pasted {index} "));
+            }
+        }
+        for marker in stale_markers {
+            self.footer.composer.remove_dangling_prefix(&marker);
+        }
+        let content = self.footer.composer.content().to_string();
         self.pasted_parts
             .retain(|(label, _)| content.contains(label.as_str()));
     }

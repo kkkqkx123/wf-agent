@@ -123,15 +123,22 @@ impl InteractiveController {
     }
 
     /// Expand every staged placeholder in the buffer for clipboard use.
-    /// Submit and history paths keep the raw buffer plus vectors.
+    /// Submit and history paths keep the raw buffer plus vectors. Spans are
+    /// replaced from the end so earlier byte ranges stay valid while pasted
+    /// labels grow into their bodies.
     pub(crate) fn expanded_composer_copy_text(&self) -> String {
         let mut text = self.footer.composer.content().to_string();
-        text = self.expand_pasted_parts(&text);
-        for span in self.footer.composer.attachment_spans() {
-            let label = text[span.range.clone()].to_string();
-            if let Some(describe) = self.describe_placeholder(&label) {
-                let expanded = format!("{label} ({describe})");
-                text = text.replacen(label.as_str(), expanded.as_str(), 1);
+        for span in self
+            .footer
+            .composer
+            .attachment_spans()
+            .into_iter()
+            .rev()
+        {
+            let token = text[span.range.clone()].to_string();
+            let replacement = self.expand_placeholder_copy(&token);
+            if replacement != token {
+                text.replace_range(span.range, &replacement);
             }
         }
         text

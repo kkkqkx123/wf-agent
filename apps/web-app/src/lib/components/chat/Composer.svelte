@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import ComposerQueue from '#lib/components/chat/ComposerQueue.svelte';
 	import ComposerAttachments from '#lib/components/chat/ComposerAttachments.svelte';
+	import ComposerPastedParts from '#lib/components/chat/ComposerPastedParts.svelte';
 	import ComposerMentionPicker from '#lib/components/chat/ComposerMentionPicker.svelte';
 	import ComposerToolbar from '#lib/components/chat/ComposerToolbar.svelte';
 	import ComposerEditor from '#lib/components/chat/ComposerEditor.svelte';
@@ -42,6 +43,9 @@
 		onstop?: () => void;
 		oncommand?: (action: CommandAction, arg: string) => void;
 		onSuggestionSelect?: (suggestion: StarterSuggestion) => void;
+		/** Files dropped anywhere on the chat area, consumed once. */
+		externalDrop?: File[] | null;
+		onexternalDropConsumed?: () => void;
 	}
 
 	let {
@@ -62,6 +66,8 @@
 		onstop,
 		oncommand,
 		onSuggestionSelect,
+		externalDrop = null,
+		onexternalDropConsumed,
 	}: Props = $props();
 
 	const draft = new ComposerDraft();
@@ -76,6 +82,13 @@
 	let commandList = $state<HTMLDivElement | null>(null);
 
 	const imagesBlocked = $derived(executionType === 'workflow');
+
+	$effect(() => {
+		const files = externalDrop;
+		if (!files || files.length === 0) return;
+		void draft.addFiles(files, imagesBlocked);
+		onexternalDropConsumed?.();
+	});
 
 	onMount(() => {
 		void draft.loadLimits();
@@ -262,25 +275,26 @@
 	}
 
 	function onSubmit(): void {
-		const text = draft.draft.trim();
+		const expandedDraft = draft.expandPastedText(draft.draft);
+		const text = expandedDraft.trim();
 		if (!draft.hasContent) {
 			if (draft.queue.length > 0 && !busy) sendNext();
 			return;
 		}
 		const parsed = parseCommand(text);
 		if (parsed) {
-			draft.recordHistory(draft.draft);
+			draft.recordHistory(expandedDraft);
 			draft.clearEditor();
 			oncommand?.(parsed.command.action, parsed.arg);
 			return;
 		}
 		const message: OutgoingMessage = {
-			text: draft.draft,
+			text: expandedDraft,
 			attachments: draft.attachments,
 			images: draft.images,
 		};
 		if (busy) {
-			draft.recordHistory(draft.draft);
+			draft.recordHistory(expandedDraft);
 			draft.enqueue(message);
 			draft.clearEditor();
 			return;
@@ -335,6 +349,21 @@
 		}}
 		onremove={(index) => draft.removeQueued(index)}
 	/>
+
+	{#if draft.pastedViews.length > 0}
+		<ComposerPastedParts
+			parts={draft.pastedViews}
+			onexpand={(index) => {
+				const caret = draft.expandPasted(index);
+				if (caret !== null) placeCaret(caret);
+			}}
+			onremove={(index) => {
+				const caret = draft.removePasted(index);
+				if (caret !== null) placeCaret(caret);
+				else focusEditor();
+			}}
+		/>
+	{/if}
 
 	<ComposerAttachments
 		attachments={draft.attachments}

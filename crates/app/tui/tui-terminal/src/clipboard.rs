@@ -169,16 +169,37 @@ pub fn try_external_clipboard(text: &str) -> bool {
     false
 }
 
-/// Content read back from the host clipboard. Image bytes are PNG;
-/// text is decoded lossily so an unexpected byte never fails the read.
+/// Content read back from the host clipboard. Image bytes carry whatever
+/// image format the helper returned; the caller sniffs the exact MIME from
+/// the magic bytes. Text is decoded lossily so an unexpected byte never
+/// fails the read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardRead {
-    /// PNG bytes from an image clipboard.
+    /// Image bytes from an image clipboard.
     Image(Vec<u8>),
     /// Plain text from a text clipboard.
     Text(String),
     /// No readable content: no tool, no display, or an empty clipboard.
     Empty,
+}
+
+/// Detect the MIME type of image clipboard bytes from their magic header.
+/// Returns `None` for unknown formats so callers reject instead of staging
+/// mislabelled bytes.
+pub fn image_mime_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
 }
 
 /// Hard upper bound for one clipboard image read, in bytes.
@@ -426,6 +447,18 @@ mod tests {
         assert!(read_candidates(true, true, true, ClipboardMode::Osc52, true).is_empty());
         let wayland_only = read_candidates(true, true, false, ClipboardMode::Wayland, false);
         assert_eq!(wayland_only, vec![("wl-paste", &["--no-newline"][..])]);
+    }
+
+    #[test]
+    fn image_mime_type_sniffs_supported_formats_and_rejects_garbage() {
+        assert_eq!(
+            image_mime_type(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+            Some("image/png")
+        );
+        assert_eq!(image_mime_type(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(image_mime_type(b"GIF89a..."), Some("image/gif"));
+        assert_eq!(image_mime_type(b"RIFF\x10\x00\x00\x00WEBP"), Some("image/webp"));
+        assert_eq!(image_mime_type(b"not an image"), None);
     }
 
     #[test]

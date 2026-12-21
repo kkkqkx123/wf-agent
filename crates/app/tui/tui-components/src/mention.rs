@@ -194,6 +194,7 @@ pub fn mention_icon(kind: &MentionKind) -> char {
 pub enum AttachmentKind {
     Image,
     File,
+    Pasted,
 }
 
 impl AttachmentKind {
@@ -202,6 +203,7 @@ impl AttachmentKind {
         match self {
             AttachmentKind::Image => "Image",
             AttachmentKind::File => "File",
+            AttachmentKind::Pasted => "Pasted",
         }
     }
 }
@@ -247,12 +249,11 @@ fn match_attachment_at(rest: &str, base: usize) -> Option<AttachmentSpan> {
     let (tag, index, len) = wf_common::mention::staged_placeholder_parts(rest)?;
     let kind = match tag {
         "Image" => AttachmentKind::Image,
-        _ => AttachmentKind::File,
+        "File" => AttachmentKind::File,
+        "Pasted" => AttachmentKind::Pasted,
+        _ => return None,
     };
-    let label = attachment_label(kind, index);
-    if rest.len() < len || !rest.starts_with(label.as_str()) {
-        return None;
-    }
+    let label = rest.get(..len)?.to_string();
     Some(AttachmentSpan {
         range: base..base + len,
         kind,
@@ -269,10 +270,13 @@ pub fn attachment_style(kind: AttachmentKind) -> Style {
     let role = match kind {
         AttachmentKind::Image => ColorRole::Warning,
         AttachmentKind::File => ColorRole::Accent,
+        AttachmentKind::Pasted => ColorRole::Highlight,
     };
-    Theme::dark_default()
-        .style_for_role(role)
-        .add_modifier(Modifier::BOLD)
+    let style = Theme::dark_default().style_for_role(role);
+    match kind {
+        AttachmentKind::Pasted => style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        AttachmentKind::Image | AttachmentKind::File => style.add_modifier(Modifier::BOLD),
+    }
 }
 
 /// File path carried by file-like mentions for existence checks.
@@ -642,6 +646,18 @@ mod tests {
             }
             other => panic!("expected file, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_folded_paste_placeholder_span() {
+        let label = "[Pasted 2 ~4 lines | code… …end]";
+        let text = format!("before {label} after");
+        let spans = parse_attachments(&text);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].kind, AttachmentKind::Pasted);
+        assert_eq!(spans[0].index, 2);
+        assert_eq!(spans[0].label, label);
+        assert_eq!(&text[spans[0].range.clone()], label);
     }
 
     #[test]

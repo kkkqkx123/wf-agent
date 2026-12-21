@@ -1,5 +1,10 @@
 import { browser } from '$app/env';
-import type { ImageAttachment, MessageAttachment, OutgoingMessage } from '#lib/types/models';
+import type {
+	ImageAttachment,
+	MessageAttachment,
+	OutgoingMessage,
+	PastedPart,
+} from '#lib/types/models';
 
 /** Draft key for a composer that has not produced a loop yet. */
 export const NEW_SESSION = 'new';
@@ -9,6 +14,7 @@ const RECENTS_KEY = 'wf-session-recents';
 const DRAFTS_KEY = 'wf-session-drafts';
 const DRAFT_ATTACHMENTS_KEY = 'wf-session-draft-attachments';
 const DRAFT_IMAGES_KEY = 'wf-session-draft-images';
+const DRAFT_PASTED_KEY = 'wf-session-draft-pasted';
 const DRAFT_QUEUES_KEY = 'wf-session-draft-queues';
 
 export const RECENT_LIMIT = 12;
@@ -57,6 +63,31 @@ function readFileRecord(key: string): Record<string, MessageAttachment[]> {
 					typeof (item as { content?: unknown }).content === 'string',
 			);
 			if (files.length > 0) next[id] = files;
+		}
+		return next;
+	} catch {
+		return {};
+	}
+}
+
+function readPastedRecord(key: string): Record<string, PastedPart[]> {
+	if (!browser) return {};
+	try {
+		const raw = localStorage.getItem(key);
+		const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+		const next: Record<string, PastedPart[]> = {};
+		for (const [id, value] of Object.entries(parsed)) {
+			if (!Array.isArray(value)) continue;
+			const parts = (value as unknown[]).filter(
+				(item): item is PastedPart =>
+					typeof item === 'object' &&
+					item !== null &&
+					typeof (item as { index?: unknown }).index === 'number' &&
+					(item as { index: number }).index > 0 &&
+					typeof (item as { label?: unknown }).label === 'string' &&
+					typeof (item as { body?: unknown }).body === 'string',
+			);
+			if (parts.length > 0) next[id] = parts;
 		}
 		return next;
 	} catch {
@@ -136,6 +167,9 @@ export class SessionLocalState {
 	);
 	private draftImageMap = $state<Record<string, ImageAttachment[]>>(
 		readImageRecord(DRAFT_IMAGES_KEY),
+	);
+	private draftPastedMap = $state<Record<string, PastedPart[]>>(
+		readPastedRecord(DRAFT_PASTED_KEY),
 	);
 	private draftQueues = $state<Record<string, OutgoingMessage[]>>(
 		readQueueRecord(DRAFT_QUEUES_KEY),
@@ -250,6 +284,18 @@ export class SessionLocalState {
 		write(DRAFT_IMAGES_KEY, next);
 	}
 
+	draftPastedParts(id: string): PastedPart[] {
+		return this.draftPastedMap[id] ?? [];
+	}
+
+	setDraftPastedParts(id: string, parts: PastedPart[]): void {
+		const next = { ...this.draftPastedMap };
+		if (parts.length > 0) next[id] = parts;
+		else delete next[id];
+		this.draftPastedMap = next;
+		write(DRAFT_PASTED_KEY, next);
+	}
+
 	clearDraftFiles(id: string): void {
 		const files = { ...this.draftFiles };
 		delete files[id];
@@ -259,6 +305,10 @@ export class SessionLocalState {
 		delete images[id];
 		this.draftImageMap = images;
 		write(DRAFT_IMAGES_KEY, images);
+		const pasted = { ...this.draftPastedMap };
+		delete pasted[id];
+		this.draftPastedMap = pasted;
+		write(DRAFT_PASTED_KEY, pasted);
 	}
 
 	draftQueue(id: string): OutgoingMessage[] {

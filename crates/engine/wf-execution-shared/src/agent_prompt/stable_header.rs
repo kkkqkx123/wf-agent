@@ -4,7 +4,7 @@ use serde_json::Value;
 use wf_core::registry::Registry;
 use wf_resource::registry::ResourceRegistries;
 
-use super::prompt_update::PromptCandidateSource;
+use super::prompt_update::{PromptCandidateSource, PromptProvenance, PromptProvenanceFile};
 use super::runtime_context::{RuntimeContext, RuntimeSection};
 use super::variables::PromptEnvironment;
 
@@ -15,6 +15,7 @@ pub struct StableHeaderAssembly {
     pub header: Option<String>,
     pub source: PromptCandidateSource,
     pub section_fingerprints: HashMap<String, String>,
+    pub provenance: PromptProvenance,
     pub runtime_context: RuntimeContext,
 }
 
@@ -58,6 +59,19 @@ pub fn build_stable_header_full(
     available: wf_tools::tool_exposure::AvailablePool<'_>,
     working_directory: Option<&str>,
 ) -> StableHeaderAssembly {
+    if env.skip_stable_header {
+        // Frozen-header hit: runtime declarations still assemble, but
+        // no template render and no instruction file read happen.
+        let runtime_context =
+            build_runtime_context(agent_config, env, available, working_directory);
+        return StableHeaderAssembly {
+            header: None,
+            source: PromptCandidateSource::NotConfigured,
+            section_fingerprints: HashMap::new(),
+            provenance: PromptProvenance::default(),
+            runtime_context,
+        };
+    }
     let template_metrics = env.template_metrics();
     let (base, source) = resolve_configured_system_prompt_with_source(
         agent_config,
@@ -70,11 +84,19 @@ pub fn build_stable_header_full(
             header: None,
             source,
             section_fingerprints: HashMap::new(),
+            provenance: build_provenance(
+                agent_config,
+                env.resource_registries,
+                source,
+                false,
+                Vec::new(),
+            ),
             runtime_context,
         };
     }
-    let (dynamic, mut fingerprints) =
+    let (dynamic, mut fingerprints, project_files) =
         build_instruction_dynamic_context(agent_config, working_directory);
+    let has_dynamic = dynamic.is_some();
     let base = base.map(|text| strip_skill_metadata_placeholder(&text));
     if let Some(ref base_text) = base {
         fingerprints.insert(
@@ -88,10 +110,23 @@ pub fn build_stable_header_full(
         (None, block) => block,
     };
     let Some(prompt) = prompt else {
+        let effective_source =
+            if agent_config.is_some() && source == PromptCandidateSource::NotConfigured {
+                PromptCandidateSource::ConfiguredEmpty
+            } else {
+                source
+            };
         return StableHeaderAssembly {
             header: None,
-            source,
+            source: effective_source,
             section_fingerprints: HashMap::new(),
+            provenance: build_provenance(
+                agent_config,
+                env.resource_registries,
+                effective_source,
+                false,
+                project_files,
+            ),
             runtime_context,
         };
     };
@@ -103,6 +138,13 @@ pub fn build_stable_header_full(
         header: Some(prompt),
         source: effective_source,
         section_fingerprints: fingerprints,
+        provenance: build_provenance(
+            agent_config,
+            env.resource_registries,
+            effective_source,
+            has_dynamic,
+            project_files,
+        ),
         runtime_context,
     }
 }
@@ -242,12 +284,111 @@ fn pool_has_mcp_tools(
 /// Instruction-bearing dynamic sections of the stable header: configured
 /// custom sections (sorted) and the project instruction chain. Runtime
 /// state never enters here.
+/// Rendering provenance for one assembly, computed from the config
+/// and registry state at render time. Audit only: change detection
+/// compares rendered text and never reads this record.
+fn build_provenance(
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    regs: Option<&ResourceRegistries>,
+    source: PromptCandidateSource,
+    has_dynamic: bool,
+    project_files: Vec<PromptProvenanceFile>,
+) -> PromptProvenance {
+    let Some(config) = agent_config else {
+        return PromptProvenance {
+            source_kind: "not_configured".to_string(),
+            project_files,
+            ..Default::default()
+        };
+    };
+    if config.system_prompt.is_some() {
+        return PromptProvenance {
+            source_kind: "inline".to_string(),
+            project_files,
+            ..Default::default()
+        };
+    }
+    let Some(template_id) = config.system_prompt_template_id.as_deref() else {
+        let kind = if has_dynamic {
+            "dynamic_only"
+        } else {
+            "configured_empty"
+        };
+        return PromptProvenance {
+            source_kind: kind.to_string(),
+            project_files,
+            ..Default::default()
+        };
+    };
+    use wf_core::registry::Registry as _;
+    let registered = regs.is_some_and(|regs| regs.templates.has(template_id));
+    let template_hash = regs
+        .and_then(|regs| regs.templates.get(template_id))
+        .map(|template| super::prompt_update::prompt_header_hash(&template.content));
+    let variables_hash = config
+        .system_prompt_template_variables
+        .as_ref()
+        .map(|variables| {
+            let canonical = canonical_json(&Value::Object(
+                variables
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ));
+            super::prompt_update::prompt_header_hash(&canonical)
+        });
+    let kind = match source {
+        PromptCandidateSource::MissingTemplate => "missing_template",
+        PromptCandidateSource::RenderFailed => "render_failed",
+        _ if registered => "template",
+        _ => "builtin_fallback",
+    };
+    PromptProvenance {
+        source_kind: kind.to_string(),
+        template_id: Some(template_id.to_string()),
+        template_hash,
+        variables_hash,
+        project_files,
+    }
+}
+
+/// JSON text with object keys sorted recursively, so map iteration
+/// order never changes the result.
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            let inner: Vec<String> = entries
+                .iter()
+                .map(|(key, item)| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(key).unwrap_or_default(),
+                        canonical_json(item)
+                    )
+                })
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
 fn build_instruction_dynamic_context(
     agent_config: Option<&wf_types::agent::AgentConfig>,
     working_directory: Option<&str>,
-) -> (Option<String>, HashMap<String, String>) {
+) -> (
+    Option<String>,
+    HashMap<String, String>,
+    Vec<PromptProvenanceFile>,
+) {
     let Some(dyn_cfg) = agent_config.and_then(|c| c.dynamic_context.as_ref()) else {
-        return (None, HashMap::new());
+        return (None, HashMap::new(), Vec::new());
     };
     let has_custom = dyn_cfg
         .custom_sections
@@ -255,8 +396,9 @@ fn build_instruction_dynamic_context(
         .map(|m| !m.is_empty())
         .unwrap_or(false);
     let include_project = dyn_cfg.include_project_instructions.unwrap_or(false);
+    let mut project_files: Vec<PromptProvenanceFile> = Vec::new();
     if !has_custom && !include_project {
-        return (None, HashMap::new());
+        return (None, HashMap::new(), Vec::new());
     }
 
     let mut fingerprints: HashMap<String, String> = HashMap::new();
@@ -290,9 +432,18 @@ fn build_instruction_dynamic_context(
         // no instructions — never the process cwd, matching the
         // working-directory semantics of the environment section.
         if let Some(workdir) = working_directory {
-            if let Some(instructions) = super::project_instructions::load_project_instructions(
-                std::path::Path::new(workdir),
-            ) {
+            let (instructions, origins) =
+                super::project_instructions::load_project_instructions_detailed(
+                    std::path::Path::new(workdir),
+                );
+            project_files = origins
+                .into_iter()
+                .map(|origin| PromptProvenanceFile {
+                    path: origin.path.display().to_string(),
+                    hash: origin.hash,
+                })
+                .collect();
+            if let Some(instructions) = instructions {
                 fingerprints.insert(
                     "project_instructions".to_string(),
                     super::prompt_update::prompt_header_hash(&instructions),
@@ -306,9 +457,9 @@ fn build_instruction_dynamic_context(
 
     let rendered = wf_resource::build_system_context(&system_cfg);
     if rendered.is_empty() {
-        (None, HashMap::new())
+        (None, HashMap::new(), Vec::new())
     } else {
-        (Some(rendered), fingerprints)
+        (Some(rendered), fingerprints, project_files)
     }
 }
 
@@ -339,9 +490,15 @@ fn build_runtime_context(
         };
         let rendered = wf_resource::build_system_context(&env_only);
         if !rendered.is_empty() {
+            let entries: Vec<String> = rendered
+                .lines()
+                .filter(|line| !line.starts_with('<'))
+                .map(str::to_string)
+                .collect();
             sections.push(RuntimeSection {
                 key: "environment".to_string(),
                 content: rendered,
+                entries,
             });
         }
     }
@@ -363,6 +520,7 @@ fn build_runtime_context(
                     .collect();
                 skills.sort();
                 if !skills.is_empty() {
+                    let entries = skills.clone();
                     let cfg = wf_resource::SystemConfig {
                         include_env: false,
                         include_skills: true,
@@ -377,6 +535,7 @@ fn build_runtime_context(
                         sections.push(RuntimeSection {
                             key: "skills".to_string(),
                             content: rendered,
+                            entries,
                         });
                     }
                 }
@@ -404,6 +563,7 @@ fn build_runtime_context(
                 .collect();
             workflows.sort();
             if !workflows.is_empty() {
+                let entries = workflows.clone();
                 let cfg = wf_resource::SystemConfig {
                     include_env: false,
                     include_skills: false,
@@ -418,6 +578,7 @@ fn build_runtime_context(
                     sections.push(RuntimeSection {
                         key: "workflows".to_string(),
                         content: rendered,
+                        entries,
                     });
                 }
             }
@@ -434,9 +595,15 @@ fn build_runtime_context(
             if !enabled.is_empty() {
                 let block = wf_tools::skill::generate_skill_metadata_prompt(&enabled);
                 if !block.is_empty() {
+                    let mut entries: Vec<String> = enabled
+                        .iter()
+                        .map(|skill| format!("{}: {}", skill.name, skill.description))
+                        .collect();
+                    entries.sort();
                     sections.push(RuntimeSection {
                         key: "skill_metadata".to_string(),
                         content: wf_resource::dynamic::wrap_section("skill_metadata", &block),
+                        entries,
                     });
                 }
             }
@@ -453,9 +620,17 @@ fn build_runtime_context(
             let generated =
                 provider.generate_context(&wf_tools::mcp::McpToolsContextOptions::default());
             if generated.has_servers && !generated.content.is_empty() {
+                let entries: Vec<String> = generated
+                    .content
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_string)
+                    .collect();
                 sections.push(RuntimeSection {
                     key: "mcp".to_string(),
                     content: wf_resource::dynamic::wrap_section("mcp", &generated.content),
+                    entries,
                 });
             }
         }

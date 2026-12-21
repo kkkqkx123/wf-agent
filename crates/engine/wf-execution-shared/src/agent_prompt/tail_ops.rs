@@ -258,18 +258,31 @@ pub fn apply_assembled_prompt_with_adoption(
                     &mut message,
                     &assembled.section_fingerprints,
                 );
+                super::prompt_update::stamp_prompt_provenance(
+                    &mut message,
+                    &assembled.provenance,
+                    None,
+                );
                 conversation.insert(0, message);
             }
             Some(index) => {
                 if conversation[index].text_content() != *header
                     && adoption == super::prompt_update::HeaderAdoption::Adopt
                 {
+                    let previous_hash = super::prompt_update::prompt_header_hash(
+                        &conversation[index].text_content(),
+                    );
                     conversation[index].content =
                         wf_types::message::MessageContentValue::Text(header.clone());
                     super::prompt_update::stamp_prompt_hash(&mut conversation[index]);
                     super::prompt_update::stamp_section_fingerprints(
                         &mut conversation[index],
                         &assembled.section_fingerprints,
+                    );
+                    super::prompt_update::stamp_prompt_provenance(
+                        &mut conversation[index],
+                        &assembled.provenance,
+                        Some(&previous_hash),
                     );
                     adoption_note = Some(IncrementalNote::inline(
                         super::prompt_update::PROMPT_UPDATE_NOTE_KEY,
@@ -281,6 +294,11 @@ pub fn apply_assembled_prompt_with_adoption(
                     super::prompt_update::stamp_section_fingerprints(
                         &mut conversation[index],
                         &assembled.section_fingerprints,
+                    );
+                    super::prompt_update::stamp_prompt_provenance(
+                        &mut conversation[index],
+                        &assembled.provenance,
+                        None,
                     );
                 }
             }

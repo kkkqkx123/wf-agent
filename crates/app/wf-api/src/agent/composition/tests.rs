@@ -239,7 +239,10 @@ fn stale_system_message_is_refreshed_in_place() {
         thinking_signature: None,
         metadata: None,
     });
-    let env = env_for(&regs);
+    // Synchronous assembly refreshes a stale header only under an
+    // explicit Auto policy; the default Ask policy keeps it.
+    let env = env_for(&regs)
+        .with_prompt_update_policy(wf_types::config::prompt_update::PromptUpdatePolicy::Auto);
     let (_, input) = resolve_and_apply(&env, empty_config(MAIN_AGENT_TEMPLATE_ID), input)
         .expect("apply template");
     let systems: Vec<_> = input

@@ -18,15 +18,108 @@ pub const STABLE_HEADER_MESSAGE_TYPE: &str = "stable_header";
 /// stable header message.
 pub const PROMPT_SECTIONS_METADATA_KEY: &str = "prompt_sections";
 
-/// Operational section keys: runtime state rendered into the header
-/// (environment, skill/workflow inventories, MCP summary). Changes
-/// confined to these sections sync at the task boundary without a
-/// user confirmation; every other section is instruction-bearing.
-pub fn is_operational_section(key: &str) -> bool {
-    matches!(
-        key,
-        "environment" | "skills" | "workflows" | "skill_metadata" | "mcp"
-    )
+/// Metadata key carrying the rendering provenance of the stable
+/// header: which source produced the text and from what inputs.
+pub const PROMPT_PROVENANCE_METADATA_KEY: &str = "prompt_provenance";
+
+/// Metadata key carrying the hash of the header text this header
+/// replaced, when the current header was adopted over an older one.
+pub const PROMPT_PREVIOUS_HASH_METADATA_KEY: &str = "prompt_previous_hash";
+
+/// One project instruction file that contributed to a rendered
+/// header, with the hash of its full on-disk content. The hash covers
+/// the untruncated file so audit can see changes beyond the render
+/// budget; change detection itself compares rendered text only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptProvenanceFile {
+    pub path: String,
+    pub hash: String,
+}
+
+/// Rendering provenance of one stable header assembly: where the
+/// base text came from and which inputs produced it. Recorded for
+/// audit and diff presentation; never part of change detection,
+/// which compares rendered text only.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PromptProvenance {
+    /// `inline`, `template`, `builtin_fallback`, `dynamic_only`,
+    /// `missing_template`, `render_failed`, `configured_empty`, or
+    /// `not_configured`.
+    pub source_kind: String,
+    pub template_id: Option<String>,
+    /// Hash of the registered template body, when one is registered.
+    pub template_hash: Option<String>,
+    /// Hash of the canonicalized template variables, when configured.
+    pub variables_hash: Option<String>,
+    pub project_files: Vec<PromptProvenanceFile>,
+}
+
+impl PromptProvenance {
+    pub fn is_empty(&self) -> bool {
+        self.source_kind.is_empty()
+            && self.template_id.is_none()
+            && self.template_hash.is_none()
+            && self.variables_hash.is_none()
+            && self.project_files.is_empty()
+    }
+
+    pub fn builtin_fallback(&self) -> bool {
+        self.source_kind == "builtin_fallback"
+    }
+
+    pub fn to_metadata_value(&self) -> Value {
+        serde_json::json!({
+            "source_kind": self.source_kind,
+            "template_id": self.template_id,
+            "template_hash": self.template_hash,
+            "variables_hash": self.variables_hash,
+            "project_files": self.project_files.iter().map(|file| serde_json::json!({
+                "path": file.path,
+                "hash": file.hash,
+            })).collect::<Vec<_>>(),
+        })
+    }
+    /// Parse a provenance record written by [`Self::to_metadata_value`].
+    pub fn from_metadata_value(value: &Value) -> Self {
+        let Some(object) = value.as_object() else {
+            return Self::default();
+        };
+        let files = object
+            .get("project_files")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        Some(PromptProvenanceFile {
+                            path: item.get("path")?.as_str()?.to_string(),
+                            hash: item.get("hash")?.as_str()?.to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            source_kind: object
+                .get("source_kind")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            template_id: object
+                .get("template_id")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
+            template_hash: object
+                .get("template_hash")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
+            variables_hash: object
+                .get("variables_hash")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
+            project_files: files,
+        }
+    }
 }
 
 /// Model-visible note recorded when a candidate header replaces the
@@ -160,6 +253,11 @@ pub enum PromptCandidateSource {
     /// the header, so an active header is never disturbed.
     #[default]
     NotConfigured,
+    /// An agent configuration exists but resolves to no prompt text
+    /// and no dynamic sections: the prompt was deliberately cleared.
+    /// Unlike `NotConfigured` this is an opinionated empty assembly,
+    /// so a carried header becomes a removal candidate.
+    ConfiguredEmpty,
 }
 
 /// A detected difference between the header a carried conversation
@@ -182,9 +280,27 @@ pub struct PromptUpdateProposal {
     /// Section keys whose fingerprints differ (empty for proposals
     /// detected without section information).
     pub changed_sections: Vec<String>,
-    /// True when every changed section is operational, so the
-    /// boundary may sync it without asking and without compression.
-    pub operational_only: bool,
+    /// True when the two headers differ only cosmetically
+    /// (whitespace and instruction-heading paths), so the boundary
+    /// may sync the new bytes without asking and without compression.
+    pub cosmetic_only: bool,
+    /// Rendering provenance of the candidate (source kind, template
+    /// identity, project files). Audit and presentation only.
+    pub source_kind: String,
+    pub template_id: Option<String>,
+    pub builtin_fallback: bool,
+    pub project_files: Vec<PromptProvenanceFile>,
+}
+
+impl PromptUpdateProposal {
+    /// Attach the candidate's rendering provenance for audit,
+    /// presentation, and the built-in-fallback wording.
+    pub fn record_provenance(&mut self, provenance: &PromptProvenance) {
+        self.source_kind = provenance.source_kind.clone();
+        self.template_id = provenance.template_id.clone();
+        self.builtin_fallback = provenance.builtin_fallback();
+        self.project_files = provenance.project_files.clone();
+    }
 }
 
 /// Compare the active header text (if any) with a rendered candidate.
@@ -238,7 +354,9 @@ pub fn detect_prompt_update_detailed(
             ))
         }
         None => {
-            if source == PromptCandidateSource::MissingTemplate {
+            if source == PromptCandidateSource::MissingTemplate
+                || source == PromptCandidateSource::ConfiguredEmpty
+            {
                 return Some(build_proposal_detailed(
                     PromptUpdateKind::Removal,
                     active,
@@ -264,20 +382,43 @@ pub fn detect_prompt_update_detailed(
 fn classify_sections(
     active_sections: &HashMap<String, String>,
     candidate_sections: &HashMap<String, String>,
-) -> (Vec<String>, bool) {
+) -> Vec<String> {
     let mut keys: Vec<&String> = active_sections.keys().collect();
     keys.extend(candidate_sections.keys());
     keys.sort();
     keys.dedup();
-    let changed: Vec<String> = keys
-        .into_iter()
+    keys.into_iter()
         .filter(|key| active_sections.get(*key) != candidate_sections.get(*key))
         .cloned()
+        .collect()
+}
+
+/// Normalized form used only to classify a byte difference as
+/// cosmetic: line trailing whitespace and a trailing final newline
+/// are dropped, and project-instruction heading paths reduce to
+/// their file name. A difference invisible under this normalization
+/// carries no instruction change.
+fn normalize_header_for_comparison(text: &str) -> String {
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if let Some(path) = line.strip_prefix("# Project instructions: ") {
+                let name = path.trim().rsplit('/').next().unwrap_or(path.trim());
+                format!("# Project instructions: {name}")
+            } else {
+                line.trim_end().to_string()
+            }
+        })
         .collect();
-    let operational_only = !active_sections.is_empty()
-        && !changed.is_empty()
-        && changed.iter().all(|key| is_operational_section(key));
-    (changed, operational_only)
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn is_cosmetic_difference(active: &str, candidate: &str) -> bool {
+    !candidate.is_empty()
+        && normalize_header_for_comparison(active) == normalize_header_for_comparison(candidate)
 }
 
 fn build_proposal_detailed(
@@ -288,9 +429,9 @@ fn build_proposal_detailed(
     candidate_sections: &HashMap<String, String>,
 ) -> PromptUpdateProposal {
     let mut proposal = build_proposal(kind, active, candidate);
-    let (changed, operational_only) = classify_sections(active_sections, candidate_sections);
-    proposal.changed_sections = changed;
-    proposal.operational_only = operational_only;
+    proposal.changed_sections = classify_sections(active_sections, candidate_sections);
+    proposal.cosmetic_only =
+        kind == PromptUpdateKind::Replacement && is_cosmetic_difference(active, candidate);
     proposal
 }
 
@@ -314,7 +455,11 @@ fn build_proposal(kind: PromptUpdateKind, active: &str, candidate: &str) -> Prom
         added_lines,
         removed_lines,
         changed_sections: Vec::new(),
-        operational_only: false,
+        cosmetic_only: false,
+        source_kind: String::new(),
+        template_id: None,
+        builtin_fallback: false,
+        project_files: Vec::new(),
     }
 }
 
@@ -323,13 +468,21 @@ fn build_proposal(kind: PromptUpdateKind, active: &str, candidate: &str) -> Prom
 /// surfaces render it verbatim) and in event metadata.
 pub fn prompt_update_prompt_text(proposal: &PromptUpdateProposal) -> String {
     match proposal.kind {
-        PromptUpdateKind::Replacement => format!(
-            "System prompt changed (+{} / -{} lines, {} -> {} chars). Apply the new system prompt for this task? Applying invalidates the cached prompt prefix.",
-            proposal.added_lines,
-            proposal.removed_lines,
-            proposal.active_chars,
-            proposal.candidate_chars,
-        ),
+        PromptUpdateKind::Replacement => {
+            let fallback_note = if proposal.builtin_fallback {
+                " The configured template is missing; the built-in default text was rendered instead."
+            } else {
+                ""
+            };
+            format!(
+                "System prompt changed (+{} / -{} lines, {} -> {} chars). Apply the new system prompt for this task? Applying invalidates the cached prompt prefix.{}",
+                proposal.added_lines,
+                proposal.removed_lines,
+                proposal.active_chars,
+                proposal.candidate_chars,
+                fallback_note,
+            )
+        }
         PromptUpdateKind::Removal => format!(
             "System prompt template removed (-{} lines, {} -> {} chars). Remove the system prompt for this task? Removing invalidates the cached prompt prefix.",
             proposal.removed_lines,
@@ -370,6 +523,22 @@ pub fn stable_header_sections(
         .collect()
 }
 
+/// Rendering provenance recorded on the active stable header, when
+/// the header carries it. Empty provenance means unknown.
+pub fn stable_header_provenance(conversation: &[wf_types::message::Message]) -> PromptProvenance {
+    let Some(index) = stable_header_index(conversation) else {
+        return PromptProvenance::default();
+    };
+    let Some(value) = conversation[index]
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get(PROMPT_PROVENANCE_METADATA_KEY))
+    else {
+        return PromptProvenance::default();
+    };
+    PromptProvenance::from_metadata_value(value)
+}
+
 /// Text of the stable system header in a conversation, if one is
 /// present.
 pub fn stable_header_text(conversation: &[wf_types::message::Message]) -> Option<String> {
@@ -396,28 +565,103 @@ pub fn adopt_stable_header_with_sections(
     candidate: &str,
     candidate_sections: &HashMap<String, String>,
 ) -> bool {
+    adopt_stable_header_impl(conversation, candidate, candidate_sections, None)
+}
+
+/// As [`adopt_stable_header_with_sections`], additionally recording
+/// the candidate's rendering provenance and the hash of the header
+/// text being replaced, so every adoption leaves an auditable chain.
+pub fn adopt_stable_header_full(
+    conversation: &mut Vec<wf_types::message::Message>,
+    candidate: &str,
+    candidate_sections: &HashMap<String, String>,
+    provenance: &PromptProvenance,
+) -> bool {
+    adopt_stable_header_impl(
+        conversation,
+        candidate,
+        candidate_sections,
+        Some(provenance),
+    )
+}
+
+fn adopt_stable_header_impl(
+    conversation: &mut Vec<wf_types::message::Message>,
+    candidate: &str,
+    candidate_sections: &HashMap<String, String>,
+    provenance: Option<&PromptProvenance>,
+) -> bool {
     match stable_header_index(conversation) {
         None => {
             let mut message = super::tail_ops::stable_system_message(candidate.to_string());
             stamp_section_fingerprints(&mut message, candidate_sections);
+            if let Some(provenance) = provenance {
+                stamp_prompt_provenance(&mut message, provenance, None);
+            }
             conversation.insert(0, message);
             true
         }
         Some(index) => {
-            if conversation[index].text_content() == candidate {
+            let previous_text = conversation[index].text_content();
+            if previous_text == candidate {
                 stamp_section_fingerprints(&mut conversation[index], candidate_sections);
+                if let Some(provenance) = provenance {
+                    stamp_prompt_provenance(&mut conversation[index], provenance, None);
+                }
                 return false;
             }
+            let previous_hash = prompt_header_hash(&previous_text);
             conversation[index].content =
                 wf_types::message::MessageContentValue::Text(candidate.to_string());
             stamp_prompt_hash(&mut conversation[index]);
             stamp_section_fingerprints(&mut conversation[index], candidate_sections);
+            if let Some(provenance) = provenance {
+                stamp_prompt_provenance(&mut conversation[index], provenance, Some(&previous_hash));
+            }
             let note = super::tail_ops::IncrementalNote::inline(
                 PROMPT_UPDATE_NOTE_KEY,
                 PROMPT_UPDATE_NOTE_TEXT,
             );
             conversation.insert(index + 1, super::tail_ops::incremental_note_message(&note));
             true
+        }
+    }
+}
+
+/// Record rendering provenance and (on replacement) the replaced
+/// header's hash on a stable header message. An empty provenance
+/// clears stale records so detection never reads another render's
+/// audit trail.
+pub(crate) fn stamp_prompt_provenance(
+    message: &mut wf_types::message::Message,
+    provenance: &PromptProvenance,
+    previous_hash: Option<&str>,
+) {
+    if provenance.is_empty() && previous_hash.is_none() {
+        if let Some(metadata) = message.metadata.as_mut() {
+            metadata.remove(PROMPT_PROVENANCE_METADATA_KEY);
+            metadata.remove(PROMPT_PREVIOUS_HASH_METADATA_KEY);
+        }
+        return;
+    }
+    let metadata = message.metadata.get_or_insert_with(Default::default);
+    if provenance.is_empty() {
+        metadata.remove(PROMPT_PROVENANCE_METADATA_KEY);
+    } else {
+        metadata.insert(
+            PROMPT_PROVENANCE_METADATA_KEY.to_string(),
+            provenance.to_metadata_value(),
+        );
+    }
+    match previous_hash {
+        Some(hash) => {
+            metadata.insert(
+                PROMPT_PREVIOUS_HASH_METADATA_KEY.to_string(),
+                Value::String(hash.to_string()),
+            );
+        }
+        None => {
+            metadata.remove(PROMPT_PREVIOUS_HASH_METADATA_KEY);
         }
     }
 }
@@ -813,7 +1057,7 @@ mod tests {
     }
 
     #[test]
-    fn detailed_detection_classifies_operational_only_changes() {
+    fn detailed_detection_lists_changed_sections_without_operational_class() {
         let active_sections: HashMap<String, String> = HashMap::from([
             ("base".to_string(), "hb".to_string()),
             ("environment".to_string(), "he1".to_string()),
@@ -831,7 +1075,7 @@ mod tests {
         )
         .expect("env-only change proposes");
         assert_eq!(proposal.changed_sections, vec!["environment".to_string()]);
-        assert!(proposal.operational_only);
+        assert!(!proposal.cosmetic_only, "real text change is not cosmetic");
     }
 
     #[test]
@@ -851,7 +1095,34 @@ mod tests {
             proposal.changed_sections,
             vec!["project_instructions".to_string()]
         );
-        assert!(!proposal.operational_only);
+        assert!(!proposal.cosmetic_only);
+    }
+
+    #[test]
+    fn detailed_detection_classifies_cosmetic_only_changes() {
+        let whitespace = detect_prompt_update_with_source(
+            Some("line one  \nline two\n"),
+            Some("line one\nline two"),
+            PromptCandidateSource::Present,
+        )
+        .expect("whitespace-only change proposes");
+        assert!(whitespace.cosmetic_only);
+
+        let heading = detect_prompt_update_with_source(
+            Some("# Project instructions: /old/path/AGENTS.md\nrules"),
+            Some("# Project instructions: /new/path/AGENTS.md\nrules"),
+            PromptCandidateSource::Present,
+        )
+        .expect("heading-path change proposes");
+        assert!(heading.cosmetic_only);
+
+        let real = detect_prompt_update_with_source(
+            Some("# Project instructions: /old/path/AGENTS.md\nrules v1"),
+            Some("# Project instructions: /new/path/AGENTS.md\nrules v2"),
+            PromptCandidateSource::Present,
+        )
+        .expect("real change proposes");
+        assert!(!real.cosmetic_only);
     }
 
     #[test]

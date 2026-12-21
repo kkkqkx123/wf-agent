@@ -49,6 +49,11 @@ pub struct PromptEnvironment<'a> {
     pub tool_registry: Option<&'a ToolRegistry>,
     pub metrics: Option<&'a MetricsRegistry>,
     pub prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy,
+    /// Skip stable-header rendering (frozen-header cache hits in
+    /// workflow execution): runtime declarations and volatile inputs
+    /// are still assembled, but no template render or instruction
+    /// file read happens for the header itself.
+    pub skip_stable_header: bool,
 }
 
 impl<'a> PromptEnvironment<'a> {
@@ -61,7 +66,8 @@ impl<'a> PromptEnvironment<'a> {
             resource_registries,
             tool_registry,
             metrics,
-            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::Auto,
+            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::default(),
+            skip_stable_header: false,
         }
     }
 
@@ -70,7 +76,8 @@ impl<'a> PromptEnvironment<'a> {
             resource_registries: None,
             tool_registry: None,
             metrics: None,
-            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::Auto,
+            prompt_update_policy: wf_types::config::prompt_update::PromptUpdatePolicy::default(),
+            skip_stable_header: false,
         }
     }
 
@@ -78,6 +85,12 @@ impl<'a> PromptEnvironment<'a> {
     /// resolve an `Ask` decision themselves (async boundaries) pass
     /// Ask here so synchronous assembly keeps the active header; the
     /// approved candidate lands through the adoption helper.
+    /// Mark stable-header rendering as skippable for this assembly.
+    pub fn with_skip_stable_header(mut self, skip: bool) -> Self {
+        self.skip_stable_header = skip;
+        self
+    }
+
     pub fn with_prompt_update_policy(
         mut self,
         policy: wf_types::config::prompt_update::PromptUpdatePolicy,

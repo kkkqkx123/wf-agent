@@ -58,6 +58,41 @@ impl NodeHandler for AgentLoopHandler {
     }
 }
 
+/// Record (debug level) that the registered template body drifted
+/// from the frozen header's provenance within this execution. The
+/// frozen text stays authoritative; the record only makes the
+/// divergence visible without re-rendering.
+fn note_frozen_template_drift(
+    ctx: &NodeExecutionContext,
+    agent_config: Option<&wf_types::agent::AgentConfig>,
+    frozen_provenance: &wf_execution_shared::agent_prompt::PromptProvenance,
+) {
+    use wf_core::registry::Registry as _;
+    let Some(template_id) =
+        agent_config.and_then(|config| config.system_prompt_template_id.as_deref())
+    else {
+        return;
+    };
+    let Some(frozen_hash) = frozen_provenance.template_hash.as_deref() else {
+        return;
+    };
+    let Some(current) = ctx
+        .resource_registries
+        .as_deref()
+        .and_then(|regs| regs.templates.get(template_id))
+    else {
+        return;
+    };
+    let current_hash = wf_execution_shared::agent_prompt::prompt_header_hash(&current.content);
+    if current_hash != frozen_hash {
+        tracing::debug!(
+            node_id = %ctx.node_id,
+            template_id,
+            "template body drifted within this execution; frozen header retained until the execution stops"
+        );
+    }
+}
+
 impl AgentLoopHandler {
     /// Orchestrate a single `AGENT_LOOP` execution: load static settings,
     /// assemble the stable system header and the volatile tail through the
@@ -93,6 +128,27 @@ impl AgentLoopHandler {
                 .as_ref()
                 .and_then(|scope| scope.workdir.as_deref()),
         );
+        // Freeze identity is computed before assembly so a frozen hit
+        // can skip stable-header rendering (and its file reads)
+        // entirely; runtime declarations still assemble per node.
+        let source_fingerprint = prompt_adoption::canonical_source_fingerprint(
+            settings.agent_config(),
+            prompt_workdir.as_deref(),
+            settings.available_is_unset,
+            &settings.available_tool_names,
+            &settings.initial_tool_names,
+            &settings.discoverable_tool_names,
+            &settings.hidden_tool_names,
+        );
+        let frozen_hit = prompt_adoption::frozen_header_hit(ctx, &source_fingerprint);
+        if let Some(hit) = &frozen_hit {
+            note_frozen_template_drift(ctx, agent_config, &hit.provenance);
+        }
+        let env = if frozen_hit.is_some() {
+            env.with_skip_stable_header(true)
+        } else {
+            env
+        };
         let mut assembled = wf_execution_shared::agent_prompt::assemble_agent_prompt(
             agent_config,
             &*ctx,
@@ -175,27 +231,40 @@ impl AgentLoopHandler {
         // mid-workflow only apply after the execution stops. A
         // carried conversation whose header differs is decided by
         // the node boundary policy (snapshot/ask/auto).
-        let source_fingerprint = prompt_adoption::canonical_source_fingerprint(
-            settings.agent_config(),
-            prompt_workdir.as_deref(),
-            settings.available_is_unset,
-            &settings.available_tool_names,
-            &settings.initial_tool_names,
-            &settings.discoverable_tool_names,
-            &settings.hidden_tool_names,
-        );
-        let (effective_header, adoption, replaced_existing, effective_sections) =
-            prompt_adoption::resolve_header_adoption(
-                ctx,
-                &source_fingerprint,
-                assembled.stable_header.clone(),
-                assembled.prompt_source,
-                &assembled.section_fingerprints,
-                &initial_conversation,
-            )
-            .await;
+        let (candidate_header, candidate_source, candidate_sections, candidate_provenance) =
+            match &frozen_hit {
+                Some(hit) => (
+                    hit.header.clone(),
+                    wf_execution_shared::agent_prompt::PromptCandidateSource::Present,
+                    hit.sections.clone(),
+                    hit.provenance.clone(),
+                ),
+                None => (
+                    assembled.stable_header.clone(),
+                    assembled.prompt_source,
+                    assembled.section_fingerprints.clone(),
+                    assembled.provenance.clone(),
+                ),
+            };
+        let (
+            effective_header,
+            adoption,
+            replaced_existing,
+            effective_sections,
+            effective_provenance,
+        ) = prompt_adoption::resolve_header_adoption(
+            ctx,
+            &source_fingerprint,
+            candidate_header,
+            candidate_source,
+            &candidate_sections,
+            &candidate_provenance,
+            &initial_conversation,
+        )
+        .await;
         assembled.stable_header = effective_header;
         assembled.section_fingerprints = effective_sections;
+        assembled.provenance = effective_provenance;
         if replaced_existing {
             // The carried history was produced under the previous
             // header; compress it before the new header lands when

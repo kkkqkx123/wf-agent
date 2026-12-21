@@ -77,6 +77,15 @@ pub struct AgentLoopEntity {
     /// renders from this snapshot so background registry drift does not
     /// silently reshape the declaration array mid-run.
     tool_snapshot: std::sync::RwLock<Option<crate::tool_snapshot::ToolSnapshot>>,
+    /// Last project-instruction chain signatures and the merged
+    /// content hash computed for them. Per-request drift checks
+    /// compare signatures first and only re-read files on change.
+    project_drift_cache: std::sync::RwLock<
+        Option<(
+            Vec<wf_execution_shared::agent_prompt::project_instructions::InstructionFileSignature>,
+            Option<String>,
+        )>,
+    >,
     exposure_overrides: Vec<(String, wf_types::tool::ToolExposure)>,
     /// Opt-in per-turn history projection (`build_agent_request` rewrites the
     /// projected history to the current turn's exposure). Default `false`;
@@ -173,6 +182,7 @@ impl AgentLoopEntity {
             hidden_tool_names: Vec::new(),
             available_is_unset: true,
             tool_snapshot: std::sync::RwLock::new(None),
+            project_drift_cache: std::sync::RwLock::new(None),
             exposure_overrides: Vec::new(),
             history_normalization: false,
             timeout_manager: AgentTimeoutManager::new(),
@@ -507,6 +517,29 @@ impl AgentLoopEntity {
     /// Frozen tool membership captured at loop entry, if any.
     pub fn tool_snapshot(&self) -> Option<crate::tool_snapshot::ToolSnapshot> {
         wf_common::lock::read_ok(self.tool_snapshot.read()).clone()
+    }
+
+    /// Cached instruction-chain signatures with the merged content
+    /// hash computed for them, when a drift check already ran.
+    pub(crate) fn project_drift_snapshot(
+        &self,
+    ) -> Option<(
+        Vec<wf_execution_shared::agent_prompt::project_instructions::InstructionFileSignature>,
+        Option<String>,
+    )> {
+        wf_common::lock::read_ok(self.project_drift_cache.read()).clone()
+    }
+
+    /// Record the signatures and merged hash from a full drift check.
+    pub(crate) fn store_project_drift(
+        &self,
+        signatures: Vec<
+            wf_execution_shared::agent_prompt::project_instructions::InstructionFileSignature,
+        >,
+        current_hash: Option<String>,
+    ) {
+        *wf_common::lock::write_ok(self.project_drift_cache.write()) =
+            Some((signatures, current_hash));
     }
 
     /// Tools visible in the initial schema; when absent all available tools

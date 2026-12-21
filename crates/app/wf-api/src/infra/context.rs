@@ -184,17 +184,31 @@ pub struct ApiContext {
 pub const MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES: usize = 4096;
 
 /// In-memory record of prompt-update candidates a session already
-/// deferred at a task boundary, keyed by (session key, candidate
-/// hash). Entries expire after the configured TTL and the table is
-/// capped so deferral memory stays bounded.
+/// deferred at a task boundary, keyed by (session key, change kind,
+/// active hash, candidate hash). Including the active side and the
+/// kind keeps a deferred removal (whose candidate side is the empty
+/// text) from suppressing later, unrelated decisions. Entries
+/// expire after the configured TTL and the table is capped so
+/// deferral memory stays bounded.
 #[derive(Default)]
 pub struct PromptUpdateDeferrals {
-    entries: dashmap::DashMap<(String, String), std::time::Instant>,
+    entries: dashmap::DashMap<String, std::time::Instant>,
+}
+
+fn deferral_key(session_key: &str, active_hash: &str, candidate_hash: &str, kind: &str) -> String {
+    format!("{session_key}|{kind}|{active_hash}|{candidate_hash}")
 }
 
 impl PromptUpdateDeferrals {
-    pub fn was_deferred(&self, session_key: &str, candidate_hash: &str, ttl_ms: u64) -> bool {
-        let key = (session_key.to_string(), candidate_hash.to_string());
+    pub fn was_deferred(
+        &self,
+        session_key: &str,
+        active_hash: &str,
+        candidate_hash: &str,
+        kind: &str,
+        ttl_ms: u64,
+    ) -> bool {
+        let key = deferral_key(session_key, active_hash, candidate_hash, kind);
         let Some(entry) = self.entries.get(&key) else {
             return false;
         };
@@ -206,10 +220,17 @@ impl PromptUpdateDeferrals {
         true
     }
 
-    pub fn remember(&self, session_key: &str, candidate_hash: &str, ttl_ms: u64) {
+    pub fn remember(
+        &self,
+        session_key: &str,
+        active_hash: &str,
+        candidate_hash: &str,
+        kind: &str,
+        ttl_ms: u64,
+    ) {
         let ttl = std::time::Duration::from_millis(ttl_ms);
         self.entries.retain(|_, seen| seen.elapsed() <= ttl);
-        let key = (session_key.to_string(), candidate_hash.to_string());
+        let key = deferral_key(session_key, active_hash, candidate_hash, kind);
         if !self.entries.contains_key(&key)
             && self.entries.len() >= MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES
         {
@@ -225,9 +246,13 @@ impl PromptUpdateDeferrals {
         self.entries.insert(key, std::time::Instant::now());
     }
 
-    pub fn forget(&self, session_key: &str, candidate_hash: &str) {
-        self.entries
-            .remove(&(session_key.to_string(), candidate_hash.to_string()));
+    pub fn forget(&self, session_key: &str, active_hash: &str, candidate_hash: &str, kind: &str) {
+        self.entries.remove(&deferral_key(
+            session_key,
+            active_hash,
+            candidate_hash,
+            kind,
+        ));
     }
 }
 
@@ -1241,26 +1266,60 @@ mod tests {
     #[test]
     fn deferrals_expire_after_ttl() {
         let deferrals = PromptUpdateDeferrals::default();
-        deferrals.remember("session", "candidate", 60_000);
-        assert!(deferrals.was_deferred("session", "candidate", 60_000));
+        deferrals.remember("session", "active", "candidate", "replacement", 60_000);
+        assert!(deferrals.was_deferred(
+            "session",
+            "active",
+            "candidate",
+            "replacement",
+            60_000
+        ));
         assert!(
-            !deferrals.was_deferred("session", "candidate", 0),
+            !deferrals.was_deferred("session", "active", "candidate", "replacement", 0),
             "zero TTL expires the entry"
         );
-        assert!(!deferrals.was_deferred("session", "candidate", 60_000));
+        assert!(!deferrals.was_deferred(
+            "session",
+            "active",
+            "candidate",
+            "replacement",
+            60_000
+        ));
+        // A later removal from a different active header is a distinct
+        // decision and must not be suppressed by this deferral.
+        deferrals.remember("session", "active-2", "", "removal", 60_000);
+        assert!(!deferrals.was_deferred(
+            "session",
+            "active-3",
+            "",
+            "removal",
+            60_000
+        ));
     }
 
     #[test]
     fn deferrals_capacity_evicts_oldest_entry() {
         let deferrals = PromptUpdateDeferrals::default();
         for index in 0..=MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES {
-            deferrals.remember("session", &format!("candidate-{index}"), 60_000);
+            deferrals.remember(
+                "session",
+                "active",
+                &format!("candidate-{index}"),
+                "replacement",
+                60_000,
+            );
         }
         assert_eq!(deferrals.entries.len(), MAX_PROMPT_UPDATE_DEFERRAL_ENTRIES);
         assert!(
-            !deferrals.was_deferred("session", "candidate-0", 60_000),
+            !deferrals.was_deferred("session", "active", "candidate-0", "replacement", 60_000),
             "oldest entry is evicted when capacity is reached"
         );
-        assert!(deferrals.was_deferred("session", "candidate-1", 60_000));
+        assert!(deferrals.was_deferred(
+            "session",
+            "active",
+            "candidate-1",
+            "replacement",
+            60_000
+        ));
     }
 }

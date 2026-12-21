@@ -34,14 +34,16 @@ mod tests;
 
 pub use exposure::{build_exposure_artifacts, ExposureArtifacts};
 pub use prompt_update::{
-    adopt_stable_header, adopt_stable_header_with_sections, compress_history_before_adopt,
-    detect_prompt_update, detect_prompt_update_detailed, detect_prompt_update_with_source,
-    history_message_count, is_operational_section, parse_prompt_update_decision,
+    adopt_stable_header, adopt_stable_header_full, adopt_stable_header_with_sections,
+    compress_history_before_adopt, detect_prompt_update, detect_prompt_update_detailed,
+    detect_prompt_update_with_source, history_message_count, parse_prompt_update_decision,
     prompt_header_hash, prompt_update_prompt_text, register_prompt_update, remove_stable_header,
-    resolve_concrete_profile_id, stable_header_sections, stable_header_text, HeaderAdoption,
-    PromptCandidateSource, PromptUpdateHandler, PromptUpdateKind, PromptUpdateProposal,
-    PromptUpdateRequest, PROMPT_SECTIONS_METADATA_KEY, PROMPT_UPDATE_NOTE_KEY,
-    PROMPT_UPDATE_NOTE_TEXT, PROMPT_UPDATE_REMOVAL_NOTE_TEXT, STABLE_HEADER_MESSAGE_TYPE,
+    resolve_concrete_profile_id, stable_header_provenance, stable_header_sections,
+    stable_header_text, HeaderAdoption, PromptCandidateSource, PromptProvenance,
+    PromptProvenanceFile, PromptUpdateHandler, PromptUpdateKind, PromptUpdateProposal,
+    PromptUpdateRequest, PROMPT_PREVIOUS_HASH_METADATA_KEY, PROMPT_PROVENANCE_METADATA_KEY,
+    PROMPT_SECTIONS_METADATA_KEY, PROMPT_UPDATE_NOTE_KEY, PROMPT_UPDATE_NOTE_TEXT,
+    PROMPT_UPDATE_REMOVAL_NOTE_TEXT, STABLE_HEADER_MESSAGE_TYPE,
 };
 pub use runtime_context::{
     apply_runtime_context, is_runtime_context_message, last_runtime_context_sections,
@@ -77,6 +79,10 @@ pub struct AssembledPrompt {
     /// Per-section content fingerprints for the instruction sections that
     /// rendered into the stable header, keyed by section name.
     pub section_fingerprints: std::collections::HashMap<String, String>,
+    /// Rendering provenance of the stable header (source kind,
+    /// template identity, project files). Audit and presentation
+    /// only; change detection never reads it.
+    pub provenance: PromptProvenance,
     /// Runtime sections delivered as tail declarations.
     pub runtime_context: RuntimeContext,
     /// Captured volatile inputs for per-request tail rendering.
@@ -106,6 +112,7 @@ pub fn assemble_agent_prompt(
         stable_header: assembly.header,
         prompt_source: assembly.source,
         section_fingerprints: assembly.section_fingerprints,
+        provenance: assembly.provenance,
         runtime_context: assembly.runtime_context,
         volatile_context: capture_dynamic_context_inputs(agent_config, vars),
         notes: Vec::new(),

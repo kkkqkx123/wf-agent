@@ -276,6 +276,7 @@ fn apply_inserts_header_once_without_volatile_tail() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -294,6 +295,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
         sections: vec![RuntimeSection {
             key: "environment".to_string(),
             content: "<environment>\nWorking directory: /a\n</environment>".to_string(),
+            entries: vec!["Working directory: /a".to_string()],
         }],
     };
     let mut conversation = vec![stable_system_message("header".into())];
@@ -303,6 +305,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: runtime.clone(),
             volatile_context: None,
             notes: Vec::new(),
@@ -321,6 +324,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: runtime,
             volatile_context: None,
             notes: Vec::new(),
@@ -334,6 +338,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
         sections: vec![RuntimeSection {
             key: "environment".to_string(),
             content: "<environment>\nWorking directory: /b\n</environment>".to_string(),
+            entries: vec!["Working directory: /b".to_string()],
         }],
     };
     apply_assembled_prompt(
@@ -342,6 +347,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: updated,
             volatile_context: None,
             notes: Vec::new(),
@@ -351,7 +357,10 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
     let update = conversation[2].text_content();
     assert!(update.contains("superseded"));
     assert!(update.contains("environment"));
-    assert!(update.contains("Working directory: /b"));
+    // Environment changes notify as a field-level delta against the
+    // locked baseline instead of re-emitting the full section.
+    assert!(update.contains("Working directory: /a -> /b"), "{update}");
+    assert!(update.contains("Execution substrate changed"), "{update}");
     assert!(conversation[1]
         .text_content()
         .contains("Working directory: /a"));
@@ -363,6 +372,7 @@ fn apply_appends_runtime_context_declaration_and_supersedes_it() {
             stable_header: Some("header".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: RuntimeContext::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -383,6 +393,7 @@ fn apply_refreshes_stale_header_in_place() {
             stable_header: Some("new".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -476,6 +487,7 @@ fn apply_replaces_notes_instead_of_accumulating() {
             stable_header: None,
             prompt_source: PromptCandidateSource::NotConfigured,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: vec![IncrementalNote::inline(AUTHORIZATION_NOTE_KEY, "new")],
@@ -506,6 +518,7 @@ fn keep_active_preserves_existing_header_without_storing_tail() {
             stable_header: Some("candidate".into()),
             prompt_source: PromptCandidateSource::Present,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -540,6 +553,7 @@ fn remove_active_drops_header_and_carries_removal_note() {
             stable_header: None,
             prompt_source: PromptCandidateSource::MissingTemplate,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -566,6 +580,7 @@ fn adopt_without_candidate_never_removes_header() {
             stable_header: None,
             prompt_source: PromptCandidateSource::RenderFailed,
             section_fingerprints: Default::default(),
+            provenance: Default::default(),
             runtime_context: Default::default(),
             volatile_context: None,
             notes: Vec::new(),
@@ -659,31 +674,30 @@ fn trailing_volatile_tail_is_not_preserved_as_fresh() {
 }
 
 #[test]
-fn operational_only_requires_active_section_metadata() {
-    let candidate_sections = HashMap::from([("environment".to_string(), "hash".to_string())]);
-    let proposal = detect_prompt_update_detailed(
-        Some("legacy header"),
+fn cosmetic_only_classification_ignores_section_metadata() {
+    let whitespace = detect_prompt_update_detailed(
+        Some("header  \n"),
         &HashMap::new(),
+        Some("header"),
+        &HashMap::new(),
+        PromptCandidateSource::Present,
+    )
+    .expect("proposal");
+    assert!(whitespace.cosmetic_only);
+
+    let real = detect_prompt_update_detailed(
+        Some("<environment>old</environment>"),
+        &HashMap::from([("environment".to_string(), "old".to_string())]),
         Some("<environment>new</environment>"),
-        &candidate_sections,
+        &HashMap::from([("environment".to_string(), "hash".to_string())]),
         PromptCandidateSource::Present,
     )
     .expect("proposal");
     assert!(
-        !proposal.operational_only,
-        "missing active section metadata must not allow silent operational sync"
+        !real.cosmetic_only,
+        "real content change must never sync silently as cosmetic"
     );
-
-    let active_sections = HashMap::from([("environment".to_string(), "old".to_string())]);
-    let proposal = detect_prompt_update_detailed(
-        Some("<environment>old</environment>"),
-        &active_sections,
-        Some("<environment>new</environment>"),
-        &candidate_sections,
-        PromptCandidateSource::Present,
-    )
-    .expect("proposal");
-    assert!(proposal.operational_only);
+    assert_eq!(real.changed_sections, vec!["environment".to_string()]);
 }
 
 #[test]

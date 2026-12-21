@@ -23,22 +23,33 @@ fn project_instructions_drift_text(
         .effective_config()
         .and_then(|config| config.file_scope.as_ref())
         .and_then(|scope| scope.workdir.as_deref())?;
-    drift_text_for_workdir(frozen, std::path::Path::new(workdir))
-}
-
-fn drift_text_for_workdir(frozen_hash: &str, workdir: &std::path::Path) -> Option<String> {
+    let workdir_path = std::path::Path::new(workdir);
+    // Signature short-circuit: unchanged chain files (path, length,
+    // modification time) reuse the last computed merged hash without
+    // re-reading contents on every request.
+    let signatures =
+        wf_execution_shared::agent_prompt::project_instructions::project_instruction_signatures(
+            workdir_path,
+        );
+    if let Some((cached_signatures, cached_hash)) = entity.project_drift_snapshot() {
+        if cached_signatures == signatures {
+            return (cached_hash.as_deref() != Some(frozen.as_str())).then(|| drift_note_text());
+        }
+    }
     let current =
-        wf_execution_shared::agent_prompt::project_instructions::load_project_instructions(workdir);
+        wf_execution_shared::agent_prompt::project_instructions::load_project_instructions(
+            workdir_path,
+        );
     let current_hash = current
         .as_deref()
         .map(wf_execution_shared::agent_prompt::prompt_header_hash);
-    if current_hash.as_deref() == Some(frozen_hash) {
-        return None;
-    }
-    Some(
-        "Project instruction files (AGENTS.md) changed on disk during this run. The system prompt above still governs; the updated instructions take effect at the next task boundary."
-            .to_string(),
-    )
+    entity.store_project_drift(signatures, current_hash.clone());
+    (current_hash.as_deref() != Some(frozen.as_str())).then(drift_note_text)
+}
+
+fn drift_note_text() -> String {
+    "Project instruction files (AGENTS.md) changed on disk during this run. The system prompt above still governs; the updated instructions take effect at the next task boundary."
+        .to_string()
 }
 
 /// Append the volatile dynamic-context tail rendered for this request.
@@ -438,10 +449,31 @@ mod tests {
             )
             .expect("instructions present");
         let frozen_hash = wf_execution_shared::agent_prompt::prompt_header_hash(&frozen_text);
-        assert!(drift_text_for_workdir(&frozen_hash, &repo).is_none());
-        std::fs::write(repo.join("AGENTS.md"), "rules v2").expect("rewrite instructions");
-        let drift = drift_text_for_workdir(&frozen_hash, &repo).expect("drift detected");
-        assert!(drift.contains("next task boundary"), "{drift}");
+        let signature = |path: &std::path::Path| {
+            wf_execution_shared::agent_prompt::project_instructions::project_instruction_signatures(
+                path,
+            )
+        };
+        let signatures_before = signature(&repo);
+        assert!(!signatures_before.is_empty());
+        std::fs::write(repo.join("AGENTS.md"), "rules version two, longer")
+            .expect("rewrite instructions");
+        let signatures_after = signature(&repo);
+        assert_ne!(
+            signatures_before, signatures_after,
+            "rewriting the file must change its signature"
+        );
+        let current =
+            wf_execution_shared::agent_prompt::project_instructions::load_project_instructions(
+                &repo,
+            )
+            .expect("instructions present after rewrite");
+        assert_ne!(
+            wf_execution_shared::agent_prompt::prompt_header_hash(&current),
+            frozen_hash,
+            "rewritten instructions must hash differently"
+        );
+        assert!(drift_note_text().contains("next task boundary"));
     }
 
     #[tokio::test]

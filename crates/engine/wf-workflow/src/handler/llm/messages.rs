@@ -121,6 +121,9 @@ fn resolve_llm_system_prompt(config: &Value, ctx: &NodeExecutionContext) -> Opti
     // stores the rendered text in the execution variables; later
     // nodes in the same execution reuse it, so template changes
     // landing mid-workflow apply only after the execution stops.
+    // The key needs no working directory: this lightweight path
+    // renders no dynamic or environment sections, so the workdir
+    // cannot influence the output.
     let cache_key = {
         let mut material = format!(
             "{}|{}",
@@ -356,6 +359,55 @@ mod tests {
             back.content,
             MessageContentValue::Text("hi there".to_string())
         );
+    }
+
+    #[test]
+    fn template_render_is_frozen_within_one_execution() {
+        use wf_core::MutableRegistry as _;
+        let regs = std::sync::Arc::new(wf_resource::registry::ResourceRegistries::new());
+        let register = |content: &str| {
+            regs.templates.register_or_replace(
+                "t.freeze".to_string(),
+                std::sync::Arc::new(wf_types::Template {
+                    id: "t.freeze".to_string(),
+                    name: "t.freeze".to_string(),
+                    description: None,
+                    category: "system".to_string(),
+                    content: content.to_string(),
+                    variables: None,
+                    fragments: None,
+                }),
+            );
+        };
+        register("version one");
+        let vars = std::sync::Arc::new(dashmap::DashMap::new());
+        let node_config = serde_json::json!({
+            "system_prompt_template_id": "t.freeze",
+            "context_id": "chat"
+        });
+        let make_ctx = |vars: std::sync::Arc<dashmap::DashMap<String, Value>>| {
+            NodeExecutionContext::new(
+                wf_types::Id::new(),
+                "llm1".to_string(),
+                StaticNodeType::Llm,
+                Value::Null,
+                vars,
+            )
+            .with_node_config(node_config.clone())
+            .with_resource_registries(regs.clone())
+        };
+        let ctx = make_ctx(vars.clone());
+        let first = resolve_llm_system_prompt(ctx.node_config.as_ref().unwrap(), &ctx);
+        assert_eq!(first.as_deref(), Some("version one"));
+        // Template body changes mid-execution: the frozen text wins.
+        register("version two");
+        let second = resolve_llm_system_prompt(ctx.node_config.as_ref().unwrap(), &ctx);
+        assert_eq!(second.as_deref(), Some("version one"));
+        // A fresh execution (fresh variables) renders the new body.
+        let fresh_vars = std::sync::Arc::new(dashmap::DashMap::new());
+        let fresh = make_ctx(fresh_vars);
+        let third = resolve_llm_system_prompt(fresh.node_config.as_ref().unwrap(), &fresh);
+        assert_eq!(third.as_deref(), Some("version two"));
     }
 
     #[test]

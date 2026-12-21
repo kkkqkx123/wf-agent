@@ -19,31 +19,35 @@ pub enum PromptUpdatePolicy {
     /// Block the boundary on an explicit user decision (apply this
     /// time or keep the snapshot). Unanswered or timed-out asks defer
     /// to the snapshot instead of stalling the execution.
-    Ask,
-    /// Adopt the candidate at the boundary without asking. This is the
-    /// historical behavior.
     #[default]
+    Ask,
+    /// Adopt the candidate at the boundary without asking. Only
+    /// entered by explicit configuration: the library default is
+    /// `Ask`, so an unconfigured deployment never silently adopts a
+    /// prompt changed by a template edit or a file write.
     Auto,
 }
 
 /// Host-side configuration for system prompt adoption at task
 /// boundaries. Mirrors the tool approval configuration pattern: the
-/// library default keeps the historical auto-apply behavior, hosts
-/// opt into snapshot or ask semantics as a product decision.
+/// library default asks at the boundary (Auto-and-Snapshot are
+/// always explicit host decisions), deferring to the snapshot when
+/// nobody answers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PromptUpdateConfig {
-    /// Boundary policy override. `None` keeps the baseline (`Auto`).
+    /// Boundary policy override. `None` keeps the baseline (`Ask`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<PromptUpdatePolicy>,
     /// How long an `Ask` decision may wait for an answer, in
-    /// milliseconds. `None` (or `0`) waits indefinitely while an
-    /// interactive responder is attached; hosts without one should set
-    /// a bound so unattended runs defer instead of hanging.
+    /// milliseconds. `None` resolves to a finite default bound so an
+    /// unattended ask defers instead of hanging; an explicit `0`
+    /// waits indefinitely while an interactive responder is attached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_timeout_ms: Option<u64>,
     /// Compress the history produced under the previous header before
-    /// adopting a new one at a task boundary. `None` (or false) keeps
-    /// the boundary note only, without a summary call.
+    /// adopting a new one at a task boundary. `None` resolves to
+    /// enabled; an explicit `false` keeps the boundary note only,
+    /// without a summary call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compress_before_adopt: Option<bool>,
     /// Minimum number of history messages required before pre-adopt
@@ -63,6 +67,10 @@ pub struct PromptUpdateConfig {
 /// call.
 pub const DEFAULT_COMPRESS_MIN_HISTORY_MESSAGES: usize = 20;
 
+/// Finite default wait for an `Ask` decision when no bound is
+/// configured, so unattended boundaries defer instead of hanging.
+pub const DEFAULT_ASK_TIMEOUT_MS: u64 = 300_000;
+
 /// Default lifetime of a remembered deferral: one day. Hosts can
 /// override the bound through `deferred_candidate_ttl_ms`.
 pub const DEFAULT_DEFERRED_CANDIDATE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
@@ -73,16 +81,22 @@ impl PromptUpdateConfig {
         self.policy.unwrap_or_default()
     }
 
-    /// Effective ask wait bound. `None` means wait without a bound.
+    /// Effective ask wait bound. Unconfigured resolves to
+    /// [`DEFAULT_ASK_TIMEOUT_MS`]; an explicit `0` means wait
+    /// without a bound.
     pub fn resolved_ask_timeout_ms(&self) -> Option<u64> {
-        self.ask_timeout_ms.filter(|ms| *ms > 0)
+        match self.ask_timeout_ms {
+            Some(0) => None,
+            Some(ms) => Some(ms),
+            None => Some(DEFAULT_ASK_TIMEOUT_MS),
+        }
     }
 
-    /// Whether history compression runs before an adoption. Only an
-    /// explicit `true` enables it, keeping the historical
-    /// note-only boundary behavior as the default.
+    /// Whether history compression runs before an adoption.
+    /// Unconfigured resolves to enabled (still gated by the minimum
+    /// history size); an explicit `false` keeps note-only adoption.
     pub fn compress_before_adopt_enabled(&self) -> bool {
-        self.compress_before_adopt.unwrap_or(false)
+        self.compress_before_adopt.unwrap_or(true)
     }
 
     /// Effective minimum history size for pre-adopt compression.
@@ -117,10 +131,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_stays_auto() {
+    fn default_asks_with_finite_timeout() {
         let config = PromptUpdateConfig::default();
-        assert_eq!(config.resolved_policy(), PromptUpdatePolicy::Auto);
-        assert_eq!(config.resolved_ask_timeout_ms(), None);
+        assert_eq!(config.resolved_policy(), PromptUpdatePolicy::Ask);
+        assert_eq!(
+            config.resolved_ask_timeout_ms(),
+            Some(DEFAULT_ASK_TIMEOUT_MS)
+        );
     }
 
     #[test]
@@ -148,7 +165,7 @@ mod tests {
     #[test]
     fn compression_and_deferral_knobs_resolve_with_defaults() {
         let config = PromptUpdateConfig::default();
-        assert!(!config.compress_before_adopt_enabled());
+        assert!(config.compress_before_adopt_enabled());
         assert_eq!(
             config.resolved_compress_min_history_messages(),
             DEFAULT_COMPRESS_MIN_HISTORY_MESSAGES

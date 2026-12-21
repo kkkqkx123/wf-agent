@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use wf_execution_shared::agent_prompt::{
-    adopt_stable_header_with_sections, detect_prompt_update_detailed, history_message_count,
+    adopt_stable_header_full, detect_prompt_update_detailed, history_message_count,
     parse_prompt_update_decision, prompt_update_prompt_text, stable_header_sections,
     stable_header_text, HeaderAdoption, PromptUpdateHandler, PromptUpdateKind,
     PromptUpdateProposal, PromptUpdateRequest,
@@ -184,18 +184,21 @@ async fn request_prompt_update_decision_in(
     timeout_override_ms: Option<u64>,
 ) -> ApiResult<HeaderAdoption> {
     let ttl_ms = flow.config.resolved_deferred_candidate_ttl_ms();
-    if flow
-        .deferrals
-        .was_deferred(session_key, &proposal.candidate_hash, ttl_ms)
-    {
-        return Ok(HeaderAdoption::KeepActive);
-    }
-
-    let interaction_id = wf_common::generate_id();
     let update_kind = match proposal.kind {
         PromptUpdateKind::Replacement => "replacement",
         PromptUpdateKind::Removal => "removal",
     };
+    if flow.deferrals.was_deferred(
+        session_key,
+        &proposal.active_hash,
+        &proposal.candidate_hash,
+        update_kind,
+        ttl_ms,
+    ) {
+        return Ok(HeaderAdoption::KeepActive);
+    }
+
+    let interaction_id = wf_common::generate_id();
     let request_data = serde_json::json!({
         "kind": PROMPT_UPDATE_INTERACTION_TYPE,
         "update_kind": update_kind,
@@ -210,6 +213,13 @@ async fn request_prompt_update_decision_in(
         "candidate_chars": proposal.candidate_chars,
         "added_lines": proposal.added_lines,
         "removed_lines": proposal.removed_lines,
+        "source_kind": proposal.source_kind,
+        "template_id": proposal.template_id,
+        "builtin_fallback": proposal.builtin_fallback,
+        "project_files": proposal.project_files.iter().map(|file| serde_json::json!({
+            "path": file.path,
+            "hash": file.hash,
+        })).collect::<Vec<_>>(),
         "active_text": active_text,
         "candidate_text": candidate_text,
     });
@@ -318,11 +328,21 @@ async fn request_prompt_update_decision_in(
     };
     match decision {
         HeaderAdoption::Adopt => {
-            flow.deferrals.forget(session_key, &proposal.candidate_hash);
+            flow.deferrals.forget(
+                session_key,
+                &proposal.active_hash,
+                &proposal.candidate_hash,
+                update_kind,
+            );
         }
         _ => {
-            flow.deferrals
-                .remember(session_key, &proposal.candidate_hash, ttl_ms);
+            flow.deferrals.remember(
+                session_key,
+                &proposal.active_hash,
+                &proposal.candidate_hash,
+                update_kind,
+                ttl_ms,
+            );
         }
     }
     Ok(decision)
@@ -355,14 +375,14 @@ pub async fn resolve_run_params_at_task_boundary(
     .with_prompt_update_policy(PromptUpdatePolicy::Snapshot);
     let mut params = super::resolve_run_params(&env, params)?;
 
-    if policy == PromptUpdatePolicy::Snapshot {
-        return Ok(params);
-    }
+    // Detection also runs under Snapshot: the policy still keeps the
+    // active header, but the boundary outcome stays observable
+    // instead of silently pending forever.
     let agent_config = super::resolve_template(&ctx.registries, params.config.agent_id.as_str())
         .and_then(|template| template.definition.config);
     let assembled =
         super::assemble_candidate(&env, agent_config.as_ref(), &params.config, &params.input);
-    let Some(proposal) = detect_prompt_update_detailed(
+    let Some(mut proposal) = detect_prompt_update_detailed(
         active_before.as_deref(),
         &active_sections_before,
         assembled.stable_header.as_deref(),
@@ -381,10 +401,23 @@ pub async fn resolve_run_params_at_task_boundary(
         }
         return Ok(params);
     };
+    proposal.record_provenance(&assembled.provenance);
     let candidate_text = assembled.stable_header.clone().unwrap_or_default();
     let active_text = active_before.clone().unwrap_or_default();
 
-    let adopted = if proposal.operational_only {
+    if policy == PromptUpdatePolicy::Snapshot && !proposal.cosmetic_only {
+        tracing::info!(
+            agent_id = %params.config.agent_id,
+            active_hash = %proposal.active_hash,
+            candidate_hash = %proposal.candidate_hash,
+            source_kind = %proposal.source_kind,
+            changed_sections = ?proposal.changed_sections,
+            "prompt update kept by snapshot policy at the task boundary"
+        );
+        return Ok(params);
+    }
+
+    let adopted = if proposal.cosmetic_only {
         true
     } else {
         match policy {
@@ -417,7 +450,7 @@ pub async fn resolve_run_params_at_task_boundary(
         return Ok(params);
     }
 
-    if !proposal.operational_only
+    if !proposal.cosmetic_only
         && config.compress_before_adopt_enabled()
         && history_message_count(&params.input.conversation)
             >= config.resolved_compress_min_history_messages()
@@ -440,10 +473,11 @@ pub async fn resolve_run_params_at_task_boundary(
     }
     match proposal.kind {
         PromptUpdateKind::Replacement => {
-            adopt_stable_header_with_sections(
+            adopt_stable_header_full(
                 &mut params.input.conversation,
                 &candidate_text,
                 &assembled.section_fingerprints,
+                &assembled.provenance,
             );
         }
         PromptUpdateKind::Removal => {

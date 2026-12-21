@@ -34,6 +34,15 @@ struct InstructionFile {
     heading: String,
 }
 
+/// One contributing instruction file with the hash of its full
+/// on-disk content, recorded as rendering provenance. The hash
+/// covers the untruncated content, so changes beyond the render
+/// budget stay auditable even though they never reach the model.
+pub struct InstructionFileOrigin {
+    pub path: PathBuf,
+    pub hash: String,
+}
+
 /// Load the merged project instructions for `workdir`, or `None` when
 /// no instruction file exists in the chain. The global file (user
 /// config directory) leads; ancestors follow from the repository
@@ -42,14 +51,33 @@ pub fn load_project_instructions(workdir: &Path) -> Option<String> {
     load_project_instructions_with_global(workdir, wf_config::file_layer::user_config_dir())
 }
 
+/// As [`load_project_instructions`], additionally returning the
+/// contributing files with full-content hashes for provenance.
+pub fn load_project_instructions_detailed(
+    workdir: &Path,
+) -> (Option<String>, Vec<InstructionFileOrigin>) {
+    load_project_instructions_detailed_with_global(
+        workdir,
+        wf_config::file_layer::user_config_dir(),
+    )
+}
+
 fn load_project_instructions_with_global(
     workdir: &Path,
     global_dir: Option<PathBuf>,
 ) -> Option<String> {
+    load_project_instructions_detailed_with_global(workdir, global_dir).0
+}
+
+fn load_project_instructions_detailed_with_global(
+    workdir: &Path,
+    global_dir: Option<PathBuf>,
+) -> (Option<String>, Vec<InstructionFileOrigin>) {
     let files = discover(workdir, global_dir.as_deref());
     if files.is_empty() {
-        return None;
+        return (None, Vec::new());
     }
+    let mut origins: Vec<InstructionFileOrigin> = Vec::new();
     let mut sections: Vec<String> = Vec::new();
     let mut used_chars = 0usize;
     let mut total_truncated = false;
@@ -61,10 +89,15 @@ fn load_project_instructions_with_global(
             );
             continue;
         };
+        let raw_hash = super::prompt_update::prompt_header_hash(&body);
         let body = body.trim();
         if body.is_empty() {
             continue;
         }
+        origins.push(InstructionFileOrigin {
+            path: file.path.clone(),
+            hash: raw_hash,
+        });
         let heading = format!("# Project instructions: {}\n", file.heading);
         let remaining = TOTAL_CHAR_BUDGET.saturating_sub(used_chars);
         if remaining == 0 {
@@ -93,10 +126,53 @@ fn load_project_instructions_with_global(
         ));
     }
     if sections.is_empty() {
-        None
+        (None, Vec::new())
     } else {
-        Some(sections.join("\n\n"))
+        (Some(sections.join("\n\n")), origins)
     }
+}
+
+/// Lightweight signature of the instruction chain files: path,
+/// length, and modification time. Loop-internal drift checks compare
+/// signatures first and only re-read file contents when they change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstructionFileSignature {
+    pub path: PathBuf,
+    pub len: u64,
+    pub modified_nanos: u128,
+}
+
+/// Signatures of the files the chain discovery would read for
+/// `workdir`, without reading file contents. A same-length rewrite
+/// inside one timestamp tick can evade this shortcut; drift notes
+/// built on it are advisory only, and the task boundary always
+/// re-reads the chain authoritatively.
+pub fn project_instruction_signatures(workdir: &Path) -> Vec<InstructionFileSignature> {
+    let global_dir = wf_config::file_layer::user_config_dir();
+    discover(workdir, global_dir.as_deref())
+        .iter()
+        .map(|file| {
+            let (len, modified_nanos) = std::fs::metadata(&file.path)
+                .map(|meta| {
+                    let nanos = meta
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| {
+                            duration.as_secs() as u128 * 1_000_000_000
+                                + duration.subsec_nanos() as u128
+                        })
+                        .unwrap_or(0);
+                    (meta.len(), nanos)
+                })
+                .unwrap_or((0, 0));
+            InstructionFileSignature {
+                path: file.path.clone(),
+                len,
+                modified_nanos,
+            }
+        })
+        .collect()
 }
 
 /// Ordered chain: global file first, then ancestors from the

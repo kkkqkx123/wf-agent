@@ -41,6 +41,16 @@
 	{#if workbench.selection}
 		<span class="max-w-64 truncate text-muted-foreground">{workbench.selection}</span>
 	{/if}
+	{#if workbench.rebaseBase}
+		<span class="rounded bg-warning/15 px-1 text-warning" title={workbench.rebaseBase}>
+			{t('domain.git.rebaseBase')}: {workbench.rebaseBase.slice(0, 7)}
+		</span>
+	{/if}
+	{#if workbench.rangeCount > 0}
+		<span class="rounded bg-info/15 px-1 text-info">
+			{t('domain.git.rangeSelected', { count: workbench.rangeCount })}
+		</span>
+	{/if}
 	<span class="text-muted-foreground"
 		>{t('domain.git.controlsCount', { count: workbench.controls.length })}</span
 	>

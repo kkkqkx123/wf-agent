@@ -14,6 +14,7 @@ describe('narrow layout helpers', () => {
 		expect(hasDetailView('files')).toBe(true);
 		expect(hasDetailView('conflicts')).toBe(true);
 		expect(hasDetailView('commits')).toBe(true);
+		expect(hasDetailView('remoteBranches')).toBe(true);
 		expect(hasDetailView('tags')).toBe(true);
 		expect(hasDetailView('reflog')).toBe(true);
 		expect(hasDetailView('status')).toBe(false);

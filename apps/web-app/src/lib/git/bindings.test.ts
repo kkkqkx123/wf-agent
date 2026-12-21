@@ -118,6 +118,27 @@ describe('git bindings', () => {
 		expect(findBinding('reset.soft')?.contexts).toContain('reflog');
 	});
 
+	it('covers remote branch panel, range selection and history surgery bindings', () => {
+		const local = bindingsFor('remoteBranches').filter((b) => b.contexts.includes('remoteBranches'));
+		expect(local.map((b) => b.id)).toEqual(
+			expect.arrayContaining([
+				'remote-branch.checkout',
+				'remote-branch.delete',
+				'remote-branch.merge',
+				'remote-branch.rebase',
+				'remote-branch.set-upstream',
+				'fetch',
+			]),
+		);
+		expect(findBinding('range.toggle')?.aliases).toContain('v');
+		expect(findBinding('commit.fixup')?.aliases).toEqual(['f']);
+		expect(findBinding('commit.fixup-create')?.aliases).toEqual(['F']);
+		expect(findBinding('commit.autosquash')?.aliases).toEqual(['S']);
+		expect(findBinding('commit.amend-old')?.aliases).toEqual(['A']);
+		expect(findBinding('rebase.mark-base')?.aliases).toEqual(['B']);
+		expect(findBinding('commit.revert')?.aliases).toEqual(['t']);
+	});
+
 	it('keeps force push dialog-only in the typed tier', () => {
 		const spec = findBinding('push.force');
 		expect(spec?.aliases).toEqual([]);

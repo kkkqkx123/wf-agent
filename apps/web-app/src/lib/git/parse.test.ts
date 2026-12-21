@@ -111,6 +111,17 @@ describe('confirmTarget', () => {
 	it('uses the fixed token for amend', () => {
 		expect(confirmTarget('commit.amend', {})).toBe('amend');
 	});
+
+	it('uses the branch for rebase and remote/branch for remote branch actions', () => {
+		expect(confirmTarget('branch.rebase', { onto: 'main', base: 'abc1234' })).toBe('main');
+		expect(confirmTarget('remote-branch.delete', { remote: 'origin', branch: 'topic' })).toBe(
+			'origin/topic',
+		);
+		expect(confirmTarget('remote-branch.rebase', { remote: 'origin', branch: 'main' })).toBe(
+			'origin/main',
+		);
+		expect(confirmTarget('commit.amend-old', { commit: 'abc1234' })).toBe('abc1234');
+	});
 });
 
 describe('CLIENT_ONLY_ACTIONS', () => {

@@ -6,6 +6,7 @@ export type GitPanel =
 	| 'files'
 	| 'conflicts'
 	| 'branches'
+	| 'remoteBranches'
 	| 'remotes'
 	| 'tags'
 	| 'commits'
@@ -23,6 +24,7 @@ class GitStore {
 	selectedFile = $state<string | null>(null);
 	selectedCommit = $state<string | null>(null);
 	selectedBranch = $state<string | null>(null);
+	selectedRemoteBranch = $state<string | null>(null);
 	selectedStash = $state<string | null>(null);
 	selectedWorktree = $state<string | null>(null);
 	selectedSubmodule = $state<string | null>(null);
@@ -93,6 +95,7 @@ class GitStore {
 		else if (panel === 'commits') this.selectedCommit = id;
 		else if (panel === 'reflog') this.selectedReflog = id;
 		else if (panel === 'branches') this.selectedBranch = id;
+		else if (panel === 'remoteBranches') this.selectedRemoteBranch = id;
 		else if (panel === 'stash') this.selectedStash = id;
 		else if (panel === 'worktrees') this.selectedWorktree = id;
 		else if (panel === 'submodules') this.selectedSubmodule = id;
@@ -105,6 +108,7 @@ class GitStore {
 		if (panel === 'commits') return this.selectedCommit;
 		if (panel === 'reflog') return this.selectedReflog;
 		if (panel === 'branches') return this.selectedBranch;
+		if (panel === 'remoteBranches') return this.selectedRemoteBranch;
 		if (panel === 'stash') return this.selectedStash;
 		if (panel === 'worktrees') return this.selectedWorktree;
 		if (panel === 'submodules') return this.selectedSubmodule;

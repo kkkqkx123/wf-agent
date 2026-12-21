@@ -693,6 +693,118 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
         unavailable_reason: None,
         needs_confirm: false,
     },
+    ActionSpec {
+        id: "commit.amend-old",
+        danger: DangerLevel::HistoryRewrite,
+        params: &["commit"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "commit.fixup-create",
+        danger: DangerLevel::Recoverable,
+        params: &["commit"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "commit.autosquash",
+        danger: DangerLevel::HistoryRewrite,
+        params: &["commit"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "commit.cherry-pick-batch",
+        danger: DangerLevel::Recoverable,
+        params: &["commits"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "commit.revert-batch",
+        danger: DangerLevel::Recoverable,
+        params: &["commits"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "commit.file-checkout",
+        danger: DangerLevel::Destructive,
+        params: &["commit", "path"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "commit.file-discard",
+        danger: DangerLevel::HistoryRewrite,
+        params: &["commit", "path"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "remote-branch.checkout",
+        danger: DangerLevel::Recoverable,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "remote-branch.delete",
+        danger: DangerLevel::Destructive,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "remote-branch.merge",
+        danger: DangerLevel::Recoverable,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "remote-branch.rebase",
+        danger: DangerLevel::HistoryRewrite,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "remote-branch.set-upstream",
+        danger: DangerLevel::Recoverable,
+        params: &["remote", "branch"],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "range.toggle",
+        danger: DangerLevel::Readonly,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "rebase.mark-base",
+        danger: DangerLevel::Readonly,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
 ];
 
 pub fn action_spec(id: &str) -> GitResult<&'static ActionSpec> {
@@ -796,5 +908,47 @@ mod tests {
             let spec = action_spec(id).unwrap();
             assert!(spec.available, "{id} must be marked available");
         }
+    }
+
+    #[test]
+    fn lazygit_alignment_actions_are_registered_with_expected_gates() {
+        for id in [
+            "commit.amend-old",
+            "commit.autosquash",
+            "commit.file-discard",
+            "remote-branch.delete",
+            "remote-branch.rebase",
+        ] {
+            let spec = action_spec(id).unwrap();
+            assert!(spec.available, "{id} must be available");
+            assert!(spec.needs_confirm, "{id} must stay confirm-gated");
+        }
+        for id in [
+            "commit.fixup-create",
+            "commit.cherry-pick-batch",
+            "commit.revert-batch",
+            "remote-branch.checkout",
+            "remote-branch.merge",
+            "remote-branch.set-upstream",
+        ] {
+            let spec = action_spec(id).unwrap();
+            assert!(spec.available, "{id} must be available");
+            assert!(!spec.needs_confirm, "{id} should not require confirmation");
+        }
+        for id in ["range.toggle", "rebase.mark-base", "commit.file-checkout"] {
+            assert!(action_spec(id).is_ok(), "{id} must be registered");
+        }
+        assert_eq!(
+            action_spec("commit.amend-old").unwrap().danger,
+            DangerLevel::HistoryRewrite
+        );
+        assert_eq!(
+            action_spec("remote-branch.delete").unwrap().danger,
+            DangerLevel::Destructive
+        );
+        assert_eq!(
+            action_spec("commit.file-checkout").unwrap().danger,
+            DangerLevel::Destructive
+        );
     }
 }

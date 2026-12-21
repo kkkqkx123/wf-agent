@@ -88,6 +88,13 @@
 			detail: remote.url,
 		})),
 	);
+	let remoteBranchRows = $derived<BoardRow[]>(
+		workbench.visibleRemoteBranches.map((entry) => ({
+			id: entry.name,
+			label: entry.name,
+			detail: entry.branch,
+		})),
+	);
 	let tagRows = $derived<BoardRow[]>(
 		workbench.visibleTags.map((tag) => ({
 			id: tag.name,
@@ -295,6 +302,22 @@
 			emptyText={t('domain.git.noBranchesMatch')}
 			filterId="git-filter-branches"
 			bind:filterValue={workbench.filters.branches}
+		/>
+	</div>
+
+	<div
+		class={boardVisibility('remoteBranches')}
+		onfocusin={() => (workbench.panel = 'remoteBranches')}
+	>
+		<BoardListPanel
+			{workbench}
+			panel="remoteBranches"
+			title={t('domain.git.panelRemoteBranches')}
+			rows={remoteBranchRows}
+			selectedId={workbench.selectedIdFor('remoteBranches')}
+			emptyText={t('domain.git.noRemoteBranchesMatch')}
+			filterId="git-filter-remoteBranches"
+			bind:filterValue={workbench.filters.remoteBranches}
 		/>
 	</div>
 

@@ -38,6 +38,7 @@
 		requested === 'tags' ||
 		requested === 'submodules' ||
 		requested === 'branches' ||
+		requested === 'remoteBranches' ||
 		requested === 'commits' ||
 		requested === 'reflog' ||
 		requested === 'stash'
@@ -124,6 +125,7 @@
 		const currentPanel = workbench.panel;
 		if (currentPanel !== lastPanel) {
 			lastPanel = currentPanel;
+			workbench.clearRangeSelection();
 			if (
 				currentPanel === 'branches' ||
 				currentPanel === 'remotes' ||
@@ -142,6 +144,10 @@
 			}
 			workbench.detailPane = false;
 			workbench.setViewMode(defaultViewModeForPanel(currentPanel));
+			if (currentPanel === 'remoteBranches') {
+				const selected = workbench.selectedIdFor('remoteBranches');
+				if (selected) void workbench.selectRemoteBranch(selected, false);
+			}
 		}
 	});
 

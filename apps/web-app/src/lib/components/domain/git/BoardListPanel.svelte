@@ -78,13 +78,15 @@
 					data-board-row
 					data-board-panel={panel}
 					data-board-id={row.id}
-					onclick={() => void workbench.activateRow(panel, row.id)}
-					aria-pressed={selectedId === row.id}
+					onclick={(event) => void workbench.handleRowClick(panel, row.id, event)}
+					aria-pressed={selectedId === row.id || workbench.isRangeSelected(panel, row.id)}
 					style={row.depth ? `padding-left: calc(0.25rem + ${row.depth * 0.9}rem)` : undefined}
 					class="flex w-full items-center gap-1.5 px-1 py-0.5 text-left font-mono text-micro leading-5 hover:bg-[hsl(var(--state-hover))] max-lg:min-h-9 max-lg:py-1 max-lg:text-small {selectedId ===
 					row.id
 						? 'bg-[hsl(var(--state-selected))]'
-						: ''}"
+						: workbench.isRangeSelected(panel, row.id)
+							? 'bg-info/15'
+							: ''}"
 				>
 					{#if leading}{@render leading(row)}{/if}
 					{#if row.markers}

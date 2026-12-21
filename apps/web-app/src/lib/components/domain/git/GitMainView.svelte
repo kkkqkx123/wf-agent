@@ -208,6 +208,7 @@
 		? t('domain.git.selected', { selection: workbench.selection })
 		: t('domain.git.mainViewDescription')}
 	focused={workbench.panel === 'commits' ||
+		workbench.panel === 'remoteBranches' ||
 		workbench.panel === 'files' ||
 		workbench.panel === 'conflicts'}
 >
@@ -831,16 +832,34 @@
 			{:else}
 				<ul class="mb-2 divide-y divide-border">
 					{#each workbench.commitFiles as file (file.path)}
-						<li>
+						<li class="flex items-center gap-1">
 							<button
 								type="button"
 								onclick={() =>
 									selectedCommit && void workbench.showCommitFileDiff(selectedCommit, file.path)}
-								class="flex w-full items-center justify-between gap-2 px-1 py-1 text-left hover:bg-[hsl(var(--state-hover))]"
+								class="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left hover:bg-[hsl(var(--state-hover))]"
 							>
 								<span class="truncate font-mono text-micro">{file.path}</span>
 								<span class="font-mono text-micro text-muted-foreground">{file.status}</span>
 							</button>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={gitStore.busy}
+								onclick={() =>
+									selectedCommit && void workbench.checkoutCommitFile(selectedCommit, file.path)}
+							>
+								{t('domain.git.checkoutCommitFile')}
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								disabled={gitStore.busy}
+								onclick={() =>
+									selectedCommit && void workbench.discardCommitFile(selectedCommit, file.path)}
+							>
+								{t('domain.git.discardCommitFile')}
+							</Button>
 						</li>
 					{/each}
 				</ul>
@@ -869,6 +888,30 @@
 			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommitFile')}</p>
 		{:else}
 			<p class="mb-1 font-mono text-micro text-muted-foreground">{t('domain.git.commitDiffAll')}</p>
+			{#each workbench.diff as file (file.path)}
+				<div class="mb-2">
+					<DiffView
+						lines={file.lines}
+						binary={file.binary}
+						truncated={file.truncated}
+						title={file.truncated
+							? `${file.path} (+${file.additions}/-${file.deletions}) · truncated`
+							: `${file.path} (+${file.additions}/-${file.deletions})`}
+					/>
+				</div>
+			{/each}
+		{/if}
+	{:else if workbench.panel === 'remoteBranches'}
+		{#if !workbench.selection}
+			<p class="font-mono text-micro text-muted-foreground">
+				{t('domain.git.noRemoteBranchesMatch')}
+			</p>
+		{:else if workbench.diff.length === 0}
+			<p class="font-mono text-micro text-muted-foreground">{t('domain.git.pickCommit')}</p>
+		{:else}
+			<p class="mb-1 font-mono text-micro text-muted-foreground">
+				{t('domain.git.remoteBranchDiff', { ref: workbench.selection })}
+			</p>
 			{#each workbench.diff as file (file.path)}
 				<div class="mb-2">
 					<DiffView

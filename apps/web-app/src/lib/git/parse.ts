@@ -26,6 +26,11 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 			return `stash@{${value('index') || '0'}}`;
 		case 'commit.amend':
 			return 'amend';
+		case 'branch.rebase':
+			return value('onto');
+		case 'remote-branch.delete':
+		case 'remote-branch.rebase':
+			return `${value('remote')}/${value('branch')}`;
 		case 'merge.abort':
 			return 'abort-merge';
 		case 'rebase.abort':
@@ -118,6 +123,15 @@ export function parseToken(input: string, context: string): TokenResult {
 			action: scored[0].id,
 			danger: scored[0].danger,
 			preview: `${scored[0].name} (${scored[0].id})`,
+		};
+	}
+	const exactPrefix = scored.filter((b) => b.id.startsWith(text));
+	if (exactPrefix.length === 1) {
+		return {
+			kind: 'action',
+			action: exactPrefix[0].id,
+			danger: exactPrefix[0].danger,
+			preview: `${exactPrefix[0].name} (${exactPrefix[0].id})`,
 		};
 	}
 	return { kind: 'prefix', candidates: scored.map((b) => b.id) };

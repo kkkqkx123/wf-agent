@@ -90,6 +90,7 @@ export function createPageKeyHandler(
 				w: 'worktrees',
 				u: 'submodules',
 				b: 'branches',
+				m: 'remoteBranches',
 				r: 'remotes',
 				t: 'tags',
 				c: 'commits',
@@ -119,22 +120,24 @@ export function createPageKeyHandler(
 			else actions.focusFirstBoardRow(next);
 			return;
 		}
+		const navKey = event.key.toLowerCase();
 		if (
-			(event.key === 'j' ||
-				event.key === 'k' ||
+			(navKey === 'j' ||
+				navKey === 'k' ||
 				event.key === 'ArrowDown' ||
 				event.key === 'ArrowUp') &&
 			inBoard
 		) {
 			event.preventDefault();
-			const delta = event.key === 'j' || event.key === 'ArrowDown' ? 1 : -1;
+			const delta = navKey === 'j' || event.key === 'ArrowDown' ? 1 : -1;
+			if (event.shiftKey) workbench.beginRangeExtension(panel);
 			const id = await workbench.stepSelection(delta);
 			if (id) actions.focusBoardRow(panel, id);
 			return;
 		}
 		if (
-			(event.key === 'j' ||
-				event.key === 'k' ||
+			(navKey === 'j' ||
+				navKey === 'k' ||
 				event.key === 'ArrowDown' ||
 				event.key === 'ArrowUp') &&
 			inMain
@@ -200,6 +203,11 @@ export function createPageKeyHandler(
 			return;
 		}
 		if (event.key === 'Escape') {
+			if (workbench.isRangeActive()) {
+				event.preventDefault();
+				workbench.clearRangeSelection();
+				return;
+			}
 			if (workbench.selectionSize > 0) {
 				event.preventDefault();
 				workbench.clearSelection();

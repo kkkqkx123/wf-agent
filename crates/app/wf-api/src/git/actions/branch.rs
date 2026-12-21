@@ -4,7 +4,8 @@ use crate::git::types::GitResult;
 use crate::infra::context::ApiContext;
 
 use super::{
-    echo_of, finish, param, require_confirm, validate_branch_name, ActionOutcome, ActionRequest,
+    echo_of, finish, optional_param, param, require_confirm, validate_branch_name,
+    validate_ref_token, ActionOutcome, ActionRequest,
 };
 
 pub fn handle(
@@ -28,6 +29,13 @@ pub fn handle(
         "branch.fast-forward" => Some(branch_fast_forward(ctx, action, request, root)),
         "branch.set-upstream" => Some(branch_set_upstream(ctx, action, request, root)),
         "branch.unset-upstream" => Some(branch_unset_upstream(ctx, action, request, root)),
+        "remote-branch.checkout" => Some(remote_branch_checkout(ctx, action, request, root)),
+        "remote-branch.delete" => Some(remote_branch_delete(ctx, action, request, root)),
+        "remote-branch.merge" => Some(remote_branch_merge(ctx, action, request, root)),
+        "remote-branch.rebase" => Some(remote_branch_rebase(ctx, action, request, root)),
+        "remote-branch.set-upstream" => {
+            Some(remote_branch_set_upstream(ctx, action, request, root))
+        }
         _ => None,
     }
 }
@@ -124,11 +132,133 @@ fn branch_rebase(
     let onto = param(request, "onto")?;
     require_confirm(request, &onto, action)?;
     validate_branch_name(&onto)?;
-    let argv = vec!["rebase".to_string(), onto.clone()];
+    let base = optional_param(request, "base");
+    let mut argv = vec!["rebase".to_string()];
+    let message = if let Some(base) = base {
+        validate_ref_token(&base)?;
+        argv.push("--onto".to_string());
+        argv.push(onto.clone());
+        argv.push(base.clone());
+        format!("rebased {base}..HEAD onto {onto}")
+    } else {
+        argv.push(onto.clone());
+        format!("rebased onto {onto}")
+    };
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
-    Ok(finish(action, format!("rebased onto {onto}"), echo))
+    Ok(finish(action, message, echo))
+}
+
+fn remote_branch_ref(remote: &str, branch: &str) -> GitResult<(String, String)> {
+    validate_branch_name(remote)?;
+    validate_branch_name(branch)?;
+    Ok((remote.to_string(), branch.to_string()))
+}
+
+fn remote_branch_checkout(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let (remote, branch) =
+        remote_branch_ref(&param(request, "remote")?, &param(request, "branch")?)?;
+    let tracked = format!("{remote}/{branch}");
+    let argv = vec![
+        "checkout".to_string(),
+        "-b".to_string(),
+        branch.clone(),
+        "--track".to_string(),
+        tracked.clone(),
+    ];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(
+        action,
+        format!("checked out {tracked} as {branch}"),
+        echo,
+    ))
+}
+
+fn remote_branch_delete(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let (remote, branch) =
+        remote_branch_ref(&param(request, "remote")?, &param(request, "branch")?)?;
+    let tracked = format!("{remote}/{branch}");
+    require_confirm(request, &tracked, action)?;
+    let argv = vec![
+        "push".to_string(),
+        remote.clone(),
+        "--delete".to_string(),
+        branch.clone(),
+    ];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, true))?;
+    Ok(finish(
+        action,
+        format!("deleted remote branch {tracked}"),
+        echo,
+    ))
+}
+
+fn remote_branch_merge(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let (remote, branch) =
+        remote_branch_ref(&param(request, "remote")?, &param(request, "branch")?)?;
+    let tracked = format!("{remote}/{branch}");
+    let argv = vec![
+        "merge".to_string(),
+        "--no-edit".to_string(),
+        tracked.clone(),
+    ];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, format!("merged {tracked}"), echo))
+}
+
+fn remote_branch_rebase(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let (remote, branch) =
+        remote_branch_ref(&param(request, "remote")?, &param(request, "branch")?)?;
+    let tracked = format!("{remote}/{branch}");
+    require_confirm(request, &tracked, action)?;
+    let argv = vec!["rebase".to_string(), tracked.clone()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, format!("rebased onto {tracked}"), echo))
+}
+
+fn remote_branch_set_upstream(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let (remote, branch) =
+        remote_branch_ref(&param(request, "remote")?, &param(request, "branch")?)?;
+    let tracked = format!("{remote}/{branch}");
+    let argv = vec!["branch".to_string(), format!("--set-upstream-to={tracked}")];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, format!("upstream set to {tracked}"), echo))
 }
 
 fn merge_continue(

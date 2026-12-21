@@ -174,6 +174,18 @@
 				<span class="min-w-0 flex-1 truncate font-mono text-micro" title={row.commit}>
 					{row.subject}
 				</span>
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={rowIndex === 0}
+					onclick={() => workbench.moveTodoRow(row.commit, -1)}>↑</Button
+				>
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={rowIndex === workbench.todoRows.length - 1}
+					onclick={() => workbench.moveTodoRow(row.commit, 1)}>↓</Button
+				>
 				{#if rowIndex === 0}
 					<Button size="sm" variant="ghost" onclick={() => workbench.removeTodoRow(row.commit)}
 						>{t('common.delete')}</Button

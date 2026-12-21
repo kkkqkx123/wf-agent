@@ -53,6 +53,7 @@ export const PANELS = [
 	{ id: 'worktrees', label: t('domain.git.panelWorktrees') },
 	{ id: 'submodules', label: t('domain.git.panelSubmodules') },
 	{ id: 'branches', label: t('domain.git.panelBranches') },
+	{ id: 'remoteBranches', label: t('domain.git.panelRemoteBranches') },
 	{ id: 'remotes', label: t('domain.git.remotes') },
 	{ id: 'tags', label: t('domain.git.tags') },
 	{ id: 'commits', label: t('domain.git.panelCommits') },
@@ -72,7 +73,7 @@ export interface PanelGroup {
 export const PANEL_GROUPS: PanelGroup[] = [
 	{ id: 'status', panels: ['status'] },
 	{ id: 'workspace', panels: ['files', 'conflicts', 'worktrees', 'submodules'] },
-	{ id: 'refs', panels: ['branches', 'remotes', 'tags'] },
+	{ id: 'refs', panels: ['branches', 'remoteBranches', 'remotes', 'tags'] },
 	{ id: 'history', panels: ['commits', 'reflog'] },
 	{ id: 'stash', panels: ['stash'] },
 ];
@@ -118,6 +119,7 @@ export const PARAM_LABELS: Record<string, string> = {
 	remote: 'Remote',
 	path: 'Path',
 	commit: 'Commit',
+	commits: 'Commits',
 	base: 'Base commit',
 	onto: 'Onto',
 	from: 'From',
@@ -190,6 +192,16 @@ export function hunksOfDiffFile(file: DiffFile): DiffLine[][] {
 	}
 	if (current) hunks.push(current);
 	return hunks;
+}
+
+/** Inclusive visible-row slice between an anchor and target for range selection. */
+export function rangeSlice(ids: string[], anchor: string, target: string): string[] {
+	const a = ids.indexOf(anchor);
+	const b = ids.indexOf(target);
+	if (a < 0 || b < 0) return [];
+	const start = Math.min(a, b);
+	const end = Math.max(a, b);
+	return ids.slice(start, end + 1);
 }
 
 /** Case-insensitive substring match across one or more fields. */
@@ -312,6 +324,25 @@ export class GitWorkbench {
 		});
 		this.pushActionLog(action, {}, directory);
 	}
+	/** Marked base commit for `git rebase --onto`; cleared after a successful rebase. */
+	rebaseBase = $state<string | null>(null);
+	/** List-level range selection: active panel, anchor row and selected row ids per panel. */
+	rangePanel = $state<PanelId | null>(null);
+	rangeAnchor = $state<string | null>(null);
+	rangeSelections = $state<Record<PanelId, string[]>>({
+		status: [],
+		files: [],
+		conflicts: [],
+		worktrees: [],
+		submodules: [],
+		branches: [],
+		remoteBranches: [],
+		remotes: [],
+		tags: [],
+		commits: [],
+		reflog: [],
+		stash: [],
+	});
 	/** Interactive rebase plan dialog state. */
 	todoOpen = $state(false);
 	todoBase = $state('');
@@ -331,6 +362,7 @@ export class GitWorkbench {
 		worktrees: '',
 		submodules: '',
 		branches: '',
+		remoteBranches: '',
 		remotes: '',
 		tags: '',
 		commits: '',
@@ -379,6 +411,22 @@ export class GitWorkbench {
 	visibleBranches = $derived(
 		this.branches.filter((b) =>
 			matchesFilter(this.filterQuery, b.name, b.commit, b.subject, b.upstream ?? ''),
+		),
+	);
+	remoteBranches = $derived(
+		this.remotes.flatMap((remote) =>
+			(remote.branches ?? [])
+				.filter((branch) => branch !== 'HEAD' && branch !== '')
+				.map((branch) => ({
+					remote: remote.name,
+					branch,
+					name: `${remote.name}/${branch}`,
+				})),
+		),
+	);
+	visibleRemoteBranches = $derived(
+		this.remoteBranches.filter((entry) =>
+			matchesFilter(this.filterQuery, entry.name, entry.remote, entry.branch),
 		),
 	);
 	visibleRemotes = $derived(
@@ -477,6 +525,9 @@ export class GitWorkbench {
 			0,
 		),
 	);
+	rangeCount = $derived(
+		this.rangePanel === this.panel ? (this.rangeSelections[this.panel]?.length ?? 0) : 0,
+	);
 
 	/** Attach the live subscription and do the initial load. Initial keyboard
 	 * focus belongs to the board (see +page.svelte); the key input is focused
@@ -522,6 +573,10 @@ export class GitWorkbench {
 						match(branch.name, branch.commit, branch.subject, branch.upstream ?? ''),
 					)
 					.map((branch) => branch.name);
+			case 'remoteBranches':
+				return this.remoteBranches
+					.filter((entry) => match(entry.name, entry.remote, entry.branch))
+					.map((entry) => entry.name);
 			case 'remotes':
 				return this.remotes
 					.filter((remote) => match(remote.name, remote.url))
@@ -570,7 +625,29 @@ export class GitWorkbench {
 			gitStore.select('tags', id);
 			const tag = this.tags.find((entry) => entry.name === id);
 			if (tag) await this.showCommitDiff(tag.commit, false);
-		} else gitStore.select(panel, id);
+		} else if (panel === 'remoteBranches') await this.selectRemoteBranch(id, false);
+		else gitStore.select(panel, id);
+	}
+
+	async selectRemoteBranch(name: string, focusInput = true): Promise<void> {
+		gitStore.select('remoteBranches', name);
+		this.diff = [];
+		this.commitFiles = [];
+		this.commitFileDiffPath = null;
+		const request = ++this.diffRequest;
+		try {
+			const heads = await listCommits({ branch: name, limit: 1 });
+			if (request !== this.diffRequest) return;
+			const head = heads[0];
+			if (head) await this.showCommitDiff(head.id, false);
+		} catch (e) {
+			if (request !== this.diffRequest) return;
+			toasts.error(
+				t('domain.git.commitDiffUnavailable'),
+				e instanceof Error ? e.message : undefined,
+			);
+		}
+		if (focusInput) this.focusKeyInput();
 	}
 
 	/** Activate a board row: select it and, on narrow layouts, open its detail pane. */
@@ -614,7 +691,121 @@ export class GitWorkbench {
 				: Math.min(ids.length - 1, Math.max(0, index + delta));
 		const id = ids[next];
 		await this.selectRow(this.panel, id);
+		if (this.rangePanel === this.panel) this.updateRangeTo(this.panel, id);
 		return id;
+	}
+
+	/** Whether range selection is active for a panel (defaults to the current panel). */
+	isRangeActive(panel: PanelId = this.panel): boolean {
+		return this.rangePanel === panel;
+	}
+
+	/** Range-selected row ids for a panel. */
+	selectedRangeIds(panel: PanelId = this.panel): string[] {
+		return this.rangePanel === panel ? (this.rangeSelections[panel] ?? []) : [];
+	}
+
+	isRangeSelected(panel: PanelId, id: string): boolean {
+		return this.rangePanel === panel && (this.rangeSelections[panel] ?? []).includes(id);
+	}
+
+	/** Toggle range selection mode; enabling seeds the anchor with the current row. */
+	toggleRangeMode(panel: PanelId = this.panel): void {
+		if (this.rangePanel === panel) {
+			this.clearRangeSelection();
+			return;
+		}
+		const anchor = this.selectedIdFor(panel);
+		const selections: Record<PanelId, string[]> = {
+			status: [],
+			files: [],
+			conflicts: [],
+			worktrees: [],
+			submodules: [],
+			branches: [],
+			remoteBranches: [],
+			remotes: [],
+			tags: [],
+			commits: [],
+			reflog: [],
+			stash: [],
+		};
+		if (anchor) selections[panel] = [anchor];
+		this.rangeSelections = selections;
+		this.rangePanel = panel;
+		this.rangeAnchor = anchor;
+	}
+
+	clearRangeSelection(): void {
+		this.rangePanel = null;
+		this.rangeAnchor = null;
+		this.rangeSelections = {
+			status: [],
+			files: [],
+			conflicts: [],
+			worktrees: [],
+			submodules: [],
+			branches: [],
+			remoteBranches: [],
+			remotes: [],
+			tags: [],
+			commits: [],
+			reflog: [],
+			stash: [],
+		};
+	}
+
+	/** Seed range mode from the current row before extending with a shifted move. */
+	beginRangeExtension(panel: PanelId = this.panel, fallbackId?: string): void {
+		if (this.rangePanel === panel) return;
+		const current = this.selectedIdFor(panel);
+		this.rangePanel = panel;
+		this.rangeAnchor = current ?? fallbackId ?? null;
+		const seeded = current ?? fallbackId;
+		this.rangeSelections = {
+			...this.rangeSelections,
+			[panel]: seeded ? [seeded] : [],
+		};
+	}
+
+	/** Recompute the selected slice between the anchor and target without re-selecting. */
+	private updateRangeTo(panel: PanelId, targetId: string): void {
+		const ids = this.rowIdsFor(panel);
+		const fallbackAnchor = this.selectedIdFor(panel) ?? targetId;
+		const anchor =
+			this.rangeAnchor && ids.includes(this.rangeAnchor) ? this.rangeAnchor : fallbackAnchor;
+		const slice = rangeSlice(ids, anchor, targetId);
+		if (slice.length === 0) return;
+		if (!this.rangeAnchor) this.rangeAnchor = anchor;
+		this.rangeSelections = { ...this.rangeSelections, [panel]: slice };
+	}
+
+	async extendRangeTo(panel: PanelId, targetId: string): Promise<void> {
+		if (this.rangePanel !== panel) this.beginRangeExtension(panel, targetId);
+		await this.selectRow(panel, targetId);
+		this.updateRangeTo(panel, targetId);
+	}
+
+	/** Row click handler: shifted clicks and range mode extend the selection. */
+	async handleRowClick(panel: PanelId, id: string, event: MouseEvent): Promise<void> {
+		if (event.shiftKey || this.rangePanel === panel) {
+			await this.extendRangeTo(panel, id);
+			return;
+		}
+		await this.activateRow(panel, id);
+	}
+
+	private pruneRangeSelection(): void {
+		if (!this.rangePanel) return;
+		const panel = this.rangePanel;
+		const ids = new SvelteSet(this.rowIdsFor(panel));
+		const kept = (this.rangeSelections[panel] ?? []).filter((id) => ids.has(id));
+		if (kept.length === 0) {
+			this.clearRangeSelection();
+			return;
+		}
+		this.rangeSelections = { ...this.rangeSelections, [panel]: kept };
+		if (this.rangeAnchor && !ids.has(this.rangeAnchor)) this.rangeAnchor = null;
 	}
 
 	/** Cycle the active panel through the canonical order; returns the new panel. */
@@ -839,6 +1030,11 @@ export class GitWorkbench {
 					await this.showCommitDiff(gitStore.selectedReflog, false);
 				}
 			}
+			if (this.panel === 'remoteBranches') {
+				const remoteBranch = gitStore.selectionFor('remoteBranches');
+				if (remoteBranch) await this.selectRemoteBranch(remoteBranch, false);
+			}
+			this.pruneRangeSelection();
 		} catch (e) {
 			const message = e instanceof Error ? e.message : 'Git request failed';
 			if (background) {
@@ -1339,6 +1535,19 @@ export class GitWorkbench {
 			this.focusFilter();
 			return;
 		}
+		if (action === 'range.toggle') {
+			this.toggleRangeMode();
+			return;
+		}
+		if (action === 'rebase.mark-base' && this.panel === 'commits') {
+			const commit = gitStore.selectedCommit;
+			if (!commit) {
+				toasts.error(t('domain.git.noCommitSelected'), t('domain.git.commitsPanelHint'));
+				return;
+			}
+			this.rebaseBase = this.rebaseBase === commit ? null : commit;
+			return;
+		}
 		if (action === 'file.tree' && this.panel === 'files') {
 			this.toggleTree();
 			return;
@@ -1357,6 +1566,21 @@ export class GitWorkbench {
 		if (action === 'rebase.interactive' && this.panel === 'commits') {
 			this.openTodoDialog();
 			return;
+		}
+		if (this.panel === 'commits' && (action === 'commit.cherry-pick' || action === 'commit.revert')) {
+			const selected = this.selectedRangeIds('commits');
+			if (selected.length > 0) {
+				const inView = this.rowIdsFor('commits').filter((id) => selected.includes(id));
+				const ordered =
+					action === 'commit.cherry-pick' ? [...inView].reverse() : inView;
+				if (ordered.length > 0) {
+					const batchAction =
+						action === 'commit.cherry-pick' ? 'commit.cherry-pick-batch' : 'commit.revert-batch';
+					await this.dispatchAction(batchAction, { commits: ordered.join(',') }, undefined);
+					this.clearRangeSelection();
+					return;
+				}
+			}
 		}
 		if (
 			HUNK_GUIDED_ACTIONS.has(action) &&
@@ -1415,6 +1639,12 @@ export class GitWorkbench {
 		if (key === 'commit') {
 			if (this.panel === 'reflog') return gitStore.selectedReflog ?? '';
 			return gitStore.selectedCommit ?? '';
+		}
+		if (this.panel === 'remoteBranches') {
+			const selected = gitStore.selectionFor('remoteBranches') ?? '';
+			const slash = selected.indexOf('/');
+			if (key === 'remote' && slash > 0) return selected.slice(0, slash);
+			if (key === 'branch' && slash > 0) return selected.slice(slash + 1);
 		}
 		if (key === 'branch' && this.panel === 'branches') return gitStore.selectedBranch ?? '';
 		if (key === 'from' && this.panel === 'branches') return gitStore.selectedBranch ?? '';
@@ -1499,16 +1729,26 @@ export class GitWorkbench {
 	/** Todo commands offered per row in the interactive rebase plan editor. */
 	todoCommands = ['pick', 'reword', 'edit', 'squash', 'fixup', 'drop'];
 
-	/** Open the interactive rebase plan editor over the newest commits. Rows run oldest-first to match the `rebase -i` todo order; short histories rebase from the root. */
+	/** Open the interactive rebase plan editor. With a selected commit the plan covers that commit through HEAD and uses its parent as base; otherwise it shows the newest ten commits. Rows run oldest-first to match the `rebase -i` todo order. */
 	openTodoDialog(): void {
-		const picked = this.commits.slice(0, 10);
+		const selectedId = gitStore.selectedCommit;
+		const selectedIndex = selectedId
+			? this.commits.findIndex((commit) => commit.id === selectedId)
+			: -1;
+		const picked =
+			selectedIndex >= 0 ? this.commits.slice(0, selectedIndex + 1) : this.commits.slice(0, 10);
+		const oldest = picked[picked.length - 1];
+		const base =
+			selectedIndex >= 0
+				? (this.commits[selectedIndex + 1]?.id ?? oldest?.parents?.[0] ?? 'ROOT')
+				: (this.commits[picked.length]?.id ?? oldest?.parents?.[0] ?? 'ROOT');
 		const rows = [...picked].reverse().map((commit) => ({
 			commit: commit.id,
 			subject: commit.subject,
 			command: 'pick',
 		}));
 		this.todoRows = rows;
-		this.todoBase = this.commits[picked.length]?.id ?? 'ROOT';
+		this.todoBase = base;
 		this.todoMessage = '';
 		this.todoOpen = true;
 	}
@@ -1516,6 +1756,29 @@ export class GitWorkbench {
 	/** Remove the oldest plan row (shrinks the rebased range from below). Deeper rows use the drop command instead of deletion. */
 	removeTodoRow(commit: string): void {
 		this.todoRows = this.todoRows.filter((row) => row.commit !== commit);
+	}
+
+	/** Reorder one plan row by delta; positive moves toward HEAD (later in the todo file). */
+	moveTodoRow(commit: string, delta: number): void {
+		const index = this.todoRows.findIndex((row) => row.commit === commit);
+		const target = index + delta;
+		if (index < 0 || target < 0 || target >= this.todoRows.length) return;
+		const next = [...this.todoRows];
+		const [row] = next.splice(index, 1);
+		next.splice(target, 0, row);
+		this.todoRows = next;
+	}
+
+	async checkoutCommitFile(commit: string, path: string): Promise<void> {
+		this.openParamDialog('commit.file-checkout', ['commit', 'path']);
+		this.dialogValues = { commit, path };
+		this.dialogConfirm = '';
+	}
+
+	async discardCommitFile(commit: string, path: string): Promise<void> {
+		this.openParamDialog('commit.file-discard', ['commit', 'path']);
+		this.dialogValues = { commit, path };
+		this.dialogConfirm = '';
 	}
 
 	/** Submit the edited plan: single reword may carry the message. */
@@ -1552,6 +1815,9 @@ export class GitWorkbench {
 		for (const [key, value] of Object.entries(this.dialogValues)) {
 			const trimmed = value.trim();
 			if (trimmed) params[key] = trimmed;
+		}
+		if (action === 'branch.rebase' && this.rebaseBase && !params.base) {
+			params.base = this.rebaseBase;
 		}
 		let confirm: string | undefined;
 		if (this.dialogNeedsTypedConfirm) {
@@ -1607,6 +1873,7 @@ export class GitWorkbench {
 				progressKey ? { progressKey } : undefined,
 			);
 			if (progressKey) this.finishProgress(progressKey);
+			if (action === 'branch.rebase') this.rebaseBase = null;
 			this.reportOutcome(action, spec, outcome.message || action, outcome.echo, params);
 			if (outcome.directory) {
 				this.switchWorkspace(outcome.directory, action);

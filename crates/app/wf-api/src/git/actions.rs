@@ -68,6 +68,37 @@ pub(crate) fn require_confirm(
     }
 }
 
+pub(crate) fn validate_ref_token(raw: &str) -> GitResult<()> {
+    if raw.is_empty()
+        || raw.len() > 128
+        || raw.starts_with('-')
+        || !raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "^~_-./".contains(c))
+    {
+        return Err(GitError::Precondition(format!("invalid ref '{raw}'")));
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_commit_list(raw: &str) -> GitResult<Vec<String>> {
+    let commits: Vec<String> = raw
+        .split([',', ' ', '\t', '\n'])
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    if commits.is_empty() {
+        return Err(GitError::Precondition(
+            "commits must not be empty".to_string(),
+        ));
+    }
+    for commit in &commits {
+        validate_ref_token(commit)?;
+    }
+    Ok(commits)
+}
+
 pub(crate) fn validate_branch_name(name: &str) -> GitResult<()> {
     if name.is_empty() || name.len() > 256 {
         return Err(GitError::Precondition(
@@ -233,5 +264,23 @@ mod tests {
             err,
             GitError::NotEnabled | GitError::Precondition(_) | GitError::ConfirmRequired(_)
         ));
+    }
+
+    #[test]
+    fn commit_list_parser_splits_and_validates_tokens() {
+        let parsed = parse_commit_list("abc123, def456\nghi789").unwrap();
+        assert_eq!(parsed, vec!["abc123", "def456", "ghi789"]);
+        assert!(parse_commit_list("").is_err());
+        assert!(parse_commit_list("abc;rm").is_err());
+        assert!(parse_commit_list("--upload-pack=x").is_err());
+    }
+
+    #[test]
+    fn ref_token_rejects_option_shapes_and_spaces() {
+        assert!(validate_ref_token("origin/main").is_ok());
+        assert!(validate_ref_token("HEAD~2").is_ok());
+        assert!(validate_ref_token("has space").is_err());
+        assert!(validate_ref_token("-n").is_err());
+        assert!(validate_ref_token("").is_err());
     }
 }

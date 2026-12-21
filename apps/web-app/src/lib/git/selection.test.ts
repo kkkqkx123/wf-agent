@@ -4,6 +4,7 @@ import {
 	hunksOfDiffFile,
 	PANEL_GROUPS,
 	PANEL_ORDER,
+	rangeSlice,
 	selectableIndices,
 } from './workbench.svelte';
 import { git } from '#lib/stores/git.svelte';
@@ -64,6 +65,23 @@ describe('conflicts panel membership', () => {
 		expect(PANEL_ORDER).toContain('conflicts');
 		expect(PANEL_ORDER).not.toContain('status');
 		expect(PANEL_ORDER).not.toContain('remotes');
+	});
+
+	it('places remote branches in the reference group without taking a cycle slot', () => {
+		const refs = PANEL_GROUPS.find((group) => group.id === 'refs');
+		expect(refs?.panels).toEqual(['branches', 'remoteBranches', 'remotes', 'tags']);
+		expect(groupForPanel('remoteBranches').id).toBe('refs');
+		expect(PANEL_ORDER).not.toContain('remoteBranches');
+	});
+});
+
+describe('range selection helper', () => {
+	it('slices inclusively in either direction and ignores missing anchors', () => {
+		const ids = ['a', 'b', 'c', 'd'];
+		expect(rangeSlice(ids, 'b', 'd')).toEqual(['b', 'c', 'd']);
+		expect(rangeSlice(ids, 'c', 'a')).toEqual(['a', 'b', 'c']);
+		expect(rangeSlice(ids, 'a', 'a')).toEqual(['a']);
+		expect(rangeSlice(ids, 'missing', 'a')).toEqual([]);
 	});
 });
 

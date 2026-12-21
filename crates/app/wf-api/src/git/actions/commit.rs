@@ -1,10 +1,11 @@
-use crate::git::config::command_timeout_ms;
+use crate::git::config::{command_timeout_ms, validate_repo_path};
 use crate::git::runner::{run_git, run_git_with_env};
 use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    echo_of, finish, param, require_confirm, validate_branch_name, ActionOutcome, ActionRequest,
+    echo_of, finish, param, parse_commit_list, require_confirm, validate_branch_name,
+    validate_ref_token, ActionOutcome, ActionRequest,
 };
 
 pub fn handle(
@@ -16,8 +17,15 @@ pub fn handle(
     match action {
         "commit" | "commit.direct" => Some(commit(ctx, action, request, root)),
         "commit.amend" => Some(commit_amend(ctx, action, request, root)),
+        "commit.amend-old" => Some(commit_amend_old(ctx, action, request, root)),
+        "commit.fixup-create" => Some(commit_fixup_create(ctx, action, request, root)),
+        "commit.autosquash" => Some(commit_autosquash(ctx, action, request, root)),
         "commit.revert" => Some(commit_revert(ctx, action, request, root)),
+        "commit.revert-batch" => Some(commit_revert_batch(ctx, action, request, root)),
         "commit.cherry-pick" => Some(commit_cherry_pick(ctx, action, request, root)),
+        "commit.cherry-pick-batch" => Some(commit_cherry_pick_batch(ctx, action, request, root)),
+        "commit.file-checkout" => Some(commit_file_checkout(ctx, action, request, root)),
+        "commit.file-discard" => Some(commit_file_discard(ctx, action, request, root)),
         "cherry-pick.continue" => Some(cherry_pick_continue(ctx, action, request, root)),
         "cherry-pick.abort" => Some(cherry_pick_abort(ctx, action, request, root)),
         "cherry-pick.skip" => Some(cherry_pick_skip(ctx, action, request, root)),
@@ -49,6 +57,34 @@ fn commit(
     Ok(finish(action, format!("committed: {message}"), echo))
 }
 
+fn short_commit(commit: &str) -> String {
+    commit.chars().take(7).collect()
+}
+
+fn has_staged_changes(ctx: &ApiContext, root: &std::path::Path) -> GitResult<bool> {
+    let out = run_git(
+        root,
+        &["diff", "--cached", "--name-only"],
+        command_timeout_ms(ctx, false),
+    )?;
+    Ok(out.stdout.lines().any(|line| !line.trim().is_empty()))
+}
+
+fn write_script(path: &std::path::Path, body: &str) -> GitResult<()> {
+    std::fs::write(path, body)
+        .map_err(|e| GitError::Command(format!("failed to write script: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+    Ok(())
+}
+
 fn commit_amend(
     ctx: &ApiContext,
     action: &str,
@@ -65,6 +101,203 @@ fn commit_amend(
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "amended".to_string(), echo))
+}
+
+fn commit_amend_old(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
+    require_confirm(request, &commit, action)?;
+    if !has_staged_changes(ctx, root)? {
+        return Err(GitError::Precondition(
+            "nothing staged to amend".to_string(),
+        ));
+    }
+    let timeout = command_timeout_ms(ctx, false);
+    let fixup_target = format!("--fixup={commit}");
+    run_git(root, &["commit", &fixup_target], timeout)?;
+    let base = format!("{commit}^");
+    let envs = [("GIT_SEQUENCE_EDITOR", "true"), ("GIT_EDITOR", "true")];
+    run_git_with_env(
+        root,
+        &["rebase", "-i", "--autosquash", &base],
+        timeout,
+        &envs,
+    )?;
+    Ok(finish(
+        action,
+        format!("amended {}", short_commit(&commit)),
+        format!("git commit --fixup {commit} && git rebase -i --autosquash {base}"),
+    ))
+}
+
+fn commit_fixup_create(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
+    if !has_staged_changes(ctx, root)? {
+        return Err(GitError::Precondition(
+            "nothing staged to create a fixup commit".to_string(),
+        ));
+    }
+    let timeout = command_timeout_ms(ctx, false);
+    let fixup_target = format!("--fixup={commit}");
+    let argv = ["commit", &fixup_target];
+    run_git(root, &argv, timeout)?;
+    Ok(finish(
+        action,
+        format!("created fixup! for {}", short_commit(&commit)),
+        format!("git commit --fixup {commit}"),
+    ))
+}
+
+fn commit_autosquash(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
+    require_confirm(request, &commit, action)?;
+    let base = format!("{commit}^");
+    let envs = [("GIT_SEQUENCE_EDITOR", "true"), ("GIT_EDITOR", "true")];
+    run_git_with_env(
+        root,
+        &["rebase", "-i", "--autosquash", &base],
+        command_timeout_ms(ctx, false),
+        &envs,
+    )?;
+    Ok(finish(
+        action,
+        format!("autosquashed onto {}", short_commit(&commit)),
+        format!("git rebase -i --autosquash {base}"),
+    ))
+}
+
+fn commit_revert_batch(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let raw = param(request, "commits")?;
+    let commits = parse_commit_list(&raw)?;
+    let count = commits.len();
+    let mut argv = vec!["revert".to_string(), "--no-edit".to_string()];
+    argv.extend(commits);
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, format!("reverted {count} commits"), echo))
+}
+
+fn commit_cherry_pick_batch(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let raw = param(request, "commits")?;
+    let commits = parse_commit_list(&raw)?;
+    let count = commits.len();
+    let mut argv = vec!["cherry-pick".to_string()];
+    argv.extend(commits);
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(
+        action,
+        format!("cherry-picked {count} commits"),
+        echo,
+    ))
+}
+
+fn commit_file_checkout(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
+    let path = param(request, "path")?;
+    validate_repo_path(root, &path)?;
+    require_confirm(request, &path, action)?;
+    let argv = ["checkout", &commit, "--", &path];
+    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    Ok(finish(
+        action,
+        format!("checked out {path} from {}", short_commit(&commit)),
+        format!("git checkout {commit} -- {path}"),
+    ))
+}
+
+fn commit_file_discard(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
+    let path = param(request, "path")?;
+    validate_repo_path(root, &path)?;
+    require_confirm(request, &path, action)?;
+    let timeout = command_timeout_ms(ctx, false);
+    let parent = format!("{commit}^");
+    let parent_sha = run_git(root, &["rev-parse", "--verify", &parent], timeout)?
+        .stdout
+        .trim()
+        .to_string();
+    if parent_sha.is_empty() {
+        return Err(GitError::Precondition(
+            "cannot discard changes from a root commit".to_string(),
+        ));
+    }
+    let short = short_commit(&commit);
+    let seq_path = std::env::temp_dir().join(format!("seq-discard-{}.sh", std::process::id()));
+    let script = format!("#!/bin/sh\nsed -i \"/^pick {short}/s/^pick /edit /\" \"$1\"\n");
+    write_script(&seq_path, &script)?;
+    let seq_str = seq_path.to_string_lossy().to_string();
+    let envs = [
+        ("GIT_SEQUENCE_EDITOR", seq_str.as_str()),
+        ("GIT_EDITOR", "true"),
+    ];
+    let result = run_git_with_env(root, &["rebase", "-i", &parent], timeout, &envs);
+    let _ = std::fs::remove_file(&seq_path);
+    result?;
+    let restored = run_git(root, &["checkout", &parent_sha, "--", &path], timeout);
+    if restored.is_err() {
+        let removed = run_git(
+            root,
+            &["rm", "-f", "--ignore-unmatch", "--", &path],
+            timeout,
+        );
+        if let Err(err) = removed {
+            let _ = run_git(root, &["rebase", "--abort"], timeout);
+            return Err(err);
+        }
+    }
+    run_git_with_env(
+        root,
+        &["rebase", "--continue"],
+        timeout,
+        &[("GIT_EDITOR", "true")],
+    )?;
+    Ok(finish(
+        action,
+        format!("discarded {path} from {short}"),
+        format!("git rebase -i {parent} (restore {path} from parent)"),
+    ))
 }
 
 fn commit_revert(
@@ -183,9 +416,10 @@ fn commit_reword(
     let commit = param(request, "commit")?;
     let message = param(request, "message")?;
     require_confirm(request, &commit, action)?;
+    let short = short_commit(&commit);
     let seq_script = format!(
-        "#!/bin/sh\nsed -i 's/^pick {commit}/reword {commit}/' \"$1\"\n",
-        commit = commit
+        "#!/bin/sh\nsed -i \"/^pick {short}/s/^pick /reword /\" \"$1\"\n",
+        short = short
     );
     let editor_script = format!(
         "#!/bin/sh\nprintf '%s\\n' '{}' > \"$1\"\n",
@@ -266,9 +500,10 @@ fn commit_fixup(
 ) -> GitResult<ActionOutcome> {
     let commit = param(request, "commit")?;
     require_confirm(request, &commit, action)?;
+    let short = short_commit(&commit);
     let seq_script = format!(
-        "#!/bin/sh\nsed -i 's/^pick {commit}/fixup {commit}/' \"$1\"\n",
-        commit = commit
+        "#!/bin/sh\nsed -i \"/^pick {short}/s/^pick /fixup /\" \"$1\"\n",
+        short = short
     );
     let seq_path = std::env::temp_dir().join(format!("seq-editor-{}.sh", std::process::id()));
     std::fs::write(&seq_path, &seq_script)

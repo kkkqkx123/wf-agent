@@ -12,6 +12,7 @@ const DETAIL_PANELS: ReadonlySet<PanelId> = new Set<PanelId>([
 	'files',
 	'conflicts',
 	'commits',
+	'remoteBranches',
 	'tags',
 	'reflog',
 ]);

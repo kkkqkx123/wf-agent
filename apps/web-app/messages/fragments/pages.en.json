@@ -466,6 +466,7 @@
 	"page.insights.truncated": "truncated",
 	"page.rag.actionFailed": "Operation failed: {message}",
 	"page.rag.addSource": "Add source",
+	"page.rag.advancedOptions": "Advanced options",
 	"page.rag.busy": "Working…",
 	"page.rag.chunks": "Chunks",
 	"page.rag.collection": "Collection",

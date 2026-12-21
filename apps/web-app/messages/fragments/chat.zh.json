@@ -178,6 +178,7 @@
 	"chat.reasoningBlock.copyReasoning": "复制推理内容",
 	"chat.reasoningBlock.thinking": "思考中",
 	"chat.reasoningBlock.thinkingStreaming": "思考中…",
+	"chat.reasoningBlock.thoughtFor": "已思考 {count} 秒",
 	"chat.resume.noMatch": "没有匹配“{term}”的会话，请从会话列表中选择。",
 	"chat.resume.noSessions": "暂无已存会话",
 	"chat.session.answerFailed": "回答提交失败",

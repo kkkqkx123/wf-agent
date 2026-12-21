@@ -2,7 +2,6 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
-	import Button from '#lib/ui/components/Button.svelte';
 	import ConfirmButton from '#lib/ui/components/ConfirmButton.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
@@ -349,35 +348,19 @@
 			</div>
 
 			<Card title={t('page.events.runtimeOperations')} class="mt-3">
-				<div class="flex flex-wrap gap-2">
-					<!-- These operations have no backend endpoints yet. The disabled
-						state of the shared button blocks pointer events, so the
-						explanation lives on the wrapper span instead. -->
-					<span title={t('page.events.operationsUnavailable')}>
-						<Button variant="outline" size="sm" disabled>
-							<Icon name="database" size="sm" />
-							{t('page.events.storageDiagnostics')}
-						</Button>
-					</span>
-					<span title={t('page.events.operationsUnavailable')}>
-						<Button variant="outline" size="sm" disabled>
-							<Icon name="gauge" size="sm" />
-							{t('page.events.systemDiagnostics')}
-						</Button>
-					</span>
-					<span title={t('page.events.operationsUnavailable')}>
-						<Button variant="outline" size="sm" disabled>
-							<Icon name="chart" size="sm" />
-							{t('page.events.metricsSnapshot')}
-						</Button>
-					</span>
-					<span title={t('page.events.operationsUnavailable')}>
-						<Button variant="outline" size="sm" disabled>
-							<Icon name="clock" size="sm" />
-							{t('page.events.cleanExpired')}
-						</Button>
-					</span>
-				</div>
+				<p class="text-caption text-muted-foreground">
+					{t('page.events.operationsUnavailable')}
+				</p>
+				<ul class="mt-3 grid gap-2 sm:grid-cols-2">
+					{#each [{ icon: 'database' as const, label: t('page.events.storageDiagnostics') }, { icon: 'gauge' as const, label: t('page.events.systemDiagnostics') }, { icon: 'chart' as const, label: t('page.events.metricsSnapshot') }, { icon: 'clock' as const, label: t('page.events.cleanExpired') }] as operation (operation.label)}
+						<li
+							class="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-caption text-muted-foreground"
+						>
+							<Icon name={operation.icon} size="sm" class="shrink-0" />
+							<span>{operation.label}</span>
+						</li>
+					{/each}
+				</ul>
 			</Card>
 		{/if}
 	</PageState>

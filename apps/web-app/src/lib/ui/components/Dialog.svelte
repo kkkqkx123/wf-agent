@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import IconButton from './IconButton.svelte';
 	import { trapFocus } from '../focus-trap';
+	import { acquireOverlay, isTopOverlay, releaseOverlay } from '../overlay-stack';
 	import { cn } from '../cn';
 
 	interface Props {
@@ -28,12 +29,20 @@
 	}: Props = $props();
 
 	const titleId = $props.id();
+	const overlayId = `${titleId}-overlay`;
+	const descriptionId = `${titleId}-desc`;
 
 	let panel = $state<HTMLDivElement | null>(null);
 
 	$effect(() => {
+		if (!open) return;
+		acquireOverlay(overlayId);
+		return () => releaseOverlay(overlayId);
+	});
+
+	$effect(() => {
 		if (!open || !panel) return;
-		const trap = trapFocus(panel);
+		const trap = trapFocus(panel, '[data-autofocus]');
 		return () => trap.destroy();
 	});
 
@@ -43,10 +52,10 @@
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
-		if (event.key === 'Escape' && open) {
-			event.stopPropagation();
-			close();
-		}
+		if (event.key !== 'Escape' || !open || !isTopOverlay(overlayId)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
 	}
 </script>
 
@@ -66,6 +75,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby={`${titleId}-title`}
+			aria-describedby={description ? descriptionId : undefined}
 			tabindex="-1"
 			style:width
 			class={cn(
@@ -73,13 +83,15 @@
 				className,
 			)}
 		>
-			<header class="flex items-start justify-between gap-3 border-b border-border px-4 py-3 select-none">
+			<header
+				class="flex items-start justify-between gap-3 border-b border-border px-4 py-3 select-none"
+			>
 				<div class="min-w-0">
 					<h2 id={`${titleId}-title`} class="text-title font-semibold">
 						{title}
 					</h2>
 					{#if description}
-						<p class="mt-0.5 text-caption text-muted-foreground">
+						<p id={descriptionId} class="mt-0.5 text-caption text-muted-foreground">
 							{description}
 						</p>
 					{/if}
@@ -90,7 +102,9 @@
 				{@render children()}
 			</div>
 			{#if footer}
-				<footer class="flex items-center justify-end gap-2 border-t border-border px-4 py-3 select-none">
+				<footer
+					class="flex items-center justify-end gap-2 border-t border-border px-4 py-3 select-none"
+				>
 					{@render footer()}
 				</footer>
 			{/if}

@@ -15,7 +15,7 @@ export interface FocusTrap {
  * Keeps Tab focus cycling inside an overlay for as long as it is open, then
  * hands focus back to whatever owned it before the overlay appeared.
  */
-export function trapFocus(container: HTMLElement): FocusTrap {
+export function trapFocus(container: HTMLElement, initialSelector?: string): FocusTrap {
 	const previous = document.activeElement as HTMLElement | null;
 
 	const focusable = (): HTMLElement[] =>
@@ -23,7 +23,8 @@ export function trapFocus(container: HTMLElement): FocusTrap {
 			(element) => element.offsetParent !== null,
 		);
 
-	const initial = focusable()[0] ?? container;
+	const marked = initialSelector ? container.querySelector<HTMLElement>(initialSelector) : null;
+	const initial = marked ?? focusable()[0] ?? container;
 	initial.focus();
 
 	function onkeydown(event: KeyboardEvent): void {

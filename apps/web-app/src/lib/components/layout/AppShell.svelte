@@ -137,7 +137,9 @@
 	);
 </script>
 
-<div class="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
+<div
+	class="flex h-dvh w-full flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-foreground"
+>
 	<div class="flex min-h-0 flex-1">
 		<div class="hidden lg:flex">
 			<Sidebar />

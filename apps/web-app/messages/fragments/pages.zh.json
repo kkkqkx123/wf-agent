@@ -466,6 +466,7 @@
 	"page.insights.truncated": "已截断",
 	"page.rag.actionFailed": "操作失败：{message}",
 	"page.rag.addSource": "添加数据源",
+	"page.rag.advancedOptions": "高级选项",
 	"page.rag.busy": "处理中…",
 	"page.rag.chunks": "分块数",
 	"page.rag.collection": "集合",

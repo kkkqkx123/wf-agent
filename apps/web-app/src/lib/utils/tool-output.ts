@@ -365,6 +365,15 @@ export function describeToolGroup(group: ToolCallGroup): string {
 	return group.members[0]?.name ?? 'tool';
 }
 
+/** Total and still-running member counts for a tool group header. */
+export function toolGroupProgress(group: ToolCallGroup): { total: number; active: number } {
+	const total = group.members.length;
+	const active = group.members.filter(
+		(member) => member.status === 'running' || member.status === 'pending',
+	).length;
+	return { total, active };
+}
+
 /** Distinct tool names inside a group for the header subtitle. */
 export function groupToolNames(group: ToolCallGroup): string {
 	return [...new Set(group.members.map((member) => member.name))].join(', ');

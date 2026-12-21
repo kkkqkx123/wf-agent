@@ -4,6 +4,7 @@ import {
 	collapseText,
 	countSummary,
 	describeToolGroup,
+	toolGroupProgress,
 	diffLineTone,
 	groupToolCalls,
 	groupToolNames,
@@ -343,5 +344,23 @@ describe('describeToolGroup', () => {
 	it('uses the singular for one-member groups', () => {
 		const groups = groupToolCalls([toolCall({ id: 'a', name: 'edit_file' })]);
 		expect(describeToolGroup(groups[0])).toBe('1 edit');
+	});
+});
+
+describe('toolGroupProgress', () => {
+	it('counts total and running or pending members', () => {
+		const groups = groupToolCalls([
+			toolCall({ id: 'a', name: 'read_file', status: 'completed' }),
+			toolCall({ id: 'b', name: 'grep_search', status: 'running' }),
+		]);
+		expect(toolGroupProgress(groups[0])).toEqual({ total: 2, active: 1 });
+	});
+
+	it('reports no active members once every step settles', () => {
+		const groups = groupToolCalls([
+			toolCall({ id: 'a', name: 'edit_file', status: 'completed' }),
+			toolCall({ id: 'b', name: 'edit_file', status: 'completed' }),
+		]);
+		expect(toolGroupProgress(groups[0])).toEqual({ total: 2, active: 0 });
 	});
 });

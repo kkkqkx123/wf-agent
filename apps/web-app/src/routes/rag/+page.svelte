@@ -285,9 +285,16 @@
 							<Input label={t('page.rag.kind')} bind:value={kind} size="sm" />
 						</div>
 						<Input label={t('page.rag.sourceUri')} bind:value={uri} size="sm" />
-						<Input label={t('page.rag.converter')} bind:value={converter} size="sm" />
-						<Input label={t('page.rag.options')} bind:value={options} size="sm" />
-						<Checkbox bind:checked={force} label={t('page.rag.force')} />
+						<details class="rounded-md border border-border px-3 py-2">
+							<summary class="cursor-pointer text-caption font-medium text-muted-foreground">
+								{t('page.rag.advancedOptions')}
+							</summary>
+							<div class="mt-3 space-y-3">
+								<Input label={t('page.rag.converter')} bind:value={converter} size="sm" />
+								<Input label={t('page.rag.options')} bind:value={options} size="sm" />
+								<Checkbox bind:checked={force} label={t('page.rag.force')} />
+							</div>
+						</details>
 						<Button
 							size="sm"
 							disabled={busy || !source.trim() || !uri.trim() || !kind.trim()}

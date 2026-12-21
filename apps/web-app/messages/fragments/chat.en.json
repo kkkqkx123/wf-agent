@@ -178,6 +178,7 @@
 	"chat.reasoningBlock.copyReasoning": "Copy reasoning",
 	"chat.reasoningBlock.thinking": "Thinking",
 	"chat.reasoningBlock.thinkingStreaming": "Thinking…",
+	"chat.reasoningBlock.thoughtFor": "Thought for {count}s",
 	"chat.resume.noMatch": "No session matches “{term}”. Pick one from the session list.",
 	"chat.resume.noSessions": "No stored sessions yet",
 	"chat.session.answerFailed": "Could not submit the answer",

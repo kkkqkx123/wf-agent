@@ -27,7 +27,7 @@
 - `backend_available`：当前构建是否编译了指定后端。
 - 后端由 feature 控制：`tokenizer-tiktoken`（OpenAI BPE）、`tokenizer-hf`（本地 `tokenizer.json`）。
 - 解析结果按规范化 spec 进程内缓存；HF 缓存键包含路径、文件大小与修改时间。
-- 模型默认映射由 `wf-llm-catalog` 提供，当前只覆盖 OpenAI 系列；未知模型保持启发式。
+- 模型默认映射由 llm-suite 分词器层单一提供（`auto_encoding_for_model`，分隔符边界匹配）；`wf-llm` 门面的 `default_tokenizer_for_model` / `resolve_token_estimation` 只做委托合成，profile 显式配置（`tiktoken`/`hf`/`heuristic`）原样保留，未命中保持原请求形状。已停服的旧模型家族（GPT-3/Codex 补全系列及其别名）不做模型名映射。
 - 启动校验（wf-runtime）：显式规格在启动组装期 checked 解析，后端未编译或文件不可加载直接终止启动并指明 profile；自动映射的失败保持 best-effort，告警后回退启发式。config 层只验文件存在、普通文件与大小，加载责任归启动校验。
 
 ## pricing（成本计算）
@@ -40,13 +40,13 @@
 ## pricing_resolver
 
 - `PricingResolver` / `ResolvedPricing`：定价解析器 trait 与解析结果。
-- 具体实现（公共表、存储表、组合、provider 映射）由 `wf-pricing` 提供。
+- 运行时两级解析：存储 `pricing_rule` 手动规则优先，运行时 LiteLLM 目录快照价格投影兜底。手动规则与 provider 命名空间翻译由 `wf-pricing` 提供（`StoragePricingResolver` + `ProviderMappedPricingResolver`）；目录投影由 `wf-llm-catalog` 的目录服务实现同一 trait，刷新后新用量立即使用新价格。无存储时仍可用目录价格；只有条目实际携带价格字段才有价格投影，缺失不冒充零价。
 
 ## usage（用量与记账）
 
 - `NormalizedUsage`：归一化用量（input/output/total/reasoning/cache_read/cache_write）。
 - `LlmCallContext`：调用上下文（model/profile/provider/format/execution_id）。
-- `LlmUsageReport`：单次调用用量报告。
+- `LlmUsageReport`：单次调用用量报告；其 `to_history` 审计条目带来源三字段（`format` 线格式、`input_source` 来源层、`tokenizer_id` 本地分词器标识），估算回退条目计数清零并标记 `estimated`。会话侧 `TokenUsageTracker`（`wf-execution-shared`）是检查点内的双轨记账：历史三字段保持缺失（来源审计以 metrics 记录为准），估算回退保留估算数量仅打标记——任务预算与展示依赖该数量，决策轨与计费轨分离保证估算不冒充 provider 用量。
 - `normalize_usage`：provider 原始用量 → 归一化用量。
 - `token_accounting` / `TokenAccounting`：用量记账累加器。
 - `ReasoningTokenScope`：推理 token 归属范围。
@@ -59,5 +59,5 @@
   归一化计数（input/output/total），reported_total 仅用于对账。
 - **缓存 token 归属**：Anthropic 风格（缓存创建成本存在）时 prompt_tokens 不含缓存
   token（`SeparateFromPrompt`）；否则 `IncludedInPrompt`。
-- **定价唯一路径**：计价走 pricing 路径；模型元数据中的费用字段恒为 `None`，避免重复。
+- **定价唯一路径**：计价走 pricing 路径（手动 `pricing_rule` → 运行时目录价格投影）；`ModelMetadata` 是结构元数据，不承载费用字段。
 - **热路径**：存储定价解析器在构造时加载内存镜像，解析为同步 HashMap 查找，不阻塞存储后端。

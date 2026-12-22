@@ -444,6 +444,11 @@ async fn anthropic_generate_parses_text_and_tool_use() {
     let mut p = profile(&server, "p1", None);
     p.format = LlmFormat::Anthropic;
     p.model = "claude-3-5-sonnet".to_string();
+    // Anthropic generation requires an explicit max_tokens budget.
+    p.generation = Some(LlmGenerationParams {
+        max_tokens: Some(1024),
+        ..Default::default()
+    });
     let gateway = LlmGateway::new();
     gateway.register_profile(p).expect("register");
 

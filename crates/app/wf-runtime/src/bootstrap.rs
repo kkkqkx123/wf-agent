@@ -28,13 +28,19 @@ pub use config::PluginConfig;
 pub use config::{
     adjust_log_config, load_infra_file_layer, resolve_infra_config, resolve_log_config,
 };
-pub use config::{InfraSourceConfig, LlmConfig, McpRuntimeConfig, ResourceConfig, RuntimeConfig};
+pub use config::{
+    CatalogRefreshConfig, InfraSourceConfig, LlmConfig, McpRuntimeConfig, ResourceConfig,
+    RuntimeConfig,
+};
 #[cfg(feature = "file-checkpoint")]
 pub use file_checkpoint::{
     init_file_checkpoint_manager, init_file_checkpoint_stack, init_gc_timer,
     init_manual_change_service, FileCheckpointStack,
 };
-pub use llm::{create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config};
+pub use llm::{
+    create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config,
+    spawn_catalog_refresh,
+};
 #[cfg(feature = "mcp")]
 pub use mcp::init_mcp;
 pub use metrics::init_metrics_context;

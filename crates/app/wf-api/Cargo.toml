@@ -40,6 +40,7 @@ wf-resource = { version = "0.1.0", path = "../../engine/wf-resource" }
 wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
 wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm" }
+wf-llm-catalog = { version = "0.1.0", path = "../../infra/wf-llm-catalog" }
 wf-tools = { version = "0.1.0", path = "../../engine/wf-tools" }
 wf-agent = { version = "0.1.0", path = "../../engine/wf-agent" }
 wf-workflow = { version = "0.1.0", path = "../../engine/wf-workflow" }

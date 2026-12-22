@@ -97,3 +97,94 @@ impl LlmMetricsSink for MetricsSinkAdapter {
         self.collector.record_retry(&call_labels(context));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use llm_client::TokenUsageSink;
+    use llm_token::{EstimatedUsage, TokenEstimator};
+    use llm_types::llm::{LlmFormat, TokenCountSource, TokenUsageStats};
+
+    fn provider_usage(prompt: u32, completion: u32) -> TokenUsageStats {
+        TokenUsageStats {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt + completion,
+            reasoning_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            cache_write_5m_tokens: None,
+            cache_write_1h_tokens: None,
+            prompt_tokens_cost: None,
+            completion_tokens_cost: None,
+            total_cost: None,
+            provider_total: None,
+            audio_input_seconds: None,
+            audio_output_characters: None,
+        }
+    }
+
+    #[test]
+    fn estimated_report_forwards_marker_without_cost() {
+        let collector = Arc::new(TokenMetricsCollector::new(
+            wf_metrics::CollectorConfig::default(),
+        ));
+        let adapter = MetricsSinkAdapter::new(collector.clone());
+        let context = LlmCallContext::from_profile(
+            Some("unknown-model".to_string()),
+            Some("default".to_string()),
+            Some("openai".to_string()),
+            &LlmFormat::OpenaiChat,
+            Some("exec-1".to_string()),
+        );
+        let estimated = EstimatedUsage {
+            usage: provider_usage(300, 40),
+            source: TokenCountSource::LocalHeuristic,
+            tokenizer_id: None,
+            estimator: TokenEstimator::default(),
+        };
+        let report = LlmUsageReport::from_estimated(context, &estimated);
+        // The report is field-complete: estimated marker, source layer,
+        // and no price anywhere (an estimate never participates in billing).
+        assert!(report.estimated);
+        assert_eq!(report.input_source, Some(TokenCountSource::LocalHeuristic));
+        assert_eq!(report.tokenizer_id, None);
+        assert_eq!(report.usage.total_cost, None);
+        assert_eq!(report.usage.prompt_tokens_cost, None);
+        assert_eq!(report.usage.completion_tokens_cost, None);
+
+        adapter.record_token_usage(&report);
+        let stats = collector.usage_stats();
+        assert_eq!(stats.estimated_request_count, 1);
+        assert_eq!(stats.estimated_tokens, 340);
+        assert_eq!(stats.total_cost, 0.0);
+        assert_eq!(stats.prompt_cost, 0.0);
+        assert_eq!(stats.completion_cost, 0.0);
+        assert_eq!(stats.request_count, 1);
+    }
+
+    #[test]
+    fn provider_report_forwards_costs_without_estimated_marker() {
+        let collector = Arc::new(TokenMetricsCollector::new(
+            wf_metrics::CollectorConfig::default(),
+        ));
+        let adapter = MetricsSinkAdapter::new(collector.clone());
+        let context = LlmCallContext::from_profile(
+            Some("gpt-4o".to_string()),
+            Some("default".to_string()),
+            Some("openai".to_string()),
+            &LlmFormat::OpenaiChat,
+            Some("exec-2".to_string()),
+        );
+        let mut usage = provider_usage(100, 20);
+        usage.total_cost = Some(0.42);
+        let report = LlmUsageReport::from_usage(context, usage);
+        assert!(!report.estimated);
+        assert_eq!(report.input_source, Some(TokenCountSource::Provider));
+
+        adapter.record_token_usage(&report);
+        let stats = collector.usage_stats();
+        assert_eq!(stats.estimated_request_count, 0);
+        assert_eq!(stats.total_cost, 0.42);
+    }
+}

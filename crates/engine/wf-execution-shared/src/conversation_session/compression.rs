@@ -96,6 +96,88 @@ impl ConversationSession {
         self.tracker.reset_preflight_warning();
     }
 
+    /// Narrow the read projection until its estimate fits `limit`.
+    /// History stays complete; only the view changes. A compacted view
+    /// keeps its summary segments and sheds tail messages until the
+    /// remainder fits — replacing it with a history tail would silently
+    /// drop the summary the compression just produced. Other views
+    /// narrow to the fitting history tail. Returns the number of
+    /// messages hidden from the projection.
+    pub fn narrow_view_to_budget(&mut self, limit: u64) -> usize {
+        if limit == 0 || self.state.messages.is_empty() {
+            return 0;
+        }
+        if self.view_token_estimate() <= limit {
+            return 0;
+        }
+        let summary_segments: Vec<ViewSegment> = match &self.state.active_view {
+            MessageView::Compacted { segments } => segments
+                .iter()
+                .filter(|segment| matches!(segment, ViewSegment::Summary { .. }))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        if summary_segments.is_empty() {
+            let bounded =
+                crate::message_ops::fitting_tail_len(&self.state.messages, limit, &self.estimator);
+            if bounded >= self.view_messages().len() {
+                return 0;
+            }
+            return self.truncate_view_to_tail(bounded);
+        }
+        let before = self.view_messages().len();
+        let summary_ids: Vec<&str> = summary_segments
+            .iter()
+            .map(|segment| match segment {
+                ViewSegment::Summary { message_id } => message_id.as_str(),
+                ViewSegment::Range { .. } => "",
+            })
+            .filter(|id| !id.is_empty())
+            .collect();
+        let view = self.view_messages();
+        let summary_messages: Vec<Message> = view
+            .iter()
+            .filter(|message| summary_ids.contains(&message.id.as_str()))
+            .cloned()
+            .collect();
+        let tail_messages: Vec<Message> = view
+            .iter()
+            .filter(|message| !summary_ids.contains(&message.id.as_str()))
+            .cloned()
+            .collect();
+        let summary_tokens =
+            wf_llm::count::estimate_messages_with(&summary_messages, &self.estimator) as u64;
+        let tail_budget = limit.saturating_sub(summary_tokens);
+        let kept_tail = if tail_budget == 0 {
+            0
+        } else {
+            crate::message_ops::fitting_tail_len(&tail_messages, tail_budget, &self.estimator)
+        };
+        if kept_tail >= tail_messages.len() {
+            return 0;
+        }
+        let seq_of = |id: &str| {
+            self.state
+                .messages
+                .iter()
+                .zip(self.state.seqs.iter())
+                .find(|(message, _)| message.id == id)
+                .map(|(_, seq)| *seq)
+        };
+        let mut segments = summary_segments;
+        if kept_tail > 0 {
+            let kept = &tail_messages[tail_messages.len() - kept_tail..];
+            if let (Some(start_seq), Some(end_seq)) =
+                (seq_of(&kept[0].id), seq_of(&kept[kept.len() - 1].id))
+            {
+                segments.push(ViewSegment::Range { start_seq, end_seq });
+            }
+        }
+        self.state.active_view = MessageView::Compacted { segments };
+        before.saturating_sub(self.view_messages().len())
+    }
+
     /// Configure the model window compaction derives thresholds from. The
     /// thresholds resolve eagerly so decisions stay O(1); a zero window
     /// disables compaction and the legacy single-summary path applies.

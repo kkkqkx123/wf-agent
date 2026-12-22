@@ -11,7 +11,7 @@
 ```text
 wf-types / wf-common / wf-metrics / wf-plugin-sdk
         ↑
-wf-llm-catalog（内置 provider 定义 + 模型元数据）
+wf-llm-catalog（内置 provider 定义 + 运行时 LiteLLM 目录服务）
         ↑
 llm-suite/*（传输、编解码、消息、token、代理、配置、发现、图像、决策、工具调用、认证）
         ↑
@@ -36,7 +36,7 @@ wf-llm（门面：re-export + 进程内 provider 驱动 + 插件桥接 + 指标�
 | `config-discovery.md` | 配置注册表（profile/provider）、请求合并、catalog 元数据、网络模型发现与缓存 |
 | `images-decision.md` | 图像生成与决策能力：provider trait、OpenAI 兼容传输、mock；OpenAI / Jev 决策 provider |
 | `tool-call.md` | 工具调用协议：partial JSON 恢复、XML/JSON 文本协议解析与渲染、模板 |
-| `catalog-builtins.md` | 内置 provider 定义与 id、模型元数据解析器 |
+| `catalog-builtins.md` | 内置 provider 定义与 id、命名空间映射、运行时目录服务与快照查询 |
 | `plugin-adapters.md` | 插件桥接：auth / codec / images 适配器，以及指标适配器 |
 | `probe.md` | 调试台与自定义测活：请求组装顺序、断言语法、原始响应、批量矩阵、`/llm/probe/*` 与 `wf llm-probe` |
 
@@ -48,13 +48,13 @@ wf-llm（门面：re-export + 进程内 provider 驱动 + 插件桥接 + 指标�
 | 网关 | `LlmGateway`, `RequestProbe` |
 | 编解码 | `LlmCodec`, `CodecRegistry`, `create_codec`, `AnthropicCodec`, `GeminiNativeCodec`, `OpenaiChatCodec`, `OpenaiResponseCodec`, `LlmError`, `LlmResult` |
 | 消息 | `message_builder`, `helper`, `history_converter`, `history_text`, `transform` |
-| Token | `count`, `estimation`, `pricing`, `usage`, `PricingResolver` |
+| Token | `count`, `estimation`, `pricing`, `usage`, `tokenizer`, `PricingResolver`, `default_tokenizer_for_model`, `resolve_token_estimation` |
 | 代理 | `compose_proxy_url`, `credential_key`, `has_userinfo`, `reject_userinfo`, `build_proxy`, `build_http_client` |
 | 配置/发现 | `ProfileManager`, `ProviderDefinitionRegistry`, `merge_request`, `ModelCatalog`, `filter_models*` |
 | 图像 | `ImageGenerationProvider`, `OpenAiCompatibleImagesProvider`, `ImagesContext`, `ImagesOptions`, `ImagesResult` |
 | 决策 | `DecisionProvider`, `AnyDecisionProvider`, `DecisionProfileRegistry`, `SharedDecisionProfileRegistry` |
 | 工具调用 | `parse_partial_json`, `recover_partial_json`, `parse_from_text`, `render_tool_declaration`, `get_tool_protocol_templates` |
-| 内置目录 | `builtin_provider_definitions`, `builtin_provider_ids`, `register_builtin_providers`, `ModelMetadataResolver` |
+| 内置目录 | `builtin_provider_definitions`, `builtin_provider_ids`, `register_builtin_providers`, `LiteLlmCatalogService`, `CatalogConfig`, `CatalogStatus`, `CatalogRefreshOutcome`, `provider_mapping_for`, `litellm_provider_for` |
 | 认证 | `AuthRegistry`, `CredentialStore`, `FileCredentialStore`, `ModelAuth`, `OAuthAuth`, `ApiKeyAuth` |
 | 插件桥接 | `PluginAuthAdapter`, `PluginCodecAdapter`, `PluginImagesAdapter`, `MetricsSinkAdapter` |
 

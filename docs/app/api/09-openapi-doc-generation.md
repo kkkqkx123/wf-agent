@@ -20,8 +20,8 @@
 `ApiDoc` 为空结构体，仅承载 `openapi` 属性，主要部分：
 
 - 基本信息：标题 `wf-server API`，版本 `v1`，描述覆盖 agent 循环、工作流、checkpoint、模板与 LLM 集成。
-- 路径列表：按 agent、workflow、checkpoint、trigger、template、llm、entity、observation、system、web 等域分组登记，当前 **691 个操作**（含 health/metrics/Prometheus `/metrics`），`operationId` 同样 691 个、两两不重。登记的是 handler 函数，不是 URL 字符串。
-- 类型组件：登记响应体与请求体引用的具体类型；当前快照 390 个 component schema。
+- 路径列表：按 agent、workflow、checkpoint、trigger、template、llm、entity、observation、system、web 等域分组登记，当前 **764 个操作**（含 health/metrics/Prometheus `/metrics`；其中含运行时目录状态与刷新 `GET|POST /api/v1/llm/catalog`），`operationId` 同样 764 个、两两不重。登记的是 handler 函数，不是 URL 字符串。
+- 类型组件：登记响应体与请求体引用的具体类型；当前快照 477 个 component schema。
 - 标签：十个域标签，每个标签带一句话说明，供文档工具分组。
 - 服务器：`url = "/"`，路径字符串自带完整前缀（业务面带 `/api/v1`，根级路由写绝对路径），因此根级健康检查与 `/api/v1/*` 可出现在同一文档中。
 - 全局鉴权：声明全部操作默认使用 `api_key`；方案定义由 `SecurityAddon` 在文档生成后注入（API key，请求头 `x-api-key`，兼容查询参数 `api_key`，与 `middleware.rs` 一致）。

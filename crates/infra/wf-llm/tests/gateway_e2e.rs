@@ -122,9 +122,12 @@ async fn gateway_generates_through_real_codec_and_http() {
     let server =
         MockServer::spawn(|_: &MockRequest| MockResponse::ok_json(OPENAI_CHAT_RESPONSE)).await;
     let gateway = LlmGateway::new();
-    gateway
-        .register_profile(profile(&server, "p1", None))
-        .expect("register");
+    let mut prof = profile(&server, "p1", None);
+    prof.generation = Some(wf_types::llm::LlmGenerationParams {
+        temperature: Some(0.7),
+        ..Default::default()
+    });
+    gateway.register_profile(prof).expect("register");
 
     let result = gateway
         .generate(&user_request("p1"), None)

@@ -20,6 +20,15 @@ pub struct StoragePricingResolver {
 }
 
 impl StoragePricingResolver {
+    /// Resolver with an empty mirror (used when no storage is wired).
+    /// Manual rules are absent by construction, so resolution always
+    /// falls through to the next source.
+    pub fn empty() -> Self {
+        Self {
+            mirror: Mutex::new(HashMap::new()),
+        }
+    }
+
     /// Load every `PricingRule` from the storage context into the mirror.
     pub async fn from_context(ctx: &StorageContext) -> Self {
         let mut mirror = HashMap::new();

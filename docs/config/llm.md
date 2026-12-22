@@ -108,9 +108,10 @@ kind = "auto"
 # add_special_tokens = false
 ```
 
-- `auto`：按模型名匹配内置映射。当前只覆盖有公开稳定词表的 OpenAI 系列；其他模型回退系数。
+- `auto`：按模型名匹配 llm-suite 分词器层的单一内置映射（由 `wf-llm` 门面委托合成，不再有第二份宿主映射表）。只覆盖有公开稳定词表的 OpenAI 系列（`gpt-4o`/`gpt-4.1`/`gpt-5`/`o1`/`o3`/`o4` → `o200k_base`，`gpt-4`/`gpt-3.5`/嵌入系列 → `cl100k_base`），分隔符边界匹配并处理 provider 命名空间与微调命名；其他模型回退系数。已停服的旧模型家族（GPT-3/Codex 补全系列及其别名）不做模型名映射。显式 `tiktoken`/`hf`/`heuristic` 配置原样保留，不做模型名推断。
+- 运行时 LiteLLM 目录（模型元数据、价格与模型列表兜底的数据源）为程序化配置：`LlmConfig.catalog_refresh` 可设来源 URL（或环境变量 `WF_LITELLM_CATALOG_URL` 换镜像）、启动后后台刷新、周期刷新间隔、请求超时、响应体上限与代理；默认不刷新、不阻塞启动，显式刷新 API 始终可用。目录裁剪集合由内置 provider 映射加文件层 `litellm_provider` 声明在每次刷新时现算，配置变更下次刷新生效。
 - `heuristic`：强制使用系数估算，便于对比与排障。
-- `tiktoken`：`encoding` 必填，支持 `o200k_base`、`cl100k_base`、`p50k_base`、`p50k_edit`、`r50k_base`。
+- `tiktoken`：`encoding` 必填，支持 `o200k_base`、`cl100k_base`。
 - `hf`：`path` 必填，只接受本地普通文件，禁止 URL 与运行时下载；`add_special_tokens` 默认 `false`。
 - 显式指定（`tiktoken`/`hf`）在应用启动时做 checked 解析：后端未编译进当前构建、HF 文件不可加载或规格无效时直接终止启动并指明 profile，不静默降级为系数。`auto` 映射失败保持 best-effort：告警一次后回退系数，不阻断运行。请求热路径上的分词器解析/编码失败同样告警一次并回退系数。
 - Anthropic Claude 与 Google Gemini 未公开分词器，本地无法精确，仍以 provider `count_tokens` 为准。

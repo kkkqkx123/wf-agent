@@ -49,10 +49,13 @@ Provider = 连接模板（base URL/auth/headers/模型发现），按名引用�
   注册时 `apply_provider_defaults` 做 definition→profile 逐字段合并 + 窄探测（OpenAI Chat 本地网关 → legacy
   `max_tokens`，含无 `provider_id` 的独立 profile，打 `debug` 日志），显式值永远优先；`resolve_generation` 回填 `profile.compat.max_tokens_field`；
   compat 不进传输缓存键。确需透传无消费者字段时先用 `metadata`/`custom_body` 逃生，待 codec 有分支再转正。
-- `ModelMetadata` 查询：`wf_llm::{model_metadata, model_metadata_for, ModelMetadataResolver}`（数据来自 `wf-pricing`
-  内嵌 LiteLLM 表），`supports_image()` 供消息迁移查询；`apply_catalog_metadata(profile, &[ModelMetadata])` 只补
-  缺失 `context_window_size`。会话跨模型迁移由持有方显式迁移：`LlmGateway::migrate_history_for_profile`（同模型 no-op，
-  未知目标原样返回）或 `ChatSession::switch_profile`；底层 `transform_for_target(messages, target)` 保持纯函数，
+- `ModelMetadata` 查询：`ApiContext::litellm_catalog`（`LiteLlmCatalogService`）的 `metadata_for` /
+  `metadata_for_namespace` / `metadata_for_namespaces`（数据来自运行时 LiteLLM 目录快照——按内置
+  provider 自动裁剪、仅驻留内存，不进二进制），`supports_image()` 供消息迁移查询；
+  `ModelMetadata` 只承载结构能力字段，不含费用（计价走 pricing 路径）；`apply_catalog_metadata(profile, &[ModelMetadata])` 只补
+  缺失 `context_window_size`。目录状态与刷新经 `catalog_status` / `refresh_catalog` 暴露（HTTP 面见
+  第八/九篇）。会话跨模型迁移由持有方显式迁移：`LlmGateway::migrate_history_for_profile`（同模型 no-op，
+  未知目标原样返回）或 `ChatSession::switch_profile(gateway, catalog, id)`（图片支持查目录快照）；底层 `transform_for_target(messages, target)` 保持纯函数，
   网关热路径不自动执行。
 
 ### 1.4.2 图片生成与请求观测

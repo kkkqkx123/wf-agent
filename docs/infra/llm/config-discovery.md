@@ -10,7 +10,7 @@ catalog 元数据、网络模型发现与缓存。配置的文件层语义见 `d
   合并 provider 默认值（显式字段优先）。
 - `merge_request`：把 profile 与 request 合并为最终请求参数。
 - `apply_provider_defaults`：provider 默认值 → profile。
-- `apply_catalog_metadata` / `catalog_entry_for_profile`：把静态 catalog 元数据（上下文窗口、
+- `apply_catalog_metadata` / `catalog_entry_for_profile`：把目录快照元数据（上下文窗口、
   最大输出等）回填到 profile/model。
 
 ## 网络模型发现（llm_discovery）
@@ -37,9 +37,16 @@ catalog 元数据、网络模型发现与缓存。配置的文件层语义见 `d
 详见 `catalog-builtins.md`。`ModelCatalog` 与网关共用 proxy/transport 语义；发现失败在装配
 时降级为警告，不阻塞 profile 注册。
 
+运行时 LiteLLM 目录（`LiteLlmCatalogService`）在启动后按配置后台刷新（或经
+`POST /api/v1/llm/catalog/refresh` 显式刷新，状态见 `GET /api/v1/llm/catalog`），
+快照同时供模型元数据、token 价格与模型列表兜底。模型列表接口不隐式触发目录
+刷新：`refresh` 参数只控制 provider 实时发现缓存；需要更新目录时先调刷新接口，
+再刷新模型列表。目录提前为空（未刷新或刷新失败）不影响显式 profile 配置与
+实时发现。
+
 ## 语义约定
 
 - **缓存**：常规查询走缓存；显式刷新通过 `force_refresh`；聚合查询每个 provider 独立成败。
-- **禁用/无 base_url**：返回空列表，不报错；网络失败返回错误；空目录返回空数组——三者在接口层可区分。
-- **富化顺序**：显式配置 > 在线发现 > 静态表；`format` 永不自动回填。
+- **禁用/无 base_url**：发现层返回空列表，不报错；网络失败返回错误；空目录返回空数组——三者在发现层可区分。统一列表接口在此之上以目录快照兜底：发现禁用、失败或为空的内置 provider 返回快照模型列表，快照也没有覆盖时才保持原语义（空或错误）。
+- **富化顺序**：显式配置 > 在线发现 > 目录快照（补齐窗口/最大输出缺口）；`format` 永不自动回填。目录结果不无条件并入实时发现结果，避免不可用或已下线模型污染列表。
 - **代理凭据**：`proxy_creds` 映射 route → 存储凭据，发现时瞬态合成地址，不持久化。

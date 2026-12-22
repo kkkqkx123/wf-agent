@@ -176,19 +176,20 @@ let result = gateway
 ## 8. 模型元数据与兼容性（ModelMetadata / ProviderCompat）
 
 - **结构性元数据**（`llm-suite-types`）：`ModelMetadata{ id, provider_id, model_type, format, context_window,`
-  `max_output_tokens, input_modalities, reasoning, thinking_levels, cost }`，其中 `cost` 恒为空（计价唯一走
-  pricing resolver），`supports_image()` 由 `input_modalities` 派生；
-- **内置目录**（`wf-llm-catalog`）：`builtin_provider_definitions()` 返回 5 个连接模板（OpenAI / Anthropic /
-  Gemini / Ollama / OpenRouter），`register_builtin_providers()` 复用既有 `ProviderDefinitionRegistry`
-  （文件层定义按 id 覆盖）；模型元数据经 `model_metadata(name)` 查询，数据来自
-  `wf-pricing` 内嵌 LiteLLM 表；
+  `max_output_tokens, input_modalities, reasoning, thinking_levels }`，只描述结构与能力、不承载费用字段
+  （计价唯一走 pricing resolver），`supports_image()` 由 `input_modalities` 派生；
+- **内置目录**（`wf-llm-catalog`）：`builtin_provider_definitions()` 返回内置连接模板（OpenAI / Anthropic /
+  Gemini / Ollama / OpenRouter 等），`register_builtin_providers()` 复用既有 `ProviderDefinitionRegistry`
+  （文件层定义按 id 覆盖）；模型元数据经目录服务的 `metadata_for_namespace` 查询，数据来自运行时
+  LiteLLM 目录快照（按内置 provider 自动裁剪、仅驻留内存），不进二进制；需要目录价格时声明
+  `litellm_provider` 元数据即可在下一次刷新并入裁剪集合；
 - **profile 接线**：`LlmProfile` / `LlmProviderDefinition` 各带 `compat: Option<ProviderCompat>`；
   `apply_provider_defaults` 先做 definition→profile 逐字段合并，再在仍为 `None` 时做窄探测（仅 OpenAI Chat
   本地网关信号 → legacy `max_tokens`，无 `provider_id` 的独立 profile 同样参与，命中打 `debug` 日志），显式配置永远优先；`resolve_generation` 在合并后
   回填 `profile.compat.max_tokens_field`；compat 不进传输缓存键（只影响请求体）；
 - **catalog 回填**：`apply_catalog_metadata(profile, &[ModelMetadata])` 只补缺失的 `context_window_size`
-  （显式配置必胜，provider 作用域用于同名模型消歧）；运行时 bootstrap 用 LiteLLM resolver 按模型名 best-effort
-  回填（其 provider 命名空间与本地注册 id 不同，故只按模型名匹配）；
+  （显式配置必胜，provider 作用域用于同名模型消歧）；运行时 bootstrap 用目录快照按命名空间
+  best-effort 回填（快照未加载时跳过，显式配置不变）；目录刷新不改写已注册 profile 的回填值；
 - 插件贡献模型元数据时只发结构性字段，不要重复计价；新增 `ProviderCompat` 字段必须附带读取它的 codec 分支与测试。
   现有 7 字段的消费点：`supports_developer_role`→OpenAI Chat 线角色、`supports_strict_mode`→Chat/Responses strict 标记、
   `supports_mid_convo_system_messages`→Chat system 前置、`supports_long_cache_retention`→Anthropic ttl、

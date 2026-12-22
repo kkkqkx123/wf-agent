@@ -54,29 +54,71 @@ pub struct McpRuntimeConfig {
     pub project_root: Option<std::path::PathBuf>,
 }
 
-/// Opt-in online catalog refresh (revision: disabled by default, no persistence).
+/// Runtime LiteLLM catalog refresh settings (disabled by default, no
+/// persistence).
 ///
-/// When `enabled` is false (the default, including `None` on `LlmConfig`),
-/// bootstrap keeps the current behavior: static LiteLLM table only. When
-/// true, bootstrap may call `ModelCatalog::refresh_filtered` in the
-/// background; failures degrade to the static table with a warning and
-/// explicit profile fields always win (`explicit > network > static`).
-/// No `wf-storage` persistence in the first cut; results stay in memory.
-/// TLS/timeout tuning reuses `LlmHttpTransport`, so no `allow_insecure` lives here.
+/// The catalog snapshot starts empty and stays empty until a refresh
+/// succeeds, so with no refresh configured every catalog query simply
+/// misses and explicit profile configuration carries the day. Enabling
+/// `startup_refresh` fetches once in the background (never blocking
+/// bootstrap); `refresh_interval_secs` additionally re-fetches on a
+/// period. The explicit catalog refresh API is available regardless of
+/// these switches. The table itself is never persisted: results live in
+/// the in-memory snapshot only.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefreshConfig {
-    /// Master switch. `false` (default) keeps static-table-only behavior.
-    pub enabled: bool,
-    /// Provider ids to refresh; `None` means all registered definitions.
-    pub provider_ids: Option<Vec<String>>,
-    /// Per-provider refresh timeout in seconds; `None` uses the client default.
+    /// Catalog source URL. `None` falls back to the
+    /// `WF_LITELLM_CATALOG_URL` environment variable, then to the
+    /// upstream LiteLLM default.
+    pub source_url: Option<String>,
+    /// Fetch once in the background right after bootstrap.
+    pub startup_refresh: bool,
+    /// Periodically re-fetch every this many seconds; `None` disables
+    /// the periodic task.
+    pub refresh_interval_secs: Option<u64>,
+    /// Per-fetch timeout in seconds; `None` uses the catalog default.
     pub timeout_secs: Option<u64>,
+    /// Maximum accepted catalog response size in bytes; `None` uses the
+    /// catalog default.
+    pub max_response_bytes: Option<usize>,
+    /// Optional proxy route for catalog fetches, in the shared proxy URL
+    /// form. `None` keeps the HTTP stack default (environment proxies).
+    pub proxy: Option<String>,
 }
 
 impl CatalogRefreshConfig {
-    /// Whether an online refresh should run. `false` keeps zero behavior change.
+    /// Whether any automatic refresh should run. `false` keeps the
+    /// snapshot empty until the explicit refresh API is called.
     pub fn is_enabled(&self) -> bool {
-        self.enabled
+        self.startup_refresh || self.refresh_interval_secs.is_some_and(|secs| secs > 0)
+    }
+
+    /// Resolve the effective catalog configuration: explicit values win,
+    /// the environment supplies the source URL next, and catalog defaults
+    /// fill the rest.
+    pub fn to_catalog_config(&self) -> wf_llm_catalog::CatalogConfig {
+        let mut config = wf_llm_catalog::CatalogConfig::default();
+        let env_url = std::env::var("WF_LITELLM_CATALOG_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        if let Some(url) = self
+            .source_url
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .or(env_url)
+        {
+            config.source_url = url;
+        }
+        if let Some(secs) = self.timeout_secs.filter(|secs| *secs > 0) {
+            config.timeout = std::time::Duration::from_secs(secs);
+        }
+        if let Some(bytes) = self.max_response_bytes.filter(|bytes| *bytes > 0) {
+            config.max_response_bytes = bytes;
+        }
+        if let Some(proxy) = self.proxy.clone().filter(|v| !v.trim().is_empty()) {
+            config.proxy = Some(proxy);
+        }
+        config
     }
 }
 
@@ -523,15 +565,45 @@ mod tests {
         assert!(LlmConfig::default().catalog_refresh.is_none());
         assert!(!CatalogRefreshConfig::default().is_enabled());
         assert!(!CatalogRefreshConfig {
-            enabled: false,
-            provider_ids: Some(vec!["p".to_string()]),
+            startup_refresh: false,
+            refresh_interval_secs: Some(0),
             timeout_secs: Some(5),
-        }
-        .is_enabled());
-        assert!(CatalogRefreshConfig {
-            enabled: true,
             ..Default::default()
         }
         .is_enabled());
+        assert!(CatalogRefreshConfig {
+            startup_refresh: true,
+            ..Default::default()
+        }
+        .is_enabled());
+        assert!(CatalogRefreshConfig {
+            refresh_interval_secs: Some(3600),
+            ..Default::default()
+        }
+        .is_enabled());
+    }
+
+    #[test]
+    fn catalog_config_resolution_prefers_explicit_values() {
+        let base = CatalogRefreshConfig::default().to_catalog_config();
+        assert_eq!(base.source_url, wf_llm_catalog::DEFAULT_LITELLM_CATALOG_URL);
+        let explicit = CatalogRefreshConfig {
+            source_url: Some("https://mirror.example.test/catalog.json".to_string()),
+            timeout_secs: Some(9),
+            max_response_bytes: Some(1024),
+            proxy: Some("http://proxy.example.test:8080".to_string()),
+            ..Default::default()
+        }
+        .to_catalog_config();
+        assert_eq!(
+            explicit.source_url,
+            "https://mirror.example.test/catalog.json"
+        );
+        assert_eq!(explicit.timeout, std::time::Duration::from_secs(9));
+        assert_eq!(explicit.max_response_bytes, 1024);
+        assert_eq!(
+            explicit.proxy.as_deref(),
+            Some("http://proxy.example.test:8080")
+        );
     }
 }

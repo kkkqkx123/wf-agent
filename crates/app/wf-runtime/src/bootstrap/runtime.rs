@@ -29,6 +29,9 @@ pub struct Runtime {
     pub event_bus: Arc<EventBus>,
     pub metrics: Option<Arc<MetricsContext>>,
     pub llm_gateway: Arc<LlmGateway>,
+    /// Runtime LiteLLM catalog service built at bootstrap. The same
+    /// handle backs gateway pricing and the API context snapshot views.
+    pub(super) litellm_catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
     /// Shared sandbox runtime: global profiles and routing rules compiled
     /// at bootstrap, injected into every script handler.
     pub sandbox_runtime: Arc<wf_sandbox::SandboxRuntime>,

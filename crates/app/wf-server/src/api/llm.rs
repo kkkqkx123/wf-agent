@@ -69,6 +69,9 @@ pub(crate) fn routes() -> Router<ApiState> {
         )
         .route("/llm/providers/{id}/models", get(handle_list_models))
         .route("/llm/models", get(handle_list_all_models))
+        // ── LLM runtime catalog ──
+        .route("/llm/catalog", get(handle_catalog_status))
+        .route("/llm/catalog/refresh", post(handle_catalog_refresh))
         // ── LLM auth ──
         .route("/llm/auth", get(handle_list_auth_providers))
         .route("/llm/auth/login", post(handle_auth_login_start))
@@ -1031,6 +1034,39 @@ pub(crate) async fn handle_list_all_models(
     }
 }
 
+/// Runtime LiteLLM catalog status: availability, source, fetch time,
+/// retained counts per namespace, and refresh bookkeeping. Statistics
+/// only — the snapshot contents never leave through this view. A catalog
+/// that was never refreshed reports unavailable with zero counts.
+#[utoipa::path(
+    get,
+    path = "/api/v1/llm/catalog",
+    tag = "llm",
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_catalog_status(State(state): State<ApiState>) -> impl IntoResponse {
+    ok(wf_api::llm::llm_provider::catalog_status(&state.ctx)).into_response()
+}
+
+/// Synchronously refresh the runtime LiteLLM catalog and return the
+/// outcome summary. The source comes from host configuration only, so
+/// the request carries no URL. A failed refresh keeps the held snapshot
+/// serving and surfaces as an error.
+#[utoipa::path(
+    post,
+    path = "/api/v1/llm/catalog/refresh",
+    tag = "llm",
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Catalog refresh failed", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_catalog_refresh(State(state): State<ApiState>) -> impl IntoResponse {
+    match wf_api::llm::llm_provider::refresh_catalog(&state.ctx).await {
+        Ok(outcome) => ok(outcome).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body as AxBody;
@@ -1110,6 +1146,18 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn catalog_status_reports_empty_snapshot_before_refresh() {
+        let ctx = make_ctx();
+        let response = send(ctx, "/api/v1/llm/catalog").await;
+        assert_eq!(response.status(), StatusCode::OK, "catalog status");
+        let body = json_body(response).await;
+        assert_eq!(body["data"]["available"], false);
+        assert_eq!(body["data"]["retained_count"], 0);
+        assert_eq!(body["data"]["upstream_count"], 0);
+        assert_eq!(body["data"]["refreshing"], false);
     }
 
     #[tokio::test]

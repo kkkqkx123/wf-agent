@@ -3886,6 +3886,7 @@ dependencies = [
  "async-trait",
  "llm-suite-common",
  "llm-suite-proxy",
+ "llm-suite-types",
  "reqwest",
  "serde",
  "serde_json",
@@ -3918,6 +3919,7 @@ dependencies = [
  "async-trait",
  "llm-suite-common",
  "llm-suite-proxy",
+ "llm-suite-types",
  "reqwest",
  "serde",
  "serde_json",
@@ -3951,6 +3953,7 @@ dependencies = [
 name = "llm-suite-token"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "llm-suite-types",
  "serde",
  "serde_json",
@@ -8746,6 +8749,7 @@ dependencies = [
  "wf-execution-shared",
  "wf-integration",
  "wf-llm",
+ "wf-llm-catalog",
  "wf-metrics",
  "wf-rag",
  "wf-resource",
@@ -9040,14 +9044,15 @@ dependencies = [
 name = "wf-llm-catalog"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "llm-suite-codec",
  "llm-suite-config",
+ "llm-suite-token",
  "llm-suite-types",
+ "reqwest",
  "serde",
  "serde_json",
- "tracing",
- "wf-pricing",
- "wf-types",
+ "tokio",
 ]
 
 [[package]]
@@ -9121,9 +9126,6 @@ name = "wf-pricing"
 version = "0.1.0"
 dependencies = [
  "llm-suite-token",
- "llm-suite-types",
- "serde",
- "serde_json",
  "wf-storage",
 ]
 

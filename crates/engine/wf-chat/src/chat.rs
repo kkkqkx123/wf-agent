@@ -199,21 +199,7 @@ impl ChatSession {
         if limit == 0 {
             return 0;
         }
-        if self.conversation.history().is_empty() {
-            return 0;
-        }
-        if self.conversation.view_token_estimate() <= limit {
-            return 0;
-        }
-        let bounded = wf_execution_shared::message_ops::fitting_tail_len(
-            self.conversation.history(),
-            limit,
-            self.conversation.estimator(),
-        );
-        if bounded >= self.conversation.view_messages().len() {
-            return 0;
-        }
-        self.conversation.truncate_view_to_tail(bounded)
+        self.conversation.narrow_view_to_budget(limit)
     }
 
     /// Current read projection for persistence alongside history.
@@ -414,6 +400,7 @@ impl ChatSession {
     pub fn switch_profile(
         &mut self,
         gateway: &LlmGateway,
+        catalog: &wf_llm::LiteLlmCatalogService,
         new_profile_id: &str,
     ) -> ExecutionSharedResult<()> {
         if new_profile_id.trim().is_empty() {
@@ -436,7 +423,7 @@ impl ChatSession {
                     ),
                     None => None,
                 };
-                wf_llm::model_metadata_for_namespace(namespace, &profile.model)
+                catalog.metadata_for_namespace(namespace, &profile.model)
             })
             .map(|metadata| metadata.supports_image())
             .unwrap_or(true);
@@ -660,7 +647,7 @@ mod tests {
         };
         session.restore(vec![thinking]);
         session
-            .switch_profile(&gateway, "chat-b")
+            .switch_profile(&gateway, &wf_llm::LiteLlmCatalogService::empty(), "chat-b")
             .expect("switch must succeed");
         assert_eq!(session.template().profile_id, "chat-b");
         for message in session.history() {
@@ -682,7 +669,9 @@ mod tests {
         let mut session = ChatSession::new("chat-a".to_string());
         session.begin_turn("hello", &[], None).expect("request");
         let before = session.history().to_vec();
-        let err = session.switch_profile(&gateway, "   ").unwrap_err();
+        let err = session
+            .switch_profile(&gateway, &wf_llm::LiteLlmCatalogService::empty(), "   ")
+            .unwrap_err();
         assert!(err.to_string().contains("non-empty"));
         assert_eq!(session.history(), before.as_slice());
         assert_eq!(session.template().profile_id, "chat-a");

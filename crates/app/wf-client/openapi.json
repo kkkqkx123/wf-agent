@@ -31386,6 +31386,108 @@
         ]
       }
     },
+    "/api/v1/llm/catalog": {
+      "get": {
+        "tags": [
+          "llm"
+        ],
+        "summary": "Runtime LiteLLM catalog status: availability, source, fetch time,\nretained counts per namespace, and refresh bookkeeping. Statistics\nonly — the snapshot contents never leave through this view. A catalog\nthat was never refreshed reports unavailable with zero counts.",
+        "operationId": "handle_catalog_status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/llm/catalog/refresh": {
+      "post": {
+        "tags": [
+          "llm"
+        ],
+        "summary": "Synchronously refresh the runtime LiteLLM catalog and return the\noutcome summary. The source comes from host configuration only, so\nthe request carries no URL. A failed refresh keeps the held snapshot\nserving and surfaces as an error.",
+        "operationId": "handle_catalog_refresh",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Catalog refresh failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/llm/count-tokens": {
       "post": {
         "tags": [
@@ -56431,6 +56533,13 @@
                 "items": {
                   "$ref": "#/components/schemas/CliToolSummary"
                 }
+              },
+              "ui_slots": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CliSlotContribution"
+                },
+                "description": "Declarative UI slot content contributed by runtime plugins."
               }
             }
           },
@@ -64661,6 +64770,17 @@
             "type": "string",
             "description": "Stable command id (`<plugin>.<verb>`); doubles as the registry key."
           },
+          "key_binding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CliKeyBinding",
+                "description": "Real key binding the host installs by command id; absent means the\nplugin declares no key. Distinct from the display-only `key_hint`."
+              }
+            ]
+          },
           "key_hint": {
             "type": [
               "string",
@@ -64754,6 +64874,26 @@
           }
         }
       },
+      "CliKeyBinding": {
+        "type": "object",
+        "description": "A real, host-applicable key binding contributed by a plugin command.\n\nDistinct from the display-only [`CliCommandView::key_hint`]: a valid\nbinding is installed into the host keymap override layer by command id.\nThe chord stays a literal string on the wire; parsing and conflict\nresolution belong to the host, so a snapshot can never bind a key the\nhost does not understand.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keymap context name. Absent or `global` targets the global layer."
+          },
+          "key": {
+            "type": "string",
+            "description": "Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`."
+          }
+        }
+      },
       "CliMarkdownRule": {
         "type": "object",
         "description": "One Markdown rewrite rule in the snapshot; `id` is the registry key.\nThe pattern is always literal text, never an expression.",
@@ -64813,6 +64953,131 @@
           }
         }
       },
+      "CliSlotContribution": {
+        "type": "object",
+        "description": "A plugin's declarative content for one named UI slot.\n\n`id` is the registry key; activation registers the rows into the slot\nnamed by `slot` and deactivation removes exactly that id.",
+        "required": [
+          "id",
+          "slot"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable registry key (`<plugin>.<name>`)."
+          },
+          "order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Stacking order within the slot; ties break by registration sequence."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliSlotRow"
+            },
+            "description": "Structured rows the host renders top to bottom."
+          },
+          "slot": {
+            "type": "string",
+            "description": "Slot name the host renders into (e.g. `sidebar`)."
+          }
+        }
+      },
+      "CliSlotRow": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Heading row.",
+            "required": [
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "title"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Label followed by a value.",
+            "required": [
+              "key",
+              "value",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "key_value"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Deterministic progress row; `percent` is clamped to `0..=100` by the host.",
+            "required": [
+              "label",
+              "percent",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "progress"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "percent": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Icon glyph followed by a text label.",
+            "required": [
+              "icon",
+              "text",
+              "kind"
+            ],
+            "properties": {
+              "icon": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "icon_text"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "One structured row a plugin contributes to a UI slot.\n\nRows carry no code and no expressions: the host renders them, so a\nhostile snapshot can at most change wording, never draw or run code."
+      },
       "CliSnapshot": {
         "type": "object",
         "description": "Versioned CLI snapshot published by the server. `revision` is a\ncontent fingerprint, not a counter: shells compare it for equality\nand replace the whole snapshot on change, never diffing entries.",
@@ -64860,6 +65125,13 @@
             "items": {
               "$ref": "#/components/schemas/CliToolSummary"
             }
+          },
+          "ui_slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliSlotContribution"
+            },
+            "description": "Declarative UI slot content contributed by runtime plugins."
           }
         }
       },

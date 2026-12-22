@@ -8,6 +8,16 @@
 //! a provider reports no usage, the cost-track request is recorded as an
 //! estimated marker so history entries stay populated without mixing
 //! estimation into decisions.
+//!
+//! History semantics differ from the audit history built by
+//! `LlmUsageReport::to_history` in the LLM suite: an estimated fallback
+//! here keeps its estimated counts and is only marked `estimated`, because
+//! task budgets and displays read those counts, while the audit history
+//! zeroes estimated counters so estimates never enter the real ledger.
+//! The decision and cost tracks stay separate either way, so an estimated
+//! entry can never masquerade as provider usage. Provenance fields
+//! (`format`, `input_source`, `tokenizer_id`) stay unset on this track;
+//! source auditing belongs to the metrics record, not the session ledger.
 
 use std::collections::HashMap;
 
@@ -400,6 +410,9 @@ impl TokenUsageTracker {
                 profile: None,
                 execution_id: None,
                 estimated: self.current_estimated.then_some(true),
+                format: None,
+                input_source: None,
+                tokenizer_id: None,
             };
             if self.history.len() >= self.history_limit {
                 self.history.remove(0);

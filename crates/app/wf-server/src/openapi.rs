@@ -500,6 +500,8 @@ use utoipa::OpenApi;
         crate::api::llm::handle_delete_provider,
         crate::api::llm::handle_list_models,
         crate::api::llm::handle_list_all_models,
+        crate::api::llm::handle_catalog_status,
+        crate::api::llm::handle_catalog_refresh,
         crate::api::llm::handle_list_auth_providers,
         crate::api::llm::handle_auth_login_start,
         crate::api::llm::handle_auth_login_poll,

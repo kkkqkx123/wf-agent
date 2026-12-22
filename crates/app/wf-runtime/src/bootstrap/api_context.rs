@@ -19,7 +19,11 @@ impl Runtime {
                 self.llm_gateway.clone(),
                 self.tool_registry.clone(),
                 self.metrics.as_ref().map(|m| m.registry().clone()),
-            );
+            )
+            // Same catalog handle that backs gateway pricing: metadata,
+            // model-list, and thinking-capability views read the snapshot
+            // the pricing path prices from.
+            .with_litellm_catalog(self.litellm_catalog.clone());
             // Plugin contributions (node-type / hook / middleware) are injected
             // into the handler resolution chain (builtin → plugin → template
             // fallback) when the plugin engine is enabled.

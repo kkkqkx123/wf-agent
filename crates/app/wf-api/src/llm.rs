@@ -50,7 +50,8 @@ pub fn migrate_history_for_profile_change(
                 ),
                 None => None,
             };
-            wf_llm::model_metadata_for_namespace(namespace, &profile.model)
+            ctx.litellm_catalog
+                .metadata_for_namespace(namespace, &profile.model)
         })
         .map(|metadata| metadata.supports_image())
         .unwrap_or(true);

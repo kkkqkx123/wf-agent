@@ -1,193 +1,31 @@
 //! Built-in LLM catalog.
 //!
-//! This crate is the single home for two pieces of static data the runtime
-//! needs before any file-layer or plugin configuration is loaded:
+//! This crate is the single home for what the runtime needs before any
+//! file-layer or plugin configuration is loaded:
 //!
 //! 1. **Provider connection templates** (`providers` module): base URL,
 //!    wire format, auth type, discovery mode and narrow compat defaults
 //!    for the well-known providers.
-//! 2. **Model metadata**: context window, modality and reasoning flags
-//!    derived from the embedded LiteLLM table.
+//! 2. **Provider namespace mapping**: local provider ids to LiteLLM
+//!    namespaces, used as the trim set and lookup scope of the runtime
+//!    catalog.
+//! 3. **Runtime LiteLLM catalog service** (`catalog` module): fetches the
+//!    upstream table at runtime, trims it to the served namespaces, and
+//!    serves metadata, pricing, and model-list projections from an
+//!    immutable in-memory snapshot. No table is baked into the binary.
 //!
-//! Keeping both here, instead of splitting them between `wf-llm` and
-//! `wf-pricing`, gives hosts one import for "what is built in" and keeps
-//! the heavy pricing table behind a thin query layer. `wf-llm` re-exports
-//! the provider templates directly, so there is no separate `builtin`
-//! module there anymore.
+//! `wf-llm` re-exports the provider templates and the catalog service, so
+//! hosts keep one import for "what is built in".
 
+pub mod catalog;
 pub mod providers;
-pub mod tokenizer;
 
-pub use tokenizer::{default_tokenizer_for_model, resolve_token_estimation};
-
-pub use wf_pricing::ModelMetadataResolver;
+pub use catalog::{
+    CatalogConfig, CatalogFetchOutcome, CatalogFetchRequest, CatalogFetcher, CatalogRefreshOutcome,
+    CatalogStatus, HttpCatalogFetcher, LiteLlmCatalogService, DEFAULT_LITELLM_CATALOG_URL,
+};
 
 use std::collections::HashMap;
-use std::sync::Mutex;
-
-use llm_types::llm::ModelMetadata;
-
-/// Cache of metadata for models that have actually been queried.
-///
-/// This intentionally does **not** retain the full embedded LiteLLM table:
-/// only models reached through runtime/profile lookups are materialized, so
-/// resident memory stays proportional to configured usage rather than to the
-/// whole (multi-megabyte) embedded table. The table is parsed on demand when
-/// a model is missing from the cache; that refresh cost is acceptable
-/// because misses are rare after warm-up.
-static MODEL_METADATA_CACHE: Mutex<Option<HashMap<String, Option<ModelMetadata>>>> =
-    Mutex::new(None);
-
-fn cache() -> std::sync::MutexGuard<'static, Option<HashMap<String, Option<ModelMetadata>>>> {
-    let mut guard = MODEL_METADATA_CACHE
-        .lock()
-        .expect("model metadata cache lock");
-    if guard.is_none() {
-        *guard = Some(HashMap::new());
-    }
-    guard
-}
-
-/// Metadata for one model name, if the embedded table knows it.
-///
-/// Results are cached by model name. Unknown models are cached as `None` so
-/// repeated lookups for a missing model do not re-parse the embedded table.
-pub fn model_metadata(model: &str) -> Option<ModelMetadata> {
-    {
-        let cache = cache();
-        if let Some(value) = cache.as_ref().and_then(|m| m.get(model)) {
-            return value.clone();
-        }
-    }
-
-    let value = ModelMetadataResolver::from_embedded().metadata_for(model);
-
-    let mut cache = cache();
-    if let Some(map) = cache.as_mut() {
-        map.insert(model.to_string(), value.clone());
-    }
-    value
-}
-
-/// Metadata for one model with an already-resolved LiteLLM namespace.
-///
-/// Callers resolve the namespace through [`resolve_litellm_namespace"]
-/// (built-in mapping with file-layer `litellm_provider` declarations
-/// winning) and query here with no further translation.
-pub fn model_metadata_for_namespace(
-    litellm_provider: Option<&str>,
-    model: &str,
-) -> Option<ModelMetadata> {
-    let key = cache_key_for_namespace(litellm_provider, model);
-    {
-        let cache = cache();
-        if let Some(value) = cache.as_ref().and_then(|m| m.get(&key)) {
-            return value.clone();
-        }
-    }
-    let value = fetch_uncached_with(litellm_provider, model);
-    let mut cache = cache();
-    if let Some(map) = cache.as_mut() {
-        map.insert(key, value.clone());
-    }
-    value
-}
-
-/// Cache key for a namespace-resolved lookup.
-fn cache_key_for_namespace(litellm_provider: Option<&str>, model: &str) -> String {
-    if model.contains('/') {
-        return model.to_string();
-    }
-    match litellm_provider {
-        Some(namespace) => format!("{namespace}/{model}"),
-        None => model.to_string(),
-    }
-}
-
-/// Resolve one namespace-resolved lookup with a fresh table parse.
-fn fetch_uncached_with(litellm_provider: Option<&str>, model: &str) -> Option<ModelMetadata> {
-    ModelMetadataResolver::from_embedded().metadata_for_provider(litellm_provider, model)
-}
-
-/// Metadata for every `(namespace, model)` pair in input order.
-///
-/// Batch counterpart of [`model_metadata_for_namespace`] for callers
-/// holding a custom mapping: namespaces are used as given, unknown models
-/// are skipped, and all misses share a single parse of the embedded table.
-pub fn model_metadata_for_namespaces(pairs: &[(Option<&str>, &str)]) -> Vec<ModelMetadata> {
-    let mut missing: Vec<(String, Option<String>, String)> = Vec::new();
-    {
-        let cache = cache();
-        if let Some(map) = cache.as_ref() {
-            for (namespace, model) in pairs {
-                let key = cache_key_for_namespace(*namespace, model);
-                if !map.contains_key(&key) && !missing.iter().any(|(k, _, _)| k == &key) {
-                    missing.push((key, namespace.map(str::to_string), model.to_string()));
-                }
-            }
-        }
-    }
-
-    if !missing.is_empty() {
-        let resolver = ModelMetadataResolver::from_embedded();
-        let mut cache = cache();
-        if let Some(map) = cache.as_mut() {
-            for (key, namespace, model) in missing {
-                map.insert(
-                    key,
-                    resolver.metadata_for_provider(namespace.as_deref(), &model),
-                );
-            }
-        }
-    }
-
-    pairs
-        .iter()
-        .filter_map(|(namespace, model)| {
-            let cache = cache();
-            let key = cache_key_for_namespace(*namespace, model);
-            cache.as_ref()?.get(&key).cloned().flatten()
-        })
-        .collect()
-}
-
-/// Metadata for every model in `models`, in input order.
-///
-/// Unknown models are skipped, matching the historical behavior. All misses
-/// are resolved with a single parse of the embedded table, and results are
-/// stored in the shared cache, so callers processing a configuration file
-/// should prefer this over repeated `model_metadata` calls.
-pub fn model_metadata_for(models: &[&str]) -> Vec<ModelMetadata> {
-    let mut missing: Vec<&str> = Vec::new();
-    {
-        let cache = cache();
-        if let Some(map) = cache.as_ref() {
-            for model in models {
-                if !map.contains_key(*model) && !missing.contains(model) {
-                    missing.push(*model);
-                }
-            }
-        }
-    }
-
-    if !missing.is_empty() {
-        let resolver = ModelMetadataResolver::from_embedded();
-        let mut cache = cache();
-        if let Some(map) = cache.as_mut() {
-            for model in missing {
-                map.insert(model.to_string(), resolver.metadata_for(model));
-            }
-        }
-    }
-
-    models
-        .iter()
-        .filter_map(|model| {
-            let cache = cache();
-            cache.as_ref()?.get(*model).cloned().flatten()
-        })
-        .collect()
-}
 
 /// Extract a custom `litellm_provider` declaration from a provider definition.
 ///
@@ -239,7 +77,7 @@ pub fn provider_mapping_for(
 }
 
 /// Map a local provider id to the LiteLLM provider namespace used by the
-/// embedded pricing/metadata table, when known.
+/// runtime catalog, when known.
 ///
 /// Built-in ids map to their upstream LiteLLM provider name. Custom
 /// providers should expose the same value through their definition metadata
@@ -253,7 +91,7 @@ pub fn litellm_provider_for(provider_id: &str) -> Option<&'static str> {
         // the Gemini namespace would miss vertex-only models.
         "builtin-google-vertex" => Some("vertex_ai"),
         "builtin-ollama" => Some("ollama"),
-        // The embedded table tracks no openrouter-specific entries today;
+        // The upstream table tracks no openrouter-specific entries today;
         // kept so a future table with `openrouter/*` keys resolves
         // without a code change. Canonical fallback covers current models.
         "builtin-openrouter" => Some("openrouter"),
@@ -282,7 +120,7 @@ pub fn litellm_provider_for(provider_id: &str) -> Option<&'static str> {
         "builtin-vercel-ai-gateway" => Some("vercel_ai_gateway"),
         "builtin-meta" => Some("meta"),
         "builtin-xai" => Some("xai"),
-        // Bedrock entries in the embedded table use unprefixed model ids,
+        // Bedrock entries in the upstream table use unprefixed model ids,
         // so this mapping currently misses and the canonical fallback
         // covers them. Kept for forward compatibility with qualified keys.
         "builtin-amazon-bedrock" => Some("bedrock_converse"),
@@ -321,22 +159,6 @@ mod tests {
             Some("vertex_ai")
         );
         assert_eq!(litellm_provider_for("builtin-huggingface"), None);
-    }
-
-    #[test]
-    fn provider_aware_lookup_resolves_gateway_models() {
-        // No canonical short name exists for this model.
-        assert!(model_metadata("codestral-latest").is_none());
-        let namespace = resolve_litellm_namespace("builtin-mistral", None);
-        let meta = model_metadata_for_namespace(namespace, "codestral-latest")
-            .expect("mistral qualified entry");
-        assert_eq!(meta.id, "codestral-latest");
-        assert!(meta.context_window.is_some());
-        // Canonical models resolve with or without a provider scope.
-        let openai = resolve_litellm_namespace("builtin-openai", None);
-        assert!(model_metadata_for_namespace(openai, "gpt-4o").is_some());
-        assert!(model_metadata_for_namespace(None, "gpt-4o").is_some());
-        assert!(model_metadata_for_namespace(None, "no-such-model-xyz").is_none());
     }
 
     fn test_definition(
@@ -394,32 +216,6 @@ mod tests {
             mapping.get("builtin-mistral").map(String::as_str),
             Some("mistral")
         );
-    }
-
-    #[test]
-    fn namespace_lookup_serves_custom_providers() {
-        // With the declared namespace the qualified entry resolves and the
-        // id echoes the requested short name.
-        let meta = model_metadata_for_namespace(Some("mistral"), "codestral-latest")
-            .expect("mistral qualified entry");
-        assert_eq!(meta.id, "codestral-latest");
-        assert!(meta.context_window.is_some());
-        let warmed = model_metadata_for_namespaces(&[(Some("mistral"), "codestral-latest")]);
-        assert_eq!(warmed.len(), 1);
-        assert_eq!(warmed[0].id, "codestral-latest");
-    }
-
-    #[test]
-    fn batch_namespaces_warms_cache_in_order() {
-        let pairs: &[(Option<&str>, &str)] = &[
-            (Some("mistral"), "codestral-latest"),
-            (None, "gpt-4o"),
-            (None, "no-such-model-xyz"),
-        ];
-        let warmed = model_metadata_for_namespaces(pairs);
-        assert_eq!(warmed.len(), 2);
-        assert_eq!(warmed[0].id, "codestral-latest");
-        assert_eq!(warmed[1].id, "gpt-4o");
     }
 
     #[test]

@@ -11,7 +11,7 @@
 use wf_types::llm::{LlmProfile, LlmProviderDefinition, ModelInfo};
 
 use crate::infra::context::ApiContext;
-use crate::infra::error::{not_found, ApiError, ApiResult};
+use crate::infra::error::{not_found, ApiError, ApiErrorCategory, ApiResult};
 
 /// Recompute a profile's effective thinking support and stamp it on a
 /// clone. The catalog entry is resolved through the profile's provider
@@ -28,9 +28,10 @@ pub(crate) fn enrich_thinking_capabilities(ctx: &ApiContext, profile: &LlmProfil
                 provider_id,
                 definition.as_ref().and_then(wf_llm::custom_litellm_of),
             );
-            wf_llm::model_metadata_for_namespace(namespace, &enriched.model)
+            ctx.litellm_catalog
+                .metadata_for_namespace(namespace, &enriched.model)
         }
-        None => wf_llm::model_metadata(&enriched.model),
+        None => ctx.litellm_catalog.metadata_for(&enriched.model),
     };
     enriched.supported_thinking_levels =
         wf_types::llm::generation::effective_thinking_support(&enriched, meta.as_ref());
@@ -174,20 +175,51 @@ async fn list_models_cached_inner(
         .map_err(ApiError::from)
 }
 
+/// Catalog fallback listing for one provider: the trimmed runtime
+/// snapshot models for the provider's LiteLLM namespace (empty when the
+/// provider has no namespace or the snapshot holds none).
+fn catalog_fallback_models(
+    ctx: &ApiContext,
+    definition: &LlmProviderDefinition,
+    provider_id: &str,
+) -> Vec<ModelInfo> {
+    let namespace =
+        wf_llm::resolve_litellm_namespace(provider_id, wf_llm::custom_litellm_of(definition));
+    match namespace {
+        Some(namespace) => ctx.litellm_catalog.models_for_namespace(namespace),
+        None => Vec::new(),
+    }
+}
+
 /// Unified enriched listing for one provider.
 ///
-/// Cached discovery supplies the id set; the static table backfills
+/// Cached discovery supplies the id set; the catalog snapshot backfills
 /// `context_window_size` and `max_output_tokens` gaps. Live values win,
-/// explicit profile values are handled by the caller.
-/// `force_refresh` bypasses the discovery cache for one call.
+/// explicit profile values are handled by the caller. When discovery is
+/// disabled, fails, or returns no models, the catalog snapshot for the
+/// provider namespace is the fallback listing; a discovery error with no
+/// catalog coverage still surfaces. `force_refresh` bypasses the
+/// discovery cache for one call and never triggers a catalog refresh.
 pub async fn list_models_enriched(
     ctx: &ApiContext,
     provider_id: &str,
     force_refresh: bool,
 ) -> ApiResult<Vec<ModelInfo>> {
     let definition = get(ctx, provider_id).await?;
-    let models = list_models_cached_inner(ctx, provider_id, force_refresh).await?;
-    Ok(enrich_with_static(&definition, provider_id, models))
+    match list_models_cached_inner(ctx, provider_id, force_refresh).await {
+        Ok(models) if !models.is_empty() => {
+            Ok(enrich_with_static(ctx, &definition, provider_id, models))
+        }
+        Ok(_) => Ok(catalog_fallback_models(ctx, &definition, provider_id)),
+        Err(error) => {
+            let fallback = catalog_fallback_models(ctx, &definition, provider_id);
+            if fallback.is_empty() {
+                Err(error)
+            } else {
+                Ok(fallback)
+            }
+        }
+    }
 }
 
 /// Unified enriched listing across all registered providers.
@@ -218,8 +250,9 @@ pub async fn list_all_models_enriched(
     Ok(out)
 }
 
-/// Backfill discovery gaps from the static table in one batch.
+/// Backfill discovery gaps from the catalog snapshot in one batch.
 fn enrich_with_static(
+    ctx: &ApiContext,
     definition: &LlmProviderDefinition,
     provider_id: &str,
     mut models: Vec<ModelInfo>,
@@ -234,7 +267,7 @@ fn enrich_with_static(
     let namespace = wf_llm::resolve_litellm_namespace(provider_id, custom);
     let pairs: Vec<(Option<&str>, &str)> =
         models.iter().map(|m| (namespace, m.id.as_str())).collect();
-    let metas = wf_llm::model_metadata_for_namespaces(&pairs);
+    let metas = ctx.litellm_catalog.metadata_for_namespaces(&pairs);
     let mut by_id = std::collections::HashMap::new();
     for meta in metas {
         by_id.insert(meta.id.clone(), meta);
@@ -369,4 +402,45 @@ pub async fn assemble_check(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfil
         }
     }
     enriched
+}
+
+/// Trim namespaces for a catalog refresh: every built-in LiteLLM
+/// namespace plus the `litellm_provider` declarations currently
+/// registered on the gateway, so file-layer and API-registered custom
+/// providers join the trim set on the next refresh.
+fn catalog_trim_namespaces(ctx: &ApiContext) -> std::collections::HashSet<String> {
+    let mut namespaces: std::collections::HashSet<String> =
+        wf_llm::provider_mapping_for(&[]).into_values().collect();
+    for definition in ctx.llm_gateway.provider_registry().list() {
+        if let Some(namespace) = wf_llm::custom_litellm_of(&definition) {
+            namespaces.insert(namespace.to_string());
+        }
+    }
+    namespaces
+}
+
+/// Current runtime catalog status: availability, source, fetch time,
+/// retained counts per namespace, and refresh bookkeeping. Statistics
+/// only; the snapshot contents never leave through this view.
+pub fn catalog_status(ctx: &ApiContext) -> wf_llm_catalog::CatalogStatus {
+    ctx.litellm_catalog.status()
+}
+
+/// Refresh the runtime LiteLLM catalog synchronously and report the
+/// outcome summary. The source URL comes from host configuration only;
+/// callers cannot aim the refresh at an arbitrary address. A failed
+/// refresh keeps the held snapshot serving and surfaces as an error.
+/// Registered profiles are not rewritten: their catalog-derived fields
+/// were filled at registration time and stay as configured.
+pub async fn refresh_catalog(ctx: &ApiContext) -> ApiResult<wf_llm_catalog::CatalogRefreshOutcome> {
+    let namespaces = catalog_trim_namespaces(ctx);
+    ctx.litellm_catalog
+        .refresh(&namespaces)
+        .await
+        .map_err(|error| {
+            ApiError::execution_categorized(
+                format!("LiteLLM catalog refresh failed: {error}"),
+                ApiErrorCategory::ServiceUnavailable,
+            )
+        })
 }

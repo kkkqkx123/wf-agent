@@ -28,7 +28,9 @@ use super::config::{
 };
 #[cfg(feature = "file-checkpoint")]
 use super::file_checkpoint::init_file_checkpoint_stack;
-use super::llm::{create_auth_registry, create_llm_gateway, register_llm_config};
+use super::llm::{
+    create_auth_registry, create_llm_gateway, register_llm_config, spawn_catalog_refresh,
+};
 #[cfg(feature = "mcp")]
 use super::mcp::init_mcp;
 use super::metrics::init_metrics_context;
@@ -450,16 +452,33 @@ impl Runtime {
         }
 
         // Map local provider ids to LiteLLM provider namespaces so pricing
-        // can resolve provider-specific table entries instead of only the
+        // can resolve provider-specific catalog entries instead of only the
         // canonical model-only entry. The mapped resolver keeps custom rules
-        // ahead of every public entry, so explicit configuration stays
-        // authoritative. The same table feeds metadata lookups.
+        // ahead of every catalog entry, so explicit configuration stays
+        // authoritative. The same table feeds metadata lookups. The catalog
+        // service starts with an empty snapshot; configured background
+        // refreshes (or the explicit refresh API) fill it without blocking
+        // bootstrap.
         let provider_mapping = wf_llm::provider_mapping_for(&config.llm.provider_definitions);
+        let catalog_config = config
+            .llm
+            .catalog_refresh
+            .clone()
+            .unwrap_or_default()
+            .to_catalog_config();
+        let litellm_catalog = Arc::new(wf_llm_catalog::LiteLlmCatalogService::new(catalog_config));
+        let catalog_pricing: Arc<dyn wf_pricing::PricingResolver> = litellm_catalog.clone();
         let pricing_resolver = wf_pricing::build_mapped_resolver(
             storage_manager.shared_context().as_deref(),
-            provider_mapping,
+            catalog_pricing,
+            provider_mapping.clone(),
         )
         .await;
+        spawn_catalog_refresh(
+            litellm_catalog.clone(),
+            provider_mapping.values().cloned().collect(),
+            config.llm.catalog_refresh.as_ref(),
+        );
         // Declarative auth surfaces attach to the gateway before plugin
         // activation: plugin-provided surfaces register on the same registry
         // (fixed startup order, no lazy backfill) and file-layer profiles can
@@ -506,7 +525,7 @@ impl Runtime {
         // the same helper.
         super::code_context::bake_fold_chains(&registries, &code_context);
 
-        register_llm_config(&llm_gateway, &config.llm)?;
+        register_llm_config(&llm_gateway, &litellm_catalog, &config.llm)?;
 
         // Bind the RAG completion port once the gateway and its profiles are
         // ready. Retrieval-only setups stay untouched unless the answer
@@ -813,6 +832,7 @@ impl Runtime {
             event_bus,
             metrics,
             llm_gateway,
+            litellm_catalog,
             sandbox_runtime,
             execution_contexts,
             trigger_listener: Some(listener.listener),

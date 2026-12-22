@@ -15,7 +15,56 @@ use wf_types::config::llm_auth::{AuthMethodConfig, AuthProviderConfig};
 
 use crate::error::RuntimeResult;
 
-use super::config::LlmConfig;
+use super::config::{CatalogRefreshConfig, LlmConfig};
+
+/// Spawn the configured background catalog refreshes (startup and/or
+/// periodic). Returns without spawning when no automatic refresh is
+/// configured. Failures only warn: the held snapshot (possibly still
+/// empty) keeps serving, and the explicit refresh API stays available.
+/// The task runs for the process lifetime alongside the runtime.
+pub fn spawn_catalog_refresh(
+    catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
+    namespaces: std::collections::HashSet<String>,
+    refresh: Option<&CatalogRefreshConfig>,
+) {
+    let Some(refresh) = refresh.filter(|config| config.is_enabled()) else {
+        return;
+    };
+    let startup = refresh.startup_refresh;
+    let interval = refresh
+        .refresh_interval_secs
+        .filter(|secs| *secs > 0)
+        .map(std::time::Duration::from_secs);
+    if !startup && interval.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        if startup {
+            log_catalog_refresh(catalog.refresh(&namespaces).await);
+        }
+        if let Some(period) = interval {
+            let mut ticker = tokio::time::interval(period);
+            // The startup branch above (or bootstrap itself) covers the
+            // immediate tick; wait a full period before the first repeat.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                log_catalog_refresh(catalog.refresh(&namespaces).await);
+            }
+        }
+    });
+}
+
+fn log_catalog_refresh(result: Result<wf_llm_catalog::CatalogRefreshOutcome, String>) {
+    match result {
+        Ok(outcome) => {
+            tracing::info!(outcome = ?outcome, "LiteLLM catalog refresh completed");
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "LiteLLM catalog refresh failed; keeping the held snapshot");
+        }
+    }
+}
 
 /// Default credential store location: the user's home directory. Tokens
 /// are a person's identity, not a project property, so the store follows
@@ -203,13 +252,21 @@ pub fn create_llm_gateway(
 /// Built-in connection templates (`wf-llm`) register first as the static
 /// baseline; file-layer definitions win on id collision. Profiles then
 /// merge connection defaults once at registration time and fill missing
-/// `context_window_size`/`max_output_tokens` from the LiteLLM table
-/// (best effort, provider-aware lookup with canonical fallback), so the
-/// request hot path never merges again.
+/// `context_window_size`/`max_output_tokens` from the runtime catalog
+/// snapshot (best effort, provider-aware lookup with canonical fallback;
+/// an empty snapshot simply leaves the gaps explicit config fills), so
+/// the request hot path never merges again. The fill captures the
+/// snapshot value at registration time: a later catalog refresh does not
+/// rewrite registered profiles, whose derived fields cannot be told apart
+/// from explicit configuration.
 /// Costs are never filled here: the pricing resolver remains the single
 /// cost path. Plugin codecs and providers must already be synced (fixed
 /// startup order, no lazy backfill).
-pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeResult<()> {
+pub fn register_llm_config(
+    gateway: &LlmGateway,
+    catalog: &wf_llm_catalog::LiteLlmCatalogService,
+    config: &LlmConfig,
+) -> RuntimeResult<()> {
     // Static baseline: built-in providers never block file-layer config.
     // A builtin that fails to register is a programming error, but file
     // definitions must still land, so degrade to a warning.
@@ -227,24 +284,16 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
             })?;
     }
 
-    // Model metadata comes from the LiteLLM table through a
+    // Model metadata comes from the runtime catalog snapshot through a
     // provider-aware lookup: each local provider id resolves to its
     // upstream LiteLLM namespace (built-in mapping, custom declarations
     // win), falling back to the canonical short name. The fill is a
-    // best-effort hint — explicit config always wins.
-    // Warm the model-metadata cache once for every configured profile, so
-    // the per-profile loop below does not re-parse the embedded LiteLLM
-    // table for each entry.
+    // best-effort hint — explicit config always wins, and a snapshot that
+    // has not loaded yet leaves the fields unset.
     let provider_mapping = wf_llm::provider_mapping_for(&config.provider_definitions);
     let namespace_of = |provider_id: Option<&str>| {
         provider_id.and_then(|id| provider_mapping.get(id).map(String::as_str))
     };
-    let profile_pairs: Vec<(Option<&str>, &str)> = config
-        .profiles
-        .iter()
-        .map(|p| (namespace_of(p.provider_id.as_deref()), p.model.as_str()))
-        .collect();
-    let _ = wf_llm::model_metadata_for_namespaces(&profile_pairs);
 
     for profile in &config.profiles {
         validate_llm_profile(profile)
@@ -255,7 +304,7 @@ pub fn register_llm_config(gateway: &LlmGateway, config: &LlmConfig) -> RuntimeR
         // pricing resolver remains the single cost path). `format` is
         // never auto-filled: a mismatch only warns downstream.
         let mut with_catalog = transformed;
-        let meta = wf_llm::model_metadata_for_namespace(
+        let meta = catalog.metadata_for_namespace(
             namespace_of(with_catalog.provider_id.as_deref()),
             &with_catalog.model,
         );
@@ -368,12 +417,13 @@ fn validate_profile_tokenizer(profile: &wf_types::llm::LlmProfile) -> RuntimeRes
 
 pub fn init_llm_gateway(
     config: &LlmConfig,
+    catalog: &wf_llm_catalog::LiteLlmCatalogService,
     metrics: Option<&wf_metrics::MetricsRegistry>,
     pricing: Option<Arc<dyn PricingResolver>>,
     auth: Option<Arc<wf_llm::AuthRegistry>>,
 ) -> RuntimeResult<Arc<LlmGateway>> {
     let gateway = create_llm_gateway(metrics, pricing, auth);
-    register_llm_config(&gateway, config)?;
+    register_llm_config(&gateway, catalog, config)?;
     Ok(gateway)
 }
 

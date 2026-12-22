@@ -56,6 +56,10 @@ pub struct ApiContext {
     pub event_bus: Arc<EventBus>,
     pub metrics: Option<Arc<MetricsRegistry>>,
     pub llm_gateway: Arc<LlmGateway>,
+    /// Runtime LiteLLM catalog snapshot shared with pricing and metadata
+    /// queries. The runtime injects the live service; an empty snapshot
+    /// until the first successful refresh is the normal pre-refresh state.
+    pub litellm_catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
     pub tool_registry: Arc<ToolRegistry>,
     /// Shared sandbox runtime used by `ScriptApi::execute` and the script
     /// handlers. Created once per context; profiles/rules are compiled at
@@ -313,6 +317,7 @@ impl ApiContext {
             event_bus,
             metrics,
             llm_gateway,
+            litellm_catalog: Arc::new(wf_llm_catalog::LiteLlmCatalogService::empty()),
             tool_registry,
             sandbox: Arc::new(wf_sandbox::SandboxRuntime::new()),
             checkpoint_store: Arc::new(storage.checkpoint.store().clone()),
@@ -435,6 +440,22 @@ impl ApiContext {
     pub fn with_metrics(mut self, metrics: Arc<MetricsRegistry>) -> Self {
         self.metrics = Some(metrics);
         self
+    }
+
+    /// Inject the runtime LiteLLM catalog service built at bootstrap.
+    /// The same handle backs gateway pricing, so a refresh is visible to
+    /// metadata queries, model lists, and new usage pricing at once.
+    pub fn with_litellm_catalog(
+        mut self,
+        catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
+    ) -> Self {
+        self.litellm_catalog = catalog;
+        self
+    }
+
+    /// The runtime LiteLLM catalog service held by this context.
+    pub fn litellm_catalog(&self) -> &Arc<wf_llm_catalog::LiteLlmCatalogService> {
+        &self.litellm_catalog
     }
 
     pub fn with_checkpoint_store(mut self, store: Arc<StorageBackend>) -> Self {
@@ -1267,34 +1288,16 @@ mod tests {
     fn deferrals_expire_after_ttl() {
         let deferrals = PromptUpdateDeferrals::default();
         deferrals.remember("session", "active", "candidate", "replacement", 60_000);
-        assert!(deferrals.was_deferred(
-            "session",
-            "active",
-            "candidate",
-            "replacement",
-            60_000
-        ));
+        assert!(deferrals.was_deferred("session", "active", "candidate", "replacement", 60_000));
         assert!(
             !deferrals.was_deferred("session", "active", "candidate", "replacement", 0),
             "zero TTL expires the entry"
         );
-        assert!(!deferrals.was_deferred(
-            "session",
-            "active",
-            "candidate",
-            "replacement",
-            60_000
-        ));
+        assert!(!deferrals.was_deferred("session", "active", "candidate", "replacement", 60_000));
         // A later removal from a different active header is a distinct
         // decision and must not be suppressed by this deferral.
         deferrals.remember("session", "active-2", "", "removal", 60_000);
-        assert!(!deferrals.was_deferred(
-            "session",
-            "active-3",
-            "",
-            "removal",
-            60_000
-        ));
+        assert!(!deferrals.was_deferred("session", "active-3", "", "removal", 60_000));
     }
 
     #[test]
@@ -1314,12 +1317,6 @@ mod tests {
             !deferrals.was_deferred("session", "active", "candidate-0", "replacement", 60_000),
             "oldest entry is evicted when capacity is reached"
         );
-        assert!(deferrals.was_deferred(
-            "session",
-            "active",
-            "candidate-1",
-            "replacement",
-            60_000
-        ));
+        assert!(deferrals.was_deferred("session", "active", "candidate-1", "replacement", 60_000));
     }
 }

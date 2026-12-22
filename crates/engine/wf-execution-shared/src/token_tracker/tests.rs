@@ -356,3 +356,76 @@ fn test_preflight_warning_rearms_after_reset() {
     tracker.reset_preflight_warning();
     assert!(tracker.consume_preflight_warning(7));
 }
+
+#[test]
+fn test_state_roundtrip_keeps_estimated_history() {
+    let mut tracker = TokenUsageTracker::new(100);
+    tracker.update_estimated_usage(90, 20);
+    tracker.finalize_current_request();
+    let state = tracker.state();
+    let json = serde_json::to_string(&state).expect("serialize state");
+    assert!(
+        !json.contains("tokenizer_id"),
+        "unset provenance stays out of the checkpoint: {json}"
+    );
+    let restored: TokenTrackerState = serde_json::from_str(&json).expect("deserialize state");
+    assert_eq!(restored.history.len(), 1);
+    let entry = &restored.history[0];
+    assert_eq!(entry.prompt_tokens, 90);
+    assert_eq!(entry.completion_tokens, 20);
+    assert_eq!(entry.total_tokens, 110);
+    assert_eq!(entry.estimated, Some(true));
+    assert_eq!(entry.format, None);
+    assert_eq!(entry.input_source, None);
+    assert_eq!(entry.tokenizer_id, None);
+    assert_eq!(restored.billed_cumulative, 110);
+}
+
+#[test]
+fn test_state_without_provenance_fields_still_loads() {
+    // A checkpoint written before the provenance fields existed carries no
+    // format/input_source/tokenizer_id keys; it must load with them unset
+    // and the estimated counts untouched.
+    let mut tracker = TokenUsageTracker::new(100);
+    tracker.update_estimated_usage(90, 20);
+    tracker.finalize_current_request();
+    let mut value = serde_json::to_value(tracker.state()).expect("state value");
+    let history = value
+        .get_mut("history")
+        .and_then(|h| h.as_array_mut())
+        .expect("history array");
+    for entry in history.iter_mut() {
+        let object = entry.as_object_mut().expect("history entry object");
+        object.remove("format");
+        object.remove("input_source");
+        object.remove("tokenizer_id");
+    }
+    let restored: TokenTrackerState = serde_json::from_value(value).expect("legacy state loads");
+    let entry = &restored.history[0];
+    assert_eq!(entry.total_tokens, 110);
+    assert_eq!(entry.estimated, Some(true));
+    assert_eq!(entry.input_source, None);
+}
+
+#[test]
+fn test_state_roundtrip_preserves_provenance_fields() {
+    let mut tracker = TokenUsageTracker::new(100);
+    tracker.update_estimated_usage(90, 20);
+    tracker.finalize_current_request();
+    let mut state = tracker.state();
+    state.history[0].format = Some("OPENAI_CHAT".to_string());
+    state.history[0].input_source =
+        serde_json::from_value(serde_json::json!("local_tokenizer")).expect("token count source");
+    state.history[0].tokenizer_id = Some("tiktoken:o200k_base".to_string());
+    let json = serde_json::to_string(&state).expect("serialize state");
+    let restored: TokenTrackerState = serde_json::from_str(&json).expect("deserialize state");
+    let entry = &restored.history[0];
+    assert_eq!(entry.format.as_deref(), Some("OPENAI_CHAT"));
+    assert_eq!(
+        entry.input_source.map(|source| source.as_str()),
+        Some("local_tokenizer")
+    );
+    assert_eq!(entry.tokenizer_id.as_deref(), Some("tiktoken:o200k_base"));
+    assert_eq!(entry.estimated, Some(true));
+    assert_eq!(entry.total_tokens, 110);
+}

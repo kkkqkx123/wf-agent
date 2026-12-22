@@ -1,6 +1,4 @@
-//! Resolver composition and shared lookup key.
-
-use std::sync::Arc;
+//! Shared lookup key for pricing resolvers.
 
 /// Re-export of the resolver trait defined in `llm-suite-token`, so host code
 /// can name it through `wf_pricing::PricingResolver` without depending on the
@@ -25,26 +23,5 @@ impl ModelKey {
             provider: provider.map(str::to_string),
             model: model.to_string(),
         }
-    }
-}
-
-/// Composes a custom (higher-priority) resolver over a public fallback.
-pub struct CompositePricingResolver {
-    custom: Arc<dyn PricingResolver>,
-    public: Arc<dyn PricingResolver>,
-}
-
-impl CompositePricingResolver {
-    /// `custom` is consulted first; `public` is the fallback.
-    pub fn new(custom: Arc<dyn PricingResolver>, public: Arc<dyn PricingResolver>) -> Self {
-        Self { custom, public }
-    }
-}
-
-impl PricingResolver for CompositePricingResolver {
-    fn resolve(&self, provider: Option<&str>, model: &str) -> Option<ResolvedPricing> {
-        self.custom
-            .resolve(provider, model)
-            .or_else(|| self.public.resolve(provider, model))
     }
 }

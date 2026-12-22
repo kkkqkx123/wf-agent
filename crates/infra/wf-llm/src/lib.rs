@@ -50,7 +50,9 @@ pub use wf_llm_catalog::providers::{
     BUILTIN_XIAOMI_TOKEN_PLAN_CN_ID, BUILTIN_XIAOMI_TOKEN_PLAN_SGP_ID, BUILTIN_ZAI_CODING_CN_ID,
     BUILTIN_ZAI_ID, OPENCODE_CLIENT_HEADER, OPENCODE_CLIENT_NAME, OPENCODE_SESSION_HEADER,
 };
-// Model-metadata query helpers from the independent catalog crate.
+// Provider namespace mapping helpers from the independent catalog crate.
+// Model metadata itself is served by the runtime catalog snapshot
+// (`LiteLlmCatalogService`); there is no process-wide metadata cache.
 pub use llm_config::catalog::{apply_catalog_metadata, catalog_entry_for_profile};
 pub use llm_config::profile::ProfileManager;
 pub use llm_config::provider::{apply_provider_defaults, ProviderDefinitionRegistry};
@@ -61,12 +63,59 @@ pub use llm_discovery::{
     DEFAULT_MODELS_JSON_PATH, DEFAULT_MODELS_PATH,
 };
 pub use llm_gateway::{LlmGateway, RequestProbe};
+pub use wf_llm_catalog::CatalogFetcher;
 pub use wf_llm_catalog::{
-    custom_litellm_of, default_tokenizer_for_model, litellm_provider_for, model_metadata,
-    model_metadata_for, model_metadata_for_namespace, model_metadata_for_namespaces,
-    provider_mapping_for, resolve_litellm_namespace, resolve_token_estimation,
-    ModelMetadataResolver,
+    custom_litellm_of, litellm_provider_for, provider_mapping_for, resolve_litellm_namespace,
 };
+pub use wf_llm_catalog::{
+    CatalogConfig, CatalogFetchOutcome, CatalogFetchRequest, CatalogRefreshOutcome, CatalogStatus,
+    HttpCatalogFetcher, LiteLlmCatalogService, DEFAULT_LITELLM_CATALOG_URL,
+};
+
+/// Default local tokenizer for a model name, delegated to the token
+/// crate's single OpenAI-family mapping
+/// ([`llm_token::tokenizer::auto_encoding_for_model`]). Only models with a
+/// public, stable BPE artifact resolve; unknown models and non-OpenAI
+/// families keep the coefficient heuristic. The token crate owns the
+/// prefix-boundary and namespace rules, so no host-side model table exists
+/// beside it.
+pub fn default_tokenizer_for_model(model: &str) -> Option<TokenizerSpec> {
+    auto_encoding_for_model(model).map(|encoding| TokenizerSpec {
+        kind: TokenizerKind::Tiktoken,
+        encoding: Some(encoding),
+        path: None,
+        add_special_tokens: None,
+    })
+}
+
+/// Merge a profile's token-estimation config with the model default
+/// tokenizer.
+///
+/// An explicit `tiktoken`, `hf` or `heuristic` spec always wins and is
+/// never rewritten from the model name. `auto` (and an absent spec)
+/// resolves through [`default_tokenizer_for_model`]; when no default
+/// exists the original configuration is kept, and an absent configuration
+/// stays absent so unknown models keep their historical request shape.
+pub fn resolve_token_estimation(
+    model: &str,
+    config: Option<&TokenEstimationConfig>,
+) -> Option<TokenEstimationConfig> {
+    let mut resolved = config.cloned().unwrap_or_default();
+    let use_auto = resolved
+        .tokenizer
+        .as_ref()
+        .map(|spec| spec.kind == TokenizerKind::Auto)
+        .unwrap_or(true);
+    if use_auto {
+        if let Some(spec) = default_tokenizer_for_model(model) {
+            resolved.tokenizer = Some(spec);
+        }
+    }
+    if config.is_none() && resolved.tokenizer.is_none() {
+        return None;
+    }
+    Some(resolved)
+}
 
 /// Resolve a profile's token-estimation config, including the model default
 /// tokenizer for `auto`.
@@ -129,7 +178,8 @@ pub use llm_token::pricing::{
 };
 pub use llm_token::tokenizer;
 pub use llm_token::tokenizer::{
-    backend_available, resolve_tokenizer, resolve_tokenizer_checked, Tokenizer, TokenizerError,
+    auto_encoding_for_model, backend_available, resolve_tokenizer, resolve_tokenizer_checked,
+    resolve_tokenizer_checked_for_model, resolve_tokenizer_for_model, Tokenizer, TokenizerError,
 };
 pub use llm_token::usage;
 pub use llm_token::usage::{
@@ -190,3 +240,120 @@ pub use llm_client::http_mock;
 pub use llm_client::mock;
 #[cfg(feature = "mock")]
 pub use mock::{LlmResponseSpec, MockLlmClient, MockMessageStream};
+
+#[cfg(test)]
+mod tokenizer_resolution_tests {
+    use super::*;
+
+    fn encoding_of(model: &str) -> Option<TiktokenEncoding> {
+        default_tokenizer_for_model(model).and_then(|spec| spec.encoding)
+    }
+
+    #[test]
+    fn model_default_mapping_follows_token_crate_rules() {
+        assert_eq!(encoding_of("gpt-4o"), Some(TiktokenEncoding::O200kBase));
+        assert_eq!(
+            encoding_of("openai/gpt-4o-2024-08-06"),
+            Some(TiktokenEncoding::O200kBase)
+        );
+        assert_eq!(
+            encoding_of("gpt-4.1-mini"),
+            Some(TiktokenEncoding::O200kBase)
+        );
+        assert_eq!(encoding_of("o3-mini"), Some(TiktokenEncoding::O200kBase));
+        assert_eq!(
+            encoding_of("gpt-4-turbo"),
+            Some(TiktokenEncoding::Cl100kBase)
+        );
+        assert_eq!(
+            encoding_of("gpt-3.5-turbo"),
+            Some(TiktokenEncoding::Cl100kBase)
+        );
+        assert_eq!(
+            encoding_of("text-embedding-3-small"),
+            Some(TiktokenEncoding::Cl100kBase)
+        );
+    }
+
+    #[test]
+    fn boundary_and_alias_names_do_not_infer_a_tokenizer() {
+        // Delimiter-boundary matching: a bare digit continuation is not a
+        // match for the shorter family prefix.
+        assert_eq!(encoding_of("gpt-50"), None);
+        assert_eq!(encoding_of("o1x"), None);
+        // Removed legacy model families have no tokenizer mapping and
+        // fall back to the heuristic unless a profile configures a
+        // tokenizer explicitly.
+        for model in [
+            "gpt-35",
+            "codex-mini",
+            "davinci-002",
+            "babbage-002",
+            "text-curie",
+            "text-davinci-003",
+            "code-davinci-002",
+        ] {
+            assert_eq!(encoding_of(model), None, "{model}");
+        }
+        assert_eq!(encoding_of("claude-sonnet-4"), None);
+        assert_eq!(encoding_of("deepseek-chat"), None);
+        assert_eq!(encoding_of("ft:gpt-4o:acme:custom"), None);
+        assert_eq!(encoding_of("ft:gpt-4o-mini:acme:custom"), None);
+    }
+
+    #[test]
+    fn explicit_spec_wins_and_auto_is_resolved() {
+        let explicit = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Hf,
+                path: Some(std::path::PathBuf::from("/tmp/tokenizer.json")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let resolved = resolve_token_estimation("gpt-4o", Some(&explicit)).expect("config");
+        assert_eq!(
+            resolved.tokenizer.map(|spec| spec.kind),
+            Some(TokenizerKind::Hf)
+        );
+
+        let auto = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Auto,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let resolved = resolve_token_estimation("gpt-4o", Some(&auto)).expect("config");
+        assert_eq!(
+            resolved.tokenizer.and_then(|spec| spec.encoding),
+            Some(TiktokenEncoding::O200kBase)
+        );
+
+        // An explicit heuristic spec is never rewritten from the model name.
+        let heuristic = TokenEstimationConfig {
+            tokenizer: Some(TokenizerSpec {
+                kind: TokenizerKind::Heuristic,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let resolved = resolve_token_estimation("gpt-4o", Some(&heuristic)).expect("config");
+        assert_eq!(
+            resolved.tokenizer.map(|spec| spec.kind),
+            Some(TokenizerKind::Heuristic)
+        );
+
+        // Absent configuration stays absent when no default exists, and is
+        // filled only on a token-crate match.
+        assert!(resolve_token_estimation("deepseek-chat", None).is_none());
+        assert!(resolve_token_estimation("gpt-35", None).is_none());
+        assert!(resolve_token_estimation("gpt-4o", None).is_some());
+        // An explicit auto on an unmapped model is kept verbatim.
+        let resolved = resolve_token_estimation("gpt-35", Some(&auto)).expect("config");
+        assert_eq!(
+            resolved.tokenizer.map(|spec| spec.kind),
+            Some(TokenizerKind::Auto)
+        );
+    }
+}

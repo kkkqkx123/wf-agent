@@ -2,9 +2,9 @@
 //!
 //! These are static connection baselines for the well-known providers:
 //! base URL, wire format, auth type and discovery mode. They carry no
-//! model rows and no prices — model metadata comes from the host pricing
-//! table (`wf-pricing`, derived from LiteLLM), live discovery fills the
-//! rest. Registration reuses the existing `ProviderDefinitionRegistry`;
+//! model rows and no prices — model metadata and prices come from the
+//! runtime LiteLLM catalog snapshot, live discovery fills model listings.
+//! Registration reuses the existing `ProviderDefinitionRegistry`;
 //! file-layer definitions registered afterwards win on id collision.
 //!
 //! Coverage mirrors `ref/pi/packages/ai/src/providers/` (all static chat

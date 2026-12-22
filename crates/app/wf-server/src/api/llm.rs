@@ -1160,6 +1160,184 @@ mod tests {
         assert_eq!(body["data"]["refreshing"], false);
     }
 
+    const CATALOG_FIXTURE: &str = r#"{
+        "gpt-4o": {
+            "mode": "chat", "litellm_provider": "openai",
+            "max_input_tokens": 128000, "max_output_tokens": 16384,
+            "input_cost_per_token": 0.0000025, "output_cost_per_token": 0.00001
+        }
+    }"#;
+
+    struct QueuedCatalogFetcher {
+        outcomes: std::sync::Mutex<
+            std::collections::VecDeque<Result<wf_llm_catalog::CatalogFetchOutcome, String>>,
+        >,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl QueuedCatalogFetcher {
+        fn new(outcomes: Vec<Result<wf_llm_catalog::CatalogFetchOutcome, String>>) -> Arc<Self> {
+            Arc::new(Self {
+                outcomes: std::sync::Mutex::new(outcomes.into_iter().collect()),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl wf_llm_catalog::CatalogFetcher for QueuedCatalogFetcher {
+        async fn fetch(
+            &self,
+            _request: &wf_llm_catalog::CatalogFetchRequest,
+        ) -> Result<wf_llm_catalog::CatalogFetchOutcome, String> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.outcomes
+                .lock()
+                .expect("outcomes lock")
+                .pop_front()
+                .expect("queued catalog outcome")
+        }
+    }
+
+    fn catalog_body() -> Result<wf_llm_catalog::CatalogFetchOutcome, String> {
+        Ok(wf_llm_catalog::CatalogFetchOutcome::Body {
+            text: CATALOG_FIXTURE.to_string(),
+            etag: Some("\"v1\"".to_string()),
+            last_modified: None,
+        })
+    }
+
+    fn make_ctx_with_catalog(
+        fetcher: Arc<QueuedCatalogFetcher>,
+    ) -> (Arc<ApiContext>, Arc<QueuedCatalogFetcher>) {
+        let service = wf_llm_catalog::LiteLlmCatalogService::with_fetcher(
+            wf_llm_catalog::CatalogConfig::default(),
+            fetcher.clone(),
+        );
+        let ctx = ApiContext::new(
+            wf_storage::context::StorageContext::new_memory(),
+            Arc::new(wf_resource::registry::ResourceRegistries::new()),
+        )
+        .with_litellm_catalog(Arc::new(service));
+        (Arc::new(ctx), fetcher)
+    }
+
+    async fn send_post(ctx: Arc<ApiContext>, uri: &str) -> Response {
+        crate::router::api_router(ctx)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .body(AxBody::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn catalog_refresh_endpoint_reports_outcomes_and_keeps_snapshot_on_failure() {
+        let fetcher = QueuedCatalogFetcher::new(vec![
+            catalog_body(),
+            Err("network down".to_string()),
+            Ok(wf_llm_catalog::CatalogFetchOutcome::NotModified),
+        ]);
+        let (ctx, fetcher) = make_ctx_with_catalog(fetcher);
+
+        let refreshed = send_post(ctx.clone(), "/api/v1/llm/catalog/refresh").await;
+        assert_eq!(refreshed.status(), StatusCode::OK, "refresh success");
+        let body = json_body(refreshed).await;
+        assert_eq!(body["data"]["outcome"], "updated");
+        assert_eq!(body["data"]["retained_count"], 1);
+
+        let status = send(ctx.clone(), "/api/v1/llm/catalog").await;
+        let body = json_body(status).await;
+        assert_eq!(body["data"]["available"], true);
+        assert_eq!(body["data"]["retained_count"], 1);
+
+        let failed = send_post(ctx.clone(), "/api/v1/llm/catalog/refresh").await;
+        assert_eq!(
+            failed.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "failed refresh surfaces"
+        );
+        let status = send(ctx.clone(), "/api/v1/llm/catalog").await;
+        let body = json_body(status).await;
+        assert_eq!(body["data"]["available"], true, "old snapshot kept");
+        assert!(body["data"]["last_error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("network down"));
+
+        let unchanged = send_post(ctx.clone(), "/api/v1/llm/catalog/refresh").await;
+        assert_eq!(unchanged.status(), StatusCode::OK, "unchanged refresh");
+        let body = json_body(unchanged).await;
+        assert_eq!(body["data"]["outcome"], "unchanged");
+        assert_eq!(body["data"]["retained_count"], 1);
+        assert_eq!(fetcher.calls(), 3);
+    }
+
+    fn catalog_provider_definition(
+        id: &str,
+        namespace: &str,
+    ) -> wf_types::llm::LlmProviderDefinition {
+        wf_types::llm::LlmProviderDefinition {
+            id: id.to_string(),
+            name: None,
+            description: None,
+            base_url: None,
+            default_headers: None,
+            format: wf_types::llm::LlmFormat::OpenaiChat,
+            model_discovery: None,
+            api_version: None,
+            metadata: Some(
+                [("litellm_provider".to_string(), serde_json::json!(namespace))]
+                    .into_iter()
+                    .collect(),
+            ),
+            proxy: None,
+            no_proxy: None,
+            rate_limit: None,
+            auth: None,
+            compat: None,
+            identity: None,
+            transport: None,
+            ws: None,
+            env: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_models_fallback_to_catalog_without_catalog_refresh() {
+        let fetcher = QueuedCatalogFetcher::new(vec![catalog_body()]);
+        let (ctx, fetcher) = make_ctx_with_catalog(fetcher);
+        let loaded = send_post(ctx.clone(), "/api/v1/llm/catalog/refresh").await;
+        assert_eq!(loaded.status(), StatusCode::OK);
+        assert_eq!(fetcher.calls(), 1);
+
+        ctx.llm_gateway
+            .register_provider_definition(catalog_provider_definition("custom-openai", "openai"))
+            .expect("provider registered");
+
+        let response = send(
+            ctx.clone(),
+            "/api/v1/llm/providers/custom-openai/models?refresh=true",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "fallback listing");
+        let body = json_body(response).await;
+        let models = body["data"].as_array().expect("models array");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0]["id"], "gpt-4o");
+        assert_eq!(models[0]["context_window_size"], 128000);
+        // The listing refresh flag only bypasses provider discovery cache.
+        assert_eq!(fetcher.calls(), 1);
+    }
+
     #[tokio::test]
     async fn llm_generate_rejects_empty_request() {
         let ctx = make_ctx();

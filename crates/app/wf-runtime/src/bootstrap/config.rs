@@ -60,18 +60,20 @@ pub struct McpRuntimeConfig {
 /// The catalog snapshot starts empty and stays empty until a refresh
 /// succeeds, so with no refresh configured every catalog query simply
 /// misses and explicit profile configuration carries the day. Enabling
-/// `startup_refresh` fetches once in the background (never blocking
-/// bootstrap); `refresh_interval_secs` additionally re-fetches on a
-/// period. The explicit catalog refresh API is available regardless of
-/// these switches. The table itself is never persisted: results live in
-/// the in-memory snapshot only.
+/// `startup_refresh` fetches once before profiles register, so the
+/// registration-time metadata backfill sees the snapshot; a failed fetch
+/// warns and keeps bootstrap running in degraded mode.
+/// `refresh_interval_secs` additionally re-fetches on a period using the
+/// trim set currently announced by the service. The explicit catalog
+/// refresh API is available regardless of these switches. The table itself
+/// is never persisted: results live in the in-memory snapshot only.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefreshConfig {
     /// Catalog source URL. `None` falls back to the
     /// `WF_LITELLM_CATALOG_URL` environment variable, then to the
     /// upstream LiteLLM default.
     pub source_url: Option<String>,
-    /// Fetch once in the background right after bootstrap.
+    /// Fetch once during bootstrap before profiles register.
     pub startup_refresh: bool,
     /// Periodically re-fetch every this many seconds; `None` disables
     /// the periodic task.

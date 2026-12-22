@@ -68,16 +68,24 @@ pub async fn create(ctx: &ApiContext, definition: &LlmProviderDefinition) -> Api
     ctx.llm_gateway
         .register_provider_definition(definition.clone())
         .map_err(ApiError::from)?;
+    ctx.litellm_catalog
+        .set_trim_namespaces(catalog_trim_namespaces(ctx));
     Ok(())
 }
 
 /// Remove a provider definition and evict cached clients. Profiles that
 /// referenced it keep their merged snapshot.
 pub async fn delete(ctx: &ApiContext, id: &str) -> ApiResult<()> {
-    ctx.llm_gateway
+    let result = ctx
+        .llm_gateway
         .remove_provider_definition(id)
         .map(|_| ())
-        .ok_or_else(|| not_found("provider", id))
+        .ok_or_else(|| not_found("provider", id));
+    if result.is_ok() {
+        ctx.litellm_catalog
+            .set_trim_namespaces(catalog_trim_namespaces(ctx));
+    }
+    result
 }
 
 /// List the models advertised by a provider definition.
@@ -406,17 +414,10 @@ pub async fn assemble_check(ctx: &ApiContext, profile: &LlmProfile) -> LlmProfil
 
 /// Trim namespaces for a catalog refresh: every built-in LiteLLM
 /// namespace plus the `litellm_provider` declarations currently
-/// registered on the gateway, so file-layer and API-registered custom
-/// providers join the trim set on the next refresh.
+/// registered on the gateway, so file-layer, plugin, and API-registered
+/// custom providers join the trim set on the next refresh.
 fn catalog_trim_namespaces(ctx: &ApiContext) -> std::collections::HashSet<String> {
-    let mut namespaces: std::collections::HashSet<String> =
-        wf_llm::provider_mapping_for(&[]).into_values().collect();
-    for definition in ctx.llm_gateway.provider_registry().list() {
-        if let Some(namespace) = wf_llm::custom_litellm_of(&definition) {
-            namespaces.insert(namespace.to_string());
-        }
-    }
-    namespaces
+    wf_llm::trim_namespaces_for(&ctx.llm_gateway.provider_registry().list())
 }
 
 /// Current runtime catalog status: availability, source, fetch time,
@@ -443,4 +444,152 @@ pub async fn refresh_catalog(ctx: &ApiContext) -> ApiResult<wf_llm_catalog::Cata
                 ApiErrorCategory::ServiceUnavailable,
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{HashSet, VecDeque};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use wf_resource::registry::ResourceRegistries;
+    use wf_storage::context::StorageContext;
+
+    const FIXTURE: &str = r#"{
+        "gpt-4o": {
+            "mode": "chat", "litellm_provider": "openai",
+            "max_input_tokens": 128000, "max_output_tokens": 16384,
+            "input_cost_per_token": 0.0000025, "output_cost_per_token": 0.00001
+        },
+        "openai/gpt-4o": {
+            "mode": "chat", "litellm_provider": "openai",
+            "max_input_tokens": 111000, "max_output_tokens": 16384
+        },
+        "custom/model-x": {
+            "mode": "chat", "litellm_provider": "custom_ns",
+            "max_input_tokens": 64000, "max_output_tokens": 8192
+        }
+    }"#;
+
+    struct FixtureFetcher {
+        bodies: Mutex<VecDeque<String>>,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl wf_llm_catalog::CatalogFetcher for FixtureFetcher {
+        async fn fetch(
+            &self,
+            _request: &wf_llm_catalog::CatalogFetchRequest,
+        ) -> Result<wf_llm_catalog::CatalogFetchOutcome, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let text = self
+                .bodies
+                .lock()
+                .expect("bodies lock")
+                .pop_front()
+                .unwrap_or_else(|| FIXTURE.to_string());
+            Ok(wf_llm_catalog::CatalogFetchOutcome::Body {
+                text,
+                etag: None,
+                last_modified: None,
+            })
+        }
+    }
+
+    async fn ctx_with_catalog() -> (Arc<ApiContext>, Arc<FixtureFetcher>) {
+        let fetcher = Arc::new(FixtureFetcher {
+            bodies: Mutex::new(VecDeque::from([FIXTURE.to_string(), FIXTURE.to_string()])),
+            calls: AtomicUsize::new(0),
+        });
+        let service = wf_llm_catalog::LiteLlmCatalogService::with_fetcher(
+            wf_llm_catalog::CatalogConfig::default(),
+            fetcher.clone(),
+        );
+        service.set_trim_namespaces(HashSet::from(["openai".to_string()]));
+        service.refresh_current().await.expect("initial refresh");
+        let ctx = ApiContext::new(
+            StorageContext::new_memory(),
+            Arc::new(ResourceRegistries::new()),
+        )
+        .with_litellm_catalog(Arc::new(service));
+        (Arc::new(ctx), fetcher)
+    }
+
+    fn custom_provider(id: &str, namespace: &str) -> LlmProviderDefinition {
+        LlmProviderDefinition {
+            id: id.to_string(),
+            name: None,
+            description: None,
+            base_url: None,
+            default_headers: None,
+            format: wf_types::llm::LlmFormat::OpenaiChat,
+            model_discovery: None,
+            api_version: None,
+            metadata: Some(
+                [("litellm_provider".to_string(), serde_json::json!(namespace))]
+                    .into_iter()
+                    .collect(),
+            ),
+            proxy: None,
+            no_proxy: None,
+            rate_limit: None,
+            auth: None,
+            compat: None,
+            identity: None,
+            transport: None,
+            ws: None,
+            env: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn model_list_falls_back_to_catalog_without_refreshing_it() {
+        let (ctx, fetcher) = ctx_with_catalog().await;
+        assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+        let definition = custom_provider("custom-openai", "openai");
+        create(&ctx, &definition).await.expect("provider created");
+
+        let models = list_models_enriched(&ctx, "custom-openai", true)
+            .await
+            .expect("catalog fallback listing");
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["gpt-4o"]);
+        assert_eq!(models[0].context_window_size, Some(111_000));
+        // The listing refresh parameter never triggers a catalog download.
+        assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
+
+        // Creating a provider with an explicit declaration announces its
+        // namespace, so the next explicit refresh retains it.
+        let custom = custom_provider("custom-ns", "custom_ns");
+        create(&ctx, &custom)
+            .await
+            .expect("custom provider created");
+        let outcome = refresh_catalog(&ctx).await.expect("refresh succeeds");
+        let wf_llm_catalog::CatalogRefreshOutcome::Updated {
+            provider_counts, ..
+        } = outcome
+        else {
+            panic!("expected Updated, got {outcome:?}");
+        };
+        assert_eq!(provider_counts.get("custom_ns"), Some(&1));
+        assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn static_enrichment_keeps_live_values_and_fills_gaps() {
+        let (ctx, _fetcher) = ctx_with_catalog().await;
+        let definition = custom_provider("custom-openai", "openai");
+        let models = vec![wf_types::llm::ModelInfo {
+            id: "gpt-4o".to_string(),
+            name: None,
+            context_window_size: Some(5_000),
+            max_output_tokens: None,
+            metadata: None,
+        }];
+        let enriched = enrich_with_static(&ctx, &definition, "custom-openai", models);
+        assert_eq!(enriched[0].context_window_size, Some(5_000));
+        assert_eq!(enriched[0].max_output_tokens, Some(16_384));
+    }
 }

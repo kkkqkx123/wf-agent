@@ -90,3 +90,4 @@ wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
 wf-resource = { version = "0.1.0", path = "../../engine/wf-resource" }
 wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }
 wf-workflow = { version = "0.1.0", path = "../../engine/wf-workflow" }
+wf-llm-catalog = { version = "0.1.0", path = "../../infra/wf-llm-catalog" }

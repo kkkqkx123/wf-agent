@@ -76,6 +76,15 @@ pub fn provider_mapping_for(
     mapping
 }
 
+/// Trim namespace set for a complete provider definition list: built-in
+/// templates seeded by [`provider_mapping_for`] plus every explicit
+/// `litellm_provider` declaration in `definitions`.
+pub fn trim_namespaces_for(
+    definitions: &[llm_types::llm::LlmProviderDefinition],
+) -> std::collections::HashSet<String> {
+    provider_mapping_for(definitions).into_values().collect()
+}
+
 /// Map a local provider id to the LiteLLM provider namespace used by the
 /// runtime catalog, when known.
 ///

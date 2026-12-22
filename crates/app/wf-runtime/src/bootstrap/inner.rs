@@ -29,7 +29,8 @@ use super::config::{
 #[cfg(feature = "file-checkpoint")]
 use super::file_checkpoint::init_file_checkpoint_stack;
 use super::llm::{
-    create_auth_registry, create_llm_gateway, register_llm_config, spawn_catalog_refresh,
+    create_auth_registry, create_llm_gateway, refresh_catalog_at_startup, register_llm_config,
+    spawn_catalog_refresh,
 };
 #[cfg(feature = "mcp")]
 use super::mcp::init_mcp;
@@ -456,9 +457,9 @@ impl Runtime {
         // canonical model-only entry. The mapped resolver keeps custom rules
         // ahead of every catalog entry, so explicit configuration stays
         // authoritative. The same table feeds metadata lookups. The catalog
-        // service starts with an empty snapshot; configured background
-        // refreshes (or the explicit refresh API) fill it without blocking
-        // bootstrap.
+        // service starts with an empty snapshot; an opt-in startup refresh
+        // awaited before profile registration fills it, and periodic or
+        // explicit refreshes fill it later without blocking bootstrap.
         let provider_mapping = wf_llm::provider_mapping_for(&config.llm.provider_definitions);
         let catalog_config = config
             .llm
@@ -474,11 +475,6 @@ impl Runtime {
             provider_mapping.clone(),
         )
         .await;
-        spawn_catalog_refresh(
-            litellm_catalog.clone(),
-            provider_mapping.values().cloned().collect(),
-            config.llm.catalog_refresh.as_ref(),
-        );
         // Declarative auth surfaces attach to the gateway before plugin
         // activation: plugin-provided surfaces register on the same registry
         // (fixed startup order, no lazy backfill) and file-layer profiles can
@@ -525,7 +521,18 @@ impl Runtime {
         // the same helper.
         super::code_context::bake_fold_chains(&registries, &code_context);
 
+        // Compute the trim set after plugins register providers so their
+        // `litellm_provider` declarations are included alongside built-ins
+        // and the file layer. An enabled startup refresh is awaited here,
+        // right before profiles register, so registration-time metadata
+        // backfill sees the fetched snapshot.
+        let mut catalog_definitions = config.llm.provider_definitions.clone();
+        catalog_definitions.extend(llm_gateway.provider_registry().list());
+        litellm_catalog.set_trim_namespaces(wf_llm::trim_namespaces_for(&catalog_definitions));
+        refresh_catalog_at_startup(&litellm_catalog, config.llm.catalog_refresh.as_ref()).await;
+
         register_llm_config(&llm_gateway, &litellm_catalog, &config.llm)?;
+        spawn_catalog_refresh(litellm_catalog.clone(), config.llm.catalog_refresh.as_ref());
 
         // Bind the RAG completion port once the gateway and its profiles are
         // ready. Retrieval-only setups stay untouched unless the answer

@@ -17,40 +17,46 @@ use crate::error::RuntimeResult;
 
 use super::config::{CatalogRefreshConfig, LlmConfig};
 
-/// Spawn the configured background catalog refreshes (startup and/or
-/// periodic). Returns without spawning when no automatic refresh is
-/// configured. Failures only warn: the held snapshot (possibly still
-/// empty) keeps serving, and the explicit refresh API stays available.
-/// The task runs for the process lifetime alongside the runtime.
-pub fn spawn_catalog_refresh(
-    catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
-    namespaces: std::collections::HashSet<String>,
+/// Run the opt-in startup catalog fetch before profiles register, so the
+/// registration-time metadata backfill observes the fetched snapshot.
+/// Only an enabled `startup_refresh` blocks here; failures warn and keep
+/// the empty snapshot so bootstrap continues in degraded mode.
+pub async fn refresh_catalog_at_startup(
+    catalog: &wf_llm_catalog::LiteLlmCatalogService,
     refresh: Option<&CatalogRefreshConfig>,
 ) {
-    let Some(refresh) = refresh.filter(|config| config.is_enabled()) else {
-        return;
-    };
-    let startup = refresh.startup_refresh;
-    let interval = refresh
-        .refresh_interval_secs
-        .filter(|secs| *secs > 0)
-        .map(std::time::Duration::from_secs);
-    if !startup && interval.is_none() {
+    if !refresh.is_some_and(|config| config.is_enabled() && config.startup_refresh) {
         return;
     }
+    log_catalog_refresh(catalog.refresh_current().await);
+}
+
+/// Spawn the configured periodic catalog refresh. Returns without
+/// spawning when no positive interval is configured. Each run reuses the
+/// trim namespace set currently announced on the service, so provider
+/// registrations made after bootstrap join the next refresh. Failures only
+/// warn: the held snapshot keeps serving, and the explicit refresh API
+/// stays available. The task runs for the process lifetime alongside the
+/// runtime.
+pub fn spawn_catalog_refresh(
+    catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
+    refresh: Option<&CatalogRefreshConfig>,
+) {
+    let Some(period) = refresh
+        .and_then(|config| config.refresh_interval_secs)
+        .filter(|secs| *secs > 0)
+        .map(std::time::Duration::from_secs)
+    else {
+        return;
+    };
     tokio::spawn(async move {
-        if startup {
-            log_catalog_refresh(catalog.refresh(&namespaces).await);
-        }
-        if let Some(period) = interval {
-            let mut ticker = tokio::time::interval(period);
-            // The startup branch above (or bootstrap itself) covers the
-            // immediate tick; wait a full period before the first repeat.
+        let mut ticker = tokio::time::interval(period);
+        // Startup refresh (when enabled) already covered the immediate
+        // tick; wait a full period before the first repeat.
+        ticker.tick().await;
+        loop {
             ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                log_catalog_refresh(catalog.refresh(&namespaces).await);
-            }
+            log_catalog_refresh(catalog.refresh_current().await);
         }
     });
 }
@@ -602,5 +608,114 @@ mod tests {
         );
         assert_eq!(params.client_id, "custom-id");
         assert_eq!(params.scope, wf_llm::provider_flows::GITHUB_COPILOT_SCOPE);
+    }
+
+    const CATALOG_FIXTURE: &str = r#"{
+        "gpt-4o": {
+            "mode": "chat", "litellm_provider": "openai",
+            "max_input_tokens": 128000, "max_output_tokens": 16384,
+            "input_cost_per_token": 0.0000025, "output_cost_per_token": 0.00001
+        }
+    }"#;
+
+    struct FixedCatalogFetcher {
+        outcome: Result<wf_llm_catalog::CatalogFetchOutcome, String>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl wf_llm_catalog::CatalogFetcher for FixedCatalogFetcher {
+        async fn fetch(
+            &self,
+            _request: &wf_llm_catalog::CatalogFetchRequest,
+        ) -> Result<wf_llm_catalog::CatalogFetchOutcome, String> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.outcome.clone()
+        }
+    }
+
+    fn catalog_service_with(
+        outcome: Result<wf_llm_catalog::CatalogFetchOutcome, String>,
+    ) -> (
+        wf_llm_catalog::LiteLlmCatalogService,
+        Arc<FixedCatalogFetcher>,
+    ) {
+        let fetcher = Arc::new(FixedCatalogFetcher {
+            outcome,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let service = wf_llm_catalog::LiteLlmCatalogService::with_fetcher(
+            wf_llm_catalog::CatalogConfig::default(),
+            fetcher.clone(),
+        );
+        service.set_trim_namespaces(["openai".to_string()]);
+        (service, fetcher)
+    }
+
+    fn catalog_body() -> Result<wf_llm_catalog::CatalogFetchOutcome, String> {
+        Ok(wf_llm_catalog::CatalogFetchOutcome::Body {
+            text: CATALOG_FIXTURE.to_string(),
+            etag: None,
+            last_modified: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn startup_refresh_populates_snapshot_before_profile_registration() {
+        let (catalog, fetcher) = catalog_service_with(catalog_body());
+        let startup = CatalogRefreshConfig {
+            startup_refresh: true,
+            ..Default::default()
+        };
+        refresh_catalog_at_startup(&catalog, Some(&startup)).await;
+        assert_eq!(fetcher.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(catalog.metadata_for("gpt-4o").is_some());
+
+        let profile = profile_with_tokenizer(None);
+        let config = LlmConfig {
+            profiles: vec![profile],
+            provider_definitions: Vec::new(),
+            auth: Default::default(),
+            catalog_refresh: Some(startup),
+            default_profile_id: None,
+        };
+        let gateway =
+            init_llm_gateway(&config, &catalog, None, None, None).expect("gateway registers");
+        let registered = gateway
+            .profile_registry()
+            .get("tok-profile")
+            .expect("profile registered");
+        assert_eq!(registered.context_window_size, Some(128_000));
+        assert_eq!(registered.max_output_tokens, Some(16_384));
+    }
+
+    #[tokio::test]
+    async fn startup_refresh_skips_fetch_when_disabled() {
+        let (catalog, fetcher) = catalog_service_with(catalog_body());
+        refresh_catalog_at_startup(&catalog, None).await;
+        let disabled = CatalogRefreshConfig {
+            startup_refresh: false,
+            refresh_interval_secs: Some(60),
+            ..Default::default()
+        };
+        refresh_catalog_at_startup(&catalog, Some(&disabled)).await;
+        assert_eq!(fetcher.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!catalog.status().available);
+    }
+
+    #[tokio::test]
+    async fn startup_refresh_failure_keeps_bootstrap_degraded() {
+        let (catalog, fetcher) = catalog_service_with(Err("upstream down".to_string()));
+        let startup = CatalogRefreshConfig {
+            startup_refresh: true,
+            ..Default::default()
+        };
+        refresh_catalog_at_startup(&catalog, Some(&startup)).await;
+        assert_eq!(fetcher.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!catalog.status().available);
+        assert_eq!(
+            catalog.status().last_error.as_deref(),
+            Some("upstream down")
+        );
     }
 }

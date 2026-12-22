@@ -4,7 +4,7 @@
 
 `wf-agent` 的 `crates/infra/llm-suite` 子模块已更新到 `c3672e9`，包含 token 估算、分词器、
 usage 归一化、用量历史、计价与模型元数据等调整。除运行时 LiteLLM 目录方案（见
-`docs/plan/litellm-runtime-catalog.md`）外，wf-agent 侧还有若干独立的编译兼容、计量审计和
+`docs/analysis/litellm-runtime-catalog.md`）外，wf-agent 侧还有若干独立的编译兼容、计量审计和
 分词器映射问题需要收口。本文只记录这些问题，不重复描述 LiteLLM 目录裁剪、刷新 API 和模型
 列表兜底设计。
 

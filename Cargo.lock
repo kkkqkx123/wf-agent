@@ -9288,6 +9288,7 @@ dependencies = [
  "wf-common",
  "wf-config",
  "wf-core",
+ "wf-llm-catalog",
  "wf-metrics",
  "wf-rag",
  "wf-resource",

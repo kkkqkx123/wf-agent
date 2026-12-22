@@ -37,7 +37,8 @@ catalog 元数据、网络模型发现与缓存。配置的文件层语义见 `d
 详见 `catalog-builtins.md`。`ModelCatalog` 与网关共用 proxy/transport 语义；发现失败在装配
 时降级为警告，不阻塞 profile 注册。
 
-运行时 LiteLLM 目录（`LiteLlmCatalogService`）在启动后按配置后台刷新（或经
+运行时 LiteLLM 目录（`LiteLlmCatalogService`）按配置刷新（`startup_refresh`
+在注册 profile 前等待完成，周期任务后台运行；也可经
 `POST /api/v1/llm/catalog/refresh` 显式刷新，状态见 `GET /api/v1/llm/catalog`），
 快照同时供模型元数据、token 价格与模型列表兜底。模型列表接口不隐式触发目录
 刷新：`refresh` 参数只控制 provider 实时发现缓存；需要更新目录时先调刷新接口，

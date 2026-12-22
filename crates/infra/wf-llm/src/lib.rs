@@ -66,6 +66,7 @@ pub use llm_gateway::{LlmGateway, RequestProbe};
 pub use wf_llm_catalog::CatalogFetcher;
 pub use wf_llm_catalog::{
     custom_litellm_of, litellm_provider_for, provider_mapping_for, resolve_litellm_namespace,
+    trim_namespaces_for,
 };
 pub use wf_llm_catalog::{
     CatalogConfig, CatalogFetchOutcome, CatalogFetchRequest, CatalogRefreshOutcome, CatalogStatus,

@@ -33,16 +33,19 @@ OpenCode 相关常量：`OPENCODE_CLIENT_HEADER`、`OPENCODE_CLIENT_NAME`、`OPE
   剥前缀为裸模型 id）；另有来源 URL、获取时间、ETag/Last-Modified、上游与
   保留条目数、各 provider 保留数等统计。刷新在锁外完成下载与裁剪后一次替换；
   失败保留旧快照并返回错误；同一时刻只允许一个刷新任务，并发调用串行合并，
-  后到者以新校验器条件请求通常得到“未变化”。
-- **裁剪**：集合由当前内置 provider 模板的命名空间映射决定（文件层自定义
-  provider 已声明 `litellm_provider` 时并入）。逐条跳过 `sample_spec`、非对象
-  条目与缺少有效模型键的条目；命名空间优先取条目 `litellm_provider`（规范化
-  大小写），缺失时仅从 `namespace/model` 键前缀取候选，不在集合内丢弃；只保留
-  `chat` / `responses` / `image_generation` 模式。数值零值视为缺失；图片能力由
-  `supports_vision` 或模态列表派生；思考等级只保留可识别名称；线格式按命名
-  空间推断。规范键与限定键各自保留，查询先限定后短名。价格按每 token 字段
-  换算为每百万 token，保留缓存读写、5 分钟/1 小时缓存写、阶梯价格与缓存归属；
-  无价格字段的条目不生成零价投影。
+  后到者以新校验器条件请求通常得到“未变化”。下载按分块累计字节数，超过配置
+  上限立即中止，不会先整体物化超大响应体。
+- **裁剪**：集合由内置 provider 模板映射与当前已注册 provider（文件层、插件与
+  API 注册）的 `litellm_provider` 声明共同决定；目录服务持有当前集合，显式
+  刷新、启动与周期刷新以及 provider 注册/删除更新都会刷新它。逐条跳过
+  `sample_spec`、非对象条目与缺少有效模型键的条目；命名空间优先取条目
+  `litellm_provider`（规范化大小写），缺失时仅从 `namespace/model` 键前缀取
+  候选，不在集合内丢弃；只保留 `chat` / `responses` / `image_generation` 模式。
+  上下文窗口等数值字段的零值视为缺失；图片能力由 `supports_vision` 或模态列表
+  派生；思考等级只保留可识别名称；线格式按命名空间推断。规范键与限定键各自
+  保留，查询先限定后短名。价格按每 token 字段换算为每百万 token，保留缓存
+  读写、5 分钟/1 小时缓存写、阶梯价格与缓存归属；价格字段只要显式出现即生成
+  投影（显式零价按免费计价），完全未提供价格字段的条目不生成零价投影。
 - **查询**：`metadata_for` / `metadata_for_namespace` / `metadata_for_namespaces`
   按限定键优先、规范短名回退查询，返回的 `id` 回显请求的模型名；
   `models_for_namespace` 返回该命名空间的裁剪模型列表；服务自身实现
@@ -50,11 +53,13 @@ OpenCode 相关常量：`OPENCODE_CLIENT_HEADER`、`OPENCODE_CLIENT_NAME`、`OPE
   查询只读快照，永不触发网络。`ModelMetadata` 只描述窗口、模态、reasoning 与
   思考等级等稳定属性，不承载费用字段。
 - **配置与触发**：`CatalogConfig` 覆盖来源 URL、请求超时、响应体上限与可选
-  代理（复用共享 HTTP/代理语义）。默认不阻塞启动：未成功刷新前快照为空，
-  元数据、目录价格与模型列表兜底均返回空结果，显式 profile 配置与 provider
-  实时发现不受影响。显式刷新 API（`GET /api/v1/llm/catalog`、
-  `POST /api/v1/llm/catalog/refresh`）始终可用，不受启动/周期开关限制，且不
-  接受任意 URL 参数。
+  代理（复用共享 HTTP/代理语义）。默认不刷新、不阻塞启动：未成功刷新前快照
+  为空，元数据、目录价格与模型列表兜底均返回空结果，显式 profile 配置与
+  provider 实时发现不受影响。开启 `startup_refresh` 时在注册 profile 之前
+  等待一次刷新完成（失败仅告警并继续降级），使启动注册的 profile 能拿到快照
+  回填；周期任务在后台按当前裁剪集合刷新。显式刷新 API
+  （`GET /api/v1/llm/catalog`、`POST /api/v1/llm/catalog/refresh`）始终可用，
+  不受启动/周期开关限制，且不接受任意 URL 参数。
 
 ## 模型默认分词器
 
@@ -74,9 +79,10 @@ OpenCode 相关常量：`OPENCODE_CLIENT_HEADER`、`OPENCODE_CLIENT_NAME`、`OPE
 ## 语义约定
 
 - **目录先行边界**：目录刷新立即影响模型列表、价格解析、API 读路径的思考
-  能力计算与图片迁移判断，也影响后续新建或更新的 profile；启动时已注册
-  profile 的窗口字段由目录回填，刷新不主动改写已注册 profile（结构上无法
-  区分回填值与显式配置，需热更新时先引入来源标记）。
+  能力计算与图片迁移判断，也影响后续新建或更新的 profile；开启
+  `startup_refresh` 时启动注册的 profile 由已加载快照回填窗口字段（失败时
+  保持显式配置），之后的刷新不主动改写已注册 profile（结构上无法区分回填值
+  与显式配置，需热更新时先引入来源标记）。
 - **模型列表**：实时发现仍为主结果，目录快照补齐缺口；发现被禁用、失败或
   返回空列表的内置 provider 使用快照模型列表兜底。目录不会被无条件并入实时
   结果，`refresh` 参数仍只控制 provider 实时发现缓存。

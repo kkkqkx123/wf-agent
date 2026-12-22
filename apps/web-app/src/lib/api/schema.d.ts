@@ -6276,6 +6276,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/llm/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runtime LiteLLM catalog status: availability, source, fetch time,
+         *     retained counts per namespace, and refresh bookkeeping. Statistics
+         *     only — the snapshot contents never leave through this view. A catalog
+         *     that was never refreshed reports unavailable with zero counts.
+         */
+        get: operations["handle_catalog_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/llm/catalog/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Synchronously refresh the runtime LiteLLM catalog and return the
+         *     outcome summary. The source comes from host configuration only, so
+         *     the request carries no URL. A failed refresh keeps the held snapshot
+         *     serving and surfaces as an error.
+         */
+        post: operations["handle_catalog_refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/llm/count-tokens": {
         parameters: {
             query?: never;
@@ -11189,6 +11233,8 @@ export interface components {
                 revision: number;
                 settings: components["schemas"]["CliSettingField"][];
                 tool_summaries: components["schemas"]["CliToolSummary"][];
+                /** @description Declarative UI slot content contributed by runtime plugins. */
+                ui_slots?: components["schemas"]["CliSlotContribution"][];
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -13498,6 +13544,7 @@ export interface components {
             group: string;
             /** @description Stable command id (`<plugin>.<verb>`); doubles as the registry key. */
             id: string;
+            key_binding?: null | components["schemas"]["CliKeyBinding"];
             /** @description Display-only default key hint; the host keymap always wins. */
             key_hint?: string | null;
             /** @description Whether the command appears in the command palette. */
@@ -13534,6 +13581,21 @@ export interface components {
             trigger_chars: string[];
         };
         /**
+         * @description A real, host-applicable key binding contributed by a plugin command.
+         *
+         *     Distinct from the display-only [`CliCommandView::key_hint`]: a valid
+         *     binding is installed into the host keymap override layer by command id.
+         *     The chord stays a literal string on the wire; parsing and conflict
+         *     resolution belong to the host, so a snapshot can never bind a key the
+         *     host does not understand.
+         */
+        CliKeyBinding: {
+            /** @description Keymap context name. Absent or `global` targets the global layer. */
+            context?: string | null;
+            /** @description Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`. */
+            key: string;
+        };
+        /**
          * @description One Markdown rewrite rule in the snapshot; `id` is the registry key.
          *     The pattern is always literal text, never an expression.
          */
@@ -13559,6 +13621,52 @@ export interface components {
             values?: string[];
         };
         /**
+         * @description A plugin's declarative content for one named UI slot.
+         *
+         *     `id` is the registry key; activation registers the rows into the slot
+         *     named by `slot` and deactivation removes exactly that id.
+         */
+        CliSlotContribution: {
+            /** @description Stable registry key (`<plugin>.<name>`). */
+            id: string;
+            /**
+             * Format: int32
+             * @description Stacking order within the slot; ties break by registration sequence.
+             */
+            order?: number;
+            /** @description Structured rows the host renders top to bottom. */
+            rows?: components["schemas"]["CliSlotRow"][];
+            /** @description Slot name the host renders into (e.g. `sidebar`). */
+            slot: string;
+        };
+        /**
+         * @description One structured row a plugin contributes to a UI slot.
+         *
+         *     Rows carry no code and no expressions: the host renders them, so a
+         *     hostile snapshot can at most change wording, never draw or run code.
+         */
+        CliSlotRow: {
+            /** @enum {string} */
+            kind: "title";
+            text: string;
+        } | {
+            key: string;
+            /** @enum {string} */
+            kind: "key_value";
+            value: string;
+        } | {
+            /** @enum {string} */
+            kind: "progress";
+            label: string;
+            /** Format: int32 */
+            percent: number;
+        } | {
+            icon: string;
+            /** @enum {string} */
+            kind: "icon_text";
+            text: string;
+        };
+        /**
          * @description Versioned CLI snapshot published by the server. `revision` is a
          *     content fingerprint, not a counter: shells compare it for equality
          *     and replace the whole snapshot on change, never diffing entries.
@@ -13574,6 +13682,8 @@ export interface components {
             revision: number;
             settings: components["schemas"]["CliSettingField"][];
             tool_summaries: components["schemas"]["CliToolSummary"][];
+            /** @description Declarative UI slot content contributed by runtime plugins. */
+            ui_slots?: components["schemas"]["CliSlotContribution"][];
         };
         /** @description One tool summary template in the snapshot; `tool_name` is the key. */
         CliToolSummary: {
@@ -47831,6 +47941,134 @@ export interface operations {
                 content?: never;
             };
             /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_catalog_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_catalog_refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Catalog refresh failed */
             500: {
                 headers: {
                     [name: string]: unknown;

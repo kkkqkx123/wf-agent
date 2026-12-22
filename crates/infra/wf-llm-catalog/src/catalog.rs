@@ -112,7 +112,7 @@ impl CatalogFetcher for HttpCatalogFetcher {
         if let Some(last_modified) = request.last_modified.as_deref() {
             http_request = http_request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
         }
-        let response = http_request
+        let mut response = http_request
             .send()
             .await
             .map_err(|error| format!("catalog fetch failed: {error}"))?;
@@ -143,18 +143,23 @@ impl CatalogFetcher for HttpCatalogFetcher {
             .get(reqwest::header::LAST_MODIFIED)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
-        let bytes = response
-            .bytes()
+        // Read in chunks so an oversized body aborts as soon as it crosses
+        // the cap instead of being buffered in full first.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|error| format!("catalog body read failed: {error}"))?;
-        if bytes.len() > request.max_response_bytes {
-            return Err(format!(
-                "catalog response of {} bytes exceeds the {} byte limit",
-                bytes.len(),
-                request.max_response_bytes
-            ));
+            .map_err(|error| format!("catalog body read failed: {error}"))?
+        {
+            if bytes.len().saturating_add(chunk.len()) > request.max_response_bytes {
+                return Err(format!(
+                    "catalog response exceeds the {} byte limit",
+                    request.max_response_bytes
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        let text = String::from_utf8(bytes.to_vec())
+        let text = String::from_utf8(bytes)
             .map_err(|error| format!("catalog response is not UTF-8: {error}"))?;
         Ok(CatalogFetchOutcome::Body {
             text,
@@ -240,6 +245,10 @@ struct CatalogInner {
     /// downloading again.
     refresh_lock: tokio::sync::Mutex<()>,
     refresh_state: Mutex<RefreshState>,
+    /// Trim namespaces last used (or explicitly announced). Background
+    /// refreshes reuse this set; explicit refreshes replace it with the
+    /// live provider namespace set.
+    trim_namespaces: RwLock<HashSet<String>>,
 }
 
 /// Shared handle to the runtime catalog. Clones address the same
@@ -269,6 +278,7 @@ impl LiteLlmCatalogService {
                 })),
                 refresh_lock: tokio::sync::Mutex::new(()),
                 refresh_state: Mutex::new(RefreshState::default()),
+                trim_namespaces: RwLock::new(HashSet::new()),
             }),
         }
     }
@@ -316,6 +326,29 @@ impl LiteLlmCatalogService {
             .clone()
     }
 
+    /// Announce the trim namespace set for subsequent background
+    /// refreshes. Explicit `refresh` calls update it as well.
+    pub fn set_trim_namespaces(&self, namespaces: impl IntoIterator<Item = String>) {
+        *self
+            .inner
+            .trim_namespaces
+            .write()
+            .expect("catalog trim namespaces lock") = namespaces.into_iter().collect();
+    }
+
+    /// Refresh with the trim namespace set currently announced on the
+    /// service. Used by background schedules so they follow provider
+    /// registrations made after bootstrap without holding a stale set.
+    pub async fn refresh_current(&self) -> Result<CatalogRefreshOutcome, String> {
+        let namespaces = self
+            .inner
+            .trim_namespaces
+            .read()
+            .expect("catalog trim namespaces lock")
+            .clone();
+        self.refresh(&namespaces).await
+    }
+
     /// Fetch, trim, and atomically install a fresh snapshot.
     ///
     /// `namespaces` is the trim set for this refresh: the LiteLLM
@@ -328,6 +361,7 @@ impl LiteLlmCatalogService {
         &self,
         namespaces: &HashSet<String>,
     ) -> Result<CatalogRefreshOutcome, String> {
+        self.set_trim_namespaces(namespaces.iter().cloned());
         let _guard = self.inner.refresh_lock.lock().await;
         self.set_refreshing(true);
         let started = Instant::now();
@@ -532,12 +566,13 @@ struct TieredPricingEntry {
 }
 
 impl LiteLlmEntry {
-    /// Whether the entry carries any usable price field. Entries without
-    /// one contribute metadata only; pricing them at zero would present an
-    /// unknown price as free.
+    /// Whether the entry explicitly carries any price field. Entries
+    /// without one contribute metadata only; pricing them at zero would
+    /// present an unknown price as free. An explicit zero price is kept as
+    /// a real zero-cost projection.
     fn has_price(&self) -> bool {
-        self.input_cost_per_token.is_some_and(|v| v > 0.0)
-            || self.output_cost_per_token.is_some_and(|v| v > 0.0)
+        self.input_cost_per_token.is_some()
+            || self.output_cost_per_token.is_some()
             || self.cache_read_input_token_cost.is_some()
             || self.cache_creation_input_token_cost.is_some()
             || self.cache_creation_input_token_cost_5m.is_some()
@@ -577,9 +612,7 @@ impl LiteLlmEntry {
         });
         let (base_input, base_output) =
             match (self.input_cost_per_token, self.output_cost_per_token) {
-                (Some(input), Some(output)) if input > 0.0 || output > 0.0 => {
-                    (input * 1_000_000.0, output * 1_000_000.0)
-                }
+                (Some(input), Some(output)) => (input * 1_000_000.0, output * 1_000_000.0),
                 _ => match self.tiered_pricing.as_ref().and_then(|t| t.first()) {
                     Some(first) => (
                         first.input_cost_per_token.unwrap_or(0.0) * 1_000_000.0,
@@ -948,6 +981,11 @@ mod tests {
             "mode": "chat", "litellm_provider": "openai",
             "max_input_tokens": 32000, "max_output_tokens": 4096
         },
+        "openai/free-model": {
+            "mode": "chat", "litellm_provider": "openai",
+            "max_input_tokens": 8192, "max_output_tokens": 1024,
+            "input_cost_per_token": 0.0, "output_cost_per_token": 0.0
+        },
         "openai/tiered-model": {
             "mode": "chat", "litellm_provider": "openai",
             "max_input_tokens": 200000, "max_output_tokens": 8192,
@@ -1009,9 +1047,9 @@ mod tests {
         else {
             panic!("expected Updated, got {outcome:?}");
         };
-        assert_eq!(upstream_count, 10);
-        assert_eq!(retained_count, 6);
-        assert_eq!(provider_counts.get("openai"), Some(&4));
+        assert_eq!(upstream_count, 11);
+        assert_eq!(retained_count, 7);
+        assert_eq!(provider_counts.get("openai"), Some(&5));
         assert_eq!(provider_counts.get("anthropic"), Some(&1));
         assert_eq!(provider_counts.get("mistral"), Some(&1));
 
@@ -1056,6 +1094,13 @@ mod tests {
         assert!(service
             .price_for_namespace(Some("openai"), "unpriced-model")
             .is_none());
+        // Explicit zero prices stay a real zero-cost projection instead of
+        // being treated as an unknown price.
+        let free = service
+            .price_for_namespace(Some("openai"), "free-model")
+            .expect("explicit zero price");
+        assert_eq!(free.pricing.input_per_mtok, 0.0);
+        assert_eq!(free.pricing.output_per_mtok, 0.0);
 
         // Tiered entry: base rate from the first tier, cache split kept.
         let tiered = service
@@ -1072,7 +1117,10 @@ mod tests {
         // Model list: bare ids, qualified entry winning the duplicate.
         let models = service.models_for_namespace("openai");
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["gpt-4o", "tiered-model", "unpriced-model"]);
+        assert_eq!(
+            ids,
+            vec!["free-model", "gpt-4o", "tiered-model", "unpriced-model"]
+        );
         let gpt4o = models
             .iter()
             .find(|m| m.id == "gpt-4o")
@@ -1082,9 +1130,46 @@ mod tests {
 
         let status = service.status();
         assert!(status.available);
-        assert_eq!(status.retained_count, 6);
-        assert_eq!(status.upstream_count, 10);
+        assert_eq!(status.retained_count, 7);
+        assert_eq!(status.upstream_count, 11);
         assert_eq!(status.last_error, None);
+    }
+
+    #[tokio::test]
+    async fn refresh_current_reuses_the_latest_announced_trim_namespaces() {
+        let fetcher = FakeFetcher::new(vec![body(FIXTURE), body(FIXTURE), body(FIXTURE)]);
+        let service = LiteLlmCatalogService::with_fetcher(
+            CatalogConfig::default(),
+            fetcher.clone() as Arc<dyn CatalogFetcher>,
+        );
+        service.set_trim_namespaces(namespaces(&["anthropic"]));
+        let outcome = service.refresh_current().await.expect("startup refresh");
+        assert!(matches!(
+            outcome,
+            CatalogRefreshOutcome::Updated {
+                retained_count: 1,
+                ..
+            }
+        ));
+        assert!(service.metadata_for("claude-sonnet-4-5").is_some());
+        assert!(service.metadata_for("gpt-4o").is_none());
+
+        // An explicit refresh announces its own trim set for later
+        // background runs to reuse.
+        service
+            .refresh(&namespaces(&["openai"]))
+            .await
+            .expect("explicit refresh");
+        let outcome = service.refresh_current().await.expect("periodic refresh");
+        let CatalogRefreshOutcome::Updated {
+            provider_counts, ..
+        } = outcome
+        else {
+            panic!("expected Updated, got {outcome:?}");
+        };
+        assert_eq!(provider_counts.get("openai"), Some(&5));
+        assert!(provider_counts.get("anthropic").is_none());
+        assert_eq!(fetcher.request_count(), 3);
     }
 
     #[tokio::test]

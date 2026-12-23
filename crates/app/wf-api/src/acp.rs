@@ -13,7 +13,6 @@ use wf_acp::session::{
     AcpConfigOptionSelection, AcpPromptOutcome, AcpPromptRequest, AcpSessionSelection,
 };
 use wf_execution_shared::acp_permission_decider;
-use wf_shell::command_safety::CommandPolicy;
 use wf_types::config::file_scope::ResolvedFileScope;
 use wf_types::tool::acp_connection::{
     AcpAgentConfig, AcpCapabilitySnapshot, AcpConfigValue, AcpContentBlock, AcpServerStatus,
@@ -149,10 +148,16 @@ pub async fn acp_run_prompt(
         }
     }
 
+    let shell_config = ctx
+        .tool_registry
+        .shell_config()
+        .map(|config| (*config).clone())
+        .unwrap_or_default();
     let host = Arc::new(wf_tools::acp::host::ToolAcpHost::new(
         tool_ctx,
         cwd.clone(),
-        CommandPolicy::from_config(&wf_shell::config::ShellToolConfig::default()),
+        shell_config,
+        Some(ctx.sandbox.clone()),
     ));
     let selection = match &request.session_id {
         Some(session_id) if request.load_session => AcpSessionSelection::Load {

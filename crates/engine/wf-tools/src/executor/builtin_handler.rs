@@ -33,6 +33,10 @@ pub struct BuiltinHandlerResources {
     /// Shared MCP connection manager, used to declare configured MCP
     /// servers to external agents by name.
     pub mcp_manager: Option<Arc<crate::mcp::connection::McpConnectionManager>>,
+    /// Runtime-resolved shell configuration for ACP host terminals.
+    pub shell_config: Option<Arc<wf_shell::config::ShellToolConfig>>,
+    /// Shared sandbox runtime for ACP host terminals.
+    pub sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
 }
 
 /// A single builtin tool handler. Implementations are stateless registries

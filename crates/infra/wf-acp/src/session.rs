@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -11,15 +12,15 @@ use tokio_util::sync::CancellationToken;
 use agent_client_protocol::v1::schema as v1;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::tool::acp_connection::{
-    AcpConfigOptionInfo, AcpConfigValue, AcpContentBlock, AcpMcpServerDecl, AcpSessionModeInfo,
-    AcpToolCallInfo, AcpUsageInfo,
+    AcpCapabilitySnapshot, AcpConfigOptionInfo, AcpConfigValue, AcpContentBlock, AcpMcpServerDecl,
+    AcpSessionModeInfo, AcpToolCallInfo, AcpUsageInfo,
 };
 
 use crate::capabilities::{config_options_from, current_mode_from_state, modes_from_state};
+use crate::connection::{ConnectionRuntime, SessionRoute, SessionState, TurnBinding};
 use crate::error::{AcpError, AcpResult};
 use crate::host::AcpHost;
 use crate::mapping::TurnFold;
-use std::sync::Arc;
 
 /// How a prompt turn reaches its ACP session.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +73,7 @@ pub struct AcpPromptRequest {
 pub struct AcpPromptOutcome {
     pub session_id: String,
     /// Wire stop-reason word: end_turn, max_tokens, max_turn_requests,
-    /// refusal, cancelled.
+    /// refusal. A cancelled turn is returned as an error instead.
     pub stop_reason: String,
     pub text: String,
     pub thought_text: String,
@@ -85,6 +86,11 @@ pub struct AcpPromptOutcome {
     pub current_mode: Option<String>,
     pub config_options: Vec<AcpConfigOptionInfo>,
     pub raw_updates: Vec<serde_json::Value>,
+    /// True when the raw update trace hit its retention ceiling.
+    pub raw_updates_truncated: bool,
+    /// Request surfaces that were skipped or refused because the agent did
+    /// not advertise the capability.
+    pub capability_gaps: Vec<String>,
 }
 
 fn fold_lock(fold: &Arc<std::sync::Mutex<TurnFold>>) -> std::sync::MutexGuard<'_, TurnFold> {
@@ -107,7 +113,7 @@ fn stop_reason_word(reason: &v1::StopReason) -> String {
 
 fn check_content_gates(
     blocks: &[AcpContentBlock],
-    snapshot: &wf_types::tool::acp_connection::AcpCapabilitySnapshot,
+    snapshot: &AcpCapabilitySnapshot,
 ) -> AcpResult<()> {
     for block in blocks {
         match block {
@@ -179,14 +185,20 @@ fn to_wire_block(block: &AcpContentBlock) -> v1::ContentBlock {
     }
 }
 
-fn to_initial_option(selection: &AcpConfigOptionSelection) -> v1::InitialSessionConfigOption {
-    let value = match &selection.value {
+fn to_wire_option_value(value: &AcpConfigValue) -> v1::SessionConfigOptionValue {
+    match value {
         AcpConfigValue::Bool(flag) => v1::SessionConfigOptionValue::boolean(*flag),
         AcpConfigValue::Id(id) => {
             v1::SessionConfigOptionValue::value_id(v1::SessionConfigValueId::new(id.clone()))
         }
-    };
-    v1::InitialSessionConfigOption::new(selection.config_id.clone(), value)
+    }
+}
+
+fn to_initial_option(selection: &AcpConfigOptionSelection) -> v1::InitialSessionConfigOption {
+    v1::InitialSessionConfigOption::new(
+        selection.config_id.clone(),
+        to_wire_option_value(&selection.value),
+    )
 }
 
 fn merged_config_options(
@@ -255,6 +267,81 @@ fn to_wire_mcp_server(decl: &AcpMcpServerDecl) -> v1::McpServer {
     }
 }
 
+/// Owns one turn's route reference, serial prompt lock, and binding. Drop
+/// clears only this turn's binding and releases the route reference.
+struct TurnLease {
+    runtime: Arc<ConnectionRuntime>,
+    session_id: String,
+    route: Arc<SessionRoute>,
+    binding: Arc<TurnBinding>,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl TurnLease {
+    async fn acquire(
+        runtime: Arc<ConnectionRuntime>,
+        session_id: &str,
+        host: Arc<dyn AcpHost>,
+        events: Option<mpsc::UnboundedSender<ExecutionStreamEvent>>,
+        cancel: CancellationToken,
+    ) -> AcpResult<Self> {
+        let route = runtime.acquire_route(session_id);
+        let guard = route.prompt_lock.clone().lock_owned().await;
+        if route.is_closed() {
+            drop(guard);
+            runtime.release_route(session_id, &route);
+            return Err(AcpError::Cancelled(format!(
+                "ACP session route '{session_id}' closed while waiting for its turn lock"
+            )));
+        }
+        let binding = Arc::new(TurnBinding {
+            host,
+            events,
+            fold: Arc::new(std::sync::Mutex::new(TurnFold::default())),
+            cancel,
+        });
+        route.set_binding(binding.clone());
+        Ok(Self {
+            runtime,
+            session_id: session_id.to_string(),
+            route,
+            binding,
+            guard: Some(guard),
+        })
+    }
+
+    fn fold(&self) -> &Arc<std::sync::Mutex<TurnFold>> {
+        &self.binding.fold
+    }
+}
+
+impl Drop for TurnLease {
+    fn drop(&mut self) {
+        self.route.clear_binding(&self.binding);
+        drop(self.guard.take());
+        self.runtime.release_route(&self.session_id, &self.route);
+    }
+}
+
+fn state_from_negotiated(
+    modes: &[AcpSessionModeInfo],
+    current_mode: &Option<String>,
+    config_options: &[AcpConfigOptionInfo],
+    selections: &[AcpConfigOptionSelection],
+) -> SessionState {
+    let mut applied_configs = HashMap::new();
+    for selection in selections {
+        applied_configs.insert(selection.config_id.clone(), selection.value.clone());
+    }
+    SessionState {
+        known: true,
+        modes: modes.to_vec(),
+        current_mode: current_mode.clone(),
+        config_options: config_options.to_vec(),
+        applied_configs,
+    }
+}
+
 impl crate::connection::AcpConnectionManager {
     /// Run one prompt turn against the named agent.
     pub async fn run_prompt(&self, request: AcpPromptRequest) -> AcpResult<AcpPromptOutcome> {
@@ -264,6 +351,9 @@ impl crate::connection::AcpConnectionManager {
         if config.is_disabled() {
             return Err(AcpError::Disabled(request.agent_id.clone()));
         }
+        // Mark the entry active before idle sweeping so its own long turn
+        // cannot be torn down by another agent's request.
+        let _turn_guard = self.begin_turn(&request.agent_id)?;
         self.disconnect_idle().await;
         let cx = self.ensure_connected(&request.agent_id).await?;
         let snapshot = self.snapshot(&request.agent_id).ok_or_else(|| {
@@ -281,10 +371,30 @@ impl crate::connection::AcpConnectionManager {
             .clone()
             .unwrap_or_default();
         let selections = merged_config_options(&defaults, &request.config_options);
+        if !selections.is_empty() && !snapshot.session_options {
+            return Err(AcpError::CapabilityUnavailable(format!(
+                "agent '{}' does not advertise session config options support",
+                request.agent_id
+            )));
+        }
         let initial_options: Vec<v1::InitialSessionConfigOption> =
             selections.iter().map(to_initial_option).collect();
-        let wire_mcp: Vec<v1::McpServer> =
-            request.mcp_servers.iter().map(to_wire_mcp_server).collect();
+
+        let mut capability_gaps: Vec<String> = Vec::new();
+        let mut wire_mcp: Vec<v1::McpServer> = Vec::new();
+        for decl in &request.mcp_servers {
+            match decl {
+                AcpMcpServerDecl::Http { name, .. } if !snapshot.mcp_http => {
+                    let gap = format!(
+                        "mcp server '{name}' (http) skipped: agent '{}' does not advertise mcp http support",
+                        request.agent_id
+                    );
+                    tracing::warn!(agent = %request.agent_id, "{gap}");
+                    capability_gaps.push(gap);
+                }
+                _ => wire_mcp.push(to_wire_mcp_server(decl)),
+            }
+        }
 
         let system_prompt = match &request.system_prompt {
             Some(text) if !text.is_empty() => {
@@ -301,11 +411,11 @@ impl crate::connection::AcpConnectionManager {
         };
 
         let mut history_text = String::new();
-        let mut modes: Vec<AcpSessionModeInfo> = Vec::new();
-        let mut current_mode: Option<String> = None;
-        let mut config_options: Vec<AcpConfigOptionInfo> = Vec::new();
+        let session_id: String;
+        let lease: TurnLease;
+        let turn_cancel = CancellationToken::new();
 
-        let session_id: String = match &request.session {
+        match &request.session {
             AcpSessionSelection::New => {
                 let mut new_request = v1::NewSessionRequest::new(request.cwd.clone());
                 if !wire_mcp.is_empty() {
@@ -322,31 +432,46 @@ impl crate::connection::AcpConnectionManager {
                     .block_task()
                     .await
                     .map_err(AcpError::from)?;
-                modes = modes_from_state(&response.modes);
-                current_mode = current_mode_from_state(&response.modes);
-                config_options = config_options_from(&response.config_options);
-                response.session_id.0.to_string()
+                let modes = modes_from_state(&response.modes);
+                let current_mode = current_mode_from_state(&response.modes);
+                let config_options = config_options_from(&response.config_options);
+                session_id = response.session_id.0.to_string();
+                lease = TurnLease::acquire(
+                    runtime,
+                    &session_id,
+                    request.host.clone(),
+                    request.events.clone(),
+                    turn_cancel.clone(),
+                )
+                .await?;
+                lease.route.set_session_state(state_from_negotiated(
+                    &modes,
+                    &current_mode,
+                    &config_options,
+                    &selections,
+                ));
             }
-            AcpSessionSelection::Load { session_id } => {
+            AcpSessionSelection::Load {
+                session_id: requested_id,
+            } => {
                 if !snapshot.supports_load_session {
                     return Err(AcpError::CapabilityUnavailable(format!(
                         "agent '{}' does not advertise loadSession support",
                         request.agent_id
                     )));
                 }
-                // Register the route before the request so replay updates
-                // fold into the turn accumulator instead of being dropped.
-                let route = runtime
-                    .register_route(
-                        session_id.clone(),
-                        request.host.clone(),
-                        request.events.clone(),
-                    )
-                    .await;
-                fold_lock(&route.fold).reset();
-                *lock_token(&route.turn_cancel) = CancellationToken::new();
+                // Bind the turn before the request so replay updates fold
+                // into this turn's accumulator instead of being dropped.
+                lease = TurnLease::acquire(
+                    runtime,
+                    requested_id,
+                    request.host.clone(),
+                    request.events.clone(),
+                    turn_cancel.clone(),
+                )
+                .await?;
                 let mut load_request =
-                    v1::LoadSessionRequest::new(session_id.clone(), request.cwd.clone());
+                    v1::LoadSessionRequest::new(requested_id.clone(), request.cwd.clone());
                 if !wire_mcp.is_empty() {
                     load_request = load_request.mcp_servers(wire_mcp.clone());
                 }
@@ -361,52 +486,171 @@ impl crate::connection::AcpConnectionManager {
                     .block_task()
                     .await
                     .map_err(AcpError::from)?;
-                modes = modes_from_state(&response.modes);
-                current_mode = current_mode_from_state(&response.modes);
-                config_options = config_options_from(&response.config_options);
-                let fold = fold_lock(&route.fold);
-                history_text = fold.user_text.clone();
-                if !fold.text.is_empty() {
-                    if !history_text.is_empty() {
-                        history_text.push('\n');
+                let modes = modes_from_state(&response.modes);
+                let current_mode = current_mode_from_state(&response.modes);
+                let config_options = config_options_from(&response.config_options);
+                {
+                    let fold = fold_lock(lease.fold());
+                    history_text = fold.user_text.clone();
+                    if !fold.text.is_empty() {
+                        if !history_text.is_empty() {
+                            history_text.push('\n');
+                        }
+                        history_text.push_str(&fold.text);
                     }
-                    history_text.push_str(&fold.text);
                 }
-                drop(fold);
-                fold_lock(&route.fold).reset();
-                session_id.clone()
+                fold_lock(lease.fold()).reset();
+                lease.route.set_session_state(state_from_negotiated(
+                    &modes,
+                    &current_mode,
+                    &config_options,
+                    &selections,
+                ));
+                session_id = requested_id.clone();
             }
-            AcpSessionSelection::Existing { session_id } => session_id.clone(),
-        };
+            AcpSessionSelection::Existing {
+                session_id: requested_id,
+            } => {
+                lease = TurnLease::acquire(
+                    runtime,
+                    requested_id,
+                    request.host.clone(),
+                    request.events.clone(),
+                    turn_cancel.clone(),
+                )
+                .await?;
+                session_id = requested_id.clone();
+            }
+        }
 
-        let route = runtime
-            .register_route(
-                session_id.clone(),
-                request.host.clone(),
-                request.events.clone(),
-            )
-            .await;
-        let _prompt_guard = route.prompt_lock.lock().await;
-        fold_lock(&route.fold).reset();
-        let turn_cancel = CancellationToken::new();
-        *lock_token(&route.turn_cancel) = turn_cancel.clone();
-
-        // Apply a requested mode (explicit, else the entry default) when
-        // it differs from the mode the agent applied at setup.
+        // Apply a requested mode only when the target differs from the
+        // session's known current mode and the agent offers it.
         let desired_mode = request
             .mode
             .clone()
             .or_else(|| config.base().default_mode.clone());
+        let explicit_mode = request.mode.is_some();
         if let Some(mode_id) = desired_mode {
-            if current_mode.as_deref() != Some(mode_id.as_str()) {
-                cx.send_request(v1::SetSessionModeRequest::new(
+            let state = lease.route.session_state();
+            if state.current_mode.as_deref() != Some(mode_id.as_str()) {
+                let offered = if !state.known {
+                    None
+                } else {
+                    Some(state.modes.iter().any(|mode| mode.id == mode_id))
+                };
+                match offered {
+                    Some(false) => {
+                        if explicit_mode {
+                            return Err(AcpError::CapabilityUnavailable(format!(
+                                "agent '{}' does not offer session mode '{mode_id}'",
+                                request.agent_id
+                            )));
+                        }
+                        tracing::warn!(
+                            agent = %request.agent_id,
+                            mode = %mode_id,
+                            "configured default mode is not offered by the agent; skipped"
+                        );
+                        capability_gaps.push(format!(
+                            "default session mode '{mode_id}' skipped: agent '{}' does not offer it",
+                            request.agent_id
+                        ));
+                    }
+                    _ => {
+                        match cx
+                            .send_request(v1::SetSessionModeRequest::new(
+                                v1::SessionId::new(session_id.clone()),
+                                v1::SessionModeId::new(mode_id.clone()),
+                            ))
+                            .block_task()
+                            .await
+                        {
+                            Ok(_) => {
+                                lease.route.update_session_state(|state| {
+                                    state.current_mode = Some(mode_id.clone());
+                                });
+                            }
+                            Err(error) => {
+                                if explicit_mode {
+                                    return Err(AcpError::CapabilityUnavailable(format!(
+                                        "failed to apply session mode '{mode_id}': {error}"
+                                    )));
+                                }
+                                tracing::warn!(
+                                    agent = %request.agent_id,
+                                    mode = %mode_id,
+                                    error = %error,
+                                    "configured default mode could not be applied; skipped"
+                                );
+                                capability_gaps.push(format!(
+                                    "default session mode '{mode_id}' skipped: {error}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Existing sessions receive explicit/default config selections via
+        // SetSessionConfigOption; selections already applied to the session
+        // are skipped instead of re-sent every turn.
+        for selection in &selections {
+            let explicit = request
+                .config_options
+                .iter()
+                .any(|item| item.config_id == selection.config_id);
+            let state = lease.route.session_state();
+            if state.applied_configs.get(&selection.config_id) == Some(&selection.value) {
+                continue;
+            }
+            if state.known
+                && !state.config_options.is_empty()
+                && !state
+                    .config_options
+                    .iter()
+                    .any(|option| option.id == selection.config_id)
+                && explicit
+            {
+                return Err(AcpError::CapabilityUnavailable(format!(
+                    "agent '{}' does not offer session config option '{}'",
+                    request.agent_id, selection.config_id
+                )));
+            }
+            match cx
+                .send_request(v1::SetSessionConfigOptionRequest::new(
                     v1::SessionId::new(session_id.clone()),
-                    v1::SessionModeId::new(mode_id.clone()),
+                    v1::SessionConfigId::new(selection.config_id.clone()),
+                    to_wire_option_value(&selection.value),
                 ))
                 .block_task()
                 .await
-                .map_err(AcpError::from)?;
-                current_mode = Some(mode_id);
+            {
+                Ok(_) => {
+                    lease.route.update_session_state(|state| {
+                        state
+                            .applied_configs
+                            .insert(selection.config_id.clone(), selection.value.clone());
+                    });
+                }
+                Err(error) => {
+                    if explicit {
+                        return Err(AcpError::CapabilityUnavailable(format!(
+                            "failed to set session config option '{}': {error}",
+                            selection.config_id
+                        )));
+                    }
+                    tracing::warn!(
+                        agent = %request.agent_id,
+                        config_id = %selection.config_id,
+                        error = %error,
+                        "configured default session option could not be applied; skipped"
+                    );
+                    capability_gaps.push(format!(
+                        "default session config option '{}' skipped: {error}",
+                        selection.config_id
+                    ));
+                }
             }
         }
 
@@ -415,6 +659,7 @@ impl crate::connection::AcpConnectionManager {
         let prompt_future = cx.send_request(prompt_request).block_task();
         let cancel_token = request.cancellation.clone();
         let timeout = request.timeout;
+        let route_cancel = turn_cancel.clone();
 
         let outcome_result: Result<v1::PromptResponse, AcpError> = tokio::select! {
             biased;
@@ -431,30 +676,56 @@ impl crate::connection::AcpConnectionManager {
                 turn_cancel.cancel();
                 let _ = cx.send_notification(v1::CancelNotification::new(session_id.clone()));
                 Err(AcpError::Timeout(format!(
-                    "prompt turn for agent '{}' exceeded its deadline",
+                    "prompt turn for agent '{}' exceeded its deadline (session id not retained)",
+                    request.agent_id
+                )))
+            }
+            _ = route_cancel.cancelled() => {
+                Err(AcpError::Cancelled(format!(
+                    "prompt turn for agent '{}' interrupted because its connection route closed",
                     request.agent_id
                 )))
             }
         };
 
-        self.touch(&request.agent_id);
-        // The turn's event sender belongs to this prompt call; releasing
-        // it closes the caller's forwarding channel deterministically.
-        {
-            let mut events = match route.events.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *events = None;
-        }
-        let fold = fold_lock(&route.fold);
-        let stop_reason = match &outcome_result {
-            Ok(response) => stop_reason_word(&response.stop_reason),
-            Err(AcpError::Cancelled(_)) => "cancelled".to_string(),
-            Err(error) => return Err(clone_error(error)),
+        let wire_stop = match &outcome_result {
+            Ok(response) => Some(stop_reason_word(&response.stop_reason)),
+            Err(_) => None,
         };
+        let cancelled = matches!(&outcome_result, Err(AcpError::Cancelled(_)))
+            || wire_stop.as_deref() == Some("cancelled");
+        let mut final_events = Vec::new();
+        {
+            let mut fold = fold_lock(lease.fold());
+            fold.finalize_pending(&mut final_events, cancelled);
+        }
+        if let Some(sender) = &lease.binding.events {
+            for event in final_events {
+                let _ = sender.send(event);
+            }
+        }
+
+        let response = match outcome_result {
+            Ok(response) => response,
+            Err(error) => return Err(error),
+        };
+        let stop_reason = stop_reason_word(&response.stop_reason);
+        if stop_reason == "cancelled" {
+            return Err(AcpError::Cancelled(format!(
+                "prompt turn for agent '{}' ended cancelled",
+                request.agent_id
+            )));
+        }
+
+        let state = lease.route.session_state();
+        let (modes, current_mode, config_options) = if state.known {
+            (state.modes, state.current_mode, state.config_options)
+        } else {
+            (Vec::new(), None, Vec::new())
+        };
+        let fold = fold_lock(lease.fold());
         Ok(AcpPromptOutcome {
-            session_id: session_id.clone(),
+            session_id,
             stop_reason,
             text: fold.text.clone(),
             thought_text: fold.thought_text.clone(),
@@ -465,6 +736,8 @@ impl crate::connection::AcpConnectionManager {
             current_mode,
             config_options,
             raw_updates: fold.raw_updates.clone(),
+            raw_updates_truncated: fold.raw_updates_truncated,
+            capability_gaps,
         })
     }
 
@@ -480,7 +753,8 @@ impl crate::connection::AcpConnectionManager {
         Ok(())
     }
 
-    /// Switch the mode of a routed session.
+    /// Switch the mode of a routed session, skipping no-op switches and
+    /// rejecting modes the session's negotiated state does not offer.
     pub async fn set_session_mode(
         &self,
         agent_id: &str,
@@ -488,6 +762,20 @@ impl crate::connection::AcpConnectionManager {
         mode_id: &str,
     ) -> AcpResult<()> {
         let cx = self.ensure_connected(agent_id).await?;
+        let route = self.runtime(agent_id)?.route(session_id);
+        if let Some(route) = &route {
+            let state = route.session_state();
+            if state.known {
+                if state.current_mode.as_deref() == Some(mode_id) {
+                    return Ok(());
+                }
+                if state.modes.iter().all(|mode| mode.id != mode_id) {
+                    return Err(AcpError::CapabilityUnavailable(format!(
+                        "agent '{agent_id}' does not offer session mode '{mode_id}'"
+                    )));
+                }
+            }
+        }
         cx.send_request(v1::SetSessionModeRequest::new(
             v1::SessionId::new(session_id.to_string()),
             v1::SessionModeId::new(mode_id.to_string()),
@@ -495,6 +783,11 @@ impl crate::connection::AcpConnectionManager {
         .block_task()
         .await
         .map_err(AcpError::from)?;
+        if let Some(route) = route {
+            route.update_session_state(|state| {
+                state.current_mode = Some(mode_id.to_string());
+            });
+        }
         Ok(())
     }
 
@@ -507,45 +800,42 @@ impl crate::connection::AcpConnectionManager {
         value: &AcpConfigValue,
     ) -> AcpResult<()> {
         let cx = self.ensure_connected(agent_id).await?;
-        let wire_value = match value {
-            AcpConfigValue::Bool(flag) => v1::SessionConfigOptionValue::boolean(*flag),
-            AcpConfigValue::Id(id) => {
-                v1::SessionConfigOptionValue::value_id(v1::SessionConfigValueId::new(id.clone()))
+        let route = self.runtime(agent_id)?.route(session_id);
+        if let Some(route) = &route {
+            let state = route.session_state();
+            if state.known
+                && state.applied_configs.get(config_id) == Some(value)
+            {
+                return Ok(());
             }
-        };
+            if state.known
+                && !state.config_options.is_empty()
+                && state
+                    .config_options
+                    .iter()
+                    .all(|option| option.id != config_id)
+            {
+                return Err(AcpError::CapabilityUnavailable(format!(
+                    "agent '{agent_id}' does not offer session config option '{config_id}'"
+                )));
+            }
+        }
         cx.send_request(v1::SetSessionConfigOptionRequest::new(
             v1::SessionId::new(session_id.to_string()),
             v1::SessionConfigId::new(config_id.to_string()),
-            wire_value,
+            to_wire_option_value(value),
         ))
         .block_task()
         .await
         .map_err(AcpError::from)?;
-        Ok(())
-    }
-}
-
-fn lock_token(
-    mutex: &std::sync::Mutex<CancellationToken>,
-) -> std::sync::MutexGuard<'_, CancellationToken> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-fn clone_error(error: &AcpError) -> AcpError {
-    match error {
-        AcpError::NotConfigured(id) => AcpError::NotConfigured(id.clone()),
-        AcpError::Disabled(id) => AcpError::Disabled(id.clone()),
-        AcpError::Timeout(message) => AcpError::Timeout(message.clone()),
-        AcpError::Cancelled(message) => AcpError::Cancelled(message.clone()),
-        AcpError::CapabilityUnavailable(message) => {
-            AcpError::CapabilityUnavailable(message.clone())
+        if let Some(route) = route {
+            route.update_session_state(|state| {
+                state
+                    .applied_configs
+                    .insert(config_id.to_string(), value.clone());
+            });
         }
-        AcpError::Protocol(message) => AcpError::Protocol(message.clone()),
-        AcpError::Connection(message) => AcpError::Connection(message.clone()),
-        AcpError::Host(message) => AcpError::Host(message.clone()),
+        Ok(())
     }
 }
 

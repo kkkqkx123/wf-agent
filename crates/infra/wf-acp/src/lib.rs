@@ -11,7 +11,7 @@ pub mod mapping;
 pub mod process;
 pub mod session;
 
-pub use connection::AcpConnectionManager;
+pub use connection::{AcpClientCapabilities, AcpConnectionManager};
 pub use error::{AcpError, AcpResult};
 pub use host::{
     AcpHost, AcpPermissionDecision, AcpPermissionOptionInfo, AcpPermissionRequest,

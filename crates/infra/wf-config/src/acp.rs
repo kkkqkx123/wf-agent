@@ -11,7 +11,7 @@ use crate::layout;
 use crate::loader;
 use wf_types::tool::acp_connection::{AcpAgentConfig, AcpSettings};
 
-pub const DEFAULT_ACP_SETTINGS_FILE: &str = "acp-settings.json";
+pub const DEFAULT_ACP_SETTINGS_FILE: &str = layout::settings_file::ACP;
 
 /// Global settings file: `{settings_dir}/acp-settings.json`.
 pub fn get_global_acp_settings_path(settings_dir: &Path) -> PathBuf {
@@ -20,7 +20,9 @@ pub fn get_global_acp_settings_path(settings_dir: &Path) -> PathBuf {
 
 /// Project-specific file: `{project_root}/.wf/acp.json` (highest precedence).
 pub fn get_project_acp_path(project_root: &Path) -> PathBuf {
-    project_root.join(layout::PROJECT_WF_DIR).join("acp.json")
+    project_root
+        .join(layout::PROJECT_WF_DIR)
+        .join(layout::PROJECT_ACP_FILE)
 }
 
 /// Load a single ACP settings file.

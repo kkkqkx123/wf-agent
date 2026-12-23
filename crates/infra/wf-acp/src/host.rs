@@ -33,6 +33,9 @@ pub struct AcpPermissionRequest {
     pub raw_input: Option<serde_json::Value>,
     pub locations: Vec<PathBuf>,
     pub options: Vec<AcpPermissionOptionInfo>,
+    /// Side-effect trust declared by the agent entry; `Unknown` is the
+    /// fail-safe default and forbids automatic approval.
+    pub trust: wf_types::tool::acp_connection::AcpSideEffectTrust,
 }
 
 impl AcpPermissionRequest {

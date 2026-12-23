@@ -35,6 +35,8 @@ pub struct ToolRegistry {
     skill_loader: Arc<std::sync::Mutex<Option<Arc<crate::skill::SkillLoader>>>>,
     mcp_manager: Arc<std::sync::Mutex<Option<Arc<McpConnectionManager>>>>,
     acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>>,
+    shell_config: Arc<std::sync::Mutex<Option<Arc<wf_shell::config::ShellToolConfig>>>>,
+    sandbox: Arc<std::sync::Mutex<Option<Arc<wf_sandbox::SandboxRuntime>>>>,
     tool_metrics: Arc<std::sync::Mutex<Option<Arc<wf_metrics::ToolMetricsCollector>>>>,
 }
 
@@ -55,6 +57,10 @@ impl ToolRegistry {
             Arc::new(std::sync::Mutex::new(None));
         let acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>> =
             Arc::new(std::sync::Mutex::new(None));
+        let shell_config: Arc<std::sync::Mutex<Option<Arc<wf_shell::config::ShellToolConfig>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let sandbox: Arc<std::sync::Mutex<Option<Arc<wf_sandbox::SandboxRuntime>>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let builtin_handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>> =
             Arc::new(DashMap::new());
         register_default_builtin_handlers(&builtin_handlers);
@@ -69,6 +75,8 @@ impl ToolRegistry {
             skill_loader,
             mcp_manager,
             acp_manager,
+            shell_config,
+            sandbox,
             tool_metrics: Arc::new(std::sync::Mutex::new(None)),
         };
         registry.register_defaults_shared(sl_handlers, sl_async_handlers, sf_factories);
@@ -160,6 +168,25 @@ impl ToolRegistry {
         wf_common::lock::lock_ok(self.acp_manager.lock()).clone()
     }
 
+    /// Inject the runtime-resolved shell configuration shared with ACP
+    /// host constructions.
+    pub fn set_shell_config(&self, config: Arc<wf_shell::config::ShellToolConfig>) {
+        *wf_common::lock::lock_ok(self.shell_config.lock()) = Some(config);
+    }
+
+    pub fn shell_config(&self) -> Option<Arc<wf_shell::config::ShellToolConfig>> {
+        wf_common::lock::lock_ok(self.shell_config.lock()).clone()
+    }
+
+    /// Inject the shared sandbox runtime used by ACP host terminals.
+    pub fn set_sandbox(&self, runtime: Arc<wf_sandbox::SandboxRuntime>) {
+        *wf_common::lock::lock_ok(self.sandbox.lock()) = Some(runtime);
+    }
+
+    pub fn sandbox(&self) -> Option<Arc<wf_sandbox::SandboxRuntime>> {
+        wf_common::lock::lock_ok(self.sandbox.lock()).clone()
+    }
+
     /// Attach the unified tool metrics collector. Executions record call
     /// start, completion and error into it; absent collectors add zero
     /// overhead and keep every non-metrics path unchanged.
@@ -204,6 +231,8 @@ impl ToolRegistry {
         let builtin_handlers = self.builtin_handlers.clone();
         let acp_manager = self.acp_manager.clone();
         let mcp_manager_slot = self.mcp_manager.clone();
+        let shell_config = self.shell_config.clone();
+        let sandbox = self.sandbox.clone();
         self.register_executor(
             ToolType::BuiltIn,
             Arc::new(move |_tool| {
@@ -211,10 +240,14 @@ impl ToolRegistry {
                 let loader = wf_common::lock::lock_ok(skill_loader.lock()).clone();
                 let acp = wf_common::lock::lock_ok(acp_manager.lock()).clone();
                 let mcp = wf_common::lock::lock_ok(mcp_manager_slot.lock()).clone();
+                let shell = wf_common::lock::lock_ok(shell_config.lock()).clone();
+                let sandbox = wf_common::lock::lock_ok(sandbox.lock()).clone();
                 Ok(Arc::new(
                     BuiltinExecutor::new_shared(builtin_handlers.clone(), cb, loader)
                         .with_acp_manager(acp)
-                        .with_mcp_manager(mcp),
+                        .with_mcp_manager(mcp)
+                        .with_shell_config(shell)
+                        .with_sandbox(sandbox),
                 ))
             }),
         );

@@ -371,7 +371,7 @@ impl FsToolHandlers {
 }
 
 /// Report a precise file change through the CheckpointSession.
-pub(super) fn notify_precise(
+pub(crate) fn notify_precise(
     ctx: &ToolExecutionContext,
     path: &Path,
     op: wf_types::effect::FileOperation,

@@ -8,6 +8,11 @@ use std::collections::{HashMap, HashSet};
 use wf_types::events::{BaseEvent, EventType, ExecutionStreamEvent};
 use wf_types::tool::acp_connection::{AcpToolCallInfo, AcpUsageInfo};
 
+/// Upper bound on raw wire updates retained per turn. Updates past the
+/// ceiling are dropped from the raw trace and the truncation flag is set
+/// so consumers can tell a complete trace from a bounded one.
+pub const MAX_RAW_UPDATES: usize = 256;
+
 /// Accumulates one prompt turn (or one load replay) for a session.
 #[derive(Debug, Default)]
 pub struct TurnFold {
@@ -20,9 +25,10 @@ pub struct TurnFold {
     ended_tools: HashSet<String>,
     seen_subagents: HashSet<String>,
     pub usage: Option<AcpUsageInfo>,
-    /// Every update received, in wire form, including variants with no
-    /// dedicated wf event.
+    /// Every update received up to `MAX_RAW_UPDATES`, in wire form,
+    /// including variants with no dedicated wf event.
     pub raw_updates: Vec<Value>,
+    pub raw_updates_truncated: bool,
 }
 
 impl TurnFold {
@@ -36,6 +42,35 @@ impl TurnFold {
             .filter_map(|id| self.tools.get(id))
             .cloned()
             .collect()
+    }
+
+    /// Close tool calls that are still pending or in progress when the
+    /// turn ends. Emits one terminal event per unfinished call so event
+    /// consumers never see a `ToolStart` without a matching `ToolEnd`.
+    pub fn finalize_pending(&mut self, out: &mut Vec<ExecutionStreamEvent>, cancelled: bool) {
+        let ids: Vec<String> = self.tool_order.clone();
+        for id in ids {
+            let Some(info) = self.tools.get_mut(&id) else {
+                continue;
+            };
+            if self.ended_tools.contains(&id) {
+                continue;
+            }
+            info.status = if cancelled {
+                "cancelled".to_string()
+            } else {
+                "failed".to_string()
+            };
+            if info.result_text.is_empty() {
+                info.result_text = if cancelled {
+                    "tool call cancelled before completion".to_string()
+                } else {
+                    "tool call did not complete before the turn ended".to_string()
+                };
+            }
+            let info = info.clone();
+            emit_tool_end(self, &info, out);
+        }
     }
 }
 
@@ -136,7 +171,11 @@ pub fn apply_update(
     out: &mut Vec<ExecutionStreamEvent>,
 ) {
     let raw = serde_json::to_value(update).unwrap_or(Value::Null);
-    fold.raw_updates.push(raw.clone());
+    if fold.raw_updates.len() < MAX_RAW_UPDATES {
+        fold.raw_updates.push(raw.clone());
+    } else {
+        fold.raw_updates_truncated = true;
+    }
 
     match update {
         v1::SessionUpdate::AgentMessageChunk(chunk) => {
@@ -163,10 +202,11 @@ pub fn apply_update(
             apply_tool_call_update(fold, update, out);
         }
         v1::SessionUpdate::UsageUpdate(usage) => {
-            // Stable v1 usage_update carries context occupancy and cost;
-            // per-call token counts live behind an unstable feature and
-            // are not read here, so no Usage event is synthesized from
-            // occupancy numbers that are not token counts.
+            // Usage event policy for stable v1: usage_update carries context
+            // occupancy and cost only; per-call token counts live behind an
+            // unstable feature and are not read here. This layer therefore
+            // never fabricates a token-count Usage event; the values stay on
+            // the turn fold and in the raw update trace.
             let mut info = fold.usage.clone().unwrap_or_default();
             info.context_used = Some(usage.used);
             info.context_size = Some(usage.size);
@@ -207,17 +247,18 @@ fn emit_tool_end(fold: &mut TurnFold, info: &AcpToolCallInfo, out: &mut Vec<Exec
     } else {
         info.result_text.clone()
     };
+    let error_code = match info.status.as_str() {
+        "completed" => None,
+        "cancelled" => Some("external_tool_cancelled".to_string()),
+        _ => Some("external_tool_failed".to_string()),
+    };
     out.push(ExecutionStreamEvent::ToolEnd {
         tool_call_id: info.tool_call_id.clone(),
         tool_name: info.name.clone().unwrap_or_else(|| info.title.clone()),
         success,
         result: result.clone(),
         error: if success { None } else { Some(result) },
-        error_code: if success {
-            None
-        } else {
-            Some("external_tool_failed".to_string())
-        },
+        error_code,
         display: None,
         background: None,
     });
@@ -420,5 +461,53 @@ mod tests {
         assert!(matches!(events[0], ExecutionStreamEvent::LlmDelta { .. }));
         assert!(matches!(events[1], ExecutionStreamEvent::ToolStart { .. }));
         assert!(matches!(events[2], ExecutionStreamEvent::ToolEnd { .. }));
+    }
+
+    #[test]
+    fn finalizes_unfinished_tool_calls() {
+        let mut fold = TurnFold::default();
+        let mut events = Vec::new();
+        apply_update(
+            &mut fold,
+            &v1::SessionUpdate::ToolCall(
+                v1::ToolCall::new("c1", "Run tests").status(v1::ToolCallStatus::InProgress),
+            ),
+            &mut events,
+        );
+        let mut final_events = Vec::new();
+        fold.finalize_pending(&mut final_events, true);
+        assert_eq!(fold.tools["c1"].status, "cancelled");
+        assert_eq!(final_events.len(), 1);
+        match &final_events[0] {
+            ExecutionStreamEvent::ToolEnd {
+                success,
+                error_code,
+                ..
+            } => {
+                assert!(!success);
+                assert_eq!(error_code.as_deref(), Some("external_tool_cancelled"));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        let mut second = Vec::new();
+        fold.finalize_pending(&mut second, true);
+        assert!(second.is_empty());
+    }
+
+    #[test]
+    fn caps_raw_update_trace() {
+        let mut fold = TurnFold::default();
+        let mut events = Vec::new();
+        for index in 0..(MAX_RAW_UPDATES + 2) {
+            apply_update(
+                &mut fold,
+                &v1::SessionUpdate::AgentMessageChunk(v1::ContentChunk::new(
+                    v1::ContentBlock::Text(v1::TextContent::new(format!("{index}"))),
+                )),
+                &mut events,
+            );
+        }
+        assert_eq!(fold.raw_updates.len(), MAX_RAW_UPDATES);
+        assert!(fold.raw_updates_truncated);
     }
 }

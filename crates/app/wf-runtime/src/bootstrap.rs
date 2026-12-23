@@ -1,4 +1,3 @@
-#[cfg(feature = "acp")]
 mod acp;
 mod api_context;
 mod browser;
@@ -24,7 +23,6 @@ mod tests;
 mod tool_registry;
 mod trigger;
 
-#[cfg(feature = "acp")]
 pub use acp::init_acp;
 pub use code_context::resolve_code_context_service;
 #[cfg(feature = "plugins")]

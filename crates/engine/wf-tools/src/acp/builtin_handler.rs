@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use wf_acp::session::{AcpConfigOptionSelection, AcpPromptRequest, AcpSessionSelection};
-use wf_shell::command_safety::CommandPolicy;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock, AcpMcpServerDecl};
 
@@ -94,7 +93,12 @@ fn outcome_value(outcome: &wf_acp::session::AcpPromptOutcome) -> Value {
             "result": tool.result_text,
         })).collect::<Vec<_>>(),
         "usage": outcome.usage,
+        "modes": outcome.modes,
         "current_mode": outcome.current_mode,
+        "config_options": outcome.config_options,
+        "raw_updates": outcome.raw_updates,
+        "raw_updates_truncated": outcome.raw_updates_truncated,
+        "capability_gaps": outcome.capability_gaps,
     })
 }
 
@@ -134,10 +138,16 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
         }
 
         let cwd = working_dir(context);
+        let shell_config = resources
+            .shell_config
+            .as_ref()
+            .map(|config| (**config).clone())
+            .unwrap_or_default();
         let host = Arc::new(ToolAcpHost::new(
             context.clone(),
             cwd.clone(),
-            CommandPolicy::from_config(&wf_shell::config::ShellToolConfig::default()),
+            shell_config,
+            resources.sandbox.clone(),
         ));
         let selection = session_selection(&params);
         let config_options: Vec<AcpConfigOptionSelection> = params
@@ -234,30 +244,36 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
             }));
         }
 
-        let outcome = manager
-            .run_prompt(request)
-            .await
-            .map_err(|error| match error {
-                wf_acp::AcpError::Cancelled(_) => ToolError::Cancelled {
-                    tool_id: "call_external_agent".to_string(),
-                },
-                other => ToolError::ExecutionError(format!(
-                    "external ACP agent '{}' failed: {other}",
-                    params.agent
-                )),
-            })?;
-
+        let result = manager.run_prompt(request).await;
+        let success = matches!(&result, Ok(outcome) if outcome.stop_reason == "end_turn");
         if let Some(tx) = &parent_tx {
             let _ = tx.send(ExecutionStreamEvent::SubAgentEnded {
                 id: format!("acp-{}", params.agent),
                 name: params.agent.clone(),
-                success: outcome.stop_reason == "end_turn",
+                success,
                 tool_call_id: parent_tool_call_id.clone(),
                 background: None,
             });
         }
-
-        Ok(outcome_value(&outcome))
+        let outcome = result.map_err(|error| match error {
+            wf_acp::AcpError::Cancelled(_) => ToolError::Cancelled {
+                tool_id: "call_external_agent".to_string(),
+            },
+            other => ToolError::ExecutionError(format!(
+                "external ACP agent '{}' failed: {other}",
+                params.agent
+            )),
+        })?;
+        match outcome.stop_reason.as_str() {
+            "end_turn" => Ok(outcome_value(&outcome)),
+            "cancelled" => Err(ToolError::Cancelled {
+                tool_id: "call_external_agent".to_string(),
+            }),
+            other => Err(ToolError::ExecutionError(format!(
+                "external ACP agent '{}' stopped with reason '{}'",
+                params.agent, other
+            ))),
+        }
     }
 }
 

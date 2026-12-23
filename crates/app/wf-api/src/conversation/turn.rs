@@ -24,6 +24,7 @@ use super::runtime::{self, InflightTurn, SessionRuntime};
 use super::{events, store};
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
+use crate::workflow::tool_approval_handler::{host_approval_options, InteractionApprovalHandler};
 
 /// Parameters of one turn.
 #[derive(Debug, Clone, Default)]
@@ -644,11 +645,56 @@ async fn generate_readonly_answer(
         return interrupted;
     }
 
+    // The read-only round executes tools through the same approval wiring as
+    // other paths: host policy plus the interaction handler when enabled,
+    // cancellation from the turn, and the session directory scope/checkpoint
+    // when the session is bound to one.
+    let options = host_approval_options(ctx);
+    let handler: Option<Arc<dyn wf_execution_shared::approval::ToolApprovalHandler>> = if ctx
+        .tool_approval
+        .as_ref()
+        .is_some_and(|config| config.enabled)
+    {
+        Some(Arc::new(InteractionApprovalHandler::new(
+            ctx,
+            turn_id.to_string(),
+        )))
+    } else {
+        None
+    };
+    let decider = wf_execution_shared::acp_permission_decider(Some(options), handler);
+    let mut tool_ctx =
+        wf_tools::executor::trait_def::ToolExecutionContext::new(turn_id.to_string())
+            .with_cancellation(Some(cancel.clone()))
+            .with_acp_permission_decider(decider);
+    if let Ok(Some(directory)) = store::session_directory(ctx, session_id).await {
+        let scope = wf_types::config::file_scope::ResolvedFileScope {
+            enabled: true,
+            read_prefixes: vec![directory.clone()],
+            write_prefixes: vec![directory.clone()],
+            checkpoint_prefixes: vec![directory.clone()],
+            untracked_write_prefixes: Vec::new(),
+            workdir: Some(directory),
+        };
+        tool_ctx = tool_ctx.with_file_scope(Some(scope.clone()));
+        if let Some(checkpoint_manager) = ctx.file_checkpoint_manager() {
+            if let Ok(session) = wf_checkpoint::CheckpointSession::new_with_scope(
+                checkpoint_manager.clone(),
+                turn_id,
+                None,
+                Some(scope),
+            ) {
+                tool_ctx = tool_ctx.with_checkpoint_session(Some(session));
+            }
+        }
+    }
+
     let outcome = match wf_chat::generate_readonly_turn(
         &ctx.llm_gateway,
         &ctx.tool_registry,
         prepared,
         allowed_tools,
+        Some(&tool_ctx),
         None,
         turn_id,
         Some(cancel.clone()),

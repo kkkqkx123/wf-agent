@@ -21,7 +21,6 @@ use crate::mode::detect_all;
 use crate::storage_manager::StorageManager;
 use crate::trigger_listener::TriggerExecutionRecorder;
 
-#[cfg(feature = "acp")]
 use super::acp::init_acp;
 use super::code_context::resolve_code_context_service;
 use super::config::{
@@ -224,17 +223,13 @@ impl Runtime {
 
         // ACP external agents: load merged settings (global + project) and
         // register entries; lazy agents connect on first use.
-        #[cfg(feature = "acp")]
         let acp_manager = init_acp(&config.acp).await;
-        #[cfg(feature = "acp")]
         if let Some(manager) = &acp_manager {
             info!(
                 "ACP manager initialized: {} agents registered",
                 manager.list_agent_ids().len()
             );
         }
-        #[cfg(not(feature = "acp"))]
-        let acp_manager: Option<Arc<wf_acp::AcpConnectionManager>> = None;
 
         // Shared event bus: shell event bridge depends on it, so it is
         // created before the tool registry.

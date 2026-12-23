@@ -12,12 +12,46 @@ use agent_client_protocol::{Agent, ByteStreams};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use wf_acp::host::AcpHost;
-use wf_acp::session::{AcpPromptRequest, AcpSessionSelection};
+use wf_acp::session::{AcpConfigOptionSelection, AcpPromptRequest, AcpSessionSelection};
 use wf_acp::AcpConnectionManager;
 use wf_types::tool::acp_connection::{
-    AcpAgentConfig, AcpContentBlock, AcpServerConfigBase, AcpStdioConfig,
+    AcpAgentConfig, AcpConfigValue, AcpContentBlock, AcpMcpServerDecl, AcpServerConfigBase,
+    AcpStdioConfig,
 };
+
+static MODE_CALLS: AtomicUsize = AtomicUsize::new(0);
+static CONFIG_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+fn session_modes() -> v1::SessionModeState {
+    v1::SessionModeState::new(
+        v1::SessionModeId::new("ask"),
+        vec![
+            v1::SessionMode::new(v1::SessionModeId::new("ask"), "Ask"),
+            v1::SessionMode::new(v1::SessionModeId::new("plan"), "Plan"),
+        ],
+    )
+}
+
+fn session_config_options() -> Vec<v1::SessionConfigOption> {
+    vec![v1::SessionConfigOption::select(
+        v1::SessionConfigId::new("model"),
+        "Model",
+        v1::SessionConfigValueId::new("slow"),
+        vec![
+            v1::SessionConfigSelectOption::new(
+                v1::SessionConfigValueId::new("slow"),
+                "Slow",
+            ),
+            v1::SessionConfigSelectOption::new(
+                v1::SessionConfigValueId::new("fast"),
+                "Fast",
+            ),
+        ],
+    )]
+}
 
 struct TestHost;
 
@@ -44,7 +78,14 @@ async fn run_fake_agent() {
             async |request: v1::InitializeRequest, responder, _cx| {
                 responder.respond(
                     v1::InitializeResponse::new(request.protocol_version)
-                        .agent_capabilities(v1::AgentCapabilities::new().load_session(true))
+                        .agent_capabilities(
+                            v1::AgentCapabilities::new()
+                                .load_session(true)
+                                .session_capabilities(
+                                    v1::SessionCapabilities::new()
+                                        .options(v1::SessionOptionsCapabilities::new()),
+                                ),
+                        )
                         .agent_info(v1::Implementation::new("fake-agent", "0.0.1")),
                 )
             },
@@ -52,9 +93,27 @@ async fn run_fake_agent() {
         )
         .on_receive_request(
             async |_request: v1::NewSessionRequest, responder, _cx| {
-                responder.respond(v1::NewSessionResponse::new(v1::SessionId::new(
-                    "fake-session-1",
-                )))
+                responder.respond(
+                    v1::NewSessionResponse::new(v1::SessionId::new("fake-session-1"))
+                        .modes(session_modes())
+                        .config_options(session_config_options()),
+                )
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async |_request: v1::SetSessionModeRequest, responder, _cx| {
+                MODE_CALLS.fetch_add(1, Ordering::SeqCst);
+                responder.respond(v1::SetSessionModeResponse::new())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async |_request: v1::SetSessionConfigOptionRequest, responder, _cx| {
+                CONFIG_CALLS.fetch_add(1, Ordering::SeqCst);
+                responder.respond(v1::SetSessionConfigOptionResponse::new(
+                    session_config_options(),
+                ))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -73,7 +132,20 @@ async fn run_fake_agent() {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
-                    let mut reply = format!("echo: {prompt_text}");
+                    let mut reply = format!(
+                        "echo: {prompt_text} | mode:{} config:{}",
+                        MODE_CALLS.load(Ordering::SeqCst),
+                        CONFIG_CALLS.load(Ordering::SeqCst)
+                    );
+                    if let Some(rest) = prompt_text.strip_prefix("sleep:") {
+                        let ms = rest.trim().parse::<u64>().unwrap_or(0);
+                        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                    }
+                    let stop_reason = if prompt_text.starts_with("refuse") {
+                        v1::StopReason::Refusal
+                    } else {
+                        v1::StopReason::EndTurn
+                    };
                     let probe_path = std::env::var("FAKE_AGENT_PROBE_FILE").unwrap_or_default();
                     if !probe_path.is_empty() {
                         match cx
@@ -99,7 +171,7 @@ async fn run_fake_agent() {
                             v1::ContentBlock::Text(v1::TextContent::new(reply)),
                         )),
                     ));
-                    let _ = responder.respond(v1::PromptResponse::new(v1::StopReason::EndTurn));
+                    let _ = responder.respond(v1::PromptResponse::new(stop_reason));
                 });
                 Ok::<(), agent_client_protocol::Error>(())
             },
@@ -129,7 +201,7 @@ async fn run_test() {
     std::fs::write(&probe_file, "hello-from-host").expect("write probe file");
 
     let exe = std::env::current_exe().expect("current exe path");
-    let manager = AcpConnectionManager::new();
+    let manager = Arc::new(AcpConnectionManager::new());
     manager
         .register(
             "fake",
@@ -190,6 +262,217 @@ async fn run_test() {
         outcome.text.contains("hello-from-host"),
         "fs reverse request did not round-trip: {}",
         outcome.text
+    );
+
+    let mode_new = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::New,
+            content: vec![AcpContentBlock::Text {
+                text: "mode".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+            system_prompt: None,
+            mode: Some("plan".to_string()),
+            config_options: Vec::new(),
+            mcp_servers: vec![AcpMcpServerDecl::Http {
+                name: "web".to_string(),
+                url: "http://127.0.0.1:9/mcp".to_string(),
+                headers: None,
+            }],
+        })
+        .await
+        .expect("new session with mode");
+    assert_eq!(mode_new.current_mode.as_deref(), Some("plan"));
+    assert_eq!(mode_new.modes.len(), 2);
+    assert!(
+        mode_new.text.contains("mode:1 config:0"),
+        "new session mode request count: {}",
+        mode_new.text
+    );
+    assert!(
+        mode_new
+            .capability_gaps
+            .iter()
+            .any(|gap| gap.contains("web") && gap.contains("http")),
+        "expected skipped mcp declaration gap, got {:?}",
+        mode_new.capability_gaps
+    );
+
+    // Existing continuation with the same mode must not resend SetSessionMode,
+    // and the explicit config option is sent once then remembered.
+    let existing_first = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::Existing {
+                session_id: "fake-session-1".to_string(),
+            },
+            content: vec![AcpContentBlock::Text {
+                text: "existing-one".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+            system_prompt: None,
+            mode: Some("plan".to_string()),
+            config_options: vec![AcpConfigOptionSelection {
+                config_id: "model".to_string(),
+                value: AcpConfigValue::Id("fast".to_string()),
+            }],
+            mcp_servers: Vec::new(),
+        })
+        .await
+        .expect("existing turn with mode and config");
+    assert!(
+        existing_first.text.contains("mode:1 config:1"),
+        "existing first call request counts: {}",
+        existing_first.text
+    );
+    assert_eq!(existing_first.current_mode.as_deref(), Some("plan"));
+
+    let existing_second = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::Existing {
+                session_id: "fake-session-1".to_string(),
+            },
+            content: vec![AcpContentBlock::Text {
+                text: "existing-two".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+            system_prompt: None,
+            mode: Some("plan".to_string()),
+            config_options: vec![AcpConfigOptionSelection {
+                config_id: "model".to_string(),
+                value: AcpConfigValue::Id("fast".to_string()),
+            }],
+            mcp_servers: Vec::new(),
+        })
+        .await
+        .expect("second existing turn");
+    assert!(
+        existing_second.text.contains("mode:1 config:1"),
+        "existing second call must not resend mode/config: {}",
+        existing_second.text
+    );
+
+    let refusal = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::New,
+            content: vec![AcpContentBlock::Text {
+                text: "refuse this".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+            system_prompt: None,
+            mode: None,
+            config_options: Vec::new(),
+            mcp_servers: Vec::new(),
+        })
+        .await
+        .expect("refusal is a terminal outcome");
+    assert_eq!(refusal.stop_reason, "refusal");
+
+    // Probe while a turn is active: the isolated probe must not disrupt the
+    // shared connection or its active turn.
+    let active_manager = manager.clone();
+    let active_cwd = root.clone();
+    let active = tokio::spawn(async move {
+        active_manager
+            .run_prompt(AcpPromptRequest {
+                agent_id: "fake".to_string(),
+                cwd: active_cwd,
+                session: AcpSessionSelection::New,
+                content: vec![AcpContentBlock::Text {
+                    text: "sleep:200".to_string(),
+                }],
+                host: Arc::new(TestHost),
+                events: None,
+                cancellation: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+                system_prompt: None,
+                mode: None,
+                config_options: Vec::new(),
+                mcp_servers: Vec::new(),
+            })
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let probe_snapshot = manager.probe("fake").await.expect("probe while active");
+    assert_eq!(probe_snapshot.agent_name.as_deref(), Some("fake-agent"));
+    let active_outcome = active.await.expect("join active").expect("active turn survives probe");
+    assert_eq!(active_outcome.stop_reason, "end_turn");
+
+    // Client cancellation surfaces as a cancelled error.
+    let cancel_token = CancellationToken::new();
+    let cancel_trigger = cancel_token.clone();
+    let cancel_manager = manager.clone();
+    let cancel_cwd = root.clone();
+    let cancel_handle = tokio::spawn(async move {
+        cancel_manager
+            .run_prompt(AcpPromptRequest {
+                agent_id: "fake".to_string(),
+                cwd: cancel_cwd,
+                session: AcpSessionSelection::New,
+                content: vec![AcpContentBlock::Text {
+                    text: "sleep:150".to_string(),
+                }],
+                host: Arc::new(TestHost),
+                events: None,
+                cancellation: Some(cancel_token),
+                timeout: Some(std::time::Duration::from_secs(10)),
+                system_prompt: None,
+                mode: None,
+                config_options: Vec::new(),
+                mcp_servers: Vec::new(),
+            })
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    cancel_trigger.cancel();
+    let cancel_result = cancel_handle.await.expect("join cancel");
+    assert!(
+        matches!(cancel_result, Err(wf_acp::AcpError::Cancelled(_))),
+        "expected cancelled error, got {cancel_result:?}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+
+    // Timeout surfaces as a timeout error and does not retain a session id.
+    let timed_out = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::New,
+            content: vec![AcpContentBlock::Text {
+                text: "sleep:300".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_millis(30)),
+            system_prompt: None,
+            mode: None,
+            config_options: Vec::new(),
+            mcp_servers: Vec::new(),
+        })
+        .await;
+    assert!(
+        matches!(timed_out, Err(wf_acp::AcpError::Timeout(_))),
+        "expected timeout error, got {timed_out:?}"
     );
 
     manager.shutdown().await;

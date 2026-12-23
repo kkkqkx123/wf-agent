@@ -64,6 +64,7 @@ pub async fn generate_readonly_turn(
     registry: &ToolRegistry,
     request: &LlmRequest,
     allowed_tools: &[String],
+    tool_context: Option<&wf_tools::executor::trait_def::ToolExecutionContext>,
     tool_options: Option<ToolExecutionOptions>,
     execution_id: &str,
     cancel: Option<tokio_util::sync::CancellationToken>,
@@ -105,6 +106,7 @@ pub async fn generate_readonly_turn(
         tool_options,
         execution_id,
         "read-only turn",
+        tool_context,
     )
     .await?;
 
@@ -255,6 +257,7 @@ mod tests {
             &request("mock-text"),
             &["echo_tool".to_string()],
             None,
+            None,
             "exec-1",
             None,
         )
@@ -285,6 +288,7 @@ mod tests {
             &registry,
             &request("mock-tool"),
             &["echo_tool".to_string()],
+            None,
             None,
             "exec-2",
             None,
@@ -321,6 +325,7 @@ mod tests {
             &registry,
             &request("mock-offlist"),
             &["echo_tool".to_string()],
+            None,
             None,
             "exec-3",
             None,

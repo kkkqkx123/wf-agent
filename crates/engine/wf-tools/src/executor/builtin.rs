@@ -27,6 +27,8 @@ pub struct BuiltinExecutor {
     skill_loader: Option<Arc<SkillLoader>>,
     acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
     mcp_manager: Option<Arc<crate::mcp::connection::McpConnectionManager>>,
+    shell_config: Option<Arc<wf_shell::config::ShellToolConfig>>,
+    sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
 }
 
 impl BuiltinExecutor {
@@ -53,7 +55,28 @@ impl BuiltinExecutor {
             skill_loader,
             acp_manager: None,
             mcp_manager: None,
+            shell_config: None,
+            sandbox: None,
         }
+    }
+
+    /// Attach the runtime-resolved shell configuration for ACP host
+    /// terminals.
+    pub fn with_shell_config(
+        mut self,
+        config: Option<Arc<wf_shell::config::ShellToolConfig>>,
+    ) -> Self {
+        self.shell_config = config;
+        self
+    }
+
+    /// Attach the shared sandbox runtime for ACP host terminals.
+    pub fn with_sandbox(
+        mut self,
+        runtime: Option<Arc<wf_sandbox::SandboxRuntime>>,
+    ) -> Self {
+        self.sandbox = runtime;
+        self
     }
 
     /// Attach the shared ACP connection manager resolved per dispatch so
@@ -114,6 +137,8 @@ impl BuiltinExecutor {
             general_invoker: context.general_invoker.clone(),
             acp_manager: self.acp_manager.clone(),
             mcp_manager: self.mcp_manager.clone(),
+            shell_config: self.shell_config.clone(),
+            sandbox: self.sandbox.clone(),
         }
     }
 

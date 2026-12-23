@@ -14,10 +14,10 @@ use std::time::Duration;
 use wf_acp::session::{AcpConfigOptionSelection, AcpPromptRequest, AcpSessionSelection};
 use wf_acp::AcpConnectionManager;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
-use wf_shell::command_safety::CommandPolicy;
 use wf_types::events::{BaseEvent, EventType, ExecutionStreamEvent};
 use wf_types::node::StaticNodeType;
 use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock, AcpMcpServerDecl};
+use wf_types::workflow::error_branch::{NodeErrorCategory, NodeFailureSource};
 
 use crate::error::{WorkflowError, WorkflowResult};
 use crate::handler::NodeHandler;
@@ -205,10 +205,21 @@ impl AcpAgentHandler {
             }
         }
 
+        let shell_config = ctx
+            .tool_registry
+            .as_ref()
+            .and_then(|registry| registry.shell_config())
+            .map(|config| (*config).clone())
+            .unwrap_or_default();
+        let sandbox = ctx
+            .tool_registry
+            .as_ref()
+            .and_then(|registry| registry.sandbox());
         let host = Arc::new(wf_tools::acp::host::ToolAcpHost::new(
             tool_ctx,
             cwd.clone(),
-            CommandPolicy::from_config(&wf_shell::config::ShellToolConfig::default()),
+            shell_config,
+            sandbox,
         ));
 
         let mut config_options: Vec<AcpConfigOptionSelection> = config
@@ -282,7 +293,7 @@ impl AcpAgentHandler {
             .map(Duration::from_millis)
             .or_else(|| ctx.parent_node_timeout_ms.map(Duration::from_millis));
 
-        let outcome = manager
+        let prompt_result = manager
             .run_prompt(AcpPromptRequest {
                 agent_id: config.agent.clone(),
                 cwd,
@@ -297,12 +308,55 @@ impl AcpAgentHandler {
                 config_options,
                 mcp_servers,
             })
-            .await
-            .map_err(|e| WorkflowError::CoordinatorError(format!("ACP_AGENT node failed: {e}")))?;
+            .await;
 
         if let Some(handle) = forwarder {
             let _ = handle.await;
         }
+
+        let outcome = match prompt_result {
+            Ok(outcome) if outcome.stop_reason == "end_turn" => outcome,
+            Ok(outcome) => {
+                let category = if outcome.stop_reason == "cancelled" {
+                    NodeErrorCategory::CancelledInterrupted
+                } else {
+                    NodeErrorCategory::BusinessFailure
+                };
+                return Err(WorkflowError::NodeFailure {
+                    node_id: ctx.node_id.clone(),
+                    category,
+                    detail: format!(
+                        "ACP_AGENT node for agent '{}' stopped with reason '{}'",
+                        config.agent, outcome.stop_reason
+                    ),
+                    failure_source: NodeFailureSource::Handler,
+                });
+            }
+            Err(wf_acp::AcpError::Cancelled(message)) => {
+                return Err(WorkflowError::NodeFailure {
+                    node_id: ctx.node_id.clone(),
+                    category: NodeErrorCategory::CancelledInterrupted,
+                    detail: format!("ACP_AGENT node cancelled: {message}"),
+                    failure_source: NodeFailureSource::Handler,
+                });
+            }
+            Err(wf_acp::AcpError::Timeout(message)) => {
+                return Err(WorkflowError::NodeFailure {
+                    node_id: ctx.node_id.clone(),
+                    category: NodeErrorCategory::TransportTimeout,
+                    detail: format!("ACP_AGENT node timed out: {message}"),
+                    failure_source: NodeFailureSource::Handler,
+                });
+            }
+            Err(error) => {
+                return Err(WorkflowError::NodeFailure {
+                    node_id: ctx.node_id.clone(),
+                    category: NodeErrorCategory::BusinessFailure,
+                    detail: format!("ACP_AGENT node failed: {error}"),
+                    failure_source: NodeFailureSource::Handler,
+                });
+            }
+        };
 
         let output = serde_json::json!({
             "text": outcome.text,
@@ -321,7 +375,11 @@ impl AcpAgentHandler {
             })).collect::<Vec<_>>(),
             "usage": outcome.usage,
             "current_mode": outcome.current_mode,
-            "modes": outcome.modes.iter().map(|mode| mode.id.clone()).collect::<Vec<_>>(),
+            "modes": outcome.modes,
+            "config_options": outcome.config_options,
+            "raw_updates": outcome.raw_updates,
+            "raw_updates_truncated": outcome.raw_updates_truncated,
+            "capability_gaps": outcome.capability_gaps,
         });
         let mut result = NodeExecutionResult::simple(output);
         result.insert_metadata("acp_session_id", Value::String(outcome.session_id.clone()));
@@ -330,6 +388,12 @@ impl AcpAgentHandler {
             "acp_stop_reason",
             Value::String(outcome.stop_reason.clone()),
         );
+        if !outcome.capability_gaps.is_empty() {
+            result.insert_metadata(
+                "acp_capability_gaps",
+                serde_json::json!(outcome.capability_gaps),
+            );
+        }
         Ok(result)
     }
 }

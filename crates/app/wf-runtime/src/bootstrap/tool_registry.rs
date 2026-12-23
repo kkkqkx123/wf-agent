@@ -61,6 +61,8 @@ pub async fn init_tool_registry_with_mcp(
         crate::error::RuntimeError::Config(format!("Failed to register builtin handlers: {}", e))
     })?;
     tool_registry.set_skill_loader(skill_loader);
+    tool_registry.set_shell_config(Arc::new(shell_config.clone()));
+    tool_registry.set_sandbox(sandbox_runtime.clone());
     if let Some(manager) = mcp_manager {
         tool_registry.set_mcp_manager(manager.clone());
         let registrar = Arc::new(wf_tools::mcp::registration::McpToolsRegistrar::new(

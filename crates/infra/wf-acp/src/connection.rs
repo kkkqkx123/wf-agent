@@ -6,7 +6,9 @@
 //! builder route by session id into the shared runtime registry and spawn
 //! per-request tasks so a human approval wait never blocks dispatch.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex as TokioMutex};
@@ -19,8 +21,9 @@ use agent_client_protocol::{ByteStreams, Client, ConnectTo};
 use dashmap::DashMap;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::tool::acp_connection::{
-    AcpAgentConfig, AcpCapabilitySnapshot, AcpProtocolNegotiation, AcpServerLifecycle,
-    AcpServerStatus, AcpSettings,
+    AcpAgentConfig, AcpCapabilitySnapshot, AcpConfigOptionInfo, AcpConfigValue,
+    AcpProtocolNegotiation, AcpServerLifecycle, AcpServerStatus, AcpSessionModeInfo,
+    AcpSettings, AcpSideEffectTrust,
 };
 
 use crate::capabilities::snapshot_from_initialize;
@@ -32,60 +35,183 @@ use crate::host::{
 use crate::mapping::{apply_update, permission_kind_word, tool_kind_word, TurnFold};
 use crate::process::{spawn_agent_process, terminate_spawned, SpawnedAgentProcess};
 
-pub(crate) struct SessionRoute {
-    pub host: std::sync::Mutex<Arc<dyn AcpHost>>,
-    pub events: std::sync::Mutex<Option<mpsc::UnboundedSender<ExecutionStreamEvent>>>,
-    pub fold: Arc<std::sync::Mutex<TurnFold>>,
-    pub turn_cancel: std::sync::Mutex<CancellationToken>,
-    pub prompt_lock: TokioMutex<()>,
+/// Client capabilities advertised during ACP initialize. The manager
+/// derives them from what its hosts can actually serve; a probe declares
+/// none so it never promises reverse-request surfaces it does not route.
+#[derive(Debug, Clone)]
+pub struct AcpClientCapabilities {
+    pub fs_read_text_file: bool,
+    pub fs_write_text_file: bool,
+    pub terminal: bool,
+    pub plan: bool,
+    pub subagents: bool,
 }
 
-impl SessionRoute {
-    fn new(
-        host: Arc<dyn AcpHost>,
-        events: Option<mpsc::UnboundedSender<ExecutionStreamEvent>>,
-    ) -> Self {
+impl Default for AcpClientCapabilities {
+    fn default() -> Self {
         Self {
-            host: std::sync::Mutex::new(host),
-            events: std::sync::Mutex::new(events),
-            fold: Arc::new(std::sync::Mutex::new(TurnFold::default())),
-            turn_cancel: std::sync::Mutex::new(CancellationToken::new()),
-            prompt_lock: TokioMutex::new(()),
+            fs_read_text_file: true,
+            fs_write_text_file: true,
+            terminal: true,
+            plan: true,
+            subagents: true,
         }
     }
 }
 
+impl AcpClientCapabilities {
+    pub fn none() -> Self {
+        Self {
+            fs_read_text_file: false,
+            fs_write_text_file: false,
+            terminal: false,
+            plan: false,
+            subagents: false,
+        }
+    }
+}
+
+/// Per-turn binding state held by the turn itself. Reverse requests route
+/// to the active turn binding only, so concurrent turns on one session
+/// never mix hosts, event sinks or cancellation tokens.
+/// Bound on remembered per-session routes while a connection is live.
+/// Excess routes with no active turn references are dropped on demand.
+const MAX_SESSION_ROUTES: usize = 4096;
+
+pub(crate) struct TurnBinding {
+    pub host: Arc<dyn AcpHost>,
+    pub events: Option<mpsc::UnboundedSender<ExecutionStreamEvent>>,
+    pub fold: Arc<std::sync::Mutex<TurnFold>>,
+    pub cancel: CancellationToken,
+}
+
+/// Session-level negotiated state remembered across turns on one session
+/// route: modes, current mode, config options and applied selections.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SessionState {
+    pub known: bool,
+    pub modes: Vec<AcpSessionModeInfo>,
+    pub current_mode: Option<String>,
+    pub config_options: Vec<AcpConfigOptionInfo>,
+    pub applied_configs: HashMap<String, AcpConfigValue>,
+}
+
+pub(crate) struct SessionRoute {
+    pub prompt_lock: Arc<TokioMutex<()>>,
+    pub active_turn: std::sync::Mutex<Option<Arc<TurnBinding>>>,
+    pub state: std::sync::Mutex<SessionState>,
+    refs: AtomicUsize,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl SessionRoute {
+    fn new() -> Self {
+        Self {
+            prompt_lock: Arc::new(TokioMutex::new(())),
+            active_turn: std::sync::Mutex::new(None),
+            state: std::sync::Mutex::new(SessionState::default()),
+            refs: AtomicUsize::new(0),
+            closed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    fn mark_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(binding) = self.binding() {
+            binding.cancel.cancel();
+        }
+        *lock(&self.active_turn) = None;
+    }
+
+    pub(crate) fn binding(&self) -> Option<Arc<TurnBinding>> {
+        lock(&self.active_turn).clone()
+    }
+
+    pub(crate) fn set_binding(&self, binding: Arc<TurnBinding>) {
+        *lock(&self.active_turn) = Some(binding);
+    }
+
+    pub(crate) fn clear_binding(&self, binding: &Arc<TurnBinding>) {
+        let mut guard = lock(&self.active_turn);
+        if guard
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, binding))
+        {
+            *guard = None;
+        }
+    }
+
+    pub(crate) fn session_state(&self) -> SessionState {
+        lock(&self.state).clone()
+    }
+
+    pub(crate) fn set_session_state(&self, state: SessionState) {
+        *lock(&self.state) = state;
+    }
+
+    pub(crate) fn update_session_state(&self, update: impl FnOnce(&mut SessionState)) {
+        update(&mut lock(&self.state));
+    }
+}
+
 pub(crate) struct ConnectionRuntime {
-    pub sessions: DashMap<String, Arc<SessionRoute>>,
+    sessions: std::sync::Mutex<HashMap<String, Arc<SessionRoute>>>,
+    pub trust: AcpSideEffectTrust,
     pub process: TokioMutex<Option<SpawnedAgentProcess>>,
 }
 
 impl ConnectionRuntime {
-    fn new() -> Self {
+    fn new(trust: AcpSideEffectTrust) -> Self {
         Self {
-            sessions: DashMap::new(),
+            sessions: std::sync::Mutex::new(HashMap::new()),
+            trust,
             process: TokioMutex::new(None),
         }
     }
 
     pub(crate) fn route(&self, session_id: &str) -> Option<Arc<SessionRoute>> {
-        self.sessions.get(session_id).map(|route| route.clone())
+        lock(&self.sessions).get(session_id).cloned()
     }
 
-    pub(crate) async fn register_route(
-        &self,
-        session_id: String,
-        host: Arc<dyn AcpHost>,
-        events: Option<mpsc::UnboundedSender<ExecutionStreamEvent>>,
-    ) -> Arc<SessionRoute> {
-        if let Some(existing) = self.sessions.get(&session_id) {
-            *lock(&existing.host) = host;
-            *lock(&existing.events) = events;
-            return existing.clone();
+    /// Acquire one reference to a session route and its prompt lock. Routes
+    /// persist across turns so session-level negotiated state (modes,
+    /// config options) survives; teardown clears the table, and an oversized
+    /// table drops idle routes with no active turn references.
+    pub(crate) fn acquire_route(&self, session_id: &str) -> Arc<SessionRoute> {
+        let mut map = lock(&self.sessions);
+        if !map.contains_key(session_id) && map.len() >= MAX_SESSION_ROUTES {
+            map.retain(|_, route| route.refs.load(Ordering::SeqCst) > 0);
         }
-        let route = Arc::new(SessionRoute::new(host, events));
-        self.sessions.insert(session_id, route.clone());
+        let route = map
+            .entry(session_id.to_string())
+            .or_insert_with(|| Arc::new(SessionRoute::new()))
+            .clone();
+        route.refs.fetch_add(1, Ordering::SeqCst);
         route
+    }
+
+    pub(crate) fn release_route(&self, _session_id: &str, route: &Arc<SessionRoute>) {
+        let _guard = lock(&self.sessions);
+        route.refs.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn active_binding(&self, session_id: &str) -> Option<Arc<TurnBinding>> {
+        self.route(session_id).and_then(|route| route.binding())
+    }
+
+    /// Cancel every active turn binding and clear the route table. Waiting
+    /// turns keep their route references until they unwind, then the
+    /// release is a no-op on the already emptied table.
+    pub(crate) fn clear(&self) {
+        let routes: Vec<Arc<SessionRoute>> = lock(&self.sessions).values().cloned().collect();
+        for route in routes {
+            route.mark_closed();
+        }
+        lock(&self.sessions).clear();
     }
 }
 
@@ -99,6 +225,7 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct ConnectionEntry {
     agent_id: String,
     config: AcpAgentConfig,
+    client_capabilities: AcpClientCapabilities,
     status: std::sync::Mutex<AcpServerStatus>,
     snapshot: std::sync::Mutex<Option<AcpCapabilitySnapshot>>,
     connection: std::sync::Mutex<Option<ConnectionTo<agent_client_protocol::Agent>>>,
@@ -107,21 +234,29 @@ struct ConnectionEntry {
     driver: TokioMutex<Option<tokio::task::JoinHandle<()>>>,
     shutdown: std::sync::Mutex<CancellationToken>,
     last_activity: std::sync::Mutex<std::time::Instant>,
+    active_turns: AtomicUsize,
 }
 
 impl ConnectionEntry {
-    fn new(agent_id: String, config: AcpAgentConfig) -> Self {
+    fn new(
+        agent_id: String,
+        config: AcpAgentConfig,
+        client_capabilities: AcpClientCapabilities,
+    ) -> Self {
+        let trust = config.base().trust_or_default();
         Self {
             agent_id,
             config,
+            client_capabilities,
             status: std::sync::Mutex::new(AcpServerStatus::Disconnected),
             snapshot: std::sync::Mutex::new(None),
             connection: std::sync::Mutex::new(None),
-            runtime: Arc::new(ConnectionRuntime::new()),
+            runtime: Arc::new(ConnectionRuntime::new(trust)),
             connect_lock: TokioMutex::new(()),
             driver: TokioMutex::new(None),
             shutdown: std::sync::Mutex::new(CancellationToken::new()),
             last_activity: std::sync::Mutex::new(std::time::Instant::now()),
+            active_turns: AtomicUsize::new(0),
         }
     }
 
@@ -133,9 +268,21 @@ impl ConnectionEntry {
         *lock(&self.last_activity) = std::time::Instant::now();
     }
 
-    fn idle_expired(&self) -> bool {
+    fn begin_turn(self: &Arc<Self>) -> TurnGuard {
+        self.active_turns.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+        TurnGuard {
+            entry: self.clone(),
+        }
+    }
+
+    /// Idle timeout elapsed with no active turn holding the connection.
+    fn idle_timed_out(&self) -> bool {
         let idle_secs = self.config.base().idle_timeout_secs.unwrap_or(0);
-        idle_secs == 0 || lock(&self.last_activity).elapsed() < Duration::from_secs(idle_secs)
+        if idle_secs == 0 || self.active_turns.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        lock(&self.last_activity).elapsed() >= Duration::from_secs(idle_secs)
     }
 
     async fn teardown(&self) {
@@ -150,13 +297,26 @@ impl ConnectionEntry {
         }
         *lock(&self.connection) = None;
         *lock(&self.snapshot) = None;
+        self.runtime.clear();
         self.set_status(AcpServerStatus::Disconnected);
+    }
+}
+
+pub(crate) struct TurnGuard {
+    entry: Arc<ConnectionEntry>,
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        self.entry.active_turns.fetch_sub(1, Ordering::SeqCst);
+        self.entry.touch();
     }
 }
 
 /// Registry of configured external ACP agents and their live connections.
 pub struct AcpConnectionManager {
     entries: DashMap<String, Arc<ConnectionEntry>>,
+    client_capabilities: AcpClientCapabilities,
 }
 
 impl Default for AcpConnectionManager {
@@ -169,14 +329,31 @@ impl AcpConnectionManager {
     pub fn new() -> Self {
         Self {
             entries: DashMap::new(),
+            client_capabilities: AcpClientCapabilities::default(),
         }
+    }
+
+    /// Declare which reverse-request surfaces the manager's hosts can
+    /// serve; initialize advertises exactly those.
+    pub fn with_client_capabilities(mut self, capabilities: AcpClientCapabilities) -> Self {
+        self.client_capabilities = capabilities;
+        self
+    }
+
+    pub(crate) fn begin_turn(&self, agent_id: &str) -> AcpResult<TurnGuard> {
+        let entry = self.entry(agent_id)?;
+        Ok(entry.begin_turn())
     }
 
     /// Register (or replace) one agent configuration. Eager and keep-alive
     /// entries connect immediately; lazy entries connect on first use.
     pub async fn register(&self, agent_id: impl Into<String>, config: AcpAgentConfig) {
         let agent_id = agent_id.into();
-        let entry = Arc::new(ConnectionEntry::new(agent_id.clone(), config));
+        let entry = Arc::new(ConnectionEntry::new(
+            agent_id.clone(),
+            config,
+            self.client_capabilities.clone(),
+        ));
         let eager = entry.config.base().lifecycle_or_default() != AcpServerLifecycle::Lazy;
         if let Some(previous) = self.entries.insert(agent_id.clone(), entry) {
             previous.teardown().await;
@@ -230,12 +407,6 @@ impl AcpConnectionManager {
         Ok(self.entry(agent_id)?.runtime.clone())
     }
 
-    pub(crate) fn touch(&self, agent_id: &str) {
-        if let Some(entry) = self.entries.get(agent_id) {
-            entry.touch();
-        }
-    }
-
     /// Disconnect one agent and drop its capability snapshot.
     pub async fn disconnect(&self, agent_id: &str) {
         if let Some(entry) = self.entries.get(agent_id) {
@@ -250,12 +421,12 @@ impl AcpConnectionManager {
         }
     }
 
-    /// Disconnect agents whose idle timeout expired. Returns their ids.
+    /// Disconnect agents whose idle timeout expired and that have no
+    /// active turn. Returns their ids.
     pub async fn disconnect_idle(&self) -> Vec<String> {
         let mut disconnected = Vec::new();
         for entry in self.entries.iter() {
-            let idle_secs = entry.value().config.base().idle_timeout_secs.unwrap_or(0);
-            if idle_secs > 0 && !entry.value().idle_expired() {
+            if entry.value().idle_timed_out() {
                 entry.value().teardown().await;
                 disconnected.push(entry.key().clone());
             }
@@ -263,18 +434,31 @@ impl AcpConnectionManager {
         disconnected
     }
 
-    /// Brief live probe: initialize a connection and immediately tear it
-    /// down, returning the snapshot. Starts no session and triggers no
-    /// authentication flow.
+    /// Brief live probe: initialize an isolated short-lived connection and
+    /// immediately tear it down, returning the snapshot. The shared entry,
+    /// its active sessions and its stored snapshot are untouched. Starts
+    /// no session and triggers no authentication flow.
     pub async fn probe(&self, agent_id: &str) -> AcpResult<AcpCapabilitySnapshot> {
-        self.ensure_connected(agent_id).await?;
-        let snapshot = self.snapshot(agent_id).ok_or_else(|| {
+        let config = self
+            .config(agent_id)
+            .ok_or_else(|| AcpError::NotConfigured(agent_id.to_string()))?;
+        let probe_entry = Arc::new(ConnectionEntry::new(
+            agent_id.to_string(),
+            config,
+            AcpClientCapabilities::none(),
+        ));
+        let result = Self::connect_entry(&probe_entry).await;
+        if let Err(error) = result {
+            probe_entry.teardown().await;
+            return Err(error);
+        }
+        let snapshot = lock(&probe_entry.snapshot).clone();
+        probe_entry.teardown().await;
+        snapshot.ok_or_else(|| {
             AcpError::Connection(format!(
                 "ACP agent '{agent_id}' negotiation produced no snapshot"
             ))
-        })?;
-        self.disconnect(agent_id).await;
-        Ok(snapshot)
+        })
     }
 
     /// Ensure a live initialized connection exists, connecting lazily on
@@ -284,9 +468,15 @@ impl AcpConnectionManager {
         agent_id: &str,
     ) -> AcpResult<ConnectionTo<agent_client_protocol::Agent>> {
         let entry = self.entry(agent_id)?;
+        Self::connect_entry(&entry).await
+    }
+
+    async fn connect_entry(
+        entry: &Arc<ConnectionEntry>,
+    ) -> AcpResult<ConnectionTo<agent_client_protocol::Agent>> {
         let _guard = entry.connect_lock.lock().await;
         if entry.config.is_disabled() {
-            return Err(AcpError::Disabled(agent_id.to_string()));
+            return Err(AcpError::Disabled(entry.agent_id.clone()));
         }
         if entry.config.base().negotiation_or_default() == AcpProtocolNegotiation::V2First {
             return Err(AcpError::CapabilityUnavailable(
@@ -295,13 +485,12 @@ impl AcpConnectionManager {
             ));
         }
         if let Some(connection) = lock(&entry.connection).clone() {
-            if connection.termination().is_none() && entry.idle_expired() {
+            if connection.termination().is_none() {
                 entry.touch();
                 return Ok(connection);
             }
         }
         entry.teardown().await;
-        entry.runtime.sessions.clear();
         let shutdown = CancellationToken::new();
         *lock(&entry.shutdown) = shutdown.clone();
         entry.set_status(AcpServerStatus::Connecting);
@@ -394,6 +583,73 @@ fn value_to_string(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_references_cleanup_after_release() {
+        let runtime = ConnectionRuntime::new(AcpSideEffectTrust::Unknown);
+        let route = runtime.acquire_route("session-1");
+        let cancel = CancellationToken::new();
+        let binding = Arc::new(TurnBinding {
+            host: Arc::new(TestHost),
+            events: None,
+            fold: Arc::new(std::sync::Mutex::new(TurnFold::default())),
+            cancel: cancel.clone(),
+        });
+        route.set_binding(binding.clone());
+        assert!(runtime.active_binding("session-1").is_some());
+        let second = runtime.acquire_route("session-1");
+        assert!(Arc::ptr_eq(&second, &route));
+        assert!(runtime.active_binding("session-1").is_some());
+        route.clear_binding(&binding);
+        assert!(runtime.active_binding("session-1").is_none());
+        runtime.release_route("session-1", &second);
+        assert_eq!(route.refs.load(Ordering::SeqCst), 1);
+        assert!(runtime.route("session-1").is_some());
+        runtime.release_route("session-1", &route);
+        assert_eq!(route.refs.load(Ordering::SeqCst), 0);
+        assert!(runtime.route("session-1").is_some());
+        runtime.clear();
+        assert!(runtime.route("session-1").is_none());
+        assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn clear_cancels_active_turns_and_empties_routes() {
+        let runtime = ConnectionRuntime::new(AcpSideEffectTrust::Unknown);
+        let route = runtime.acquire_route("session-2");
+        let cancel = CancellationToken::new();
+        let binding = Arc::new(TurnBinding {
+            host: Arc::new(TestHost),
+            events: None,
+            fold: Arc::new(std::sync::Mutex::new(TurnFold::default())),
+            cancel: cancel.clone(),
+        });
+        route.set_binding(binding);
+        runtime.clear();
+        assert!(cancel.is_cancelled());
+        assert!(runtime.route("session-2").is_none());
+        runtime.release_route("session-2", &route);
+    }
+
+    struct TestHost;
+
+    #[async_trait::async_trait]
+    impl AcpHost for TestHost {
+        async fn read_text_file(
+            &self,
+            _path: &PathBuf,
+            _line: Option<u32>,
+            _limit: Option<u32>,
+            _cancel: CancellationToken,
+        ) -> Result<String, String> {
+            Ok(String::new())
+        }
     }
 }
 
@@ -494,13 +750,24 @@ where
             .connect_with(
                 transport,
                 async move |cx: ConnectionTo<agent_client_protocol::Agent>| {
-                    let capabilities = v1::ClientCapabilities::new()
-                        .fs(v1::FileSystemCapabilities::new()
-                            .read_text_file(true)
-                            .write_text_file(true))
-                        .terminal(true)
-                        .plan(v1::PlanCapabilities::new())
-                        .subagents(v1::SubagentCapabilities::new());
+                    let caps_config = driver_entry.client_capabilities.clone();
+                    let mut capabilities = v1::ClientCapabilities::new();
+                    if caps_config.fs_read_text_file || caps_config.fs_write_text_file {
+                        capabilities = capabilities.fs(
+                            v1::FileSystemCapabilities::new()
+                                .read_text_file(caps_config.fs_read_text_file)
+                                .write_text_file(caps_config.fs_write_text_file),
+                        );
+                    }
+                    if caps_config.terminal {
+                        capabilities = capabilities.terminal(true);
+                    }
+                    if caps_config.plan {
+                        capabilities = capabilities.plan(v1::PlanCapabilities::new());
+                    }
+                    if caps_config.subagents {
+                        capabilities = capabilities.subagents(v1::SubagentCapabilities::new());
+                    }
                     let request = v1::InitializeRequest::new(
                         agent_client_protocol::schema::ProtocolVersion::V1,
                     )
@@ -540,6 +807,9 @@ where
                         _ = cx.incoming_closed() => {}
                     }
                     driver_entry.set_status(AcpServerStatus::Disconnected);
+                    *lock(&driver_entry.snapshot) = None;
+                    *lock(&driver_entry.connection) = None;
+                    driver_entry.runtime.clear();
                     Ok(())
                 },
             )
@@ -549,6 +819,7 @@ where
             entry.set_status(AcpServerStatus::Disconnected);
             *lock(&entry.snapshot) = None;
             *lock(&entry.connection) = None;
+            entry.runtime.clear();
         }
     })
 }
@@ -558,13 +829,13 @@ fn handle_session_notification(
     notification: &v1::SessionNotification,
 ) {
     let session_id = notification.session_id.0.to_string();
-    let Some(route) = runtime.route(&session_id) else {
-        tracing::debug!(%session_id, "ACP session update without a registered route; dropped");
+    let Some(binding) = runtime.active_binding(&session_id) else {
+        tracing::debug!(%session_id, "ACP session update without an active turn; dropped");
         return;
     };
     let mut events: Vec<ExecutionStreamEvent> = Vec::new();
     {
-        let mut fold = match route.fold.lock() {
+        let mut fold = match binding.fold.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -573,15 +844,17 @@ fn handle_session_notification(
     if events.is_empty() {
         return;
     }
-    let sender = lock(&route.events).clone();
-    if let Some(sender) = sender {
+    if let Some(sender) = &binding.events {
         for event in events {
             let _ = sender.send(event);
         }
     }
 }
 
-fn permission_request_from(request: &v1::RequestPermissionRequest) -> AcpPermissionRequest {
+fn permission_request_from(
+    request: &v1::RequestPermissionRequest,
+    trust: AcpSideEffectTrust,
+) -> AcpPermissionRequest {
     let fields = &request.tool_call.fields;
     AcpPermissionRequest {
         session_id: request.session_id.0.to_string(),
@@ -606,6 +879,7 @@ fn permission_request_from(request: &v1::RequestPermissionRequest) -> AcpPermiss
                 kind: permission_kind_word(&option.kind).to_string(),
             })
             .collect(),
+        trust,
     }
 }
 
@@ -613,20 +887,21 @@ fn spawn_permission_task(
     runtime: Arc<ConnectionRuntime>,
     request: v1::RequestPermissionRequest,
     responder: agent_client_protocol::v1::Responder<v1::RequestPermissionResponse>,
-    cx: ConnectionTo<agent_client_protocol::Agent>,
+    _cx: ConnectionTo<agent_client_protocol::Agent>,
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
-            let _ = cx.send_notification(v1::CancelNotification::new(request.session_id.clone()));
+        let Some(binding) = runtime.active_binding(&session_id) else {
+            // No active turn owns this session: deny only this handshake and
+            // leave the agent's session untouched.
             let _ = responder.respond(v1::RequestPermissionResponse::new(
                 v1::RequestPermissionOutcome::Cancelled,
             ));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
-        let converted = permission_request_from(&request);
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
+        let converted = permission_request_from(&request, runtime.trust);
         let decision = tokio::select! {
             _ = token.cancelled() => AcpPermissionDecision::Cancelled,
             decision = host.on_permission(&converted, token.clone()) => decision,
@@ -644,16 +919,12 @@ fn spawn_permission_task(
                         )),
                     ));
                 } else {
-                    let _ = cx
-                        .send_notification(v1::CancelNotification::new(request.session_id.clone()));
                     let _ = responder.respond(v1::RequestPermissionResponse::new(
                         v1::RequestPermissionOutcome::Cancelled,
                     ));
                 }
             }
             AcpPermissionDecision::Cancelled => {
-                let _ =
-                    cx.send_notification(v1::CancelNotification::new(request.session_id.clone()));
                 let _ = responder.respond(v1::RequestPermissionResponse::new(
                     v1::RequestPermissionOutcome::Cancelled,
                 ));
@@ -673,13 +944,13 @@ fn spawn_read_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host
             .read_text_file(&request.path, request.line, request.limit, token)
             .await
@@ -701,13 +972,13 @@ fn spawn_write_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host
             .write_text_file(&request.path, &request.content, token)
             .await
@@ -729,13 +1000,13 @@ fn spawn_create_terminal_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         let env: std::collections::HashMap<String, String> = request
             .env
             .iter()
@@ -768,13 +1039,13 @@ fn spawn_terminal_output_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host.terminal_output(&request.terminal_id.0, token).await {
             Ok(output) => {
                 let mut response = v1::TerminalOutputResponse::new(output.output, output.truncated);
@@ -801,13 +1072,13 @@ fn spawn_wait_terminal_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host
             .wait_for_terminal_exit(&request.terminal_id.0, token)
             .await
@@ -833,13 +1104,13 @@ fn spawn_kill_terminal_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host.kill_terminal(&request.terminal_id.0, token).await {
             Ok(()) => {
                 let _ = responder.respond(v1::KillTerminalResponse::new());
@@ -858,13 +1129,13 @@ fn spawn_release_terminal_task(
 ) {
     tokio::spawn(async move {
         let session_id = request.session_id.0.to_string();
-        let Some(route) = runtime.route(&session_id) else {
+        let Some(binding) = runtime.active_binding(&session_id) else {
             let _ = responder
                 .respond_with_error(host_error(format!("unknown ACP session '{session_id}'")));
             return;
         };
-        let token = lock(&route.turn_cancel).clone();
-        let host = lock(&route.host).clone();
+        let token = binding.cancel.clone();
+        let host = binding.host.clone();
         match host.release_terminal(&request.terminal_id.0, token).await {
             Ok(()) => {
                 let _ = responder.respond(v1::ReleaseTerminalResponse::new());

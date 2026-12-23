@@ -70,6 +70,7 @@ pub async fn execute_allowlisted_tools(
     tool_options: Option<ToolExecutionOptions>,
     execution_id: &str,
     origin: &str,
+    tool_context: Option<&wf_tools::executor::trait_def::ToolExecutionContext>,
 ) -> ExecutionSharedResult<Vec<SingleShotToolExecution>> {
     if calls.len() > MAX_SINGLE_SHOT_TOOL_CALLS {
         return Err(ExecutionSharedError::Internal(format!(
@@ -83,8 +84,10 @@ pub async fn execute_allowlisted_tools(
         retry_delay: None,
         exponential_backoff: None,
     });
-    let context =
-        wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string());
+    let context = match tool_context {
+        Some(context) => context.clone(),
+        None => wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string()),
+    };
     let mut executions = Vec::with_capacity(calls.len());
     for call in calls {
         let name = call.function.name.clone();
@@ -179,6 +182,7 @@ pub async fn generate_with_tools_once(
         tool_options,
         execution_id,
         "single-shot call",
+        None,
     )
     .await?;
 
@@ -567,6 +571,7 @@ mod tests {
             None,
             "exec-kernel",
             "read-only turn",
+            None,
         )
         .await
         .unwrap_err();
@@ -588,6 +593,7 @@ mod tests {
             None,
             "exec-kernel",
             "single-shot call",
+            None,
         )
         .await
         .unwrap_err();

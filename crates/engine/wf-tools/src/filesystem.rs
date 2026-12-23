@@ -25,7 +25,7 @@ pub use edit_diff::{
     EditSpan, SpanError, DIFF_CONTEXT_LINES, DISPLAY_CONTEXT_LINES, UTF8_BOM,
 };
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -33,6 +33,32 @@ use serde_json::Value;
 use crate::error::{ToolError, ToolResult};
 use crate::executor::trait_def::ToolExecutionContext;
 use crate::protect::ProtectController;
+
+pub(crate) use handlers_write::notify_precise;
+
+/// Resolve and scope-check a path requested by an ACP reverse request with
+/// the same workdir resolution, prefix bounds, symlink-escape check and
+/// checkpoint write gate as the local filesystem tools. The path is
+/// expected to be absolute (callers resolve relative agent paths against
+/// the session working directory first).
+pub(crate) fn resolve_agent_path(
+    raw: &str,
+    ctx: &ToolExecutionContext,
+    want_write: bool,
+) -> ToolResult<PathBuf> {
+    let handlers = FsToolHandlers::new(FsToolConfig::default());
+    let resolved = handlers.resolve_scoped(raw, ctx);
+    handlers.ensure_in_scope(
+        if want_write {
+            "fs_write_text_file"
+        } else {
+            "fs_read_text_file"
+        },
+        &resolved,
+        ctx,
+        want_write,
+    )
+}
 
 pub struct FsToolHandlers {
     config: FsToolConfig,

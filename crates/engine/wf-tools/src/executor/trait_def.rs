@@ -39,6 +39,11 @@ pub struct ToolExecutionContext {
     /// behavior. Engines race tool execution against it so a stop lands
     /// promptly instead of waiting out the tool.
     pub cancellation: Option<tokio_util::sync::CancellationToken>,
+    /// Permission decider for ACP reverse requests issued by an external
+    /// agent during this execution. Engines build it from the execution's
+    /// approval options and human handler; `None` keeps the policy-only
+    /// fail-closed behavior in the ACP host adapter.
+    pub acp_permission_decider: Option<std::sync::Arc<dyn wf_acp::host::AcpPermissionDecider>>,
 }
 
 impl std::fmt::Debug for ToolExecutionContext {
@@ -52,6 +57,10 @@ impl std::fmt::Debug for ToolExecutionContext {
             .field("checkpoint_session", &self.checkpoint_session.is_some())
             .field("file_scope", &self.file_scope.is_some())
             .field("cancellation", &self.cancellation.is_some())
+            .field(
+                "acp_permission_decider",
+                &self.acp_permission_decider.is_some(),
+            )
             .finish()
     }
 }
@@ -67,6 +76,7 @@ impl ToolExecutionContext {
             checkpoint_session: None,
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             cancellation: None,
+            acp_permission_decider: None,
         }
     }
 
@@ -104,6 +114,17 @@ impl ToolExecutionContext {
         scope: Option<wf_types::config::file_scope::ResolvedFileScope>,
     ) -> Self {
         self.file_scope = wf_types::config::file_scope::ResolvedExecutionScope { inner: scope };
+        self
+    }
+
+    /// Attach the ACP permission decider built from this execution's
+    /// approval wiring. Keeps inner external-agent permission requests on
+    /// the same policy-first path as local tool calls.
+    pub fn with_acp_permission_decider(
+        mut self,
+        decider: Option<std::sync::Arc<dyn wf_acp::host::AcpPermissionDecider>>,
+    ) -> Self {
+        self.acp_permission_decider = decider;
         self
     }
 

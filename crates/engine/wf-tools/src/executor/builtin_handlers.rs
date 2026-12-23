@@ -424,15 +424,16 @@ impl BuiltinToolHandler for SkillHandler {
     }
 }
 
-/// Register the six default builtin tool handlers into a handler map.
+/// Register the seven default builtin tool handlers into a handler map.
 ///
 /// Idempotent: re-registration replaces the previous handler for the same
 /// tool name. Called by the standalone [`super::builtin::BuiltinExecutor`]
 /// constructor and by `crate::handlers::register_builtin_handlers` for
 /// registry-shared maps.
 pub fn register_default_builtin_handlers(handlers: &DashMap<String, Arc<dyn BuiltinToolHandler>>) {
-    let defaults: [Arc<dyn BuiltinToolHandler>; 6] = [
+    let defaults: [Arc<dyn BuiltinToolHandler>; 7] = [
         Arc::new(CallAgentHandler),
+        Arc::new(crate::acp::builtin_handler::CallExternalAgentHandler),
         Arc::new(ExecuteWorkflowHandler),
         Arc::new(QueryWorkflowStatusHandler),
         Arc::new(CancelWorkflowHandler),

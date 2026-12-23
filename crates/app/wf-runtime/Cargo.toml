@@ -39,6 +39,7 @@ wf-tools = { version = "0.1.0", path = "../../engine/wf-tools" }
 wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
 wf-api = { version = "0.1.0", path = "../wf-api" }
+wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
 fs4.workspace = true
 blake3.workspace = true
 
@@ -55,7 +56,7 @@ tempfile.workspace = true
 # `native` is compiled in by default but stays disabled at runtime.
 default = [
     "plugins", "lua", "native", "wasm",
-    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "mcp", "metrics",
+    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "mcp", "acp", "metrics",
     "storage-sqlite", "storage-postgres",
 ]
 plugins = ["dep:wf-plugin"]
@@ -64,6 +65,7 @@ keyword-tantivy = ["wf-api/keyword-tantivy"]
 keyword-elastic = ["wf-api/keyword-elastic"]
 rag-vector = ["wf-api/rag-vector"]
 mcp = ["wf-tools/mcp"]
+acp = []
 metrics = ["wf-metrics/metrics"]
 storage-sqlite = ["wf-storage/sqlite"]
 storage-postgres = ["wf-storage/postgres"]

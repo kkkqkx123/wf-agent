@@ -12,6 +12,7 @@ export const SETTINGS_SECTIONS = [
 	{ id: 'notifications', label: 'page.settings.notifications', icon: 'bell' },
 	{ id: 'workspace', label: 'page.settings.workspace', icon: 'sliders' },
 	{ id: 'remote', label: 'page.settings.remoteServers', icon: 'monitor' },
+	{ id: 'acp', label: 'page.settings.acpAgents', icon: 'cpu' },
 	{ id: 'portability', label: 'page.settings.portability', icon: 'archive' },
 ] as const satisfies readonly { id: string; label: MessageKey; icon: IconName }[];
 
@@ -34,6 +35,11 @@ export interface SettingsTopic {
  * each locale contributes its own synonyms instead of carrying them in code.
  */
 export const SETTINGS_TOPICS: readonly SettingsTopic[] = [
+	{
+		section: 'acp',
+		label: 'page.settings.acpAgents',
+		keywords: 'page.settings.keywords.acpAgents',
+	},
 	{ section: 'appearance', label: 'page.settings.theme', keywords: 'page.settings.keywords.theme' },
 	{
 		section: 'appearance',

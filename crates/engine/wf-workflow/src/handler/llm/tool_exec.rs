@@ -257,6 +257,12 @@ pub async fn execute_tool_call(
         }
     }));
     tool_ctx = tool_ctx.with_file_scope(ctx.file_scope.inner.clone());
+    // External ACP agents ask permission through the same approval wiring
+    // as local tools on this node.
+    tool_ctx = tool_ctx.with_acp_permission_decider(wf_execution_shared::acp_permission_decider(
+        ctx.tool_approval_options.clone(),
+        ctx.tool_approval_handler.clone(),
+    ));
     if let Some(manager) = file_checkpoint {
         let closed = ctx.file_scope.as_ref().is_some_and(|s| !s.enabled);
         if !closed {

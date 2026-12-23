@@ -1,3 +1,4 @@
+pub mod acp;
 pub mod agent;
 pub mod analysis;
 pub mod audit;
@@ -38,6 +39,7 @@ pub mod workflow;
 // direct dependency on the tool crate.
 pub use wf_tools::managed_backend::ManagedBackend;
 
+pub use acp::{acp_agents, acp_probe, acp_run_prompt, AcpAgentInfo, AcpDirectPromptRequest};
 pub use agent::agent_checkpoint::AgentCheckpointStatistics;
 pub use agent::agent_draft::{
     get_draft as get_agent_draft, list_drafts as list_agent_drafts, save_draft as save_agent_draft,

@@ -8,6 +8,7 @@
 	import Input from '#lib/ui/components/Input.svelte';
 	import Chip from '#lib/ui/components/Chip.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import AcpAgentsSettings from '#lib/components/domain/settings/AcpAgentsSettings.svelte';
 	import RemoteServersPanel from '#lib/components/layout/RemoteServersPanel.svelte';
 	import ShortcutsSettings from '#lib/components/layout/ShortcutsSettings.svelte';
 	import UnsavedChangesDialog from '#lib/ui/components/UnsavedChangesDialog.svelte';
@@ -267,6 +268,8 @@
 				<div class="space-y-3">
 					<RemoteServersPanel />
 				</div>
+			{:else if section === 'acp'}
+				<AcpAgentsSettings />
 			{:else if section === 'portability'}
 				<PortabilitySettings />
 			{:else if section === 'execution' || section === 'notifications'}

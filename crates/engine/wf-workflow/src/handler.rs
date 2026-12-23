@@ -1,3 +1,4 @@
+pub mod acp_agent;
 pub mod agent_loop;
 pub mod context_processor;
 pub mod decision;
@@ -58,6 +59,9 @@ pub struct HandlerRegistry {
     /// Absent registries keep node-level profile references failing fast
     /// instead of resolving against an empty set.
     decision_registry: Option<wf_llm::SharedDecisionProfileRegistry>,
+    /// Shared ACP connection manager handed to the ACP_AGENT handler.
+    /// Absent keeps the node failing fast with an explicit error.
+    acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
 }
 
 impl HandlerRegistry {
@@ -68,6 +72,7 @@ impl HandlerRegistry {
             handlers: HashMap::new(),
             agent_loop_registry: None,
             decision_registry: None,
+            acp_manager: None,
         }
     }
 
@@ -83,6 +88,13 @@ impl HandlerRegistry {
 
     /// Attach the shared decision profile registry consumed by the DECISION
     /// handler registered by `register_defaults*`.
+    /// Attach the shared ACP connection manager consumed by the
+    /// ACP_AGENT handler registered by `register_defaults*`.
+    pub fn with_acp_manager(mut self, manager: Arc<wf_acp::AcpConnectionManager>) -> Self {
+        self.acp_manager = Some(manager);
+        self
+    }
+
     pub fn with_decision_registry(
         mut self,
         registry: wf_llm::SharedDecisionProfileRegistry,
@@ -119,6 +131,7 @@ impl HandlerRegistry {
             handlers,
             agent_loop_registry: None,
             decision_registry: None,
+            acp_manager: None,
         }
     }
 
@@ -177,6 +190,11 @@ impl HandlerRegistry {
         self.register(Box::new(context_processor::ContextProcessorHandler));
         self.register(Box::new(
             script::ScriptHandler::with_sandbox_opt(sandbox.clone())
+                .with_file_checkpoint_opt(file_checkpoint.clone()),
+        ));
+        self.register(Box::new(
+            acp_agent::AcpAgentHandler::new()
+                .with_acp_manager(self.acp_manager.clone())
                 .with_file_checkpoint_opt(file_checkpoint.clone()),
         ));
         self.register(Box::new(

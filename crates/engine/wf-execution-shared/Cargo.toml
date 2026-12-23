@@ -14,6 +14,7 @@ wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
 wf-plugin-sdk = { version = "0.1.0", path = "../../foundation/wf-plugin-sdk" }
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm" }
 wf-tools = { version = "0.1.0", path = "../wf-tools" }
+wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
 wf-resource = { version = "0.1.0", path = "../wf-resource" }
 wf-script = { version = "0.1.0", path = "../../infra/wf-script" }
 wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }

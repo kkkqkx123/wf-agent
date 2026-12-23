@@ -27,6 +27,12 @@ pub struct BuiltinHandlerResources {
     /// Per-execution resolver backing the `general` tool (inner tool
     /// invocations); provided by the agent engine.
     pub general_invoker: Option<Arc<dyn GeneralToolInvoker>>,
+    /// Shared ACP connection manager for external agents; `None` keeps
+    /// the `call_external_agent` tool reporting unconfigured.
+    pub acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
+    /// Shared MCP connection manager, used to declare configured MCP
+    /// servers to external agents by name.
+    pub mcp_manager: Option<Arc<crate::mcp::connection::McpConnectionManager>>,
 }
 
 /// A single builtin tool handler. Implementations are stateless registries

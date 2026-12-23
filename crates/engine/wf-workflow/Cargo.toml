@@ -23,6 +23,7 @@ wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
 wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
 wf-agent = { version = "0.1.0", path = "../wf-agent" }
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
+wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
 wf-script = { version = "0.1.0", path = "../../infra/wf-script" }
 wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-storage = { version = "0.1.0", path = "../../infra/wf-storage" }

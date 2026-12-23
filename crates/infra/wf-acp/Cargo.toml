@@ -1,0 +1,29 @@
+[package]
+name = "wf-acp"
+version.workspace = true
+edition.workspace = true
+description = "ACP client: connection management, sessions and host ports for external agents"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
+wf-types = { version = "0.1.0", path = "../../foundation/wf-types" }
+
+agent-client-protocol.workspace = true
+agent-client-protocol-http.workspace = true
+async-trait.workspace = true
+dashmap.workspace = true
+futures.workspace = true
+libc.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "io-std", "time"] }
+tokio-util = { workspace = true, features = ["compat"] }
+tracing.workspace = true
+
+[[test]]
+name = "live_session"
+harness = false

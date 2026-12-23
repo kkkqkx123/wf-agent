@@ -54,6 +54,17 @@ pub struct McpRuntimeConfig {
     pub project_root: Option<std::path::PathBuf>,
 }
 
+/// ACP external-agent settings sources used at bootstrap. When both are
+/// provided, settings are merged with the priority chain:
+/// `.wf/acp.json` > global `acp-settings.json`.
+#[derive(Debug, Clone, Default)]
+pub struct AcpRuntimeConfig {
+    /// Global settings directory (contains `acp-settings.json`).
+    pub settings_dir: Option<std::path::PathBuf>,
+    /// Project root (contains `.wf/acp.json`).
+    pub project_root: Option<std::path::PathBuf>,
+}
+
 /// Runtime LiteLLM catalog refresh settings (disabled by default, no
 /// persistence).
 ///
@@ -179,6 +190,7 @@ pub struct RuntimeConfig {
     pub resource: ResourceConfig,
     pub skills: SkillConfig,
     pub mcp: McpRuntimeConfig,
+    pub acp: AcpRuntimeConfig,
     pub metrics: Option<MetricsConfig>,
     pub llm: LlmConfig,
     /// Shell tool configuration; when `output_event_enabled` is set, shell
@@ -487,6 +499,14 @@ pub async fn resolve_infra_config(
     }
     if config.mcp.project_root.is_none() {
         config.mcp.project_root = infra.project_root.clone();
+    }
+
+    // ACP settings chain sources are inherited when not set explicitly.
+    if config.acp.settings_dir.is_none() {
+        config.acp.settings_dir = infra.settings_dir.clone();
+    }
+    if config.acp.project_root.is_none() {
+        config.acp.project_root = infra.project_root.clone();
     }
 
     // LLM file families merge with programmatic values by id. Explicit host

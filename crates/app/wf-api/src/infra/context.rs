@@ -61,6 +61,9 @@ pub struct ApiContext {
     /// until the first successful refresh is the normal pre-refresh state.
     pub litellm_catalog: Arc<wf_llm_catalog::LiteLlmCatalogService>,
     pub tool_registry: Arc<ToolRegistry>,
+    /// Shared ACP connection manager for external agents; `None` keeps
+    /// every ACP surface reporting unconfigured.
+    pub acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
     /// Shared sandbox runtime used by `ScriptApi::execute` and the script
     /// handlers. Created once per context; profiles/rules are compiled at
     /// construction so per-execution setup stays cheap.
@@ -319,6 +322,7 @@ impl ApiContext {
             llm_gateway,
             litellm_catalog: Arc::new(wf_llm_catalog::LiteLlmCatalogService::empty()),
             tool_registry,
+            acp_manager: None,
             sandbox: Arc::new(wf_sandbox::SandboxRuntime::new()),
             checkpoint_store: Arc::new(storage.checkpoint.store().clone()),
             keyword_index: None,
@@ -504,12 +508,22 @@ impl ApiContext {
     /// The default handler set wired with this context's sandbox, file
     /// checkpoint manager and agent loop registry.
     fn build_default_handlers(&self) -> Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> {
-        wf_workflow::create_default_handlers_with(
+        wf_workflow::create_default_handlers_with_acp(
             self.llm_gateway.clone(),
             Some(self.sandbox.clone()),
             self.file_checkpoint_manager.clone(),
             Some(self.agent_loops.clone()),
+            self.acp_manager.clone(),
         )
+    }
+
+    /// Attach the shared ACP connection manager and rebuild the handler
+    /// set so ACP_AGENT nodes resolve it. Apply after sandbox and file
+    /// checkpoint wiring for the same reason as the RAG handlers.
+    pub fn with_acp_manager(mut self, manager: Arc<wf_acp::AcpConnectionManager>) -> Self {
+        self.acp_manager = Some(manager);
+        self.handlers = self.build_default_handlers();
+        self
     }
 
     /// Inject the shared trigger runtime state registry (wf-runtime listener

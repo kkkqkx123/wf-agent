@@ -1,3 +1,4 @@
+pub mod acp_permission;
 pub mod agent_prompt;
 pub mod approval;
 pub mod checkpoint_scope;
@@ -28,6 +29,7 @@ pub mod token_events;
 pub mod token_tracker;
 pub mod types;
 
+pub use acp_permission::acp_permission_decider;
 pub use approval::{ToolApprovalHandler, ToolApprovalRequest, ToolApprovalResult};
 pub use checkpoint_scope::CheckpointScope;
 pub use context::{

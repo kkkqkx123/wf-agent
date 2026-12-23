@@ -50,6 +50,8 @@ wf-integration = { version = "0.1.0", path = "../../infra/wf-integration" }
 wf-script = { version = "0.1.0", path = "../../infra/wf-script" }
 portable-pty.workspace = true
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
+wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
+wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
 
 [dev-dependencies]
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }

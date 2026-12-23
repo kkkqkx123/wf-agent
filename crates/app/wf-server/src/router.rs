@@ -154,6 +154,8 @@ pub fn api_router_with_dirs_and_backends(
     let domain = domain.merge(api::pty::routes());
 
     let domain = domain
+        // external ACP agents (listing + probe + direct prompt)
+        .merge(api::acp::routes())
         // trigger domain (ledger + template activation gateway)
         .merge(api::trigger::executions::routes())
         .merge(api::trigger::hooks::routes())

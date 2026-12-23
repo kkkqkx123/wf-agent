@@ -6,6 +6,7 @@
 //! name/description/parameters (see `Tool::wire_declaration`); identity,
 //! kind, metadata and execution knobs never leave the host.
 
+pub mod acp_connection;
 pub mod approval;
 pub mod background;
 pub mod checkpoint;
@@ -22,6 +23,7 @@ pub mod runtime_config;
 pub mod state;
 pub mod static_config;
 
+pub use acp_connection::*;
 pub use approval::*;
 pub use background::*;
 pub use checkpoint::*;

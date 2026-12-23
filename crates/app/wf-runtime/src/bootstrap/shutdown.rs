@@ -85,6 +85,11 @@ impl Runtime {
             info!("MCP connections closed");
         }
 
+        if let Some(manager) = self.acp_manager.take() {
+            manager.shutdown().await;
+            info!("ACP connections closed");
+        }
+
         #[cfg(feature = "plugins")]
         if let Some(engine) = self.plugin_engine.take() {
             engine.shutdown().await;

@@ -66,7 +66,14 @@ pub fn all_definitions() -> Vec<&'static ToolDefinition> {
 }
 
 fn capability_gated(id: &str) -> bool {
-    rag::ENHANCED.iter().any(|definition| definition.id == id)
+    id == "call_external_agent" || rag::ENHANCED.iter().any(|definition| definition.id == id)
+}
+
+/// Registry-facing definition for the capability-gated external-agent
+/// tool. Hosts register it only when an ACP connection manager is wired,
+/// mirroring the RAG enhanced-tools registration path.
+pub fn external_agent_tool_def() -> ToolDef {
+    agent::CALL_EXTERNAL_AGENT.tool_def()
 }
 
 /// Default registry-facing tool definitions. Capability-gated tools are

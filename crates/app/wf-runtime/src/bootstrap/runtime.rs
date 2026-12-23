@@ -26,6 +26,9 @@ pub struct Runtime {
     pub tool_registry: Arc<wf_tools::registry::ToolRegistry>,
     /// Shared MCP connection manager; `None` when MCP is not configured.
     pub mcp_manager: Option<Arc<wf_tools::mcp::connection::McpConnectionManager>>,
+    /// Shared ACP connection manager; `None` when no external ACP agent
+    /// is configured.
+    pub acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
     pub event_bus: Arc<EventBus>,
     pub metrics: Option<Arc<MetricsContext>>,
     pub llm_gateway: Arc<LlmGateway>,
@@ -180,6 +183,12 @@ impl Runtime {
     /// Shared MCP connection manager, when MCP settings were configured.
     pub fn mcp_manager(&self) -> Option<&Arc<wf_tools::mcp::connection::McpConnectionManager>> {
         self.mcp_manager.as_ref()
+    }
+
+    /// Shared ACP connection manager for external agents; `None` when no
+    /// ACP agent is configured.
+    pub fn acp_manager(&self) -> Option<&Arc<wf_acp::AcpConnectionManager>> {
+        self.acp_manager.as_ref()
     }
 
     /// Shared keyword index singleton opened at bootstrap. Hosts wire it

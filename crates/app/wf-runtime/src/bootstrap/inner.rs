@@ -21,6 +21,8 @@ use crate::mode::detect_all;
 use crate::storage_manager::StorageManager;
 use crate::trigger_listener::TriggerExecutionRecorder;
 
+#[cfg(feature = "acp")]
+use super::acp::init_acp;
 use super::code_context::resolve_code_context_service;
 use super::config::{
     load_infra_file_layer, resolve_infra_config, resolve_log_config, InfraSourceConfig,
@@ -220,6 +222,20 @@ impl Runtime {
         #[cfg(not(feature = "mcp"))]
         let mcp_manager = None;
 
+        // ACP external agents: load merged settings (global + project) and
+        // register entries; lazy agents connect on first use.
+        #[cfg(feature = "acp")]
+        let acp_manager = init_acp(&config.acp).await;
+        #[cfg(feature = "acp")]
+        if let Some(manager) = &acp_manager {
+            info!(
+                "ACP manager initialized: {} agents registered",
+                manager.list_agent_ids().len()
+            );
+        }
+        #[cfg(not(feature = "acp"))]
+        let acp_manager: Option<Arc<wf_acp::AcpConnectionManager>> = None;
+
         // Shared event bus: shell event bridge depends on it, so it is
         // created before the tool registry.
         let event_bus = Arc::new(EventBus::new(config.event_bus_capacity.unwrap_or(1024)));
@@ -389,6 +405,13 @@ impl Runtime {
             },
         )
         .await?;
+
+        // ACP: share the connection manager with the tool registry and
+        // publish the capability-gated tool definition only when wired.
+        if let Some(manager) = &acp_manager {
+            tool_registry.set_acp_manager(manager.clone());
+            tool_registry.register_tool(wf_tools::predefined::external_agent_tool_def());
+        }
 
         // Persisted tool definitions are restored before remote wiring so the
         // remote catalogue prune also removes stale `remote_*` snapshots. A
@@ -836,6 +859,7 @@ impl Runtime {
             skill_loader,
             tool_registry,
             mcp_manager,
+            acp_manager,
             event_bus,
             metrics,
             llm_gateway,

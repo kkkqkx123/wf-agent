@@ -21,6 +21,7 @@ wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
 wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-checkpoint = { version = "0.1.0", path = "../../infra/checkpoint/wf-checkpoint" }
+wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
 
 async-trait.workspace = true
 base64.workspace = true
@@ -42,6 +43,7 @@ html5ever.workspace = true
 globset.workspace = true
 unicode-segmentation.workspace = true
 gix-ignore.workspace = true
+libc.workspace = true
 rusqlite = { workspace = true, optional = true }
 
 [features]

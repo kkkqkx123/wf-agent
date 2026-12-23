@@ -34,6 +34,7 @@ pub struct ToolRegistry {
     builtin_callback: Arc<std::sync::Mutex<Option<Arc<dyn ExecutionCallback>>>>,
     skill_loader: Arc<std::sync::Mutex<Option<Arc<crate::skill::SkillLoader>>>>,
     mcp_manager: Arc<std::sync::Mutex<Option<Arc<McpConnectionManager>>>>,
+    acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>>,
     tool_metrics: Arc<std::sync::Mutex<Option<Arc<wf_metrics::ToolMetricsCollector>>>>,
 }
 
@@ -52,6 +53,8 @@ impl ToolRegistry {
             Arc::new(std::sync::Mutex::new(None));
         let mcp_manager: Arc<std::sync::Mutex<Option<Arc<McpConnectionManager>>>> =
             Arc::new(std::sync::Mutex::new(None));
+        let acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let builtin_handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>> =
             Arc::new(DashMap::new());
         register_default_builtin_handlers(&builtin_handlers);
@@ -65,6 +68,7 @@ impl ToolRegistry {
             builtin_callback,
             skill_loader,
             mcp_manager,
+            acp_manager,
             tool_metrics: Arc::new(std::sync::Mutex::new(None)),
         };
         registry.register_defaults_shared(sl_handlers, sl_async_handlers, sf_factories);
@@ -146,6 +150,16 @@ impl ToolRegistry {
         wf_common::lock::lock_ok(self.mcp_manager.lock()).clone()
     }
 
+    /// Inject the shared ACP connection manager. All `call_external_agent`
+    /// executions through this registry then share its agent connections.
+    pub fn set_acp_manager(&self, manager: Arc<wf_acp::AcpConnectionManager>) {
+        *wf_common::lock::lock_ok(self.acp_manager.lock()) = Some(manager);
+    }
+
+    pub fn acp_manager(&self) -> Option<Arc<wf_acp::AcpConnectionManager>> {
+        wf_common::lock::lock_ok(self.acp_manager.lock()).clone()
+    }
+
     /// Attach the unified tool metrics collector. Executions record call
     /// start, completion and error into it; absent collectors add zero
     /// overhead and keep every non-metrics path unchanged.
@@ -188,16 +202,20 @@ impl ToolRegistry {
         let builtin_cb = self.builtin_callback.clone();
         let skill_loader = self.skill_loader.clone();
         let builtin_handlers = self.builtin_handlers.clone();
+        let acp_manager = self.acp_manager.clone();
+        let mcp_manager_slot = self.mcp_manager.clone();
         self.register_executor(
             ToolType::BuiltIn,
             Arc::new(move |_tool| {
                 let cb = wf_common::lock::lock_ok(builtin_cb.lock()).clone();
                 let loader = wf_common::lock::lock_ok(skill_loader.lock()).clone();
-                Ok(Arc::new(BuiltinExecutor::new_shared(
-                    builtin_handlers.clone(),
-                    cb,
-                    loader,
-                )))
+                let acp = wf_common::lock::lock_ok(acp_manager.lock()).clone();
+                let mcp = wf_common::lock::lock_ok(mcp_manager_slot.lock()).clone();
+                Ok(Arc::new(
+                    BuiltinExecutor::new_shared(builtin_handlers.clone(), cb, loader)
+                        .with_acp_manager(acp)
+                        .with_mcp_manager(mcp),
+                ))
             }),
         );
         let mcp_manager = self.mcp_manager.clone();

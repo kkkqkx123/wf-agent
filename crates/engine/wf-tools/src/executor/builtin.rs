@@ -16,7 +16,7 @@ use wf_types::tool::ToolExecutionResult;
 
 /// Executor for `BuiltIn` tools.
 ///
-/// Dispatch is registry-based: every builtin tool (including the six
+/// Dispatch is registry-based: every builtin tool (including the seven
 /// defaults call_agent / execute_workflow / query_workflow_status /
 /// cancel_workflow / skill / general) is served by a [`BuiltinToolHandler`]
 /// registered in a shared handler map, so adding a new builtin tool never
@@ -25,10 +25,12 @@ pub struct BuiltinExecutor {
     handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>>,
     callback: Option<Arc<dyn ExecutionCallback>>,
     skill_loader: Option<Arc<SkillLoader>>,
+    acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
+    mcp_manager: Option<Arc<crate::mcp::connection::McpConnectionManager>>,
 }
 
 impl BuiltinExecutor {
-    /// Create an executor with its own handler map pre-wired with the six
+    /// Create an executor with its own handler map pre-wired with the seven
     /// default builtin handlers.
     pub fn new() -> Self {
         let handlers = Arc::new(DashMap::new());
@@ -38,7 +40,7 @@ impl BuiltinExecutor {
 
     /// Create an executor dispatching through the given shared handler map
     /// (typically owned by the `ToolRegistry`). The map must already contain
-    /// the desired handlers; the six defaults are registered by
+    /// the desired handlers; the seven defaults are registered by
     /// `crate::handlers::register_builtin_handlers`.
     pub fn new_shared(
         handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>>,
@@ -49,7 +51,25 @@ impl BuiltinExecutor {
             handlers,
             callback,
             skill_loader,
+            acp_manager: None,
+            mcp_manager: None,
         }
+    }
+
+    /// Attach the shared ACP connection manager resolved per dispatch so
+    /// executors created before wiring keep working once it is set.
+    pub fn with_acp_manager(mut self, manager: Option<Arc<wf_acp::AcpConnectionManager>>) -> Self {
+        self.acp_manager = manager;
+        self
+    }
+
+    /// Attach the shared MCP connection manager for ACP MCP declarations.
+    pub fn with_mcp_manager(
+        mut self,
+        manager: Option<Arc<crate::mcp::connection::McpConnectionManager>>,
+    ) -> Self {
+        self.mcp_manager = manager;
+        self
     }
 
     pub fn with_callback(self, callback: Arc<dyn ExecutionCallback>) -> Self {
@@ -92,6 +112,8 @@ impl BuiltinExecutor {
             callback,
             skill_loader: self.skill_loader.clone(),
             general_invoker: context.general_invoker.clone(),
+            acp_manager: self.acp_manager.clone(),
+            mcp_manager: self.mcp_manager.clone(),
         }
     }
 

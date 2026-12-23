@@ -19,6 +19,7 @@ members = [
     "crates/infra/wf-sandbox",
     "crates/infra/wf-shell",
     "crates/infra/wf-plugin",
+    "crates/infra/wf-acp",
     # RAG subsystem grouped under infra/rag/ (mirrors checkpoint/cli/tui):
     # internal contracts carry no wf- prefix; only the facade wf-rag does.
     "crates/infra/rag/vector-contracts",
@@ -98,6 +99,12 @@ rmcp = { version = "3.4", default-features = false, features = [
     "transport-streamable-http-client-reqwest",
     "reqwest",
 ] }
+# ACP (Agent Client Protocol) official Rust SDK. The core crate enables no
+# features by default; the client side opts into the subprocess transport
+# here and the HTTP transport crate stays client-only. The schema crate is
+# reached through the SDK's v1::schema re-export (exact pin inside the SDK).
+agent-client-protocol = { version = "5", features = ["process"] }
+agent-client-protocol-http = { version = "5", default-features = false, features = ["client"] }
 # Pinned to 0.13 so the workspace and rmcp share a single reqwest major line.
 # `query` is required by wf-llm (RequestBuilder::query), which became an
 # explicit opt-in feature in reqwest 0.13.

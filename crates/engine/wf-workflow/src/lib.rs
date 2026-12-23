@@ -179,3 +179,24 @@ pub fn create_default_handlers_with(
     registry.register_defaults_with_file_checkpoint(gateway, sandbox, file_checkpoint);
     registry.into_arc()
 }
+
+/// Like [`create_default_handlers_with`], additionally attaching the shared
+/// ACP connection manager so ACP_AGENT nodes can delegate to external
+/// agents. Without a manager the node type still exists and fails fast.
+pub fn create_default_handlers_with_acp(
+    gateway: Arc<LlmGateway>,
+    sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
+    file_checkpoint: Option<wf_checkpoint::FileCheckpointManager>,
+    agent_loop_registry: Option<Arc<wf_agent::registry::AgentLoopRegistry>>,
+    acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
+) -> Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> {
+    let mut registry = HandlerRegistry::new();
+    if let Some(agent_loop_registry) = agent_loop_registry {
+        registry = registry.with_agent_loop_registry(agent_loop_registry);
+    }
+    if let Some(acp_manager) = acp_manager {
+        registry = registry.with_acp_manager(acp_manager);
+    }
+    registry.register_defaults_with_file_checkpoint(gateway, sandbox, file_checkpoint);
+    registry.into_arc()
+}

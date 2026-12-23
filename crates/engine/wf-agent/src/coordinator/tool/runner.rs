@@ -202,6 +202,13 @@ pub(crate) async fn run_tool(
         if let Some(token) = &ctx.cancellation {
             tool_ctx = tool_ctx.with_cancellation(Some(token.clone()));
         }
+        // External ACP agents ask permission through the same approval
+        // wiring as local tools; build the decider from this run snapshot.
+        tool_ctx =
+            tool_ctx.with_acp_permission_decider(wf_execution_shared::acp_permission_decider(
+                ctx.approval_options.clone(),
+                ctx.approval_handler.clone(),
+            ));
         tool_ctx
     };
     let options = ToolExecutionOptions {

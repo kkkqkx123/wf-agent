@@ -16,6 +16,7 @@
 | `infrastructure/` | 运行时九域模板，落到显式管理目录、`{settings_dir}/infrastructure/` 或项目 `.wf/infrastructure/`；另含 `rag-*.example.*` 草图样例（RAG 目前无文件域，仅作字段参考） |
 | `server/` | 传输、中间件与后端注册表五文件模板，落到 `{settings_dir}/server/` 或项目 `.wf/server/` |
 | `mcp/` | 全局 MCP 设置，落到显式用户设置目录或项目 `.wf/mcp.json` |
+| `acp/` | 外部 ACP Agent 设置，落到显式用户设置目录的 `acp-settings.json` 或项目 `.wf/acp.json` |
 | `skills/` | 全局技能设置，落到显式用户设置目录或项目 `.wf/skills.json` |
 | `workflows/` | 工作流定义样例（定义由 API 与存储管理） |
 | `agent-loops/` | 智能体循环定义样例（定义由 API 与存储管理） |

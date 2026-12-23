@@ -47,7 +47,12 @@ pub mod settings_file {
     pub const MCP: &str = "mcp-settings.json";
     /// Global skill settings (`skill-settings.json`).
     pub const SKILL: &str = "skill-settings.json";
+    /// Global ACP external-agent settings (`acp-settings.json`).
+    pub const ACP: &str = "acp-settings.json";
 }
+
+/// Project ACP external-agent settings (`{project_root}/.wf/acp.json`).
+pub const PROJECT_ACP_FILE: &str = "acp.json";
 
 /// Volatile machine-local metadata under `{project_root}/.wf/meta`:
 /// session caches, diagnostics and other files that must never be

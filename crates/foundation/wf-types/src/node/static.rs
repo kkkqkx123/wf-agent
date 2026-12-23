@@ -32,6 +32,7 @@ pub enum StaticNodeType {
     LoopStart,
     LoopEnd,
     AgentLoop,
+    AcpAgent,
     StartFromMessage,
     ContinueFromMessage,
     /// A plugin-contributed node type identified by its registered name.
@@ -57,6 +58,7 @@ impl StaticNodeType {
         "SUBGRAPH",
         "EMBED_GRAPH",
         "AGENT_LOOP",
+        "ACP_AGENT",
         "INTERACTIVE_SCRIPT",
         "USER_INTERACTION",
         "START_FROM_MESSAGE",
@@ -91,6 +93,7 @@ impl StaticNodeType {
             "LOOP_START" => Some(Self::LoopStart),
             "LOOP_END" => Some(Self::LoopEnd),
             "AGENT_LOOP" => Some(Self::AgentLoop),
+            "ACP_AGENT" => Some(Self::AcpAgent),
             "START_FROM_MESSAGE" => Some(Self::StartFromMessage),
             "CONTINUE_FROM_MESSAGE" => Some(Self::ContinueFromMessage),
             _ => None,
@@ -107,6 +110,7 @@ impl StaticNodeType {
         matches!(
             self,
             Self::AgentLoop
+                | Self::AcpAgent
                 | Self::Subgraph
                 | Self::EmbedGraph
                 | Self::UserInteraction
@@ -161,6 +165,7 @@ impl StaticNodeType {
             Self::LoopStart => Some("LOOP_START"),
             Self::LoopEnd => Some("LOOP_END"),
             Self::AgentLoop => Some("AGENT_LOOP"),
+            Self::AcpAgent => Some("ACP_AGENT"),
             Self::StartFromMessage => Some("START_FROM_MESSAGE"),
             Self::ContinueFromMessage => Some("CONTINUE_FROM_MESSAGE"),
             Self::Custom(_) => None,

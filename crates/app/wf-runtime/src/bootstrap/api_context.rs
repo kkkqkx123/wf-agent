@@ -64,6 +64,11 @@ impl Runtime {
             if let Some(manager) = &self.file_checkpoint_manager {
                 ctx = ctx.with_file_checkpoint_manager(manager.clone());
             }
+            // Attach the shared ACP connection manager so direct prompts
+            // and ACP_AGENT nodes resolve the same connections.
+            if let Some(manager) = &self.acp_manager {
+                ctx = ctx.with_acp_manager(manager.clone());
+            }
             // Apply the host default tool approval config: when enabled,
             // executions launched through this context route every tool call
             // through the persisted interaction flow (the library default

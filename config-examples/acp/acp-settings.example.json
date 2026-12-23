@@ -1,0 +1,19 @@
+{
+  "agents": {
+    "local-agent": {
+      "type": "stdio",
+      "command": "my-acp-agent",
+      "args": ["--acp"],
+      "env": {},
+      "trust": "unknown",
+      "lifecycle": "lazy",
+      "connectTimeoutSecs": 30,
+      "idleTimeoutSecs": 600
+    },
+    "remote-agent": {
+      "type": "remote",
+      "url": "http://127.0.0.1:9000",
+      "trust": "unknown"
+    }
+  }
+}

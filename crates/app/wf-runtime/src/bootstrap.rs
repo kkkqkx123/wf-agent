@@ -1,3 +1,5 @@
+#[cfg(feature = "acp")]
+mod acp;
 mod api_context;
 mod browser;
 mod code_context;
@@ -22,6 +24,8 @@ mod tests;
 mod tool_registry;
 mod trigger;
 
+#[cfg(feature = "acp")]
+pub use acp::init_acp;
 pub use code_context::resolve_code_context_service;
 #[cfg(feature = "plugins")]
 pub use config::PluginConfig;
@@ -29,8 +33,8 @@ pub use config::{
     adjust_log_config, load_infra_file_layer, resolve_infra_config, resolve_log_config,
 };
 pub use config::{
-    CatalogRefreshConfig, InfraSourceConfig, LlmConfig, McpRuntimeConfig, ResourceConfig,
-    RuntimeConfig,
+    AcpRuntimeConfig, CatalogRefreshConfig, InfraSourceConfig, LlmConfig, McpRuntimeConfig,
+    ResourceConfig, RuntimeConfig,
 };
 #[cfg(feature = "file-checkpoint")]
 pub use file_checkpoint::{

@@ -80,6 +80,8 @@ fn fmt_ckey(ckey: CKey) -> String {
         CKey::PageDown => "PageDown".to_string(),
         CKey::Backspace => "Backspace".to_string(),
         CKey::Delete => "Delete".to_string(),
+        CKey::BackTab => "BackTab".to_string(),
+        CKey::Unsupported => "Unsupported".to_string(),
     }
 }
 
@@ -95,6 +97,7 @@ const CONTEXTS: &[KeymapContext] = &[
     KeymapContext::Panel,
     KeymapContext::Approval,
     KeymapContext::Question,
+    KeymapContext::PromptUpdate,
 ];
 
 /// Format context name for the context-switch bar.
@@ -110,6 +113,7 @@ fn fmt_context(ctx: KeymapContext) -> &'static str {
         KeymapContext::Panel => "Panel",
         KeymapContext::Approval => "Approval",
         KeymapContext::Question => "Question",
+        KeymapContext::PromptUpdate => "PromptUpdate",
     }
 }
 
@@ -130,6 +134,7 @@ fn key_from_event(event: KeyEvent) -> Option<Key> {
         KeyCode::PageDown => CKey::PageDown,
         KeyCode::Backspace => CKey::Backspace,
         KeyCode::Delete => CKey::Delete,
+        KeyCode::BackTab => CKey::BackTab,
         _ => return None,
     };
     let shift =

@@ -144,6 +144,32 @@ impl FooterRoute {
     }
 }
 
+impl PanelState {
+    /// FNV-1a hash over the variant discriminant and the panel's
+    /// revision key, for redraw grading: any panel content change
+    /// (candidates landed, filter typed, selection moved) changes the
+    /// hash so the frame repaints its bottom rows.
+    pub fn revision_hash(&self) -> u64 {
+        let (tag, key): (u8, String) = match self {
+            PanelState::Command(panel) => (1, panel.revision_key()),
+            PanelState::Model(panel) => (2, panel.revision_key()),
+            PanelState::Skill(panel) => (3, panel.revision_key()),
+            PanelState::Queued(panel) => (4, panel.revision_key()),
+            PanelState::Workflow(panel) => (5, panel.revision_key()),
+            PanelState::Mention(panel) => (6, panel.revision_key()),
+            PanelState::Auth(panel) => (7, panel.revision_key()),
+        };
+        let mut hash: u64 = 0xcbf29ce484222325;
+        hash ^= u64::from(tag);
+        hash = hash.wrapping_mul(0x100000001b3);
+        for byte in key.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+}
+
 /// The interactive panel attached to the current prompt route. Exactly one
 /// panel kind is live per route; opening a route installs its panel and
 /// leaving the route drops it.
@@ -219,15 +245,13 @@ impl Footer {
 
     /// Switch the view (permission / question / back to prompt) and reset
     /// the route to the composer.
+    /// Switch the presented view. Presenting never destroys blocker
+    /// storage: the approval/question/prompt-update fields are owned
+    /// by the caller's blocker queue, and view switches (including
+    /// back to the prompt) only change what is drawn.
     pub fn present(&mut self, view: FooterView) {
         self.view = view;
         self.route = FooterRoute::Composer;
-        if view == FooterView::Prompt {
-            // Returning to the prompt view drops any blocking view state.
-            self.approval = None;
-            self.question = None;
-            self.prompt_update = None;
-        }
     }
 
     /// Switch the route inside the prompt view; the panel of the previous
@@ -262,7 +286,14 @@ impl Footer {
         let main = match (self.view, self.route) {
             (FooterView::Prompt, FooterRoute::Composer) => 0,
             (FooterView::Prompt, _) => PANEL_MAIN_HEIGHT,
-            (FooterView::Permission, _) => PERMISSION_MAIN_HEIGHT,
+            (FooterView::Permission, _) => self
+                .approval
+                .as_ref()
+                .map(|view| {
+                    use tui_core::renderable::Renderable;
+                    view.desired_height(80)
+                })
+                .unwrap_or(PERMISSION_MAIN_HEIGHT),
             (FooterView::Question, _) => QUESTION_MAIN_HEIGHT,
             (FooterView::PromptUpdate, _) => PROMPT_UPDATE_MAIN_HEIGHT,
         };
@@ -358,26 +389,11 @@ impl Footer {
             }
             (FooterView::Permission, _) => {
                 if let Some(approval) = &self.approval {
-                    let width = usize::from(area.width.max(1));
-                    let mut lines: Vec<Line<'static>> = vec![
-                        Line::from(Span::raw(approval.title())),
-                        Line::from(Span::raw("")),
-                    ];
-                    // Wrap the arguments preview across the available rows,
-                    // reserving the last two rows for the hints block.
-                    let preview_rows = area.height.saturating_sub(4) as usize;
-                    let preview = approval.arguments_preview(width.saturating_sub(2));
-                    let mut remaining = preview_rows;
-                    for chunk in wrap_columns(&preview, width.saturating_sub(2)) {
-                        if remaining == 0 {
-                            break;
-                        }
-                        lines.push(Line::from(Span::raw(chunk)));
-                        remaining -= 1;
-                    }
-                    lines.push(Line::from(Span::raw("")));
-                    lines.push(Line::from(Span::raw(approval.hints())));
-                    render_rows(area, buf, &lines, theme, Role::Warning);
+                    // Delegate to the approval renderer's full view
+                    // (risk/batch context, diff preview, hints); it
+                    // clips itself to the available height.
+                    use tui_core::renderable::Renderable;
+                    approval.render(area, buf);
                 }
             }
             (FooterView::Question, _) => {
@@ -923,7 +939,9 @@ mod tests {
         assert_eq!(footer.keymap_context(), KeymapContext::Question);
         footer.present(FooterView::PromptUpdate);
         assert_eq!(footer.keymap_context(), KeymapContext::PromptUpdate);
-        // Returning to the prompt view drops the blocking view state.
+        // Returning to the prompt view only changes the presented
+        // view; blocker storage survives (the controller queue owns
+        // clearing it when the item settles).
         footer.prompt_update = Some(
             crate::prompt_update_overlay::PromptUpdateView::from_request(
                 "ui-9",
@@ -931,7 +949,7 @@ mod tests {
             ),
         );
         footer.present(FooterView::Prompt);
-        assert!(footer.prompt_update.is_none());
+        assert!(footer.prompt_update.is_some());
     }
 
     #[test]

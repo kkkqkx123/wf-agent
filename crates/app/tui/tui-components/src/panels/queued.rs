@@ -14,6 +14,13 @@ pub struct QueuedPanel {
 }
 
 impl QueuedPanel {
+    /// Cheap revision key for redraw grading: list size, selection and
+    /// filter text (no extra state). Changes whenever the
+    /// rendered panel content can change.
+    pub fn revision_key(&self) -> String {
+        format!("{}:{}:{}", self.list.len(), self.list.position_string(), self.filter.text())
+    }
+
     /// Rebuild the panel from the current queue contents.
     pub fn new(items: &[QueuedPrompt]) -> Self {
         let mut group = Group::new(Some("queued prompts"));

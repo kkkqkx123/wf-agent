@@ -39,7 +39,7 @@ use crate::mention::{
 pub const HISTORY_LIMIT: usize = 200;
 
 /// Placeholder shown while the buffer is empty.
-pub const PLACEHOLDER: &str = "> Type a message…";
+pub const PLACEHOLDER: &str = "Type a message…";
 
 /// A multiline prompt buffer.
 #[derive(Debug, Clone)]
@@ -2537,7 +2537,10 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 10, 1));
         c.render(Rect::new(0, 0, 10, 1), &mut buf, Style::default());
         let first = buf[(0, 0)].symbol();
-        assert_eq!(first, ">", "placeholder starts with the prompt mark");
+        assert_eq!(
+            first, "T",
+            "placeholder text carries no prompt mark (the outer line draws it)"
+        );
         // Empty input renders no cursor offset past the placeholder text.
         assert_eq!(c.cursor_col(10), 0);
     }

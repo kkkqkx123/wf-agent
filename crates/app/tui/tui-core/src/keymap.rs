@@ -27,6 +27,12 @@ pub enum CKey {
     PageDown,
     Backspace,
     Delete,
+    /// Shift-Tab, kept distinct from Tab so bindings can tell forward
+    /// and backward traversal apart.
+    BackTab,
+    /// A physical key with no semantic mapping (F keys, Insert, media
+    /// keys). Always ignored by handlers; never aliases printable text.
+    Unsupported,
 }
 
 /// A key chord: a code plus optional modifiers.
@@ -67,6 +73,8 @@ impl Key {
             CKey::Enter => "Enter".to_string(),
             CKey::Esc => "Esc".to_string(),
             CKey::Tab => "Tab".to_string(),
+CKey::BackTab => "Shift+Tab".to_string(),
+CKey::Unsupported => "Unsupported".to_string(),
             CKey::Up => "Up".to_string(),
             CKey::Down => "Down".to_string(),
             CKey::Left => "Left".to_string(),
@@ -188,6 +196,7 @@ pub fn parse_chord(description: &str) -> Option<Key> {
                     "enter" => CKey::Enter,
                     "esc" => CKey::Esc,
                     "tab" => CKey::Tab,
+            "backtab" => CKey::BackTab,
                     "up" => CKey::Up,
                     "down" => CKey::Down,
                     "left" => CKey::Left,

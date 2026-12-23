@@ -125,6 +125,10 @@ pub struct TuiApp {
     /// Tab strip snapshot of the last painted frame; drives
     /// change-based redraws for background streaming markers.
     last_tab_snapshot: Vec<(String, bool, bool, Option<String>, Option<String>)>,
+    /// Detail pane rect published by the last management draw; wheel
+    /// routing scrolls the detail when the cursor hovers it. Cleared on
+    /// navigation so a stale rect never outlives its screen.
+    last_detail_area: Option<ratatui::layout::Rect>,
     /// Built-in UI plugins and the slot content they contribute to the
     /// interactive session (see `tui_core::plugin`).
     plugins: PluginHost<SidebarSnapshot>,
@@ -137,10 +141,20 @@ pub struct TuiApp {
     sidebar_fetch_session: Option<String>,
     /// Last sidebar fetch completion, gating the refresh interval.
     sidebar_fetched_at: Option<Instant>,
-    /// True while a sidebar fetch is in flight.
-    sidebar_fetch_inflight: bool,
+    /// Execution a sidebar fetch is currently in flight for, if any.
+    /// A session switch replaces it; the stale result is dropped by
+    /// execution id on landing.
+    sidebar_inflight_execution: Option<String>,
     /// Set by the interactive controller when the user wants to leave it (Ctrl-C twice).
     interactive_exit: bool,
+    /// Set when the last tab closed at the navigation root: the event
+    /// loop exits instead of ensure_interactive rebuilding a tab.
+    quit_requested: bool,
+    /// Modal stack revision at the last Full grade (static modals grade
+    /// no frame until their revision moves).
+    graded_modal_revision: std::cell::Cell<u64>,
+    /// Overlay mode tag at the last Full grade.
+    graded_overlay_tag: std::cell::Cell<u8>,
     /// Execution id selected on the executions screen to replay in Session.
     pending_replay: Option<String>,
     /// Frame scheduler: merges redraw requests and caps the rate (120 FPS).
@@ -342,6 +356,7 @@ impl TuiApp {
             tabs_dirty: false,
             tabs_saved_at_ms: 0,
             last_tab_snapshot: Vec::new(),
+            last_detail_area: None,
             plugins: {
                 let mut plugins = PluginHost::new();
                 let handle = plugins.register(SidebarPlugin);
@@ -352,8 +367,11 @@ impl TuiApp {
             sidebar_fetch: crate::fetch::SidebarFetch::default(),
             sidebar_fetch_session: None,
             sidebar_fetched_at: None,
-            sidebar_fetch_inflight: false,
+            sidebar_inflight_execution: None,
             interactive_exit: false,
+            quit_requested: false,
+            graded_modal_revision: std::cell::Cell::new(0),
+            graded_overlay_tag: std::cell::Cell::new(0),
             pending_replay: None,
             frame,
             pending_scope: {

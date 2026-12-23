@@ -13,6 +13,16 @@ impl InteractiveController {
     /// records remain the state machine stays `Partial` so scrolling up past
     /// the top can page them in (`request_earlier_page`).
     pub fn load_replay(&mut self, session_id: &str) {
+        // Reusing this tab for another session: stop any running turn
+        // and its watcher, drop open blockers and remembered decisions,
+        // then bump the generation so every in-flight result for the
+        // previous context lands stale and is discarded.
+        self.abort_turn();
+        self.blockers.clear();
+        self.remembered = crate::approval_overlay::ApprovalRemembered::default();
+        self.sync_blocker_view();
+        self.reset_turn_ownership();
+        let generation = self.bump_generation();
         self.pager.begin();
         self.scrollback.clear();
         self.view_scroll = 0;
@@ -64,6 +74,8 @@ impl InteractiveController {
                     ),
                 };
             let _ = tx.send(InteractiveEvent::ReplayLoaded {
+                generation,
+                session_id: session_id.clone(),
                 lines,
                 conversation,
                 has_more,
@@ -86,6 +98,7 @@ impl InteractiveController {
         let client = self.client.clone();
         let session_id = self.footer.state.execution_id.clone().unwrap_or_default();
         let tx = self.tx.clone();
+        let generation = self.generation;
         let rules = self.markdown_rules_snapshot();
         tokio::spawn(async move {
             let (lines, has_more, next_before, failed) =
@@ -110,6 +123,8 @@ impl InteractiveController {
                     ),
                 };
             let _ = tx.send(InteractiveEvent::ReplayEarlier {
+                generation,
+                session_id,
                 lines,
                 has_more,
                 next_before,

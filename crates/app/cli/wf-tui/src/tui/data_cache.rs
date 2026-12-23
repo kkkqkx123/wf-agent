@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::fetch::fetch_for;
 use crate::overlay::Feedback;
 use crate::screens::{ScreenData, ScreenKind};
-use crate::state::{DetailCache, DetailKey};
+use crate::state::{DetailCache, DetailKey, ScreenRequestKey};
 
 use super::TuiApp;
 
@@ -41,8 +41,13 @@ const DETAIL_TTL: Duration = Duration::from_secs(30);
 
 /// Payload sent back by a background fetch.
 pub(super) enum DataResult {
-    /// One screen's cached model plus its server truncation flag.
-    Screen(ScreenKind, Box<crate::error::CliResult<(ScreenData, bool)>>),
+    /// One screen's cached model plus its server truncation flag,
+    /// tagged with the full request key it answered. A key that no
+    /// longer matches the in-flight slot is stale and dropped.
+    Screen {
+        key: ScreenRequestKey,
+        result: Box<crate::error::CliResult<(ScreenData, bool)>>,
+    },
     /// Search palette results for the submitted query.
     SearchPalette {
         query: String,
@@ -87,8 +92,12 @@ pub(super) enum DataResult {
     RecentSessions {
         result: crate::error::CliResult<Vec<crate::session_list::RecentSession>>,
     },
-    /// Fresh sidebar section data (files, git, mcp) for the session panel.
-    Sidebar(crate::fetch::SidebarFetch),
+    /// Fresh sidebar section data (files, git, mcp) for the session
+    /// panel, tagged with the execution it was fetched for.
+    Sidebar {
+        execution_id: String,
+        fetch: crate::fetch::SidebarFetch,
+    },
 }
 
 impl TuiApp {
@@ -100,13 +109,6 @@ impl TuiApp {
         if self.app.screen.is_fresh(kind, data_ttl(kind)) {
             return;
         }
-        if self.app.screen.has_inflight(kind, FETCH_TIMEOUT) {
-            return;
-        }
-
-        self.app.screen.inflight.insert(kind, Instant::now());
-        let client = self.client.clone();
-        let tx = self.data_tx.clone();
         let filter = self.app.screen.exec_filter;
         let execution_id = self
             .sessions
@@ -114,6 +116,23 @@ impl TuiApp {
             .and_then(|session| session.session_id())
             .map(str::to_owned);
         let file_timeline_path = self.app.screen.file_timeline_path.clone();
+        let key = ScreenRequestKey {
+            kind,
+            filter,
+            execution_id: execution_id.clone(),
+            file_timeline_path: file_timeline_path.clone(),
+        };
+        if self.app.screen.has_inflight(kind, FETCH_TIMEOUT, &key) {
+            return;
+        }
+        // A different key replaces the slot: the older fetch may still
+        // land, but its key will no longer match and it is dropped.
+        self.app
+            .screen
+            .inflight
+            .insert(kind, (key.clone(), Instant::now()));
+        let client = self.client.clone();
+        let tx = self.data_tx.clone();
         let handle = tokio::spawn(async move {
             let result = fetch_for(
                 &client,
@@ -123,7 +142,10 @@ impl TuiApp {
                 file_timeline_path.as_deref(),
             )
             .await;
-            let _ = tx.send(DataResult::Screen(kind, Box::new(result)));
+            let _ = tx.send(DataResult::Screen {
+                key,
+                result: Box::new(result),
+            });
         });
         self.tasks.push(handle);
     }
@@ -152,15 +174,20 @@ impl TuiApp {
         }) {
             return;
         }
-        if self.sidebar_fetch_inflight {
+        if self.sidebar_inflight_execution.as_deref() == Some(execution_id.as_str()) {
             return;
         }
-        self.sidebar_fetch_inflight = true;
+        // A session switch replaces any in-flight fetch: the stale
+        // result is dropped by execution id when it lands.
+        self.sidebar_inflight_execution = Some(execution_id.clone());
         let client = self.client.clone();
         let tx = self.data_tx.clone();
         let handle = tokio::spawn(async move {
-            let fetch = crate::fetch::fetch_sidebar(&client, Some(execution_id)).await;
-            let _ = tx.send(DataResult::Sidebar(fetch));
+            let fetch = crate::fetch::fetch_sidebar(&client, Some(execution_id.clone())).await;
+            let _ = tx.send(DataResult::Sidebar {
+                execution_id,
+                fetch,
+            });
         });
         self.tasks.push(handle);
     }
@@ -316,7 +343,19 @@ impl TuiApp {
         let mut changed = false;
         while let Ok(msg) = self.data_rx.try_recv() {
             match msg {
-                DataResult::Screen(kind, result) => {
+                DataResult::Screen { key, result } => {
+                    let kind = key.kind;
+                    let replaced = self
+                        .app
+                        .screen
+                        .inflight
+                        .get(&kind)
+                        .is_some_and(|(pending, _)| *pending != key);
+                    if replaced {
+                        // A newer request owns the slot now; dropping
+                        // this result must not release the newer fetch.
+                        continue;
+                    }
                     self.app.screen.inflight.remove(&kind);
                     match *result {
                         Ok((data, has_more)) => {
@@ -451,8 +490,19 @@ impl TuiApp {
                     }
                     changed = true;
                 }
-                DataResult::Sidebar(fetch) => {
-                    self.sidebar_fetch_inflight = false;
+                DataResult::Sidebar {
+                    execution_id,
+                    fetch,
+                } => {
+                    if self.sidebar_inflight_execution.as_deref() == Some(execution_id.as_str()) {
+                        self.sidebar_inflight_execution = None;
+                    }
+                    if self.sidebar_fetch_session.as_deref() != Some(execution_id.as_str()) {
+                        // Fetched for a session the panel no longer
+                        // shows; merging would paint another session's
+                        // files into this one.
+                        continue;
+                    }
                     self.sidebar_fetched_at = Some(Instant::now());
                     self.merge_sidebar_fetch(fetch);
                     changed = true;

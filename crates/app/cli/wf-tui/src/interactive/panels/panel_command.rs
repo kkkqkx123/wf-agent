@@ -13,7 +13,7 @@ impl InteractiveController {
         argument: &str,
     ) -> InteractiveAction {
         match command.id {
-            "app.quit" => InteractiveAction::Exit,
+            "app.quit" => InteractiveAction::QuitApp,
             "app.help" => InteractiveAction::ShowHelp,
             "session.new" => InteractiveAction::NewSession,
             "session.list" | "session.resume" => InteractiveAction::OpenSessionList,

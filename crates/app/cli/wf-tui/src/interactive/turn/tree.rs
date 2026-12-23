@@ -10,7 +10,6 @@
 use futures::StreamExt;
 
 use super::super::{InteractiveController, InteractiveEvent, TreeTurnOutcome};
-use crate::footer::FooterView;
 use crate::reducer::Phase;
 use crate::transcript::{HistoryLine, Role};
 
@@ -24,7 +23,13 @@ impl InteractiveController {
     /// Submit one tree turn: write the user node, then follow the session
     /// stream until the turn settles. The parent defaults to the active
     /// leaf on the server; move the head first to continue another branch.
-    pub(crate) fn start_tree_turn(&mut self, prompt: String) {
+    pub(crate) fn start_tree_turn(
+        &mut self,
+        prompt: String,
+        profile_id: Option<String>,
+        generation: Option<wf_types::llm::generation::LlmGenerationParams>,
+    ) {
+        self.reap_finished_tasks();
         if self.turn_task.is_some() {
             return;
         }
@@ -39,6 +44,8 @@ impl InteractiveController {
                 .show_notice("tree: no active session for this turn".to_string());
             return;
         };
+        let turn_generation = self.bump_generation();
+        self.reset_turn_ownership();
         self.footer.state.phase = Phase::Streaming;
         self.terminal_program_status = tui_terminal::terminal::state::ProgramStatusState::Working;
         self.terminal_program_error = None;
@@ -50,20 +57,21 @@ impl InteractiveController {
 
         let client = self.client.clone();
         let tx = self.tx.clone();
-        // The session settings ride every tree turn: sending the profile
-        // and generation makes the server update the tree's stored
-        // session settings, so a switch takes effect here too instead of
-        // silently continuing on the creation-time profile.
+        // The settings snapshot rides every tree turn: sending the
+        // profile and generation makes the server update the tree's
+        // stored session settings. Callers pass the values resolved at
+        // submit time (immediate submits) or enqueue time (queued
+        // prompts), never whatever the settings happen to be at drain.
         let mut body = serde_json::json!({ "message": prompt });
-        if let Some(profile_id) = self.session_profile_id() {
-            body["profile_id"] = serde_json::Value::String(profile_id);
+        if let Some(profile_id) = &profile_id {
+            body["profile_id"] = serde_json::Value::String(profile_id.clone());
         }
-        if let Some(generation) = self.session_generation() {
-            if let Ok(value) = serde_json::to_value(generation) {
+        if let Some(generation) = &generation {
+            if let Ok(value) = serde_json::to_value(generation.clone()) {
                 body["generation"] = value;
             }
         }
-        if let Some(profile_id) = self.session_profile_id() {
+        if let Some(profile_id) = profile_id.clone() {
             self.last_sent_profile_id = Some(profile_id);
         }
         let task = tokio::spawn(async move {
@@ -79,6 +87,7 @@ impl InteractiveController {
                     .to_string(),
                 Err(error) => {
                     let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                        generation: turn_generation,
                         session_id: session_id.clone(),
                         outcome: TreeTurnOutcome::Failed(error),
                     });
@@ -87,12 +96,14 @@ impl InteractiveController {
             };
             if turn_id.is_empty() {
                 let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                    generation: turn_generation,
                     session_id: session_id.clone(),
                     outcome: TreeTurnOutcome::Failed("turn accepted without a turn id".to_string()),
                 });
                 return;
             }
             let _ = tx.send(InteractiveEvent::TreeTurnStarted {
+                generation: turn_generation,
                 session_id: session_id.clone(),
                 turn_id: turn_id.clone(),
             });
@@ -106,6 +117,7 @@ impl InteractiveController {
                 Ok(stream) => stream,
                 Err(error) => {
                     let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                        generation: turn_generation,
                         session_id: session_id.clone(),
                         outcome: TreeTurnOutcome::Failed(error.to_string()),
                     });
@@ -133,6 +145,7 @@ impl InteractiveController {
                             .unwrap_or_default();
                         if !text.is_empty() {
                             let _ = tx.send(InteractiveEvent::TreeTurnDelta {
+                                generation: turn_generation,
                                 session_id: session_id.clone(),
                                 text: text.to_string(),
                             });
@@ -140,6 +153,7 @@ impl InteractiveController {
                     }
                     "turn.completed" => {
                         let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                            generation: turn_generation,
                             session_id: session_id.clone(),
                             outcome: TreeTurnOutcome::Completed,
                         });
@@ -151,6 +165,7 @@ impl InteractiveController {
                             .and_then(|error| error.as_str())
                             .unwrap_or("tree turn failed");
                         let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                            generation: turn_generation,
                             session_id: session_id.clone(),
                             outcome: TreeTurnOutcome::Failed(error.to_string()),
                         });
@@ -158,6 +173,7 @@ impl InteractiveController {
                     }
                     "turn.cancelled" => {
                         let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                            generation: turn_generation,
                             session_id: session_id.clone(),
                             outcome: TreeTurnOutcome::Cancelled,
                         });
@@ -167,6 +183,7 @@ impl InteractiveController {
                 }
             }
             let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                generation: turn_generation,
                 session_id: session_id.clone(),
                 outcome: TreeTurnOutcome::Failed(
                     "tree stream ended before the turn settled".to_string(),
@@ -176,9 +193,49 @@ impl InteractiveController {
         self.turn_task = Some(task);
     }
 
+    /// Spawn the tree cancel POST from synchronous key handling. The
+    /// turn id stays registered across the call: success settles
+    /// through the normal settle event, failure only notices so the
+    /// user can cancel again.
+    pub(crate) fn spawn_tree_cancel(&mut self) {
+        let Some(turn_id) = self.tree_turn_id.clone() else {
+            return;
+        };
+        let Some(session_id) = self.session_id().map(str::to_owned) else {
+            return;
+        };
+        let generation = self.generation;
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let url = format!("/api/v1/chat/sessions/{session_id}/turns/{turn_id}/cancel");
+            match client
+                .post_json::<_, serde_json::Value>(&url, &serde_json::json!({}))
+                .await
+            {
+                Ok(_) => {
+                    let _ = tx.send(InteractiveEvent::TreeTurnSettled {
+                        generation,
+                        session_id,
+                        outcome: TreeTurnOutcome::Cancelled,
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(InteractiveEvent::Notice(format!(
+                        "tree cancel failed: {err}"
+                    )));
+                }
+            }
+        });
+    }
+
     /// Cancel the in-flight tree turn, if any. Aborting the follow task
-    /// alone would leave the server generating; the cancel call stops the
-    /// driver, and the terminal frame settles nothing further.
+    /// alone would leave the server generating; the cancel call stops
+    /// the driver. The turn id stays in place across the call: a failed
+    /// cancel can be retried, and a successful one settles through the
+    /// same path as a server-reported cancellation (phase reset,
+    /// stream-tail flush, queue drain). A racing terminal frame from
+    /// the follow task settles at most once via the active guard.
     pub(crate) async fn cancel_tree_turn(&mut self) {
         let Some(turn_id) = self.tree_turn_id.clone() else {
             return;
@@ -186,8 +243,6 @@ impl InteractiveController {
         let Some(session_id) = self.session_id().map(str::to_owned) else {
             return;
         };
-        self.tree_turn_id = None;
-        self.abort_turn();
         let result: Result<serde_json::Value, _> = self
             .client
             .post_json(
@@ -196,12 +251,11 @@ impl InteractiveController {
             )
             .await;
         match result {
-            Ok(_) => self.footer.show_notice("tree turn cancelled".to_string()),
+            Ok(_) => self.settle_tree_turn(&session_id, TreeTurnOutcome::Cancelled),
             Err(error) => self
                 .footer
                 .show_notice(format!("tree cancel failed: {error}")),
         }
-        self.footer.present(FooterView::Prompt);
     }
 
     /// Settle a finished tree turn into the transcript. Text already
@@ -209,6 +263,12 @@ impl InteractiveController {
     /// composer echoed and reports the error beside it.
     pub(crate) fn settle_tree_turn(&mut self, session_id: &str, outcome: TreeTurnOutcome) {
         if self.session_id().is_some_and(|id| id != session_id) {
+            return;
+        }
+        // A settle racing a local cancel (or arriving after the turn
+        // already finished) must not replay the terminal rows: only a
+        // streaming turn settles.
+        if !self.turn_active() {
             return;
         }
         self.tree_turn_id = None;

@@ -24,6 +24,48 @@ impl InteractiveController {
         self.scroll_cache_key = None;
     }
 
+    /// Presented footer view discriminant for redraw grading.
+    pub(crate) fn footer_view_tag(&self) -> u8 {
+        match self.footer.view {
+            crate::footer::FooterView::Prompt => 0,
+            crate::footer::FooterView::Permission => 1,
+            crate::footer::FooterView::Question => 2,
+            crate::footer::FooterView::PromptUpdate => 3,
+        }
+    }
+
+    /// Revision hash of the blocker queue: contents in arrival order
+    /// plus each item's answer state. Any enqueue, submit, settle or
+    /// failure changes it, grading a bottom-only repaint.
+    pub(crate) fn blocker_revision(&self) -> u64 {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        let mut mix = |bytes: &[u8]| {
+            for byte in bytes {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        };
+        for item in &self.blockers {
+            mix(item.interaction_id().as_bytes());
+            mix(&[match item.state() {
+                crate::interactive::BlockerState::Pending => 0,
+                crate::interactive::BlockerState::Submitting => 1,
+                crate::interactive::BlockerState::Failed => 2,
+            }]);
+            mix(&[0xff]);
+        }
+        hash
+    }
+
+    /// Revision hash of the open footer panel, or 0 when none is open.
+    pub(crate) fn panel_revision(&self) -> u64 {
+        self.footer
+            .panel
+            .as_ref()
+            .map(|panel| panel.revision_hash())
+            .unwrap_or(0)
+    }
+
     /// Current redraw snapshot for scope grading. The animation tick is
     /// bucketed so spinner progress alone grades animation-only and never
     /// invalidates the preparation cache inside a bucket.
@@ -53,7 +95,9 @@ impl InteractiveController {
                 self.last_layout_width,
                 self.last_layout_height,
             ),
-            force_full: self.footer.approval.is_some(),
+            footer_view: self.footer_view_tag(),
+            blocker_revision: self.blocker_revision(),
+            panel_revision: self.panel_revision(),
         }
     }
 

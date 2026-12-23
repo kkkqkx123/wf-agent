@@ -13,6 +13,8 @@ wf-cli-shared = { version = "0.1.0", path = "../wf-cli-shared" }
 
 [dev-dependencies]
 wf-tui = { version = "0.1.0", path = "../wf-tui" }
+ratatui.workspace = true
+crossterm.workspace = true
 
 [features]
 default = []
@@ -77,6 +79,30 @@ path = "examples/tui/tool_compact_showcase.rs"
 [[example]]
 name = "tui_extension_slots_showcase"
 path = "examples/tui/extension_slots_showcase.rs"
+
+[[example]]
+name = "tui_alternate_scroll_probe"
+path = "examples/tui/alternate_scroll_probe.rs"
+
+[[example]]
+name = "tui_resize_anchor_probe"
+path = "examples/tui/resize_anchor_probe.rs"
+
+[[example]]
+name = "tui_ansi_tool_output_probe"
+path = "examples/tui/ansi_tool_output_probe.rs"
+
+[[example]]
+name = "tui_sidebar_overflow_showcase"
+path = "examples/tui/sidebar_overflow_showcase.rs"
+
+[[example]]
+name = "tui_live_coalesce_probe"
+path = "examples/tui/live_coalesce_probe.rs"
+
+[[example]]
+name = "tui_frame_cost_probe"
+path = "examples/tui/frame_cost_probe.rs"
 
 [[example]]
 name = "headless_formats"

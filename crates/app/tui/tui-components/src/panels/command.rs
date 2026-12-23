@@ -38,6 +38,18 @@ impl Default for CommandPalette {
 }
 
 impl CommandPalette {
+    /// Cheap revision key for redraw grading: list size, selection and
+    /// filter text (no extra state). Changes whenever the
+    /// rendered panel content can change.
+    pub fn revision_key(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.list.len(),
+            self.list.position_string(),
+            self.filter.text()
+        )
+    }
+
     pub fn new() -> Self {
         Self::with_filter("")
     }
@@ -125,7 +137,10 @@ impl CommandPalette {
                     command.palette_label(),
                     PanelCommand::Plugin(Box::new(command.clone())),
                 )
-                .described(format!("{} [{origin}]", command.description)),
+                .described(format!(
+                    "{} [{origin} \u{00b7} Planned]",
+                    command.description
+                )),
             );
         }
         SelectList::groups(groups).with_group_titles(true)

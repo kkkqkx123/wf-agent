@@ -47,6 +47,19 @@ impl Default for AppState {
     }
 }
 
+/// Full request identity for one screen fetch: the owning screen plus
+/// every input that changes the fetched rows. A result landing with a
+/// key that no longer matches the in-flight slot is stale (the filter,
+/// the session or the timeline target changed meanwhile) and is
+/// dropped instead of overwriting fresher state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenRequestKey {
+    pub kind: ScreenKind,
+    pub filter: ExecStatusFilter,
+    pub execution_id: Option<String>,
+    pub file_timeline_path: Option<String>,
+}
+
 /// Key identifying one cached detail pane: the owning screen, the selected
 /// row id and the subview index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +83,7 @@ pub struct DetailCache {
 pub struct ScreenState {
     pub navigation: Screens,
     pub data_cache: HashMap<ScreenKind, (ScreenData, Instant)>,
-    pub inflight: HashMap<ScreenKind, Instant>,
+    pub inflight: HashMap<ScreenKind, (ScreenRequestKey, Instant)>,
     pub exec_filter: ExecStatusFilter,
     pub settings_scroll: usize,
     /// Active subview on the executions screen.
@@ -137,11 +150,18 @@ impl ScreenState {
             .unwrap_or(false)
     }
 
-    /// Whether a fetch is in flight for `kind`.
-    pub fn has_inflight(&self, kind: ScreenKind, timeout: Duration) -> bool {
+    /// Whether a fetch for exactly `key` is in flight for `kind`. A
+    /// different key means the slot is stale and the caller may
+    /// replace it with a fresh request.
+    pub fn has_inflight(
+        &self,
+        kind: ScreenKind,
+        timeout: Duration,
+        key: &ScreenRequestKey,
+    ) -> bool {
         self.inflight
             .get(&kind)
-            .map(|started| started.elapsed() < timeout)
+            .map(|(pending, started)| pending == key && started.elapsed() < timeout)
             .unwrap_or(false)
     }
 

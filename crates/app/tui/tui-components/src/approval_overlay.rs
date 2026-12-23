@@ -362,7 +362,10 @@ impl tui_core::renderable::Renderable for ApprovalView {
         if !context.is_empty() {
             lines.push(Line::from(Span::raw("")));
         }
-        let preview_rows = area.height.saturating_sub(4) as usize;
+        // Reserve room for the trailing blank + hints line so clipping
+        // at small heights eats preview rows, never the hints.
+        let reserved = 4 + context.len() as u16 + usize::from(!context.is_empty()) as u16;
+        let preview_rows = area.height.saturating_sub(reserved) as usize;
         let mut remaining = preview_rows;
         if self.is_edit_tool() {
             for line in self.diff_preview_lines(width.saturating_sub(2)) {

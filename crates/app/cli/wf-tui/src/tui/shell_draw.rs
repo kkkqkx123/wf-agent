@@ -160,7 +160,7 @@ impl TuiApp {
                 has_more: self.app.screen.is_truncated(kind),
                 filter: self.app.screen.list_filter.as_str(),
             };
-            self.app.screen.navigation.draw_with_settings_scroll(
+            self.last_detail_area = self.app.screen.navigation.draw_with_settings_scroll(
                 frame,
                 chunks[0],
                 data,
@@ -256,7 +256,7 @@ impl TuiApp {
                                         tui_core::command::CliCommandOrigin::Local => "local",
                                         tui_core::command::CliCommandOrigin::Snapshot => "server",
                                     };
-                                    row.push_str(&format!(" [{origin}]"));
+                                    row.push_str(&format!(" [{origin} \u{00b7} Planned]"));
                                     if let Some(hint) = command.key_hint.as_deref() {
                                         row.push_str(&format!(" ({hint})"));
                                     }

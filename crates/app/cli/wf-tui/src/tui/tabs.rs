@@ -20,6 +20,11 @@ impl TuiApp {
     /// scrollback or stream state is lost. The first open restores saved
     /// tabs from the persisted snapshot before creating a fresh tab.
     pub(crate) async fn ensure_interactive(&mut self) -> crate::error::CliResult<()> {
+        // After the last tab closed at the navigation root the app is
+        // quitting; never rebuild a tab to mask that.
+        if self.quit_requested && self.sessions.is_empty() {
+            return Ok(());
+        }
         let on_interactive = self.app.screen.navigation.current_kind() == ScreenKind::Interactive;
         if on_interactive {
             if self.sessions.is_empty() {
@@ -133,13 +138,16 @@ impl TuiApp {
     }
 
     /// Close the tab at `index`; its stream tasks stop in the background.
+    /// Closing the last tab navigates back when possible; at the
+    /// navigation root it requests a real quit instead of letting the
+    /// next ensure rebuild a fresh tab.
     pub(crate) async fn close_tab(&mut self, index: usize) {
         if let Some(tab) = self.sessions.remove(index) {
             Self::spawn_shutdown(tab.controller);
         }
         self.save_tabs();
-        if self.sessions.is_empty() {
-            self.go_back();
+        if self.sessions.is_empty() && !self.go_back() {
+            self.quit_requested = true;
         }
     }
 
@@ -569,15 +577,25 @@ impl TuiApp {
         self.close_tab(active).await;
     }
 
-    /// Load replay history into the active tab after navigating from
-    /// Executions. The replay replaces the active tab's scrollback exactly
-    /// like the previous single-session behavior; open a new tab first
-    /// when the current session must be kept.
+    /// Load replay history after navigating from Executions. While the
+    /// active tab is streaming a turn, the replayed session opens in a
+    /// new tab so the running turn, its watcher and its draft survive;
+    /// an idle tab is reused in place (its `load_replay` resets turn
+    /// state and bumps the generation before fetching).
     pub(crate) async fn apply_pending_replay(&mut self) -> crate::error::CliResult<()> {
         let Some(id) = self.pending_replay.take() else {
             return Ok(());
         };
         self.ensure_interactive().await?;
+        let active_busy = self
+            .sessions
+            .active()
+            .is_some_and(|session| session.turn_active());
+        if active_busy {
+            self.open_tab_for_session(id.clone(), None, None).await;
+            self.probe_tree_shape(&id);
+            return Ok(());
+        }
         if let Some(session) = self.sessions.active_mut() {
             // `load_replay` fetches asynchronously; the `ReplayLoaded` event
             // replaces the loading placeholder when the history lands.

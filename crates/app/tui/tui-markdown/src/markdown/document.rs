@@ -145,9 +145,18 @@ impl Document {
 
 /// Terminal column width for one character.
 pub fn terminal_cell_width(ch: char) -> usize {
-    unicode_width::UnicodeWidthChar::width(ch)
-        .unwrap_or(1)
-        .max(1)
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+}
+
+/// Display width of a string in terminal columns: per grapheme cluster the
+/// widest constituent character (ZWJ emoji families and flags count once,
+/// combining marks add nothing), summed over clusters. This is the single
+/// measurement used by wrapping, padding and table layout.
+pub fn display_width(text: &str) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true)
+        .map(|grapheme| grapheme.chars().map(terminal_cell_width).max().unwrap_or(0))
+        .sum()
 }
 
 /// Wrap one logical line into display rows measured by `cell_width`.
@@ -303,9 +312,37 @@ pub fn wrap_table(
         .max(1);
     let sep_width = cols.saturating_add(1);
     let col_width = (width.saturating_sub(sep_width) / cols.max(1)).max(4);
+    // Narrow-table degrade: when the aligned form (each cell padded to
+    // col_width inside its separators) would exceed the frame width,
+    // fall back to a single-column record layout (`Header: cell` lines
+    // wrapped at the full width) instead of producing over-wide rows.
+    let aligned_width = cols.saturating_mul(col_width + 3).saturating_add(1);
+    if !headers.is_empty() && aligned_width > width {
+        let mut out = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            if index > 0 {
+                out.push(StyledLine::default());
+            }
+            for column in 0..cols {
+                let label = headers.get(column).map(String::as_str).unwrap_or("");
+                let cell = row.get(column).map(String::as_str).unwrap_or("");
+                let line = StyledLine {
+                    spans: vec![StyledSpan::text(
+                        format!("{label}: {cell}"),
+                        StyleRole::Text,
+                    )],
+                };
+                out.extend(wrap_line(&line, width.max(1), cell_width));
+            }
+        }
+        if out.is_empty() {
+            out.push(StyledLine::default());
+        }
+        return out;
+    }
     let mut out = Vec::new();
     let wrap_cell = |text: &str| -> Vec<String> {
-        if text.graphemes(true).count() <= col_width {
+        if display_width(text) <= col_width {
             return vec![text.to_string()];
         }
         if !text.contains(' ') && !text.contains('\t') {
@@ -362,8 +399,7 @@ pub fn wrap_table(
 }
 
 fn pad_to(text: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    let w = text.width();
+    let w = display_width(text);
     if w >= width {
         return text.to_string();
     }
@@ -898,6 +934,45 @@ mod tests {
         assert!(is_mermaid_block(Some("mermaid")));
         assert!(!is_mermaid_block(Some("rust")));
         assert!(document_plain_text(&doc).contains("A-->B"));
+    }
+
+    #[test]
+    fn narrow_table_degrades_to_record_lines_within_width() {
+        let headers = vec![
+            "Name".to_string(),
+            "Status".to_string(),
+            "Owner".to_string(),
+        ];
+        let rows = vec![vec![
+            "a-very-long-name".to_string(),
+            "running".to_string(),
+            "someone".to_string(),
+        ]];
+        let lines = wrap_table(&headers, &rows, 20, terminal_cell_width);
+        let texts: Vec<String> = lines.iter().map(|line| line.plain_text()).collect();
+        assert!(
+            texts
+                .iter()
+                .any(|line| line.contains("Name: a-very-long-na")),
+            "{texts:?}"
+        );
+        for line in &texts {
+            assert!(
+                display_width(line) <= 20,
+                "over-wide line {line:?} in {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn display_width_measures_graphemes_not_chars() {
+        assert_eq!(display_width("\u{4f60}\u{597d}"), 4);
+        assert_eq!(display_width("e\u{301}"), 1);
+        // ZWJ family emoji is one grapheme of display width 2.
+        assert_eq!(
+            display_width("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"),
+            2
+        );
     }
 
     #[test]

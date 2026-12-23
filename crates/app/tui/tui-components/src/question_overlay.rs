@@ -47,6 +47,12 @@ pub struct QuestionView {
     allow_custom: bool,
     /// Toggled option indexes (ordered by toggle time).
     picked: Vec<usize>,
+    /// Free-form answer draft being typed (submitted when no option is
+    /// picked). Empty drafts never submit: the handler refuses and
+    /// keeps the question open.
+    draft: String,
+    /// Draft cursor as a byte offset (always on a grapheme boundary).
+    draft_cursor: usize,
 }
 
 impl QuestionView {
@@ -105,6 +111,8 @@ impl QuestionView {
             multi,
             allow_custom,
             picked: Vec::new(),
+            draft: String::new(),
+            draft_cursor: 0,
         }
     }
 
@@ -148,12 +156,107 @@ impl QuestionView {
         &self.picked
     }
 
+    /// Whether free-form answers are accepted.
+    pub fn allow_custom(&self) -> bool {
+        self.allow_custom
+    }
+
+    /// The free-form draft text typed so far.
+    pub fn draft_text(&self) -> &str {
+        &self.draft
+    }
+
+    /// Draft cursor byte offset.
+    pub fn draft_cursor(&self) -> usize {
+        self.draft_cursor
+    }
+
+    /// Whether the draft holds a submittable (non-blank) answer.
+    pub fn draft_submittable(&self) -> bool {
+        !self.draft.trim().is_empty()
+    }
+
+    /// Insert one character at the draft cursor.
+    pub fn draft_insert(&mut self, c: char) {
+        let mut buf = [0u8; 4];
+        self.draft
+            .insert_str(self.draft_cursor, c.encode_utf8(&mut buf));
+        self.draft_cursor += c.len_utf8();
+    }
+
+    /// Delete the grapheme before the draft cursor.
+    pub fn draft_backspace(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
+        if self.draft_cursor == 0 {
+            return;
+        }
+        let start = self.draft[..self.draft_cursor]
+            .graphemes(true)
+            .next_back()
+            .map(|g| self.draft_cursor - g.len())
+            .unwrap_or(0);
+        self.draft.replace_range(start..self.draft_cursor, "");
+        self.draft_cursor = start;
+    }
+
+    /// Delete the grapheme at the draft cursor.
+    pub fn draft_delete(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
+        if self.draft_cursor >= self.draft.len() {
+            return;
+        }
+        let end = self.draft[self.draft_cursor..]
+            .graphemes(true)
+            .next()
+            .map(|g| self.draft_cursor + g.len())
+            .unwrap_or(self.draft.len());
+        self.draft.replace_range(self.draft_cursor..end, "");
+    }
+
+    /// Move the draft cursor one grapheme left.
+    pub fn draft_left(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
+        if self.draft_cursor == 0 {
+            return;
+        }
+        self.draft_cursor = self.draft[..self.draft_cursor]
+            .graphemes(true)
+            .next_back()
+            .map(|g| self.draft_cursor - g.len())
+            .unwrap_or(0);
+    }
+
+    /// Move the draft cursor one grapheme right.
+    pub fn draft_right(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
+        if self.draft_cursor >= self.draft.len() {
+            return;
+        }
+        self.draft_cursor += self.draft[self.draft_cursor..]
+            .graphemes(true)
+            .next()
+            .map(|g| g.len())
+            .unwrap_or(0);
+    }
+
+    /// Move the draft cursor to the start.
+    pub fn draft_home(&mut self) {
+        self.draft_cursor = 0;
+    }
+
+    /// Move the draft cursor to the end.
+    pub fn draft_end(&mut self) {
+        self.draft_cursor = self.draft.len();
+    }
+
     /// Resolve the view into an answer outcome. Enter with picks confirms
     /// them; Enter with no picks is a custom (empty) answer when custom
     /// input is allowed, otherwise a cancellation.
     pub fn submit(&self) -> QuestionOutcome {
         if !self.picked.is_empty() {
             QuestionOutcome::Selected(self.picked.clone())
+        } else if self.allow_custom && self.draft_submittable() {
+            QuestionOutcome::Custom(self.draft.clone())
         } else if self.allow_custom {
             QuestionOutcome::Custom(String::new())
         } else {
@@ -235,6 +338,15 @@ impl QuestionView {
             lines.push(Line::from(Span::raw(
                 " (no options — answer with Enter for a custom reply)",
             )));
+        }
+        if self.allow_custom {
+            let cursor = self.draft_cursor.min(self.draft.len());
+            let shown = format!(
+                "✎ {}\u{258f}{}",
+                &self.draft[..cursor],
+                &self.draft[cursor..]
+            );
+            lines.push(Line::from(Span::raw(truncate(&shown, width))));
         }
         lines.push(Line::from(Span::raw(truncate(&self.hints(), width))));
         lines
@@ -399,6 +511,36 @@ mod tests {
         assert!(lines[1].to_string().contains("1. ( ) a"));
         assert!(lines[2].to_string().contains("2. (x) b"));
         assert!(lines.last().unwrap().to_string().contains("Esc Cancel"));
+    }
+
+    #[test]
+    fn draft_editing_and_submit_use_the_typed_text() {
+        let mut v = view(json!({"prompt": "why?", "options": []}));
+        assert!(!v.draft_submittable());
+        v.draft_insert('h');
+        v.draft_insert('i');
+        v.draft_left();
+        v.draft_insert('!');
+        assert_eq!(v.draft_text(), "h!i");
+        assert_eq!(
+            v.submit(),
+            QuestionOutcome::Custom("h!i".to_string()),
+            "typed draft becomes the custom answer"
+        );
+        v.draft_backspace();
+        assert_eq!(v.draft_text(), "hi");
+        v.draft_home();
+        v.draft_delete();
+        assert_eq!(v.draft_text(), "i");
+        v.draft_end();
+        v.draft_insert('x');
+        assert_eq!(v.draft_text(), "ix");
+        assert!(v.draft_submittable());
+        // Picks still win over the draft.
+        let mut v2 = view(json!({"options": ["a", "b"]}));
+        v2.draft_insert('z');
+        v2.pick(2);
+        assert_eq!(v2.submit(), QuestionOutcome::Selected(vec![1]));
     }
 
     #[test]

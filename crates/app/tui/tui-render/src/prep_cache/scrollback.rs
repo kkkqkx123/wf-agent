@@ -10,7 +10,6 @@ use tui_core::prep_keys::{
 use tui_markdown::markdown::highlight::HighlightCache;
 
 use super::aux_map::AuxLineMap;
-use super::oversize::OversizeCache;
 use super::row_cache::RowCache;
 use super::row_range::RowRange;
 
@@ -36,6 +35,10 @@ pub struct PreparedScrollback {
     /// Pinned leading source lines forming the header section.
     header_len: usize,
     rows: Vec<Line<'static>>,
+    /// Source role parallel to `rows` (one per display row), so the draw
+    /// path can patch the current theme's role color over the cached
+    /// rows instead of baking theme colors into the cache.
+    roles: Vec<tui_components::transcript::Role>,
     index: Vec<RowRange>,
     /// Per-source-line identity fingerprints parallel to `index`; lets
     /// `sync_body_edit` find the first changed line without string compares.
@@ -48,7 +51,6 @@ pub struct PreparedScrollback {
     last_layout_rows: usize,
     row_cache: RowCache,
     aux_map: AuxLineMap,
-    oversize: OversizeCache,
     highlight: HighlightCache,
 }
 
@@ -65,6 +67,7 @@ impl PreparedScrollback {
             source_len: 0,
             header_len: 0,
             rows: Vec::new(),
+            roles: Vec::new(),
             index: Vec::new(),
             identities: Vec::new(),
             plain: Vec::new(),
@@ -72,7 +75,6 @@ impl PreparedScrollback {
             last_layout_rows: 0,
             row_cache: RowCache::new(),
             aux_map: AuxLineMap::new(),
-            oversize: OversizeCache::new(),
             highlight: HighlightCache::new(),
         }
     }
@@ -399,6 +401,20 @@ impl PreparedScrollback {
         &self.rows[start..end]
     }
 
+    /// Source roles parallel to `rows`.
+    pub fn row_roles(&self) -> &[tui_components::transcript::Role] {
+        &self.roles
+    }
+
+    /// Source roles for a visible display-row window.
+    pub fn visible_roles(&self, start: usize, len: usize) -> &[tui_components::transcript::Role] {
+        if start >= self.roles.len() {
+            return &[];
+        }
+        let end = (start.saturating_add(len)).min(self.roles.len());
+        &self.roles[start..end]
+    }
+
     /// Display-row start for a source line, for viewport anchoring.
     pub fn source_row_start(&self, source: usize) -> Option<usize> {
         self.index.get(source).map(|range| range.start)
@@ -458,6 +474,7 @@ impl PreparedScrollback {
             misses += usize::from(miss);
             let len = laid.len();
             self.rows.extend(laid);
+            self.roles.extend(std::iter::repeat_n(source.role, len));
             self.index.push(RowRange { start, len });
             self.identities.push(source.identity());
             self.plain.push(!highlight);
@@ -469,9 +486,9 @@ impl PreparedScrollback {
         self.last_layout_source_lines = misses;
         self.last_layout_rows = laid_rows;
         self.enforce_byte_budget();
-        self.retain_oversize();
         debug_assert_eq!(self.plain.len(), self.index.len());
         debug_assert_eq!(self.identities.len(), self.index.len());
+        debug_assert_eq!(self.roles.len(), self.rows.len());
     }
 
     /// Tail-only rebuild for in-place edits: find the first body source line
@@ -511,6 +528,7 @@ impl PreparedScrollback {
         }
         let base = self.index[first_changed].start;
         self.rows.truncate(base);
+        self.roles.truncate(base);
         self.index.truncate(first_changed);
         self.identities.truncate(first_changed);
         self.plain.truncate(first_changed);
@@ -524,6 +542,7 @@ impl PreparedScrollback {
             misses += usize::from(miss);
             let len = laid.len();
             self.rows.extend(laid);
+            self.roles.extend(std::iter::repeat_n(source.role, len));
             self.index.push(RowRange { start, len });
             self.identities.push(source.identity());
             self.plain.push(!highlight);
@@ -533,9 +552,9 @@ impl PreparedScrollback {
         self.last_layout_source_lines = misses;
         self.last_layout_rows = laid_rows;
         self.enforce_byte_budget();
-        self.retain_oversize();
         debug_assert_eq!(self.plain.len(), self.index.len());
         debug_assert_eq!(self.identities.len(), self.index.len());
+        debug_assert_eq!(self.roles.len(), self.rows.len());
     }
 
     /// Prepend path: lay out the new head then splice it in front, shifting
@@ -586,6 +605,7 @@ impl PreparedScrollback {
             let _ = boundary_new;
         }
         let mut head_rows: Vec<Line<'static>> = Vec::new();
+        let mut head_roles: Vec<tui_components::transcript::Role> = Vec::new();
         let mut head_index: Vec<RowRange> = Vec::with_capacity(added);
         let mut head_identities: Vec<u64> = Vec::with_capacity(added);
         let mut head_plain: Vec<bool> = Vec::with_capacity(added);
@@ -596,6 +616,7 @@ impl PreparedScrollback {
             let (laid, miss) = self.lay_out_row(source, width, highlight);
             misses += usize::from(miss);
             let len = laid.len();
+            head_roles.extend(std::iter::repeat_n(source.role, len));
             head_rows.extend(laid);
             head_index.push(RowRange { start, len });
             head_identities.push(source.identity());
@@ -603,6 +624,7 @@ impl PreparedScrollback {
         }
         let shift = head_rows.len();
         let mut rows = std::mem::take(&mut self.rows);
+        let mut roles = std::mem::take(&mut self.roles);
         let mut index = std::mem::take(&mut self.index);
         let mut identities = std::mem::take(&mut self.identities);
         let mut plain = std::mem::take(&mut self.plain);
@@ -610,11 +632,13 @@ impl PreparedScrollback {
             range.start += shift;
         }
         head_rows.append(&mut rows);
+        head_roles.append(&mut roles);
         head_index.append(&mut index);
         head_identities.append(&mut identities);
         head_plain.append(&mut plain);
         let laid_rows = shift;
         self.rows = head_rows;
+        self.roles = head_roles;
         self.index = head_index;
         self.identities = head_identities;
         self.plain = head_plain;
@@ -623,9 +647,9 @@ impl PreparedScrollback {
         self.hidden = hidden;
         self.last_layout_source_lines = misses;
         self.last_layout_rows = laid_rows;
-        self.retain_oversize();
         debug_assert_eq!(self.plain.len(), self.index.len());
         debug_assert_eq!(self.identities.len(), self.index.len());
+        debug_assert_eq!(self.roles.len(), self.rows.len());
         laid_rows
     }
 
@@ -639,6 +663,7 @@ impl PreparedScrollback {
         }
         if dropped_sources >= self.source_len {
             self.rows.clear();
+            self.roles.clear();
             self.index.clear();
             self.identities.clear();
             self.plain.clear();
@@ -655,6 +680,7 @@ impl PreparedScrollback {
             self.rows.len()
         };
         self.rows.drain(0..dropped_rows);
+        self.roles.drain(0..dropped_rows);
         self.index.drain(0..dropped_sources);
         self.identities.drain(0..dropped_sources);
         self.plain.drain(0..dropped_sources);
@@ -668,6 +694,7 @@ impl PreparedScrollback {
         self.last_layout_rows = 0;
         debug_assert_eq!(self.plain.len(), self.index.len());
         debug_assert_eq!(self.identities.len(), self.index.len());
+        debug_assert_eq!(self.roles.len(), self.rows.len());
     }
 
     /// Draw-time safety net: fix width drift with a full relayout and repair
@@ -783,6 +810,7 @@ impl PreparedScrollback {
             self.row_cache.clear();
         }
         let mut rows: Vec<Line<'static>> = Vec::new();
+        let mut roles: Vec<tui_components::transcript::Role> = Vec::new();
         let mut index: Vec<RowRange> = Vec::with_capacity(full.len());
         let mut identities: Vec<u64> = Vec::with_capacity(full.len());
         let mut plain: Vec<bool> = Vec::with_capacity(full.len());
@@ -793,6 +821,7 @@ impl PreparedScrollback {
             let (laid, miss) = self.lay_out_row(source, width, highlight);
             misses += usize::from(miss);
             let len = laid.len();
+            roles.extend(std::iter::repeat_n(source.role, len));
             rows.extend(laid);
             index.push(RowRange { start, len });
             identities.push(source.identity());
@@ -801,6 +830,7 @@ impl PreparedScrollback {
         self.last_layout_source_lines = misses;
         self.last_layout_rows = rows.len();
         self.rows = rows;
+        self.roles = roles;
         self.index = index;
         self.identities = identities;
         self.plain = plain;
@@ -810,33 +840,17 @@ impl PreparedScrollback {
         self.source_len = full.len();
         self.header_len = self.header_len.min(self.source_len);
         self.enforce_byte_budget();
-        self.retain_oversize();
     }
 
-    /// Enforce the global byte budget on auxiliary caches. Eviction order is
-    /// oldest generation first: row-cache entries, then the oversize FIFO
-    /// keeps at most one newest entry. The live `rows` vector stays readable;
-    /// oversize frames only set the degraded bit. Callers invoke this after
-    /// every mutation that grows cached state. Highlight bytes participate:
-    /// display rows plus highlight entries must fit, otherwise row-cache
-    /// entries age out first.
+    /// Enforce the global byte budget on auxiliary caches: when the
+    /// cached display rows plus highlight entries exceed the budget, the
+    /// row cache ages out first. The live `rows` vector stays readable;
+    /// oversize frames only set the degraded bit. Callers invoke this
+    /// after every mutation that grows cached state.
     fn enforce_byte_budget(&mut self) {
         if self.total_cached_bytes() <= PREP_CACHE_MAX_BYTES {
             return;
         }
         self.row_cache.clear();
-        if self.total_cached_bytes() <= PREP_CACHE_MAX_BYTES {
-            return;
-        }
-        self.oversize.retain_newest();
-    }
-
-    /// Oversize retention entry point (see `retain_oversize`).
-    fn retain_oversize(&mut self) {
-        if is_oversize(self.rows.len()) {
-            let key = self.key();
-            let rows = self.rows.clone();
-            self.oversize.insert(key, rows);
-        }
     }
 }

@@ -43,23 +43,48 @@ impl InteractiveController {
         // the input line only exists on the routes that own the composer.
         // The scrollback keeps at least a small viewport.
         let width = area.width.max(1);
+        // The one composer width: height computation, drawing and key
+        // handling all derive from the drawn inner width.
+        let inner_width = width.saturating_sub(PROMPT_PREFIX_WIDTH).max(1);
         let min_scroll: u16 = 3;
-        let bottom_max = area.height.saturating_sub(min_scroll);
+        let owns_composer = self.footer.view == crate::footer::FooterView::Prompt
+            && self.footer.route.owns_composer_input();
         let mut footer_h = self.footer.apply_height();
-        let mut input_h = if self.footer.view == crate::footer::FooterView::Prompt
-            && self.footer.route.owns_composer_input()
-        {
-            self.footer.composer_height_for_width(width)
+        let mut input_h = if owns_composer {
+            self.footer.composer_height_for_width(inner_width)
         } else {
             0
         };
-        if footer_h.saturating_add(input_h) > bottom_max {
-            // The composer line keeps its rows; the panel main area absorbs
-            // the rest and the footer clamps its own main area.
-            footer_h = bottom_max.saturating_sub(input_h);
-            if footer_h < crate::footer::FOOTER_BASE_HEIGHT {
-                footer_h = crate::footer::FOOTER_BASE_HEIGHT.min(bottom_max);
-                input_h = bottom_max.saturating_sub(footer_h);
+        // Below six rows the normal stack cannot keep the input visible:
+        // drop the footer, keep the composer on its last row, and let
+        // the scroll area carry a size message instead of swallowing
+        // typed input under a zero-height input line.
+        let too_small = area.height < 6;
+        if too_small {
+            footer_h = 0;
+            input_h = if owns_composer && area.height >= 2 {
+                1
+            } else {
+                0
+            };
+        } else {
+            let bottom_max = area.height.saturating_sub(min_scroll);
+            if footer_h.saturating_add(input_h) > bottom_max {
+                // The composer line keeps its rows; the panel main area absorbs
+                // the rest and the footer clamps its own main area.
+                footer_h = bottom_max.saturating_sub(input_h);
+                if footer_h < crate::footer::FOOTER_BASE_HEIGHT {
+                    footer_h = crate::footer::FOOTER_BASE_HEIGHT.min(bottom_max);
+                    input_h = bottom_max.saturating_sub(footer_h);
+                }
+            }
+            // The base-height guarantee above can still squeeze the input
+            // to zero (height 6: scroll 3 + footer base 3): the composer
+            // always keeps its last row when the terminal has at least
+            // two rows, and the footer compresses instead.
+            if owns_composer && input_h == 0 && area.height >= 2 {
+                input_h = 1;
+                footer_h = bottom_max.saturating_sub(1);
             }
         }
         // Record the headless geometry probe for this frame so debug and
@@ -69,18 +94,30 @@ impl InteractiveController {
         let [scroll_area, footer_area, input_area] = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Min(min_scroll),
+                Constraint::Min(if too_small { 0 } else { min_scroll }),
                 Constraint::Length(footer_h),
                 Constraint::Length(input_h),
             ])
             .areas(area);
+        self.frame_layout = crate::interactive::FrameLayout {
+            scroll_area,
+            footer_area,
+            input_area,
+            composer_inner_width: inner_width,
+            viewport_rows: scroll_area.height,
+            too_small,
+        };
 
         // The scrollbar switch changes the text width, so the snapshot uses
         // the estimated text width (not the full scroll width). A toggle
         // grades full through the width change with no restart.
         let text_width = self.estimated_text_width(scroll_area);
         let snapshot = self.redraw_snapshot_for(text_width, scroll_area.height);
-        let scope = self.coerce_scope(requested);
+        let mut scope = self.coerce_scope(requested);
+        if too_small && scope == RedrawScope::AnimationOnly {
+            // Animation-only cells cannot paint the size message.
+            scope = RedrawScope::BottomOnly;
+        }
         match scope {
             RedrawScope::Full => {
                 self.draw_scrollback_scoped(frame, scroll_area, scope, theme);
@@ -143,12 +180,7 @@ impl InteractiveController {
     /// used as a lower bound to keep cold estimates on the visible side.
     pub(crate) fn estimated_total_rows(&self, width: u16) -> usize {
         let cached = self.prep.total_rows().max(self.scrollback.len());
-        let now_ms = self.now_ms();
-        let streaming_len = self
-            .streaming
-            .as_ref()
-            .map(|s| s.display_lines_at(width, now_ms).len())
-            .unwrap_or(0);
+        let streaming_len = self.streaming_base_rows(width).len();
         cached + streaming_len
     }
 
@@ -164,20 +196,69 @@ impl InteractiveController {
         Self::effective_text_width(full_area.width, show)
     }
 
+    /// Width the streaming tail wraps at: the spinner prefix (glyph plus
+    /// one space, plus the continuation gutter) is deducted up front so
+    /// wrapping, painting and row-count estimates all measure the same
+    /// layout. The preparation cache and raw estimates must use this too.
+    pub(crate) fn tail_wrap_width(&self, width: u16) -> u16 {
+        if self.spinner_enabled {
+            width.saturating_sub(2).max(1)
+        } else {
+            width
+        }
+    }
+
     /// Streaming tail lines rewrapped at `width` with the spinner prefix.
     /// The tail stays out of the preparation cache by design.
-    pub(crate) fn streaming_lines_at(&self, width: u16) -> Vec<Line<'static>> {
-        let Some(streaming) = &self.streaming else {
+    /// Wrapped streaming base rows (no spinner decoration), laid out once
+    /// per animation bucket and shared by the estimate, the accurate
+    /// totals and both draw paths within the frame.
+    pub(crate) fn streaming_base_rows(&self, width: u16) -> Vec<Line<'static>> {
+        let Some(streaming) = self.streaming.clone() else {
             return Vec::new();
         };
         let now_ms = self.now_ms();
-        let mut rows = if self.simplified_render {
+        let wrap_width = self.tail_wrap_width(width);
+        let bucket = crate::clock::anim_bucket(now_ms);
+        let identity = streaming.identity();
+        let key = (identity, wrap_width, self.simplified_render, bucket);
+        {
+            let cache = self.streaming_cache.borrow();
+            if let Some(cached) = &*cache {
+                if (
+                    cached.identity,
+                    cached.width,
+                    cached.simplified,
+                    cached.bucket,
+                ) == key
+                {
+                    return cached.rows.clone();
+                }
+            }
+        }
+        let rows = if self.simplified_render {
             let mut plain = streaming.clone();
             plain.set_motion_mode(crate::motion::MotionMode::Static);
-            plain.display_lines_at(width, now_ms)
+            plain.display_lines_at(wrap_width, now_ms)
         } else {
-            streaming.display_lines_at(width, now_ms)
+            streaming.display_lines_at(wrap_width, now_ms)
         };
+        *self.streaming_cache.borrow_mut() = Some(crate::interactive::StreamingLayoutCache {
+            identity,
+            width: wrap_width,
+            simplified: self.simplified_render,
+            bucket,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    pub(crate) fn streaming_lines_at(&self, width: u16) -> Vec<Line<'static>> {
+        if self.streaming.is_none() {
+            return Vec::new();
+        }
+        let now_ms = self.now_ms();
+        let mut rows = self.streaming_base_rows(width);
         if self.spinner_enabled {
             let spinner_char = self.animation.spinner_char_at(now_ms);
             if let Some(first_line) = rows.first_mut() {
@@ -189,6 +270,11 @@ impl InteractiveController {
                 );
                 first_line.spans.insert(0, spinner_span);
             }
+            // Continuation rows carry a two-cell gutter so the wrapped
+            // text aligns under the first row's text.
+            for line in rows.iter_mut().skip(1) {
+                line.spans.insert(0, ratatui::text::Span::raw("  "));
+            }
         }
         rows
     }
@@ -198,13 +284,61 @@ impl InteractiveController {
     /// area when the bar shows.
     pub(crate) fn accurate_total_rows(&self) -> usize {
         let width = self.prep.width();
-        let now_ms = self.now_ms();
-        let streaming_len = self
-            .streaming
-            .as_ref()
-            .map(|s| s.display_lines_at(width, now_ms).len())
-            .unwrap_or(0);
+        let streaming_len = self.streaming_base_rows(width).len();
         self.prep.total_rows() + streaming_len
+    }
+
+    /// Terminal-too-small notice for the compressed layout: one row in
+    /// the scroll area while the composer keeps its single row.
+    pub(crate) fn draw_too_small_message(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        if area.height == 0 || area.width == 0 {
+            return;
+        }
+        let text = format!(
+            "terminal too small ({}x{}) \u{2014} widen or enlarge the window",
+            area.width, area.height
+        );
+        let style = ratatui::style::Style::default().fg(ratatui::style::Color::Rgb(
+            theme.warning.r,
+            theme.warning.g,
+            theme.warning.b,
+        ));
+        frame.render_widget(
+            Paragraph::new(Line::from(ratatui::text::Span::styled(text, style))),
+            Rect { height: 1, ..area },
+        );
+    }
+
+    /// Patch the current theme's role colors over the visible window:
+    /// cached rows carry their source roles, so a theme switch recolors
+    /// without relaying out. Span styles win over the role style (the
+    /// same patch order the history overlay uses), preserving syntax
+    /// colors baked into markdown/code spans.
+    pub(crate) fn patch_visible_roles(
+        &self,
+        visible: &mut [Line<'static>],
+        start: usize,
+        cached_len: usize,
+        theme: &Theme,
+    ) {
+        let cached_count = cached_len.saturating_sub(start).min(visible.len());
+        let roles = self.prep.visible_roles(start, cached_count);
+        for (line, role) in visible.iter_mut().zip(roles.iter()) {
+            let role_style = theme.style_for_role(role.to_color_role());
+            for span in &mut line.spans {
+                span.style = role_style.patch(span.style);
+            }
+        }
+        if visible.len() > cached_count {
+            if let Some(streaming) = &self.streaming {
+                let role_style = theme.style_for_role(streaming.role.to_color_role());
+                for line in &mut visible[cached_count..] {
+                    for span in &mut line.spans {
+                        span.style = role_style.patch(span.style);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn draw_scrollback_scoped(
@@ -216,6 +350,10 @@ impl InteractiveController {
     ) {
         let full_area = area;
 
+        if self.frame_layout.too_small {
+            self.draw_too_small_message(frame, full_area, theme);
+            return;
+        }
         if self.scrollback.is_empty() && self.streaming.is_none() {
             draw_welcome(frame, full_area, theme);
             return;
@@ -294,6 +432,7 @@ impl InteractiveController {
                 visible.push(row.clone());
             }
         }
+        self.patch_visible_roles(&mut visible, start, cached_len, theme);
         if show_bar {
             let (content, gutter) = scrollbar::split_content_gutter(full_area);
             frame.render_widget(Paragraph::new(visible), content);
@@ -337,7 +476,9 @@ impl InteractiveController {
             image_signature: self.image_signature,
             expanded_version: self.expanded_version,
             aspect_bucket: crate::layout::aspect_bucket(width, height),
-            force_full: self.pending_approval.is_some(),
+            footer_view: self.footer_view_tag(),
+            blocker_revision: self.blocker_revision(),
+            panel_revision: self.panel_revision(),
         }
     }
 
@@ -378,6 +519,10 @@ impl InteractiveController {
     /// Draws the same gutter as the full path from the same tail conversion.
     pub(crate) fn draw_scrollback_cached(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         let full_area = area;
+        if self.frame_layout.too_small {
+            self.draw_too_small_message(frame, full_area, theme);
+            return;
+        }
         if self.scrollback.is_empty() && self.streaming.is_none() {
             draw_welcome(frame, full_area, theme);
             return;
@@ -419,14 +564,15 @@ impl InteractiveController {
                     .cloned(),
             );
         }
-        if let Some(streaming) = &self.streaming {
-            let rows = streaming.display_lines_at(text_width, now_ms);
+        if self.streaming.is_some() {
+            let rows = self.streaming_lines_at(text_width);
             for index in start.max(cached_len)..end {
                 if let Some(row) = rows.get(index - cached_len) {
                     visible.push(row.clone());
                 }
             }
         }
+        self.patch_visible_roles(&mut visible, start, cached_len, theme);
         if show_bar {
             let (content, gutter) = scrollbar::split_content_gutter(full_area);
             frame.render_widget(Paragraph::new(visible), content);
@@ -662,15 +808,21 @@ mod tests {
         ctl.set_session_scrollbar(false);
         assert_eq!(ctl.estimated_text_width(full), 30);
         assert_eq!(
-            ctl.redraw_snapshot_for(ctl.estimated_text_width(full), 10)
-                .width,
+            {
+                let text_width = ctl.estimated_text_width(full);
+                ctl.redraw_snapshot_for(text_width, 10)
+            }
+            .width,
             30
         );
         ctl.set_session_scrollbar(true);
         assert_eq!(ctl.estimated_text_width(full), 29);
         assert_eq!(
-            ctl.redraw_snapshot_for(ctl.estimated_text_width(full), 10)
-                .width,
+            {
+                let text_width = ctl.estimated_text_width(full);
+                ctl.redraw_snapshot_for(text_width, 10)
+            }
+            .width,
             29
         );
     }
@@ -692,6 +844,90 @@ mod tests {
         let badge_area = Rect::new(full.x, full.y, full.width - 1, full.height);
         assert_eq!(badge_area.width, 29);
         assert_eq!(badge_area.x + badge_area.width, full.x + full.width - 1);
+    }
+
+    #[tokio::test]
+    pub(crate) async fn tiny_terminal_keeps_composer_visible_with_size_notice() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let theme = crate::theme::Theme::dark_default();
+        let client = wf_client::WfClient::new(wf_client::ClientConfig::new("http://127.0.0.1:1"));
+        let mut ctl = InteractiveController::start(client, "exec".into()).await;
+        ctl.footer.composer.set_text("draft");
+        for (w, h) in [(20u16, 6u16), (40, 12), (80, 24)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).expect("backend");
+            terminal
+                .draw(|frame| {
+                    ctl.draw(
+                        frame,
+                        frame.area(),
+                        &theme,
+                        crate::redraw::RedrawScope::Full,
+                    )
+                })
+                .expect("draw");
+            let buf = terminal.backend().buffer();
+            let text: String = (0..buf.area.height)
+                .map(|y| {
+                    (0..buf.area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                text.contains("draft"),
+                "composer text visible at {w}x{h}:\n{text}"
+            );
+            if h < 6 {
+                assert!(
+                    text.contains("terminal too small"),
+                    "size notice at {w}x{h}:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    pub(crate) async fn warning_role_lines_carry_the_theme_foreground() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let theme = crate::theme::Theme::dark_default();
+        let client = wf_client::WfClient::new(wf_client::ClientConfig::new("http://127.0.0.1:1"));
+        let mut ctl = InteractiveController::start(client, "exec".into()).await;
+        ctl.scrollback
+            .push(crate::transcript::HistoryLine::new_role(
+                "careful now",
+                crate::transcript::Role::Warning,
+            ));
+        let backend = TestBackend::new(30, 15);
+        let mut terminal = Terminal::new(backend).expect("backend");
+        terminal
+            .draw(|frame| {
+                ctl.draw(
+                    frame,
+                    frame.area(),
+                    &theme,
+                    crate::redraw::RedrawScope::Full,
+                )
+            })
+            .expect("draw");
+        let buf = terminal.backend().buffer();
+        let expected = theme
+            .style_for_role(crate::transcript::Role::Warning.to_color_role())
+            .fg
+            .expect("warning role carries a foreground");
+        let mut found = false;
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                if buf[(x, y)].symbol() == "c" {
+                    assert_eq!(buf[(x, y)].fg, expected, "warning text cell at ({x},{y})");
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "warning line text painted");
     }
 
     #[tokio::test]

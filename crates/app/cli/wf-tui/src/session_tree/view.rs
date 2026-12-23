@@ -293,6 +293,15 @@ impl SessionTree {
         self.rebuild_visible();
     }
 
+    /// Append a bracketed-paste body to the tree search as typed text.
+    pub fn append_paste(&mut self, text: &str) {
+        for c in text.chars() {
+            if !c.is_control() {
+                self.search_push(c);
+            }
+        }
+    }
+
     pub fn search_backspace(&mut self) {
         self.search.pop();
         self.folded.clear();

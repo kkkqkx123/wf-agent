@@ -119,7 +119,9 @@ impl InteractiveController {
             return;
         }
         if self.tree_mode {
-            self.start_tree_turn(prompt);
+            let profile_id = self.session_profile_id();
+            let generation = self.session_generation();
+            self.start_tree_turn(prompt, profile_id, generation);
             return;
         }
         let profile_id = self.session_profile_id();

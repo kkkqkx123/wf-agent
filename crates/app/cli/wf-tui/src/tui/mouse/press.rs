@@ -15,6 +15,17 @@ impl TuiApp {
         if !mouse_is_left_button(mouse.kind) && !is_right {
             return false;
         }
+        // Palette overlays own their rows: their press routing runs
+        // before the suppression check, which would otherwise block
+        // the dedicated handler below and make rows unclickable.
+        if !is_right
+            && matches!(
+                self.overlay,
+                OverlayMode::CommandPalette | OverlayMode::SearchPalette
+            )
+        {
+            return self.handle_palette_press(mouse);
+        }
         if self.mouse_layer_suppressed() {
             return false;
         }
@@ -25,17 +36,6 @@ impl TuiApp {
             if let Some(hit) = self.tab_strip_hit_at(mouse.column, mouse.row) {
                 return self.land_tab_strip_hit(hit);
             }
-        }
-        // Palette overlays own their rows: a left press inside the list
-        // arms a same-cell release that focuses (search) or runs
-        // (command) the row. Clicks outside the list stay suppressed.
-        if !is_right
-            && matches!(
-                self.overlay,
-                OverlayMode::CommandPalette | OverlayMode::SearchPalette
-            )
-        {
-            return self.handle_palette_press(mouse);
         }
         // A press never drops a previous drag selection; the release
         // decides: a same-cell release with a prior selection keeps it

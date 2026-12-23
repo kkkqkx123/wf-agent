@@ -26,6 +26,12 @@ impl TuiApp {
             return Ok(LoopAction::Quit);
         }
 
+        // Ctrl-Q is the global QuitApp chord (app.quit binding): exits
+        // the TUI from every screen and modal state.
+        if key.ctrl && key.code == CKey::Char('q') {
+            return Ok(LoopAction::Quit);
+        }
+
         if !self.modals.is_empty() {
             if key.ctrl && !key.alt && matches!(key.code, CKey::Char('y') | CKey::Char('Y')) {
                 if let Some(text) = self.modals.copy_source() {
@@ -205,6 +211,9 @@ impl TuiApp {
                     InteractiveAction::Exit => {
                         self.interactive_exit = true;
                         return Ok(LoopAction::Continue);
+                    }
+                    InteractiveAction::QuitApp => {
+                        return Ok(LoopAction::Quit);
                     }
                     InteractiveAction::ShowHelp => {
                         let plugins = self.active_plugin_commands();

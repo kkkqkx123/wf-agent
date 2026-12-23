@@ -93,6 +93,13 @@ pub struct PendingWatcher {
     reconnect_attempt: u32,
     fetch_due: bool,
     seen: HashSet<String>,
+    /// Optional ownership filter: when set and non-empty, only records
+    /// whose `execution_id` belongs to the set surface. Non-matching
+    /// records are not marked seen, so one whose owner joins the set
+    /// later (for example a nested loop discovered after the turn
+    /// started) still surfaces on a later fetch. `None` keeps the
+    /// headless single-run behaviour of accepting every record.
+    execution_filter: Option<Arc<Mutex<HashSet<String>>>>,
 }
 
 impl PendingWatcher {
@@ -110,7 +117,14 @@ impl PendingWatcher {
             reconnect_attempt: 0,
             fetch_due: true,
             seen: HashSet::new(),
+            execution_filter: None,
         }
+    }
+
+    /// Restrict surfaced records to the given execution ids. The set is
+    /// shared so the owner can grow it as nested executions appear.
+    pub fn set_execution_filter(&mut self, filter: Arc<Mutex<HashSet<String>>>) {
+        self.execution_filter = Some(filter);
     }
 
     /// Wait for the next trigger (relevant bus event or reconnect), then
@@ -163,13 +177,21 @@ impl PendingWatcher {
                 }
             }
             self.fetch_due = false;
+            let filter = self
+                .execution_filter
+                .as_ref()
+                .map(|cell| wf_common::lock::lock_ok(cell.lock()).clone());
             match self
                 .client
                 .get_json("/api/v1/interactions/by-status/pending")
                 .await
             {
                 Ok(pending) => {
-                    return PendingWatchStep::Ready(unseen_items(&pending, &mut self.seen))
+                    return PendingWatchStep::Ready(unseen_items(
+                        &pending,
+                        &mut self.seen,
+                        filter.as_ref(),
+                    ))
                 }
                 Err(_) => continue,
             }
@@ -192,8 +214,16 @@ async fn sleep_backoff(total: Duration, is_stopped: &impl Fn() -> bool) -> bool 
     false
 }
 
-/// Extract pending records the watcher has not surfaced yet.
-fn unseen_items(pending: &Value, seen: &mut HashSet<String>) -> Vec<Value> {
+/// Extract pending records the watcher has not surfaced yet. With an
+/// ownership filter, records from other executions are skipped without
+/// being marked seen; records without an execution id match nothing
+/// while a non-empty filter is installed.
+fn unseen_items(
+    pending: &Value,
+    seen: &mut HashSet<String>,
+    filter: Option<&HashSet<String>>,
+) -> Vec<Value> {
+    let owned_only = filter.is_some_and(|ids| !ids.is_empty());
     pending
         .get("items")
         .and_then(|v| v.as_array())
@@ -202,6 +232,15 @@ fn unseen_items(pending: &Value, seen: &mut HashSet<String>) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .filter(|item| {
+            if owned_only {
+                let owner = item
+                    .get("execution_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !filter.is_some_and(|ids| ids.contains(owner)) {
+                    return false;
+                }
+            }
             let id = item.get("id").and_then(|v| v.as_str()).unwrap_or_default();
             !id.is_empty() && seen.insert(id.to_string())
         })
@@ -425,5 +464,51 @@ impl InteractionPoller {
             .and_then(|e| wf_client::client::unwrap_generated_envelope::<_, Value>(e.into_inner()))
             .map(|_| ())
             .map_err(crate::error::CliError::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, execution_id: &str) -> Value {
+        serde_json::json!({"id": id, "execution_id": execution_id})
+    }
+
+    #[test]
+    fn unseen_items_applies_the_execution_filter_without_marking_seen() {
+        let pending = serde_json::json!({"items": [
+            record("a", "loop-1"),
+            record("b", "loop-2"),
+        ]});
+        let filter: HashSet<String> = ["loop-1".to_string()].into_iter().collect();
+        let mut seen = HashSet::new();
+        let first = unseen_items(&pending, &mut seen, Some(&filter));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["id"], "a");
+        // The foreign record was not marked seen: widening the filter
+        // (a nested loop joining the turn) surfaces it on the next fetch.
+        let wider: HashSet<String> = ["loop-1".to_string(), "loop-2".to_string()]
+            .into_iter()
+            .collect();
+        let second = unseen_items(&pending, &mut seen, Some(&wider));
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["id"], "b");
+    }
+
+    #[test]
+    fn unseen_items_without_a_filter_accepts_every_record() {
+        let pending = serde_json::json!({"items": [
+            record("a", "loop-1"),
+            record("b", "loop-2"),
+        ]});
+        let mut seen = HashSet::new();
+        assert_eq!(unseen_items(&pending, &mut seen, None).len(), 2);
+        // An empty filter set also accepts all (loop id not known yet).
+        let mut fresh = HashSet::new();
+        assert_eq!(
+            unseen_items(&pending, &mut fresh, Some(&HashSet::new())).len(),
+            2
+        );
     }
 }

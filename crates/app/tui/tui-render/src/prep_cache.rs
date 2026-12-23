@@ -9,19 +9,16 @@
 //!
 //! This module re-exports from focused sub-modules:
 //! - Display-row intervals (`RowRange`)
-//! - Oversize frame retention (`OversizeCache`)
 //! - Row-level message cache (`RowCache`)
 //! - Auxiliary rendered-to-logical map (`AuxLineMap`, `AuxEntry`)
 //! - Committed scrollback preparation (`PreparedScrollback`)
 
 pub mod aux_map;
-pub mod oversize;
 pub mod row_cache;
 pub mod row_range;
 pub mod scrollback;
 
 pub use aux_map::{AuxEntry, AuxLineMap, AUX_MAP_MAX_ENTRIES};
-pub use oversize::{OversizeCache, OVERSIZE_CACHE_MAX_ENTRIES};
 pub use row_cache::{RowCache, ROW_CACHE_MAX_ENTRIES};
 pub use row_range::RowRange;
 pub use scrollback::PreparedScrollback;

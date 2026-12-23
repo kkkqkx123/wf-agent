@@ -89,8 +89,10 @@ pub(super) enum PendingMouseAction {
 
 impl TuiApp {
     /// Handle a non-move mouse event. Motion is filtered by the caller.
-    /// Wheel scrolls the scrollback on the session screen (reusing the
-    /// pager-aware scroll methods) or moves the selection elsewhere.
+    /// Wheel routes by hovered region: over the composer input row it
+    /// edits (history/cursor); everywhere else on the session screen
+    /// it scrolls the scrollback (reusing the pager-aware methods), and
+    /// on other screens it moves the selection.
     /// Shift plus any button keeps native selection and never requests a
     /// frame. Buttons route to press, release and drag handling: the tab
     /// strip switches, closes or opens tabs, palette rows focus or run,
@@ -118,7 +120,12 @@ impl TuiApp {
                 if let Some(session) = self.sessions.active_mut() {
                     session.end_gutter_drag();
                 }
-                self.scroll_by_wheel(true);
+                // An open overlay owns the wheel: it scrolls itself,
+                // never the session hidden underneath it.
+                if self.overlay != OverlayMode::None {
+                    return self.handle_overlay_wheel(true);
+                }
+                self.scroll_by_wheel(true, mouse.column, mouse.row);
                 MouseOutcome::Scrolled
             }
             MouseAction::ScrollDown => {
@@ -127,7 +134,10 @@ impl TuiApp {
                 if let Some(session) = self.sessions.active_mut() {
                     session.end_gutter_drag();
                 }
-                self.scroll_by_wheel(false);
+                if self.overlay != OverlayMode::None {
+                    return self.handle_overlay_wheel(false);
+                }
+                self.scroll_by_wheel(false, mouse.column, mouse.row);
                 MouseOutcome::Scrolled
             }
             MouseAction::Button => {
@@ -136,6 +146,77 @@ impl TuiApp {
                 } else {
                     MouseOutcome::Ignored
                 }
+            }
+        }
+    }
+
+    /// Route one wheel notch to the open overlay's own scrolling: the
+    /// history pager moves by lines, list overlays move their selection,
+    /// the sidebar moves the dashboard cursor. The session underneath
+    /// never sees wheel events while an overlay covers it.
+    pub(crate) fn handle_overlay_wheel(&mut self, up: bool) -> MouseOutcome {
+        match self.overlay {
+            OverlayMode::None => MouseOutcome::Ignored,
+            OverlayMode::History => {
+                self.history.scroll_lines(if up { 1 } else { -1 });
+                MouseOutcome::Scrolled
+            }
+            OverlayMode::Sidebar => {
+                let len = super::DASHBOARD_ENTRIES.len();
+                if up {
+                    self.app.screen.navigation.select_prev(len);
+                } else {
+                    self.app.screen.navigation.select_next(len);
+                }
+                MouseOutcome::Scrolled
+            }
+            OverlayMode::SessionList => {
+                use crate::session_list::SessionListPane;
+                match self.session_list.pane() {
+                    SessionListPane::Recent => {
+                        if up {
+                            self.session_list.recent_move_prev();
+                        } else {
+                            self.session_list.recent_move_next();
+                        }
+                    }
+                    SessionListPane::Tabs => {
+                        let len = self.sessions.len();
+                        if up {
+                            self.session_list.move_prev(len);
+                        } else {
+                            self.session_list.move_next(len);
+                        }
+                    }
+                }
+                MouseOutcome::Scrolled
+            }
+            OverlayMode::SessionTree => {
+                if self.session_tree.restore_prompt() {
+                    return MouseOutcome::Ignored;
+                }
+                if up {
+                    self.session_tree.move_prev();
+                } else {
+                    self.session_tree.move_next();
+                }
+                MouseOutcome::Scrolled
+            }
+            OverlayMode::SearchPalette => {
+                if up {
+                    self.search_palette.move_prev();
+                } else {
+                    self.search_palette.move_next();
+                }
+                MouseOutcome::Scrolled
+            }
+            OverlayMode::CommandPalette => {
+                if up {
+                    self.command_palette.move_prev();
+                } else {
+                    self.command_palette.move_next();
+                }
+                MouseOutcome::Scrolled
             }
         }
     }
@@ -174,11 +255,11 @@ impl TuiApp {
         if !self.modals.is_empty() {
             return true;
         }
-        if self.sessions.active().is_some_and(|session| {
-            session.approval_active()
-                || session.footer.question.is_some()
-                || session.footer.prompt_update.is_some()
-        }) {
+        if self
+            .sessions
+            .active()
+            .is_some_and(|session| session.blocker_active())
+        {
             return true;
         }
         matches!(

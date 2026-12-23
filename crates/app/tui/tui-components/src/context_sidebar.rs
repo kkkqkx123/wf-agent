@@ -388,15 +388,45 @@ impl SlotContent<SidebarSnapshot> for SidebarContent {
             .border_style(Style::default().fg(accent));
         let inner = block.inner(area);
         frame.render_widget(block, area);
+        // Fit the sections into the panel height with a fair-share row
+        // budget: sections keep priority order (Files, Todos, Context,
+        // MCP, Git) but an early section can no longer starve the later
+        // titles out of the panel. One row is reserved for the omission
+        // marker whenever anything is cut.
+        let sections = ctx.data.sections();
+        let height = usize::from(inner.height);
+        let total_rows: usize = sections.iter().map(|(_, rows)| rows.len() + 1).sum();
+        let mut budget = height;
+        if total_rows > height && budget > 0 {
+            budget -= 1;
+        }
         let mut lines: Vec<Line<'static>> = Vec::new();
-        for (title, rows) in ctx.data.sections() {
+        let mut emitted = 0usize;
+        for (index, (title, rows)) in sections.iter().enumerate() {
+            if budget == 0 {
+                break;
+            }
             lines.push(Line::from(Span::styled(
                 format!("{title} ({})", rows.len()),
                 header_style,
             )));
-            for row in rows {
+            budget -= 1;
+            emitted += 1;
+            let sections_left = sections.len() - index;
+            let share = budget.div_ceil(sections_left).max(1).min(budget);
+            let take = rows.len().min(share);
+            for row in rows.iter().take(take) {
                 lines.push(Line::from(format!("  {row}")));
+                budget -= 1;
+                emitted += 1;
             }
+        }
+        if emitted < total_rows && height > 0 {
+            let hidden = total_rows - emitted;
+            lines.push(Line::from(Span::styled(
+                format!("\u{2026} +{hidden} more lines"),
+                header_style,
+            )));
         }
         frame.render_widget(Paragraph::new(lines), inner);
     }

@@ -47,6 +47,16 @@
 | `tui_scenario` | `scenario.rs` | scenario record/replay | `cargo run -p wf-cli-demo --example tui_scenario` |
 | `tui_component_output` | `component_output.rs` | golden output | `cargo run -p wf-cli-demo --example tui_component_output` |
 | `tui_panel_select_showcase` | `panel_select_showcase.rs` | panel-scoped mouse selection | `cargo run -p wf-cli-demo --example tui_panel_select_showcase` |
+| `tui_context_usage_showcase` | `context_usage_showcase.rs` | footer/sidebar token usage display | `cargo run -p wf-cli-demo --example tui_context_usage_showcase` |
+| `tui_header_showcase` | `header_showcase.rs` | optional header frames at several widths | `cargo run -p wf-cli-demo --example tui_header_showcase` |
+| `tui_tool_compact_showcase` | `tool_compact_showcase.rs` | tool summary/truncation/tone rules | `cargo run -p wf-cli-demo --example tui_tool_compact_showcase` |
+| `tui_extension_slots_showcase` | `extension_slots_showcase.rs` | extension slot names and footer segment packing | `cargo run -p wf-cli-demo --example tui_extension_slots_showcase` |
+| `tui_alternate_scroll_probe` | `alternate_scroll_probe.rs` | DEC1007 wheel-as-keys vs mouse capture, composer consequence | `cargo run -p wf-cli-demo --example tui_alternate_scroll_probe` |
+| `tui_resize_anchor_probe` | `resize_anchor_probe.rs` | view_scroll anchor drift across width change | `cargo run -p wf-cli-demo --example tui_resize_anchor_probe` |
+| `tui_ansi_tool_output_probe` | `ansi_tool_output_probe.rs` | ANSI escapes through production tool-output path vs parser | `cargo run -p wf-cli-demo --example tui_ansi_tool_output_probe` |
+| `tui_sidebar_overflow_showcase` | `sidebar_overflow_showcase.rs` | sidebar section clipping at production width/heights | `cargo run -p wf-cli-demo --example tui_sidebar_overflow_showcase` |
+| `tui_live_coalesce_probe` | `live_coalesce_probe.rs` | quiet-window debounce starvation vs bounded variant | `cargo run -p wf-cli-demo --example tui_live_coalesce_probe` |
+| `tui_frame_cost_probe` | `frame_cost_probe.rs` | repeated per-frame layout costs vs 50ms budget | `cargo run -p wf-cli-demo --example tui_frame_cost_probe` |
 
 ## 4. Implementation checklist for new examples
 

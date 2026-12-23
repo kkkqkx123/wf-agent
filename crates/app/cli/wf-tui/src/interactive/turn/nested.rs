@@ -185,8 +185,21 @@ impl InteractiveController {
                 .get(index)
                 .map(|target| target.node_id.clone())
         });
-        self.nested_execution_id = Some(execution_id);
+        self.nested_execution_id = Some(execution_id.clone());
         self.nested_targets = targets;
+        // Nested loops can raise their own interactions during this
+        // turn; register every announced owner with the watcher filter
+        // and the landing checks.
+        let owner_ids: Vec<String> = std::iter::once(execution_id.clone())
+            .chain(
+                self.nested_targets
+                    .iter()
+                    .map(|target| target.agent_loop_id.clone()),
+            )
+            .collect();
+        for owner_id in &owner_ids {
+            self.register_turn_execution(owner_id);
+        }
         if self.nested_targets.len() == 1 {
             self.nested_selected = Some(0);
         } else if let Some(node) = previous {

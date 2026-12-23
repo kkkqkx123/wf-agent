@@ -136,17 +136,19 @@ pub fn probe_diagram(
 }
 
 /// Split a management frame into header plus body rows.
+/// Split a management screen into header and body. Saturating: when the
+/// total height cannot cover the header, the header takes what fits and
+/// the body collapses to zero height instead of overlapping the header
+/// or underflowing.
 pub fn split_management(total: Rect, header_height: u16) -> (Rect, Rect) {
-    if total.height <= header_height {
-        return (total, total);
-    }
+    let header_h = header_height.min(total.height);
     let header = Rect {
-        height: header_height,
+        height: header_h,
         ..total
     };
     let body = Rect {
-        y: total.y + header_height,
-        height: total.height - header_height,
+        y: total.y.saturating_add(header_h),
+        height: total.height.saturating_sub(header_h),
         ..total
     };
     (header, body)
@@ -155,6 +157,26 @@ pub fn split_management(total: Rect, header_height: u16) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_management_saturates_instead_of_overlapping() {
+        // Header taller than the screen: header clamps, body is empty,
+        // and the two never overlap.
+        let total = Rect::new(0, 0, 80, 3);
+        let (header, body) = split_management(total, 10);
+        assert_eq!(header.height, 3);
+        assert_eq!(body.height, 0);
+        assert_eq!(body.y, total.y + 3);
+        // Zero-height total stays zero-height everywhere.
+        let total = Rect::new(0, 0, 80, 0);
+        let (header, body) = split_management(total, 4);
+        assert_eq!(header.height, 0);
+        assert_eq!(body.height, 0);
+        // Normal case unchanged.
+        let total = Rect::new(0, 0, 80, 24);
+        let (header, body) = split_management(total, 4);
+        assert_eq!((header.height, body.height, body.y), (4, 20, 4));
+    }
 
     #[test]
     fn no_diagram_request_keeps_full_chat() {

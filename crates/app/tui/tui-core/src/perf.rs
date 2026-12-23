@@ -135,9 +135,9 @@ pub struct TuiPerfPolicy {
 
 impl TuiPerfPolicy {
     /// Policy for a tier. The tier only clamps frame rates, animation rates
-    /// and decorative animation; input capabilities default to on (except
-    /// mouse capture, which defaults to off pending explicit opt-in) and
-    /// are refined by [`TuiPerfPolicy::apply_input_gates`].
+    /// and decorative animation; input capabilities default to on and are
+    /// refined by [`TuiPerfPolicy::apply_input_gates`] (mouse capture
+    /// follows the behavior config, which defaults on).
     pub fn for_tier(tier: PerformanceTier) -> Self {
         match tier {
             PerformanceTier::Full => Self {
@@ -146,7 +146,7 @@ impl TuiPerfPolicy {
                 decorative_animations: true,
                 keep_spinner: true,
                 enable_focus_change: true,
-                enable_mouse_capture: false,
+                enable_mouse_capture: true,
                 enable_keyboard_enhancement: true,
                 enable_alternate_scroll: true,
                 sync_output: true,
@@ -162,7 +162,7 @@ impl TuiPerfPolicy {
                 decorative_animations: false,
                 keep_spinner: true,
                 enable_focus_change: true,
-                enable_mouse_capture: false,
+                enable_mouse_capture: true,
                 enable_keyboard_enhancement: true,
                 enable_alternate_scroll: true,
                 sync_output: true,
@@ -178,7 +178,7 @@ impl TuiPerfPolicy {
                 decorative_animations: false,
                 keep_spinner: false,
                 enable_focus_change: true,
-                enable_mouse_capture: false,
+                enable_mouse_capture: true,
                 enable_keyboard_enhancement: true,
                 enable_alternate_scroll: true,
                 sync_output: false,
@@ -202,7 +202,7 @@ impl TuiPerfPolicy {
             decorative_animations: false,
             keep_spinner: true,
             enable_focus_change: false,
-            enable_mouse_capture: false,
+            enable_mouse_capture: true,
             enable_keyboard_enhancement: false,
             enable_alternate_scroll: true,
             sync_output: true,
@@ -531,13 +531,13 @@ mod tests {
     }
 
     #[test]
-    fn full_tier_keeps_everything_except_mouse_opt_in() {
+    fn full_tier_enables_every_input_capability() {
         let policy = TuiPerfPolicy::for_tier(PerformanceTier::Full);
         assert!(policy.decorative_animations);
         assert!(policy.enable_focus_change);
         assert!(policy.enable_keyboard_enhancement);
         assert!(policy.enable_alternate_scroll);
-        assert!(!policy.enable_mouse_capture);
+        assert!(policy.enable_mouse_capture);
         assert!(policy.sync_output);
         assert!(!policy.simplified_render);
         assert_eq!(policy.redraw_interval_ms(), 8);
@@ -552,7 +552,7 @@ mod tests {
         let policy = TuiPerfPolicy::for_tier(PerformanceTier::Reduced);
         assert!(!policy.decorative_animations);
         assert!(policy.keep_spinner);
-        assert!(!policy.enable_mouse_capture);
+        assert!(policy.enable_mouse_capture);
         assert!(policy.enable_keyboard_enhancement);
         assert!(policy.enable_focus_change);
         assert_eq!(policy.redraw_fps, 60);
@@ -568,7 +568,7 @@ mod tests {
         let policy = TuiPerfPolicy::for_tier(PerformanceTier::Minimal);
         assert!(policy.enable_focus_change);
         assert!(policy.enable_keyboard_enhancement);
-        assert!(!policy.enable_mouse_capture);
+        assert!(policy.enable_mouse_capture);
         assert!(!policy.sync_output);
         assert!(policy.simplified_render);
         assert_eq!(policy.redraw_fps, 12);

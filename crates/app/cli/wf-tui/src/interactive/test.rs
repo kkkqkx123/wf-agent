@@ -278,8 +278,16 @@ async fn prompt_update_defer_key_finishes_and_clears_view() {
 #[tokio::test]
 async fn prompt_update_diff_key_queues_full_diff_viewer() {
     let mut ctl = started_controller().await;
-    ctl.footer.prompt_update = Some(prompt_update_view());
-    ctl.footer.present(crate::footer::FooterView::PromptUpdate);
+    let view = prompt_update_view();
+    let item = crate::interactive::BlockerItem::PromptUpdate {
+        interaction_id: view.interaction_id().to_string(),
+        execution_id: String::new(),
+        state: crate::interactive::BlockerState::Pending,
+        view,
+        response: None,
+    };
+    assert!(ctl.enqueue_blocker(item));
+    ctl.sync_blocker_view();
     ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Char('d')));
     // Viewing the diff must not decide the update.
     assert_eq!(ctl.footer.view, crate::footer::FooterView::PromptUpdate);
@@ -288,6 +296,45 @@ async fn prompt_update_diff_key_queues_full_diff_viewer() {
     assert!(request.is_diff);
     assert!(request.content.contains("-old"), "{}", request.content);
     assert!(request.content.contains("+new"), "{}", request.content);
+}
+
+#[tokio::test]
+async fn wheel_targets_composer_only_on_the_input_row() {
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+    let theme = crate::theme::Theme::dark_default();
+    let mut ctl = started_controller().await;
+    ctl.footer.composer.set_text("draft");
+    let backend = TestBackend::new(40, 12);
+    let mut terminal = Terminal::new(backend).expect("backend");
+    terminal
+        .draw(|frame| {
+            ctl.draw(
+                frame,
+                frame.area(),
+                &theme,
+                crate::redraw::RedrawScope::Full,
+            )
+        })
+        .expect("draw");
+    let input = ctl.frame_layout.input_area;
+    assert!(input.height >= 1 && input.width >= 2);
+    // The input row feeds the composer editor...
+    assert!(ctl.wheel_targets_composer(input.x + 1, input.y));
+    // ...every other row belongs to the transcript, whatever the draft.
+    assert!(!ctl.wheel_targets_composer(input.x + 1, 0));
+    // With a blocker queued the footer is the blocker's: the wheel
+    // scrolls the transcript and never routes into the composer.
+    let view = prompt_update_view();
+    let item = crate::interactive::BlockerItem::PromptUpdate {
+        interaction_id: view.interaction_id().to_string(),
+        execution_id: String::new(),
+        state: crate::interactive::BlockerState::Pending,
+        view,
+        response: None,
+    };
+    assert!(ctl.enqueue_blocker(item));
+    assert!(!ctl.wheel_targets_composer(input.x + 1, input.y));
 }
 
 #[tokio::test]
@@ -384,25 +431,40 @@ async fn plugin_dialog_owns_focus_and_fails_closed_on_timeout() {
         .expect("opens");
     assert!(ctl.plugin_dialog_active());
     assert!(ctl.footer.question.is_some());
-    let denied = ctl
+    // A second dialog for another plugin queues behind the first
+    // instead of being rejected; the same plugin cannot re-open.
+    ctl.open_plugin_dialog(
+        "other",
+        tui_core::dialog::DialogRequest::Input {
+            title: "x".to_string(),
+            message: "y".to_string(),
+            placeholder: None,
+            secret: false,
+        },
+        1000,
+        5,
+    )
+    .expect("second dialog queues");
+    assert!(ctl
         .open_plugin_dialog(
             "other",
-            tui_core::dialog::DialogRequest::Input {
-                title: "x".to_string(),
-                message: "y".to_string(),
-                placeholder: None,
-                secret: false,
+            tui_core::dialog::DialogRequest::Confirm {
+                title: "dup".to_string(),
+                message: "dup".to_string(),
+                danger: false,
             },
             1000,
             5,
         )
-        .is_err();
-    assert!(denied, "second dialog cannot steal focus");
+        .is_err());
     let outcome = ctl.answer_plugin_dialog(QuestionOutcome::Selected(vec![0]));
     assert_eq!(
         outcome,
         Some(tui_core::dialog::DialogOutcome::Confirmed(true))
     );
+    // The second dialog is now the head, still active.
+    assert!(ctl.plugin_dialog_active());
+    assert!(ctl.close_plugin_dialog());
     assert!(!ctl.plugin_dialog_active());
     let select = tui_core::dialog::DialogRequest::Select {
         title: "pick".to_string(),
@@ -616,4 +678,139 @@ async fn tool_blocks_record_spill_coordinates_and_fetch_lands() {
         "{}",
         queued.label
     );
+}
+
+#[tokio::test]
+async fn question_from_a_foreign_execution_never_lands() {
+    let mut ctl = started_controller().await;
+    let generation = ctl.bump_generation();
+    ctl.register_turn_execution("loop-1");
+    ctl.tx
+        .send(InteractiveEvent::QuestionRequested {
+            generation,
+            execution_id: "loop-2".to_string(),
+            interaction_id: "q-foreign".to_string(),
+            request: serde_json::json!({"prompt": "foreign?", "options": ["Yes"]}),
+        })
+        .expect("send");
+    ctl.handle_events();
+    assert!(ctl.footer.question.is_none());
+}
+
+#[tokio::test]
+async fn question_from_a_stale_generation_never_lands() {
+    let mut ctl = started_controller().await;
+    let stale = ctl.bump_generation();
+    ctl.bump_generation();
+    ctl.tx
+        .send(InteractiveEvent::QuestionRequested {
+            generation: stale,
+            execution_id: String::new(),
+            interaction_id: "q-stale".to_string(),
+            request: serde_json::json!({"prompt": "stale?", "options": ["Yes"]}),
+        })
+        .expect("send");
+    ctl.handle_events();
+    assert!(ctl.footer.question.is_none());
+}
+
+#[tokio::test]
+async fn question_from_the_owning_execution_lands() {
+    let mut ctl = started_controller().await;
+    let generation = ctl.bump_generation();
+    ctl.register_turn_execution("loop-1");
+    ctl.tx
+        .send(InteractiveEvent::QuestionRequested {
+            generation,
+            execution_id: "loop-1".to_string(),
+            interaction_id: "q-own".to_string(),
+            request: serde_json::json!({"prompt": "own?", "options": ["Yes"]}),
+        })
+        .expect("send");
+    ctl.handle_events();
+    assert!(ctl.footer.question.is_some());
+}
+
+fn send_question(ctl: &InteractiveController, generation: u64, id: &str) {
+    ctl.tx
+        .send(InteractiveEvent::QuestionRequested {
+            generation,
+            execution_id: String::new(),
+            interaction_id: id.to_string(),
+            request: serde_json::json!({"prompt": "pick", "options": ["a", "b"]}),
+        })
+        .expect("send question");
+}
+
+#[tokio::test]
+async fn queued_questions_gate_in_arrival_order_with_dedup() {
+    let mut ctl = started_controller().await;
+    let generation = ctl.bump_generation();
+    send_question(&ctl, generation, "q1");
+    send_question(&ctl, generation, "q2");
+    send_question(&ctl, generation, "q1");
+    ctl.handle_events();
+    assert_eq!(ctl.blockers.len(), 2, "redelivery is deduplicated");
+    assert_eq!(
+        ctl.footer
+            .question
+            .as_ref()
+            .map(|view| view.interaction_id()),
+        Some("q1")
+    );
+    // A failed answer keeps the head queued for retry.
+    ctl.settle_blocker_answer("q1", false, Some("boom".to_string()));
+    assert_eq!(
+        ctl.footer
+            .question
+            .as_ref()
+            .map(|view| view.interaction_id()),
+        Some("q1")
+    );
+    assert_eq!(
+        ctl.blockers.front().map(|item| item.state()),
+        Some(crate::interactive::BlockerState::Failed)
+    );
+    // Success pops the head and presents the next question.
+    ctl.settle_blocker_answer("q1", true, None);
+    assert_eq!(
+        ctl.footer
+            .question
+            .as_ref()
+            .map(|view| view.interaction_id()),
+        Some("q2")
+    );
+}
+
+#[tokio::test]
+async fn question_draft_typed_through_keys_submits_the_real_text() {
+    let mut ctl = started_controller().await;
+    let generation = ctl.bump_generation();
+    send_question(&ctl, generation, "q1");
+    ctl.handle_events();
+    // Enter with no pick and a blank draft refuses; nothing submits.
+    ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Enter));
+    assert_eq!(
+        ctl.blockers.front().map(|item| item.state()),
+        Some(crate::interactive::BlockerState::Pending)
+    );
+    for c in "because".chars() {
+        ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Char(c)));
+    }
+    let draft = match ctl.blockers.front() {
+        Some(crate::interactive::BlockerItem::Question { view, .. }) => {
+            view.draft_text().to_string()
+        }
+        other => panic!("expected question head, got {other:?}"),
+    };
+    assert_eq!(draft, "because");
+    ctl.handle_key(crate::keymap::Key::plain(crate::keymap::CKey::Enter));
+    let (state, response) = match ctl.blockers.front() {
+        Some(crate::interactive::BlockerItem::Question {
+            state, response, ..
+        }) => (*state, response.clone()),
+        other => panic!("expected question head, got {other:?}"),
+    };
+    assert_eq!(state, crate::interactive::BlockerState::Submitting);
+    assert_eq!(response, Some(serde_json::json!("because")));
 }

@@ -54,7 +54,7 @@ impl crate::render_model::LayoutView for InteractiveController {
         self.last_layout_height
     }
     fn overlay_active(&self) -> bool {
-        self.pending_approval.is_some()
+        self.approval_active()
     }
     fn diagram_visible(&self) -> bool {
         self.diagram_requested > 0
@@ -93,7 +93,7 @@ impl crate::render_model::RenderView for InteractiveController {
         self.last_layout_height
     }
     fn overlay_active(&self) -> bool {
-        self.pending_approval.is_some()
+        self.approval_active()
     }
     fn view_scroll(&self) -> usize {
         self.view_scroll

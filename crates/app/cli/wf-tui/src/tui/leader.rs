@@ -73,14 +73,7 @@ impl TuiApp {
         argument: &str,
     ) -> CliResult<LoopAction> {
         match command.id {
-            "app.quit" => {
-                if self.app.screen.navigation.current_kind() == ScreenKind::Interactive {
-                    self.interactive_exit = true;
-                    Ok(LoopAction::Continue)
-                } else {
-                    Ok(LoopAction::Quit)
-                }
-            }
+            "app.quit" => Ok(LoopAction::Quit),
             "app.help" => {
                 let plugins = self.active_plugin_commands();
                 self.modals.push(Box::new(HelpModal::with_plugins(plugins)));
@@ -99,11 +92,11 @@ impl TuiApp {
                 }
                 // Blocking footer views own their keys: running a panel
                 // command now would drop the pending approval or question.
-                if self.sessions.active().is_some_and(|session| {
-                    session.approval_active()
-                        || session.footer.question.is_some()
-                        || session.footer.prompt_update.is_some()
-                }) {
+                if self
+                    .sessions
+                    .active()
+                    .is_some_and(|session| session.blocker_active())
+                {
                     self.app
                         .notice
                         .set("finish the pending approval or question first".to_string());
@@ -115,6 +108,7 @@ impl TuiApp {
                     .active_mut()
                     .map(|session| session.run_command(command, argument));
                 match action {
+                    Some(InteractiveAction::QuitApp) => return Ok(LoopAction::Quit),
                     Some(InteractiveAction::Exit) => self.interactive_exit = true,
                     Some(InteractiveAction::ShowHelp) => {
                         let plugins = self.active_plugin_commands();

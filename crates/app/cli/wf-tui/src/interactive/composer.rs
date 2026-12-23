@@ -128,13 +128,7 @@ impl InteractiveController {
     /// labels grow into their bodies.
     pub(crate) fn expanded_composer_copy_text(&self) -> String {
         let mut text = self.footer.composer.content().to_string();
-        for span in self
-            .footer
-            .composer
-            .attachment_spans()
-            .into_iter()
-            .rev()
-        {
+        for span in self.footer.composer.attachment_spans().into_iter().rev() {
             let token = text[span.range.clone()].to_string();
             let replacement = self.expand_placeholder_copy(&token);
             if replacement != token {

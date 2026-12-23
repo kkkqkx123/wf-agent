@@ -63,6 +63,13 @@ pub struct WorkflowPanel {
 }
 
 impl WorkflowPanel {
+    /// Cheap revision key for redraw grading: list size, selection and
+    /// filter text (no extra state). Changes whenever the
+    /// rendered panel content can change.
+    pub fn revision_key(&self) -> String {
+        format!("{}:{}:{}", self.list.len(), self.list.position_string(), self.filter.text())
+    }
+
     /// Build the panel from workflow summaries.
     pub fn new(workflows: &[WorkflowSummaryRow]) -> Self {
         let mut group = Group::new(Some("workflows"));

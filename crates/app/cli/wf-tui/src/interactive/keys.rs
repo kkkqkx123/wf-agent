@@ -6,8 +6,6 @@
 //! Ctrl-C double-press exit. These methods mutate controller state directly;
 //! rendering and event draining live in the sibling modules.
 
-use serde_json::Value;
-
 use tui_core::panel_select::Motion;
 
 use crate::approval_overlay::ApprovalChoice;
@@ -23,6 +21,11 @@ use crate::transcript::{HistoryLine, Role};
 impl InteractiveController {
     /// Handle one key while the session screen is active.
     pub fn handle_key(&mut self, key: Key) -> InteractiveAction {
+        // Ctrl-Q is the global QuitApp chord (app.quit binding): it
+        // exits the whole TUI from every chat state.
+        if key.ctrl && key.code == CKey::Char('q') {
+            return InteractiveAction::QuitApp;
+        }
         if key.ctrl && key.code == CKey::Char('c') {
             if self.footer.view == FooterView::Prompt
                 && self.footer.route.owns_composer_input()
@@ -30,6 +33,13 @@ impl InteractiveController {
                 && self.footer.composer.has_selection()
             {
                 self.copy_composer_selection();
+                return InteractiveAction::Continue;
+            }
+            // The registered Interrupt action (app.interrupt, Ctrl-C):
+            // while a turn runs it cancels the turn; idle, a double
+            // press arms the close-tab exit instead.
+            if self.is_processing() {
+                self.cancel_active_turn();
                 return InteractiveAction::Continue;
             }
             return self.arm_exit();
@@ -55,7 +65,7 @@ impl InteractiveController {
             && !self.footer.composer.is_empty()
             && !self.has_transcript_selection();
         if composer_owns_selection && key.shift && !key.ctrl && !key.alt {
-            let width = self.last_layout_width.max(1);
+            let width = self.composer_width();
             let handled = match key.code {
                 CKey::Left => {
                     self.footer.composer.select_left();
@@ -243,7 +253,7 @@ impl InteractiveController {
             PressOutcome::SecondPress => InteractiveAction::Exit,
             PressOutcome::FirstPress => {
                 self.pending_scroll.push(HistoryLine::new_role(
-                    "Press Ctrl-C again within 5s to exit the session.".to_string(),
+                    "Press Ctrl-C again within 5s to close this tab.".to_string(),
                     Role::Warning,
                 ));
                 InteractiveAction::Continue
@@ -252,14 +262,16 @@ impl InteractiveController {
     }
 
     /// Handle Esc with the composer focused and no panel, search or
-    /// selection owning the key. Priority: a running turn reuses the exit
-    /// arming channel; non-empty input resets double-Esc arming and is
+    /// selection owning the key. Priority: a running turn cancels on a
+    /// single press; non-empty input resets double-Esc arming and is
     /// otherwise ignored; empty input feeds the double-Esc tracker which
     /// dispatches the configured action on the second press.
     pub(crate) fn handle_empty_esc(&mut self) -> InteractiveAction {
         if self.is_processing() {
             self.escape_tracker.reset();
-            return self.arm_exit();
+            self.exit_tracker.reset();
+            self.cancel_active_turn();
+            return InteractiveAction::Continue;
         }
         if !self.composer_empty() {
             self.escape_tracker.reset();
@@ -336,6 +348,18 @@ impl InteractiveController {
     /// request the next (older) page instead: the only way to reveal history
     /// behind the loaded window is to load it. Taking manual control abandons
     /// streaming catch-up through a soft invalidation only.
+    /// Rows one PageUp/PageDown moves: the real viewport from the last
+    /// frame (minus one row of context), falling back to the historical
+    /// constant before the first draw.
+    pub(crate) fn page_step(&self) -> usize {
+        let rows = usize::from(self.frame_layout.viewport_rows);
+        if rows == 0 {
+            10
+        } else {
+            rows.saturating_sub(1).max(1)
+        }
+    }
+
     pub fn scroll_history_up(&mut self) {
         if self.scroll_at_top {
             if self.pager.is_partial() {
@@ -345,14 +369,16 @@ impl InteractiveController {
         }
         self.tail_lag = 0;
         self.soft_invalidate();
-        self.view_scroll = self.view_scroll.saturating_add(10);
+        let step = self.page_step();
+        self.view_scroll = self.view_scroll.saturating_add(step);
     }
 
     /// Scroll the scrollback viewport down by one page towards the live tail.
     pub fn scroll_history_down(&mut self) {
         self.tail_lag = 0;
         self.soft_invalidate();
-        self.view_scroll = self.view_scroll.saturating_sub(10);
+        let step = self.page_step();
+        self.view_scroll = self.view_scroll.saturating_sub(step);
     }
 
     /// Jump back to the live tail after reading history. Explicit navigation
@@ -483,6 +509,7 @@ impl InteractiveController {
     }
 
     pub(crate) fn handle_approval_key(&mut self, key: Key) -> InteractiveAction {
+        use crate::interactive::{BlockerItem, BlockerState};
         let Some(choice) = self
             .keymap
             .resolve_action(KeymapContext::Approval, key)
@@ -490,16 +517,36 @@ impl InteractiveController {
         else {
             return InteractiveAction::Continue;
         };
-        let answer = self.resolve_approval(choice);
-        if let Some(id) = self.pending_approval.take() {
-            self.post_approval_answer(&id, answer);
-        }
-        if let Some(remembered) = choice.remembered() {
-            if let Some(view) = self.footer.approval.take() {
-                self.remembered.remember(view.request(), remembered);
+        let (interaction_id, submitting) = match self.blockers.front() {
+            Some(BlockerItem::Approval {
+                interaction_id,
+                state,
+                ..
+            }) => (interaction_id.clone(), *state == BlockerState::Submitting),
+            _ => {
+                self.sync_blocker_view();
+                return InteractiveAction::Continue;
             }
+        };
+        if submitting {
+            return InteractiveAction::Continue;
         }
-        self.footer.present(FooterView::Prompt);
+        let answer = self.resolve_approval(choice);
+        let response = answer.into_response_value();
+        let remembered = choice.remembered();
+        if let Some(BlockerItem::Approval {
+            response: slot,
+            remember,
+            state,
+            ..
+        }) = self.blockers.front_mut()
+        {
+            *slot = Some(response.clone());
+            *remember = remembered;
+            *state = BlockerState::Submitting;
+        }
+        self.spawn_approval_answer(&interaction_id, response);
+        self.sync_blocker_view();
         InteractiveAction::Continue
     }
 
@@ -516,40 +563,149 @@ impl InteractiveController {
             })
     }
 
-    pub(crate) fn handle_question_key(&mut self, key: Key) -> InteractiveAction {
-        let Some(question) = self.footer.question.as_ref() else {
-            self.footer.present(FooterView::Prompt);
-            return InteractiveAction::Continue;
+    /// Draft editing keys for the head question: printable characters
+    /// (except digits while options can be picked), backspace/delete
+    /// and cursor motion all edit the free-form draft. Returns true
+    /// when the key was consumed as editing.
+    pub(crate) fn handle_question_edit_key(&mut self, key: Key) -> bool {
+        use crate::interactive::BlockerItem;
+        let Some(head) = self.blockers.front_mut() else {
+            return false;
         };
+        let view = match head {
+            BlockerItem::Question { view, .. } | BlockerItem::PluginDialog { view, .. } => view,
+            _ => return false,
+        };
+        if !view.allow_custom() {
+            return false;
+        }
+        match key.code {
+            CKey::Char(c) if !key.ctrl && !key.alt => {
+                // Digits pick options while options exist; they only
+                // type into the draft for option-free questions.
+                if ('1'..='9').contains(&c) && !view.options().is_empty() {
+                    return false;
+                }
+                view.draft_insert(c);
+                true
+            }
+            CKey::Backspace => {
+                view.draft_backspace();
+                true
+            }
+            CKey::Delete => {
+                view.draft_delete();
+                true
+            }
+            CKey::Left => {
+                view.draft_left();
+                true
+            }
+            CKey::Right => {
+                view.draft_right();
+                true
+            }
+            CKey::Home => {
+                view.draft_home();
+                true
+            }
+            CKey::End => {
+                view.draft_end();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn handle_question_key(&mut self, key: Key) -> InteractiveAction {
+        use crate::interactive::{BlockerItem, BlockerState};
+        if self.handle_question_edit_key(key) {
+            self.sync_blocker_view();
+            return InteractiveAction::Continue;
+        }
         let Some(action) = self.keymap.resolve_action(KeymapContext::Question, key) else {
             return InteractiveAction::Continue;
         };
+        let head_state = self.blockers.front().map(|head| head.state());
         match action {
             KeyAction::Cancel | KeyAction::Back => {
-                let outcome = question.cancel();
-                self.finish_question(&outcome);
+                if head_state != Some(BlockerState::Submitting) {
+                    self.submit_question_outcome(QuestionOutcome::Cancelled);
+                }
             }
             KeyAction::Select | KeyAction::Submit => {
-                let outcome = question.submit();
-                self.finish_question(&outcome);
+                if head_state == Some(BlockerState::Submitting) {
+                    return InteractiveAction::Continue;
+                }
+                // Enter with no picks and a blank draft refuses rather
+                // than submitting an empty custom answer.
+                let refuse_empty_draft = match self.blockers.front() {
+                    Some(
+                        BlockerItem::Question { view, .. } | BlockerItem::PluginDialog { view, .. },
+                    ) => {
+                        view.picked().is_empty() && view.allow_custom() && !view.draft_submittable()
+                    }
+                    _ => false,
+                };
+                if refuse_empty_draft {
+                    self.footer
+                        .show_notice("type a custom answer first, or pick an option");
+                    return InteractiveAction::Continue;
+                }
+                let outcome = match self.blockers.front() {
+                    Some(
+                        BlockerItem::Question { view, .. } | BlockerItem::PluginDialog { view, .. },
+                    ) => view.submit(),
+                    _ => {
+                        self.sync_blocker_view();
+                        return InteractiveAction::Continue;
+                    }
+                };
+                self.submit_question_outcome(outcome);
             }
             KeyAction::Pick(index) => {
-                if let Some(question) = self.footer.question.as_mut() {
-                    let _ = question.pick(index);
+                if let Some(
+                    BlockerItem::Question { view, .. } | BlockerItem::PluginDialog { view, .. },
+                ) = self.blockers.front_mut()
+                {
+                    let _ = view.pick(index);
                 }
+                self.sync_blocker_view();
             }
             _ => {}
         }
         InteractiveAction::Continue
     }
 
-    pub(crate) fn finish_question(&mut self, outcome: &QuestionOutcome) {
-        let Some(question) = self.footer.question.take() else {
-            return;
+    /// Echo a question answer into the scrollback and submit it through
+    /// the blocker queue. Server questions post with a receipt (the
+    /// item pops on success, stays failed on error); plugin dialogs
+    /// complete locally and queue their mapped outcome for the host.
+    pub(crate) fn submit_question_outcome(&mut self, outcome: QuestionOutcome) {
+        use crate::interactive::BlockerItem;
+        let snapshot = match self.blockers.front() {
+            Some(BlockerItem::Question {
+                interaction_id,
+                view,
+                ..
+            }) => (
+                interaction_id.clone(),
+                view.answer_text(&outcome),
+                view.response_value(&outcome),
+                None,
+            ),
+            Some(BlockerItem::PluginDialog { pending, view, .. }) => (
+                view.interaction_id().to_string(),
+                view.answer_text(&outcome),
+                view.response_value(&outcome),
+                Some(super::status_dialog::answer_plugin_dialog_from_question(
+                    &pending.request,
+                    outcome.clone(),
+                )),
+            ),
+            _ => return,
         };
-        let answer = question.answer_text(outcome);
-        let response = question.response_value(outcome);
-        let interaction_id = question.interaction_id().to_string();
+        let (interaction_id, answer, response, plugin_outcome) = snapshot;
         self.flush_activity();
         let mut rows = vec![HistoryLine::new_role(format!("◆ {answer}"), Role::Accent)];
         self.assign_seq(&mut rows);
@@ -561,36 +717,25 @@ impl InteractiveController {
             seq,
         );
         self.pending_scroll.extend(rows);
-        self.send_question_reply(&interaction_id, response);
-        self.footer.present(FooterView::Prompt);
-    }
-
-    pub(crate) fn send_question_reply(&self, interaction_id: &str, response: Value) {
-        if interaction_id.is_empty() {
+        if let Some(mapped) = plugin_outcome {
+            self.blockers.pop_front();
+            self.plugin_dialog_outcomes.push_back(mapped);
+            self.sync_blocker_view();
             return;
         }
-        let client = self.client.clone();
-        let tx = self.tx.clone();
-        let id = interaction_id.to_string();
-        let body = serde_json::json!({"response_data": response});
-        tokio::spawn(async move {
-            if let Err(err) = client
-                .post_json::<_, serde_json::Value>(
-                    &format!("/api/v1/interactions/{id}/respond"),
-                    &body,
-                )
-                .await
-            {
-                let _ = tx.send(InteractiveEvent::Notice(format!(
-                    "question respond failed: {err}"
-                )));
-            }
-        });
+        if self.begin_blocker_submit(&interaction_id, response.clone()) {
+            self.spawn_interaction_answer(&interaction_id, response);
+        }
+        self.sync_blocker_view();
     }
 
     pub(crate) fn handle_prompt_update_key(&mut self, key: Key) -> InteractiveAction {
-        if self.footer.prompt_update.is_none() {
-            self.footer.present(FooterView::Prompt);
+        use crate::interactive::{BlockerItem, BlockerState};
+        if !matches!(
+            self.blockers.front(),
+            Some(BlockerItem::PromptUpdate { .. })
+        ) {
+            self.sync_blocker_view();
             return InteractiveAction::Continue;
         }
         let Some(action) = self.keymap.resolve_action(KeymapContext::PromptUpdate, key) else {
@@ -608,21 +753,40 @@ impl InteractiveController {
                 }
             }
             _ => {
-                if let Some(outcome) = outcome_for_action(action) {
-                    self.finish_prompt_update(outcome);
+                let submitting = matches!(
+                    self.blockers.front(),
+                    Some(BlockerItem::PromptUpdate {
+                        state: BlockerState::Submitting,
+                        ..
+                    })
+                );
+                if !submitting {
+                    if let Some(outcome) = outcome_for_action(action) {
+                        self.submit_prompt_update_outcome(outcome);
+                    }
                 }
             }
         }
         InteractiveAction::Continue
     }
 
-    pub(crate) fn finish_prompt_update(&mut self, outcome: PromptUpdateOutcome) {
-        let Some(view) = self.footer.prompt_update.take() else {
-            return;
+    /// Echo a prompt-update decision and submit it through the blocker
+    /// queue with a receipt.
+    pub(crate) fn submit_prompt_update_outcome(&mut self, outcome: PromptUpdateOutcome) {
+        use crate::interactive::BlockerItem;
+        let snapshot = match self.blockers.front() {
+            Some(BlockerItem::PromptUpdate {
+                interaction_id,
+                view,
+                ..
+            }) => (
+                interaction_id.clone(),
+                view.answer_text(outcome),
+                PromptUpdateView::response_value(outcome),
+            ),
+            _ => return,
         };
-        let answer = view.answer_text(outcome);
-        let response = PromptUpdateView::response_value(outcome);
-        let interaction_id = view.interaction_id().to_string();
+        let (interaction_id, answer, response) = snapshot;
         self.flush_activity();
         let mut rows = vec![HistoryLine::new_role(format!("◆ {answer}"), Role::Accent)];
         self.assign_seq(&mut rows);
@@ -634,8 +798,10 @@ impl InteractiveController {
             seq,
         );
         self.pending_scroll.extend(rows);
-        self.send_question_reply(&interaction_id, response);
-        self.footer.present(FooterView::Prompt);
+        if self.begin_blocker_submit(&interaction_id, response.clone()) {
+            self.spawn_interaction_answer(&interaction_id, response);
+        }
+        self.sync_blocker_view();
     }
 
     pub(crate) fn handle_prompt_key(&mut self, key: Key) -> InteractiveAction {
@@ -829,25 +995,55 @@ impl InteractiveController {
         InteractiveAction::Continue
     }
 
-    /// Shared Up semantics: single-row input keeps legacy pure history;
-    /// multiline input moves the cursor until the first visual row, jumps
-    /// to the buffer start, then walks history.
+    /// Shared Up semantics: move the cursor up until the first visual
+    /// row. On the first row, history browsing starts directly only
+    /// when already browsing, the buffer is empty, or the cursor sits
+    /// at the buffer start; otherwise the first press just jumps to
+    /// the start and a following press browses. History entries always
+    /// replace the whole buffer, with the draft stashed for restore.
+    /// Composer text width from the last frame layout (the same inner
+    /// width the draw path used), so cursor motion wraps exactly where
+    /// the input was painted.
+    pub(crate) fn composer_width(&self) -> u16 {
+        let width = self.frame_layout.composer_inner_width;
+        if width == 0 {
+            self.last_layout_width.max(1)
+        } else {
+            width
+        }
+    }
+
+    /// Whether a wheel notch at (col, row) belongs to the composer:
+    /// the cell sits on the input row of the last drawn frame and no
+    /// blocker or panel owns the footer. Everywhere else the wheel
+    /// scrolls the transcript and never touches the draft, so reading
+    /// history cannot switch the input content.
+    pub(crate) fn wheel_targets_composer(&self, col: u16, row: u16) -> bool {
+        if self.blocker_active() || self.footer.panel.is_some() {
+            return false;
+        }
+        let area = self.frame_layout.input_area;
+        col >= area.x
+            && col < area.x.saturating_add(area.width)
+            && row >= area.y
+            && row < area.y.saturating_add(area.height)
+    }
+
     pub(crate) fn move_composer_up(&mut self) {
         self.footer.composer.clear_selection();
-        let width = self.last_layout_width.max(1);
-        if self.footer.composer.visual_row_count(width) <= 1 {
-            self.footer.composer.history_prev();
-            return;
-        }
+        let width = self.composer_width();
         if !self.footer.composer.is_on_first_visual_row(width) {
             self.footer.composer.move_up(width);
             return;
         }
-        if !self.footer.composer.is_at_start() {
-            self.footer.composer.home();
+        if self.footer.composer.browsing()
+            || self.footer.composer.is_empty()
+            || self.footer.composer.is_at_start()
+        {
+            self.footer.composer.history_prev();
             return;
         }
-        self.footer.composer.history_prev();
+        self.footer.composer.home();
     }
 
     /// Forget the history entry the composer currently points at: the lit
@@ -866,23 +1062,26 @@ impl InteractiveController {
         }
     }
 
-    /// Shared Down semantics, symmetric to [`Self::move_composer_up`].
+    /// Shared Down semantics, symmetric to [`Self::move_composer_up`]:
+    /// on the last visual row, leaving history browsing or restoring
+    /// the stashed draft happens directly only when already browsing,
+    /// the buffer is empty, or the cursor sits at the buffer end;
+    /// otherwise the first press just jumps to the end.
     pub(crate) fn move_composer_down(&mut self) {
         self.footer.composer.clear_selection();
-        let width = self.last_layout_width.max(1);
-        if self.footer.composer.visual_row_count(width) <= 1 {
-            self.footer.composer.history_next();
-            return;
-        }
+        let width = self.composer_width();
         if !self.footer.composer.is_on_last_visual_row(width) {
             self.footer.composer.move_down(width);
             return;
         }
-        if !self.footer.composer.is_at_end() {
-            self.footer.composer.end();
+        if self.footer.composer.browsing()
+            || self.footer.composer.is_empty()
+            || self.footer.composer.is_at_end()
+        {
+            self.footer.composer.history_next();
             return;
         }
-        self.footer.composer.history_next();
+        self.footer.composer.end();
     }
 }
 
@@ -921,6 +1120,62 @@ mod tests {
         assert_eq!(normalize_paste("\u{1b}[31mx\u{1b}[0m"), "x");
         assert_eq!(normalize_paste("plain"), "plain");
         assert_eq!(normalize_paste(""), "");
+    }
+
+    #[tokio::test]
+    pub(crate) async fn single_row_up_homes_before_browsing_history() {
+        let mut ctl = empty_controller().await;
+        // Isolate from entries loaded from the shared prompt history
+        // file, which would otherwise be newer than the seeded ones.
+        ctl.footer
+            .composer
+            .set_history_file(std::env::temp_dir().join("wf-keys-test-up-history.txt"));
+        ctl.footer.composer.clear_history();
+        ctl.footer
+            .composer
+            .seed_older(vec!["older prompt".into(), "newer prompt".into()]);
+        ctl.footer.composer.set_text("draft text");
+        // First press only jumps to the start; the draft is untouched.
+        ctl.move_composer_up();
+        assert_eq!(ctl.footer.composer.content(), "draft text");
+        assert_eq!(ctl.footer.composer.cursor(), 0);
+        // Second press browses, replacing the whole buffer.
+        ctl.move_composer_up();
+        assert_eq!(ctl.footer.composer.content(), "newer prompt");
+        assert!(ctl.footer.composer.browsing());
+        // While browsing, Up keeps walking older entries directly.
+        ctl.move_composer_up();
+        assert_eq!(ctl.footer.composer.content(), "older prompt");
+        // Down walks back and finally restores the stashed draft.
+        ctl.move_composer_down();
+        assert_eq!(ctl.footer.composer.content(), "newer prompt");
+        ctl.move_composer_down();
+        assert_eq!(ctl.footer.composer.content(), "draft text");
+        assert!(!ctl.footer.composer.browsing());
+    }
+
+    #[tokio::test]
+    pub(crate) async fn single_row_down_ends_before_leaving_draft() {
+        let mut ctl = empty_controller().await;
+        ctl.footer.composer.set_text("draft");
+        ctl.footer.composer.home();
+        // Not browsing with the cursor mid-buffer: Down only jumps to
+        // the end, it must not touch the draft or history state.
+        ctl.move_composer_down();
+        assert_eq!(ctl.footer.composer.content(), "draft");
+        assert_eq!(ctl.footer.composer.cursor(), "draft".len());
+    }
+
+    #[tokio::test]
+    pub(crate) async fn empty_buffer_up_browses_history_immediately() {
+        let mut ctl = empty_controller().await;
+        ctl.footer
+            .composer
+            .set_history_file(std::env::temp_dir().join("wf-keys-test-empty-history.txt"));
+        ctl.footer.composer.clear_history();
+        ctl.footer.composer.seed_older(vec!["only prompt".into()]);
+        ctl.move_composer_up();
+        assert_eq!(ctl.footer.composer.content(), "only prompt");
     }
 
     #[tokio::test]
@@ -989,14 +1244,38 @@ mod tests {
     }
 
     #[tokio::test]
-    pub(crate) async fn esc_while_processing_arms_exit_like_ctrl_c() {
+    pub(crate) async fn esc_while_processing_cancels_the_turn() {
         let mut ctl = empty_controller().await;
         ctl.footer.state.phase = Phase::Streaming;
-        // First Esc arms, second Esc exits: the shared Ctrl-C channel.
+        // A single Esc cancels the running turn locally; it never
+        // borrows the exit channel or closes the tab.
+        let generation_before = ctl.generation;
         assert!(matches!(
             ctl.handle_empty_esc(),
             InteractiveAction::Continue
         ));
-        assert!(matches!(ctl.handle_empty_esc(), InteractiveAction::Exit));
+        assert!(!ctl.is_processing(), "turn settled locally");
+        assert_ne!(ctl.generation, generation_before);
+        assert!(ctl.blockers.is_empty());
+    }
+
+    #[tokio::test]
+    pub(crate) async fn ctrl_q_requests_app_quit_from_chat() {
+        let mut ctl = empty_controller().await;
+        assert!(matches!(
+            ctl.handle_key(Key::ctrl(CKey::Char('q'))),
+            InteractiveAction::QuitApp
+        ));
+    }
+
+    #[tokio::test]
+    pub(crate) async fn ctrl_c_while_processing_cancels_instead_of_exiting() {
+        let mut ctl = empty_controller().await;
+        ctl.footer.state.phase = Phase::Streaming;
+        assert!(matches!(
+            ctl.handle_key(Key::ctrl(CKey::Char('c'))),
+            InteractiveAction::Continue
+        ));
+        assert!(!ctl.is_processing());
     }
 }

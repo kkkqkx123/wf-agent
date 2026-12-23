@@ -36,6 +36,11 @@ pub struct HistoryOverlay {
     /// terminal cells back to logical positions.
     content: Option<Rect>,
     top_row: usize,
+    /// Viewport rows of the last draw (0 before the first draw, when the
+    /// page step falls back to `VIEWPORT_ROWS`).
+    viewport_rows: usize,
+    /// Reflow cache shared with the renderer across frames.
+    reflow_cache: crate::screen_draw::HistoryReflowCache,
 }
 
 impl HistoryOverlay {
@@ -52,6 +57,7 @@ impl HistoryOverlay {
         self.panel.clear();
         self.content = None;
         self.top_row = 0;
+        self.viewport_rows = 0;
     }
 
     /// Session whose scrollback the window holds.
@@ -101,14 +107,36 @@ impl HistoryOverlay {
         self.error = Some(error);
     }
 
+    /// Page step: the real viewport from the last draw minus one context
+    /// row, or the historical constant before the first draw.
+    fn page_step(&self) -> usize {
+        if self.viewport_rows == 0 {
+            VIEWPORT_ROWS
+        } else {
+            self.viewport_rows.saturating_sub(1).max(1)
+        }
+    }
+
     /// Move the viewport one page towards the oldest loaded row.
     pub fn scroll_up(&mut self) {
-        self.scroll = self.scroll.saturating_add(VIEWPORT_ROWS);
+        let step = self.page_step();
+        self.scroll = self.scroll.saturating_add(step);
     }
 
     /// Move the viewport one page towards the tail.
     pub fn scroll_down(&mut self) {
-        self.scroll = self.scroll.saturating_sub(VIEWPORT_ROWS);
+        let step = self.page_step();
+        self.scroll = self.scroll.saturating_sub(step);
+    }
+
+    /// Scroll by whole display rows (mouse wheel): positive moves
+    /// towards the oldest loaded row, negative towards the tail.
+    pub fn scroll_lines(&mut self, delta: i64) {
+        if delta > 0 {
+            self.scroll = self.scroll.saturating_add(delta as usize);
+        } else if delta < 0 {
+            self.scroll = self.scroll.saturating_sub(delta.unsigned_abs() as usize);
+        }
     }
 
     /// Jump back to the live tail after reading history.
@@ -134,6 +162,7 @@ impl HistoryOverlay {
 
     /// Remember the text rectangle and top wrapped row of the last draw.
     pub fn set_layout(&mut self, content: Rect, top_row: usize) {
+        self.viewport_rows = usize::from(content.height);
         self.content = Some(content);
         self.top_row = top_row;
     }
@@ -197,6 +226,7 @@ impl HistoryOverlay {
     /// Borrowed snapshot plus the panel that owns the selection.
     pub fn split(&mut self) -> (HistoryOverlayView<'_>, &mut SelectablePanel) {
         let panel = &mut self.panel;
+        let cache = &mut self.reflow_cache;
         let view = HistoryOverlayView {
             session_id: self.session_id.as_deref(),
             lines: &self.lines,
@@ -204,6 +234,7 @@ impl HistoryOverlay {
             has_more: self.pager.is_partial(),
             loading: self.loading,
             error: self.error.as_deref(),
+            reflow_cache: Some(cache),
         };
         (view, panel)
     }
@@ -217,6 +248,7 @@ impl HistoryOverlay {
             has_more: self.pager.is_partial(),
             loading: self.loading,
             error: self.error.as_deref(),
+            reflow_cache: None,
         }
     }
 }

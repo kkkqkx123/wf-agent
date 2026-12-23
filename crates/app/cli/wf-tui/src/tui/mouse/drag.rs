@@ -160,17 +160,42 @@ impl TuiApp {
         false
     }
 
-    /// Apply one wheel notch to the content under the cursor.
-    pub(crate) fn scroll_by_wheel(&mut self, up: bool) {
+    /// Apply one wheel notch at (col, row) to the region under the
+    /// cursor. On the session screen the input row feeds the composer
+    /// editor (history browsing, two-stage cursor movement) while
+    /// every other row scrolls the transcript; the draft is never
+    /// switched by scrolling the conversation. On management screens
+    /// the wheel scrolls the detail pane over its published rect and
+    /// moves the selection elsewhere.
+    pub(crate) fn scroll_by_wheel(&mut self, up: bool, col: u16, row: u16) {
         if self.app.screen.navigation.current_kind() == ScreenKind::Interactive {
             if let Some(session) = self.sessions.active_mut() {
-                if up {
+                if session.wheel_targets_composer(col, row) {
+                    if up {
+                        session.move_composer_up();
+                    } else {
+                        session.move_composer_down();
+                    }
+                } else if up {
                     session.scroll_history_up();
                 } else {
                     session.scroll_history_down();
                 }
                 return;
             }
+        }
+        // Over the published detail rect the wheel scrolls the detail
+        // pane; over the list (or anywhere without one) it moves the
+        // selection, matching the hovered region.
+        let over_detail = self.last_detail_area.is_some_and(|area| {
+            col >= area.x
+                && col < area.x.saturating_add(area.width)
+                && row >= area.y
+                && row < area.y.saturating_add(area.height)
+        });
+        if over_detail {
+            self.scroll_detail_by(if up { -3 } else { 3 });
+            return;
         }
         let len = self.nav_len();
         if up {

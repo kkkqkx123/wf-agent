@@ -11,6 +11,315 @@ use crate::turn::{TurnKind, TurnParams};
 use super::*;
 
 impl InteractiveController {
+    /// Reap turn/poll handles that already finished so a stale handle
+    /// never reads as a running turn on the next submit.
+    pub(crate) fn reap_finished_tasks(&mut self) {
+        if self
+            .turn_task
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            self.turn_task = None;
+        }
+        if self
+            .poll_task
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            self.poll_task = None;
+        }
+    }
+
+    /// Cancel the active turn in place: agent turns POST to the loop
+    /// cancel endpoint and settle locally as interrupted; tree turns
+    /// POST to the tree cancel endpoint and settle through the normal
+    /// tree settle event. No-op when idle.
+    pub(crate) fn cancel_active_turn(&mut self) {
+        if !self.is_processing() {
+            return;
+        }
+        if self.tree_mode {
+            self.spawn_tree_cancel();
+            return;
+        }
+        let loop_id = self.active_agent_loop_id.clone();
+        // Invalidate late stream and watcher landings for this turn,
+        // stop its tasks, and drop queued blockers with it.
+        self.bump_generation();
+        self.abort_turn();
+        self.blockers.clear();
+        self.flush_activity();
+        self.flush_stream_tail();
+        self.turn_text.clear();
+        self.turn_prompt.clear();
+        self.footer.state.phase = crate::reducer::Phase::Idle;
+        self.terminal_program_status = tui_terminal::terminal::state::ProgramStatusState::Idle;
+        self.terminal_program_error = None;
+        if !self.graceful {
+            self.pending_scroll
+                .push(crate::transcript::HistoryLine::new_role(
+                    "■ turn cancelled".to_string(),
+                    crate::transcript::Role::Warning,
+                ));
+        }
+        self.notify_turn_end(crate::notify::TurnEnd::Interrupted, None);
+        self.sync_blocker_view();
+        if let Some(loop_id) = loop_id {
+            let client = self.client.clone();
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                if let Err(err) = client.cancel_agent_loop(&loop_id).await {
+                    let _ = tx.send(InteractiveEvent::Notice(format!(
+                        "turn cancel failed: {err}"
+                    )));
+                }
+            });
+        }
+        self.finish_turn();
+    }
+
+    /// Whether a turn is currently streaming in this tab.
+    pub(crate) fn turn_active(&self) -> bool {
+        self.footer.state.phase == Phase::Streaming
+    }
+
+    /// Advance to a fresh generation, invalidating every background
+    /// result stamped with an older one, and return the new value.
+    pub(crate) fn bump_generation(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
+    }
+
+    /// Whether a landing background result belongs to the current
+    /// generation.
+    pub(crate) fn is_current_generation(&self, generation: u64) -> bool {
+        generation == self.generation
+    }
+
+    /// Record an execution this turn owns, in both the controller set
+    /// and the watcher filter cell.
+    pub(crate) fn register_turn_execution(&mut self, execution_id: &str) {
+        if execution_id.is_empty() {
+            return;
+        }
+        self.turn_execution_ids.insert(execution_id.to_string());
+        let cell = wf_common::lock::lock_ok(self.interaction_filter.lock());
+        let mut cell = cell;
+        cell.insert(execution_id.to_string());
+    }
+
+    /// Whether an interaction record may be shown or answered here.
+    /// A record without an execution id, or arriving before this turn
+    /// learned its loop id, passes; once owners are known, foreign
+    /// records are refused.
+    pub(crate) fn turn_accepts_execution(&self, execution_id: &str) -> bool {
+        execution_id.is_empty()
+            || self.turn_execution_ids.is_empty()
+            || self.turn_execution_ids.contains(execution_id)
+    }
+
+    /// Reset turn ownership for a fresh turn: previous loop ids and the
+    /// watcher filter start empty, seeded only with the session id so
+    /// pre-engine records of this session are not filtered out early.
+    pub(crate) fn reset_turn_ownership(&mut self) {
+        self.turn_execution_ids.clear();
+        {
+            let cell = wf_common::lock::lock_ok(self.interaction_filter.lock());
+            let mut cell = cell;
+            cell.clear();
+        }
+        let session_id = self.execution_id.clone();
+        self.register_turn_execution(&session_id);
+    }
+
+    /// Enqueue a blocker in arrival order. Interaction ids are unique
+    /// in the queue: a redelivery of an already-queued record is a
+    /// no-op. Returns whether the item was added.
+    pub(crate) fn enqueue_blocker(&mut self, item: crate::interactive::BlockerItem) -> bool {
+        if self
+            .blockers
+            .iter()
+            .any(|existing| existing.interaction_id() == item.interaction_id())
+        {
+            return false;
+        }
+        self.blockers.push_back(item);
+        true
+    }
+
+    /// Mirror the queue head into the footer blocker fields and present
+    /// the matching view. An empty queue presents the prompt. This is
+    /// the only writer of the footer blocker fields.
+    pub(crate) fn sync_blocker_view(&mut self) {
+        use crate::footer::FooterView;
+        self.footer.approval = None;
+        self.footer.question = None;
+        self.footer.prompt_update = None;
+        match self.blockers.front() {
+            None => self.footer.present(FooterView::Prompt),
+            Some(crate::interactive::BlockerItem::Approval { view, .. }) => {
+                self.footer.approval = Some(view.clone());
+                self.footer.present(FooterView::Permission);
+            }
+            Some(
+                crate::interactive::BlockerItem::Question { view, .. }
+                | crate::interactive::BlockerItem::PluginDialog { view, .. },
+            ) => {
+                self.footer.question = Some(view.clone());
+                self.footer.present(FooterView::Question);
+            }
+            Some(crate::interactive::BlockerItem::PromptUpdate { view, .. }) => {
+                self.footer.prompt_update = Some(view.clone());
+                self.footer.present(FooterView::PromptUpdate);
+            }
+        }
+    }
+
+    /// Whether the queue head is the given interaction.
+    pub(crate) fn blocker_head_is(&self, interaction_id: &str) -> bool {
+        self.blockers
+            .front()
+            .is_some_and(|head| head.interaction_id() == interaction_id)
+    }
+
+    /// Mark one queued item submitting with its exact answer payload.
+    /// Ownership is rechecked here so an item whose execution left this
+    /// turn's set is never answered. Returns false when the id is not
+    /// queued or no longer owned.
+    pub(crate) fn begin_blocker_submit(
+        &mut self,
+        interaction_id: &str,
+        response: serde_json::Value,
+    ) -> bool {
+        use crate::interactive::{BlockerItem, BlockerState};
+        let Some(pos) = self
+            .blockers
+            .iter()
+            .position(|item| item.interaction_id() == interaction_id)
+        else {
+            return false;
+        };
+        let accepted = match &self.blockers[pos] {
+            BlockerItem::Approval { execution_id, .. }
+            | BlockerItem::Question { execution_id, .. }
+            | BlockerItem::PromptUpdate { execution_id, .. } => {
+                self.turn_accepts_execution(execution_id)
+            }
+            BlockerItem::PluginDialog { .. } => false,
+        };
+        if !accepted {
+            return false;
+        }
+        match &mut self.blockers[pos] {
+            BlockerItem::Approval { response: slot, .. }
+            | BlockerItem::Question { response: slot, .. }
+            | BlockerItem::PromptUpdate { response: slot, .. } => {
+                *slot = Some(response);
+            }
+            BlockerItem::PluginDialog { .. } => return false,
+        }
+        self.blockers[pos].set_state(BlockerState::Submitting);
+        true
+    }
+
+    /// Post an approval answer through the typed generated client and
+    /// report the outcome as a receipt event.
+    pub(crate) fn spawn_approval_answer(&self, interaction_id: &str, response: serde_json::Value) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let id = interaction_id.to_string();
+        let body = wf_client::models::RespondBody {
+            response_data: Some(response),
+            result_data: None,
+        };
+        tokio::spawn(async move {
+            let result = client
+                .generated()
+                .post_interactions_id_respond(&id, &body)
+                .await
+                .map_err(wf_client::client::into_typed_client_error)
+                .and_then(|e| {
+                    wf_client::client::unwrap_generated_envelope::<_, serde_json::Value>(
+                        e.into_inner(),
+                    )
+                });
+            let ok = result.is_ok();
+            let _ = tx.send(InteractiveEvent::BlockerAnswerSettled {
+                interaction_id: id,
+                ok,
+                error: result.err().map(|err| err.to_string()),
+            });
+        });
+    }
+
+    /// Post a question/prompt-update answer and report the outcome as a
+    /// receipt event.
+    pub(crate) fn spawn_interaction_answer(
+        &self,
+        interaction_id: &str,
+        response: serde_json::Value,
+    ) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let id = interaction_id.to_string();
+        let body = serde_json::json!({"response_data": response});
+        tokio::spawn(async move {
+            let result = client
+                .post_json::<_, serde_json::Value>(
+                    &format!("/api/v1/interactions/{id}/respond"),
+                    &body,
+                )
+                .await;
+            let ok = result.is_ok();
+            let _ = tx.send(InteractiveEvent::BlockerAnswerSettled {
+                interaction_id: id,
+                ok,
+                error: result.err().map(|err| err.to_string()),
+            });
+        });
+    }
+
+    /// Fold one answer receipt into the queue: success pops the item
+    /// (applying a remembered approval decision), failure leaves it at
+    /// the head in the failed state so the user can retry instead of
+    /// the blocker silently vanishing.
+    pub(crate) fn settle_blocker_answer(
+        &mut self,
+        interaction_id: &str,
+        ok: bool,
+        error: Option<String>,
+    ) {
+        use crate::interactive::{BlockerItem, BlockerState};
+        let Some(pos) = self
+            .blockers
+            .iter()
+            .position(|item| item.interaction_id() == interaction_id)
+        else {
+            return;
+        };
+        if ok {
+            let item = self.blockers.remove(pos).expect("position checked above");
+            if let BlockerItem::Approval {
+                view,
+                remember: Some(decision),
+                ..
+            } = &item
+            {
+                self.remembered.remember(view.request(), *decision);
+            }
+        } else {
+            self.blockers[pos].set_state(BlockerState::Failed);
+            self.footer.show_notice(format!(
+                "answer failed{} — answer again to retry",
+                error
+                    .as_deref()
+                    .map(|err| format!(": {err}"))
+                    .unwrap_or_default()
+            ));
+        }
+        self.sync_blocker_view();
+    }
+
     /// Start the next queued prompt when the active turn finished. The
     /// prompt runs with the session settings snapshotted at submit time;
     /// only prompts queued without a snapshot (legacy paths) fall back to
@@ -23,15 +332,16 @@ impl InteractiveController {
         if text.is_empty() {
             return;
         }
-        let profile_id = prompt
-            .profile_id
-            .clone()
-            .or_else(|| self.session_profile_id());
-        let generation = prompt
-            .generation
-            .clone()
-            .or_else(|| self.session_generation());
-        self.start_turn(text, None, profile_id, generation);
+        // The queued snapshot is authoritative: profile and generation
+        // were resolved against the session settings at submit time, so
+        // a later switch never retargets this prompt. Tree sessions
+        // re-enter through the same scheduling point as immediate
+        // submits, keeping the session mode.
+        if self.tree_mode {
+            self.start_tree_turn(text, prompt.profile_id, prompt.generation);
+            return;
+        }
+        self.start_turn(text, None, prompt.profile_id, prompt.generation);
     }
 
     /// Start an agent turn with the given prompt, seeded with the full
@@ -44,6 +354,17 @@ impl InteractiveController {
         profile_id: Option<String>,
         generation: Option<wf_types::llm::generation::LlmGenerationParams>,
     ) {
+        // A previous turn's handles are dead weight from here on: reap
+        // finished ones and abort anything still running so its watcher
+        // cannot outlive this submission.
+        if let Some(task) = self.turn_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.poll_task.take() {
+            task.abort();
+        }
+        let turn_generation = self.bump_generation();
+        self.reset_turn_ownership();
         self.footer.state.phase = Phase::Streaming;
         self.terminal_program_status = tui_terminal::terminal::state::ProgramStatusState::Working;
         self.terminal_program_error = None;
@@ -108,6 +429,7 @@ impl InteractiveController {
             {
                 Ok(stream) => {
                     let mut stream = cmd_stream_frames(stream);
+                    let mut saw_terminal = false;
                     while let Some(item) = stream.next().await {
                         match item {
                             Ok(event) => {
@@ -117,7 +439,14 @@ impl InteractiveController {
                                         | ExecutionStreamEvent::Failed { .. }
                                         | ExecutionStreamEvent::Interrupted { .. }
                                 );
-                                if tx.send(InteractiveEvent::TurnEvent(event)).is_err() {
+                                saw_terminal |= terminal;
+                                if tx
+                                    .send(InteractiveEvent::TurnEvent {
+                                        generation: turn_generation,
+                                        event,
+                                    })
+                                    .is_err()
+                                {
                                     break;
                                 }
                                 if terminal {
@@ -125,20 +454,36 @@ impl InteractiveController {
                                 }
                             }
                             Err(err) => {
-                                let _ = tx.send(InteractiveEvent::TurnEvent(
-                                    ExecutionStreamEvent::Failed {
+                                let _ = tx.send(InteractiveEvent::TurnEvent {
+                                    generation: turn_generation,
+                                    event: ExecutionStreamEvent::Failed {
                                         error: err.to_string(),
                                     },
-                                ));
+                                });
+                                saw_terminal = true;
                                 break;
                             }
                         }
                     }
+                    // Clean EOF without a terminal frame must still
+                    // settle the turn, or the tab streams forever with a
+                    // live watcher and a finished stream task.
+                    if !saw_terminal {
+                        let _ = tx.send(InteractiveEvent::TurnEvent {
+                            generation: turn_generation,
+                            event: ExecutionStreamEvent::Failed {
+                                error: "agent stream ended without a terminal event".to_string(),
+                            },
+                        });
+                    }
                 }
                 Err(err) => {
-                    let _ = tx.send(InteractiveEvent::TurnEvent(ExecutionStreamEvent::Failed {
-                        error: err.to_string(),
-                    }));
+                    let _ = tx.send(InteractiveEvent::TurnEvent {
+                        generation: turn_generation,
+                        event: ExecutionStreamEvent::Failed {
+                            error: err.to_string(),
+                        },
+                    });
                 }
             }
         });
@@ -146,6 +491,8 @@ impl InteractiveController {
         self.poll_task = Some(Self::spawn_interaction_poll(
             self.client.clone(),
             self.tx.clone(),
+            turn_generation,
+            self.interaction_filter.clone(),
         ));
     }
 
@@ -157,10 +504,13 @@ impl InteractiveController {
     pub(crate) fn spawn_interaction_poll(
         client: wf_client::WfClient,
         tx: tokio::sync::mpsc::UnboundedSender<InteractiveEvent>,
+        generation: u64,
+        execution_filter: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             use wf_cli_shared::run_interaction::{PendingWatchStep, PendingWatcher};
             let mut watcher = PendingWatcher::new(&client).await;
+            watcher.set_execution_filter(execution_filter);
             loop {
                 match watcher.next_batch(|| tx.is_closed()).await {
                     PendingWatchStep::Stopped => break,
@@ -179,6 +529,11 @@ impl InteractiveController {
                                 .get("interaction_type")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
+                            let execution_id = item
+                                .get("execution_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
                             if kind == "tool_approval" {
                                 let request_data =
                                     item.get("request_data").cloned().unwrap_or_default();
@@ -186,6 +541,8 @@ impl InteractiveController {
                                     Ok(request) => {
                                         if tx
                                             .send(InteractiveEvent::ApprovalRequested {
+                                                generation,
+                                                execution_id: execution_id.clone(),
                                                 interaction_id: id,
                                                 request,
                                             })
@@ -202,6 +559,8 @@ impl InteractiveController {
                                     item.get("request_data").cloned().unwrap_or(item.clone());
                                 if tx
                                     .send(InteractiveEvent::PromptUpdateRequested {
+                                        generation,
+                                        execution_id: execution_id.clone(),
                                         interaction_id: id,
                                         request,
                                     })
@@ -215,6 +574,8 @@ impl InteractiveController {
                                     item.get("request_data").cloned().unwrap_or(item.clone());
                                 if tx
                                     .send(InteractiveEvent::QuestionRequested {
+                                        generation,
+                                        execution_id,
                                         interaction_id: id,
                                         request,
                                     })
@@ -236,13 +597,42 @@ impl InteractiveController {
 
     /// Drain pending session events and update the UI state.
     pub(crate) fn handle_events(&mut self) {
+        // Expire the footer notice on every event round so an elapsed
+        // notice clears (and repaints via the snapshot digest) without
+        // needing an unrelated key or stream event.
+        self.footer.set_now(self.now_ms());
+        let _ = self.footer.expire_notice();
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 InteractiveEvent::ApprovalRequested {
+                    generation,
+                    execution_id,
                     interaction_id,
                     request,
                 } => {
-                    if let Some(decision) = self.remembered.decision_for(&request) {
+                    if !self.is_current_generation(generation)
+                        || !self.turn_accepts_execution(&execution_id)
+                    {
+                        continue;
+                    }
+                    let view = crate::approval_overlay::ApprovalView::new(request.clone());
+                    let remembered = self.remembered.decision_for(&request);
+                    let item = crate::interactive::BlockerItem::Approval {
+                        interaction_id: interaction_id.clone(),
+                        execution_id,
+                        state: crate::interactive::BlockerState::Pending,
+                        view,
+                        response: None,
+                        remember: None,
+                    };
+                    if !self.enqueue_blocker(item) {
+                        continue;
+                    }
+                    if let Some(decision) = remembered {
+                        // Remembered approvals answer immediately, but
+                        // through the same receipt-driven submit as a
+                        // manual answer: a failed POST leaves the item
+                        // visible in the failed state for a manual retry.
                         let answer = if decision {
                             crate::approval_overlay::ApprovalAnswer::approved()
                         } else {
@@ -250,72 +640,135 @@ impl InteractiveController {
                                 "denied by the user (session)",
                             )
                         };
-                        self.post_approval_answer(&interaction_id, answer);
-                        continue;
+                        let response = answer.into_response_value();
+                        if self.begin_blocker_submit(&interaction_id, response.clone()) {
+                            self.spawn_approval_answer(&interaction_id, response);
+                        }
+                    } else {
+                        let focus = self.notify_focus();
+                        crate::notify::ResolvedNotifications::load().notify_approval(
+                            &request.tool_name,
+                            request.risk_level.as_deref(),
+                            focus,
+                        );
                     }
-                    let focus = self.notify_focus();
-                    crate::notify::ResolvedNotifications::load().notify_approval(
-                        &request.tool_name,
-                        request.risk_level.as_deref(),
-                        focus,
-                    );
-                    self.footer.approval =
-                        Some(crate::approval_overlay::ApprovalView::new(request));
-                    self.pending_approval = Some(interaction_id);
-                    self.note_blocker_opened(
-                        tui_terminal::terminal::state::ProgramStatusKind::Permission,
-                    );
-                    self.footer.present(crate::footer::FooterView::Permission);
+                    if self.blocker_head_is(&interaction_id) {
+                        self.note_blocker_opened(
+                            tui_terminal::terminal::state::ProgramStatusKind::Permission,
+                        );
+                    }
+                    self.sync_blocker_view();
                 }
                 InteractiveEvent::QuestionRequested {
+                    generation,
+                    execution_id,
                     interaction_id,
                     request,
                 } => {
-                    self.footer.question =
-                        Some(crate::question_overlay::QuestionView::from_request(
-                            interaction_id,
-                            &request,
-                        ));
-                    self.note_blocker_opened(
-                        tui_terminal::terminal::state::ProgramStatusKind::Question,
+                    if !self.is_current_generation(generation)
+                        || !self.turn_accepts_execution(&execution_id)
+                    {
+                        continue;
+                    }
+                    let view = crate::question_overlay::QuestionView::from_request(
+                        interaction_id.clone(),
+                        &request,
                     );
-                    self.footer.present(crate::footer::FooterView::Question);
+                    let item = crate::interactive::BlockerItem::Question {
+                        interaction_id: interaction_id.clone(),
+                        execution_id,
+                        state: crate::interactive::BlockerState::Pending,
+                        view,
+                        response: None,
+                    };
+                    if !self.enqueue_blocker(item) {
+                        continue;
+                    }
+                    if self.blocker_head_is(&interaction_id) {
+                        self.note_blocker_opened(
+                            tui_terminal::terminal::state::ProgramStatusKind::Question,
+                        );
+                    }
+                    self.sync_blocker_view();
                 }
                 InteractiveEvent::PromptUpdateRequested {
+                    generation,
+                    execution_id,
                     interaction_id,
                     request,
                 } => {
-                    self.footer.prompt_update = Some(
-                        crate::prompt_update_overlay::PromptUpdateView::from_request(
-                            interaction_id,
-                            &request,
-                        ),
+                    if !self.is_current_generation(generation)
+                        || !self.turn_accepts_execution(&execution_id)
+                    {
+                        continue;
+                    }
+                    let view = crate::prompt_update_overlay::PromptUpdateView::from_request(
+                        interaction_id.clone(),
+                        &request,
                     );
-                    self.note_blocker_opened(
-                        tui_terminal::terminal::state::ProgramStatusKind::Question,
-                    );
-                    self.footer.present(crate::footer::FooterView::PromptUpdate);
+                    let item = crate::interactive::BlockerItem::PromptUpdate {
+                        interaction_id: interaction_id.clone(),
+                        execution_id,
+                        state: crate::interactive::BlockerState::Pending,
+                        view,
+                        response: None,
+                    };
+                    if !self.enqueue_blocker(item) {
+                        continue;
+                    }
+                    if self.blocker_head_is(&interaction_id) {
+                        self.note_blocker_opened(
+                            tui_terminal::terminal::state::ProgramStatusKind::Question,
+                        );
+                    }
+                    self.sync_blocker_view();
                 }
-                InteractiveEvent::TurnEvent(event) => self.handle_turn_event(event),
-                InteractiveEvent::TreeTurnDelta { session_id, text } => {
-                    if self.session_id().is_some_and(|id| id != session_id) {
+                InteractiveEvent::BlockerAnswerSettled {
+                    interaction_id,
+                    ok,
+                    error,
+                } => {
+                    self.settle_blocker_answer(&interaction_id, ok, error);
+                }
+                InteractiveEvent::TurnEvent { generation, event } => {
+                    if self.is_current_generation(generation) {
+                        self.handle_turn_event(event);
+                    }
+                }
+                InteractiveEvent::TreeTurnDelta {
+                    generation,
+                    session_id,
+                    text,
+                } => {
+                    if !self.is_current_generation(generation)
+                        || self.session_id().is_some_and(|id| id != session_id)
+                    {
                         continue;
                     }
                     self.turn_text.push_str(&text);
                     self.pacer.push_text(&text);
                 }
                 InteractiveEvent::TreeTurnStarted {
+                    generation,
                     session_id,
                     turn_id,
                 } => {
+                    if !self.is_current_generation(generation) {
+                        continue;
+                    }
                     if self.session_id().is_some_and(|id| id == session_id) {
                         self.tree_turn_id = Some(turn_id);
                     }
                 }
                 InteractiveEvent::TreeTurnSettled {
+                    generation,
                     session_id,
                     outcome,
-                } => self.settle_tree_turn(&session_id, outcome),
+                } => {
+                    if self.is_current_generation(generation) {
+                        self.settle_tree_turn(&session_id, outcome);
+                    }
+                }
                 InteractiveEvent::Notice(text) => self.footer.show_notice(text),
                 InteractiveEvent::QueuePrompt(prompt) => {
                     self.enqueue_prompt(prompt);
@@ -390,12 +843,24 @@ impl InteractiveController {
                     }
                 }
                 InteractiveEvent::ReplayLoaded {
+                    generation,
+                    session_id,
                     mut lines,
                     conversation,
                     has_more,
                     next_before,
                     failed,
                 } => {
+                    if !self.is_current_generation(generation)
+                        || self
+                            .footer
+                            .state
+                            .execution_id
+                            .as_deref()
+                            .is_some_and(|current| current != session_id)
+                    {
+                        continue;
+                    }
                     if failed {
                         self.pager.fail();
                     } else {
@@ -422,11 +887,23 @@ impl InteractiveController {
                     self.rebuild_anchors_from_scrollback();
                 }
                 InteractiveEvent::ReplayEarlier {
+                    generation,
+                    session_id,
                     mut lines,
                     has_more,
                     next_before,
                     failed,
                 } => {
+                    if !self.is_current_generation(generation)
+                        || self
+                            .footer
+                            .state
+                            .execution_id
+                            .as_deref()
+                            .is_some_and(|current| current != session_id)
+                    {
+                        continue;
+                    }
                     // Newest-to-oldest ordering: prepend the earlier rows
                     // instead of replacing the visible history.
                     if failed {
@@ -490,40 +967,5 @@ impl InteractiveController {
         self.poll_stream_frame(false);
         self.settle_scrollback();
         self.pump_mention_search();
-    }
-
-    /// Post one approval answer to the server; failures surface as a notice.
-    pub(crate) fn post_approval_answer(
-        &self,
-        interaction_id: &str,
-        answer: crate::approval_overlay::ApprovalAnswer,
-    ) {
-        if interaction_id.is_empty() {
-            return;
-        }
-        let client = self.client.clone();
-        let tx = self.tx.clone();
-        let id = interaction_id.to_string();
-        let body = wf_client::models::RespondBody {
-            response_data: Some(answer.into_response_value()),
-            result_data: None,
-        };
-        tokio::spawn(async move {
-            if let Err(err) = client
-                .generated()
-                .post_interactions_id_respond(&id, &body)
-                .await
-                .map_err(wf_client::client::into_typed_client_error)
-                .and_then(|e| {
-                    wf_client::client::unwrap_generated_envelope::<_, serde_json::Value>(
-                        e.into_inner(),
-                    )
-                })
-            {
-                let _ = tx.send(InteractiveEvent::Notice(format!(
-                    "approval respond failed: {err}"
-                )));
-            }
-        });
     }
 }

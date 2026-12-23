@@ -159,22 +159,58 @@ fn draw_detail_pane(
     scroll: usize,
     theme: &Theme,
 ) {
-    let capacity = usize::from(area.height.saturating_sub(2));
-    let top = scrollbar::clamp_top(scroll, lines.len(), capacity);
-    let (window, below) = window_lines(lines, top, capacity);
-    let mut text = window.join("\n");
-    if below > 0 {
-        text.push_str(&format!("\n+{below} more (PgUp/PgDn scroll, Enter full)"));
-    }
     let block = titled_block(&title, ColorRole::Highlight, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if scrollbar::visible_in(inner, lines.len(), capacity) {
-        let (content, gutter) = scrollbar::split_content_gutter(inner);
-        frame.render_widget(Paragraph::new(text), content);
-        scrollbar::render(frame, gutter, lines.len(), capacity, top, theme);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    // Wrap first so long lines stay reachable by scrolling, then window
+    // the wrapped rows with one row reserved for the "+N more" marker.
+    // When the scrollbar gutter appears, re-wrap one column narrower so
+    // no text column hides underneath it.
+    let capacity = usize::from(inner.height.max(1));
+    let wrap_at = |width: usize| -> Vec<String> {
+        let mut wrapped: Vec<String> = Vec::new();
+        for line in lines {
+            wrapped.extend(tui_components::data_table::wrap_line(line, width));
+        }
+        if wrapped.is_empty() {
+            wrapped.push(String::new());
+        }
+        wrapped
+    };
+    let mut wrapped = wrap_at(usize::from(inner.width.max(1)));
+    let (content, gutter) =
+        if scrollbar::visible_in(inner, wrapped.len(), capacity) && inner.width > 1 {
+            let narrowed = wrap_at(usize::from(inner.width - 1));
+            if scrollbar::should_show(narrowed.len(), capacity) {
+                wrapped = narrowed;
+                let (content, gutter) = scrollbar::split_content_gutter(inner);
+                (content, Some(gutter))
+            } else {
+                (inner, None)
+            }
+        } else {
+            (inner, None)
+        };
+    let top = scrollbar::clamp_top(scroll, wrapped.len(), capacity);
+    let reserve = wrapped.len() > top + capacity;
+    let window_rows = if reserve {
+        capacity.saturating_sub(1)
     } else {
-        frame.render_widget(Paragraph::new(text), inner);
+        capacity
+    };
+    let end = (top + window_rows).min(wrapped.len());
+    let mut text_lines: Vec<String> = wrapped[top..end].to_vec();
+    let below = wrapped.len() - end;
+    if below > 0 {
+        text_lines.push(format!("+{below} more (PgUp/PgDn scroll, Enter full)"));
+    }
+    let text = text_lines.join("\n");
+    frame.render_widget(Paragraph::new(text), content);
+    if let Some(gutter) = gutter {
+        scrollbar::render(frame, gutter, wrapped.len(), capacity, top, theme);
     }
 }
 
@@ -198,7 +234,7 @@ pub fn draw_dashboard(
     data: &ScreenData,
     selected: usize,
     theme: &Theme,
-) {
+) -> Option<Rect> {
     let lines: Vec<String> = match data {
         ScreenData::Dashboard(d) => {
             let mut out = vec![
@@ -253,6 +289,7 @@ pub fn draw_dashboard(
         theme,
     );
     frame.render_widget(Paragraph::new(inner).block(block), area);
+    None
 }
 
 pub fn draw_workflow(
@@ -262,7 +299,7 @@ pub fn draw_workflow(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::Workflow(rows) => rows
             .iter()
@@ -326,6 +363,7 @@ pub fn draw_workflow(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_executions(
@@ -335,7 +373,7 @@ pub fn draw_executions(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::Executions(rows) => rows
             .iter()
@@ -405,14 +443,23 @@ pub fn draw_executions(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
-pub fn draw_insights(frame: &mut Frame, area: Rect, data: &ScreenData, theme: &Theme) {
+pub fn draw_insights(
+    frame: &mut Frame,
+    area: Rect,
+    data: &ScreenData,
+    theme: &Theme,
+) -> Option<Rect> {
     let text = match data {
         ScreenData::Insights(d) => {
             let mut out = String::new();
             for table in &d.tables {
-                out.push_str(&tui_components::data_table::format_table(&table.rows));
+                out.push_str(&tui_components::data_table::format_table_within(
+                    &table.rows,
+                    area.width.saturating_sub(2) as usize,
+                ));
                 out.push('\n');
             }
             out
@@ -421,6 +468,7 @@ pub fn draw_insights(frame: &mut Frame, area: Rect, data: &ScreenData, theme: &T
     };
     let block = titled_block("Insights (Esc back)", ColorRole::Highlight, theme);
     frame.render_widget(Paragraph::new(text).block(block), area);
+    None
 }
 
 pub fn draw_checkpoints(
@@ -430,7 +478,7 @@ pub fn draw_checkpoints(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::Checkpoints(rows) => rows
             .iter()
@@ -485,6 +533,7 @@ pub fn draw_checkpoints(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_catalog(
@@ -494,7 +543,7 @@ pub fn draw_catalog(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: &[CatalogRow] = match data {
         ScreenData::Catalog(rows) => rows,
         _ => &[],
@@ -591,6 +640,7 @@ pub fn draw_catalog(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_file_workspace(
@@ -600,7 +650,7 @@ pub fn draw_file_workspace(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::FileWorkspace(rows) => rows
             .iter()
@@ -641,6 +691,7 @@ pub fn draw_file_workspace(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_file_approvals(
@@ -650,7 +701,7 @@ pub fn draw_file_approvals(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::FileApprovals(rows) => rows
             .iter()
@@ -685,6 +736,7 @@ pub fn draw_file_approvals(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_conflicts(
@@ -694,7 +746,7 @@ pub fn draw_conflicts(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::Conflicts(rows) => rows
             .iter()
@@ -748,6 +800,7 @@ pub fn draw_conflicts(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 /// Shorten a commit id for a row status badge.
@@ -762,7 +815,7 @@ pub fn draw_git(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::Git(rows) => rows
             .iter()
@@ -806,6 +859,7 @@ pub fn draw_git(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 /// Version timeline of one workspace file, opened from the Files screen.
@@ -817,7 +871,7 @@ pub fn draw_file_timeline(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::FileTimeline(d) => d
             .rows
@@ -864,6 +918,7 @@ pub fn draw_file_timeline(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 /// Git sync of the file-checkpoint store, opened from the Files screen.
@@ -876,7 +931,7 @@ pub fn draw_file_sync(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::FileSync(d) => d
             .rows
@@ -909,6 +964,7 @@ pub fn draw_file_sync(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 /// Staged edit sessions (edit groups), read-only.
@@ -919,7 +975,7 @@ pub fn draw_edit_sessions(
     selected: usize,
     theme: &Theme,
     ctx: &ScreenContext,
-) {
+) -> Option<Rect> {
     let rows: Vec<String> = match data {
         ScreenData::EditSessions(rows) => rows
             .iter()
@@ -957,6 +1013,7 @@ pub fn draw_edit_sessions(
         ctx.detail_scroll,
         theme,
     );
+    Some(detail_area)
 }
 
 pub fn draw_settings(
@@ -965,7 +1022,7 @@ pub fn draw_settings(
     data: &ScreenData,
     scroll: usize,
     theme: &Theme,
-) {
+) -> Option<Rect> {
     let lines: Vec<String> = match data {
         ScreenData::Settings(d) => {
             let mut out = vec![
@@ -1079,6 +1136,7 @@ pub fn draw_settings(
     } else {
         frame.render_widget(Paragraph::new(text), inner);
     }
+    None
 }
 
 /// Snapshot of the search-palette state, keeping the draw entry point to
@@ -1529,10 +1587,36 @@ pub struct HistoryOverlayView<'a> {
     pub loading: bool,
     /// Why loading stopped, when a fetch failed.
     pub error: Option<&'a str>,
+    /// Optional reflow cache shared with the overlay owner; when set,
+    /// rows are reused across frames until the loaded lines change.
+    pub reflow_cache: Option<&'a mut HistoryReflowCache>,
 }
 
-/// Result of one history overlay draw: paging state plus the cells the
-/// caller needs for mouse hit testing.
+/// Per-width reflow cache for the history overlay, keyed by a content
+/// fingerprint of the loaded lines. The overlay reflows its whole
+/// scrollback on every frame otherwise (measured at multiple ms/frame
+/// for thousand-line windows); a fingerprint change drops the cache.
+#[derive(Debug, Default)]
+pub struct HistoryReflowCache {
+    fingerprint: u64,
+    by_width: std::collections::HashMap<u16, Vec<Line<'static>>>,
+}
+
+impl HistoryReflowCache {
+    fn rows_for(
+        &mut self,
+        fingerprint: u64,
+        width: u16,
+        make: impl FnOnce() -> Vec<Line<'static>>,
+    ) -> &Vec<Line<'static>> {
+        if self.fingerprint != fingerprint {
+            self.fingerprint = fingerprint;
+            self.by_width.clear();
+        }
+        self.by_width.entry(width).or_insert_with(make)
+    }
+}
+
 pub struct HistoryOverlayLayout {
     /// The viewport rests on the oldest loaded row.
     pub at_top: bool,
@@ -1583,12 +1667,27 @@ pub fn draw_transcript_overlay(
         }
         rows
     };
-    let rows = reflow(inner.width.max(1));
+    // Content fingerprint for the reflow cache: a cheap xor-fold over
+    // per-line identities, far cheaper than reflowing every row.
+    let fingerprint = view
+        .lines
+        .iter()
+        .fold(view.lines.len() as u64, |acc, line| {
+            acc.wrapping_mul(0x100000001b3) ^ line.identity()
+        });
+    let rows_at = |cache: Option<&mut HistoryReflowCache>, width: u16| -> Vec<Line<'static>> {
+        match cache {
+            Some(cache) => cache.rows_for(fingerprint, width, || reflow(width)).clone(),
+            None => reflow(width),
+        }
+    };
+    let mut cache = view.reflow_cache.take();
+    let rows = rows_at(cache.as_deref_mut(), inner.width.max(1));
     // Reserve the gutter only when the bar will actually show; reflow again
     // at the narrowed width so no text column is lost underneath it.
     let (content, gutter, rows) =
         if scrollbar::visible_in(inner, rows.len(), capacity) && inner.width > 1 {
-            let narrowed = reflow(inner.width - 1);
+            let narrowed = rows_at(cache.as_deref_mut(), inner.width - 1);
             if scrollbar::should_show(narrowed.len(), capacity) {
                 let (content, gutter) = scrollbar::split_content_gutter(inner);
                 (content, Some(gutter), narrowed)
@@ -1748,6 +1847,88 @@ mod tests {
         assert!(overlay_badge_rect(narrow, 5).is_none());
         let empty = Rect::new(0, 0, 0, 0);
         assert!(overlay_badge_rect(empty, 5).is_none());
+    }
+
+    fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn dashboard_snapshot_80x24_and_narrow() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let theme = Theme::dark_default();
+        let data = ScreenData::Dashboard(tui_core::screen_data::DashboardData {
+            workflow_count: 3,
+            execution_count: 42,
+            running_count: 1,
+            checkpoint_count: 7,
+            store_bytes: 2048,
+            store_objects: 9,
+            recent: vec!["alpha".to_string()],
+        });
+        for (w, h) in [(80u16, 24u16), (40, 12)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    let _ = draw_dashboard(frame, frame.area(), &data, 0, &theme);
+                })
+                .expect("draw");
+            let buf = terminal.backend().buffer();
+            let text = buffer_text(buf);
+            assert!(text.contains("Workflows"), "dashboard at {w}x{h}:\n{text}");
+            assert!(text.contains("42"), "execution count at {w}x{h}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn executions_snapshot_80x24_and_narrow() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let theme = Theme::dark_default();
+        let rows = vec![tui_core::screen_data::ExecRow {
+            id: "exec-123456789".to_string(),
+            status: "Running".to_string(),
+            iteration: 4,
+            tool_calls: 9,
+            started: "2026-12-23 10:00".to_string(),
+        }];
+        let data = ScreenData::Executions(rows);
+        for (w, h) in [(80u16, 24u16), (40, 12)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).expect("terminal");
+            let ctx = ScreenContext {
+                exec_view: ExecView::Overview,
+                workflow_view: WorkflowView::Summary,
+                catalog_tab: None,
+                detail_lines: &[],
+                detail_scroll: 0,
+                has_more: false,
+                filter: "",
+            };
+            let mut published = None;
+            terminal
+                .draw(|frame| {
+                    published = draw_executions(frame, frame.area(), &data, 0, &theme, &ctx);
+                })
+                .expect("draw");
+            let detail = published.expect("executions publishes its detail rect");
+            assert!(
+                detail.y > 0 && detail.height > 0 && detail.y + detail.height <= h,
+                "detail rect inside the {w}x{h} frame: {detail:?}"
+            );
+            let buf = terminal.backend().buffer();
+            let text = buffer_text(buf);
+            assert!(text.contains("Running"), "executions at {w}x{h}:\n{text}");
+        }
     }
 
     #[test]

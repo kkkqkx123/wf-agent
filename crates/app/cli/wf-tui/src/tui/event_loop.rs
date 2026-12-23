@@ -187,6 +187,9 @@ impl TuiApp {
                                     .note_source(crate::redraw::EventSource::Input);
                                 self.last_interaction_clock_ms = Some(self.now_ms());
                                 self.apply_interactive_exit().await;
+                                if self.quit_requested {
+                                    break;
+                                }
                                 self.apply_pending_replay().await?;
                                 self.apply_pending_editor(guard, terminal).await?;
                                 self.drain_clipboard_reads();

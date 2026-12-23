@@ -84,6 +84,30 @@ impl TuiApp {
             self.command_palette.append_paste(&normalized);
             return true;
         }
+        if self.overlay == crate::overlay::OverlayMode::SessionList {
+            let normalized = crate::interactive::keys::normalize_paste(text);
+            if normalized.is_empty() {
+                return false;
+            }
+            self.session_list.append_paste(&normalized);
+            return true;
+        }
+        if self.overlay == crate::overlay::OverlayMode::SessionTree {
+            let normalized = crate::interactive::keys::normalize_paste(text);
+            if normalized.is_empty() {
+                return false;
+            }
+            self.session_tree.append_paste(&normalized);
+            return true;
+        }
+        if matches!(
+            self.overlay,
+            crate::overlay::OverlayMode::Sidebar | crate::overlay::OverlayMode::History
+        ) {
+            // Visible owners without a text input swallow the paste
+            // instead of leaking it into the composer underneath.
+            return true;
+        }
         match classify_paste(false, self.app.screen.navigation.current_kind()) {
             PasteTarget::Swallowed | PasteTarget::Ignored => false,
             PasteTarget::Session => {

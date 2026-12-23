@@ -16,6 +16,13 @@ pub struct ModelPanel {
 }
 
 impl ModelPanel {
+    /// Cheap revision key for redraw grading: list size, selection and
+    /// filter text (self.current.as_deref().unwrap_or("")). Changes whenever the
+    /// rendered panel content can change.
+    pub fn revision_key(&self) -> String {
+        format!("{}:{}:{}\u{0}{}", self.list.len(), self.list.position_string(), self.filter.text(), self.current.as_deref().unwrap_or(""))
+    }
+
     /// Build the panel from the gateway profile list.
     pub fn new(profiles: &[LlmProfile], current: Option<&str>) -> Self {
         let mut group = Group::new(Some("model profiles"));

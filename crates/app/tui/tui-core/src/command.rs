@@ -1788,7 +1788,7 @@ pub fn plugin_help_sections(plugins: &[RuntimeCommand]) -> Vec<(String, Vec<Plug
             });
         sections[position].1.push(PluginHelpRow {
             keys,
-            title: format!("{} [{origin}]", command.title),
+            title: format!("{} [{origin} \u{00b7} Planned]", command.title),
         });
     }
     sections
@@ -2276,7 +2276,7 @@ mod tests {
         assert_eq!(sections[0].0, "Review");
         assert_eq!(sections[0].1.len(), 1);
         assert!(sections[0].1[0].keys.contains("/review"));
-        assert!(sections[0].1[0].title.contains("[local]"));
+        assert!(sections[0].1[0].title.contains("[local \u{00b7} Planned]"));
     }
 
     #[test]

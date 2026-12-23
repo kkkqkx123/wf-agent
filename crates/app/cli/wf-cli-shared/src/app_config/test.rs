@@ -59,7 +59,7 @@ debug_socket = false
 #[test]
 fn missing_fields_use_defaults() {
     let parsed: AppConfig = toml::from_str("").unwrap();
-    assert!(!parsed.behavior.mouse_capture);
+    assert!(parsed.behavior.mouse_capture);
     assert!(!parsed.behavior.session_scrollbar);
     assert!(parsed.behavior.recap_enabled());
     assert_eq!(
@@ -96,7 +96,7 @@ fn mouse_capture_roundtrip_via_toml() {
     let config = AppConfig::default();
     let toml_str = toml::to_string_pretty(&config).unwrap();
     let parsed: AppConfig = toml::from_str(&toml_str).unwrap();
-    assert!(!parsed.behavior.mouse_capture);
+    assert!(parsed.behavior.mouse_capture);
     assert!(!parsed.behavior.session_scrollbar);
 }
 
@@ -150,7 +150,7 @@ fn export_missing_source_writes_loadable_defaults() {
     let dest = dir.join("backup.toml");
     ConfigManager::export_to(&missing, &dest).expect("export defaults");
     let loaded = ConfigManager::load(&dest).expect("export output loads");
-    assert!(!loaded.config().behavior.mouse_capture);
+    assert!(loaded.config().behavior.mouse_capture);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -167,7 +167,7 @@ fn import_roundtrip_preserves_values() {
     ConfigManager::export_to(&live, &backup).unwrap();
     ConfigManager::save(&live, &AppConfig::default()).unwrap();
     assert!(
-        !ConfigManager::load(&live)
+        ConfigManager::load(&live)
             .unwrap()
             .config()
             .behavior

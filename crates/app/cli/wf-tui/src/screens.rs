@@ -123,12 +123,14 @@ impl Screens {
         data: &ScreenData,
         theme: &Theme,
         ctx: &ScreenContext,
-    ) {
+    ) -> Option<Rect> {
         self.draw_with_settings_scroll(frame, area, data, theme, 0, ctx)
     }
 
     /// Render with an explicit settings scroll offset so the settings page
-    /// can scroll without using the shared selection index.
+    /// can scroll without using the shared selection index. Returns the
+    /// detail pane rect for screens that publish one (the shell records
+    /// it so wheel routing can tell list from detail), else None.
     pub fn draw_with_settings_scroll(
         &self,
         frame: &mut Frame,
@@ -137,7 +139,7 @@ impl Screens {
         theme: &Theme,
         settings_scroll: usize,
         ctx: &ScreenContext,
-    ) {
+    ) -> Option<Rect> {
         match self.current_kind() {
             ScreenKind::Dashboard => {
                 screen_draw::draw_dashboard(frame, area, data, self.selected, theme)
@@ -152,7 +154,7 @@ impl Screens {
             // The Interactive screen is rendered by `InteractiveController::draw`
             // directly from `tui.rs` (it owns streaming state), so it is never
             // reached here — kept as an explicit no-op for exhaustiveness.
-            ScreenKind::Interactive => {}
+            ScreenKind::Interactive => None,
             ScreenKind::Checkpoints => {
                 screen_draw::draw_checkpoints(frame, area, data, self.selected, theme, ctx)
             }

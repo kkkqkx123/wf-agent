@@ -97,10 +97,15 @@ fn viewer_mouse(
     }
 }
 
-/// Read-only text viewer built from pre-wrapped rows.
+/// Read-only text viewer over source lines. Display rows are reflowed at
+/// the painted width (border inset) and cached per width, so long lines
+/// stay reachable by scrolling at any terminal size and resize reflows
+/// instead of clipping at the construction width.
 pub struct FileViewer {
     title: String,
-    rows: Vec<Line<'static>>,
+    source: Vec<crate::transcript::HistoryLine>,
+    laid_rows: Vec<Line<'static>>,
+    laid_width: u16,
     scroll: Scroll,
     panel: SelectablePanel,
     /// Content rectangle painted by the last frame.
@@ -111,13 +116,15 @@ pub struct FileViewer {
 
 impl FileViewer {
     pub fn new(title: impl Into<String>, content: &str) -> Self {
-        let rows = content
+        let source = content
             .lines()
-            .map(|line| Line::from(line.to_string()))
+            .map(|line| crate::transcript::HistoryLine::new(line.to_string()))
             .collect();
         Self {
             title: title.into(),
-            rows,
+            source,
+            laid_rows: Vec::new(),
+            laid_width: 0,
             scroll: Scroll::default(),
             panel: clip_panel(),
             content: Rect::default(),
@@ -132,13 +139,21 @@ impl FileViewer {
         lines: &[crate::transcript::HistoryLine],
         width: u16,
     ) -> Self {
-        let mut rows = Vec::new();
-        for line in lines {
-            rows.extend(line.display_lines(width));
-        }
+        let source = lines.to_vec();
+        let (laid_rows, laid_width) = if width > 0 {
+            let laid: Vec<Line<'static>> = source
+                .iter()
+                .flat_map(|line| line.display_lines(width))
+                .collect();
+            (laid, width)
+        } else {
+            (Vec::new(), 0)
+        };
         Self {
             title: title.into(),
-            rows,
+            source,
+            laid_rows,
+            laid_width,
             scroll: Scroll::default(),
             panel: clip_panel(),
             content: Rect::default(),
@@ -146,13 +161,40 @@ impl FileViewer {
         }
     }
 
+    /// Rebuild display rows when the painted width changed. Selection
+    /// geometry is width-bound, so a reflow drops the selection.
+    fn ensure_layout(&mut self, width: u16) {
+        if width == 0 || width == self.laid_width {
+            return;
+        }
+        self.laid_rows = self
+            .source
+            .iter()
+            .flat_map(|line| line.display_lines(width))
+            .collect();
+        self.laid_width = width;
+        self.panel.clear_selection();
+    }
+
     pub fn row_count(&self) -> usize {
-        self.rows.len()
+        if self.laid_width > 0 {
+            self.laid_rows.len()
+        } else {
+            self.source.len()
+        }
     }
 
     /// Plain-text content for the viewer copy key.
     pub fn copy_text(&self) -> String {
-        crate::transcript::lines_to_string(&self.rows)
+        if self.laid_width > 0 {
+            crate::transcript::lines_to_string(&self.laid_rows)
+        } else {
+            self.source
+                .iter()
+                .map(|line| line.source_text())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
     }
 }
 
@@ -169,11 +211,12 @@ impl Modal for FileViewer {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        self.ensure_layout(area.width.saturating_sub(2).max(1));
         self.content = render_viewer(
             frame,
             area,
             (&self.title, VIEWER_HINT),
-            &self.rows,
+            &self.laid_rows,
             &self.scroll,
             Some(&mut self.panel),
             theme,
@@ -203,8 +246,13 @@ impl Modal for FileViewer {
     }
 
     fn handle_key(&mut self, key: Key) -> ModalAction {
-        let view = area_rows(20);
-        if scroll_key(&mut self.scroll, key, self.rows.len(), view) {
+        let view = if self.content.height > 0 {
+            usize::from(self.content.height)
+        } else {
+            area_rows(20)
+        };
+        let total = self.row_count();
+        if scroll_key(&mut self.scroll, key, total, view) {
             return ModalAction::Stay;
         }
         match key.code {
@@ -249,6 +297,8 @@ pub struct DiffRow {
 pub struct DiffViewer {
     title: String,
     rows: Vec<DiffRow>,
+    laid_rows: Vec<Line<'static>>,
+    laid_width: u16,
     scroll: Scroll,
     panel: SelectablePanel,
     /// Content rectangle painted by the last frame.
@@ -262,6 +312,8 @@ impl DiffViewer {
         Self {
             title: title.into(),
             rows,
+            laid_rows: Vec::new(),
+            laid_width: 0,
             scroll: Scroll::default(),
             panel: clip_panel(),
             content: Rect::default(),
@@ -290,7 +342,11 @@ impl DiffViewer {
     }
 
     pub fn row_count(&self) -> usize {
-        self.rows.len()
+        if self.laid_width > 0 {
+            self.laid_rows.len()
+        } else {
+            self.rows.len()
+        }
     }
 
     /// Plain-text content for the viewer copy key.
@@ -302,12 +358,28 @@ impl DiffViewer {
             .join("\n")
     }
 
-    /// Theme-coloured display lines for the current diff.
-    fn display_lines(&self, theme: &Theme) -> Vec<Line<'static>> {
-        self.rows
-            .iter()
-            .map(|row| Line::from(Span::styled(row.text.clone(), row.sign.style(theme))))
-            .collect()
+    /// Theme-coloured display lines for the current diff at `width`:
+    /// long rows wrap on grapheme boundaries so their tails stay
+    /// reachable by scrolling.
+    fn display_lines_at(&self, theme: &Theme, width: usize) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        for row in &self.rows {
+            let style = row.sign.style(theme);
+            for segment in crate::data_table::wrap_line(&row.text, width.max(1)) {
+                lines.push(Line::from(Span::styled(segment, style)));
+            }
+        }
+        lines
+    }
+
+    /// Rebuild display rows when the painted width changed.
+    fn ensure_layout(&mut self, width: u16, theme: &Theme) {
+        if width == 0 || width == self.laid_width {
+            return;
+        }
+        self.laid_rows = self.display_lines_at(theme, usize::from(width));
+        self.laid_width = width;
+        self.panel.clear_selection();
     }
 }
 
@@ -317,12 +389,12 @@ impl Modal for DiffViewer {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let rows = self.display_lines(theme);
+        self.ensure_layout(area.width.saturating_sub(2).max(1), theme);
         self.content = render_viewer(
             frame,
             area,
             (&self.title, VIEWER_HINT),
-            &rows,
+            &self.laid_rows,
             &self.scroll,
             Some(&mut self.panel),
             theme,
@@ -352,8 +424,13 @@ impl Modal for DiffViewer {
     }
 
     fn handle_key(&mut self, key: Key) -> ModalAction {
-        let view = area_rows(20);
-        if scroll_key(&mut self.scroll, key, self.rows.len(), view) {
+        let view = if self.content.height > 0 {
+            usize::from(self.content.height)
+        } else {
+            area_rows(20)
+        };
+        let total = self.row_count();
+        if scroll_key(&mut self.scroll, key, total, view) {
             return ModalAction::Stay;
         }
         match key.code {

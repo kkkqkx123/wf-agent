@@ -111,6 +111,13 @@ pub struct MentionPanel {
 }
 
 impl MentionPanel {
+    /// Cheap revision key for redraw grading: list size, selection and
+    /// filter text (no extra state). Changes whenever the
+    /// rendered panel content can change.
+    pub fn revision_key(&self) -> String {
+        format!("{}:{}:{}", self.list.len(), self.list.position_string(), self.filter.text())
+    }
+
     /// Build the panel from mention candidates. `filter` is an optional
     /// substring filter applied to labels.
     pub fn new(entries: &[MentionEntry], filter: Option<&str>) -> Self {

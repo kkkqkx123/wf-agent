@@ -120,6 +120,11 @@ struct ModalEntry {
 /// A stack of modals with oneshot result channels.
 pub struct ModalStack {
     stack: Vec<ModalEntry>,
+    /// Monotonic revision bumped whenever the visible modal content can
+    /// change (push, pop, close, mouse change, paste). The shell grades
+    /// static modals from this instead of repainting full frames every
+    /// tick.
+    revision: u64,
 }
 
 impl Default for ModalStack {
@@ -130,7 +135,15 @@ impl Default for ModalStack {
 
 impl ModalStack {
     pub fn new() -> Self {
-        Self { stack: Vec::new() }
+        Self {
+            stack: Vec::new(),
+            revision: 0,
+        }
+    }
+
+    /// Current revision; changes whenever the modal surface may differ.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn push(&mut self, modal: Box<dyn Modal + Send>) {
@@ -138,6 +151,7 @@ impl ModalStack {
             modal,
             result: None,
         });
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Push a modal and receive the channel its result is delivered on.
@@ -150,17 +164,25 @@ impl ModalStack {
             modal,
             result: Some(tx),
         });
+        self.revision = self.revision.wrapping_add(1);
         rx
     }
 
     pub fn pop(&mut self) -> Option<Box<dyn Modal + Send>> {
-        self.stack.pop().map(|entry| entry.modal)
+        let popped = self.stack.pop().map(|entry| entry.modal);
+        if popped.is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        popped
     }
 
     /// Drop every modal, resolving pending waiters with `RecvError` (which
     /// callers map to `Cancelled`).
     pub fn clear(&mut self) {
-        self.stack.clear();
+        if !self.stack.is_empty() {
+            self.stack.clear();
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -179,10 +201,14 @@ impl ModalStack {
 
     /// Offer a paste body to the top modal. Returns whether it landed.
     pub fn append_paste(&mut self, text: &str) -> bool {
-        match self.stack.last_mut() {
+        let landed = match self.stack.last_mut() {
             Some(entry) => entry.modal.append_paste(text),
             None => false,
+        };
+        if landed {
+            self.revision = self.revision.wrapping_add(1);
         }
+        landed
     }
 
     /// Full text behind the top read-only viewer, if it has any.
@@ -202,10 +228,14 @@ impl ModalStack {
 
     /// Route one mouse gesture to the top modal.
     pub fn handle_mouse(&mut self, kind: ModalMouseKind, col: u16, row: u16) -> ModalMouse {
-        match self.stack.last_mut() {
+        let outcome = match self.stack.last_mut() {
             Some(entry) => entry.modal.handle_mouse(kind, col, row),
             None => ModalMouse::Ignored,
+        };
+        if !matches!(outcome, ModalMouse::Ignored) {
+            self.revision = self.revision.wrapping_add(1);
         }
+        outcome
     }
 
     pub fn clear_selection(&mut self) {
@@ -219,6 +249,7 @@ impl ModalStack {
         match top.modal.handle_key(key) {
             ModalAction::Stay => None,
             ModalAction::Close(result) => {
+                self.revision = self.revision.wrapping_add(1);
                 let entry = self.stack.pop().expect("entry present after handling");
                 if let Some(tx) = entry.result {
                     let _ = tx.send(result.clone());
@@ -260,6 +291,118 @@ impl Scroll {
     pub(crate) fn end(&mut self, total: usize, view: usize) {
         self.offset = total.saturating_sub(view);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Single-line input editing shared by the prompt and password modals
+// ---------------------------------------------------------------------------
+
+/// Insert one character at the byte cursor, advancing past it.
+pub(crate) fn insert_at_cursor(input: &mut String, cursor: &mut usize, c: char) {
+    let mut buf = [0u8; 4];
+    input.insert_str(*cursor, c.encode_utf8(&mut buf));
+    *cursor += c.len_utf8();
+}
+
+/// Delete the grapheme before the cursor.
+pub(crate) fn backspace_at_cursor(input: &mut String, cursor: &mut usize) {
+    use unicode_segmentation::UnicodeSegmentation;
+    if *cursor == 0 {
+        return;
+    }
+    let start = input[..*cursor]
+        .graphemes(true)
+        .next_back()
+        .map(|g| *cursor - g.len())
+        .unwrap_or(0);
+    input.replace_range(start..*cursor, "");
+    *cursor = start;
+}
+
+/// Delete the grapheme at the cursor.
+pub(crate) fn delete_at_cursor(input: &mut String, cursor: &mut usize) {
+    use unicode_segmentation::UnicodeSegmentation;
+    if *cursor >= input.len() {
+        return;
+    }
+    let end = input[*cursor..]
+        .graphemes(true)
+        .next()
+        .map(|g| *cursor + g.len())
+        .unwrap_or(input.len());
+    input.replace_range(*cursor..end, "");
+}
+
+/// Move the cursor one grapheme left/right (byte offsets, clamped).
+pub(crate) fn cursor_left(input: &str, cursor: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    if cursor == 0 {
+        return 0;
+    }
+    input[..cursor.min(input.len())]
+        .graphemes(true)
+        .next_back()
+        .map(|g| cursor - g.len())
+        .unwrap_or(0)
+}
+
+pub(crate) fn cursor_right(input: &str, cursor: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    if cursor >= input.len() {
+        return input.len();
+    }
+    input[cursor..]
+        .graphemes(true)
+        .next()
+        .map(|g| cursor + g.len())
+        .unwrap_or(input.len())
+}
+
+/// The visible tail window of a single-line input around the cursor:
+/// the slice of `text` that fits `avail` columns while keeping the
+/// cursor (drawn as a block marker) on screen. Grapheme boundaries are
+/// never split. When everything fits, the whole text plus marker shows.
+pub(crate) fn single_line_window(text: &str, cursor: usize, avail: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if avail == 0 {
+        return String::new();
+    }
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    let widths: Vec<usize> = graphemes
+        .iter()
+        .map(|g| crate::data_table::display_width(g))
+        .collect();
+    // Grapheme index the cursor sits before (cursor is a byte offset kept
+    // on grapheme boundaries by the editing helpers).
+    let mut cursor_idx = graphemes.len();
+    let mut byte_pos = 0usize;
+    for (index, grapheme) in graphemes.iter().enumerate() {
+        if byte_pos >= cursor {
+            cursor_idx = index;
+            break;
+        }
+        byte_pos += grapheme.len();
+    }
+    let mut start = cursor_idx;
+    let mut width_used = 1usize; // the cursor marker
+    while start > 0 && width_used + widths[start - 1] <= avail {
+        start -= 1;
+        width_used += widths[start];
+    }
+    let mut end = cursor_idx;
+    while end < graphemes.len() && width_used + widths[end] <= avail {
+        width_used += widths[end];
+        end += 1;
+    }
+    let mut out = String::new();
+    for grapheme in &graphemes[start..cursor_idx] {
+        out.push_str(grapheme);
+    }
+    out.push('\u{258f}');
+    for grapheme in &graphemes[cursor_idx..end] {
+        out.push_str(grapheme);
+    }
+    out
 }
 
 /// Shared `j/k/PageUp/PageDown/Home/End` handling for scrollable viewers.

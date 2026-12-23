@@ -97,7 +97,7 @@ impl InteractiveController {
         let streaming_rows = self
             .streaming
             .as_ref()
-            .map(|line| line.display_lines(width).len())
+            .map(|line| line.display_lines(self.tail_wrap_width(width)).len())
             .unwrap_or(0);
         let capacity = usize::from(self.last_layout_height.max(1));
         let total = self.prep.total_rows().saturating_add(streaming_rows);

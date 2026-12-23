@@ -5,7 +5,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use crate::modal::{centered_rect, Modal, ModalAction, ModalResult};
+use crate::modal::{
+    backspace_at_cursor, centered_rect, cursor_left, cursor_right, delete_at_cursor,
+    insert_at_cursor, single_line_window, Modal, ModalAction, ModalResult,
+};
 use tui_core::keymap::{CKey, Key};
 use tui_style::theme::Theme;
 
@@ -18,6 +21,8 @@ pub struct PasswordModal {
     title: String,
     prompt: String,
     input: String,
+    /// Byte cursor into `input`, kept on grapheme boundaries.
+    cursor: usize,
 }
 
 impl PasswordModal {
@@ -26,6 +31,7 @@ impl PasswordModal {
             title: title.into(),
             prompt: prompt.into(),
             input: String::new(),
+            cursor: 0,
         }
     }
 
@@ -36,6 +42,13 @@ impl PasswordModal {
 
     fn masked(&self) -> String {
         "*".repeat(self.input.chars().count())
+    }
+
+    /// Masked text with the same horizontal tail window as the prompt
+    /// modal: the cursor stays visible on long secrets.
+    fn masked_window(&self, avail: usize) -> String {
+        let masked_cursor = self.input[..self.cursor].chars().count();
+        single_line_window(&self.masked(), masked_cursor, avail)
     }
 }
 
@@ -49,17 +62,18 @@ impl Modal for PasswordModal {
             .title(format!(" {} ", self.title))
             .borders(Borders::ALL)
             .border_style(Style::default().fg(to_color(theme.error)));
+        let centered = centered_rect(60, 30, area);
+        let avail = usize::from(centered.width.saturating_sub(4).max(1));
         let body = format!(
             "{}\n\n> {}\n\nEnter submit · Esc cancel",
             self.prompt,
-            self.masked()
+            self.masked_window(avail)
         );
         let paragraph = Paragraph::new(body).block(block).style(
             Style::default()
                 .fg(to_color(theme.fg))
                 .add_modifier(Modifier::BOLD),
         );
-        let centered = centered_rect(60, 30, area);
         frame.render_widget(paragraph, centered);
     }
 
@@ -67,7 +81,9 @@ impl Modal for PasswordModal {
         // Single-line field: control characters (including newlines)
         // never enter the buffer, so a pasted secret stays one line.
         let before = self.input.len();
-        self.input.extend(text.chars().filter(|c| !c.is_control()));
+        for c in text.chars().filter(|c| !c.is_control()) {
+            insert_at_cursor(&mut self.input, &mut self.cursor, c);
+        }
         self.input.len() != before
     }
 
@@ -83,11 +99,31 @@ impl Modal for PasswordModal {
             }
             CKey::Esc => ModalAction::Close(ModalResult::Cancelled),
             CKey::Backspace => {
-                self.input.pop();
+                backspace_at_cursor(&mut self.input, &mut self.cursor);
+                ModalAction::Stay
+            }
+            CKey::Delete => {
+                delete_at_cursor(&mut self.input, &mut self.cursor);
+                ModalAction::Stay
+            }
+            CKey::Left => {
+                self.cursor = cursor_left(&self.input, self.cursor);
+                ModalAction::Stay
+            }
+            CKey::Right => {
+                self.cursor = cursor_right(&self.input, self.cursor);
+                ModalAction::Stay
+            }
+            CKey::Home => {
+                self.cursor = 0;
+                ModalAction::Stay
+            }
+            CKey::End => {
+                self.cursor = self.input.len();
                 ModalAction::Stay
             }
             CKey::Char(c) if !key.ctrl && !key.alt => {
-                self.input.push(c);
+                insert_at_cursor(&mut self.input, &mut self.cursor, c);
                 ModalAction::Stay
             }
             _ => ModalAction::Stay,

@@ -74,22 +74,35 @@ impl InteractiveController {
         self.pending_title.take()
     }
 
-    /// Whether an approval overlay forces a full frame.
+    /// Whether any blocker is queued (approval, question, prompt
+    /// update or plugin dialog, visible or waiting). This is the one
+    /// modal-activity predicate for frame grading, mouse suppression
+    /// and leader routing.
+    pub fn blocker_active(&self) -> bool {
+        !self.blockers.is_empty()
+    }
+
+    /// Whether an approval blocker is queued (visible or waiting).
     pub fn approval_active(&self) -> bool {
-        self.footer.approval.is_some() || self.pending_approval.is_some()
+        self.blockers
+            .iter()
+            .any(|item| matches!(item, BlockerItem::Approval { .. }))
     }
 
-    /// Whether a host-mediated plugin dialog is on screen. While set the
-    /// host owns focus and the composer stays blocked, mirroring the
-    /// approval/question blockers.
+    /// Whether a host-mediated plugin dialog is queued. While queued the
+    /// host owns the dialog outcome and the composer stays blocked
+    /// behind it, mirroring the approval/question blockers.
     pub fn plugin_dialog_active(&self) -> bool {
-        self.plugin_dialog.is_some()
+        self.blockers
+            .iter()
+            .any(|item| matches!(item, BlockerItem::PluginDialog { .. }))
     }
 
-    /// Open one host-mediated plugin dialog through the existing question
-    /// float. Rejects empty selects before presenting and refuses when
-    /// another blocker owns focus; the host keeps dismissal ownership.
-    /// `now_ms` plus `timeout_secs` form the fail-closed deadline.
+    /// Queue one host-mediated plugin dialog behind any earlier
+    /// blockers and present it when it reaches the head. Rejects empty
+    /// selects before queueing and a second dialog for the same plugin
+    /// while one is already queued. `now_ms` plus `timeout_secs` form
+    /// the fail-closed deadline.
     pub fn open_plugin_dialog(
         &mut self,
         plugin_id: impl Into<String>,
@@ -97,69 +110,92 @@ impl InteractiveController {
         now_ms: u64,
         timeout_secs: u64,
     ) -> Result<(), String> {
-        if self.footer.approval.is_some()
-            || self.footer.question.is_some()
-            || self.footer.prompt_update.is_some()
-        {
-            return Err("another dialog owns focus".to_string());
-        }
         if let tui_core::dialog::DialogRequest::Select { options, .. } = &request {
             if options.is_empty() {
                 return Err("select dialog needs at least one option".to_string());
             }
         }
+        let interaction_id = format!("plugin:{}", plugin_id.into());
+        if self
+            .blockers
+            .iter()
+            .any(|item| item.interaction_id() == interaction_id)
+        {
+            return Err("plugin dialog already open".to_string());
+        }
         let payload = plugin_dialog_question_payload(&request);
-        let view = crate::question_overlay::QuestionView::from_request(
-            format!("plugin:{}", plugin_id.into()),
-            &payload,
-        );
-        self.footer.question = Some(view);
-        self.plugin_dialog = Some(PluginDialogPending {
-            request,
-            deadline_ms: now_ms.saturating_add(timeout_secs.max(1).saturating_mul(1000)),
-        });
+        let view = crate::question_overlay::QuestionView::from_request(interaction_id, &payload);
+        let item = BlockerItem::PluginDialog {
+            state: BlockerState::Pending,
+            pending: PluginDialogPending {
+                request,
+                deadline_ms: now_ms.saturating_add(timeout_secs.max(1).saturating_mul(1000)),
+            },
+            view,
+        };
+        self.enqueue_blocker(item);
+        self.sync_blocker_view();
         Ok(())
     }
 
-    /// Answer the open plugin dialog from the question float outcome and
-    /// release host focus. Returns `None` when no dialog is open.
+    /// Answer the first queued plugin dialog from a question-float
+    /// outcome and release its queue slot. Returns `None` when no
+    /// plugin dialog is queued.
     pub fn answer_plugin_dialog(
         &mut self,
         outcome: crate::question_overlay::QuestionOutcome,
     ) -> Option<tui_core::dialog::DialogOutcome> {
-        let pending = self.plugin_dialog.take()?;
-        self.footer.question = None;
-        Some(answer_plugin_dialog_from_question(
-            &pending.request,
-            outcome,
-        ))
+        let pos = self
+            .blockers
+            .iter()
+            .position(|item| matches!(item, BlockerItem::PluginDialog { .. }))?;
+        let item = self.blockers.remove(pos).expect("position checked above");
+        let BlockerItem::PluginDialog { pending, .. } = item else {
+            return None;
+        };
+        let mapped = answer_plugin_dialog_from_question(&pending.request, outcome);
+        self.sync_blocker_view();
+        Some(mapped)
     }
 
-    /// Fail closed when the open dialog passes its deadline. Returns the
-    /// closed outcome when a timeout fired, else `None`.
+    /// Take the next plugin-dialog outcome produced through the
+    /// question float, if any.
+    pub fn take_plugin_dialog_outcome(&mut self) -> Option<tui_core::dialog::DialogOutcome> {
+        self.plugin_dialog_outcomes.pop_front()
+    }
+
+    /// Fail closed when the first queued plugin dialog passes its
+    /// deadline. Returns the closed outcome when a timeout fired,
+    /// else `None`.
     pub fn cancel_expired_plugin_dialog(
         &mut self,
         now_ms: u64,
     ) -> Option<tui_core::dialog::DialogOutcome> {
-        let expired = self
-            .plugin_dialog
-            .as_ref()
-            .is_some_and(|pending| now_ms >= pending.deadline_ms);
-        if !expired {
+        let pos = self.blockers.iter().position(|item| match item {
+            BlockerItem::PluginDialog { pending, .. } => now_ms >= pending.deadline_ms,
+            _ => false,
+        })?;
+        let item = self.blockers.remove(pos).expect("position checked above");
+        let BlockerItem::PluginDialog { pending, .. } = item else {
             return None;
-        }
-        let pending = self.plugin_dialog.take()?;
-        self.footer.question = None;
-        Some(tui_core::dialog::answer_headless(&pending.request, None))
+        };
+        let outcome = tui_core::dialog::answer_headless(&pending.request, None);
+        self.sync_blocker_view();
+        Some(outcome)
     }
 
-    /// Dismiss the open plugin dialog without an answer (host-owned close).
+    /// Dismiss the first queued plugin dialog without an answer
+    /// (host-owned close).
     pub fn close_plugin_dialog(&mut self) -> bool {
-        if self.plugin_dialog.is_none() {
+        let Some(pos) = self
+            .blockers
+            .iter()
+            .position(|item| matches!(item, BlockerItem::PluginDialog { .. }))
+        else {
             return false;
-        }
-        self.plugin_dialog = None;
-        self.footer.question = None;
+        };
+        self.blockers.remove(pos);
+        self.sync_blocker_view();
         true
     }
 
@@ -287,8 +323,8 @@ impl InteractiveController {
 /// owns focus and dismissal; the plugin only sees the mapped outcome.
 #[derive(Debug, Clone)]
 pub(crate) struct PluginDialogPending {
-    request: tui_core::dialog::DialogRequest,
-    deadline_ms: u64,
+    pub(crate) request: tui_core::dialog::DialogRequest,
+    pub(crate) deadline_ms: u64,
 }
 
 /// Build the question-float payload for one dialog request. Confirm maps

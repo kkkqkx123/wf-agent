@@ -334,6 +334,13 @@ impl SessionList {
         self.restore_recent_selection();
     }
 
+    /// Append a bracketed-paste body to the recent filter as typed text.
+    pub fn append_paste(&mut self, text: &str) {
+        for c in text.chars() {
+            self.recent_filter_push(c);
+        }
+    }
+
     pub fn recent_filter_backspace(&mut self) {
         self.pending_delete_id = None;
         self.recent_filter.pop();

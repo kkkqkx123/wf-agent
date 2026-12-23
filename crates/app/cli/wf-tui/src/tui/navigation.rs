@@ -92,7 +92,28 @@ impl TuiApp {
         }
     }
 
+    /// Scroll the detail pane by delta lines without a kind gate: the
+    /// wheel caller has already verified the cursor hovers the detail
+    /// rect published by the current screen's draw, so the rect itself
+    /// is the authority. Keyboard paging keeps the kind gate in
+    /// [`Self::scroll_detail`] because keys have no hovered region.
+    pub(crate) fn scroll_detail_by(&mut self, delta: isize) -> bool {
+        if delta >= 0 {
+            self.app.screen.detail_scroll =
+                self.app.screen.detail_scroll.saturating_add(delta as usize);
+        } else {
+            self.app.screen.detail_scroll = self
+                .app
+                .screen
+                .detail_scroll
+                .saturating_sub(delta.unsigned_abs());
+        }
+        self.pending_scope.request(crate::redraw::RedrawScope::Full);
+        true
+    }
+
     pub(crate) fn goto(&mut self, kind: ScreenKind) {
+        self.last_detail_area = None;
         self.app.screen.navigation.navigate_to(kind);
         self.app.screen.settings_scroll = 0;
         self.app.screen.detail_scroll = 0;
@@ -106,6 +127,7 @@ impl TuiApp {
 
     pub(crate) fn go_back(&mut self) -> bool {
         if self.app.screen.navigation.go_back() {
+            self.last_detail_area = None;
             let kind = self.app.screen.navigation.current_kind();
             self.app.screen.settings_scroll = 0;
             self.app.screen.detail_scroll = 0;

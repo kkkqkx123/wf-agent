@@ -17,7 +17,7 @@ impl InteractiveController {
     ) -> InteractiveAction {
         let _ = argument;
         self.footer.show_notice(format!(
-            "plugin command '/{}' ({}) is registered but not executable in this shell",
+            "plugin command '/{}' ({}) is Planned and not executable in this shell",
             plugin.slash_name.as_deref().unwrap_or(plugin.id.as_str()),
             plugin.id
         ));

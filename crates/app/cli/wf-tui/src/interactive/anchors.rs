@@ -218,7 +218,7 @@ impl InteractiveController {
         let streaming_len = self
             .streaming
             .as_ref()
-            .map(|line| line.display_lines(width).len())
+            .map(|line| line.display_lines(self.tail_wrap_width(width)).len())
             .unwrap_or(0);
         let full_total = total + streaming_len;
         let Some(pos) = self.scrollback.iter().position(|row| row.seq_no() == seq) else {

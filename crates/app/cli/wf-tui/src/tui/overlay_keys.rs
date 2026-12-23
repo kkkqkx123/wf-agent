@@ -468,7 +468,7 @@ impl TuiApp {
                     .map(|command| command.id.clone())
                     .unwrap_or_else(|| "(removed)".to_string());
                 self.app.notice.set(format!(
-                    "plugin command '{label}' is registered but not executable in this shell"
+                    "plugin command '{label}' is Planned and not executable in this shell"
                 ));
                 Ok(LoopAction::Continue)
             }

@@ -414,12 +414,16 @@ pub(super) fn map_key(key: crossterm::event::KeyEvent) -> Key {
         KeyCode::Left => CKey::Left,
         KeyCode::Right => CKey::Right,
         KeyCode::Tab => CKey::Tab,
-        KeyCode::BackTab => CKey::Tab,
+        KeyCode::BackTab => CKey::BackTab,
         KeyCode::Home => CKey::Home,
         KeyCode::End => CKey::End,
         KeyCode::PageUp => CKey::PageUp,
         KeyCode::PageDown => CKey::PageDown,
-        _ => CKey::Char('?'),
+        // F keys, Insert and every other unmapped physical key become
+        // an explicit Unsupported chord that handlers ignore, instead
+        // of aliasing to printable '?' text (which typed into the
+        // composer and opened Help).
+        _ => CKey::Unsupported,
     };
     normalize_key(
         Key {
@@ -473,6 +477,28 @@ mod tests {
         for screen in [ScreenKind::Catalog, ScreenKind::Git] {
             assert_eq!(screen_digit(screen), None);
         }
+    }
+
+    #[test]
+    pub(crate) fn unmapped_physical_keys_become_unsupported() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        for code in [
+            KeyCode::F(1),
+            KeyCode::F(12),
+            KeyCode::Insert,
+            KeyCode::CapsLock,
+        ] {
+            let mapped = map_key(KeyEvent::new(code, KeyModifiers::NONE));
+            assert_eq!(
+                mapped.code,
+                crate::keymap::CKey::Unsupported,
+                "{code:?} must not alias printable text"
+            );
+        }
+        let back_tab = map_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(back_tab.code, crate::keymap::CKey::BackTab);
+        let tab = map_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(tab.code, crate::keymap::CKey::Tab);
     }
 
     #[test]

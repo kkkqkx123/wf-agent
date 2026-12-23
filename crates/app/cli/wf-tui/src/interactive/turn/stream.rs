@@ -16,6 +16,12 @@ impl InteractiveController {
         if let ExecutionStreamEvent::Engine(base) = &event {
             if self.active_agent_loop_id.is_none() {
                 self.active_agent_loop_id = base.agent_loop_id.clone();
+                // From here on the watcher and the landing checks only
+                // accept interaction records owned by this loop (plus
+                // any nested loops registered later).
+                if let Some(loop_id) = base.agent_loop_id.clone() {
+                    self.register_turn_execution(&loop_id);
+                }
             }
         }
 
@@ -312,7 +318,7 @@ impl InteractiveController {
     pub(crate) fn finish_turn(&mut self) {
         self.flush_stream_tail();
         self.abort_turn();
-        self.footer.present(crate::footer::FooterView::Prompt);
+        self.sync_blocker_view();
         // Recalibrate server-buffered pending counts after the turn settles,
         // but only when nested targets exist to recalibrate.
         if self.nested_execution_id.is_some() || !self.nested_targets.is_empty() {

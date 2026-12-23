@@ -64,12 +64,14 @@ pub enum CopyOnSelectMode {
 }
 
 /// Behavioral configuration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BehaviorConfig {
-    /// Explicit opt-in for terminal mouse capture. Defaults to off so the
-    /// terminal keeps native text selection; the wheel still works through
-    /// alternate scroll without capture.
-    #[serde(default)]
+    /// Terminal mouse capture. Defaults on so the wheel arrives as real
+    /// mouse events and routes by hovered region (transcript scrolls,
+    /// composer edits) instead of arriving as synthesized cursor keys
+    /// through alternate scroll. Set false in tui.toml to restore
+    /// terminal-native text selection; the in-app toggle flips it live.
+    #[serde(default = "default_mouse_capture")]
     pub mouse_capture: bool,
     /// Selection copy behaviour when mouse capture is enabled. Defaults to
     /// automatic copy while keeping the highlight, matching pi.
@@ -96,6 +98,24 @@ pub struct BehaviorConfig {
     /// inert (`off`). Absent means `tree`.
     #[serde(default)]
     pub double_escape_action: Option<DoubleEscapeActionName>,
+}
+
+fn default_mouse_capture() -> bool {
+    true
+}
+
+impl Default for BehaviorConfig {
+    fn default() -> Self {
+        Self {
+            mouse_capture: default_mouse_capture(),
+            copy_on_select: CopyOnSelectMode::default(),
+            session_scrollbar: false,
+            sidebar: false,
+            approval_timeout_secs: None,
+            recap: None,
+            double_escape_action: None,
+        }
+    }
 }
 
 impl BehaviorConfig {

@@ -97,8 +97,16 @@ pub struct RedrawSnapshot {
     pub expanded_version: u64,
     /// Diagram aspect bucket from the unified layout entry point.
     pub aspect_bucket: u8,
-    /// Overlay, modal or notice-row visibility changed; forces full.
-    pub force_full: bool,
+    /// Presented footer view discriminant (prompt / permission /
+    /// question / prompt-update). A change swaps the footer main area
+    /// height, so it grades a full frame.
+    pub footer_view: u8,
+    /// Revision hash of the blocker queue (contents, order, head state).
+    /// A change repaints the bottom rows only.
+    pub blocker_revision: u64,
+    /// Revision hash of the open footer panel, when any. A change
+    /// repaints the bottom rows only.
+    pub panel_revision: u64,
 }
 
 /// Event source feeding a redraw request, ordered by interaction priority:
@@ -126,9 +134,6 @@ pub fn decide_scope(prev: Option<RedrawSnapshot>, next: RedrawSnapshot) -> Redra
     let Some(prev) = prev else {
         return RedrawScope::Full;
     };
-    if next.force_full || prev.force_full != next.force_full {
-        return RedrawScope::Full;
-    }
     if prev.width != next.width
         || prev.height != next.height
         || prev.render_mode != next.render_mode
@@ -141,10 +146,14 @@ pub fn decide_scope(prev: Option<RedrawSnapshot>, next: RedrawSnapshot) -> Redra
         || prev.expanded_version != next.expanded_version
         || prev.aspect_bucket != next.aspect_bucket
         || prev.footer_route != next.footer_route
+        || prev.footer_view != next.footer_view
     {
         return RedrawScope::Full;
     }
-    if prev.footer_digest != next.footer_digest {
+    if prev.footer_digest != next.footer_digest
+        || prev.blocker_revision != next.blocker_revision
+        || prev.panel_revision != next.panel_revision
+    {
         return RedrawScope::BottomOnly;
     }
     if prev.anim_tick != next.anim_tick {
@@ -1059,7 +1068,9 @@ mod tests {
             image_signature: 0,
             expanded_version: 0,
             aspect_bucket: 0,
-            force_full: false,
+            footer_view: 0,
+            blocker_revision: 0,
+            panel_revision: 0,
         }
     }
 
@@ -1130,13 +1141,24 @@ mod tests {
     }
 
     #[test]
-    fn force_full_wins_over_bottom_and_animation() {
+    fn footer_view_change_wins_over_bottom_and_animation() {
         let prev = snapshot();
         let mut next = prev;
-        next.force_full = true;
+        next.footer_view = 1;
         next.footer_digest ^= 1;
         next.anim_tick += 1;
         assert_eq!(decide_scope(Some(prev), next), RedrawScope::Full);
+    }
+
+    #[test]
+    fn blocker_and_panel_revisions_grade_bottom_only() {
+        let prev = snapshot();
+        let mut next = prev;
+        next.blocker_revision = 9;
+        assert_eq!(decide_scope(Some(prev), next), RedrawScope::BottomOnly);
+        let mut next = prev;
+        next.panel_revision = 9;
+        assert_eq!(decide_scope(Some(prev), next), RedrawScope::BottomOnly);
     }
 
     #[test]

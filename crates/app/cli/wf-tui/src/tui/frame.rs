@@ -28,9 +28,33 @@ impl TuiApp {
     /// `pending_scope`, so grading never consults a separate dirty flag.
     pub(crate) fn grade_frame(&self) -> crate::redraw::RedrawScope {
         use crate::redraw::RedrawScope;
+        // Static overlays/modals do not repaint full frames every tick:
+        // only a modal revision bump, an overlay mode transition, or an
+        // explicit pending request grades Full while one is open. Keys
+        // and data landings request their own scopes at their call
+        // sites; the modal stack bumps its revision on any content
+        // change.
+        let overlay_tag = match self.overlay {
+            OverlayMode::None => 0,
+            OverlayMode::Sidebar => 1,
+            OverlayMode::History => 2,
+            OverlayMode::SearchPalette => 3,
+            OverlayMode::CommandPalette => 4,
+            OverlayMode::SessionList => 5,
+            OverlayMode::SessionTree => 6,
+        };
+        let cover_changed = overlay_tag != self.graded_overlay_tag.get()
+            || self.modals.revision() != self.graded_modal_revision.get();
+        if cover_changed
+            && (self.overlay != OverlayMode::None || !self.modals.is_empty() || overlay_tag != 0)
+        {
+            self.graded_overlay_tag.set(overlay_tag);
+            self.graded_modal_revision.set(self.modals.revision());
+            return RedrawScope::Full;
+        }
         if let Some(session) = self.sessions.active() {
             if self.overlay != OverlayMode::None || !self.modals.is_empty() {
-                return RedrawScope::Full;
+                return self.pending_scope.scope();
             }
             session.grade_redraw()
         } else if self.pending_scope.scope() == RedrawScope::Full {
@@ -55,7 +79,7 @@ impl TuiApp {
             || self
                 .sessions
                 .active()
-                .is_some_and(|session| session.approval_active())
+                .is_some_and(|session| session.blocker_active())
     }
 
     /// Schedule inputs for the current state under the injectable clock.

@@ -33,6 +33,7 @@ use super::llm::{
     create_auth_registry, create_llm_gateway, refresh_catalog_at_startup, register_llm_config,
     spawn_catalog_refresh,
 };
+use super::lsp::init_lsp;
 #[cfg(feature = "mcp")]
 use super::mcp::init_mcp;
 use super::metrics::init_metrics_context;
@@ -230,6 +231,10 @@ impl Runtime {
                 manager.list_agent_ids().len()
             );
         }
+
+        // LSP sessions spawn lazily per trusted workspace; bootstrap
+        // only hands the manager its settings directory.
+        init_lsp(&config.lsp);
 
         // Shared event bus: shell event bridge depends on it, so it is
         // created before the tool registry.

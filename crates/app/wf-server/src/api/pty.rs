@@ -484,7 +484,7 @@ async fn handle_pty_socket(
     send_task.abort();
 }
 
-fn authenticate_connection(
+pub(crate) fn authenticate_connection(
     auth: &AuthConfig,
     cors: &crate::middleware::CorsConfig,
     request: &Request<Body>,

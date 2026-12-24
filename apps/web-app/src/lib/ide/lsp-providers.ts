@@ -1,0 +1,663 @@
+import type { languages as MonacoLanguagesNS } from 'monaco-editor';
+import { connPathFromFileUri, fileUriForPath, onFileModelReleased } from './editor-models';
+import {
+	findLspClient,
+	forEachLspClientOfConn,
+	getOrCreateLspClient,
+	type LspClient,
+} from './lsp-client';
+import { relPathFromWfUri, wfUriForRelPath } from './lsp-uri';
+import { getLspDiagnostics } from '#lib/services/lsp';
+import { ide } from '#lib/stores/ide.svelte';
+import type { ProblemEntry } from '#lib/ide/file-decorations';
+
+type Monaco = typeof import('monaco-editor');
+type MonacoModel = ReturnType<Monaco['editor']['createModel']>;
+type MonacoPosition = { lineNumber: number; column: number };
+type MarkerSeverityValue = Monaco['MarkerSeverity'][keyof Monaco['MarkerSeverity']];
+
+/**
+ * Monaco provider bridge over the pooled LSP sessions.
+ *
+ * Providers are registered once per Monaco runtime for the languages
+ * with a built-in server entry. Every provider resolves the shared
+ * [`LspClient`] for the model's connection+language and returns null /
+ * empty when no client is initialized, so files without a language
+ * server keep the editor's built-in behavior untouched. Document sync
+ * (`didOpen`/`didChange`/`didSave`/`didClose`) is driven from the
+ * editor component and the model-release registry respectively.
+ */
+
+export const LSP_SUPPORTED_LANGUAGES: ReadonlySet<string> = new Set([
+	'rust',
+	'go',
+	'python',
+	'typescript',
+	'typescriptreact',
+	'javascript',
+	'javascriptreact',
+]);
+
+interface LspRange {
+	start: { line: number; character: number };
+	end: { line: number; character: number };
+}
+
+interface LspLocation {
+	uri: string;
+	range: LspRange;
+}
+
+interface LspLocationLink {
+	targetUri: string;
+	targetSelectionRange?: LspRange;
+	targetRange: LspRange;
+}
+
+const providersRegistered = new WeakSet<object>();
+let releaseHookInstalled = false;
+const clientsWithHandlers = new WeakSet<LspClient>();
+
+export function modelLocation(
+	model: MonacoModel,
+): { conn: string; path: string } | null {
+	return connPathFromFileUri(model.uri);
+}
+
+export function wfUriForModel(model: MonacoModel): string | null {
+	const location = modelLocation(model);
+	return location ? wfUriForRelPath(location.path) : null;
+}
+
+function positionParams(model: MonacoModel, position: MonacoPosition): unknown {
+	return {
+		textDocument: { uri: wfUriForModel(model) },
+		position: { line: position.lineNumber - 1, character: position.column - 1 },
+	};
+}
+
+function rangeOf(monaco: Monaco, range: LspRange): InstanceType<typeof monaco.Range> {
+	return new monaco.Range(
+		range.start.line + 1,
+		range.start.character + 1,
+		range.end.line + 1,
+		range.end.character + 1,
+	);
+}
+
+function toMonacoLocation(
+	monaco: Monaco,
+	conn: string,
+	loc: LspLocation | LspLocationLink,
+): MonacoLanguagesNS.Location | null {
+	const isLink = 'targetUri' in loc;
+	const href = isLink ? loc.targetUri : loc.uri;
+	const range = isLink ? (loc.targetSelectionRange ?? loc.targetRange) : loc.range;
+	const rel = relPathFromWfUri(href);
+	if (rel === null) return null;
+	return { uri: fileUriForPath(monaco, conn, rel), range: rangeOf(monaco, range) };
+}
+
+function toMonacoLocations(
+	monaco: Monaco,
+	conn: string,
+	result: unknown,
+): MonacoLanguagesNS.Location[] {
+	if (result === null || result === undefined) return [];
+	const items = (Array.isArray(result) ? result : [result]) as Array<
+		LspLocation | LspLocationLink
+	>;
+	const locations: MonacoLanguagesNS.Location[] = [];
+	for (const item of items) {
+		const location = toMonacoLocation(monaco, conn, item);
+		if (location) locations.push(location);
+	}
+	return locations;
+}
+
+function markupValue(value: unknown): { value: string } | undefined {
+	if (typeof value === 'string') return { value };
+	if (value !== null && typeof value === 'object') {
+		const record = value as { value?: unknown; language?: unknown };
+		if (typeof record.value === 'string') {
+			return typeof record.language === 'string'
+				? { value: ['```' + record.language, record.value, '```'].join('\n') }
+				: { value: record.value };
+		}
+	}
+	return undefined;
+}
+
+function severityToMarker(
+	monaco: Monaco,
+	severity: number,
+): MarkerSeverityValue {
+	const kinds = monaco.MarkerSeverity;
+	if (severity === 1) return kinds.Error;
+	if (severity === 2) return kinds.Warning;
+	if (severity === 3) return kinds.Info;
+	return kinds.Hint;
+}
+
+function applyDiagnostics(
+	monaco: Monaco,
+	conn: string,
+	uri: string,
+	diagnostics: Array<{
+		severity?: number;
+		message?: string;
+		source?: string;
+		range?: LspRange;
+	}>,
+): void {
+	const rel = relPathFromWfUri(uri);
+	if (rel === null) return;
+	const entries: ProblemEntry[] = diagnostics.map((diagnostic) => ({
+		severity: diagnostic.severity ?? 1,
+		message: diagnostic.message ?? '',
+		source: diagnostic.source,
+		line: diagnostic.range?.start.line ?? 0,
+		col: diagnostic.range?.start.character ?? 0,
+		endLine: diagnostic.range?.end.line ?? 0,
+		endCol: diagnostic.range?.end.character ?? 0,
+	}));
+	ide.setProblemEntries(conn, rel, entries);
+	const model = monaco.editor.getModel(fileUriForPath(monaco, conn, rel));
+	if (model) {
+		monaco.editor.setModelMarkers(
+			model,
+			'wf-lsp',
+			entries.map((entry) => ({
+				severity: severityToMarker(monaco, entry.severity),
+				message: entry.message,
+				source: entry.source,
+				startLineNumber: entry.line + 1,
+				startColumn: entry.col + 1,
+				endLineNumber: entry.endLine + 1,
+				endColumn: entry.endCol + 1,
+			})),
+		);
+	}
+}
+
+function registerClientHandlers(monaco: Monaco, client: LspClient): void {
+	if (clientsWithHandlers.has(client)) return;
+	clientsWithHandlers.add(client);
+	client.onNotification('textDocument/publishDiagnostics', (params) => {
+		const payload = params as {
+			uri?: string;
+			diagnostics?: Array<{
+				severity?: number;
+				message?: string;
+				source?: string;
+				range?: LspRange;
+			}>;
+		};
+		if (typeof payload.uri === 'string') {
+			applyDiagnostics(monaco, client.conn, payload.uri, payload.diagnostics ?? []);
+		}
+	});
+	// After a websocket reconnect the session (and its diagnostics
+	// snapshot) survives server-side; pull the snapshot to fill any gap
+	// the dropped push stream left behind.
+	client.onReconnect(() => {
+		const sessionId = client.sessionInfo()?.id;
+		if (!sessionId) return;
+		void getLspDiagnostics(sessionId, client.conn || undefined).then((files) => {
+			for (const file of files) {
+				applyDiagnostics(monaco, client.conn, file.uri, file.diagnostics);
+			}
+		});
+	});
+}
+
+function installReleaseHook(): void {
+	if (releaseHookInstalled) return;
+	releaseHookInstalled = true;
+	onFileModelReleased((conn, path) => {
+		const uri = wfUriForRelPath(path);
+		forEachLspClientOfConn(conn, (client) => client.didClose(uri));
+	});
+}
+
+/**
+ * Start (or reuse) the language client for a model and sync the model
+ * as open once the handshake completes. Safe to call on every attach:
+ * provider registration and `didOpen` resync are deduplicated.
+ */
+export function ensureLspForModel(monaco: Monaco, model: MonacoModel): void {
+	const location = modelLocation(model);
+	if (!location) return;
+	const languageId = model.getLanguageId();
+	if (!LSP_SUPPORTED_LANGUAGES.has(languageId)) return;
+	registerMonacoLspProviders(monaco);
+	installReleaseHook();
+	const client = getOrCreateLspClient(location.conn, languageId, location.path);
+	registerClientHandlers(monaco, client);
+	const uri = wfUriForRelPath(location.path);
+	void client.ready().then((ready) => {
+		if (!ready) return;
+		// The model may have been released while connecting; only sync
+		// still-open documents (didOpen on a closed model would make
+		// the server track a phantom buffer).
+		const stillOpen = modelLocation(model);
+		if (stillOpen && stillOpen.path === location.path && stillOpen.conn === location.conn) {
+			client.didOpen(uri, languageId, model.getValue());
+		}
+	});
+}
+
+/** Forward one Monaco content change to the language server. */
+export function lspModelChanged(
+	model: MonacoModel,
+	changes: ReadonlyArray<{
+		range?: {
+			startLineNumber: number;
+			startColumn: number;
+			endLineNumber: number;
+			endColumn: number;
+		};
+		text: string;
+	}>,
+	fullText: string,
+): void {
+	const location = modelLocation(model);
+	const uri = wfUriForModel(model);
+	if (!location || !uri) return;
+	const client = findLspClient(location.conn, model.getLanguageId());
+	if (!client?.isInitialized()) return;
+	client.didChange(
+		uri,
+		changes.map((change) =>
+			change.range
+				? {
+						range: {
+							start: {
+								line: change.range.startLineNumber - 1,
+								character: change.range.startColumn - 1,
+							},
+							end: {
+								line: change.range.endLineNumber - 1,
+								character: change.range.endColumn - 1,
+							},
+						},
+						text: change.text,
+					}
+				: { text: change.text },
+		),
+		fullText,
+	);
+}
+
+/** Notify the language server that a model was saved to disk. */
+export function lspModelSaved(model: MonacoModel): void {
+	const location = modelLocation(model);
+	const uri = wfUriForModel(model);
+	if (!location || !uri) return;
+	findLspClient(location.conn, model.getLanguageId())?.didSave(uri);
+}
+
+function clientFor(model: MonacoModel): LspClient | null {
+	const location = modelLocation(model);
+	if (!location) return null;
+	const client = findLspClient(location.conn, model.getLanguageId());
+	return client && client.isInitialized() ? client : null;
+}
+
+const COMPLETION_KIND_MAP: Record<number, MonacoLanguagesNS.CompletionItemKind> = {};
+
+function completionKind(
+	monaco: Monaco,
+	lspKind: number | undefined,
+): MonacoLanguagesNS.CompletionItemKind {
+	if (COMPLETION_KIND_MAP[1] === undefined) {
+		const kinds = monaco.languages.CompletionItemKind;
+		const table: Record<number, MonacoLanguagesNS.CompletionItemKind> = {
+			1: kinds.Text,
+			2: kinds.Method,
+			3: kinds.Function,
+			4: kinds.Constructor,
+			5: kinds.Field,
+			6: kinds.Variable,
+			7: kinds.Class,
+			8: kinds.Interface,
+			9: kinds.Module,
+			10: kinds.Property,
+			11: kinds.Unit,
+			12: kinds.Value,
+			13: kinds.Enum,
+			14: kinds.Keyword,
+			15: kinds.Snippet,
+			16: kinds.Color,
+			17: kinds.File,
+			18: kinds.Reference,
+			19: kinds.Folder,
+			20: kinds.EnumMember,
+			21: kinds.Constant,
+			22: kinds.Struct,
+			23: kinds.Event,
+			24: kinds.Operator,
+			25: kinds.TypeParameter,
+		};
+		Object.assign(COMPLETION_KIND_MAP, table);
+	}
+	return (lspKind !== undefined && COMPLETION_KIND_MAP[lspKind]) || monaco.languages.CompletionItemKind.Text;
+}
+
+function symbolKind(
+	monaco: Monaco,
+	lspKind: number | undefined,
+): MonacoLanguagesNS.SymbolKind {
+	// Monaco SymbolKind values are the LSP values shifted by one
+	// (LSP File=1..TypeParameter=26, Monaco File=0..TypeParameter=25).
+	if (lspKind === undefined || lspKind < 1 || lspKind > 26) {
+		return monaco.languages.SymbolKind.Variable;
+	}
+	return (lspKind - 1) as MonacoLanguagesNS.SymbolKind;
+}
+
+function workspaceEditToMonaco(
+	monaco: Monaco,
+	conn: string,
+	edit: unknown,
+): MonacoLanguagesNS.WorkspaceEdit {
+	const edits: MonacoLanguagesNS.WorkspaceEdit['edits'] = [];
+	const push = (uri: string, textEdit: { range: LspRange; newText: string }) => {
+		const rel = relPathFromWfUri(uri);
+		if (rel === null) return;
+		edits.push({
+			resource: fileUriForPath(monaco, conn, rel),
+			textEdit: { range: rangeOf(monaco, textEdit.range), text: textEdit.newText },
+			versionId: undefined,
+		});
+	};
+	const payload = edit as {
+		changes?: Record<string, Array<{ range: LspRange; newText: string }>>;
+		documentChanges?: Array<{
+			textDocument: { uri: string };
+			edits: Array<{ range: LspRange; newText: string }>;
+		}>;
+	} | null;
+	if (payload?.changes) {
+		for (const [uri, list] of Object.entries(payload.changes)) {
+			for (const textEdit of list) push(uri, textEdit);
+		}
+	}
+	if (payload?.documentChanges) {
+		for (const change of payload.documentChanges) {
+			for (const textEdit of change.edits) push(change.textDocument.uri, textEdit);
+		}
+	}
+	return { edits };
+}
+
+interface RawCompletionItem {
+	label: string | { label: string };
+	kind?: number;
+	detail?: string;
+	documentation?: unknown;
+	insertText?: string;
+	insertTextFormat?: number;
+	textEdit?: { newText: string };
+	filterText?: string;
+	sortText?: string;
+}
+
+/** Register every Monaco language provider backed by the LSP clients. */
+export function registerMonacoLspProviders(monaco: Monaco): void {
+	if (providersRegistered.has(monaco)) return;
+	providersRegistered.add(monaco);
+
+	const rawCompletionItems = new WeakMap<object, RawCompletionItem>();
+	const languages = [...LSP_SUPPORTED_LANGUAGES].filter((id) =>
+		id === 'rust' || id === 'go' || id === 'python' || id === 'typescript' || id === 'javascript',
+	);
+
+	for (const languageId of languages) {
+		monaco.languages.registerHoverProvider(languageId, {
+			async provideHover(model, position) {
+				const client = clientFor(model);
+				if (!client) return null;
+				const result = (await client
+					.sendRequest('textDocument/hover', positionParams(model, position))
+					.catch(() => null)) as { contents?: unknown; range?: LspRange } | null;
+				if (!result) return null;
+				const contents = result.contents;
+				const parts: string[] = [];
+				const collect = (entry: unknown) => {
+					const markup = markupValue(entry);
+					if (markup) parts.push(markup.value);
+				};
+				if (Array.isArray(contents)) contents.forEach(collect);
+				else collect(contents);
+				if (parts.length === 0) return null;
+				return {
+					contents: parts.map((value) => ({ value })),
+					range: result.range ? rangeOf(monaco, result.range) : undefined,
+				};
+			},
+		});
+
+		monaco.languages.registerCompletionItemProvider(languageId, {
+			triggerCharacters: ['.'],
+			async provideCompletionItems(model, position) {
+				const client = clientFor(model);
+				if (!client) return { suggestions: [] };
+				const result = (await client
+					.sendRequest('textDocument/completion', positionParams(model, position))
+					.catch(() => null)) as
+					| RawCompletionItem[]
+					| { isIncomplete?: boolean; items: RawCompletionItem[] }
+					| null;
+				if (!result) return { suggestions: [] };
+				const items = Array.isArray(result) ? result : result.items;
+				const word = model.getWordUntilPosition(position);
+				const wordRange = new monaco.Range(
+					position.lineNumber,
+					word.startColumn,
+					position.lineNumber,
+					word.endColumn,
+				);
+				const suggestions = items.map((item) => {
+					const labelText = typeof item.label === 'string' ? item.label : item.label.label;
+					const suggestion: MonacoLanguagesNS.CompletionItem = {
+						label: labelText,
+						kind: completionKind(monaco, item.kind),
+						detail: item.detail,
+						documentation: markupValue(item.documentation),
+						insertText: item.textEdit?.newText ?? item.insertText ?? labelText,
+						insertTextRules:
+							item.insertTextFormat === 2
+								? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+								: undefined,
+						filterText: item.filterText ?? labelText,
+						sortText: item.sortText,
+						range: { insert: wordRange, replace: wordRange },
+					};
+					rawCompletionItems.set(suggestion, item);
+					return suggestion;
+				});
+				return { suggestions, incomplete: Array.isArray(result) ? false : result.isIncomplete };
+			},
+			async resolveCompletionItem(item) {
+				const raw = rawCompletionItems.get(item);
+				if (!raw) return item;
+				const model = monaco.editor.getModels().find((candidate) => {
+					const client = clientFor(candidate);
+					return client !== null;
+				});
+				const client = model ? clientFor(model) : null;
+				if (!client) return item;
+				const resolved = (await client
+					.sendRequest('completionItem/resolve', raw)
+					.catch(() => null)) as RawCompletionItem | null;
+				if (!resolved) return item;
+				item.documentation = markupValue(resolved.documentation) ?? item.documentation;
+				if (resolved.detail !== undefined) item.detail = resolved.detail;
+				return item;
+			},
+		});
+
+		monaco.languages.registerDefinitionProvider(languageId, {
+			async provideDefinition(model, position) {
+				const client = clientFor(model);
+				const location = modelLocation(model);
+				if (!client || !location) return null;
+				const result = await client
+					.sendRequest('textDocument/definition', positionParams(model, position))
+					.catch(() => null);
+				return toMonacoLocations(monaco, location.conn, result);
+			},
+		});
+
+		monaco.languages.registerReferenceProvider(languageId, {
+			async provideReferences(model, position, context) {
+				const client = clientFor(model);
+				const location = modelLocation(model);
+				if (!client || !location) return null;
+				const result = await client
+					.sendRequest('textDocument/references', {
+						...(positionParams(model, position) as object),
+						context: { includeDeclaration: context.includeDeclaration },
+					})
+					.catch(() => null);
+				return toMonacoLocations(monaco, location.conn, result);
+			},
+		});
+
+		monaco.languages.registerDocumentSymbolProvider(languageId, {
+			async provideDocumentSymbols(model) {
+				const client = clientFor(model);
+				const location = modelLocation(model);
+				if (!client || !location) return null;
+				const result = (await client
+					.sendRequest('textDocument/documentSymbol', {
+						textDocument: { uri: wfUriForModel(model) },
+					})
+					.catch(() => null)) as unknown[] | null;
+				if (!result || result.length === 0) return null;
+				type RawSymbol = {
+					name: string;
+					detail?: string;
+					kind?: number;
+					range?: LspRange;
+					selectionRange?: LspRange;
+					location?: LspLocation;
+					containerName?: string;
+					children?: RawSymbol[];
+				};
+				const first = result[0] as RawSymbol;
+				if (first.range && first.selectionRange) {
+					const convert = (symbol: RawSymbol): MonacoLanguagesNS.DocumentSymbol => ({
+						name: symbol.name,
+						detail: symbol.detail ?? '',
+						kind: symbolKind(monaco, symbol.kind),
+						tags: [],
+						range: rangeOf(monaco, symbol.range as LspRange),
+						selectionRange: rangeOf(monaco, symbol.selectionRange as LspRange),
+						children: (symbol.children ?? []).map(convert),
+					});
+					return (result as RawSymbol[]).map(convert);
+				}
+				// Flat SymbolInformation results map onto DocumentSymbol
+				// with the location range serving as both ranges (Monaco
+				// 0.52 types only accept DocumentSymbol[] here).
+				const symbols: MonacoLanguagesNS.DocumentSymbol[] = [];
+				for (const raw of result as RawSymbol[]) {
+					if (!raw.location) continue;
+					const converted = toMonacoLocation(monaco, location.conn, raw.location);
+					if (!converted) continue;
+					symbols.push({
+						name: raw.name,
+						detail: raw.containerName ?? '',
+						kind: symbolKind(monaco, raw.kind),
+						tags: [],
+						range: converted.range,
+						selectionRange: converted.range,
+						children: [],
+					});
+				}
+				return symbols;
+			},
+		});
+
+		monaco.languages.registerDocumentFormattingEditProvider(languageId, {
+			async provideDocumentFormattingEdits(model) {
+				const client = clientFor(model);
+				if (!client) return null;
+				const options = model.getOptions();
+				const result = (await client
+					.sendRequest('textDocument/formatting', {
+						textDocument: { uri: wfUriForModel(model) },
+						options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
+					})
+					.catch(() => null)) as Array<{ range: LspRange; newText: string }> | null;
+				if (!result) return null;
+				return result.map((edit) => ({
+					range: rangeOf(monaco, edit.range),
+					text: edit.newText,
+				}));
+			},
+		});
+
+		monaco.languages.registerRenameProvider(languageId, {
+			async provideRenameEdits(model, position, newName) {
+				const client = clientFor(model);
+				const location = modelLocation(model);
+				if (!client || !location) return null;
+				const result = await client
+					.sendRequest('textDocument/rename', {
+						...(positionParams(model, position) as object),
+						newName,
+					})
+					.catch(() => null);
+				if (!result) return null;
+				return workspaceEditToMonaco(monaco, location.conn, result);
+			},
+		});
+
+		monaco.languages.registerSignatureHelpProvider(languageId, {
+			signatureHelpTriggerCharacters: ['(', ','],
+			signatureHelpRetriggerCharacters: ['(', ','],
+			async provideSignatureHelp(model, position) {
+				const client = clientFor(model);
+				if (!client) return null;
+				const result = (await client
+					.sendRequest('textDocument/signatureHelp', positionParams(model, position))
+					.catch(() => null)) as {
+					signatures?: Array<{
+						label: string | Array<{ label: string }>;
+						documentation?: unknown;
+						parameters?: Array<{ label: string | [number, number]; documentation?: unknown }>;
+					}>;
+					activeSignature?: number;
+					activeParameter?: number;
+				} | null;
+				if (!result || !result.signatures || result.signatures.length === 0) return null;
+				const labelText = (label: string | Array<{ label: string }>): string =>
+					typeof label === 'string' ? label : label.map((part) => part.label).join('');
+				return {
+					value: {
+						signatures: result.signatures.map((signature) => ({
+							label: labelText(signature.label),
+							documentation: markupValue(signature.documentation),
+							parameters: (signature.parameters ?? []).map((parameter) => ({
+								label:
+									typeof parameter.label === 'string'
+										? parameter.label
+										: labelText(signature.label).slice(
+												parameter.label[0],
+												parameter.label[1],
+											),
+								documentation: markupValue(parameter.documentation),
+							})),
+						})),
+						activeSignature: result.activeSignature ?? 0,
+						activeParameter: result.activeParameter ?? 0,
+					},
+					dispose() {},
+				};
+			},
+		});
+	}
+}

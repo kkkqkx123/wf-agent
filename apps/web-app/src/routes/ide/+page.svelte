@@ -19,6 +19,7 @@
 	import IdeHistoryPanel from '#lib/components/domain/ide/IdeHistoryPanel.svelte';
 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
 	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
+	import IdeProblemsPanel from '#lib/components/domain/ide/IdeProblemsPanel.svelte';
 	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
 	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
 	import { ide, type IdeConn, connKeyOf } from '#lib/stores/ide.svelte';
@@ -539,6 +540,7 @@
 				{ id: 'tree', label: t('page.ide.sidebarFiles') },
 				{ id: 'search', label: t('page.ide.sidebarSearch') },
 				{ id: 'outline', label: t('page.ide.sidebarOutline') },
+				{ id: 'problems', label: t('page.ide.sidebarProblems') },
 			]}
 			bind:value={ide.sidebarView}
 			size="sm"
@@ -562,6 +564,9 @@
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'outline' ? '' : 'hidden'}">
 		<IdeOutlinePanel />
+	</div>
+	<div class="min-h-0 flex-1 {ide.sidebarView === 'problems' ? '' : 'hidden'}">
+		<IdeProblemsPanel />
 	</div>
 {/snippet}
 

@@ -34061,6 +34061,330 @@
         ]
       }
     },
+    "/api/v1/lsp/sessions": {
+      "post": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "post_lsp_sessions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLspSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "LSP session ensured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LspSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/sessions/{id}": {
+      "get": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "get_lsp_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LSP session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LspSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/sessions/{id}/connect": {
+      "get": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "get_lsp_connect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "Single-use connect ticket; when present the handshake\nauthenticates with it instead of the API key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LSP websocket JSON-RPC stream",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/sessions/{id}/connect-token": {
+      "post": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "post_lsp_connect_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WebSocket connect ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_StreamTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Origin or marker check failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LSP session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/sessions/{id}/diagnostics": {
+      "get": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "get_lsp_diagnostics",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LSP diagnostics snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_LspDiagnosticsFile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/sessions/{id}/restart": {
+      "post": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "post_lsp_restart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LSP session restarted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LspSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/mentions/search": {
       "get": {
         "tags": [
@@ -59210,6 +59534,62 @@
           }
         }
       },
+      "ApiEnvelope_LspSession": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "id",
+              "server_id",
+              "language_id",
+              "root",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "language_id": {
+                "type": "string"
+              },
+              "pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "root": {
+                "type": "string"
+              },
+              "server_id": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/LspSessionStatus"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_MergeCommitDoc": {
         "type": "object",
         "required": [
@@ -62821,6 +63201,49 @@
           }
         }
       },
+      "ApiEnvelope_Vec_LspDiagnosticsFile": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "uri",
+                "diagnostics"
+              ],
+              "properties": {
+                "diagnostics": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LspDiagnosticEntry"
+                  }
+                },
+                "uri": {
+                  "type": "string",
+                  "description": "Browser-facing `wf://` document URI."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_Vec_PartitionDoc": {
         "type": "object",
         "required": [
@@ -65679,6 +66102,25 @@
           "overrides": {},
           "template_name": {
             "type": "string"
+          }
+        }
+      },
+      "CreateLspSessionBody": {
+        "type": "object",
+        "properties": {
+          "language_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Editor language id; derived from `path` when omitted."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Workspace-relative file path used for root resolution."
           }
         }
       },
@@ -69198,6 +69640,121 @@
             "description": "Variable value (any JSON)"
           }
         }
+      },
+      "LspDiagnosticEntry": {
+        "type": "object",
+        "required": [
+          "severity",
+          "message",
+          "line",
+          "character",
+          "end_line",
+          "end_character"
+        ],
+        "properties": {
+          "character": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_character": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end_line": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LspDiagnosticsFile": {
+        "type": "object",
+        "required": [
+          "uri",
+          "diagnostics"
+        ],
+        "properties": {
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LspDiagnosticEntry"
+            }
+          },
+          "uri": {
+            "type": "string",
+            "description": "Browser-facing `wf://` document URI."
+          }
+        }
+      },
+      "LspSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "server_id",
+          "language_id",
+          "root",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "language_id": {
+            "type": "string"
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "root": {
+            "type": "string"
+          },
+          "server_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LspSessionStatus"
+          }
+        }
+      },
+      "LspSessionStatus": {
+        "type": "string",
+        "enum": [
+          "starting",
+          "ready",
+          "exited"
+        ]
       },
       "MergeCommitDoc": {
         "type": "object",

@@ -30,6 +30,7 @@ const TICKET_CAPACITY: usize = 10_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TicketScope {
     Pty { id: String },
+    Lsp { id: String },
     Events,
 }
 
@@ -135,7 +136,20 @@ pub(crate) fn is_stream_ticket_request(uri: &Uri) -> bool {
         return false;
     }
     let path = uri.path();
-    is_pty_connect_path(path) || path == "/api/v1/events/stream" || path == "/api/v1/ws"
+    is_pty_connect_path(path)
+        || is_lsp_connect_path(path)
+        || path == "/api/v1/events/stream"
+        || path == "/api/v1/ws"
+}
+
+fn is_lsp_connect_path(path: &str) -> bool {
+    match path.strip_prefix("/api/v1/lsp/sessions/") {
+        Some(rest) => {
+            let id = rest.strip_suffix("/connect").unwrap_or("");
+            !id.is_empty() && !id.contains('/')
+        }
+        None => false,
+    }
 }
 
 fn is_pty_connect_path(path: &str) -> bool {
@@ -243,6 +257,7 @@ mod tests {
         let exempt = |raw: &str| is_auth_exempt_request(&raw.parse::<Uri>().expect("uri"));
         assert!(exempt("/api/v1/events/stream?ticket=t-1"));
         assert!(exempt("/api/v1/pty/pty-1/connect?ticket=t-1"));
+        assert!(exempt("/api/v1/lsp/sessions/lsp-1/connect?ticket=t-1"));
         assert!(exempt("/api/v1/server/connect?code=c-1"));
         assert!(!exempt("/api/v1/events/stream"));
         assert!(!exempt("/api/v1/workflows?ticket=t-1"));

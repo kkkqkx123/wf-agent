@@ -20,6 +20,7 @@ wf-config = { version = "0.1.0", path = "../../infra/wf-config" }
 wf-metrics = { version = "0.1.0", path = "../../infra/wf-metrics" }
 wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
 wf-api = { version = "0.1.0", path = "../wf-api" }
+wf-lsp = { version = "0.1.0", path = "../../infra/wf-lsp", optional = true }
 source-contracts = { version = "0.1.0", path = "../../infra/rag/source-contracts" }
 wf-types = { version = "0.1.0", path = "../../foundation/wf-types", features = ["utoipa"] }
 wf-runtime = { version = "0.1.0", path = "../wf-runtime", default-features = false }
@@ -43,7 +44,7 @@ tokio-util.workspace = true
 # `native` is compiled in by default but stays disabled at runtime.
 default = [
     "plugins", "lua", "native", "wasm",
-    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "pty", "mcp", "git-fs",
+    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "pty", "lsp", "mcp", "git-fs",
     "backends", "metrics", "storage-sqlite", "storage-postgres",
 ]
 plugins = ["wf-runtime/plugins"]
@@ -55,6 +56,7 @@ keyword-tantivy = ["wf-runtime/keyword-tantivy"]
 keyword-elastic = ["wf-runtime/keyword-elastic"]
 rag-vector = ["wf-runtime/rag-vector"]
 pty = ["wf-api/pty"]
+lsp = ["dep:wf-lsp", "wf-api/lsp", "wf-runtime/lsp"]
 mcp = ["wf-runtime/mcp"]
 git-fs = []
 backends = ["dep:reqwest", "dep:sqlx", "sqlx/sqlite"]
@@ -67,7 +69,7 @@ openapi-docs = []
 # surfaces. Incompatible with `backends`, which belongs to the local side.
 remote-node = [
     "plugins", "lua", "wasm",
-    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "pty", "mcp", "git-fs",
+    "file-checkpoint", "keyword-tantivy", "keyword-elastic", "rag-vector", "pty", "lsp", "mcp", "git-fs",
     "storage-sqlite",
 ]
 

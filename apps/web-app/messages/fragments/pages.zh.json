@@ -362,6 +362,8 @@
 	"page.ide.showRemainingChanges": "+{count} 个更多——前往 Git 页查看",
 	"page.ide.showTerminal": "终端",
 	"page.ide.sidebarFiles": "文件",
+	"page.ide.sidebarProblems": "问题",
+	"page.ide.problemsEmpty": "暂无问题",
 	"page.ide.sidebarOutline": "大纲",
 	"page.ide.sidebarSearch": "搜索",
 	"page.ide.skipConflicts": "跳过",

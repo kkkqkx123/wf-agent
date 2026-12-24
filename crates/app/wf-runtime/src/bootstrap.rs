@@ -9,6 +9,7 @@ mod config;
 mod file_checkpoint;
 mod inner;
 mod llm;
+mod lsp;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod metrics;
@@ -31,8 +32,8 @@ pub use config::{
     adjust_log_config, load_infra_file_layer, resolve_infra_config, resolve_log_config,
 };
 pub use config::{
-    AcpRuntimeConfig, CatalogRefreshConfig, InfraSourceConfig, LlmConfig, McpRuntimeConfig,
-    ResourceConfig, RuntimeConfig,
+    AcpRuntimeConfig, CatalogRefreshConfig, InfraSourceConfig, LlmConfig, LspRuntimeConfig,
+    McpRuntimeConfig, ResourceConfig, RuntimeConfig,
 };
 #[cfg(feature = "file-checkpoint")]
 pub use file_checkpoint::{
@@ -43,6 +44,7 @@ pub use llm::{
     create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config,
     spawn_catalog_refresh,
 };
+pub use lsp::init_lsp;
 #[cfg(feature = "mcp")]
 pub use mcp::init_mcp;
 pub use metrics::init_metrics_context;

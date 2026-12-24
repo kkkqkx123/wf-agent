@@ -15,6 +15,9 @@
 
 ## 0. 结论摘要
 
+> **实施状态（2026-12-24 修订）**：已按评审结论落地 P0 与纯前端快赢中的 Problems 面板。关键更新：不引入 `monaco-languageclient`/`vscode-*` 依赖——自研窄 JSON-RPC WebSocket 客户端（`#lib/ide/lsp-client.ts`）+ 手写 Monaco providers（`#lib/ide/lsp-providers.ts`），协议由浏览器终止、后端只做透传桥；语言智能先行语言为 Rust（rust-analyzer），避开 TS 内建 worker 冲突；Problems 已从计数升级为条目并上线面板。§4/§5 已同步修订，未实现项标注延后阶段。
+
+
 1. **IDE 前端已具备"能用的工作台"骨架：** 多连接文件树、1–4 组 Monaco 分屏编辑器、三种 diff、文件名/内容搜索与批量替换、Git 历史与暂存、图片/Markdown 预览、WebSocket 终端、状态栏、可定制快捷键——均已落地（约 8800 行）。
 2. **P0 三块缺口同源，应围绕同一份 LSP 客户端能力一次性补齐：** 语言智能（补全/悬停/跳转/引用/格式化）、Problems 诊断面板、符号导航（大纲/转到符号）——它们都依赖后端 LSP（见关联后端文档），前端侧需引入语言客户端 + provider 注册 + 诊断渲染。
 3. **P1 集中在"编辑器手感与协作细节"：** 编辑器命令（goto line/格式化/自动保存/format-on-save/面包屑、缩进/行尾设置）、统一命令面板、hunk 级暂存与 inline blame、搜索的 exclude/结果虚拟化/替换预览、终端多 tab/分屏、跨 pane 拖拽标签。
@@ -97,7 +100,7 @@
 - **现状**：`problems` 仅存"每文件 error/warning 计数"（`ide.svelte.ts:1469-1479`），来自 Monaco markers 汇总（`MonacoEditor.svelte:313-335`），仅用于状态栏总数与树/tab 徽标（`IdeStatusBar.svelte:22-30`）。**无 Problems 面板**。
 - **缺口**：不能列出具体诊断条目；无按文件/严重度/来源分组；无点击跳转；无筛选；未打开文件无诊断。
 - **用户影响**：只能看到"总数"，无法定位问题——明显的功能空洞。
-- **改进方向**：新增 Problems 视图，`problems` 升级为条目列表（line/severity/message/source/range）；订阅 `onDidChangeMarkers`；接入 LSP `publishDiagnostics` 后自然填充。
+- **改进方向（已落地）**：`problems` 旁新增 `problemEntries` 条目表（line/severity/message/source），`MonacoEditor.publishMarkersFor` 改为写条目（计数由条目派生）；新增 `IdeProblemsPanel` 侧栏视图（按文件分组、点击跳转），与 LSP 解耦——内建 worker 诊断即可先行显示，LSP `publishDiagnostics` 接入后经同一条目模型填充未打开文件的诊断。
 - **优先级**：P0（与 LSP 一并落地）。
 
 ### 3.3 导航 / 符号 —— P0
@@ -178,12 +181,12 @@
 
 当前**零 LSP 基础设施**（无依赖、无 provider、无 JSON-RPC 传输）。需补齐：
 
-1. **依赖与传输层**：增加 `monaco-languageclient`、`vscode-languageclient/browser`、`vscode-ws-jsonrpc`（或 `vscode-jsonrpc` over WebSocket）。建 WS 通道可复用 PTY 的鉴权范式（`connect-ticket` + `cursor`/重连，`services/pty.ts:106-270`），但需承载 LSP `initialize/initialized` 与 `capabilities` 协商。按 `IdeConn` 建独立 client（多连接隔离），以 `ide.rootFor(conn)` 作为 `rootUri`。
+1. **依赖与传输层（修订：零新依赖）**：不引入 `monaco-languageclient`/`vscode-languageclient`/`vscode-ws-jsonrpc`——三者会拖入 vscode API shim 且与 Monaco 0.52 的版本匹配需要单独 spike，而本仓已有手写 model/provider 的惯例。实现为自研窄客户端 `#lib/ide/lsp-client.ts`（WS JSON-RPC：请求关联、通知分发、服务端请求应答、超时与单次自动重连）+ `#lib/services/lsp.ts`（会话 REST 与 ticket）。WS 通道复用 PTY 的 ticket 范式；按 `IdeConn`（连接目录）+语言各建一个 client（多连接隔离），`rootUri` 经后端重写为会话根，前端发送 `wf://work/` 占位。
 2. **URI 与模型映射**：现有 `uriForPath` 用 `file:///ide/<path>?conn=` 非标准（`editor-models.ts:70-82`），需能反解真实 `file://` 绝对路径并携带 conn（后端做路径映射）；统一 languageId 与 LSP 对齐（`fs.ts:362-413`）。
-3. **文档同步**：模型 attach 时发 `didOpen`（`MonacoEditor.svelte:143-188`），关闭时 `didClose`（`releaseFileModel` `editor-models.ts:137-148`）；`onDidChangeModelContent`（`MonacoEditor.svelte:110-114`）改造为带 range 的增量 `didChange`，避免每击键全量 setValue（`:236-244`）；保存发 `didSave`（`ide.svelte.ts:1047-1069`）；外部变更 reload（`+page.svelte:475-496`）同步 `didChange`。
+3. **文档同步（已落地）**：模型 attach 时经 `ensureLspForModel` 发 `didOpen`，`releaseFileModel` 新增发布钩子驱动 `didClose`；`onDidChangeModelContent` 改为把 Monaco 的 `event.changes`（UTF-16 range）转增量 `didChange` 并携带全量文本作重放底本；Ctrl+S 后发 `didSave`（乐观发送，未等落盘确认——保存走既有 `saveFile` 链，失败时下一次编辑的增量仍以乐观文本为准，此为 P0 已知近似）；外部变更 reload 触发的 `setValue` 会产生全范围变更事件并自然同步为增量。增量能力以服务器 `textDocumentSync` 声明为准入：未声明 incremental(2) 的服务器收到增量可能拒绝——P0 首选 rust-analyzer 支持增量，多语言放开时需按能力快照降级全量（P1）。
 4. **诊断渲染**：`publishDiagnostics` → `monaco.editor.setModelMarkers`（severity 映射）；现有 `publishMarkersFor` 需从"计数"扩为"条目列表"以支撑 Problems 面板（`MonacoEditor.svelte:313-335`、`ide.svelte.ts:1469-1479`）。
 5. **语言 provider 注册**（当前全无）：`registerHoverProvider`、`registerCompletionItemProvider`（triggerCharacters/resolve）、`registerSignatureHelpProvider`、`registerDefinitionProvider`、`registerReferenceProvider`、`registerDocumentSymbolProvider`、`registerRenameProvider`、`registerCodeActionProvider`、`registerDocumentFormattingEditProvider`、`registerFoldingRangeProvider`、`registerSemanticTokensProvider`，全部把 Monaco 请求转成 LSP 请求；跳转结果回写 `ide.openFile(path,line,col,conn)`（`ide.svelte.ts:785-838`）。
-6. **内建 worker 与 LSP 冲突治理**：TS/JS 的 `ts.worker`（`editor-models.ts:301-318`）会与外部 TS LSP 重复，需通过 `typescriptDefaults.setDiagnosticsOptions`/`setCompilerOptions` 关闭或重定向，明确"LSP 优先、内建降级"。
+6. **内建 worker 与 LSP 冲突治理（延后）**：P0 首选 rust-analyzer 绕开了该问题，TS/JS 未启用。已知正确开关不是关诊断选项（摘不掉已注册 provider），而是 `MonacoEnvironment.getWorker` 按语言分发 Lsp 时返回空 worker；另注意 LSP 诊断经 `setModelMarkers`（owner `wf-lsp`）与 worker 标记并存时，Problems 条目以聚合为准、可能出现同源重复行，P1 引入 worker 分发治理时一并处理。
 7. **服务状态与降级**：语言服务状态（connecting/ready/error/restarting）、日志面板、重启按钮；能力缺失时优雅降级到内建 worker 与 `wf-syntax` 高亮。
 8. **UI 落点对接**：Outline 用 `documentSymbol` 重写（替换 `IdeOutlinePanel.svelte:27-154` 正则）；QuickOpen 的 `@`/`#` 接 `documentSymbol`/`workspaceSymbol`；状态栏语言指示与 Problems 面板接诊断流（`IdeStatusBar.svelte:22-30`）。
 
@@ -193,9 +196,9 @@
 
 | 优先级 | 缺口 | 是否依赖后端 LSP | 备注 |
 | --- | --- | --- | --- |
-| P0 | 语言智能（补全/悬停/跳转/引用/格式化） | 是 | 需后端 LSP 网关 + 前端 language client |
-| P0 | Problems 诊断面板 | 是（可先用内建诊断） | 需把 problems 升级为条目列表 |
-| P0 | 符号导航（大纲/转到符号/定义/引用） | 是 | 替换正则大纲 |
+| P0 | 语言智能（补全/悬停/跳转/引用/格式化/重命名/签名帮助） | 是 | **已实现（rust-analyzer 先行）**：手写 JSON-RPC 客户端 + providers；多语言放开与 worker 治理在 P1 |
+| P0 | Problems 诊断面板 | 否（内建诊断已可先行） | **已实现**：条目模型 + 面板上线，LSP 诊断同路汇入 |
+| P0 | 符号导航（定义/引用/文档符号） | 是 | **已实现**：`documentSymbol`/`definition`/`references` provider 已注册；大纲面板切换为 LSP 符号源留 P1（正则大纲继续兜底未配置语言） |
 | P1 | 编辑器命令与 preferences（gotoLine/格式化/自动保存/面包屑/缩进/行尾） | 部分（格式化需后端） | 多为纯前端快赢 |
 | P1 | 统一命令面板（Action 注册表） | 否 | 纯前端可先行 |
 | P1 | hunk/行级暂存 + inline blame | 是（需后端内容级 stage） | 前端叠加 hunk 按钮 |

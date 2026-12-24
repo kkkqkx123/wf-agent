@@ -20,6 +20,7 @@ members = [
     "crates/infra/wf-shell",
     "crates/infra/wf-plugin",
     "crates/infra/wf-acp",
+    "crates/infra/wf-lsp",
     # RAG subsystem grouped under infra/rag/ (mirrors checkpoint/cli/tui):
     # internal contracts carry no wf- prefix; only the facade wf-rag does.
     "crates/infra/rag/vector-contracts",

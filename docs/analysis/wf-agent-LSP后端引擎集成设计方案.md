@@ -15,14 +15,17 @@
 
 ## 0. 结论摘要
 
-1. **LSP 不是从零造轮子，而是"复用进程骨架 + 新写协议语义"。** `wf-acp`（外部 agent 的 JSON-RPC over stdio 客户端）与 `wf-integration` 的 sidecar 托管（`start_sidecar`/`RunningSidecar`）已经提供了进程启动、环境白名单、进程组终止、`kill_on_drop`、崩溃自重启、独占目录锁等全部工程细节；`wf-shell` 提供了大消息的环形缓冲、UTF-8 跨块解码、事件分级背压。可直接复用。
+> **实施状态（2026-12-24 修订）**：本文已按评审结论修正后落地 P0。关键修正：sidecar 托管不可直接复用（只复用 `wf-acp` 进程模式）；架构采用**通用 JSON-RPC 透传桥**（前端终止协议语义，后端负责进程/分帧/URI 重写/会话池化），`wf-lsp` 的通用 connection API 保留给后续 agent 工具消费；P0 只协商 UTF-16；首选语言服务器为 rust-analyzer；信任门控进入 P0；`wf-syntax` 协同删除。已实现模块见 §8 修订表。
+
+
+1. **LSP 不是从零造轮子，而是"复用进程骨架 + 新写协议语义"。** `wf-acp`（外部 agent 的 JSON-RPC over stdio 客户端）与 `wf-acp` 的进程模式（`process.rs`）已经提供了环境白名单、进程组终止、`kill_on_drop`、stderr 有界 tail 等全部细节，应照此自写 `wf-lsp::process`。注意 `wf-integration` 的 `start_sidecar` **不可直接复用**：其 `SidecarSpec` 没有 stdinpeer，stdout 被 supervisor 按行消费只留 tail，模型是为 HTTP sidecar 设计的；且其自动重启对 LSP 不是透明的（重启后 initialize 状态与全部 didOpen 文档丢失，必须重放）。`wf-shell` 的环形缓冲/背压是 shell 事件专用类型，只借鉴模式不复用类型。
 2. **必须新写的只有 LSP 协议层四件事：`Content-Length` 分帧、`initialize` 握手/能力协商、文档同步（`didOpen/didChange/...`）、位置编码（UTF-8↔UTF-16 换算）；以及 `publishDiagnostics` 的版本管理与 `$/cancelRequest`。** 这是 `wf-acp` 完全缺失的部分（它把分帧与 id 关联都藏在 `agent-client-protocol` SDK 内）。
 3. **新增 `crates/infra/wf-lsp`（引擎/基础设施层，无 UI 依赖）作为语言服务器客户端核心。** 它在 `wf-api` 之上被组装成"按项目池化"的管理器，在 `wf-server` 之上暴露 REST 动作 + WebSocket 双向通道（复用 PTY 的 ticket + 帧协议范式），在 `wf-runtime` 的 bootstrap 中装配与关停。
-4. **多语言/多项目：以 `DirectoryScope.project_id` 为键池化 `DashMap<project_id, ProjectLsp>`，每个项目独立 `rootUri`、独立语言服务器子进程与数据目录。** 这解决了 wf-agent 客户端"多连接/多工作区"与"LSP 进程通常以单一 workspace 为根"的结构冲突。
+4. **多语言/多项目：以三元组 `(project_id, server_id, rootUri)` 为键池化会话：同一 polyglot 仓库下 rust-analyzer（Cargo workspace 根）与 TypeScript 服务器（package 根）互不干扰，嵌套项目各自持有实例。** 这解决了 wf-agent 客户端"多连接/多工作区"与"LSP 进程通常以单一 workspace 为根"的结构冲突。
 5. **LSP 进程归属必须与"服务该工作区的 wf-server 进程"同机。** 本地工作区由本地 wf-server 拉起语言服务器；远端/容器工作区由部署在目标主机的 wf-server 拉起（前端经 SSH 隧道到远端 `server_port` 访问 `/api/v1/lsp/*`），不能把语言服务器单独转发——因此语言服务器二进制与工具链必须在目标主机就绪。
 6. **默认不套 `wf-sandbox`（与 ACP/MCP/sidecar 一致，仅 `env_clear` 白名单 + `process_group(0)` + `kill_on_drop`）。** 若需沙箱化，应新建专用 profile：默认策略禁网与大量 syscall 会破坏语言服务器的"遍历工作区 + inotify 监听"，需专门放行。
 7. **`wf-syntax`（tree-sitter 高亮）与 LSP 是互补而非替代：** 无 LSP 时用 tree-sitter 兜底着色；有 LSP 时以 `semanticTokens` 增强，二者在前端按"能力是否可用"降级切换。
-8. **建议分三阶段：** P0 打通单语言最小闭环（分帧/JSON-RPC/进程/initialize/文档同步/诊断 + WS 通道）；P1 多语言表 + hover/补全/跳转/引用/格式化 + 多项目池化；P2 codeAction/rename/semanticTokens/inlayHints + 远端部署 + 沙箱 profile +（可选）DAP 调试。
+8. **建议分三阶段（修订后）：** P0 打通 rust-analyzer 最小闭环（自有进程托管 + 分帧/JSON-RPC/initialize（仅 UTF-16）/文档同步（含增量应用与崩溃重放）/诊断快照 + WS 透传通道 + 信任门控 + 假服务器集成测试）；P1 多语言表补齐 + 前端多根会话键控 + `didChangeWatchedFiles` 接入文件变更 + applyEdit 落点；P2 codeAction/semanticTokens/inlayHints + 二进制供应链与远端部署决策 + 沙箱 profile。DAP 是独立能力域，不塞进 `wf-lsp`。
 
 ---
 
@@ -45,7 +48,7 @@
 | 现有设施 | 与 LSP 的关系 |
 | --- | --- |
 | `wf-acp`（外部 agent JSON-RPC over stdio 客户端） | **进程监督 + 连接生命周期 + 反向请求路由** 的直接蓝本；分帧/编解码在 SDK 内不可复用 |
-| `wf-integration` sidecar（`start_sidecar`/`RunningSidecar`） | **长驻子进程托管首选复用**：SIGTERM→grace→SIGKILL、`kill_on_drop`、supervisor 重启、独占锁、临时目录清理 |
+| `wf-integration` sidecar（`start_sidecar`/`RunningSidecar`） | 仅借鉴监督模式：其 spec 无 stdin、stdout 被按行消费，无法承载双向分帧；自动重启会丢会话状态 |
 | `wf-shell`（进程/PTY 执行引擎） | 环形缓冲、UTF-8 跨块解码、`EventDispatcher` 分级背压、process_group 终止、僵尸回收——大消息/事件推送可借鉴 |
 | `wf-syntax`（tree-sitter 高亮） | LSP 缺失时的**兜底着色**；有 LSP 时被语义高亮增强 |
 | `wf-server`（HTTP/WS/SSE 传输） | 提供 REST envelope、WebSocket（PTY 范式）、SSE、ticket 鉴权、directory middleware——LSP 通道复用 |
@@ -67,8 +70,8 @@
 └───────────────▲──────────────────────────────────────────────┘
                 │
 ┌───────────────┴──────────────────────────────────────────────┐
-│ wf-api  lsp 域（应用 facade）：LspManager（按 project_id 池化） │
-│   · 会话/文档 API   · 诊断/进度事件   · 与 wf-syntax 协同        │
+│ wf-api  lsp 域（应用 facade）：LspManager（project_id×server×root 池化）│
+│   · 会话/透传转发   · URI 重写(wf://↔file://) · 诊断快照           │
 └───────────────▲──────────────────────────────────────────────┘
                 │
 ┌───────────────┴──────────────────────────────────────────────┐
@@ -117,9 +120,9 @@
   - `servers.rs`（语言→服务器表、root markers）
   - `error.rs`
 
-### 3.2 进程托管（复用 sidecar，不重造）
+### 3.2 进程托管（自写 `process.rs`，复用 `wf-acp` 模式）
 
-- **首选直接复用 `wf-integration` 的 `start_sidecar`/`RunningSidecar`**（`crates/infra/wf-integration/src/transport/sidecar.rs`）：以规格（program/args/env/cwd/startup_timeout/max_restarts/shutdown_grace/temp_files/exclusive_lock）声明语言服务器；获得 SIGTERM→grace→SIGKILL、`kill_on_drop(true)`、supervisor 意外退出重启、独占数据目录锁、临时文件清理。
+- **不复用 `start_sidecar`**：核实其 `SidecarSpec` 无 stdin 句柄、stdout/stderr 被 supervisor 按行读成日志 tail、且围绕 `base_url` 就绪探针建模；LSP 需要 connection 独占的双向分帧 stdio，sidecar 的自动重启还会丢失 initialize 与文档状态（重启必须重放全部 `didOpen`）。照 `wf-acp/src/process.rs` 的模式自写 `wf-lsp::process`（见下条），崩溃恢复由 connection 层在重连时重放文档注册表完成。
 - 若不便复用，则最小实现须对齐 `wf-acp` 的 `process.rs` 经验：`env_clear()` + 环境白名单（仅 PATH/HOME/USER/LANG/LC_*/TERM/TMPDIR/SystemRoot，防宿主密钥泄漏）、三路 `Stdio::piped()`、**Unix `process_group(0)`**（整组终止 `npx`/`uvx`/wrapper 的孙进程）、`kill_on_drop(true)`、**stderr 独立 drain + 有界 tail（~64KB）**（语言服务器大量向 stderr 打日志，必须持续排空否则管道写满阻塞）。
 - **Windows 注意**：`process_group`/`killpg` 在 Windows 无效，wrapper 孙进程可能残留；生产需补 Job Object（当前 wf-agent 未做，LSP 要跨平台须补齐）。
 
@@ -131,7 +134,7 @@
 
 ### 3.4 JSON-RPC 层
 
-- **请求-响应关联**：自维护 `DashMap<RequestId, oneshot::Sender<Result<Value, RpcError>>>`；读循环收到带 `id` 的响应即路由回对应 oneshot。**必须支持多请求并发 in-flight**（不可照搬 wf-acp 的 `prompt_lock` 单 turn 串行）。
+- **请求-响应关联**：自维护 `DashMap<RequestId, oneshot::Sender<Result<Value, RpcError>>>`；读循环收到带 `id` 的响应即路由回对应 oneshot。**必须支持多请求并发 in-flight**（不可照搬 wf-acp 的 `prompt_lock` 单 turn 串行）。WS 透传层另外维护两个 id 命名空间：浏览器 id 原样回显（服务端 id 由 connection 重新分配），服务端请求用 `server-{n}` 字符串 id 下发，互不碰撞。参数/结果保持泛型 `Value`，前端是类型化终止方；后续 agent 工具消费时再在 `wf-lsp` 之上叠加 `lsp-types` 适配。
 - **通知**：无 `id`，按 `method` 分发（如 `textDocument/publishDiagnostics`、`$/progress`、`window/logMessage`）。
 - **反向请求（server→client）**：`workspace/configuration`、`client/registerCapability`、`workspace/applyEdit`、`window/workDoneProgress/create`、`window/showMessageRequest` 等——handler **立即 `tokio::spawn` 子任务**处理并回包，**绝不能在读循环里同步 await 自己发出的请求**（`wf-acp` 代码注释明确指出这会与有序派发死锁，见 `crates/infra/wf-acp/src/connection.rs`）。
 - **取消**：实现 `$/cancelRequest`（带被取消的 `id` 的通知），按 id 找到 pending 并回 `RequestCancelled`。
@@ -141,7 +144,7 @@
 ### 3.5 initialize 握手与能力协商
 
 - 发送 `initialize`：`clientInfo`、`capabilities`（声明 `textDocument.synchronization`、`hover`、`completion`、`definition`、`references`、`documentSymbol`、`formatting`、`codeAction`、`rename`、`publishDiagnostics`、`semanticTokens`、`inlayHint`、`workspace.workspaceFolders`、`general.positionEncodings` 等）。
-- **`positionEncodings` 协商**：优先声明支持 `utf-8`/`utf-16`，采纳服务器选择结果；仅支持 `utf-16` 时内部必须做换算（见 3.7）。
+- **`positionEncodings` 协商**：P0 只声明 `utf-16`。依据是 Monaco 的列同样按 UTF-16 code unit 计数，透传时后端零换算、零错位面；协商 utf-8 会立刻要求 P0 就实现完整换算。utf-8 协商与换算的完整路径（3.7 的 `position.rs` 已实现单测，服务于文档注册表的增量应用）推迟到 P1 按服务器需要再开。
 - 收到响应后记录 **server capabilities 快照**（`textDocumentSync`、`positionEncoding`、各 `*Provider`），据此决定哪些功能可用（对齐 wf-acp `capabilities.rs` 的快照思路，但字段完全不同）；随后发送 `initialized` 通知。
 
 ### 3.6 文档同步
@@ -150,7 +153,9 @@
 - 打开：`textDocument/didOpen`（含 languageId、version、text）。
 - 编辑：`textDocument/didChange`，优先增量（带 range 的 `contentChanges`），每次变更 `version+1`；**避免每次击键全量 setValue**（前端侧对应改造见配套文档）。
 - 保存：`textDocument/didSave`；关闭：`textDocument/didClose`。
-- **不变量**：wf-lsp 维护的文本/编码/分行规则必须与 wf-server 的文件读取一致（否则诊断/跳转行列错位），复用同一套解码约定。
+- **不变量**：wf-lsp 维护的文本/编码/分行规则必须与 wf-server 的文件读取一致（否则诊断/跳转行列错位），复用同一套解码约定。增量同步以服务器能力快照为准：声明 Incremental(2) 才发带 range 的变更，否则发全量。
+- **外部变更**：`workspace/didChangeWatchedFiles` 由管理器提供透传入口（`notify_watched_files`）；P0 尚未接文件 watcher，agent 落盘编辑与 git 检出造成的未打开文件诊断陈旧是已知限制，P1 接 watcher。
+- **注册表偏离**：增量变更应用失败（前端与注册表文本不一致）时仅告警并继续透传，文档重放保真度下降但编辑通道不中断；前端 Monaco 的变更事件是权威来源。
 
 ### 3.7 位置编码（LSP 特有，必须新写）
 
@@ -164,7 +169,7 @@
 
 ### 3.9 事件输出与背压
 
-- diagnostics 与 `$/progress` 可能量大，必须以**非阻塞队列 + 分级上限 + 哨兵**方式推给上层（复用 `wf-shell` 的 `EventDispatcher` 分级背压与 `Flush` barrier 思想，`crates/infra/wf-shell/src/event_sink.rs`），慢消费者不得反压读循环。
+- diagnostics 与 `$/progress` 可能量大，必须以**非阻塞队列 + 分级上限 + 哨兵**方式推给上层（借鉴 `wf-shell` 的 `EventDispatcher` 分级背压思想——其类型是 shell 事件专用、不可直接复用；P0 用 tokio broadcast 通道 + 滞后重同步快照实现同等语义），慢消费者不得反压读循环。
 - 状态事件：`server_started`/`server_exited`/`diagnostics_changed`/`progress` 等，交由 wf-api 转成统一事件（见 4.4）。
 
 ### 3.10 语言服务器表与 root markers
@@ -184,27 +189,24 @@
 ### 4.1 管理器与多项目池化（关键结构决策）
 
 - 新增 `crates/app/wf-api/src/lsp/`（门面 `lsp.rs`，紧邻 `pty`，`lib.rs` 加 `pub mod lsp;`）。
-- **`LspManager` 以 `DirectoryScope.project_id` 为键池化**：`DashMap<project_id, ProjectLsp>`，每个项目持有其 `rootUri`、按语言的 `wf-lsp` 实例集合、数据目录。原因：wf-agent 是"多连接/多目录"客户端（提供 `DirectoryScope{directory,project,project_id,trusted}`，`crates/app/wf-server/src/directory.rs`），而 LSP 通常以单一 workspace 为根——用 `project_id` 隔离即可并存。
+- **`LspManager` 以 `(project_id, server_id, rootUri)` 为键池化**：每个会话持有其 `rootUri` 与单语言服务器实例。原因：wf-agent 是"多连接/多目录"客户端（提供 `DirectoryScope{directory,project,project_id,trusted}`），而一个 polyglot 仓库内不同语言的根各不相同（Cargo workspace ≠ package 根），且嵌套子项目需要各自的实例——单按项目池化会让第一个打开的语言决定所有服务器的根。前端 P0 仍按 (conn, language) 共享一个客户端（首文件根锚定），多根键控在 P1 补齐；服务端池化已是三元组，不返工。
 - 与 `DirectoryContext::invalidate` 联动回收对应项目实例；空闲 TTL 回收；单项目内按语言精确复用，避免重复拉起同一语言服务器。
-- **参照实现**：pty 的 `global_manager()` 单例 + `sweep`/`shutdown_all`（`crates/app/wf-api/src/pty/state.rs`）——但 LSP 需从"单例"升级为"按 project_id 池化"。
+- **参照实现**：pty 的 `global_manager()` 单例 + `sweep`/`shutdown_all`（`crates/app/wf-api/src/pty/state.rs`）——P0 沿用全局单例形态，内部再按三元组池化；空闲回收保留 `sweep_idle` 入口但未周期驱动，P1 接reaper。
 
 ### 4.2 动作与会话 API
 
-- 融合两种既有范式：
-  - **声明式动作**（仿 git `registry.rs`/`actions.rs`）：`LspActionSpec{id,danger,params,available,needs_confirm}` + `ACTION_SPECS`，覆盖 `hover/completion/definition/references/documentSymbol/workspaceSymbol/format/rename/codeAction/diagnostics` 等需枚举与校验的请求。
-  - **会话/资源式**（仿 pty）：文档打开集合、进程状态查询、重启、日志。
+- 采用**会话透传**为主、REST 动作面收窄为会话管理（修订，取代初版的双通道设计）：
+  - **会话/透传式**（主通道，仿 pty）：`ensure_session`（池化+拉起）、`initialize`（管理器持有握手并缓存参数供重启重放）、`call`/`notify`（泛型转发 + URI 重写 + 文档跟踪）、`restart`、`status`、诊断快照。hover/completion/definition 等请求不再逐个建模为 REST action——前端经 WS 直通，新增语言特性零后端改动。
+  - **WorkspaceEdit 落点**：rename/format 由前端 provider 收到响应后应用（Monaco 原生）；服务端主动推送的 `workspace/applyEdit` 在 P0 回答 `applied:false`，其完整落盘语义随 P2 codeAction 一并设计。
 - 对外主入口：`open_document`/`change_document`/`save_document`/`close_document`、`request(project, language, method, params)`、`restart`、`status`。
 
 ### 4.3 与 wf-syntax 协同
 
-- 能力可用时（server 声明 semanticTokens）→ 语义高亮优先；否则回退 tree-sitter `wf-syntax` 着色。二者在前端按"能力是否可用"降级（前端据此选择高亮来源）。
+- 修订：删除 `wf-syntax` 协同。核实 `wf-syntax` 全仓仅被 TUI markdown 高亮消费，前端着色走 Monaco 内建语法，`wf-syntax` 与 LSP 之间不存在现成通道；把它写成复用是虚假范围。兜底着色就是 Monaco 语法高亮本身，semanticTokens 作为 P2 的纯增强单独立项（届时需要新建 token 通道时再设计）。
 
-### 4.4 事件类型与订阅
+### 4.4 事件类型与订阅（P0 未实现，推迟）
 
-- 在 `wf-types` 的事件枚举（`crates/foundation/wf-types/src/events/base.rs`，现有 `PtyExited`/`GitChanged` 等）新增：`LspServerStarted`、`LspServerExited`、`LspDiagnosticsChanged`、`LspProgress`，并补 `as_str`/`FromStr`。
-- 诊断/进度经 `infra::events::dispatch`（持久化 + 广播）；前端用 `EventSubscriptionOptions{ event_types: Some([...]) }` 订阅（`crates/app/wf-api/src/infra/subscription.rs`）。这样 LSP 事件既实时推送又可被 `/events` 历史检索。
-
----
+初版拟在 `wf-types` 事件枚举新增 `LspServerStarted` 等并经统一事件总线分发。P0 改用 WS 直推 + REST 快照：诊断走会话 broadcast（含滞后重同步），状态走 status 查询。统一事件接入（服务器启停可被历史检索）保留为后续增强，不阻塞 P0。
 
 ## 5. 传输层：`wf-server` lsp api
 
@@ -215,16 +217,23 @@
   - `router.rs` 在 `pty` 合并处附近：`#[cfg(feature="lsp")] { domain = domain.merge(api::lsp::routes()); }`
   - `Cargo.toml` 加 `lsp` feature，并**同时纳入 `default` 与 `remote-node`**（否则远端节点没有该域）。
 
-### 5.2 REST 动作端点
+### 5.2 REST 动作端点（会话管理面）
 
-- 采用单一动作端点（仿 `POST /api/v1/git/action`，`crates/app/wf-server/src/api/git/actions.rs`）承载枚举式请求：`POST /api/v1/lsp/action`（body `{ action, language, project?, params }`）；读侧（状态/诊断快照）另设 `GET /api/v1/lsp/status`、`GET /api/v1/lsp/diagnostics`。
-- 响应用 `envelope::ok`/`error_response`（`crates/app/wf-server/src/envelope.rs`），错误类别由 wf-lsp `error` 映射为 `NotFound/Validation/Timeout/Conflict/...`。
+实现为会话资源式端点（修订，取代初版的单一 `/lsp/action` 枚举端点——透传后枚举请求面不再需要）：
+
+- `POST /api/v1/lsp/sessions`：按 DirectoryScope（目录/项目/信任）与 `{language_id?, path?}` 确保池化会话并拉起服务器。未信任工作区直接拒绝（见 6.5）。
+- `GET /api/v1/lsp/sessions/{id}`：会话状态（含 pid 与就绪态）。
+- `GET /api/v1/lsp/sessions/{id}/diagnostics`：诊断快照（`wf://` URI），供 Problems 面板首帧与滞后重同步。
+- `POST /api/v1/lsp/sessions/{id}/restart`：重启进程并重放 initialize 与全部已打开文档。
+
+响应用 `envelope::ok`/`error_response`；`wf-lsp` 错误在 `wf-api` 映射为 `NotConfigured→ServiceUnavailable / Conflict / Validation（未信任）`。
 
 ### 5.3 WebSocket 双向通道（仿 PTY 范式）
 
 LSP 是双向流，最佳载体是 WebSocket（复用 PTY 的实现范式，`crates/app/wf-server/src/api/pty.rs`）：
 
-- `POST /api/v1/lsp/{id}/connect-token` 签发一次性 ticket（`TicketScope::Lsp{id}` 类似 `TicketScope::Pty`）；`GET /api/v1/lsp/{id}/connect` 升级 WS。
+- `POST /api/v1/lsp/sessions/{id}/connect-token` 签发一次性 ticket（`TicketScope::Lsp{id}`，与 `TicketScope::Pty` 并列，ticket 中心豁免表同步新增 LSP connect 路径匹配）；`GET /api/v1/lsp/sessions/{id}/connect` 升级 WS。
+- 帧即原始 JSON-RPC 文本帧（无自定义 `LspFrame` 枚举）：请求由服务端任务并发处理、通知按序应用、服务端请求经管理器转发给最近attach 的客户端。`initialize` 由管理器截获并持有握手（改写 rootUri/workspaceFolders 并强制 UTF-16），客户端的 `initialized` 通知被丢弃。
 - 握手鉴权走 ticket + Origin（避免 API key 进 URL）。
 - 帧协议自定义 `LspFrame::{ Message(JsonRpc), Diagnostics, Exited, Overflow }`：文本帧承载 JSON-RPC；控制帧承载诊断增量/退出；`Overflow` 用于订阅缓冲溢出（对齐 pty `PtyFrame` 的溢出信号）。
 - 心跳（30s Ping）、重连、replay（对齐 pty 的 cursor replay）——对 LSP 而言 replay 主要用于诊断快照补发。
@@ -245,17 +254,15 @@ LSP 是双向流，最佳载体是 WebSocket（复用 PTY 的实现范式，`cra
 
 ### 6.1 装配（`wf-runtime`）
 
-- `Runtime` 增加字段 `lsp_manager: Option<Arc<LspManager>>`（`crates/app/wf-runtime/src/bootstrap/runtime.rs`）。
-- 在 `bootstrap_inner` 的 Stage 4（执行件装配段，紧跟 `code_context` 之后、工具注册之前，`crates/app/wf-runtime/src/bootstrap/inner.rs`）调用 `init_lsp(config, ...)` 构造并按项目预置/懒初始化。
-- 需要 API 暴露时在 `api_context.rs` 通过 `ctx.with_lsp(manager.clone())` 挂载；在 `bootstrap.rs`/`lib.rs` 导出访问器。
-- 依赖注入沿用既有三种方式（构造注入 `Arc` clone / ctx builder / 访问器方法）。
+P0 沿用 PTY 的全局单例形态（修订，取代初版的 `Runtime` 字段方案）：
 
-### 6.2 配置接入（两条路径，按需选择）
+- `wf-runtime` 新增 `LspRuntimeConfig { settings_dir }`（从 infra settings_dir 继承），`bootstrap/lsp.rs` 的 `init_lsp` 在 bootstrap 中把 settings_dir 交给 `wf_api::lsp::global_manager().set_settings_dir(..)`；会话懒启动，不在 bootstrap 预热任何服务器。
+- 关停：`Runtime::shutdown` 中在 ACP 关闭之后调用 `global_manager().shutdown_all()`；`wf-server` 自身的关停路径（PTY 之后）同样调用一遍兜底。两条路径都以进程组终止为最终保险。
 
-- **路径 A（推荐用于"每工作区长驻服务/组件自动安装"）**：仿 `code_context` 放入 `tools.toml [lsp]`——增 `LspConfigInput`（含 `component/require_component/auto_install` 组件键）、`validate`/`transform` 填充默认值、在 `ToolConfigs` 加字段并在 `load_tool_configs` 加 match 分支（`crates/infra/wf-config/src/orchestrator.rs`、`processor/`）。
-- **路径 B（推荐用于"语言→服务器集合"）**：仿 `mcp`/`acp`——`{settings_dir}/lsp-settings.json`（全局）+ `{project_root}/.wf/lsp.json`（项目覆盖全局），每项声明 `command/args/env/language/rootMarkers/lifecycle/connectTimeoutSecs/idleTimeoutSecs`（`crates/infra/wf-config/src/mcp.rs`、`acp.rs`；运行时来源 `bootstrap/config.rs` 的 `McpRuntimeConfig/AcpRuntimeConfig`）。
-- 建议：**服务器实例/命令表用路径 B，组件二进制自动安装用路径 A**；两者可组合（B 声明语言服务器，A 管理二进制分发）。
-- 分层与默认值沿用 wf-config 五层（代码默认 < dotfile < 域文件 < 环境变量 < 程序化 override）。
+### 6.2 配置接入（P0 只做路径 B）
+
+- **路径 B（已实现）**：`{settings_dir}/lsp-settings.json`（全局）+ `{project_root}/.wf/lsp.json`（项目覆盖），每项声明 `id/language_ids/command/args/env/root_markers/connect_timeout_secs/enabled`。类型与加载/合并放在 `wf-lsp::settings`（镜像 `wf-config` 的 acp 合并语义：项目层按 id 覆盖全局、坏文件告警跳过），`wf-runtime` 只把 settings_dir 传给管理器。per-server `env` 同时是 6.5 环境白名单的显式放行口（`RUSTUP_HOME`/`CARGO_HOME`/`VIRTUAL_ENV` 等工具链变量已在进程层内置继承）。
+- **路径 A（推迟到 P2）**：组件二进制自动安装涉及跨平台分发、版本与许可证，是独立供应链决策，与 6.7 合并立项；P0/P1 只支持「服务器二进制已在目标机 PATH 中」，缺失时 ensure 返回可诊断的未配置错误，前端降级为纯高亮。
 
 ### 6.3 工作区根
 
@@ -271,14 +278,14 @@ LSP 是双向流，最佳载体是 WebSocket（复用 PTY 的实现范式，`cra
 
 - **默认不套 `wf-sandbox`**：与 ACP/MCP/sidecar 一致（`wf-acp/src/process.rs`、`wf-integration` sidecar 都不套沙箱），仅 `env_clear` 白名单 + `process_group(0)` + `kill_on_drop`。
 - **若需沙箱化**：在 spawn 处显式调用 `wf_sandbox::cmd::apply_tokio`（`crates/infra/wf-sandbox/src/cmd.rs`），并**新建专用 profile**——现有默认策略（`default_policy.rs`）禁网且 seccomp 禁大量 syscall，而语言服务器需遍历工作区、监听文件变更（inotify 允许但需放行相关 syscall）、可能联网下载索引；需按语言服务器需要收窄而非套 shell 的 Strict profile。
-- **信任门控**：仅对 `DirectoryScope.trusted` 为真的工作区自动拉起语言服务器（语言服务器可能执行项目代码/构建脚本，如 rust-analyzer 触发生成），未信任需显式确认。
+- **信任门控（P0 已实现，属验收项而非增强项）**：仅对 `DirectoryScope.trusted` 为真的工作区拉起语言服务器（语言服务器可能执行项目代码/构建脚本，如 rust-analyzer 触发生成、`tsserver` 插件），未信任时 `ensure_session` 直接返回拒绝错误，前端降级为纯高亮。用户显式确认路径（设置页信任切换）随设置面补齐。
 
 ### 6.6 生命周期与恢复
 
 - 顶层关停：在 `bootstrap/shutdown.rs` 的 `Runtime::shutdown` 顺序中，于 `code_context_sidecar.shutdown()` 之后、`storage` 之前，遍历所有项目 `LspManager` 停止（停旧确保锁/端口释放）。
 - 崩溃自愈：sidecar supervisor 自动重启意外退出的语言服务器（有限次数），并通过 `LspServerExited` 事件通知前端。
 - 重配置/热重启：仿 `code_context.rs` 的 `reconfigure_code_context`——先停旧实例再起新，避免独占锁争用。
-- **恢复语义**：进程重启后 LSP 索引/会话不做持久恢复，而是冷启动重建；LSP 数据目录应设计为"可再生缓存"（参考 `CODE_CONTEXT_DIR` 的"永不提交"约定）。
+- **恢复语义**：进程崩溃不自动重启进程（无 supervisor 兜底），但会话与文档注册表保留在管理器中：前端下一次 attach/请求触发 `restart` 或 ensure 时重spawn → 用缓存的 initialize 参数重握手 → 重放全部 didOpen 文档。已落盘的会话状态不持久化；服务器进程自身的索引是可再生缓存（参考 `CODE_CONTEXT_DIR` 的"永不提交"约定）。
 
 ### 6.7 远端与容器
 
@@ -299,15 +306,15 @@ LSP 是双向流，最佳载体是 WebSocket（复用 PTY 的实现范式，`cra
 
 ---
 
-## 8. 分阶段落地
+## 8. 分阶段落地（修订版）
 
-| 阶段 | 目标 | 交付要点 |
-| --- | --- | --- |
-| P0 最小闭环 | 单语言（建议 TypeScript 或 Python）端到端跑通 | `wf-lsp` crate：进程托管（复用 sidecar）+ `framing`（Content-Length）+ `jsonrpc`（id 关联/通知/反向请求/cancel）+ `initialize` + 文档同步 + 诊断；wf-api `LspManager`（单项目）；wf-server `api/lsp`（`connect-token` + WS + 动作端点）；wf-runtime `init_lsp` + shutdown；前端最小接入 |
-| P1 多语言与常用能力 | 多语言表 + 常规语义能力 + 多项目 | `servers.rs` 语言→服务器表 + root markers + 项目级选择；hover/completion/definition/references/documentSymbol/workspaceSymbol/formatting；`position.rs` 完整换算；`DashMap<project_id,…>` 池化；`Lsp*` 事件 + Problems 面板数据；`wf-syntax` 兜底切换 |
-| P2 增强与生产化 | 高级能力 + 远端 + 安全 | codeAction/rename/semanticTokens/inlayHints；远端/容器 LSP 部署与健康探针；专用 sandbox profile；限流/内存预算/空闲回收；审计与可观测；（可选）DAP 调试 |
+| 阶段 | 目标 | 交付要点 | 状态 |
+| --- | --- | --- | --- |
+| P0 最小闭环 | rust-analyzer 单语言端到端跑通 | `wf-lsp` crate：自有进程托管（照 `wf-acp/process.rs` 模式）+ `framing`（Content-Length）+ `jsonrpc`（id 关联/通知/反向请求/cancel）+ `initialize`（仅 UTF-16）+ 文档注册表（增量应用/版本）+ 诊断版本管理 + 位置换算；`wf-api` `LspManager`（全局单例、三元组池化、信任门控、URI 重写 `wf://work/`、重启重放）；`wf-server` `api/lsp`（sessions REST + ticket WS 透传）；`wf-runtime` 装配与双路关停；内置服务器表（rust/go/python/typescript）与设置加载；前端最小接入（见前端文档） | 已实现 |
+| P1 多语言与常用能力 | 多根会话 + 外部变更保真 | 前端按解析根键控会话（嵌套项目各自命中）；文件 watcher 接入 `didChangeWatchedFiles`；`workspace/applyEdit` 完整落点（服务端推送编辑的应用语义）；utf-8 协商开关与完整换算路径；completion resolve 已在前端实现、补服务端 kardex 验证；空闲 reaper 周期驱动；统一事件接入（`Lsp*` 事件） | 设计已定，未开工 |
+| P2 增强与生产化 | 高级能力 + 供应链 + 安全 | codeAction/semanticTokens/inlayHints（推送编辑随之定型）；**语言服务器二进制供应链**（分发/版本/许可/升级，与远端部署合并立项）；远端健康探针；专用 sandbox profile；限流/内存预算；DAP 作为独立能力域另行设计，不进入 `wf-lsp` | 设计已定，未开工 |
 
----
+P0 的取舍记录：不是类型化 facade——IDE 前端手写窄 JSON-RPC 客户端（无新依赖）终止协议语义，后端只做透传桥与会话治理；类型化消费（给 agent 工具）待 `wf-lsp` 通用 API 之上有真实消费者时再叠 `lsp-types` 层。语言服务器本体、二进制分发与 Windows Job Object 均不在 P0。
 
 ## 9. 风险与取舍
 

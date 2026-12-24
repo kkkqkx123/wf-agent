@@ -9,6 +9,7 @@ import {
 	resolveDirDecoration,
 	resolveFileDecoration,
 	type FileDecoration,
+	type ProblemEntry,
 	type ProblemSummary,
 } from '#lib/ide/file-decorations';
 import { toasts } from '#lib/stores/toast.svelte';
@@ -226,7 +227,7 @@ export interface IdeClipboard {
 	conn?: IdeConn | undefined;
 }
 
-export type IdeSidebarView = 'tree' | 'search' | 'outline';
+export type IdeSidebarView = 'tree' | 'search' | 'outline' | 'problems';
 
 export class IdeStore {
 	dirs = $state<SvelteMap<string, IdeDirState>>(new SvelteMap());
@@ -421,6 +422,8 @@ export class IdeStore {
 	/** Diagnostics and git badges keyed by compound connection key. */
 	gitBadges = $state<SvelteMap<string, GitBadgeLevel>>(new SvelteMap());
 	problems = $state<SvelteMap<string, ProblemSummary>>(new SvelteMap());
+	/** Per-file diagnostic rows behind the counts; entries exist even for info/hint-only files. */
+	problemEntries = $state<SvelteMap<string, ProblemEntry[]>>(new SvelteMap());
 	revealRequest = $state<{ conn: IdeConn | undefined; path: string } | null>(null);
 	commandQueue = $state<IdeCommand[]>([]);
 	rootCreateRequest = $state<{ conn: IdeConn | undefined; isDir: boolean; nonce: number } | null>(
@@ -881,7 +884,7 @@ export class IdeStore {
 			this.tabs = this.tabs.filter((t) => t !== victim);
 			this.dropKeysFromPanes(new SvelteSet([connKeyOf(victim.conn, victim.path)]));
 			releaseFileModel(victim.conn, victim.path);
-			this.problems.delete(connKeyOf(victim.conn, victim.path));
+			this.deleteProblemKey(connKeyOf(victim.conn, victim.path));
 			evicted += 1;
 		}
 		if (evicted > 0) {
@@ -1093,7 +1096,7 @@ export class IdeStore {
 		this.dropKeysFromPanes(new SvelteSet([connKeyOf(tab.conn, tab.path)]));
 		this.rememberClosed(tab.conn, tab.path);
 		releaseFileModel(tab.conn, tab.path);
-		this.problems.delete(connKeyOf(tab.conn, tab.path));
+		this.deleteProblemKey(connKeyOf(tab.conn, tab.path));
 		this.persistTabs();
 		return true;
 	}
@@ -1112,7 +1115,7 @@ export class IdeStore {
 		this.rememberClosed(tab.conn, tab.path);
 		this.dropDiffsForPath(tab.conn, tab.path);
 		releaseFileModel(tab.conn, tab.path);
-		this.problems.delete(connKeyOf(tab.conn, tab.path));
+		this.deleteProblemKey(connKeyOf(tab.conn, tab.path));
 		this.clearDraft(tab.conn, tab.path);
 		this.persistTabs();
 	}
@@ -1342,7 +1345,7 @@ export class IdeStore {
 		for (const key of droppedKeys) {
 			const [conn = '', ...rest] = key.split('\n');
 			releaseFileModel(conn, rest.join('\n'));
-			this.problems.delete(key);
+			this.deleteProblemKey(key);
 		}
 		const active = this.active();
 		if (active && previousActive && active.conn === previousActive.conn) {
@@ -1384,7 +1387,7 @@ export class IdeStore {
 		for (const key of removed) {
 			const [connDir = '', ...rest] = key.split('\n');
 			releaseFileModel(connDir, rest.join('\n'));
-			this.problems.delete(key);
+			this.deleteProblemKey(key);
 		}
 		if (removed.length > 0) this.dropKeysFromPanes(new SvelteSet(removed));
 		for (const path of paths) this.dropProblemsForPath(resolved, path);
@@ -1472,15 +1475,68 @@ export class IdeStore {
 		const cleanErrors = Number.isFinite(errors) ? Math.max(0, Math.floor(errors)) : 0;
 		const cleanWarnings = Number.isFinite(warnings) ? Math.max(0, Math.floor(warnings)) : 0;
 		if (cleanErrors === 0 && cleanWarnings === 0) {
-			this.problems.delete(key);
+			this.deleteProblemKey(key);
 			return;
 		}
 		this.problems.set(key, { errors: cleanErrors, warnings: cleanWarnings });
 	}
 
+	/**
+	 * Replace one file's diagnostic rows and derive its error/warning
+	 * counts from them. An empty list clears both maps.
+	 */
+	setProblemEntries(conn: IdeConn | undefined, path: string, entries: ProblemEntry[]): void {
+		const key = connKeyOf(this.resolveConn(conn), path);
+		if (entries.length === 0) {
+			this.deleteProblemKey(key);
+			return;
+		}
+		this.problemEntries.set(key, entries);
+		let errors = 0;
+		let warnings = 0;
+		for (const entry of entries) {
+			if (entry.severity === 1) errors += 1;
+			else if (entry.severity === 2) warnings += 1;
+		}
+		if (errors === 0 && warnings === 0) {
+			this.problems.delete(key);
+		} else {
+			this.problems.set(key, { errors, warnings });
+		}
+	}
+
+	/** Diagnostic rows for one file, if any were recorded. */
+	problemEntriesFor(conn: IdeConn | undefined, path: string): ProblemEntry[] {
+		return this.problemEntries.get(connKeyOf(this.resolveConn(conn), path)) ?? [];
+	}
+
+	/** Every recorded diagnostic row, sorted by path then position. */
+	allProblems(): Array<{ conn: IdeConn; path: string; entry: ProblemEntry }> {
+		const rows: Array<{ conn: IdeConn; path: string; entry: ProblemEntry }> = [];
+		for (const [key, entries] of this.problemEntries) {
+			const split = key.indexOf('\n');
+			const conn = split >= 0 ? key.slice(0, split) : '';
+			const path = split >= 0 ? key.slice(split + 1) : key;
+			for (const entry of entries) rows.push({ conn, path, entry });
+		}
+		rows.sort(
+			(a, b) =>
+				a.path.localeCompare(b.path) ||
+				a.entry.line - b.entry.line ||
+				a.entry.col - b.entry.col ||
+				a.entry.severity - b.entry.severity,
+		);
+		return rows;
+	}
+
+	private deleteProblemKey(key: string): void {
+		this.problems.delete(key);
+		this.problemEntries.delete(key);
+	}
+
 	/** Drop cached diagnostics for one file. */
 	clearProblems(conn: IdeConn | undefined, path: string): void {
-		this.problems.delete(connKeyOf(this.resolveConn(conn), path));
+		this.deleteProblemKey(connKeyOf(this.resolveConn(conn), path));
 	}
 
 	/** Cached diagnostic counts for one file, if any. */
@@ -1538,6 +1594,21 @@ export class IdeStore {
 		}
 		for (const entry of moved) this.problems.delete(entry.from);
 		for (const entry of moved) this.problems.set(entry.to, entry.summary);
+		const movedEntries: Array<{ from: string; to: string; entries: ProblemEntry[] }> = [];
+		for (const [key, entries] of this.problemEntries) {
+			const [keyConn = '', ...rest] = key.split('\n');
+			if (keyConn !== conn) continue;
+			const path = rest.join('\n');
+			if (path === from) movedEntries.push({ from: key, to: connKeyOf(conn, to), entries });
+			else if (path.startsWith(prefix))
+				movedEntries.push({
+					from: key,
+					to: connKeyOf(conn, `${to}${path.slice(from.length)}`),
+					entries,
+				});
+		}
+		for (const entry of movedEntries) this.problemEntries.delete(entry.from);
+		for (const entry of movedEntries) this.problemEntries.set(entry.to, entry.entries);
 	}
 
 	private dropProblemsForPath(conn: IdeConn, path: string): void {
@@ -1547,7 +1618,10 @@ export class IdeStore {
 		for (const key of this.problems.keys()) {
 			if (key === base || key.startsWith(prefix)) doomed.push(key);
 		}
-		for (const key of doomed) this.problems.delete(key);
+		for (const key of this.problemEntries.keys()) {
+			if ((key === base || key.startsWith(prefix)) && !doomed.includes(key)) doomed.push(key);
+		}
+		for (const key of doomed) this.deleteProblemKey(key);
 	}
 }
 

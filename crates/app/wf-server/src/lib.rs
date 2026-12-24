@@ -13,6 +13,7 @@ pub mod middleware;
     feature = "file-checkpoint",
     feature = "git-fs",
     feature = "pty",
+    feature = "lsp",
     feature = "rag-vector",
     feature = "backends",
     feature = "metrics"

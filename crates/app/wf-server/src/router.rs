@@ -153,6 +153,9 @@ pub fn api_router_with_dirs_and_backends(
     #[cfg(feature = "pty")]
     let domain = domain.merge(api::pty::routes());
 
+    #[cfg(feature = "lsp")]
+    let domain = domain.merge(api::lsp::routes());
+
     let domain = domain
         // external ACP agents (listing + probe + direct prompt)
         .merge(api::acp::routes())
@@ -256,6 +259,7 @@ pub fn api_router_with_dirs_and_backends(
     feature = "file-checkpoint",
     feature = "git-fs",
     feature = "pty",
+    feature = "lsp",
     feature = "rag-vector",
     feature = "backends",
     feature = "metrics"

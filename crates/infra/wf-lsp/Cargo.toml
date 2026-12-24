@@ -1,0 +1,20 @@
+[package]
+name = "wf-lsp"
+version.workspace = true
+edition.workspace = true
+description = "LSP client core: language-server subprocess hosting, Content-Length framing, JSON-RPC, document sync and diagnostics"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dashmap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+serde_json.workspace = true

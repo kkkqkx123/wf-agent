@@ -90,6 +90,13 @@ impl Runtime {
             info!("ACP connections closed");
         }
 
+        // Language servers belong to the pooled LSP manager; stop them
+        // all so no rust-analyzer/gopls outlives the runtime.
+        let stopped = wf_api::lsp::global_manager().shutdown_all().await;
+        if stopped > 0 {
+            info!("Stopped {stopped} LSP sessions");
+        }
+
         #[cfg(feature = "plugins")]
         if let Some(engine) = self.plugin_engine.take() {
             engine.shutdown().await;

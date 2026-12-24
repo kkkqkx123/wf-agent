@@ -19,6 +19,12 @@
 		stashViewState,
 	} from '#lib/ide/editor-models';
 	import { resolvedTokenHex, syncIdeTheme } from '#lib/ide/monaco-theme';
+	import {
+		ensureLspForModel,
+		lspModelChanged,
+		lspModelSaved,
+	} from '#lib/ide/lsp-providers';
+	import type { ProblemEntry } from '#lib/ide/file-decorations';
 	import { ide } from '#lib/stores/ide.svelte';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
 	import { t } from '#lib/i18n';
@@ -107,10 +113,12 @@
 			theme: themeName,
 		});
 		editor = instance;
-		changeDisposable = instance.onDidChangeModelContent(() => {
+		changeDisposable = instance.onDidChangeModelContent((event) => {
 			const next = instance.getValue();
 			lastEmitted = next;
 			onChange?.(next);
+			const model = instance.getModel();
+			if (model) lspModelChanged(model, event.changes, next);
 		});
 		try {
 			cursorDisposable = instance.onDidChangeCursorPosition((e) => {
@@ -120,7 +128,11 @@
 			cursorDisposable = null;
 		}
 		try {
-			instance.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, () => onSave?.());
+			instance.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, () => {
+				onSave?.();
+				const model = instance.getModel();
+				if (model) lspModelSaved(model);
+			});
 		} catch {
 			// Save shortcut inside the editor is best-effort.
 		}
@@ -169,6 +181,7 @@
 			attachedKey = targetKey;
 			publishMarkersFor(model.uri);
 			lastEmitted = model.getValue();
+			ensureLspForModel(monacoNs, model);
 			mountError = null;
 			const marks = untrack(() => gutterMarks);
 			applyGutter(marks);
@@ -315,8 +328,7 @@
 		const location = connPathFromFileUri(resource);
 		if (!location) return;
 		const { conn: markerConn, path } = location;
-		let errors = 0;
-		let warnings = 0;
+		const entries: ProblemEntry[] = [];
 		try {
 			const markers = monacoNs.editor.getModelMarkers({
 				resource: resource as unknown as Parameters<
@@ -325,13 +337,28 @@
 			});
 			const severity = monacoNs.MarkerSeverity;
 			for (const marker of markers) {
-				if (marker.severity === severity.Error) errors += 1;
-				else if (marker.severity === severity.Warning) warnings += 1;
+				const lspSeverity =
+					marker.severity === severity.Error
+						? 1
+						: marker.severity === severity.Warning
+							? 2
+							: marker.severity === severity.Info
+								? 3
+								: 4;
+				entries.push({
+					severity: lspSeverity,
+					message: marker.message,
+					source: marker.source,
+					line: marker.startLineNumber - 1,
+					col: marker.startColumn - 1,
+					endLine: marker.endLineNumber - 1,
+					endCol: marker.endColumn - 1,
+				});
 			}
 		} catch {
 			return;
 		}
-		ide.setProblems(markerConn, path, errors, warnings);
+		ide.setProblemEntries(markerConn, path, entries);
 	}
 
 	function revealAt(line: number, col?: number | null): void {

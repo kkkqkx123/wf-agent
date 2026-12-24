@@ -67,7 +67,7 @@ function retargetViewStates(fromKey: string, toKey: string): void {
 	for (const [key, state] of moved) viewStates.set(key, state);
 }
 
-function uriForPath(
+export function fileUriForPath(
 	monaco: Monaco,
 	conn: string,
 	path: string,
@@ -128,13 +128,35 @@ export function getOrCreateFileModel(
 		if (hit.getValue() !== value) hit.setValue(value);
 		return hit;
 	}
-	const model = monaco.editor.createModel(value, language, uriForPath(monaco, conn, path));
+	const model = monaco.editor.createModel(value, language, fileUriForPath(monaco, conn, path));
 	models.set(key, model);
 	return model;
 }
 
+/**
+ * Subscribers notified whenever a model is released (tab closed,
+ * evicted, or shadowed by a rename). The LSP document sync hooks here
+ * to send `didClose` without the editor models depending on it.
+ */
+export type FileModelReleaseListener = (conn: string, path: string) => void;
+const releaseListeners = new Set<FileModelReleaseListener>();
+
+export function onFileModelReleased(listener: FileModelReleaseListener): () => void {
+	releaseListeners.add(listener);
+	return () => {
+		releaseListeners.delete(listener);
+	};
+}
+
 /** Dispose the model and drop every pane's view state once no tab references `path`. */
 export function releaseFileModel(conn: string, path: string): void {
+	for (const listener of releaseListeners) {
+		try {
+			listener(conn, path);
+		} catch {
+			// Release listeners are observers; disposal must continue.
+		}
+	}
 	const key = modelKeyFor(conn, path);
 	dropViewStatesForPath(conn, path);
 	const model = models.get(key);

@@ -362,6 +362,8 @@
 	"page.ide.showRemainingChanges": "+{count} more — open in Git page",
 	"page.ide.showTerminal": "Terminal",
 	"page.ide.sidebarFiles": "Files",
+	"page.ide.sidebarProblems": "Problems",
+	"page.ide.problemsEmpty": "No problems",
 	"page.ide.sidebarOutline": "Outline",
 	"page.ide.sidebarSearch": "Search",
 	"page.ide.skipConflicts": "Skip",

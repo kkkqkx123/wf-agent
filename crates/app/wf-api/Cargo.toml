@@ -52,6 +52,7 @@ portable-pty.workspace = true
 wf-sandbox = { version = "0.1.0", path = "../../infra/wf-sandbox" }
 wf-shell = { version = "0.1.0", path = "../../infra/wf-shell" }
 wf-acp = { version = "0.1.0", path = "../../infra/wf-acp" }
+wf-lsp = { version = "0.1.0", path = "../../infra/wf-lsp" }
 
 [dev-dependencies]
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
@@ -67,3 +68,4 @@ rag-vector = [
     "vector-contracts/simvec",
 ]
 pty = []
+lsp = []

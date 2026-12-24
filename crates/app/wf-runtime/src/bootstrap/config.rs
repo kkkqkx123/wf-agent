@@ -65,6 +65,15 @@ pub struct AcpRuntimeConfig {
     pub project_root: Option<std::path::PathBuf>,
 }
 
+/// LSP settings source used at bootstrap. Only the global settings
+/// directory is bootstrap-time state; project layers (`.wf/lsp.json`)
+/// are merged per session by the LSP manager.
+#[derive(Debug, Clone, Default)]
+pub struct LspRuntimeConfig {
+    /// Global settings directory (contains `lsp-settings.json`).
+    pub settings_dir: Option<std::path::PathBuf>,
+}
+
 /// Runtime LiteLLM catalog refresh settings (disabled by default, no
 /// persistence).
 ///
@@ -191,6 +200,7 @@ pub struct RuntimeConfig {
     pub skills: SkillConfig,
     pub mcp: McpRuntimeConfig,
     pub acp: AcpRuntimeConfig,
+    pub lsp: LspRuntimeConfig,
     pub metrics: Option<MetricsConfig>,
     pub llm: LlmConfig,
     /// Shell tool configuration; when `output_event_enabled` is set, shell
@@ -507,6 +517,11 @@ pub async fn resolve_infra_config(
     }
     if config.acp.project_root.is_none() {
         config.acp.project_root = infra.project_root.clone();
+    }
+
+    // LSP settings dir is inherited when not set explicitly.
+    if config.lsp.settings_dir.is_none() {
+        config.lsp.settings_dir = infra.settings_dir.clone();
     }
 
     // LLM file families merge with programmatic values by id. Explicit host

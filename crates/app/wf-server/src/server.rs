@@ -144,6 +144,14 @@ impl ServerHandle {
             }
         }
 
+        #[cfg(feature = "lsp")]
+        {
+            let stopped = wf_api::lsp::global_manager().shutdown_all().await;
+            if stopped > 0 {
+                tracing::info!(target: "wf_server", stopped, "stopped LSP sessions on shutdown");
+            }
+        }
+
         #[cfg(feature = "backends")]
         if let Some(backends) = self.backends {
             backends.shutdown().await;

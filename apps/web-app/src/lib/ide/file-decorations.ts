@@ -5,6 +5,19 @@ export interface ProblemSummary {
 	warnings: number;
 }
 
+/** One diagnostic row for the Problems panel. Lines and columns are
+ * zero-based (LSP native); the panel adds one for display and reveal. */
+export interface ProblemEntry {
+	/** LSP severity: 1 error, 2 warning, 3 information, 4 hint. */
+	severity: number;
+	message: string;
+	source?: string;
+	line: number;
+	col: number;
+	endLine: number;
+	endCol: number;
+}
+
 export interface DecorationRequest {
 	git: GitBadgeLevel | null;
 	errors: number;

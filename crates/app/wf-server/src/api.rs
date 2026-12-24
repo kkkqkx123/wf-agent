@@ -12,6 +12,8 @@ pub mod fs;
 #[cfg(feature = "git-fs")]
 pub mod git;
 pub mod llm;
+#[cfg(feature = "lsp")]
+pub mod lsp;
 pub mod observation;
 #[cfg(feature = "pty")]
 pub mod pty;

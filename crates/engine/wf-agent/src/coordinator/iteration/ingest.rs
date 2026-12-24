@@ -7,8 +7,8 @@ use wf_types::Metadata;
 use wf_checkpoint::CheckpointSession;
 use wf_execution_shared::conversation_session::ConversationSession;
 use wf_execution_shared::ingest_preprocess::{
-    blake3_hex, classify_tool, distill_tool_output, file_pointer_text, ToolOutputKind,
-    ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
+    blake3_hex, classify_tool, distill_tool_output, distill_tool_output_economic, file_pointer_text,
+    IngestEconomics, ToolOutputKind, ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
 };
 
 /// Prepare tool result messages for history: distill oversized outputs and
@@ -24,6 +24,13 @@ pub fn prepare_tool_messages(
 ) -> Vec<Message> {
     let distill = limits.tool_distill.unwrap_or(true);
     let dedup = limits.file_dedup.unwrap_or(true);
+    // Economic ingestion is gated on the same `engine = "economic"` switch as
+    // the compaction engine: the built-in path keeps the length-only distill,
+    // while the economic engine offloads only when carrying the bulk outweighs
+    // the expected re-read cost. Params ride the shared `engine_config`.
+    let economic_ingest = (limits.engine.as_deref()
+        == Some(wf_execution_shared::ECONOMIC_ENGINE_NAME))
+    .then(|| IngestEconomics::from_config(limits.engine_config.as_ref()));
     let base_seq = session.next_seq();
     tool_messages
         .into_iter()
@@ -69,7 +76,12 @@ pub fn prepare_tool_messages(
                 && matches!(message.content, MessageContentValue::Text(_))
                 && classify_tool(&tool_name) != ToolOutputKind::File
             {
-                let distilled = distill_tool_output(classify_tool(&tool_name), &text);
+                let distilled = match &economic_ingest {
+                    Some(econ) => {
+                        distill_tool_output_economic(classify_tool(&tool_name), &text, econ)
+                    }
+                    None => distill_tool_output(classify_tool(&tool_name), &text),
+                };
                 if distilled.len() < text.len() {
                     // A spilled result already has a recoverable home: keep
                     // its pointer and skip the checkpoint archive instead of

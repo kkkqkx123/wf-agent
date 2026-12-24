@@ -16,7 +16,7 @@
 //! into one comparable unit, mirroring how tiered KV-cache pricing behaves.
 
 use async_trait::async_trait;
-use wf_types::message::SeqRange;
+use wf_types::message::{BlockState, CompactionState, SeqRange};
 
 use super::decision::{decide_compaction, CompactionDecision};
 use super::engine::{
@@ -69,6 +69,13 @@ pub struct EconomicPolicy {
     pub min_payback_calls: u64,
     /// Multiple of the reuse horizon used to derive payback calls.
     pub payback_tau_mult: f64,
+    /// Preemptive cliff headroom ratio: when the hot size sits within this
+    /// fraction below the cliff and the reclaim lands under it, compaction is
+    /// treated as beneficial before the price actually doubles.
+    pub cliff_headroom_ratio: f64,
+    /// Minimum compressed-block samples before the summary retention ratio and
+    /// summary output size are calibrated from observed blocks.
+    pub min_calibration_samples: u32,
 }
 
 impl Default for EconomicPolicy {
@@ -86,6 +93,8 @@ impl Default for EconomicPolicy {
             offload_q: 0.10,
             min_payback_calls: 20,
             payback_tau_mult: 3.0,
+            cliff_headroom_ratio: 0.0,
+            min_calibration_samples: 2,
         }
     }
 }
@@ -110,6 +119,23 @@ pub struct EconomicAssessment {
     pub cost: f64,
     /// Whether the verdict was forced by a pricing cliff.
     pub cliff_triggered: bool,
+    /// Summary retention ratio actually used (calibrated when available).
+    pub summary_ratio_used: f64,
+    /// Summary output size actually used.
+    pub compact_out_used: f64,
+    /// Hysteresis multiplier actually applied.
+    pub hysteresis_used: f64,
+}
+
+/// Per-conversation estimates calibrated from the live compaction state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectiveEstimates {
+    /// Summary retention ratio (kept tokens / removed tokens).
+    pub summary_ratio: f64,
+    /// Summary output size in tokens.
+    pub compact_out_tokens: f64,
+    /// Fraction of reclaimable tokens that are active raw work.
+    pub active_fraction: f64,
 }
 
 impl EconomicPolicy {
@@ -183,6 +209,16 @@ impl EconomicPolicy {
                 policy.payback_tau_mult = v;
             }
         }
+        if let Some(v) = obj.get("cliff_headroom_ratio").and_then(|v| v.as_f64()) {
+            if (0.0..1.0).contains(&v) {
+                policy.cliff_headroom_ratio = v;
+            }
+        }
+        if let Some(v) = obj.get("min_calibration_samples").and_then(|v| v.as_u64()) {
+            if v > 0 {
+                policy.min_calibration_samples = v as u32;
+            }
+        }
         policy
     }
 
@@ -212,34 +248,68 @@ impl EconomicPolicy {
         .max(1.0)
     }
 
-    /// Assess whether compacting `freable_tokens` out of `hot_tokens` pays off.
-    ///
-    /// `suffix_tokens` is the retained size after the reclaim (kept messages
-    /// whose cache prefix the compaction invalidates). The verdict requires the
-    /// amortised benefit to cover the conservatism-gated cost; a configured
-    /// pricing cliff that the reclaim crosses forces a positive verdict.
+    /// Assess whether compacting `freable_tokens` out of `hot_tokens` pays off
+    /// using the policy's static priors and full hysteresis.
     pub fn assess(&self, hot_tokens: u64, freable_tokens: u64, suffix_tokens: u64) -> EconomicAssessment {
-        let freable = freable_tokens as f64;
-        let net_saved_tokens = (freable * (1.0 - self.summary_ratio)).max(0.0);
-        let fixed_cost = self.fixed_compaction_cost(
-            hot_tokens as f64,
+        self.assess_inner(
+            hot_tokens,
+            freable_tokens,
+            suffix_tokens,
+            self.summary_ratio,
             self.compact_out_tokens,
-            suffix_tokens as f64,
-        );
+            self.active_work_hysteresis,
+        )
+    }
+
+    /// Assess with estimates calibrated from the live compaction state and a
+    /// hysteresis scaled by the active-work share (P1-2 / P1-3).
+    pub fn assess_with_state(
+        &self,
+        state: &CompactionState,
+        hot_tokens: u64,
+        freable_tokens: u64,
+        suffix_tokens: u64,
+    ) -> EconomicAssessment {
+        let est = self.derive_estimates(state);
+        let hysteresis = 1.0 + (self.active_work_hysteresis - 1.0) * est.active_fraction;
+        self.assess_inner(
+            hot_tokens,
+            freable_tokens,
+            suffix_tokens,
+            est.summary_ratio,
+            est.compact_out_tokens,
+            hysteresis.max(1.0),
+        )
+    }
+
+    fn assess_inner(
+        &self,
+        hot_tokens: u64,
+        freable_tokens: u64,
+        suffix_tokens: u64,
+        summary_ratio: f64,
+        compact_out_tokens: f64,
+        hysteresis: f64,
+    ) -> EconomicAssessment {
+        let freable = freable_tokens as f64;
+        let net_saved_tokens = (freable * (1.0 - summary_ratio)).max(0.0);
+        let fixed_cost =
+            self.fixed_compaction_cost(hot_tokens as f64, compact_out_tokens, suffix_tokens as f64);
         let rework = self.rework_cost(hot_tokens as f64, DEFAULT_RELOAD_SLICE_TOKENS);
         let expected_rework_cost = self.offload_q * rework;
         let payback_calls = self
             .min_payback_calls
             .max((self.payback_tau_mult * self.reuse_tau_steps).round() as u64);
         let benefit = net_saved_tokens * payback_calls as f64;
-        let cost = self.lambda * (fixed_cost + expected_rework_cost) * self.active_work_hysteresis;
+        let cost = self.lambda * (fixed_cost + expected_rework_cost) * hysteresis;
 
         let mut cliff_triggered = false;
         let mut should_compact = net_saved_tokens > 0.0 && benefit >= cost;
         if let Some(cliff) = self.pricing_cliff_tokens {
-            let crosses_below =
-                hot_tokens > cliff && hot_tokens.saturating_sub(freable_tokens) <= cliff;
-            if crosses_below && net_saved_tokens > 0.0 {
+            let low = ((cliff as f64) * (1.0 - self.cliff_headroom_ratio)).floor() as u64;
+            let near_or_above = hot_tokens >= low;
+            let lands_below = hot_tokens.saturating_sub(freable_tokens) <= cliff;
+            if near_or_above && lands_below && net_saved_tokens > 0.0 {
                 cliff_triggered = true;
                 should_compact = true;
             }
@@ -254,6 +324,55 @@ impl EconomicPolicy {
             benefit,
             cost,
             cliff_triggered,
+            summary_ratio_used: summary_ratio,
+            compact_out_used: compact_out_tokens,
+            hysteresis_used: hysteresis,
+        }
+    }
+
+    /// Derive per-conversation estimates from the live compaction state. The
+    /// summary retention ratio and summary output size are calibrated from
+    /// already-compressed blocks once `min_calibration_samples` are observed;
+    /// the active raw-work token share scales the hysteresis so recent working
+    /// memory is protected only in proportion (P1-2 / P1-3).
+    pub fn derive_estimates(&self, state: &CompactionState) -> EffectiveEstimates {
+        let mut ratio_src = 0.0f64;
+        let mut ratio_size = 0.0f64;
+        let mut ratio_samples = 0u32;
+        let mut out_sum = 0.0f64;
+        let mut active_raw_tokens = 0u64;
+        let mut active_tokens = 0u64;
+        for block in &state.blocks {
+            if !block.active {
+                continue;
+            }
+            active_tokens += block.size_tokens;
+            if block.state == BlockState::Compressed && block.source_tokens > 0 {
+                ratio_src += block.source_tokens as f64;
+                ratio_size += block.size_tokens as f64;
+                out_sum += block.size_tokens as f64;
+                ratio_samples += 1;
+            } else if block.state == BlockState::Raw {
+                active_raw_tokens += block.size_tokens;
+            }
+        }
+        let mut summary_ratio = self.summary_ratio;
+        if ratio_samples >= self.min_calibration_samples && ratio_src > 0.0 {
+            summary_ratio = (ratio_size / ratio_src).clamp(0.03, 0.35);
+        }
+        let mut compact_out_tokens = self.compact_out_tokens;
+        if ratio_samples >= self.min_calibration_samples && ratio_samples > 0 {
+            compact_out_tokens = (out_sum / ratio_samples as f64).clamp(300.0, 4500.0);
+        }
+        let active_fraction = if active_tokens > 0 {
+            (active_raw_tokens as f64 / active_tokens as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        EffectiveEstimates {
+            summary_ratio,
+            compact_out_tokens,
+            active_fraction,
         }
     }
 }
@@ -316,7 +435,7 @@ impl EconomicEngine {
         }
         let suffix_tokens = call.hot_tokens.saturating_sub(freable_tokens);
         self.policy
-            .assess(call.hot_tokens, freable_tokens, suffix_tokens)
+            .assess_with_state(call.state, call.hot_tokens, freable_tokens, suffix_tokens)
             .should_compact
     }
 }
@@ -510,5 +629,93 @@ mod tests {
         assert_eq!(engine.name(), ECONOMIC_ENGINE_NAME);
         let caps = engine.capabilities();
         assert!(!caps.destructive_replace);
+    }
+
+    fn cb(
+        id: &str,
+        state: BlockState,
+        size: u64,
+        source: u64,
+        active: bool,
+    ) -> wf_types::message::CompressionBlock {
+        wf_types::message::CompressionBlock {
+            block_id: id.to_string(),
+            state,
+            topic: String::new(),
+            summary_message_id: String::new(),
+            spans: Vec::new(),
+            merged_blocks: Vec::new(),
+            size_tokens: size,
+            source_tokens: source,
+            repress_count: 0,
+            active,
+            created_at: 0,
+            compressed_at: None,
+        }
+    }
+
+    #[test]
+    fn derive_estimates_calibrates_ratio_from_compressed_blocks() {
+        let p = EconomicPolicy::default();
+        let state = CompactionState {
+            blocks: vec![
+                cb("a", BlockState::Compressed, 200, 4_000, true),
+                cb("b", BlockState::Compressed, 100, 2_000, true),
+            ],
+            ..Default::default()
+        };
+        let est = p.derive_estimates(&state);
+        // (200+100) / (4000+2000) = 0.05 retention.
+        assert!((est.summary_ratio - 0.05).abs() < 1e-9, "{est:?}");
+        // avg summary size (200+100)/2 = 150 -> clamped up to the 300 floor.
+        assert!((est.compact_out_tokens - 300.0).abs() < 1e-9, "{est:?}");
+    }
+
+    #[test]
+    fn derive_estimates_falls_back_without_enough_samples() {
+        let mut p = EconomicPolicy::default();
+        p.min_calibration_samples = 5;
+        let state = CompactionState {
+            blocks: vec![cb("a", BlockState::Compressed, 200, 4_000, true)],
+            ..Default::default()
+        };
+        let est = p.derive_estimates(&state);
+        assert!((est.summary_ratio - p.summary_ratio).abs() < 1e-9);
+        assert!((est.compact_out_tokens - p.compact_out_tokens).abs() < 1e-9);
+    }
+
+    #[test]
+    fn active_fraction_scales_hysteresis() {
+        let p = EconomicPolicy::default();
+        // 900 raw + 100 compressed active -> active fraction 0.9.
+        let state = CompactionState {
+            blocks: vec![
+                cb("raw", BlockState::Raw, 900, 0, true),
+                cb("cmp", BlockState::Compressed, 100, 2_000, true),
+            ],
+            ..Default::default()
+        };
+        let a = p.assess_with_state(&state, 500_000, 200_000, 300_000);
+        // 1 + (2.0 - 1) * 0.9 = 1.9
+        assert!((a.hysteresis_used - 1.9).abs() < 1e-9, "{a:?}");
+        // Full-prior assess uses the full 2.0 hysteresis.
+        let b = p.assess(500_000, 200_000, 300_000);
+        assert!((b.hysteresis_used - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cliff_headroom_preempts_before_price_doubles() {
+        let mut p = EconomicPolicy::default();
+        p.pricing_cliff_tokens = Some(200_000);
+        p.cliff_headroom_ratio = 0.1; // trigger below 180k already
+        // hot 185k is within headroom of the 200k cliff; reclaim lands at 165k.
+        let a = p.assess(185_000, 20_000, 165_000);
+        assert!(a.cliff_triggered, "{a:?}");
+        assert!(a.should_compact);
+        // With no headroom the same hot size does not preempt.
+        let mut strict = EconomicPolicy::default();
+        strict.pricing_cliff_tokens = Some(200_000);
+        let b = strict.assess(185_000, 20_000, 165_000);
+        assert!(!b.cliff_triggered);
     }
 }

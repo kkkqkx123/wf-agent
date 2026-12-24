@@ -107,8 +107,8 @@ pub use context_store::{
 pub use conversation_session::compression::HandoffLifecycle;
 pub use conversation_session::{ConversationSession, ConversationState, CONVERSATION_CONTEXT_ID};
 pub use ingest_preprocess::{
-    blake3_hex, classify_tool, distill_tool_output, file_pointer_text, ToolOutputKind,
-    ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
+    approx_tokens, blake3_hex, classify_tool, distill_tool_output, distill_tool_output_economic,
+    file_pointer_text, IngestEconomics, ToolOutputKind, ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
 };
 pub use message_ops::{
     apply as apply_message_operation, extract_by_role, is_agent_safe, merge_compressed_with_tail,

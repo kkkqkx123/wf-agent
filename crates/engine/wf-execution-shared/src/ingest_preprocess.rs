@@ -152,6 +152,104 @@ pub fn file_pointer_text(path: &str, commit: &str, seq: u64) -> String {
     }
 }
 
+/// Economic parameters governing whether an oversized tool output is worth
+/// offloading (distilling) before it enters history. Mirrors peak-shaving:
+/// offload only when the per-turn carrying cost of the bulk exceeds the
+/// probability-weighted re-read cost, instead of an unconditional length cut.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IngestEconomics {
+    /// Tokens always kept inline (a preview the model can judge from).
+    pub preview_tokens: u64,
+    /// Multiplier on carried tokens approximating the uncached-vs-cached gap.
+    pub carry_factor: f64,
+    /// Probability the offloaded output is read back later.
+    pub offload_q: f64,
+    /// Cache-equivalent cost of one re-read round trip, in tokens.
+    pub reread_cost_tokens: u64,
+    /// Below this size an output is never offloaded (noise floor).
+    pub min_tokens: u64,
+}
+
+impl Default for IngestEconomics {
+    fn default() -> Self {
+        Self {
+            preview_tokens: 650,
+            carry_factor: 3.0,
+            offload_q: 0.10,
+            reread_cost_tokens: 1_000,
+            min_tokens: 2_000,
+        }
+    }
+}
+
+impl IngestEconomics {
+    /// Parse overrides from an engine config JSON object. The shared
+    /// `offload_q` key lets one `engine_config` tune both the compaction
+    /// policy and ingest offloading; unknown/ill-typed fields keep defaults.
+    pub fn from_config(config: Option<&serde_json::Value>) -> Self {
+        let mut econ = Self::default();
+        let Some(obj) = config.and_then(|v| v.as_object()) else {
+            return econ;
+        };
+        if let Some(v) = obj.get("preview_tokens").and_then(|v| v.as_u64()) {
+            econ.preview_tokens = v;
+        }
+        if let Some(v) = obj.get("carry_factor").and_then(|v| v.as_f64()) {
+            if v > 0.0 {
+                econ.carry_factor = v;
+            }
+        }
+        if let Some(v) = obj.get("offload_q").and_then(|v| v.as_f64()) {
+            if (0.0..=1.0).contains(&v) {
+                econ.offload_q = v;
+            }
+        }
+        if let Some(v) = obj.get("reread_cost_tokens").and_then(|v| v.as_u64()) {
+            if v > 0 {
+                econ.reread_cost_tokens = v;
+            }
+        }
+        if let Some(v) = obj.get("ingest_min_tokens").and_then(|v| v.as_u64()) {
+            if v > 0 {
+                econ.min_tokens = v;
+            }
+        }
+        econ
+    }
+
+    /// Whether an output of `total_tokens` is worth offloading: the carried
+    /// bulk beyond the preview, amplified by `carry_factor`, must exceed the
+    /// probability-weighted re-read cost. A size floor guards tiny noise.
+    pub fn should_offload(&self, total_tokens: u64) -> bool {
+        if total_tokens < self.min_tokens {
+            return false;
+        }
+        let preview = self.preview_tokens.min(total_tokens);
+        let carried = (total_tokens - preview) as f64 * self.carry_factor;
+        let reread = self.offload_q * self.reread_cost_tokens as f64;
+        carried > reread
+    }
+}
+
+/// Approximate token count for a raw text blob (4 chars/token heuristic).
+pub fn approx_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64 + 3) / 4
+}
+
+/// Economic variant of [`distill_tool_output`]: only distil when offloading
+/// pays off economically; otherwise keep the full text inline. Returns the
+/// text to store (unchanged when offloading is not worthwhile).
+pub fn distill_tool_output_economic(
+    kind: ToolOutputKind,
+    text: &str,
+    econ: &IngestEconomics,
+) -> String {
+    if !econ.should_offload(approx_tokens(text)) {
+        return text.to_string();
+    }
+    distill_tool_output(kind, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +268,56 @@ mod tests {
         let out = distill_tool_output(ToolOutputKind::Command, &text);
         assert!(out.len() < text.len());
         assert!(out.contains("truncated"));
+    }
+
+    #[test]
+    fn small_output_stays_under_economic_floor() {
+        let econ = IngestEconomics::default();
+        // A short blob is below the noise floor and is never offloaded.
+        assert!(!econ.should_offload(500));
+        assert_eq!(
+            distill_tool_output_economic(ToolOutputKind::Command, "ok", &econ),
+            "ok".to_string()
+        );
+    }
+
+    #[test]
+    fn large_output_offloaded_only_when_carry_exceeds_reread() {
+        let econ = IngestEconomics::default();
+        // A big test dump: carrying it every turn outweighs a rare re-read.
+        assert!(econ.should_offload(50_000));
+        let text = "x\n".repeat(50_000); // ~25k tokens
+        let out = distill_tool_output_economic(ToolOutputKind::Test, &text, &econ);
+        assert!(out.len() < text.len(), "large output should be distilled");
+
+        // If re-reads are near-certain (q = 1.0), never offload: keep inline.
+        let mut eager = IngestEconomics::default();
+        eager.offload_q = 1.0;
+        eager.reread_cost_tokens = 200_000;
+        assert!(!eager.should_offload(50_000));
+        assert_eq!(
+            distill_tool_output_economic(ToolOutputKind::Command, &text, &eager).len(),
+            text.len()
+        );
+    }
+
+    #[test]
+    fn ingest_economics_from_config_reads_shared_offload_q() {
+        let cfg = serde_json::json!({
+            "offload_q": 1.0,
+            "preview_tokens": 400,
+            "carry_factor": 2.5,
+            "reread_cost_tokens": 100_000,
+            "ingest_min_tokens": 5000,
+        });
+        let econ = IngestEconomics::from_config(Some(&cfg));
+        assert_eq!(econ.offload_q, 1.0);
+        assert_eq!(econ.preview_tokens, 400);
+        assert_eq!(econ.carry_factor, 2.5);
+        assert_eq!(econ.reread_cost_tokens, 100_000);
+        assert_eq!(econ.min_tokens, 5000);
+        // Certain re-read (q=1) of an expensive blob (100k) outweighs carrying
+        // a 6000-token output: keep inline instead of offloading.
+        assert!(!econ.should_offload(6_000));
     }
 }

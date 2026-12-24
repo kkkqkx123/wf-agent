@@ -27,7 +27,9 @@ pub use decision::{
     decide_compaction, CompactionDecision, REASON_ALL_BLOCKS_SMALL, REASON_HARD_LIMIT,
     REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH,
 };
-pub use economic::{EconomicAssessment, EconomicEngine, EconomicPolicy, ECONOMIC_ENGINE_NAME};
+pub use economic::{
+    EconomicAssessment, EconomicEngine, EconomicPolicy, EffectiveEstimates, ECONOMIC_ENGINE_NAME,
+};
 pub use engine::{
     recompute_shrink_proof, validate_replacement, CompactionCall, CompactionEngine,
     CompactionEngineError, CompactionEngineFactory, CompactionEngineResult, CompactionOutcome,

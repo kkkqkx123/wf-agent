@@ -238,38 +238,38 @@ pub fn rewrite_to_client(value: &Value, root: &Path) -> Value {
     rewrite_incoming(value, root)
 }
 
+/// Pin the position encoding negotiation to the given offer list,
+/// creating the nested capability objects when the client omitted
+/// them. Callers pass the server entry's offered encodings (always
+/// containing utf-16); translation activates only if the server
+/// actually selects utf-8.
+pub fn apply_position_encodings(params: &mut Value, offered: &[String]) {
+    if params.get("capabilities").is_none() {
+        params["capabilities"] = serde_json::json!({});
+    }
+    if params.pointer("/capabilities/general").is_none() {
+        params["capabilities"]["general"] = serde_json::json!({});
+    }
+    if let Some(map) = params
+        .pointer_mut("/capabilities/general")
+        .and_then(Value::as_object_mut)
+    {
+        map.insert(
+            "positionEncodings".to_string(),
+            Value::Array(
+                offered
+                    .iter()
+                    .map(|e| Value::String(e.clone()))
+                    .collect(),
+            ),
+        );
+    }
+}
+
 /// Force the position encoding negotiation to UTF-16 (Monaco counts
 /// UTF-16 units, matching the LSP default) whatever the client offered.
 pub fn force_utf16_capabilities(params: &mut Value) {
-    let general = params
-        .pointer_mut("/capabilities/general")
-        .and_then(Value::as_object_mut);
-    match general {
-        Some(map) => {
-            map.insert(
-                "positionEncodings".to_string(),
-                serde_json::json!(["utf-16"]),
-            );
-        }
-        None => {
-            // Ensure the nested objects exist before inserting.
-            if params.get("capabilities").is_none() {
-                params["capabilities"] = serde_json::json!({});
-            }
-            if params.pointer("/capabilities/general").is_none() {
-                params["capabilities"]["general"] = serde_json::json!({});
-            }
-            if let Some(map) = params
-                .pointer_mut("/capabilities/general")
-                .and_then(Value::as_object_mut)
-            {
-                map.insert(
-                    "positionEncodings".to_string(),
-                    serde_json::json!(["utf-16"]),
-                );
-            }
-        }
-    }
+    apply_position_encodings(params, &["utf-16".to_string()]);
 }
 
 #[cfg(test)]

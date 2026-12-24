@@ -79,15 +79,33 @@ pub fn parse_publish(params: &Value) -> (String, Option<i64>, Vec<DiagnosticEntr
     (uri, version, entries)
 }
 
+/// Default per-document diagnostic cap. A server that reports more is
+/// truncated to the first entries in publication order; the snapshot
+/// stays bounded so a pathological workspace cannot grow memory
+/// without limit.
+pub const DEFAULT_MAX_PER_URI: usize = 500;
+
 #[derive(Default)]
 pub struct DiagnosticsStore {
     // uri -> (stamp version the accepted set was computed against, entries)
     entries: DashMap<String, (Option<i64>, Vec<DiagnosticEntry>)>,
+    max_per_uri: usize,
 }
 
 impl DiagnosticsStore {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_limit(DEFAULT_MAX_PER_URI)
+    }
+
+    pub fn with_limit(max_per_uri: usize) -> Self {
+        Self {
+            entries: DashMap::new(),
+            max_per_uri: if max_per_uri == 0 {
+                DEFAULT_MAX_PER_URI
+            } else {
+                max_per_uri
+            },
+        }
     }
 
     /// Store one published set unless it is version-stale. Returns
@@ -110,6 +128,16 @@ impl DiagnosticsStore {
             if incoming < existing {
                 return false;
             }
+        }
+        let mut diagnostics = diagnostics;
+        if diagnostics.len() > self.max_per_uri {
+            tracing::warn!(
+                uri = %uri,
+                reported = diagnostics.len(),
+                kept = self.max_per_uri,
+                "truncating diagnostics to the per-document cap"
+            );
+            diagnostics.truncate(self.max_per_uri);
         }
         self.entries.insert(uri.to_string(), (version, diagnostics));
         true
@@ -187,6 +215,16 @@ mod tests {
         assert!(store.apply("file:///tmp/a.rs", None, vec![entry("unstamped")], Some(5)));
         let got = store.get("file:///tmp/a.rs").expect("entries stored");
         assert_eq!(got[0].message, "unstamped");
+    }
+
+    #[test]
+    fn sets_are_truncated_to_the_per_uri_cap() {
+        let store = DiagnosticsStore::with_limit(2);
+        let many = vec![entry("a"), entry("b"), entry("c")];
+        assert!(store.apply("file:///tmp/a.rs", None, many, None));
+        let got = store.get("file:///tmp/a.rs").expect("entries stored");
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].message, "a");
     }
 
     #[test]

@@ -90,6 +90,12 @@ impl Runtime {
             info!("ACP connections closed");
         }
 
+        // Stop the LSP idle reaper before the pooled servers stop, so
+        // no sweep races the shutdown below.
+        if let Some(handle) = self.lsp_reaper_handle.take() {
+            handle.abort();
+        }
+
         // Language servers belong to the pooled LSP manager; stop them
         // all so no rust-analyzer/gopls outlives the runtime.
         let stopped = wf_api::lsp::global_manager().shutdown_all().await;

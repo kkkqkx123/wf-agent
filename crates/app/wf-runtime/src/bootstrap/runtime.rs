@@ -133,6 +133,10 @@ pub struct Runtime {
     /// Optional periodic execution retention sweep. Started only when the
     /// policy is enabled and not report-only.
     pub(super) retention_timer_handle: Option<tokio::task::JoinHandle<()>>,
+    /// Periodic LSP idle-session reaper. `None` when reaping is
+    /// disabled by configuration; aborted during shutdown before the
+    /// pooled language servers stop.
+    pub(super) lsp_reaper_handle: Option<tokio::task::JoinHandle<()>>,
     /// Supervised local code-context service for managed transport. Kept
     /// alive for the runtime lifetime and stopped during shutdown.
     pub(super) code_context_sidecar: Option<wf_integration::RunningSidecar>,

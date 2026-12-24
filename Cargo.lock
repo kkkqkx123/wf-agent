@@ -9042,6 +9042,7 @@ dependencies = [
  "hex",
  "keyword-contracts",
  "llm-suite-embedding",
+ "notify",
  "portable-pty",
  "regex",
  "reqwest",

@@ -21,6 +21,12 @@ pub struct DocumentState {
     pub text: String,
 }
 
+/// Hard cap on tracked documents per session. Beyond it, new opens are
+/// not tracked for crash replay (forwarding continues; only replay
+/// fidelity degrades), so a workspace-wide bug cannot grow the
+/// registry without bound.
+pub const MAX_TRACKED_DOCUMENTS: usize = 1024;
+
 #[derive(Default)]
 pub struct DocumentRegistry {
     documents: DashMap<String, DocumentState>,
@@ -90,6 +96,14 @@ impl DocumentRegistry {
     }
 
     pub fn open(&self, uri: &str, language_id: &str, version: i64, text: &str) {
+        if !self.documents.contains_key(uri) && self.documents.len() >= MAX_TRACKED_DOCUMENTS {
+            tracing::warn!(
+                uri = %uri,
+                cap = MAX_TRACKED_DOCUMENTS,
+                "document tracking cap reached; document will not replay after a restart"
+            );
+            return;
+        }
         self.documents.insert(
             uri.to_string(),
             DocumentState {
@@ -152,6 +166,12 @@ impl DocumentRegistry {
 
     pub fn clear(&self) {
         self.documents.clear();
+    }
+
+    /// Current text of one tracked document, for position conversion
+    /// against the exact lines the peer is referencing.
+    pub fn text_of(&self, uri: &str) -> Option<String> {
+        self.documents.get(uri).map(|entry| entry.text.clone())
     }
 }
 
@@ -222,6 +242,23 @@ mod tests {
         assert_eq!(
             registry.get("file:///tmp/a.rs").expect("tracked").text,
             "brand new"
+        );
+    }
+
+    #[test]
+    fn tracking_cap_refuses_new_documents_but_keeps_existing() {
+        let registry = DocumentRegistry::new();
+        for i in 0..MAX_TRACKED_DOCUMENTS {
+            registry.open(&format!("file:///tmp/f{i}.rs"), "rust", 1, "x");
+        }
+        registry.open("file:///tmp/overflow.rs", "rust", 1, "y");
+        assert_eq!(registry.len(), MAX_TRACKED_DOCUMENTS);
+        assert!(registry.get("file:///tmp/overflow.rs").is_none());
+        // Re-opening a tracked document still updates it.
+        registry.open("file:///tmp/f0.rs", "rust", 2, "updated");
+        assert_eq!(
+            registry.get("file:///tmp/f0.rs").expect("tracked").text,
+            "updated"
         );
     }
 

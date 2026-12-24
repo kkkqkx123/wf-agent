@@ -40,7 +40,7 @@ async fn next_notification(
 async fn initialize_didopen_hover_shutdown_round_trip() {
     let (command, args) = fake_server();
     let root = std::env::temp_dir();
-    let connection = LspConnection::start(&command, &args, &HashMap::new(), &root)
+    let connection = LspConnection::start(&command, &args, &HashMap::new(), &root, None)
         .await
         .expect("fake server spawns");
     let mut notifications = connection.subscribe();
@@ -65,6 +65,7 @@ async fn initialize_didopen_hover_shutdown_round_trip() {
     );
     assert!(connection.has_capability("hoverProvider"));
     assert!(!connection.has_capability("definitionProvider"));
+    assert_eq!(connection.position_encoding(), "utf-16");
 
     connection
         .notify(
@@ -100,6 +101,31 @@ async fn initialize_didopen_hover_shutdown_round_trip() {
         .await
         .expect("hover answers");
     assert_eq!(hover["contents"]["value"], json!("fake hover"));
+
+    // Completion then resolve: the item returned by completion is
+    // handed back unresolved and must round-trip with enriched data.
+    let completion = connection
+        .request(
+            "textDocument/completion",
+            &json!({
+                "textDocument": {"uri": "file:///tmp/fake.rs"},
+                "position": {"line": 0, "character": 3}
+            }),
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("completion answers");
+    let item = completion["items"][0].clone();
+    assert_eq!(item["label"], json!("fake_completion"));
+    let resolved = connection
+        .request("completionItem/resolve", &item, Duration::from_secs(10))
+        .await
+        .expect("resolve answers");
+    assert_eq!(resolved["detail"], json!("resolved detail"));
+    assert_eq!(
+        resolved["documentation"]["value"],
+        json!("resolved documentation")
+    );
 
     connection.shutdown(Duration::from_secs(5)).await;
     assert!(

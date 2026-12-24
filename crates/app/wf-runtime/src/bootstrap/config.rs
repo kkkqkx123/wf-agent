@@ -72,6 +72,13 @@ pub struct AcpRuntimeConfig {
 pub struct LspRuntimeConfig {
     /// Global settings directory (contains `lsp-settings.json`).
     pub settings_dir: Option<std::path::PathBuf>,
+    /// Idle horizon for the periodic session reaper, in seconds.
+    /// `None` uses the default (15 minutes); `Some(0)` disables
+    /// reaping entirely. Per-server entries may refine this.
+    pub idle_timeout_secs: Option<u64>,
+    /// Global cap on live pooled language-server sessions.
+    /// `None` uses the default budget; `Some(0)` is unlimited.
+    pub max_sessions: Option<usize>,
 }
 
 /// Runtime LiteLLM catalog refresh settings (disabled by default, no

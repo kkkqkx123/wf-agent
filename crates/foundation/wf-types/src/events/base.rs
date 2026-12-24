@@ -241,6 +241,20 @@ pub enum EventType {
     /// conversation-tree turn. Metadata carries `turn_id`, `node_id`,
     /// `tool_name`, `call_id` and `success`.
     ConversationTurnTool,
+    /// A pooled language-server subprocess started for one session.
+    /// Metadata carries `session_id`, `server_id`, `language_id`, `root`
+    /// and `pid`. Observable only: consumers re-read session state over
+    /// the LSP REST surface when they need more than the transition.
+    LspServerStarted,
+    /// A pooled language-server subprocess exited (crash or orderly
+    /// stop). Metadata carries `session_id`, `server_id`,
+    /// `language_id`, `root` and `reason`. Observable only.
+    LspServerExited,
+    /// The accepted diagnostics set for one document changed. Metadata
+    /// carries `session_id`, `server_id`, `uri` (browser-facing) and
+    /// `count`. Observable only: the Problems panel reads the snapshot
+    /// over REST on first paint and after a dropped push.
+    LspDiagnosticsChanged,
 }
 
 impl EventType {
@@ -405,6 +419,9 @@ impl EventType {
             EventType::ConversationStepStarted => "CONVERSATION_STEP_STARTED",
             EventType::ConversationStepCompleted => "CONVERSATION_STEP_COMPLETED",
             EventType::ConversationTurnTool => "CONVERSATION_TURN_TOOL",
+            EventType::LspServerStarted => "LSP_SERVER_STARTED",
+            EventType::LspServerExited => "LSP_SERVER_EXITED",
+            EventType::LspDiagnosticsChanged => "LSP_DIAGNOSTICS_CHANGED",
         }
     }
 }

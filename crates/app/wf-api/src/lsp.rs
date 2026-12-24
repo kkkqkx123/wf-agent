@@ -3,10 +3,12 @@
 //! multi-language and nested projects keep independent servers; the
 //! manager is a process-wide singleton mirroring the PTY manager.
 
+pub mod encoding;
 pub mod manager;
 pub mod uri;
+pub mod watch;
 
 pub use manager::{
     global_manager, EnsureLspSession, LspApiError, LspApiResult, LspManager, LspSessionInfo,
-    LspSessionStatus,
+    LspSessionStatus, LspStatusView,
 };

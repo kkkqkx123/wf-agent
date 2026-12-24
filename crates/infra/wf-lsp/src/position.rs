@@ -30,6 +30,60 @@ pub fn utf16_offset_to_utf8_byte(line: &str, utf16_offset: usize) -> Option<usiz
     }
 }
 
+/// Content of one zero-based line in `text`, without its terminator.
+/// Both LF and CRLF terminators are stripped; a trailing line after a
+/// final terminator counts as an (empty) line, mirroring how editors
+/// index positions.
+pub fn line_text(text: &str, line: usize) -> Option<&str> {
+    let mut current = 0usize;
+    let mut start = 0usize;
+    let bytes = text.as_bytes();
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\n' {
+            if current == line {
+                let mut end = idx;
+                if end > start && bytes[end - 1] == b'\r' {
+                    end -= 1;
+                }
+                return Some(&text[start..end]);
+            }
+            current += 1;
+            start = idx + 1;
+        }
+        idx += 1;
+    }
+    if current == line {
+        Some(&text[start..])
+    } else {
+        None
+    }
+}
+
+/// Convert a UTF-16 `character` column on `line` of `text` into the
+/// UTF-8 byte column a `utf-8` negotiated server expects. Returns
+/// `None` when the line or column does not resolve.
+pub fn utf16_character_to_utf8_character(
+    text: &str,
+    line: usize,
+    character_utf16: usize,
+) -> Option<usize> {
+    let content = line_text(text, line)?;
+    utf16_offset_to_utf8_byte(content, character_utf16)
+}
+
+/// Convert a UTF-8 byte `character` column on `line` of `text` into the
+/// UTF-16 code-unit column the editor counts. Returns `None` when the
+/// line or column does not resolve.
+pub fn utf8_character_to_utf16_character(
+    text: &str,
+    line: usize,
+    character_utf8: usize,
+) -> Option<usize> {
+    let content = line_text(text, line)?;
+    utf8_byte_to_utf16_offset(content, character_utf8)
+}
+
 /// Convert a UTF-8 byte offset within `line` to a UTF-16 code-unit offset.
 /// `line` must not carry its line terminator, and `byte_offset` must land
 /// on a character boundary.
@@ -80,6 +134,28 @@ mod tests {
         assert_eq!(utf16_offset_to_utf8_byte(line, 2), Some(6));
         assert_eq!(utf8_byte_to_utf16_offset(line, 6), Some(2));
         assert_eq!(utf8_byte_to_utf16_offset(line, 7), Some(3));
+    }
+
+    #[test]
+    fn line_text_handles_lf_crlf_and_trailing_line() {
+        let text = "one\r\ntwo\nthree\n";
+        assert_eq!(line_text(text, 0), Some("one"));
+        assert_eq!(line_text(text, 1), Some("two"));
+        assert_eq!(line_text(text, 2), Some("three"));
+        assert_eq!(line_text(text, 3), Some(""));
+        assert_eq!(line_text(text, 4), None);
+    }
+
+    #[test]
+    fn utf8_negotiation_columns_convert_on_document_lines() {
+        // Line 1 is "a😀b": UTF-16 'b' at 3, UTF-8 byte column 5.
+        let text = "first\na😀b";
+        assert_eq!(utf16_character_to_utf8_character(text, 1, 3), Some(5));
+        assert_eq!(utf16_character_to_utf8_character(text, 1, 4), Some(6));
+        assert_eq!(utf8_character_to_utf16_character(text, 1, 5), Some(3));
+        assert_eq!(utf8_character_to_utf16_character(text, 1, 6), Some(4));
+        assert_eq!(utf16_character_to_utf8_character(text, 9, 0), None);
+        assert_eq!(utf8_character_to_utf16_character(text, 1, 2), None);
     }
 
     #[test]

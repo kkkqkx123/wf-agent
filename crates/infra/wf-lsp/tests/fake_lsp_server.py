@@ -74,6 +74,31 @@ def main():
                     }],
                 },
             })
+        elif method == "textDocument/completion" and msg_id is not None:
+            write_message(out, {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "result": {
+                    "isIncomplete": False,
+                    "items": [{
+                        "label": "fake_completion",
+                        "kind": 3,
+                        "detail": "unresolved detail",
+                    }],
+                },
+            })
+        elif method == "completionItem/resolve" and msg_id is not None:
+            resolved = dict(params)
+            resolved["detail"] = "resolved detail"
+            resolved["documentation"] = {
+                "kind": "markdown",
+                "value": "resolved documentation",
+            }
+            write_message(out, {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "result": resolved,
+            })
         elif method == "textDocument/hover" and msg_id is not None:
             write_message(out, {
                 "jsonrpc": "2.0",

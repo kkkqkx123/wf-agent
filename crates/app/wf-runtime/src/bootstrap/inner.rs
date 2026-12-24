@@ -236,12 +236,10 @@ impl Runtime {
             );
         }
 
-        // LSP sessions spawn lazily per trusted workspace; bootstrap
-        // only hands the manager its settings directory.
-        init_lsp(&config.lsp);
-
         // Shared event bus: shell event bridge depends on it, so it is
-        // created before the tool registry.
+        // created before the tool registry. The LSP manager receives
+        // it (plus its settings dir and reaper) once the runtime
+        // struct exists, below.
         let event_bus = Arc::new(EventBus::new(config.event_bus_capacity.unwrap_or(1024)));
         // Shared typed signal bus: internal workflow/agent control signals
         // (stop/pause/resume/skip, async results) replace the `__`-prefixed
@@ -898,6 +896,7 @@ impl Runtime {
             checkpoint_event_bridge_handle,
             gc_timer_handle,
             retention_timer_handle: None,
+            lsp_reaper_handle: None,
             code_context_sidecar,
             code_context_service: Some(code_context),
             computer_readiness,
@@ -915,6 +914,10 @@ impl Runtime {
         runtime.attach_rag_capabilities(&config.rag)?;
         runtime.retention_timer_handle =
             crate::retention::spawn_retention_timer(runtime.api_context_arc(), retention);
+        // LSP sessions spawn lazily per trusted workspace; bootstrap
+        // hands the manager its settings directory, event bus and
+        // session budget, and starts the idle reaper.
+        runtime.lsp_reaper_handle = init_lsp(&config.lsp, runtime.event_bus.clone());
         // Overlay API-managed LLM profiles (and the API-chosen default)
         // over the file-layer registrations so runtime profile edits
         // survive restarts. Failure here must not block startup: file

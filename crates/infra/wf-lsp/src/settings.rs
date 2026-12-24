@@ -82,6 +82,10 @@ mod tests {
             root_markers: vec!["Cargo.toml".to_string()],
             connect_timeout_secs: 30,
             enabled: true,
+            position_encodings: vec!["utf-16".to_string()],
+            sandbox_profile: None,
+            idle_timeout_secs: None,
+            max_diagnostics_per_uri: 500,
         }
     }
 

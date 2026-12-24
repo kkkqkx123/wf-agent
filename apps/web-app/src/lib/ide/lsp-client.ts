@@ -4,13 +4,58 @@ import {
 	fetchLspConnectTicket,
 	type LspSessionInfo,
 } from '#lib/services/lsp';
-import { wfUriForRelPath } from './lsp-uri';
+import { parentDirOf, rootRelForSession, wfUriForRelPath } from './lsp-uri';
+
+/**
+ * Semantic token legend shared by the initialize capabilities and
+ * the Monaco semantic-tokens provider, so both sides agree on the
+ * type/modifier indices the server encodes.
+ */
+export const SEMANTIC_TOKEN_TYPES: readonly string[] = [
+	'namespace',
+	'type',
+	'class',
+	'enum',
+	'interface',
+	'struct',
+	'typeParameter',
+	'parameter',
+	'variable',
+	'property',
+	'enumMember',
+	'event',
+	'function',
+	'method',
+	'macro',
+	'keyword',
+	'modifier',
+	'comment',
+	'string',
+	'number',
+	'regexp',
+	'operator',
+	'decorator',
+];
+
+export const SEMANTIC_TOKEN_MODIFIERS: readonly string[] = [
+	'declaration',
+	'definition',
+	'readonly',
+	'static',
+	'deprecated',
+	'abstract',
+	'async',
+	'modification',
+	'documentation',
+	'defaultLibrary',
+];
 
 /**
  * Hand-rolled JSON-RPC client over the LSP session websocket.
  *
- * One client exists per (connection, language). It owns the session
- * REST handshake and the websocket, forwards requests/notifications,
+ * One client exists per pooled backend session (resolved per file,
+ * so nested roots each get their own). It owns the session REST
+ * handshake and the websocket, forwards requests/notifications,
  * answers server-to-client requests with registered handlers (plus
  * protocol defaults), and tracks open documents so edits can be sent
  * incrementally. It deliberately avoids a general language-client
@@ -55,9 +100,10 @@ export class LspClient {
 	private readonly docTexts = new Map<string, string>();
 	private readonly openDocs = new Set<string>();
 
-	constructor(conn: string, languageId: string) {
+	constructor(conn: string, languageId: string, session?: LspSessionInfo | null) {
 		this.conn = conn;
 		this.languageId = languageId;
+		this.session = session ?? null;
 		this.readyPromise = new Promise<boolean>((resolve) => {
 			this.readyResolve = resolve;
 		});
@@ -90,6 +136,11 @@ export class LspClient {
 
 	sessionInfo(): LspSessionInfo | null {
 		return this.session;
+	}
+
+	/** Workspace-relative session root once known ('' = connection root). */
+	rootRel(): string | null {
+		return this.session ? rootRelForSession(this.conn, this.session.root) : null;
 	}
 
 	onReconnect(callback: () => void): () => void {
@@ -226,6 +277,34 @@ export class LspClient {
 						},
 					},
 					rename: { prepareSupport: false },
+					codeAction: {
+						codeActionLiteralSupport: {
+							codeActionKind: {
+								valueSet: [
+									'',
+									'quickfix',
+									'refactor',
+									'refactor.extract',
+									'refactor.inline',
+									'refactor.rewrite',
+									'source',
+									'source.organizeImports',
+									'source.fixAll',
+								],
+							},
+						},
+						dataSupport: true,
+						isPreferredSupport: true,
+						resolveSupport: { properties: ['edit'] },
+					},
+					semanticTokens: {
+						multilineTokenSupport: true,
+						requests: { range: true, full: true, fullDelta: false },
+						tokenTypes: [...SEMANTIC_TOKEN_TYPES],
+						tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
+						formats: ['relative'],
+					},
+					inlayHint: { resolveSupport: { properties: ['label'] } },
 				},
 				workspace: {
 					applyEdit: true,
@@ -449,31 +528,80 @@ export class LspClient {
 	}
 }
 
-const clients = new Map<string, LspClient>();
+// Client identity follows the pooled backend session, not the
+// (connection, language) pair: a polyglot checkout hosts one server
+// per resolved root (Cargo workspace vs package root), and nested
+// projects each need their own. Resolution therefore asks the
+// backend to ensure a session for the concrete file first (cheap and
+// pooled server-side), then reuses the websocket client bound to
+// that session id. Directory-level caches keep repeat lookups sync.
+const clientsBySession = new Map<string, LspClient>();
+const clientByDir = new Map<string, LspClient>();
+const pendingByDir = new Map<string, Promise<LspClient | null>>();
 
-function clientKey(conn: string, languageId: string): string {
-	return `${conn}\n${languageId}`;
+function dirKey(conn: string, languageId: string, relPath: string): string {
+	return `${conn}\n${languageId}\n${parentDirOf(relPath)}`;
 }
 
-/** Return the shared client for a connection+language, starting its
- * connection attempt on first use. */
-export function getOrCreateLspClient(
+/**
+ * Resolve the shared client for one file: ensure its pooled backend
+ * session (root resolved server-side from the path), reuse or create
+ * the client bound to that session, and start its connection.
+ * Returns null when the backend has no server for the language or
+ * the workspace is untrusted.
+ */
+export async function resolveLspClient(
 	conn: string,
 	languageId: string,
-	pathHint?: string,
-): LspClient {
-	const key = clientKey(conn, languageId);
-	let client = clients.get(key);
-	if (!client) {
-		client = new LspClient(conn, languageId);
-		clients.set(key, client);
+	relPath: string,
+): Promise<LspClient | null> {
+	const key = dirKey(conn, languageId, relPath);
+	const resolved = clientByDir.get(key);
+	if (resolved) return resolved;
+	const pending = pendingByDir.get(key);
+	if (pending) return pending;
+	const promise = (async (): Promise<LspClient | null> => {
+		let session: LspSessionInfo;
+		try {
+			session = await createLspSession({ languageId, path: relPath }, conn || undefined);
+		} catch {
+			return null;
+		}
+		let client = clientsBySession.get(session.id);
+		if (!client) {
+			client = new LspClient(conn, languageId, session);
+			clientsBySession.set(session.id, client);
+		}
+		clientByDir.set(key, client);
+		void client.connect(relPath);
+		return client;
+		})();
+	pendingByDir.set(key, promise);
+	try {
+		return await promise;
+	} finally {
+		pendingByDir.delete(key);
 	}
-	void client.connect(pathHint);
-	return client;
 }
 
-export function findLspClient(conn: string, languageId: string): LspClient | undefined {
-	return clients.get(clientKey(conn, languageId));
+/**
+ * Synchronous lookup for provider callbacks. With a path, returns
+ * the client already resolved for that file's directory; without,
+ * the first client of the connection+language. Providers treat a
+ * miss as "not ready yet" and stay silent.
+ */
+export function findLspClient(
+	conn: string,
+	languageId: string,
+	relPath?: string,
+): LspClient | undefined {
+	if (relPath !== undefined) {
+		return clientByDir.get(dirKey(conn, languageId, relPath));
+	}
+	for (const client of clientsBySession.values()) {
+		if (client.conn === conn && client.languageId === languageId) return client;
+	}
+	return undefined;
 }
 
 /** Visit every client of one connection (used for document-close). */
@@ -481,7 +609,7 @@ export function forEachLspClientOfConn(
 	conn: string,
 	visit: (client: LspClient) => void,
 ): void {
-	for (const client of clients.values()) {
+	for (const client of clientsBySession.values()) {
 		if (client.conn === conn) visit(client);
 	}
 }

@@ -25,7 +25,9 @@ use tokio::sync::{broadcast, oneshot, Mutex as TokioMutex, RwLock as TokioRwLock
 use crate::error::{LspError, LspResult};
 use crate::framing;
 use crate::jsonrpc::{self, Message, RequestId};
-use crate::process::{spawn_server_process, terminate_spawned, SpawnedServerProcess};
+use crate::process::{
+    spawn_server_process, terminate_spawned, SandboxHook, SpawnedServerProcess,
+};
 
 /// Answers one server-to-client request. The application layer registers
 /// the handler that forwards to the attached frontend client.
@@ -40,6 +42,11 @@ const NOTIFICATION_CAPACITY: usize = 256;
 
 /// Default bound for one request round trip before `$/cancelRequest`.
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Hard cap on concurrently in-flight requests. Editors legitimately
+/// overlap hover/completion/definition calls, but an unbounded pending
+/// map lets a wedged server accumulate waiters forever.
+pub const MAX_PENDING_REQUESTS: usize = 256;
 
 type PendingMap = DashMap<String, oneshot::Sender<LspResult<Value>>>;
 
@@ -65,8 +72,10 @@ impl LspConnection {
         args: &[String],
         env: &HashMap<String, String>,
         cwd: &Path,
+        sandbox_hook: Option<SandboxHook>,
     ) -> LspResult<Arc<Self>> {
-        let mut spawned = spawn_server_process(command, args, env, Some(cwd)).await?;
+        let mut spawned =
+            spawn_server_process(command, args, env, Some(cwd), sandbox_hook.as_ref()).await?;
         let stdin = spawned
             .stdin
             .take()
@@ -201,6 +210,12 @@ impl LspConnection {
         if self.exited.load(Ordering::SeqCst) {
             return Err(LspError::connection(format!(
                 "language server already exited; cannot send {method}"
+            )));
+        }
+        if self.pending.len() >= MAX_PENDING_REQUESTS {
+            return Err(LspError::CapabilityUnavailable(format!(
+                "too many in-flight language server requests (cap {MAX_PENDING_REQUESTS}); \
+                 cannot send {method}"
             )));
         }
         let raw_id = self.next_id.fetch_add(1, Ordering::SeqCst);

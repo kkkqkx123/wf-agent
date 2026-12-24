@@ -109,6 +109,35 @@ export async function restartLspSession(
 	return envelopeData(data) as LspSessionInfo;
 }
 
+export interface LspServerProbeInfo {
+	server_id: string;
+	command: string;
+	found: boolean;
+	resolved?: string;
+	enabled: boolean;
+}
+
+export interface LspStatusInfo {
+	servers: LspServerProbeInfo[];
+	sessions: LspSessionInfo[];
+}
+
+/**
+ * Health view: which configured language-server binaries exist on
+ * the connected host right now, plus live sessions. A missing binary
+ * explains later session failures on remote deployments.
+ */
+export async function getLspStatus(directory?: string): Promise<LspStatusInfo | null> {
+	const { data, error, status } = await request('GET', '/api/v1/lsp/status', {
+		directory: directory || undefined,
+	});
+	if (error !== undefined || status >= 400) {
+		return null;
+	}
+	const rows = envelopeData(data) as LspStatusInfo | null;
+	return rows && Array.isArray(rows.servers) ? rows : null;
+}
+
 /**
  * Fetch a single-use connect ticket for the session websocket. The
  * persistent API key travels in headers, never in the websocket URL.

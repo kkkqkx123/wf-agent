@@ -9,8 +9,9 @@
 //! snapshot, and forwarding of server-to-client requests to the one
 //! attached IDE client.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,10 +25,14 @@ use wf_lsp::diagnostics::{parse_publish, DiagnosticEntry, DiagnosticsStore};
 use wf_lsp::document::DocumentRegistry;
 use wf_lsp::error::LspError;
 use wf_lsp::jsonrpc::RequestId;
-use wf_lsp::servers::{language_id_for_path, resolve_server, ServerConfig};
+use wf_lsp::servers::{
+    language_id_for_path, probe_servers, resolve_server, ServerConfig, ServerProbe,
+};
 use wf_lsp::settings::{load_and_merge, LspSettings};
 
+use super::encoding;
 use super::uri;
+use super::watch::RootWatcher;
 use crate::infra::error::ApiErrorCategory;
 use crate::ApiError;
 
@@ -101,6 +106,14 @@ pub struct LspSessionInfo {
     pub pid: Option<u32>,
 }
 
+/// Aggregate status for health surfaces: every configured server's
+/// binary probe plus every live pooled session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LspStatusView {
+    pub servers: Vec<ServerProbe>,
+    pub sessions: Vec<LspSessionInfo>,
+}
+
 #[derive(Debug, Clone)]
 pub struct EnsureLspSession {
     pub project_id: String,
@@ -144,11 +157,67 @@ struct LspSession {
     next_client_id: AtomicI64,
     pump_task: TokioMutex<Option<tokio::task::JoinHandle<()>>>,
     last_activity: AtomicI64,
+    /// Encoding negotiated at initialize (`utf-16` until a utf-8
+    /// negotiation is recorded). Translation only activates for utf-8.
+    negotiated_encoding: std::sync::Mutex<String>,
+    /// Filesystem watcher for this session root, when started.
+    file_watcher: TokioMutex<Option<RootWatcher>>,
+    /// Shared event bus sink, refreshed at every spawn from the
+    /// manager's configured bus.
+    event_bus: std::sync::RwLock<Option<Arc<wf_core::EventBus>>>,
 }
 
 impl LspSession {
     fn touch(&self) {
         self.last_activity.store(now(), Ordering::Relaxed);
+    }
+
+    fn is_utf8(&self) -> bool {
+        match self.negotiated_encoding.lock() {
+            Ok(guard) => guard.as_str() == "utf-8",
+            Err(poisoned) => poisoned.into_inner().as_str() == "utf-8",
+        }
+    }
+
+    fn set_negotiated_encoding(&self, encoding: &str) {
+        let mut guard = match self.negotiated_encoding.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = encoding.to_string();
+    }
+
+    /// Publish one lifecycle/diagnostics transition on the shared bus
+    /// when a bus was injected at bootstrap. Observable only: a
+    /// missing or failing bus never affects session behavior.
+    fn publish_event(
+        &self,
+        event_type: wf_types::events::EventType,
+        event_name: &str,
+        mut metadata: HashMap<String, Value>,
+    ) {
+        let bus = match self.event_bus.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        let Some(bus) = bus else { return };
+        metadata.insert("session_id".to_string(), json!(self.id));
+        metadata.insert("server_id".to_string(), json!(self.server_id));
+        metadata.insert("language_id".to_string(), json!(self.language_id));
+        metadata.insert(
+            "root".to_string(),
+            json!(self.root.to_string_lossy().into_owned()),
+        );
+        let _ = bus.publish(wf_types::events::BaseEvent {
+            id: wf_types::Id::new(),
+            r#type: event_type,
+            timestamp: now(),
+            workflow_id: None,
+            execution_id: None,
+            agent_loop_id: None,
+            event_name: Some(event_name.to_string()),
+            metadata: Some(metadata),
+        });
     }
 
     fn info(&self) -> LspSessionInfo {
@@ -176,6 +245,27 @@ impl LspSession {
         }
     }
 
+    /// Forward one watched-files batch to this session's server.
+    /// Paths arrive browser-facing (`wf://`) from the watcher.
+    async fn notify_watched_files(
+        &self,
+        changes: &[(String, u32)],
+    ) -> LspApiResult<()> {
+        self.touch();
+        let connection = self.connection().await?;
+        let params = json!({
+            "changes": changes
+                .iter()
+                .map(|(uri, kind)| json!({"uri": uri, "type": kind}))
+                .collect::<Vec<_>>()
+        });
+        let rewritten = uri::rewrite_to_server(&params, &self.root);
+        connection
+            .notify("workspace/didChangeWatchedFiles", &rewritten)
+            .await
+            .map_err(LspApiError::from)
+    }
+
     async fn connection(&self) -> LspApiResult<Arc<LspConnection>> {
         let guard = self.connection.lock().await;
         guard.clone().ok_or_else(|| {
@@ -191,10 +281,36 @@ pub struct LspManager {
     sessions: DashMap<String, Arc<LspSession>>,
     by_key: DashMap<SessionKey, String>,
     settings_dir: std::sync::RwLock<Option<PathBuf>>,
+    event_bus: std::sync::RwLock<Option<Arc<wf_core::EventBus>>>,
+    /// Global live-session budget; zero means unlimited.
+    max_sessions: AtomicUsize,
 }
 
 const CLIENT_NOTIFICATION_CAPACITY: usize = 256;
 const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Build the spawn-time sandbox hook for a server entry. Only the
+/// built-in language-server profile name is recognized; unknown names
+/// warn and spawn unsandboxed (the environment allowlist still
+/// applies), matching the pre-profile behavior.
+fn sandbox_hook_for(
+    config: &ServerConfig,
+) -> Option<wf_lsp::process::SandboxHook> {
+    match config.sandbox_profile.as_deref() {
+        None => None,
+        Some(wf_sandbox::lsp_profile::LSP_PROFILE_NAME) => Some(Arc::new(|cmd, cwd| {
+            wf_sandbox::lsp_profile::apply_lsp_profile(cmd, cwd)
+        })),
+        Some(other) => {
+            tracing::warn!(
+                server = %config.id,
+                profile = %other,
+                "unknown LSP sandbox profile; spawning without sandbox"
+            );
+            None
+        }
+    }
+}
 
 impl Default for LspManager {
     fn default() -> Self {
@@ -208,6 +324,8 @@ impl LspManager {
             sessions: DashMap::new(),
             by_key: DashMap::new(),
             settings_dir: std::sync::RwLock::new(None),
+            event_bus: std::sync::RwLock::new(None),
+            max_sessions: AtomicUsize::new(0),
         }
     }
 
@@ -219,6 +337,29 @@ impl LspManager {
             Ok(mut guard) => *guard = dir,
             Err(poisoned) => *poisoned.into_inner() = dir,
         }
+    }
+
+    /// Inject the shared event bus used for lifecycle and diagnostics
+    /// transitions. Called once at bootstrap; sessions pick the bus
+    /// up at spawn time.
+    pub fn set_event_bus(&self, bus: Option<Arc<wf_core::EventBus>>) {
+        match self.event_bus.write() {
+            Ok(mut guard) => *guard = bus,
+            Err(poisoned) => *poisoned.into_inner() = bus,
+        }
+    }
+
+    fn event_bus(&self) -> Option<Arc<wf_core::EventBus>> {
+        match self.event_bus.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// Cap the number of live pooled sessions (zero = unlimited).
+    /// Enforced when creating a new session; pooled hits are exempt.
+    pub fn set_max_sessions(&self, max: usize) {
+        self.max_sessions.store(max, Ordering::SeqCst);
     }
 
     fn settings_for(&self, project_root: &Path) -> LspSettings {
@@ -291,6 +432,12 @@ impl LspManager {
             self.by_key.remove(&key);
         }
 
+        let budget = self.max_sessions.load(Ordering::SeqCst);
+        if budget > 0 && self.sessions.len() >= budget {
+            return Err(LspApiError::Conflict(format!(
+                "LSP session budget exceeded: {budget} sessions already running"
+            )));
+        }
         let id = format!("lsp-{}", wf_common::generate_id());
         let (client_notifications, _) = broadcast::channel(CLIENT_NOTIFICATION_CAPACITY);
         let session = Arc::new(LspSession {
@@ -304,13 +451,16 @@ impl LspManager {
             init_params: TokioMutex::new(None),
             init_result: TokioMutex::new(None),
             documents: DocumentRegistry::new(),
-            diagnostics: DiagnosticsStore::new(),
+            diagnostics: DiagnosticsStore::with_limit(config.max_diagnostics_per_uri),
             client_notifications,
             client_sink: TokioMutex::new(None),
             pending_client: DashMap::new(),
             next_client_id: AtomicI64::new(1),
             pump_task: TokioMutex::new(None),
             last_activity: AtomicI64::new(now()),
+            negotiated_encoding: std::sync::Mutex::new("utf-16".to_string()),
+            file_watcher: TokioMutex::new(None),
+            event_bus: std::sync::RwLock::new(None),
         });
         self.by_key.insert(key, id.clone());
         self.sessions.insert(id, Arc::clone(&session));
@@ -327,12 +477,22 @@ impl LspManager {
         if let Some(task) = session.pump_task.lock().await.take() {
             task.abort();
         }
+        // Dropping the previous watcher unregisters the native watch
+        // and aborts its debounce task before a new one starts.
+        let _ = session.file_watcher.lock().await.take();
         session.diagnostics.clear_all();
+        session.set_negotiated_encoding("utf-16");
+        match session.event_bus.write() {
+            Ok(mut guard) => *guard = self.event_bus(),
+            Err(poisoned) => *poisoned.into_inner() = self.event_bus(),
+        }
+        let sandbox_hook = sandbox_hook_for(&session.config);
         let connection = LspConnection::start(
             &session.config.command,
             &session.config.args,
             &session.config.env,
             &session.root,
+            sandbox_hook,
         )
         .await
         .map_err(LspApiError::from)?;
@@ -365,6 +525,36 @@ impl LspManager {
             }
         });
         *session.pump_task.lock().await = Some(task);
+
+        // Watch the session root for external edits (agent writes, VCS
+        // operations) that the editor never reports. Failure to watch
+        // degrades to the pre-existing stale-diagnostics behavior.
+        let watched_session = Arc::clone(session);
+        let watched_root = session.root.clone();
+        match RootWatcher::start(&watched_root, move |changes| {
+            let watched_session = Arc::clone(&watched_session);
+            tokio::spawn(async move {
+                if let Err(err) = watched_session.notify_watched_files(&changes).await {
+                    tracing::debug!(error = %err, "LSP watched-files notification failed");
+                }
+            });
+        }) {
+            Ok(watcher) => {
+                *session.file_watcher.lock().await = Some(watcher);
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, root = %watched_root.display(), "LSP file watcher unavailable");
+            }
+        }
+        let mut metadata = HashMap::new();
+        if let Some(pid) = connection.pid() {
+            metadata.insert("pid".to_string(), json!(pid));
+        }
+        session.publish_event(
+            wf_types::events::EventType::LspServerStarted,
+            "lsp.server_started",
+            metadata,
+        );
         Ok(())
     }
 
@@ -380,12 +570,20 @@ impl LspManager {
         }
         let connection = session.connection().await?;
         let mut params = uri::rewrite_to_server(&client_params, &session.root);
-        uri::force_utf16_capabilities(&mut params);
+        uri::apply_position_encodings(&mut params, &session.config.offered_position_encodings());
         let timeout = Duration::from_secs(session.config.connect_timeout_secs.max(1));
         let result = connection
             .initialize(&params, timeout)
             .await
             .map_err(LspApiError::from)?;
+        session.set_negotiated_encoding(&connection.position_encoding());
+        if session.is_utf8() {
+            tracing::info!(
+                session = %session.id,
+                server = %session.server_id,
+                "language server negotiated utf-8 positions; bridge translation active"
+            );
+        }
         *session.init_params.lock().await = Some(client_params);
         *session.init_result.lock().await = Some(result.clone());
         session.initialized.store(true, Ordering::SeqCst);
@@ -418,12 +616,30 @@ impl LspManager {
         let session = self.session(session_id)?;
         session.touch();
         let connection = session.connection().await?;
-        let rewritten = uri::rewrite_to_server(params, &session.root);
+        let utf8 = session.is_utf8();
+        let request_uri = encoding::document_uri_of(params);
+        let outgoing = if utf8 {
+            let documents = &session.documents;
+            encoding::translate_to_server(params, &|uri: &str| documents.text_of(uri))
+        } else {
+            params.clone()
+        };
+        let rewritten = uri::rewrite_to_server(&outgoing, &session.root);
         let result = connection
             .request(method, &rewritten, DEFAULT_REQUEST_TIMEOUT)
             .await
             .map_err(LspApiError::from)?;
-        Ok(uri::rewrite_to_client(&result, &session.root))
+        let client_result = uri::rewrite_to_client(&result, &session.root);
+        if utf8 {
+            let documents = &session.documents;
+            Ok(encoding::translate_to_client(
+                &client_result,
+                request_uri.as_deref(),
+                &|uri: &str| documents.text_of(uri),
+            ))
+        } else {
+            Ok(client_result)
+        }
     }
 
     /// Forward one client notification, tracking document state for
@@ -432,8 +648,34 @@ impl LspManager {
         let session = self.session(session_id)?;
         session.touch();
         let connection = session.connection().await?;
+        let utf8 = session.is_utf8();
+        // Incremental ranges refer to the pre-change text; capture it
+        // before tracking applies the edit. Only needed for utf-8
+        // sessions, where the outgoing copy must be recolumned.
+        let pre_change_uri = encoding::document_uri_of(params);
+        let pre_change_text = if utf8 && method == "textDocument/didChange" {
+            pre_change_uri
+                .as_deref()
+                .and_then(|uri| session.documents.text_of(uri))
+        } else {
+            None
+        };
         self.track_document(&session, method, params);
-        let rewritten = uri::rewrite_to_server(params, &session.root);
+        let outgoing = if utf8 {
+            let documents = &session.documents;
+            let pre_uri = pre_change_uri.as_deref();
+            let pre_text = &pre_change_text;
+            encoding::translate_to_server(params, &|uri: &str| {
+                if Some(uri) == pre_uri {
+                    pre_text.clone()
+                } else {
+                    documents.text_of(uri)
+                }
+            })
+        } else {
+            params.clone()
+        };
+        let rewritten = uri::rewrite_to_server(&outgoing, &session.root);
         connection
             .notify(method, &rewritten)
             .await
@@ -493,15 +735,27 @@ impl LspManager {
         session_id: &str,
         changes: &[(String, u32)],
     ) -> LspApiResult<()> {
-        self.session(session_id)?;
-        let params = json!({
-            "changes": changes
-                .iter()
-                .map(|(uri, kind)| json!({"uri": uri, "type": kind}))
-                .collect::<Vec<_>>()
-        });
-        self.notify(session_id, "workspace/didChangeWatchedFiles", &params)
-            .await
+        self.session(session_id)?.notify_watched_files(changes).await
+    }
+
+    /// Aggregate health view: binary probes for the effective server
+    /// table serving `project_root` (global settings only when `None`)
+    /// plus every live pooled session.
+    pub fn status_view(&self, project_root: Option<&Path>) -> LspStatusView {
+        let settings = match project_root {
+            Some(root) => self.settings_for(root),
+            None => {
+                let dir = match self.settings_dir.read() {
+                    Ok(guard) => guard.clone(),
+                    Err(poisoned) => poisoned.into_inner().clone(),
+                };
+                load_and_merge(dir.as_deref(), None)
+            }
+        };
+        LspStatusView {
+            servers: probe_servers(&settings),
+            sessions: self.list(),
+        }
     }
 
     /// Subscribe to client-facing notifications for a session.
@@ -577,12 +831,22 @@ impl LspManager {
     pub async fn shutdown_session(&self, session_id: &str) {
         if let Some((_, session)) = self.sessions.remove(session_id) {
             self.by_key.retain(|_, id| *id != session_id);
+            // Stop watching first so the final edits of the dying
+            // server session are not reported to a closing process.
+            let _ = session.file_watcher.lock().await.take();
             if let Some(task) = session.pump_task.lock().await.take() {
                 task.abort();
             }
             if let Some(connection) = session.connection.lock().await.take() {
                 connection.shutdown(DEFAULT_REQUEST_TIMEOUT).await;
             }
+            let mut metadata = HashMap::new();
+            metadata.insert("reason".to_string(), json!("shutdown"));
+            session.publish_event(
+                wf_types::events::EventType::LspServerExited,
+                "lsp.server_exited",
+                metadata,
+            );
         }
     }
 
@@ -599,12 +863,25 @@ impl LspManager {
     /// Drop sessions idle past the horizon with no client attached.
     /// Returns how many were reaped; the caller owns pacing.
     pub async fn sweep_idle(&self, idle_timeout: Duration) -> usize {
-        let horizon = now() - idle_timeout.as_millis() as i64;
+        let now_ms = now();
         let mut victims: Vec<String> = Vec::new();
         for entry in self.sessions.iter() {
             let session = entry.value();
+            // Per-server idle horizons refine the caller's default.
+            let effective = session
+                .config
+                .idle_timeout_secs
+                .map(Duration::from_secs)
+                .unwrap_or(idle_timeout);
+            let horizon = now_ms - effective.as_millis() as i64;
             let idle = session.last_activity.load(Ordering::Relaxed) < horizon;
-            let attached = matches!(session.client_sink.try_lock(), Ok(g) if g.is_some());
+            // A contended sink lock means an attach/detach is in
+            // flight: treat it as attached rather than risk reaping a
+            // session a client is adopting right now.
+            let attached = match session.client_sink.try_lock() {
+                Ok(guard) => guard.is_some(),
+                Err(_) => true,
+            };
             if idle && !attached {
                 victims.push(entry.key().clone());
             }
@@ -625,18 +902,58 @@ pub fn global_manager() -> &'static LspManager {
 impl LspSession {
     /// One notification from the server: fold diagnostics into the
     /// snapshot, rewrite URIs, and broadcast to attached clients.
+    /// On utf-8 sessions positions are converted back to the editor's
+    /// UTF-16 columns before storing or broadcasting, so snapshots
+    /// and pushes share one encoding.
     fn handle_server_notification(&self, message: &Value, root: &Path) {
         let rewritten = uri::rewrite_to_client(message, root);
-        if rewritten.get("method").and_then(Value::as_str)
-            == Some("textDocument/publishDiagnostics")
-        {
-            if let Some(params) = rewritten.get("params") {
-                let (doc_uri, version, entries) = parse_publish(params);
-                let current = self.documents.version_of(&doc_uri);
-                self.diagnostics.apply(&doc_uri, version, entries, current);
+        let method_name = rewritten
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let message = if self.is_utf8() {
+            let documents = &self.documents;
+            encoding::translate_to_client(
+                &rewritten,
+                None,
+                &|uri: &str| documents.text_of(uri),
+            )
+        } else {
+            rewritten
+        };
+        match method_name.as_deref() {
+            Some("wf-lsp/serverExited") => {
+                let mut metadata = HashMap::new();
+                metadata.insert("reason".to_string(), json!("process_exited"));
+                self.publish_event(
+                    wf_types::events::EventType::LspServerExited,
+                    "lsp.server_exited",
+                    metadata,
+                );
             }
+            Some("textDocument/publishDiagnostics") => {
+                if let Some(params) = message.get("params") {
+                    let (doc_uri, version, entries) = parse_publish(params);
+                    let count = entries.len();
+                    let current = self.documents.version_of(&doc_uri);
+                    if self
+                        .diagnostics
+                        .apply(&doc_uri, version, entries, current)
+                    {
+                        let mut metadata = HashMap::new();
+                        metadata.insert("uri".to_string(), json!(doc_uri));
+                        metadata.insert("count".to_string(), json!(count));
+                        self.publish_event(
+                            wf_types::events::EventType::LspDiagnosticsChanged,
+                            "lsp.diagnostics_changed",
+                            metadata,
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
-        let _ = self.client_notifications.send(rewritten);
+        let _ = self.client_notifications.send(message);
     }
 
     /// Forward one server-to-client request to the attached IDE client
@@ -662,6 +979,16 @@ impl LspSession {
         let (sender, receiver) = oneshot::channel();
         self.pending_client.insert(request_id.key(), sender);
         let rewritten = uri::rewrite_to_client(&params, &self.root);
+        let rewritten = if self.is_utf8() {
+            let documents = &self.documents;
+            encoding::translate_to_client(
+                &rewritten,
+                None,
+                &|uri: &str| documents.text_of(uri),
+            )
+        } else {
+            rewritten
+        };
         let message = json!({
             "jsonrpc": "2.0",
             "id": wire_id,
@@ -675,7 +1002,21 @@ impl LspSession {
             ));
         }
         match tokio::time::timeout(SERVER_REQUEST_TIMEOUT, receiver).await {
-            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Ok(value))) => {
+                if self.is_utf8() {
+                    let documents = &self.documents;
+                    Ok(encoding::translate_to_server(
+                        &value,
+                        &|uri: &str| {
+                            // Client answers carry browser-facing URIs
+                            // already; unknown documents pass through.
+                            documents.text_of(uri)
+                        },
+                    ))
+                } else {
+                    Ok(value)
+                }
+            }
             Ok(Ok(Err(api_err))) => Err(LspError::rpc(-32603, api_err.to_string(), None)),
             Ok(Err(_)) => {
                 self.pending_client.remove(&request_id.key());

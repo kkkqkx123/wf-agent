@@ -51,3 +51,24 @@ export function relPathFromWfUri(uri: string): string | null {
 export function isWfUri(uri: string): boolean {
 	return uri.startsWith(LSP_URI_PREFIX);
 }
+
+/** Parent directory of a workspace-relative path ('' at the root). */
+export function parentDirOf(relPath: string): string {
+	const idx = relPath.lastIndexOf('/');
+	return idx >= 0 ? relPath.slice(0, idx) : '';
+}
+
+/**
+ * Workspace-relative root of a pooled session, derived from the
+ * session's absolute server root and the connection directory.
+ * Returns the raw root when it does not sit under the connection
+ * (opaque but still a stable grouping key). '' means the connection
+ * directory itself is the session root.
+ */
+export function rootRelForSession(conn: string, root: string): string {
+	const base = conn.replace(/\/+$/, '');
+	if (!base || !root) return root;
+	if (root === base) return '';
+	if (root.startsWith(`${base}/`)) return root.slice(base.length + 1);
+	return root;
+}

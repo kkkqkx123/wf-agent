@@ -32,6 +32,8 @@ use crate::router::ApiState;
 pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/lsp/sessions", post(handle_create_lsp_session))
+        .route("/lsp/sessions", get(handle_list_lsp_sessions))
+        .route("/lsp/status", get(handle_lsp_status))
         .route("/lsp/sessions/{id}", get(handle_get_lsp_session))
         .route(
             "/lsp/sessions/{id}/diagnostics",
@@ -88,6 +90,34 @@ impl From<wf_api::lsp::LspSessionInfo> for LspSession {
             pid: view.pid,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct LspServerProbe {
+    pub server_id: String,
+    pub command: String,
+    pub found: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
+    pub enabled: bool,
+}
+
+impl From<wf_lsp::servers::ServerProbe> for LspServerProbe {
+    fn from(probe: wf_lsp::servers::ServerProbe) -> Self {
+        Self {
+            server_id: probe.server_id,
+            command: probe.command,
+            found: probe.found,
+            resolved: probe.resolved,
+            enabled: probe.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct LspStatus {
+    pub servers: Vec<LspServerProbe>,
+    pub sessions: Vec<LspSession>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -182,6 +212,32 @@ pub(crate) async fn handle_create_lsp_session(
         Ok(view) => ok(LspSession::from(view)).into_response(),
         Err(err) => error_response(err.into()),
     }
+}
+
+#[utoipa::path(get, path = "/api/v1/lsp/sessions", operation_id = "get_lsp_sessions", tag = "lsp", responses((status = 200, description = "All LSP sessions", body = crate::envelope::ApiEnvelope<Vec<LspSession>>)), security(("api_key" = [])))]
+pub(crate) async fn handle_list_lsp_sessions(
+    State(_state): State<ApiState>,
+) -> impl IntoResponse {
+    let sessions: Vec<LspSession> =
+        manager().list().into_iter().map(Into::into).collect();
+    ok(sessions).into_response()
+}
+
+/// Health view for remote deployments: which configured language
+/// servers have binaries on this host right now, plus live sessions.
+/// A missing binary here explains a later NotConfigured on ensure.
+#[utoipa::path(get, path = "/api/v1/lsp/status", operation_id = "get_lsp_status", tag = "lsp", responses((status = 200, description = "LSP server probes and sessions", body = crate::envelope::ApiEnvelope<LspStatus>)), security(("api_key" = [])))]
+pub(crate) async fn handle_lsp_status(
+    State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    let project_root = scope.as_ref().map(|s| s.project.clone());
+    let view = manager().status_view(project_root.as_deref());
+    ok(LspStatus {
+        servers: view.servers.into_iter().map(Into::into).collect(),
+        sessions: view.sessions.into_iter().map(Into::into).collect(),
+    })
+    .into_response()
 }
 
 #[utoipa::path(get, path = "/api/v1/lsp/sessions/{id}", operation_id = "get_lsp_session", tag = "lsp", params(IdPath), responses((status = 200, description = "LSP session", body = crate::envelope::ApiEnvelope<LspSession>)), security(("api_key" = [])))]

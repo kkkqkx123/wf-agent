@@ -343,7 +343,10 @@ pub fn probe_server(config: &ServerConfig) -> ServerProbe {
 
 /// Probe a whole effective server table (built-ins plus settings).
 pub fn probe_servers(settings: &LspSettings) -> Vec<ServerProbe> {
-    effective_servers(settings).iter().map(probe_server).collect()
+    effective_servers(settings)
+        .iter()
+        .map(probe_server)
+        .collect()
 }
 
 /// Resolve the server and workspace root for one opened file.
@@ -419,7 +422,10 @@ mod tests {
             Some(tool.clone())
         );
         assert_eq!(resolve_command(&tool.to_string_lossy(), None), Some(tool));
-        assert_eq!(resolve_command("definitely-missing-lsp-tool", Some(&path_var)), None);
+        assert_eq!(
+            resolve_command("definitely-missing-lsp-tool", Some(&path_var)),
+            None
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -71,10 +71,7 @@ impl BuiltinExecutor {
     }
 
     /// Attach the shared sandbox runtime for ACP host terminals.
-    pub fn with_sandbox(
-        mut self,
-        runtime: Option<Arc<wf_sandbox::SandboxRuntime>>,
-    ) -> Self {
+    pub fn with_sandbox(mut self, runtime: Option<Arc<wf_sandbox::SandboxRuntime>>) -> Self {
         self.sandbox = runtime;
         self
     }

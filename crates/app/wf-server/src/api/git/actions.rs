@@ -42,8 +42,10 @@ pub(crate) async fn handle_git_action(
             // touched paths, so clients invalidate only that shard; an
             // empty path set means the whole repository changed.
             if request.action.trim() != "refresh" {
-                let directory =
-                    outcome.directory.clone().or_else(|| scope_dir_string(&scope));
+                let directory = outcome
+                    .directory
+                    .clone()
+                    .or_else(|| scope_dir_string(&scope));
                 publish_git_changed(
                     &state.ctx,
                     request.action.trim(),

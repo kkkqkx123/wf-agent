@@ -22,8 +22,7 @@ use crate::error::{LspError, LspResult};
 /// it (for example a sandbox policy application); the hook receives
 /// the fully configured child command and the working directory.
 /// Returning an error aborts the spawn instead of running unhardened.
-pub type SandboxHook =
-    Arc<dyn Fn(&mut Command, &Path) -> Result<(), String> + Send + Sync>;
+pub type SandboxHook = Arc<dyn Fn(&mut Command, &Path) -> Result<(), String> + Send + Sync>;
 
 /// Bounded tail retained for failure diagnostics.
 pub const STDERR_TAIL_LIMIT: usize = 64 * 1024;
@@ -164,9 +163,8 @@ pub async fn spawn_server_process(
     }
     if let Some(hook) = sandbox_hook {
         let workdir = cwd.unwrap_or_else(|| Path::new("."));
-        hook(&mut cmd, workdir).map_err(|e| {
-            LspError::Process(format!("language server sandbox hook failed: {e}"))
-        })?;
+        hook(&mut cmd, workdir)
+            .map_err(|e| LspError::Process(format!("language server sandbox hook failed: {e}")))?;
     }
     let mut child = cmd.spawn().map_err(|e| {
         LspError::Process(format!("failed to spawn language server '{command}': {e}"))

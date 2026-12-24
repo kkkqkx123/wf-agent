@@ -18,7 +18,12 @@ impl QueuedPanel {
     /// filter text (no extra state). Changes whenever the
     /// rendered panel content can change.
     pub fn revision_key(&self) -> String {
-        format!("{}:{}:{}", self.list.len(), self.list.position_string(), self.filter.text())
+        format!(
+            "{}:{}:{}",
+            self.list.len(),
+            self.list.position_string(),
+            self.filter.text()
+        )
     }
 
     /// Rebuild the panel from the current queue contents.

@@ -178,7 +178,11 @@ fn user_email(root: &Path, timeout: u64) -> Option<String> {
     let start = ident.stdout.find('<')?;
     let end = ident.stdout[start..].find('>')? + start;
     let email = ident.stdout[start + 1..end].trim().to_string();
-    if email.is_empty() { None } else { Some(email) }
+    if email.is_empty() {
+        None
+    } else {
+        Some(email)
+    }
 }
 
 pub fn fingerprint(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Fingerprint> {
@@ -1664,7 +1668,11 @@ pub(crate) fn upstream_short(root: &Path, timeout: u64, branch: &str) -> Option<
     )
     .ok()?;
     let value = out.stdout.trim().to_string();
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1678,7 +1686,11 @@ pub(crate) struct PushTarget {
 fn config_first_value(root: &Path, timeout: u64, key: &str) -> Option<String> {
     let out = run_git(root, &["config", "--get", key], timeout).ok()?;
     let value = out.stdout.trim().to_string();
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 /// Resolve where a push of the target branch would go: an explicit

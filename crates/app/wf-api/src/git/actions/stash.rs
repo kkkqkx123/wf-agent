@@ -4,8 +4,8 @@ use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    ActionOutcome, ActionRequest, echo_of, finish, optional_bool_param, optional_param, param,
-    parse_paths_param, require_confirm,
+    echo_of, finish, optional_bool_param, optional_param, param, parse_paths_param,
+    require_confirm, ActionOutcome, ActionRequest,
 };
 
 pub fn handle(

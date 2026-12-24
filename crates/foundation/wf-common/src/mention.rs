@@ -239,10 +239,7 @@ fn parse_pasted_placeholder(rest: &str) -> Option<(&'static str, usize, usize)> 
         .bytes()
         .take_while(|b| b.is_ascii_digit())
         .count();
-    if line_digits == 0
-        || line_digits > 6
-        || tail[cursor..cursor + line_digits].starts_with('0')
-    {
+    if line_digits == 0 || line_digits > 6 || tail[cursor..cursor + line_digits].starts_with('0') {
         return None;
     }
     let lines: usize = tail[cursor..cursor + line_digits].parse().ok()?;

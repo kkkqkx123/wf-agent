@@ -256,12 +256,7 @@ pub fn apply_position_encodings(params: &mut Value, offered: &[String]) {
     {
         map.insert(
             "positionEncodings".to_string(),
-            Value::Array(
-                offered
-                    .iter()
-                    .map(|e| Value::String(e.clone()))
-                    .collect(),
-            ),
+            Value::Array(offered.iter().map(|e| Value::String(e.clone())).collect()),
         );
     }
 }

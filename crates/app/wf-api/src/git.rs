@@ -14,7 +14,7 @@ pub mod registry;
 pub mod runner;
 pub mod types;
 
-pub use actions::{ActionRequest, execute_action};
+pub use actions::{execute_action, ActionRequest};
 pub use config::{git_config, repo_root};
 pub use llm::suggest_commit_message;
 pub use parse::{
@@ -22,9 +22,9 @@ pub use parse::{
     parse_porcelain_v2_files, parse_stash_list, parse_tags,
 };
 pub use queries::{
-    CommitQuery, blame, branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged,
-    discover, file_entries, fingerprint, git_file, ignored_paths, line_counts, meta, push_preview,
-    reflog, refs_summary, remotes, stash_list, status, submodule_status, tags, worktrees,
+    blame, branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged, discover,
+    file_entries, fingerprint, git_file, ignored_paths, line_counts, meta, push_preview, reflog,
+    refs_summary, remotes, stash_list, status, submodule_status, tags, worktrees, CommitQuery,
 };
 pub use registry::{action_registry, registry_snapshot};
 pub use types::{

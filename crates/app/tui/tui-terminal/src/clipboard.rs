@@ -455,9 +455,15 @@ mod tests {
             image_mime_type(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]),
             Some("image/png")
         );
-        assert_eq!(image_mime_type(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(
+            image_mime_type(&[0xff, 0xd8, 0xff, 0xe0]),
+            Some("image/jpeg")
+        );
         assert_eq!(image_mime_type(b"GIF89a..."), Some("image/gif"));
-        assert_eq!(image_mime_type(b"RIFF\x10\x00\x00\x00WEBP"), Some("image/webp"));
+        assert_eq!(
+            image_mime_type(b"RIFF\x10\x00\x00\x00WEBP"),
+            Some("image/webp")
+        );
         assert_eq!(image_mime_type(b"not an image"), None);
     }
 

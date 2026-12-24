@@ -135,30 +135,30 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_trust_never_auto_approves_without_handler() {
-        let decider = acp_permission_decider(
-            Some(ToolApprovalOptions::balanced_defaults()),
-            None,
-        )
-        .expect("decider");
+        let decider = acp_permission_decider(Some(ToolApprovalOptions::balanced_defaults()), None)
+            .expect("decider");
         let decision = decider
-            .decide(&read_request(AcpSideEffectTrust::Unknown), CancellationToken::new())
+            .decide(
+                &read_request(AcpSideEffectTrust::Unknown),
+                CancellationToken::new(),
+            )
             .await;
         assert_eq!(decision, AcpPermissionDecision::Cancelled);
     }
 
     #[tokio::test]
     async fn client_mediated_trust_can_use_policy_approval() {
-        let decider = acp_permission_decider(
-            Some(ToolApprovalOptions::balanced_defaults()),
-            None,
-        )
-        .expect("decider");
+        let decider = acp_permission_decider(Some(ToolApprovalOptions::balanced_defaults()), None)
+            .expect("decider");
         let decision = decider
             .decide(
                 &read_request(AcpSideEffectTrust::ClientMediated),
                 CancellationToken::new(),
             )
             .await;
-        assert_eq!(decision, AcpPermissionDecision::Selected("allow_once".to_string()));
+        assert_eq!(
+            decision,
+            AcpPermissionDecision::Selected("allow_once".to_string())
+        );
     }
 }

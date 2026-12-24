@@ -25,7 +25,9 @@ pub fn init_lsp(
     manager.set_event_bus(Some(event_bus));
     manager.set_max_sessions(config.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS));
 
-    let idle_secs = config.idle_timeout_secs.unwrap_or(DEFAULT_IDLE_TIMEOUT_SECS);
+    let idle_secs = config
+        .idle_timeout_secs
+        .unwrap_or(DEFAULT_IDLE_TIMEOUT_SECS);
     if idle_secs == 0 {
         info!("LSP idle reaper disabled by configuration");
         return None;

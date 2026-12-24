@@ -25,9 +25,7 @@ use tokio::sync::{broadcast, oneshot, Mutex as TokioMutex, RwLock as TokioRwLock
 use crate::error::{LspError, LspResult};
 use crate::framing;
 use crate::jsonrpc::{self, Message, RequestId};
-use crate::process::{
-    spawn_server_process, terminate_spawned, SandboxHook, SpawnedServerProcess,
-};
+use crate::process::{spawn_server_process, terminate_spawned, SandboxHook, SpawnedServerProcess};
 
 /// Answers one server-to-client request. The application layer registers
 /// the handler that forwards to the attached frontend client.

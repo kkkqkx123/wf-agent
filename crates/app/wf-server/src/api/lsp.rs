@@ -215,11 +215,8 @@ pub(crate) async fn handle_create_lsp_session(
 }
 
 #[utoipa::path(get, path = "/api/v1/lsp/sessions", operation_id = "get_lsp_sessions", tag = "lsp", responses((status = 200, description = "All LSP sessions", body = crate::envelope::ApiEnvelope<Vec<LspSession>>)), security(("api_key" = [])))]
-pub(crate) async fn handle_list_lsp_sessions(
-    State(_state): State<ApiState>,
-) -> impl IntoResponse {
-    let sessions: Vec<LspSession> =
-        manager().list().into_iter().map(Into::into).collect();
+pub(crate) async fn handle_list_lsp_sessions(State(_state): State<ApiState>) -> impl IntoResponse {
+    let sessions: Vec<LspSession> = manager().list().into_iter().map(Into::into).collect();
     ok(sessions).into_response()
 }
 

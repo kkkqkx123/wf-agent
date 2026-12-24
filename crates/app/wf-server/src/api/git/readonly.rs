@@ -1,11 +1,11 @@
-use axum::Router;
 use axum::extract::{Extension, Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
+use axum::Router;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::directory::{DirectoryScope, scope_dir};
+use crate::directory::{scope_dir, DirectoryScope};
 use crate::envelope::{error_response, ok};
 use crate::router::ApiState;
 

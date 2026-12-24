@@ -49,10 +49,7 @@ pub fn is_ignored(rel: &Path) -> bool {
 /// Convert absolute changed paths into `(wf:// URI, LSP change type)`
 /// pairs relative to `root`, dropping ignored trees and duplicates
 /// (last type per path wins inside one batch).
-pub fn to_browser_changes(
-    root: &Path,
-    events: &[(PathBuf, u32)],
-) -> Vec<(String, u32)> {
+pub fn to_browser_changes(root: &Path, events: &[(PathBuf, u32)]) -> Vec<(String, u32)> {
     let mut by_uri: HashMap<String, u32> = HashMap::new();
     for (path, kind) in events {
         let Ok(rel) = path.strip_prefix(root) else {
@@ -144,7 +141,6 @@ impl RootWatcher {
         });
         Ok(Self { watcher, task })
     }
-
 }
 
 impl Drop for RootWatcher {
@@ -159,15 +155,24 @@ mod tests {
 
     #[test]
     fn notify_kinds_map_to_lsp_change_types() {
-        assert_eq!(file_change_type(&EventKind::Create(notify::event::CreateKind::File)), Some(1));
+        assert_eq!(
+            file_change_type(&EventKind::Create(notify::event::CreateKind::File)),
+            Some(1)
+        );
         assert_eq!(
             file_change_type(&EventKind::Modify(notify::event::ModifyKind::Data(
                 notify::event::DataChange::Any
             ))),
             Some(2)
         );
-        assert_eq!(file_change_type(&EventKind::Remove(notify::event::RemoveKind::File)), Some(3));
-        assert_eq!(file_change_type(&EventKind::Access(notify::event::AccessKind::Read)), None);
+        assert_eq!(
+            file_change_type(&EventKind::Remove(notify::event::RemoveKind::File)),
+            Some(3)
+        );
+        assert_eq!(
+            file_change_type(&EventKind::Access(notify::event::AccessKind::Read)),
+            None
+        );
     }
 
     #[test]

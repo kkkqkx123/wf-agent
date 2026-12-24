@@ -137,7 +137,11 @@ pub struct NumstatEntry {
 
 fn parse_numstat_count(raw: &str) -> Option<u64> {
     let raw = raw.trim();
-    if raw == "-" { None } else { raw.parse().ok() }
+    if raw == "-" {
+        None
+    } else {
+        raw.parse().ok()
+    }
 }
 
 /// Parse `git diff/show --numstat -z`. A rename row has an empty path

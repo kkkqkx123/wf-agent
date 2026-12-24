@@ -80,7 +80,10 @@ fn sanitize_message(raw: &str) -> Option<String> {
         if !lines.is_empty() {
             lines.remove(0);
         }
-        if lines.last().is_some_and(|line| line.trim().starts_with("```")) {
+        if lines
+            .last()
+            .is_some_and(|line| line.trim().starts_with("```"))
+        {
             lines.pop();
         }
         text = lines.join("\n");
@@ -107,7 +110,13 @@ fn sanitize_message(raw: &str) -> Option<String> {
     if chars.len() <= MAX_MESSAGE_CHARS {
         Some(joined)
     } else {
-        Some(chars[..MAX_MESSAGE_CHARS].iter().collect::<String>().trim().to_string())
+        Some(
+            chars[..MAX_MESSAGE_CHARS]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string(),
+        )
     }
 }
 

@@ -247,10 +247,7 @@ impl LspSession {
 
     /// Forward one watched-files batch to this session's server.
     /// Paths arrive browser-facing (`wf://`) from the watcher.
-    async fn notify_watched_files(
-        &self,
-        changes: &[(String, u32)],
-    ) -> LspApiResult<()> {
+    async fn notify_watched_files(&self, changes: &[(String, u32)]) -> LspApiResult<()> {
         self.touch();
         let connection = self.connection().await?;
         let params = json!({
@@ -293,9 +290,7 @@ const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// built-in language-server profile name is recognized; unknown names
 /// warn and spawn unsandboxed (the environment allowlist still
 /// applies), matching the pre-profile behavior.
-fn sandbox_hook_for(
-    config: &ServerConfig,
-) -> Option<wf_lsp::process::SandboxHook> {
+fn sandbox_hook_for(config: &ServerConfig) -> Option<wf_lsp::process::SandboxHook> {
     match config.sandbox_profile.as_deref() {
         None => None,
         Some(wf_sandbox::lsp_profile::LSP_PROFILE_NAME) => Some(Arc::new(|cmd, cwd| {
@@ -738,7 +733,9 @@ impl LspManager {
         session_id: &str,
         changes: &[(String, u32)],
     ) -> LspApiResult<()> {
-        self.session(session_id)?.notify_watched_files(changes).await
+        self.session(session_id)?
+            .notify_watched_files(changes)
+            .await
     }
 
     /// Aggregate health view: binary probes for the effective server
@@ -916,11 +913,7 @@ impl LspSession {
             .map(str::to_string);
         let message = if self.is_utf8() {
             let documents = &self.documents;
-            encoding::translate_to_client(
-                &rewritten,
-                None,
-                &|uri: &str| documents.text_of(uri),
-            )
+            encoding::translate_to_client(&rewritten, None, &|uri: &str| documents.text_of(uri))
         } else {
             rewritten
         };
@@ -939,10 +932,7 @@ impl LspSession {
                     let (doc_uri, version, entries) = parse_publish(params);
                     let count = entries.len();
                     let current = self.documents.version_of(&doc_uri);
-                    if self
-                        .diagnostics
-                        .apply(&doc_uri, version, entries, current)
-                    {
+                    if self.diagnostics.apply(&doc_uri, version, entries, current) {
                         let mut metadata = HashMap::new();
                         metadata.insert("uri".to_string(), json!(doc_uri));
                         metadata.insert("count".to_string(), json!(count));
@@ -984,11 +974,7 @@ impl LspSession {
         let rewritten = uri::rewrite_to_client(&params, &self.root);
         let rewritten = if self.is_utf8() {
             let documents = &self.documents;
-            encoding::translate_to_client(
-                &rewritten,
-                None,
-                &|uri: &str| documents.text_of(uri),
-            )
+            encoding::translate_to_client(&rewritten, None, &|uri: &str| documents.text_of(uri))
         } else {
             rewritten
         };
@@ -1008,14 +994,11 @@ impl LspSession {
             Ok(Ok(Ok(value))) => {
                 if self.is_utf8() {
                     let documents = &self.documents;
-                    Ok(encoding::translate_to_server(
-                        &value,
-                        &|uri: &str| {
-                            // Client answers carry browser-facing URIs
-                            // already; unknown documents pass through.
-                            documents.text_of(uri)
-                        },
-                    ))
+                    Ok(encoding::translate_to_server(&value, &|uri: &str| {
+                        // Client answers carry browser-facing URIs
+                        // already; unknown documents pass through.
+                        documents.text_of(uri)
+                    }))
                 } else {
                     Ok(value)
                 }

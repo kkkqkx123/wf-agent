@@ -24,11 +24,7 @@ fn point_of(value: &Value) -> Option<(usize, usize)> {
     Some((line, character))
 }
 
-fn convert_point(
-    point: &Value,
-    text: Option<&str>,
-    to_server: bool,
-) -> Option<Value> {
+fn convert_point(point: &Value, text: Option<&str>, to_server: bool) -> Option<Value> {
     let (line, character) = point_of(point)?;
     let text = text?;
     let converted = if to_server {
@@ -122,10 +118,7 @@ fn translate_node(
 /// Convert editor (UTF-16) positions in a client-to-server value to
 /// UTF-8 byte columns. `text_of` resolves browser-facing document
 /// URIs — call before URI rewriting while values still carry `wf://`.
-pub fn translate_to_server(
-    value: &Value,
-    text_of: &dyn Fn(&str) -> Option<String>,
-) -> Value {
+pub fn translate_to_server(value: &Value, text_of: &dyn Fn(&str) -> Option<String>) -> Value {
     translate_node(value, None, true, text_of)
 }
 

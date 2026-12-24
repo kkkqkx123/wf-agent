@@ -366,7 +366,9 @@ pub enum GitError {
     Unavailable(String),
     #[error("git precondition failed: {0}")]
     Precondition(String),
-    #[error("confirmation required for destructive action '{0}'; pass confirm matching the target")]
+    #[error(
+        "confirmation required for destructive action '{0}'; pass confirm matching the target"
+    )]
     ConfirmRequired(String),
     #[error("git command failed: {0}")]
     Command(String),

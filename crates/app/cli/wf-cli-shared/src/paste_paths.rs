@@ -212,9 +212,7 @@ pub fn pasted_preview(body: &str) -> Option<String> {
         collapsed
     } else {
         let head: String = chars[..PASTED_PREVIEW_CHARS].iter().collect();
-        let tail: String = chars[chars.len() - PASTED_PREVIEW_CHARS..]
-            .iter()
-            .collect();
+        let tail: String = chars[chars.len() - PASTED_PREVIEW_CHARS..].iter().collect();
         format!("{head}… …{tail}")
     };
     Some(preview.chars().take(PASTED_PREVIEW_MAX_CHARS).collect())
@@ -396,16 +394,10 @@ mod tests {
     #[test]
     fn path_specs_classify_images_and_text_files_in_order() {
         let image = temp_image("mixed.png");
-        let text = std::env::temp_dir().join(format!(
-            "wf-paste-paths-{}-note.txt",
-            std::process::id()
-        ));
+        let text =
+            std::env::temp_dir().join(format!("wf-paste-paths-{}-note.txt", std::process::id()));
         std::fs::write(&text, b"hello").expect("write temp text");
-        let quoted = format!(
-            "\"{}\" \"{}\"",
-            image.display(),
-            text.display()
-        );
+        let quoted = format!("\"{}\" \"{}\"", image.display(), text.display());
         let specs = paste_path_specs(&quoted).expect("specs");
         assert_eq!(
             specs,

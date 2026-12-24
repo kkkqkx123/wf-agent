@@ -4,8 +4,8 @@ use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    ActionOutcome, ActionRequest, echo_of, finish, optional_param, param, parse_paths_param,
-    require_confirm,
+    ActionOutcome, ActionRequest, echo_of, finish, optional_bool_param, optional_param, param,
+    parse_paths_param, require_confirm,
 };
 
 pub fn handle(
@@ -67,6 +67,7 @@ fn stash_push(
         argv.push("-m".to_string());
         argv.push(message.clone());
     }
+    let include_untracked = optional_bool_param(request, "include_untracked")?;
     let paths = parse_paths_param(request, "paths")?;
     if !paths.is_empty() {
         for path in &paths {
@@ -92,6 +93,8 @@ fn stash_push(
         argv.push("--include-untracked".to_string());
         argv.push("--".to_string());
         argv.extend(unique);
+    } else if include_untracked {
+        argv.push("--include-untracked".to_string());
     }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();

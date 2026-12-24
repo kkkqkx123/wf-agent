@@ -96,7 +96,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.push",
         danger: DangerLevel::Recoverable,
-        params: &["message", "paths"],
+        params: &["message", "paths", "include_untracked"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -152,7 +152,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "branch.create",
         danger: DangerLevel::Recoverable,
-        params: &["branch"],
+        params: &["branch", "base"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,

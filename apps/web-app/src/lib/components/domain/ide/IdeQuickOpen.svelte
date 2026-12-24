@@ -99,7 +99,8 @@
 			icon: 'history',
 			run: () => {
 				close();
-				ide.setHistoryOpen(!ide.historyOpen);
+				ide.setSidebarOpen(true);
+				ide.sidebarView = 'git';
 			},
 		},
 		{

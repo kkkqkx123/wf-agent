@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregateBadges, badgeForFile } from './git-badges';
+import { aggregateBadges, aggregateDirBadges, badgeForFile } from './git-badges';
 
 describe('badgeForFile', () => {
 	it('maps conflict markers to conflicted', () => {
@@ -26,5 +26,12 @@ describe('aggregateBadges', () => {
 		expect(aggregateBadges(['modified', 'untracked', 'deleted'])).toBe('deleted');
 		expect(aggregateBadges(['untracked', 'renamed'])).toBe('renamed');
 		expect(aggregateBadges([null, undefined])).toBeNull();
+	});
+
+	it('does not propagate deletions to directories', () => {
+		expect(aggregateDirBadges(['deleted', 'modified'])).toBe('modified');
+		expect(aggregateDirBadges(['deleted'])).toBeNull();
+		expect(aggregateDirBadges(['untracked', 'added'])).toBe('added');
+		expect(aggregateDirBadges(['conflicted', 'renamed'])).toBe('conflicted');
 	});
 });

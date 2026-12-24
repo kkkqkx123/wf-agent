@@ -16,7 +16,7 @@
 	import FileTree from '#lib/components/domain/ide/FileTree.svelte';
 	import FileEditor from '#lib/components/domain/ide/FileEditor.svelte';
 	import IdeSearchPanel from '#lib/components/domain/ide/IdeSearchPanel.svelte';
-	import IdeHistoryPanel from '#lib/components/domain/ide/IdeHistoryPanel.svelte';
+	import IdeGitPanel from '#lib/components/domain/ide/IdeGitPanel.svelte';
 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
 	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
 	import IdeProblemsPanel from '#lib/components/domain/ide/IdeProblemsPanel.svelte';
@@ -393,7 +393,10 @@
 			download: () => {
 				void downloadTargets(clipboardTargets());
 			},
-			toggleHistory: () => ide.setHistoryOpen(!ide.historyOpen),
+			toggleHistory: () => {
+				ide.setSidebarOpen(true);
+				ide.sidebarView = 'git';
+			},
 			nextChange: () => stepChange(1),
 			prevChange: () => stepChange(-1),
 			viewDiff: () => {
@@ -486,7 +489,8 @@
 				void downloadTargets(clipboardTargets());
 				break;
 			case 'toggleHistory':
-				ide.setHistoryOpen(!ide.historyOpen);
+				ide.setSidebarOpen(true);
+				ide.sidebarView = 'git';
 				break;
 			case 'nextChange':
 				stepChange(1);
@@ -577,6 +581,7 @@
 			items={[
 				{ id: 'tree', label: t('page.ide.sidebarFiles') },
 				{ id: 'search', label: t('page.ide.sidebarSearch') },
+				{ id: 'git', label: t('page.ide.sidebarGit') },
 				{ id: 'outline', label: t('page.ide.sidebarOutline') },
 				{ id: 'problems', label: t('page.ide.sidebarProblems') },
 			]}
@@ -599,6 +604,12 @@
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'search' ? '' : 'hidden'}">
 		<IdeSearchPanel />
+	</div>
+	<div class="min-h-0 flex-1 {ide.sidebarView === 'git' ? '' : 'hidden'}">
+		<IdeGitPanel
+			onViewFileDiff={(target) => openDiffTab(target)}
+			onOpenInGit={() => void goto(resolve('/git'))}
+		/>
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'outline' ? '' : 'hidden'}">
 		<IdeOutlinePanel />
@@ -644,11 +655,14 @@
 		/>
 		<IconButton
 			icon="history"
-			label={t('page.ide.historyTitle')}
+			label={t('page.ide.sidebarGit')}
 			compact
-			active={ide.historyOpen}
-			aria-pressed={ide.historyOpen}
-			onclick={() => ide.setHistoryOpen(!ide.historyOpen)}
+			active={ide.sidebarOpen && ide.sidebarView === 'git'}
+			aria-pressed={ide.sidebarOpen && ide.sidebarView === 'git'}
+			onclick={() => {
+				ide.setSidebarOpen(true);
+				ide.sidebarView = 'git';
+			}}
 		/>
 		<IconButton
 			icon="terminal"
@@ -755,26 +769,6 @@
 							{/each}
 						</div>
 					</section>
-					{#if ide.historyOpen}
-						<ResizeHandle
-							label={t('layout.sidebar.resize')}
-							axis="x"
-							invert
-							class="w-2 shrink-0 text-muted-foreground hover:text-foreground max-md:hidden"
-							pillClass="w-1 h-16 bg-border"
-							onResize={(delta) => ide.setHistoryWidth(ide.historyWidth + delta)}
-							onReset={() => ide.resetHistoryWidth()}
-						/>
-						<aside
-							class="flex shrink-0 flex-col overflow-hidden surface-island max-md:hidden"
-							style="width: {ide.historyWidth}px"
-						>
-							<IdeHistoryPanel
-								onViewFileDiff={(target) => openDiffTab(target)}
-								onOpenInGit={() => void goto(resolve('/git'))}
-							/>
-						</aside>
-					{/if}
 				</div>
 				<!-- Keep the terminal mounted while hidden so open sessions and sockets survive toggling. -->
 				<div
@@ -806,28 +800,6 @@
 				edge-to-edge workbench layout. -->
 			<div class="-mx-4 -my-3 flex h-[calc(100%+1.5rem)] min-h-0 flex-col overflow-hidden">
 				{@render sidebar()}
-			</div>
-		</Sheet>
-	</div>
-{/if}
-
-{#if ide.historyOpen}
-	<div class="md:hidden">
-		<Sheet
-			open={ide.historyOpen}
-			side="right"
-			width="min(18rem, 85vw)"
-			class="bg-card border-r-0 shadow-island"
-			onclose={() => ide.setHistoryOpen(false)}
-		>
-			<div class="-mx-4 -my-3 flex h-[calc(100%+1.5rem)] min-h-0 flex-col overflow-hidden">
-				<IdeHistoryPanel
-					onViewFileDiff={(target) => {
-						ide.setHistoryOpen(false);
-						openDiffTab(target);
-					}}
-					onOpenInGit={() => void goto(resolve('/git'))}
-				/>
 			</div>
 		</Sheet>
 	</div>

@@ -63,7 +63,11 @@ fn branch_create(
 ) -> GitResult<ActionOutcome> {
     let branch = param(request, "branch")?;
     validate_branch_name(&branch)?;
-    let argv = vec!["branch".to_string(), branch.clone()];
+    let mut argv = vec!["branch".to_string(), branch.clone()];
+    if let Some(base) = optional_param(request, "base") {
+        validate_ref_token(&base)?;
+        argv.push(base);
+    }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;

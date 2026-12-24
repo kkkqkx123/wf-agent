@@ -142,6 +142,7 @@
 			expanded.add(keyOf(conn, ''));
 			void ide.loadDir(conn, '');
 			void ide.ensureGitSnapshot(conn);
+			void ide.ensureGitExtras(conn);
 		}
 		const offConnections = onConnectionsChange(() => {
 			refreshSections();
@@ -149,12 +150,14 @@
 				if (!expanded.has(keyOf(conn, ''))) expanded.add(keyOf(conn, ''));
 				void ide.loadDir(conn, '');
 				void ide.ensureGitSnapshot(conn);
+				void ide.ensureGitExtras(conn);
 			}
 		});
 		const offDirectory = onDirectoryChange(() => {
 			refreshSections();
 			void ide.loadDir(undefined, '', true);
 			void ide.ensureGitSnapshot();
+			void ide.ensureGitExtras();
 		});
 		return () => {
 			offConnections();
@@ -251,6 +254,21 @@
 
 	function rowDecoration(conn: IdeConn, path: string, isDir: boolean): FileDecoration | null {
 		return isDir ? ide.dirDecoration(conn, path) : ide.fileDecoration(conn, path);
+	}
+
+	function isIgnoredPath(conn: IdeConn, path: string): boolean {
+		const ignored = ide.gitShard(conn).ignored;
+		if (ignored.length === 0) return false;
+		return ignored.some((raw) => {
+			const entry = raw.replace(/\/+$/, '');
+			return entry !== '' && (path === entry || path.startsWith(`${entry}/`));
+		});
+	}
+
+	function isNestedRepo(conn: IdeConn, path: string): boolean {
+		const roots = ide.gitShard(conn).nestedRoots;
+		if (roots.length === 0) return false;
+		return roots.some((raw) => raw.replace(/\/+$/, '') === path);
 	}
 
 	function isCut(conn: IdeConn, path: string): boolean {
@@ -776,6 +794,8 @@
 		{@const selected = ide.isSelected(entry.path, conn)}
 		{@const cut = isCut(conn, entry.path)}
 		{@const isDrop = dropTarget === keyOf(conn, entry.path)}
+		{@const ignored = isIgnoredPath(conn, entry.path)}
+		{@const nested = entry.is_dir && isNestedRepo(conn, entry.path)}
 		<div
 			role="treeitem"
 			aria-selected={selected || ide.activeKey === keyOf(conn, entry.path)}
@@ -815,7 +835,9 @@
 					? 'bg-[hsl(var(--state-selected))] text-foreground'
 					: selected
 						? 'bg-[hsl(var(--state-selected))]'
-						: ''} {cut ? 'opacity-50' : ''} {isDrop ? 'ring-2 ring-primary' : ''}"
+						: ''} {cut ? 'opacity-50' : ''} {ignored ? 'opacity-50' : ''} {isDrop
+					? 'ring-2 ring-primary'
+					: ''}"
 			>
 				{#if entry.is_dir}
 					<button
@@ -837,6 +859,11 @@
 						<span class="min-w-0 flex-1 truncate {decoration?.textClass ?? ''}"
 							>{entry.name || '/'}</span
 						>
+						{#if nested}
+							<span class="shrink-0 text-muted-foreground" title={t('domain.git.view.nestedRepo')}>
+								<Icon name="layers" size="xs" />
+							</span>
+						{/if}
 						{#if decoration?.letter}
 							<span
 								class="w-4 shrink-0 text-center font-mono text-micro font-semibold {decoration.letterClass}"
@@ -865,6 +892,9 @@
 							class="shrink-0 text-muted-foreground"
 						/>
 						<span class="min-w-0 flex-1 truncate {decoration?.textClass ?? ''}">{entry.name}</span>
+						{#if ignored}
+							<span class="shrink-0 text-micro text-muted-foreground">{t('page.ide.ignored')}</span>
+						{/if}
 						{#if dirty}
 							<span
 								class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"

@@ -202,7 +202,10 @@
 		}
 		if (panel === 'sidebar') ide.setSidebarOpen(!ide.sidebarOpen);
 		else if (panel === 'terminal') ide.setTerminalOpen(!ide.terminalOpen);
-		else ide.setHistoryOpen(!ide.historyOpen);
+		else {
+			ide.setSidebarOpen(true);
+			ide.sidebarView = 'git';
+		}
 	}
 
 	/** Re-run every failed result source for the current query. */

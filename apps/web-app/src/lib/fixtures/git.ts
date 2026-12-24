@@ -355,7 +355,7 @@ export const gitRegistry = [
 	},
 	{ id: 'commit.amend', danger: 'history_rewrite', params: ['message', 'signoff', 'no_verify'], available: true, reason: null },
 	{ id: 'discard', danger: 'destructive', params: ['path'], available: true, reason: null },
-	{ id: 'stash.push', danger: 'recoverable', params: ['message', 'paths'], available: true, reason: null },
+	{ id: 'stash.push', danger: 'recoverable', params: ['message', 'paths', 'include_untracked'], available: true, reason: null },
 	{ id: 'stash.pop', danger: 'recoverable', params: ['index', 'id'], available: true, reason: null },
 	{ id: 'stash.apply', danger: 'recoverable', params: ['index', 'id'], available: true, reason: null },
 	{ id: 'stash.drop', danger: 'destructive', params: ['index', 'id'], available: true, reason: null },
@@ -374,7 +374,7 @@ export const gitRegistry = [
 		available: true,
 		reason: null,
 	},
-	{ id: 'branch.create', danger: 'recoverable', params: ['branch'], available: true, reason: null },
+	{ id: 'branch.create', danger: 'recoverable', params: ['branch', 'base'], available: true, reason: null },
 	{ id: 'branch.delete', danger: 'destructive', params: ['branch'], available: true, reason: null },
 	{
 		id: 'branch.rename',

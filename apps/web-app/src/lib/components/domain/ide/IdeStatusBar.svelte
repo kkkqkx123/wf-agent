@@ -1,8 +1,7 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
+	import { gitActions } from '#lib/git/action-channel.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -18,6 +17,9 @@
 	const changes = $derived(
 		counts ? counts.staged + counts.unstaged + counts.untracked + counts.conflicted : 0,
 	);
+	const directory = $derived(active ? ide.directoryOf(active.conn) : undefined);
+	const busy = $derived(gitActions.busyFor(directory));
+	const actionError = $derived(gitActions.errorFor(directory));
 
 	const problems = $derived.by(() => {
 		let errors = 0;
@@ -59,7 +61,8 @@
 	const lineEnding = $derived(active ? (active.content.includes('\r\n') ? 'CRLF' : 'LF') : null);
 
 	function openGit(): void {
-		void goto(resolve('/git'));
+		ide.setSidebarOpen(true);
+		ide.sidebarView = 'git';
 	}
 </script>
 
@@ -95,6 +98,23 @@
 		>
 			<Icon name="git-commit" size="xs" />
 			<span class="tabular-nums">{t('page.ide.statusChanges', { count: changes })}</span>
+		</button>
+	{/if}
+
+	{#if busy}
+		<span class="flex h-full items-center gap-1 px-1.5" title={busy}>
+			<Icon name="loader" size="xs" class="animate-spin" />
+			<span class="truncate">{t('page.ide.statusBusy', { action: busy })}</span>
+		</span>
+	{/if}
+	{#if actionError}
+		<button
+			type="button"
+			class="flex h-full items-center gap-1 px-1.5 text-destructive hover:text-foreground"
+			title={actionError}
+			onclick={openGit}
+		>
+			<Icon name="alert-circle" size="xs" />
 		</button>
 	{/if}
 

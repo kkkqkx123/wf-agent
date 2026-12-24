@@ -5,20 +5,25 @@ import { diffKeyFor, type DiffBase, type DiffTarget } from '#lib/ide/diff-tabs';
 import { listFs, readFsFile, writeFsFile, languageForPath } from '#lib/services/fs';
 import {
 	getCommitFiles,
+	getLineCounts,
 	getMeta,
+	getRefsSummary,
 	getStatus,
 	listBranches,
 	listCommits,
 	listFiles,
+	listIgnored,
 	type BranchEntry,
 	type CommitEntry,
 	type CommitFileEntry,
 	type GitFile,
+	type LineCountEntry,
+	type RefsSummary,
 	type RepoMeta,
 	type StatusCounts,
 } from '#lib/services/git';
 import { git as gitStore } from '#lib/stores/git.svelte';
-import { aggregateBadges, badgeForFile, type GitBadgeLevel } from '#lib/utils/git-badges';
+import { aggregateDirBadges, badgeForFile, type GitBadgeLevel } from '#lib/utils/git-badges';
 import {
 	resolveDirDecoration,
 	resolveFileDecoration,
@@ -151,6 +156,8 @@ export interface IdeGitShard {
 	meta: RepoMeta | null;
 	counts: StatusCounts | null;
 	files: GitFile[] | null;
+	/** Repository roots nested below this one, kept out of `files`. */
+	nestedRoots: string[];
 	loaded: boolean;
 	loading: boolean;
 	/** Message of the latest meta fetch failure, for page-level gating. */
@@ -161,6 +168,15 @@ export interface IdeGitShard {
 	version: number;
 	changedPaths: string[];
 	history: IdeGitHistory;
+	/** Side-channel queries; loaded asynchronously without blocking the core
+	 * snapshot and invalidated with the same shard epoch. */
+	ignored: string[];
+	lineCounts: Record<string, LineCountEntry>;
+	refs: RefsSummary | null;
+	extrasLoaded: boolean;
+	extrasLoading: boolean;
+	extrasPending: Promise<void> | null;
+	extrasEpoch: number;
 }
 
 function storageKey(suffix: string): string {
@@ -256,12 +272,6 @@ const TERMINAL_HEIGHT_MAX = 600;
 const SIDEBAR_WIDTH_DEFAULT = 256;
 const SIDEBAR_WIDTH_MIN = 160;
 const SIDEBAR_WIDTH_MAX = 480;
-const HISTORY_WIDTH_DEFAULT = 288;
-const HISTORY_WIDTH_MIN = 200;
-const HISTORY_WIDTH_MAX = 480;
-const HISTORY_CHANGES_HEIGHT_DEFAULT = 280;
-const HISTORY_CHANGES_HEIGHT_MIN = 120;
-const HISTORY_CHANGES_HEIGHT_MAX = 640;
 
 export interface IdeReveal {
 	path: string;
@@ -300,7 +310,7 @@ export interface IdeClipboard {
 	conn?: IdeConn | undefined;
 }
 
-export type IdeSidebarView = 'tree' | 'search' | 'outline' | 'problems';
+export type IdeSidebarView = 'tree' | 'search' | 'outline' | 'problems' | 'git';
 
 export class IdeStore {
 	dirs = $state<SvelteMap<string, IdeDirState>>(new SvelteMap());
@@ -489,8 +499,6 @@ export class IdeStore {
 	terminalMaximized = $state(false);
 	sidebarOpen = $state(true);
 	sidebarWidth = $state(SIDEBAR_WIDTH_DEFAULT);
-	historyWidth = $state(HISTORY_WIDTH_DEFAULT);
-	historyChangesHeight = $state(HISTORY_CHANGES_HEIGHT_DEFAULT);
 	pendingReveal = $state<IdeReveal | null>(null);
 	/** Diagnostics and git badges keyed by compound connection key. */
 	gitBadges = $state<SvelteMap<string, GitBadgeLevel>>(new SvelteMap());
@@ -510,7 +518,6 @@ export class IdeStore {
 	anchorPath = $state<string | null>(null);
 	sidebarView = $state<IdeSidebarView>('tree');
 	searchTab = $state<'files' | 'content'>('files');
-	historyOpen = $state(false);
 	/** Centered quick-open overlay, toggled by Mod+P. */
 	quickOpenOpen = $state(false);
 	/** Most recently closed file tabs, newest last; bounded for session use. */
@@ -519,8 +526,8 @@ export class IdeStore {
 	 * counts, file entries and history publish from this single owner so
 	 * every surface reads one consistent point in time. */
 	gitShards = $state<SvelteMap<string, IdeGitShard>>(new SvelteMap());
-	private gitTimers = new Map<string, ReturnType<typeof setTimeout>>();
-	private gitWatches = new Map<string, () => void>();
+	private gitTimers = new SvelteMap<string, ReturnType<typeof setTimeout>>();
+	private gitWatches = new SvelteMap<string, () => void>();
 
 	constructor() {
 		this.restoreTabs();
@@ -550,28 +557,6 @@ export class IdeStore {
 			) {
 				this.sidebarWidth = sidebarWidth;
 			}
-			const historyWidth = Number(
-				sessionStorage.getItem(storageKey('history-width')) ?? String(HISTORY_WIDTH_DEFAULT),
-			);
-			if (
-				Number.isFinite(historyWidth) &&
-				historyWidth >= HISTORY_WIDTH_MIN &&
-				historyWidth <= HISTORY_WIDTH_MAX
-			) {
-				this.historyWidth = historyWidth;
-			}
-			const historyChangesHeight = Number(
-				sessionStorage.getItem(storageKey('history-changes-height')) ??
-					String(HISTORY_CHANGES_HEIGHT_DEFAULT),
-			);
-			if (
-				Number.isFinite(historyChangesHeight) &&
-				historyChangesHeight >= HISTORY_CHANGES_HEIGHT_MIN &&
-				historyChangesHeight <= HISTORY_CHANGES_HEIGHT_MAX
-			) {
-				this.historyChangesHeight = historyChangesHeight;
-			}
-			this.historyOpen = sessionStorage.getItem(storageKey('history')) === '1';
 		}
 		this.restoreDrafts();
 	}
@@ -1278,44 +1263,8 @@ export class IdeStore {
 		this.setSidebarWidth(SIDEBAR_WIDTH_DEFAULT);
 	}
 
-	setHistoryWidth(width: number): void {
-		const clamped = Math.min(HISTORY_WIDTH_MAX, Math.max(HISTORY_WIDTH_MIN, Math.round(width)));
-		this.historyWidth = clamped;
-		try {
-			sessionStorage.setItem(storageKey('history-width'), String(clamped));
-		} catch {
-			// Ignore storage failures.
-		}
-	}
-
-	resetHistoryWidth(): void {
-		this.setHistoryWidth(HISTORY_WIDTH_DEFAULT);
-	}
-
-	setHistoryChangesHeight(height: number): void {
-		const clamped = Math.min(
-			HISTORY_CHANGES_HEIGHT_MAX,
-			Math.max(HISTORY_CHANGES_HEIGHT_MIN, Math.round(height)),
-		);
-		this.historyChangesHeight = clamped;
-		try {
-			sessionStorage.setItem(storageKey('history-changes-height'), String(clamped));
-		} catch {
-			// Ignore storage failures.
-		}
-	}
-
-	resetHistoryChangesHeight(): void {
-		this.setHistoryChangesHeight(HISTORY_CHANGES_HEIGHT_DEFAULT);
-	}
-
 	resetTerminalHeight(): void {
 		this.setTerminalHeight(TERMINAL_HEIGHT_DEFAULT);
-	}
-
-	setHistoryOpen(open: boolean): void {
-		this.historyOpen = open;
-		writeSession('history', open ? '1' : '0');
 	}
 
 	setClipboard(next: IdeClipboard | null): void {
@@ -1527,6 +1476,7 @@ export class IdeStore {
 					meta: null,
 					counts: null,
 					files: null,
+					nestedRoots: [],
 					loaded: false,
 					loading: false,
 					error: null,
@@ -1547,6 +1497,13 @@ export class IdeStore {
 						epoch: 0,
 						loadedEpoch: -1,
 					},
+					ignored: [],
+					lineCounts: {},
+					refs: null,
+					extrasLoaded: false,
+					extrasLoading: false,
+					extrasPending: null,
+					extrasEpoch: -1,
 				};
 				this.gitShards.set(resolved, shard);
 			}
@@ -1611,7 +1568,7 @@ export class IdeStore {
 		} else if (shard.changedPaths.length === 0) {
 			shard.changedPaths = [...paths];
 		} else {
-			shard.changedPaths = [...new Set([...shard.changedPaths, ...paths])];
+			shard.changedPaths = [...new SvelteSet([...shard.changedPaths, ...paths])];
 		}
 		const interested = shard.loaded || shard.loading || this.gitWatches.has(resolved);
 		if (!interested || this.gitTimers.has(resolved)) return;
@@ -1633,6 +1590,7 @@ export class IdeStore {
 			this.gitTimers.delete(resolved);
 		}
 		await this.loadGitSnapshot(resolved, true);
+		await this.ensureGitExtras(resolved, true);
 	}
 
 	/** Load one connection's snapshot if absent or stale, registering its
@@ -1641,6 +1599,85 @@ export class IdeStore {
 		const resolved = this.resolveConn(conn);
 		this.watchGit(resolved);
 		return this.loadGitSnapshot(resolved, false);
+	}
+
+	/**
+	 * Load the side-channel queries of one shard (ignored paths, line counts
+	 * and the reference aggregate). They never block the core snapshot:
+	 * callers render core rows immediately and re-render when these arrive.
+	 * A failure degrades that section to empty instead of failing the view,
+	 * and an invalidation landing mid-flight voids the round and re-reads.
+	 */
+	async ensureGitExtras(conn?: IdeConn, force = false): Promise<void> {
+		const resolved = this.resolveConn(conn);
+		let shard = this.gitShard(resolved);
+		if (shard.extrasPending) {
+			if (!force) {
+				try {
+					await shard.extrasPending;
+				} catch {
+					// The routed loader already degraded failures to empty.
+				}
+				return;
+			}
+			try {
+				await shard.extrasPending;
+			} catch {
+				// A failed stale round must not block the fresh load below.
+			}
+		}
+		shard = this.gitShard(resolved);
+		if (!force && shard.extrasLoaded && shard.extrasEpoch === shard.epoch) return;
+		const scope = this.scopeOf(resolved);
+		const safe = async <T>(load: () => Promise<T>, fallback: T): Promise<T> => {
+			try {
+				return await load();
+			} catch {
+				return fallback;
+			}
+		};
+		for (;;) {
+			shard = this.gitShard(resolved);
+			const seen = shard.epoch;
+			shard.extrasLoading = true;
+			shard = this.publishGitShard(resolved, shard);
+			const outcome: {
+				ignored: string[];
+				lineCounts: Record<string, LineCountEntry>;
+				refs: RefsSummary | null;
+			} = { ignored: [], lineCounts: {}, refs: null };
+			const pending: Promise<void> = Promise.all([
+				safe(() => listIgnored(scope.directory), []),
+				safe(() => getLineCounts(scope.directory), []),
+				safe(() => getRefsSummary(scope.directory), null as RefsSummary | null),
+			])
+				.then(([ignored, counts, refs]) => {
+					outcome.ignored = Array.isArray(ignored) ? ignored : [];
+					const map: Record<string, LineCountEntry> = {};
+					for (const entry of counts) {
+						if (entry && entry.path) map[entry.path] = entry;
+					}
+					outcome.lineCounts = map;
+					outcome.refs = refs;
+				})
+				.catch(() => undefined);
+			shard.extrasPending = pending;
+			this.publishGitShard(resolved, shard);
+			await pending;
+			shard = this.gitShard(resolved);
+			if (shard.extrasPending === pending) {
+				shard.extrasPending = null;
+				shard.extrasLoading = false;
+			}
+			if (shard.epoch !== seen) continue;
+			shard.ignored = outcome.ignored;
+			shard.lineCounts = outcome.lineCounts;
+			shard.refs = outcome.refs;
+			shard.extrasLoaded = true;
+			shard.extrasEpoch = seen;
+			this.publishGitShard(resolved, shard);
+			return;
+		}
 	}
 
 	/**
@@ -1662,7 +1699,7 @@ export class IdeStore {
 			} catch {
 				// A failed stale fetch must not block the fresh load below.
 			}
-			shard = this.gitShard(conn);
+			this.gitShard(conn);
 		} else if (shard.loaded && shard.loadedEpoch === shard.epoch && !force) {
 			return shard;
 		}
@@ -1675,17 +1712,20 @@ export class IdeStore {
 			shard = this.publishGitShard(conn, shard);
 			const outcome: {
 				files: GitFile[] | null;
+				nestedRoots: string[];
 				meta: RepoMeta | null;
 				counts: StatusCounts | null;
 				metaError: string | null;
-			} = { files: null, meta: null, counts: null, metaError: null };
+			} = { files: null, nestedRoots: [], meta: null, counts: null, metaError: null };
 			const pending: Promise<void> = Promise.all([
 				listFiles(scope.directory).then(
 					(view) => {
 						outcome.files = view.files;
+						outcome.nestedRoots = view.nestedRoots;
 					},
 					() => {
 						outcome.files = null;
+						outcome.nestedRoots = [];
 					},
 				),
 				getMeta(scope.directory).then(
@@ -1718,10 +1758,12 @@ export class IdeStore {
 				shard.meta = null;
 				shard.counts = null;
 				shard.files = null;
+				shard.nestedRoots = [];
 			} else {
 				shard.meta = outcome.meta;
 				shard.counts = outcome.counts;
 				shard.files = outcome.files;
+				shard.nestedRoots = outcome.nestedRoots;
 				for (const file of outcome.files) {
 					const level = badgeForFile(file);
 					if (level) this.gitBadges.set(connKeyOf(conn, file.path), level);
@@ -1789,7 +1831,7 @@ export class IdeStore {
 				),
 			]).then(() => undefined);
 			history.pending = pending;
-			shard = this.publishGitShard(resolved, shard);
+			this.publishGitShard(resolved, shard);
 			await pending;
 			shard = this.gitShard(resolved);
 			history = shard.history;
@@ -1818,7 +1860,7 @@ export class IdeStore {
 		const seen = history.epoch;
 		const offset = history.commits.length;
 		history.loadingMore = true;
-		shard = this.publishGitShard(resolved, shard);
+		this.publishGitShard(resolved, shard);
 		try {
 			const more = await listCommits(
 				{ limit: GIT_COMMIT_PAGE, offset },
@@ -1958,7 +2000,7 @@ export class IdeStore {
 			errors += summary.errors;
 			warnings += summary.warnings;
 		}
-		return resolveDirDecoration({ git: aggregateBadges(levels), errors, warnings });
+		return resolveDirDecoration({ git: aggregateDirBadges(levels), errors, warnings });
 	}
 
 	private retargetProblems(conn: IdeConn, from: string, to: string): void {

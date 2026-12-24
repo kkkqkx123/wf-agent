@@ -46,7 +46,7 @@ export function badgeForFile(
 	return null;
 }
 
-/** Aggregate descendant levels to the most severe one for directories. */
+/** Aggregate descendant levels to the most severe one. */
 export function aggregateBadges(
 	levels: Iterable<GitBadgeLevel | null | undefined>,
 ): GitBadgeLevel | null {
@@ -54,6 +54,29 @@ export function aggregateBadges(
 	for (const level of levels) {
 		if (!level) continue;
 		if (!best || SEVERITY[level] > SEVERITY[best]) best = level;
+	}
+	return best;
+}
+
+const DIR_SEVERITY: Record<Exclude<GitBadgeLevel, 'deleted'>, number> = {
+	conflicted: 5,
+	renamed: 4,
+	added: 3,
+	modified: 2,
+	untracked: 1,
+};
+
+/**
+ * Aggregate descendant levels for a directory. A deleted entry stays a file
+ * badge only and does not propagate to its containing directory.
+ */
+export function aggregateDirBadges(
+	levels: Iterable<GitBadgeLevel | null | undefined>,
+): GitBadgeLevel | null {
+	let best: Exclude<GitBadgeLevel, 'deleted'> | null = null;
+	for (const level of levels) {
+		if (!level || level === 'deleted') continue;
+		if (!best || DIR_SEVERITY[level] > DIR_SEVERITY[best]) best = level;
 	}
 	return best;
 }

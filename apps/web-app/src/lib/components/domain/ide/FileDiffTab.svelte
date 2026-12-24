@@ -11,16 +11,29 @@
 		toggleHunkLine,
 	} from '#lib/git/selection';
 	import MonacoDiffEditor from './MonacoDiffEditor.svelte';
+	import DiffImageView from './DiffImageView.svelte';
 	import { ide, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
 	import { gitActions } from '#lib/git/action-channel.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { getDiff, getDiffRange, getGitFile, getStagedDiff } from '#lib/services/git';
-	import { readFsFile, languageForPath } from '#lib/services/fs';
-	import type { DiffBase } from '#lib/ide/diff-tabs';
-	import { diffEditable } from '#lib/ide/diff-tabs';
+	import {
+		getDiff,
+		getDiffRange,
+		getGitFile,
+		getStagedDiff,
+		type GitFileView,
+	} from '#lib/services/git';
+	import { readFsFile, readFsRaw, languageForPath } from '#lib/services/fs';
+	import {
+		diffBaseKey,
+		diffEditable,
+		diffSides,
+		type DiffBase,
+		type DiffSide,
+	} from '#lib/ide/diff-tabs';
 	import type { DiffFile } from '#lib/types/diff';
 	import { copyPlainText } from '#lib/utils/clipboard';
 	import { diffFilesToText } from '#lib/types/diff';
+	import { isPreviewableImagePath } from '#lib/utils/image-preview';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -46,6 +59,10 @@
 	let modifiedReady = $state(false);
 	let binary = $state(false);
 	let truncated = $state(false);
+	let leftBase64 = $state<string | null>(null);
+	let rightBase64 = $state<string | null>(null);
+	let leftMissingSide = $state(false);
+	let rightMissingSide = $state(false);
 	let selectionOpen = $state(false);
 	let selectedByHunk = $state<Record<string, number[]>>({});
 
@@ -58,70 +75,123 @@
 		originalReady && modifiedReady && !originalMissing && !binary && !truncated,
 	);
 
+	const imageDiff = $derived(
+		binary &&
+			isPreviewableImagePath(path) &&
+			(leftBase64 !== null || rightBase64 !== null || leftMissingSide || rightMissingSide),
+	);
+
+	const leftLabel = $derived(sideLabel(diffSides(base).left));
+	const rightLabel = $derived(sideLabel(diffSides(base).right));
+
+	function sideLabel(side: DiffSide): string {
+		if (side.kind === 'worktree') return t('page.ide.diffWorktree');
+		if (side.kind === 'staged') return t('domain.git.staged');
+		return side.rev === 'HEAD' ? 'HEAD' : side.rev.slice(0, 7);
+	}
+
 	let loadSeq = 0;
 
-	async function load(): Promise<void> {
+	async function loadView(
+		side: DiffSide,
+		targetPath: string,
+		scopeConn: string,
+	): Promise<GitFileView> {
+		if (side.kind === 'staged') return getGitFile(targetPath, ':staged', scopeConn);
+		if (side.kind === 'commit') {
+			return getGitFile(targetPath, side.rev === 'HEAD' ? undefined : side.rev, scopeConn);
+		}
+		return {
+			path: targetPath,
+			rev: 'WORKTREE',
+			content: '',
+			content_base64: null,
+			size: 0,
+			truncated: false,
+			is_binary: false,
+			exists: true,
+		};
+	}
+
+	function hunksForBase(): Promise<DiffFile[]> {
+		if (base.kind === 'unstaged') return getDiff(path, conn);
+		if (base.kind === 'staged') return getStagedDiff(path, conn);
+		if (base.kind === 'commit') return getDiffRange(base.parent, base.commit, path, conn);
+		return getDiffRange(base.from, base.to, path, conn);
+	}
+
+	async function load(silent = false): Promise<void> {
 		const seq = ++loadSeq;
-		loading = true;
-		error = null;
-		hunks = [];
-		originalReady = false;
-		modifiedReady = false;
-		originalMissing = false;
-		binary = false;
-		truncated = false;
-		selectedByHunk = {};
+		if (!silent) {
+			loading = true;
+			error = null;
+			originalReady = false;
+			modifiedReady = false;
+			originalMissing = false;
+			binary = false;
+			truncated = false;
+			leftBase64 = null;
+			rightBase64 = null;
+			leftMissingSide = false;
+			rightMissingSide = false;
+			selectedByHunk = {};
+		}
 		try {
+			const sides = diffSides(base);
 			let nextOriginal = '';
 			let nextModified = '';
 			let nextMissing = false;
 			let nextBinary = false;
 			let nextTruncated = false;
+			let nextLeft = leftBase64;
+			let nextRight = rightBase64;
+			let nextLeftMissing = false;
+			let nextRightMissing = false;
 			let nextHunks: DiffFile[] = [];
+
 			if (base.kind === 'unstaged') {
 				await ide.ensureFileTab(path, conn);
+				if (seq !== loadSeq) return;
 				const tab = ide.tabs.find((entry) => entry.conn === conn && entry.path === path);
-				if (tab?.isBinary) {
-					nextBinary = true;
-					nextHunks = await getDiff(path, conn);
+				const [left, rows] = await Promise.all([loadView(sides.left, path, conn), hunksForBase()]);
+				nextMissing = !left.exists;
+				nextOriginal = left.content;
+				nextLeftMissing = !left.exists;
+				nextBinary = left.is_binary || Boolean(tab?.isBinary);
+				nextTruncated = left.truncated;
+				if (tab && !tab.loading) {
+					nextModified = tab.isBinary ? '' : tab.content;
 				} else {
-					const [original, rows] = await Promise.all([
-						getGitFile(path, undefined, conn),
-						getDiff(path, conn),
-					]);
-					nextMissing = !original.exists;
-					nextOriginal = original.content;
-					nextBinary = original.is_binary;
-					nextTruncated = original.truncated;
-					nextModified =
-						tab && !tab.loading
-							? tab.content
-							: ((await readFsFile(path, { directory: conn || undefined })).content ?? '');
-					nextHunks = rows.filter((row) => row.path === path);
+					nextModified = (await readFsFile(path, { directory: conn || undefined })).content ?? '';
 				}
-			} else if (base.kind === 'staged') {
-				const [original, modified, rows] = await Promise.all([
-					getGitFile(path, undefined, conn),
-					getGitFile(path, ':staged', conn),
-					getStagedDiff(path, conn),
-				]);
-				nextMissing = !original.exists && !modified.exists;
-				nextOriginal = original.exists ? original.content : '';
-				nextModified = modified.exists ? modified.content : '';
-				nextBinary = original.is_binary || modified.is_binary;
-				nextTruncated = original.truncated || modified.truncated;
+				if (nextBinary && isPreviewableImagePath(path)) {
+					nextLeft = left.content_base64;
+					nextRight = await readWorktreeBase64(path, conn);
+				} else {
+					nextLeft = null;
+					nextRight = null;
+				}
 				nextHunks = rows.filter((row) => row.path === path);
 			} else {
-				const [original, modified, rows] = await Promise.all([
-					getGitFile(path, base.parent, conn),
-					getGitFile(path, base.commit, conn),
-					getDiffRange(base.parent, base.commit, path, conn),
+				const [left, right, rows] = await Promise.all([
+					loadView(sides.left, path, conn),
+					loadView(sides.right, path, conn),
+					hunksForBase(),
 				]);
-				nextMissing = !original.exists && !modified.exists;
-				nextOriginal = original.exists ? original.content : '';
-				nextModified = modified.exists ? modified.content : '';
-				nextBinary = original.is_binary || modified.is_binary;
-				nextTruncated = original.truncated || modified.truncated;
+				nextMissing = !left.exists && !right.exists;
+				nextOriginal = left.exists ? left.content : '';
+				nextModified = right.exists ? right.content : '';
+				nextBinary = left.is_binary || right.is_binary;
+				nextTruncated = left.truncated || right.truncated;
+				nextLeftMissing = !left.exists;
+				nextRightMissing = !right.exists;
+				if (nextBinary && isPreviewableImagePath(path)) {
+					nextLeft = left.content_base64;
+					nextRight = right.content_base64;
+				} else {
+					nextLeft = null;
+					nextRight = null;
+				}
 				nextHunks = rows.filter((row) => row.path === path);
 			}
 			if (seq !== loadSeq) return;
@@ -132,12 +202,27 @@
 			modifiedReady = true;
 			binary = nextBinary;
 			truncated = nextTruncated;
+			leftBase64 = nextLeft;
+			rightBase64 = nextRight;
+			leftMissingSide = nextLeftMissing;
+			rightMissingSide = nextRightMissing;
 			hunks = nextHunks;
 		} catch (e) {
 			if (seq !== loadSeq) return;
-			error = e instanceof Error ? e.message : String(e);
+			// A silent refresh keeps the last rendered content instead of
+			// replacing the editor with an error for a transient failure.
+			if (!silent || !originalReady) error = e instanceof Error ? e.message : String(e);
 		} finally {
 			if (seq === loadSeq) loading = false;
+		}
+	}
+
+	async function readWorktreeBase64(targetPath: string, scopeConn: string): Promise<string | null> {
+		try {
+			const raw = await readFsRaw(targetPath, ide.scopeOf(scopeConn));
+			return raw.content_base64;
+		} catch {
+			return null;
 		}
 	}
 
@@ -145,7 +230,7 @@
 	let lastLoadedVersion = -1;
 
 	$effect(() => {
-		const key = `${diffKey}\n${path}\n${conn}\n${base.kind}:${base.kind === 'commit' ? base.commit : ''}`;
+		const key = `${diffKey}\n${path}\n${conn}\n${diffBaseKey(base)}`;
 		const version = ide.gitVersion(conn);
 		const changedPaths = ide.gitChangedPaths(conn);
 		if (key === lastLoadedKey) {
@@ -153,12 +238,13 @@
 			lastLoadedVersion = version;
 			// Commit bases are immutable; working-tree shards only reload
 			// unstaged/staged tabs whose path the change touched.
-			if (base.kind === 'commit') return;
+			if (base.kind === 'commit' || base.kind === 'range') return;
 			if (!gitChangeAffectsPath(changedPaths, path)) return;
-		} else {
-			lastLoadedKey = key;
-			lastLoadedVersion = version;
+			void load(true);
+			return;
 		}
+		lastLoadedKey = key;
+		lastLoadedVersion = version;
 		void load();
 	});
 
@@ -297,6 +383,8 @@
 		<span class="min-w-0 flex-1 truncate" title={path}>{path}</span>
 		{#if base.kind === 'commit'}
 			<span class="shrink-0 font-mono">{base.parent.slice(0, 7)}…{base.commit.slice(0, 7)}</span>
+		{:else if base.kind === 'range'}
+			<span class="shrink-0 font-mono">{base.from.slice(0, 7)}…{base.to.slice(0, 7)}</span>
 		{:else if base.kind === 'staged'}
 			<span class="shrink-0">{t('domain.git.staged')}</span>
 		{:else}
@@ -305,7 +393,7 @@
 		{#if !loading && !error && hunks.length > 0}
 			<IconButton icon="copy" label={t('page.ide.copyDiff')} onclick={() => void copyDiffText()} />
 		{/if}
-		{#if base.kind !== 'commit'}
+		{#if base.kind !== 'commit' && base.kind !== 'range'}
 			<Button size="sm" variant="ghost" disabled={busy} onclick={() => void toggleStage()}>
 				{stageLabel()}
 			</Button>
@@ -421,8 +509,22 @@
 					: modifiedText}
 				{language}
 				{editable}
-				onChange={(next) => ide.updateContent(path, next, conn)}
+				onChange={(next) => {
+					ide.updateContent(path, next, conn);
+					ide.pinDiff(diffKey);
+				}}
 				onSave={() => void saveFromDiff()}
+			/>
+		{:else if imageDiff}
+			<DiffImageView
+				{path}
+				{leftBase64}
+				{rightBase64}
+				{leftLabel}
+				{rightLabel}
+				leftMissing={leftMissingSide}
+				rightMissing={rightMissingSide}
+				{truncated}
 			/>
 		{:else if binary}
 			<div class="space-y-2 p-4">

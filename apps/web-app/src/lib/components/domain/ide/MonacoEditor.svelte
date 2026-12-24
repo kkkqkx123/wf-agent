@@ -5,6 +5,7 @@
 	// by file URI and are released when their tab closes.
 	type Monaco = typeof import('monaco-editor');
 	type MonacoEditorInstance = ReturnType<Monaco['editor']['create']>;
+	type MonacoDecoration = Parameters<MonacoEditorInstance['deltaDecorations']>[1][number];
 </script>
 
 <script lang="ts">
@@ -19,16 +20,20 @@
 		stashViewState,
 	} from '#lib/ide/editor-models';
 	import { resolvedTokenHex, syncIdeTheme } from '#lib/ide/monaco-theme';
-	import {
-		ensureLspForModel,
-		lspModelChanged,
-		lspModelSaved,
-	} from '#lib/ide/lsp-providers';
+	import { ensureLspForModel, lspModelChanged, lspModelSaved } from '#lib/ide/lsp-providers';
 	import type { ProblemEntry } from '#lib/ide/file-decorations';
 	import { ide } from '#lib/stores/ide.svelte';
+	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
+	import { getBlame, type BlameLine } from '#lib/services/git';
+	import { relativeTimeText } from '#lib/git/log';
 	import type { GutterMark } from '#lib/ide/git-diff-lines';
-	import { t } from '#lib/i18n';
+	import { currentLocale, t } from '#lib/i18n';
+	import Button from '#lib/ui/components/Button.svelte';
+	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
+	import { parseConflictBlocks, type ConflictBlock } from '#lib/git/conflicts';
+	import { gitActions } from '#lib/git/action-channel.svelte';
+	import { toasts } from '#lib/stores/toast.svelte';
 
 	interface Props {
 		filePath: string;
@@ -43,9 +48,13 @@
 		revealLine?: number | null;
 		revealCol?: number | null;
 		gutterMarks?: GutterMark[];
+		/** Full-buffer replacement requested by the change card; applied as one
+		 * undoable edit so the normal undo stack keeps working. */
+		replaceRequest?: { nonce: number; text: string } | null;
 		onChange?: (value: string) => void;
 		onSave?: () => void;
 		onCursor?: (line: number, col: number) => void;
+		onGutterClick?: (line: number) => void;
 	}
 
 	let {
@@ -59,9 +68,11 @@
 		revealLine = null,
 		revealCol = null,
 		gutterMarks = [],
+		replaceRequest = null,
 		onChange,
 		onSave,
 		onCursor,
+		onGutterClick,
 	}: Props = $props();
 
 	let container: HTMLDivElement | undefined = $state();
@@ -75,7 +86,24 @@
 	let changeDisposable: { dispose(): void } | null = null;
 	let cursorDisposable: { dispose(): void } | null = null;
 	let markersDisposable: { dispose(): void } | null = null;
+	let mouseDisposable: { dispose(): void } | null = null;
 	let decorationIds: string[] = [];
+	let appliedReplaceNonce = 0;
+	let blameDecorations: string[] = [];
+	let blameLines = $state<BlameLine[]>([]);
+	let blameTimer: ReturnType<typeof setTimeout> | null = null;
+	let blameSeq = 0;
+	let currentLine = $state(1);
+	let savedNonce = $state(0);
+	let conflictDecorations: string[] = [];
+	let conflictZones: string[] = [];
+	let lastZoneKey = '';
+	let hadConflict = $state(false);
+	let resolvedPending = $state(false);
+	let stagingResolved = $state(false);
+	let activeConflictIndex = $state(0);
+
+	const conflictBlocks = $derived(parseConflictBlocks(value.split('\n')));
 	let lastEmitted = $state('');
 	let disposed = false;
 	let lastRevealedKey = '';
@@ -122,6 +150,7 @@
 		});
 		try {
 			cursorDisposable = instance.onDidChangeCursorPosition((e) => {
+				currentLine = e.position.lineNumber;
 				onCursor?.(e.position.lineNumber, e.position.column);
 			});
 		} catch {
@@ -130,6 +159,7 @@
 		try {
 			instance.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, () => {
 				onSave?.();
+				savedNonce += 1;
 				const model = instance.getModel();
 				if (model) lspModelSaved(model);
 			});
@@ -142,6 +172,21 @@
 			});
 		} catch {
 			markersDisposable = null;
+		}
+		try {
+			const types = monacoNs.editor.MouseTargetType;
+			const gutterTargets = new Set<number>([
+				types.GUTTER_LINE_NUMBERS,
+				types.GUTTER_GLYPH_MARGIN,
+				types.GUTTER_LINE_DECORATIONS,
+			]);
+			mouseDisposable = instance.onMouseDown((event) => {
+				if (!event.target || !gutterTargets.has(event.target.type)) return;
+				const line = event.target.position?.lineNumber;
+				if (typeof line === 'number' && line > 0) onGutterClick?.(line);
+			});
+		} catch {
+			mouseDisposable = null;
 		}
 		editorReady = true;
 	}
@@ -178,6 +223,21 @@
 				}
 			}
 			decorationIds = [];
+			blameDecorations = [];
+			blameLines = [];
+			conflictDecorations = [];
+			for (const id of conflictZones) {
+				try {
+					editor.changeViewZones((accessor) => accessor.removeZone(id));
+				} catch {
+					// Zones belong to the previous model; disposal is best-effort.
+				}
+			}
+			conflictZones = [];
+			lastZoneKey = '';
+			hadConflict = false;
+			resolvedPending = false;
+			activeConflictIndex = 0;
 			attachedKey = targetKey;
 			publishMarkersFor(model.uri);
 			lastEmitted = model.getValue();
@@ -287,6 +347,20 @@
 		applyGutter(gutterMarks);
 	});
 
+	$effect(() => {
+		const request = replaceRequest;
+		if (!request || !editor || !monacoNs) return;
+		if (request.nonce === appliedReplaceNonce) return;
+		appliedReplaceNonce = request.nonce;
+		const model = editor.getModel();
+		if (!model || model.getValue() === request.text) return;
+		const position = editor.getPosition();
+		editor.executeEdits('ide-git-card', [
+			{ range: model.getFullModelRange(), text: request.text, forceMoveMarkers: true },
+		]);
+		if (position) editor.setPosition(position);
+	});
+
 	function applyGutter(marks: GutterMark[]): void {
 		const instance = editor;
 		if (!monacoNs || loading || failed || !instance) return;
@@ -322,6 +396,294 @@
 			// Gutter decorations are advisory; the file stays editable.
 		}
 	}
+
+	function isUncommitted(entry: BlameLine): boolean {
+		return !entry.commit || /^0+$/.test(entry.commit) || entry.author === 'Not Committed Yet';
+	}
+
+	function blameLabel(entry: BlameLine): string {
+		if (isUncommitted(entry)) return t('page.ide.inlineBlameUncommitted');
+		const when = relativeTimeText(entry.timestamp, Date.now(), currentLocale());
+		const summary = entry.summary.length > 48 ? `${entry.summary.slice(0, 47)}…` : entry.summary;
+		return [entry.author, when, summary].filter(Boolean).join(' · ');
+	}
+
+	function blameHover(entry: BlameLine): string {
+		if (isUncommitted(entry)) return t('page.ide.inlineBlameUncommitted');
+		const when = new Date(entry.timestamp * 1000).toLocaleString(currentLocale());
+		return [`**${entry.author}** · ${when}`, '', `${entry.shortCommit} ${entry.summary}`].join(
+			'\n',
+		);
+	}
+
+	function applyInlineBlame(): void {
+		const instance = editor;
+		if (!monacoNs || !instance) return;
+		try {
+			if (!gitPrefs.inlineBlame || blameLines.length === 0) {
+				blameDecorations = instance.deltaDecorations(blameDecorations, []);
+				return;
+			}
+			const model = instance.getModel();
+			const lineCount = Math.max(1, model?.getLineCount() ?? 1);
+			const lineNo = Math.min(Math.max(1, currentLine), lineCount);
+			const entry = blameLines[lineNo - 1];
+			if (!entry) {
+				blameDecorations = instance.deltaDecorations(blameDecorations, []);
+				return;
+			}
+			const maxCol = model ? model.getLineMaxColumn(lineNo) : 1;
+			blameDecorations = instance.deltaDecorations(blameDecorations, [
+				{
+					range: new monacoNs.Range(lineNo, maxCol, lineNo, maxCol),
+					options: {
+						after: { content: `  ${blameLabel(entry)}`, inlineClassName: 'ide-inline-blame' },
+						hoverMessage: { value: blameHover(entry) },
+					},
+				},
+			]);
+		} catch {
+			// Inline blame is advisory; editing never depends on it.
+		}
+	}
+
+	async function loadBlame(
+		targetPath: string,
+		targetConn: string,
+		contents: string,
+	): Promise<void> {
+		const seq = ++blameSeq;
+		try {
+			const rows = await getBlame(targetPath, { contents }, targetConn || undefined);
+			if (seq !== blameSeq || filePath !== targetPath || conn !== targetConn) return;
+			blameLines = rows;
+			applyInlineBlame();
+		} catch {
+			if (seq !== blameSeq || filePath !== targetPath || conn !== targetConn) return;
+			blameLines = [];
+			applyInlineBlame();
+		}
+	}
+
+	$effect(() => {
+		const enabled = gitPrefs.inlineBlame;
+		const path = filePath;
+		const currentConn = conn;
+		const contents = value;
+		const blocked = loading || failed;
+		void savedNonce;
+		void retryNonce;
+		// Any dependency change invalidates in-flight attribution so a slow
+		// response for the previous file or buffer never lands.
+		blameSeq += 1;
+		if (blameTimer !== null) {
+			clearTimeout(blameTimer);
+			blameTimer = null;
+		}
+		if (!enabled || !path || blocked) {
+			blameLines = [];
+			untrack(() => applyInlineBlame());
+			return;
+		}
+		blameTimer = setTimeout(() => {
+			blameTimer = null;
+			void loadBlame(path, currentConn, contents);
+		}, 320);
+		return () => {
+			if (blameTimer !== null) {
+				clearTimeout(blameTimer);
+				blameTimer = null;
+			}
+		};
+	});
+
+	$effect(() => {
+		void gitPrefs.inlineBlame;
+		void currentLine;
+		void blameLines;
+		void editorReady;
+		applyInlineBlame();
+	});
+
+	type ConflictChoice = 'ours' | 'theirs' | 'both';
+
+	function choiceLines(block: ConflictBlock, choice: ConflictChoice): string[] {
+		if (choice === 'ours') return block.oursLines;
+		if (choice === 'theirs') return block.theirsLines;
+		return [...block.oursLines, ...block.theirsLines];
+	}
+
+	function applyModelText(next: string): void {
+		if (!editor || !monacoNs) return;
+		const model = editor.getModel();
+		if (!model) return;
+		const position = editor.getPosition();
+		editor.executeEdits('ide-conflict', [
+			{ range: model.getFullModelRange(), text: next, forceMoveMarkers: true },
+		]);
+		if (position) editor.setPosition(position);
+	}
+
+	function resolveConflict(block: ConflictBlock, choice: ConflictChoice): void {
+		const model = editor?.getModel();
+		const current = model ? model.getValue() : value;
+		const lines = current.split('\n');
+		const next = [
+			...lines.slice(0, block.startLine - 1),
+			...choiceLines(block, choice),
+			...lines.slice(block.endLine),
+		];
+		applyModelText(next.join('\n'));
+	}
+
+	function resolveAllConflicts(choice: ConflictChoice): void {
+		const model = editor?.getModel();
+		const current = model ? model.getValue() : value;
+		const lines = current.split('\n');
+		const blocks = parseConflictBlocks(lines);
+		for (let i = blocks.length - 1; i >= 0; i -= 1) {
+			const block = blocks[i]!;
+			lines.splice(
+				block.startLine - 1,
+				block.endLine - block.startLine + 1,
+				...choiceLines(block, choice),
+			);
+		}
+		applyModelText(lines.join('\n'));
+	}
+
+	function stepConflict(direction: 1 | -1): void {
+		const blocks = conflictBlocks;
+		if (blocks.length === 0 || !editor) return;
+		const next = (activeConflictIndex + direction + blocks.length) % blocks.length;
+		activeConflictIndex = next;
+		const block = blocks[next];
+		if (!block) return;
+		editor.revealLineInCenter(block.startLine);
+		editor.setPosition({ lineNumber: block.startLine, column: 1 });
+	}
+
+	function buildConflictZone(block: ConflictBlock): HTMLElement {
+		const host = document.createElement('div');
+		host.className = 'flex items-center gap-2 px-3 py-0.5 text-micro';
+		host.addEventListener('mousedown', (event) => event.preventDefault());
+		const label = document.createElement('span');
+		label.className = 'text-muted-foreground';
+		label.textContent = `#${block.index + 1}`;
+		host.appendChild(label);
+		const addButton = (text: string, choice: ConflictChoice): void => {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'cursor-pointer rounded border border-border px-1.5 py-0.5 hover:bg-muted';
+			button.textContent = text;
+			button.addEventListener('click', () => resolveConflict(block, choice));
+			host.appendChild(button);
+		};
+		addButton(t('page.ide.conflictTakeOurs'), 'ours');
+		addButton(t('page.ide.conflictTakeTheirs'), 'theirs');
+		addButton(t('page.ide.conflictTakeBoth'), 'both');
+		return host;
+	}
+
+	async function markResolved(): Promise<void> {
+		if (!filePath || stagingResolved) return;
+		stagingResolved = true;
+		try {
+			await gitActions.runGitAction({
+				action: 'stage.toggle',
+				params: { path: filePath },
+				directory: conn || undefined,
+			});
+			resolvedPending = false;
+		} catch (e) {
+			toasts.error(t('page.ide.markResolved'), e instanceof Error ? e.message : undefined);
+		} finally {
+			stagingResolved = false;
+		}
+	}
+
+	$effect(() => {
+		const blocks = conflictBlocks;
+		const attached = `${filePath}\n${conn}`;
+		const ready = editorReady && !loading && !failed;
+		const instance = editor;
+		if (!instance || !monacoNs || !ready) return;
+		const signature = `${attached}|${blocks
+			.map((block) =>
+				[
+					block.index,
+					block.startLine,
+					block.endLine,
+					block.oursLines.join('\n'),
+					block.baseLines.join('\n'),
+					block.theirsLines.join('\n'),
+				].join('\u0001'),
+			)
+			.join('\u0002')}`;
+		if (signature === lastZoneKey) return;
+		lastZoneKey = signature;
+		instance.changeViewZones((accessor) => {
+			for (const id of conflictZones) accessor.removeZone(id);
+			conflictZones = [];
+			for (const block of blocks) {
+				const node = buildConflictZone(block);
+				const id = accessor.addZone({
+					afterLineNumber: Math.max(0, block.startLine - 1),
+					heightInLines: 1,
+					domNode: node,
+				});
+				conflictZones.push(id);
+			}
+		});
+		if (blocks.length > 0) {
+			hadConflict = true;
+			resolvedPending = false;
+			activeConflictIndex = Math.min(activeConflictIndex, blocks.length - 1);
+		} else if (hadConflict) {
+			resolvedPending = true;
+		}
+	});
+
+	$effect(() => {
+		const blocks = conflictBlocks;
+		void filePath;
+		void conn;
+		const instance = editor;
+		if (!monacoNs || !instance || loading || failed) return;
+		try {
+			const model = instance.getModel();
+			const decs: MonacoDecoration[] = [];
+			for (const block of blocks) {
+				decs.push({
+					range: new monacoNs.Range(block.startLine, 1, block.startLine, 1),
+					options: { isWholeLine: true, className: 'ide-conflict-marker' },
+				});
+				decs.push({
+					range: new monacoNs.Range(block.endLine, 1, block.endLine, 1),
+					options: { isWholeLine: true, className: 'ide-conflict-marker' },
+				});
+				const addBlock = (start: number, end: number, className: string): void => {
+					const lineCount = model?.getLineCount() ?? end;
+					const safeStart = Math.min(Math.max(1, start), Math.max(1, lineCount));
+					const safeEnd = Math.min(Math.max(safeStart, end), Math.max(1, lineCount));
+					const maxCol = model ? model.getLineMaxColumn(safeEnd) : 1;
+					decs.push({
+						range: new monacoNs!.Range(safeStart, 1, safeEnd, maxCol),
+						options: { className },
+					});
+				};
+				if (block.oursLines.length > 0)
+					addBlock(block.oursStart, block.oursEnd, 'ide-conflict-ours');
+				if (block.hasBase && block.baseLines.length > 0)
+					addBlock(block.baseStart, block.baseEnd, 'ide-conflict-base');
+				if (block.theirsLines.length > 0)
+					addBlock(block.theirsStart, block.theirsEnd, 'ide-conflict-theirs');
+			}
+			conflictDecorations = instance.deltaDecorations(conflictDecorations, decs);
+		} catch {
+			// Conflict decorations are advisory; editing never depends on them.
+		}
+	});
 
 	function publishMarkersFor(resource: { scheme: string; path: string }): void {
 		if (!monacoNs) return;
@@ -393,6 +755,10 @@
 
 	onDestroy(() => {
 		disposed = true;
+		if (blameTimer !== null) {
+			clearTimeout(blameTimer);
+			blameTimer = null;
+		}
 		// Models belong to their tabs and are released when the tab closes;
 		// only the transient view state is stashed here.
 		if (editor && attachedKey) {
@@ -407,6 +773,8 @@
 		cursorDisposable?.dispose();
 		markersDisposable?.dispose();
 		markersDisposable = null;
+		mouseDisposable?.dispose();
+		mouseDisposable = null;
 		editor?.dispose();
 		editor = null;
 	});
@@ -426,6 +794,46 @@
 	/>
 {:else}
 	<div class="flex h-full min-h-0 flex-col">
+		{#if conflictBlocks.length > 0 || resolvedPending}
+			<div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-1 text-micro">
+				{#if conflictBlocks.length > 0}
+					<span class="font-medium">
+						{t('page.ide.conflictCount', { count: conflictBlocks.length })}
+					</span>
+					<IconButton
+						icon="chevron-up"
+						label={t('page.ide.prevChange')}
+						compact
+						variant="ghost"
+						onclick={() => stepConflict(-1)}
+					/>
+					<IconButton
+						icon="chevron-down"
+						label={t('page.ide.nextChange')}
+						compact
+						variant="ghost"
+						onclick={() => stepConflict(1)}
+					/>
+					<span class="flex-1"></span>
+					<Button size="sm" variant="ghost" onclick={() => resolveAllConflicts('ours')}>
+						{t('page.ide.conflictAllOurs')}
+					</Button>
+					<Button size="sm" variant="ghost" onclick={() => resolveAllConflicts('theirs')}>
+						{t('page.ide.conflictAllTheirs')}
+					</Button>
+				{:else}
+					<span class="min-w-0 flex-1">{t('page.ide.conflictResolved')}</span>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={stagingResolved}
+						onclick={() => void markResolved()}
+					>
+						{t('page.ide.markResolved')}
+					</Button>
+				{/if}
+			</div>
+		{/if}
 		{#if mountError}
 			<div
 				class="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1 text-micro text-destructive"

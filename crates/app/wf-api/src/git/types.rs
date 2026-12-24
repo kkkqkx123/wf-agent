@@ -326,6 +326,10 @@ pub struct GitFileView {
     pub path: String,
     pub rev: String,
     pub content: String,
+    /// Base64 payload for small image binaries so the diff view can render
+    /// both sides side by side; absent for text, oversized and non-image blobs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_base64: Option<String>,
     pub size: u64,
     pub truncated: bool,
     pub is_binary: bool,

@@ -17,7 +17,7 @@
 	import type { GitBadgeLevel } from '#lib/utils/git-badges';
 	import type { FileDecoration } from '#lib/ide/file-decorations';
 	import { iconForFile } from '#lib/ide/file-icons';
-	import { fileNameOf } from '#lib/ide/diff-tabs';
+	import { fileNameOf, type DiffBase } from '#lib/ide/diff-tabs';
 	import { isPreviewableImagePath, isSvgPath } from '#lib/utils/image-preview';
 	import { isMarkdownPath } from '#lib/utils/markdown';
 	import { t } from '#lib/i18n';
@@ -59,15 +59,28 @@
 	const activeKey = $derived(pane.activeKey);
 	const activeDiffKey = $derived(pane.activeDiffKey);
 
-	function diffTitle(path: string, kind: string, commit?: string): string {
+	function diffTitle(path: string, base: DiffBase): string {
 		const file = fileNameOf(path);
-		if (kind === 'staged') return t('page.ide.diffTabStaged', { file });
-		if (kind === 'commit')
-			return t('page.ide.diffTabCommit', { file, sha: (commit ?? '').slice(0, 7) });
+		if (base.kind === 'staged') return t('page.ide.diffTabStaged', { file });
+		if (base.kind === 'commit')
+			return t('page.ide.diffTabCommit', { file, sha: base.commit.slice(0, 7) });
+		if (base.kind === 'range')
+			return t('page.ide.diffTabRange', {
+				file,
+				from: base.from.slice(0, 7),
+				to: base.to.slice(0, 7),
+			});
 		return t('page.ide.diffTabUnstaged', { file });
 	}
 
 	let cursor = $state<{ line: number; col: number } | null>(null);
+	let activeMarkLine = $state<number | null>(null);
+	let replaceRequest = $state<{ nonce: number; text: string } | null>(null);
+	const activeMark = $derived(
+		activeMarkLine === null
+			? null
+			: (gutterMarks.find((mark) => mark.line === activeMarkLine) ?? null),
+	);
 	let dragPath = $state<string | null>(null);
 	let svgMode = $state<'preview' | 'source'>('preview');
 	let markdownMode = $state<'source' | 'preview' | 'split'>('preview');
@@ -97,11 +110,7 @@
 		})),
 		...paneDiffs.map((diff) => ({
 			id: `diff:${diff.key}`,
-			label: diffTitle(
-				diff.path,
-				diff.base.kind,
-				diff.base.kind === 'commit' ? diff.base.commit : undefined,
-			),
+			label: diffTitle(diff.path, diff.base),
 			icon: iconForFile(diff.path),
 			selected: diff.key === activeDiffKey,
 			onselect: () => {
@@ -198,11 +207,56 @@
 		void activeKey;
 		void activeDiffKey;
 		cursor = null;
+		activeMarkLine = null;
 		if (pane.id === ide.focusedPaneId) onCursorChange?.(null);
 		svgMode = 'preview';
 		markdownMode = 'preview';
 		splitPct = 50;
 	});
+
+	$effect(() => {
+		if (activeMarkLine !== null && !gutterMarks.some((mark) => mark.line === activeMarkLine)) {
+			activeMarkLine = null;
+		}
+	});
+
+	function markKindLabel(kind: GutterMark['kind']): string {
+		if (kind === 'add') return t('page.ide.markAdded');
+		if (kind === 'delete') return t('page.ide.markDeleted');
+		return t('page.ide.markChanged');
+	}
+
+	function onGutterClick(line: number): void {
+		const hit = gutterMarks.find((mark) => mark.line === line);
+		activeMarkLine = hit ? (activeMarkLine === hit.line ? null : hit.line) : null;
+	}
+
+	function stepMark(direction: 1 | -1): void {
+		if (gutterMarks.length === 0) return;
+		const current = gutterMarks.findIndex((mark) => mark.line === activeMarkLine);
+		const nextIndex =
+			current < 0
+				? direction > 0
+					? 0
+					: gutterMarks.length - 1
+				: (current + direction + gutterMarks.length) % gutterMarks.length;
+		activeMarkLine = gutterMarks[nextIndex]?.line ?? null;
+	}
+
+	function revertMark(mark: GutterMark): void {
+		const active = ide.active();
+		if (!active || active.isBinary || active.truncated) return;
+		const lines = active.content === '' ? [] : active.content.split('\n');
+		const start = Math.max(0, mark.newStart - 1);
+		const count = Math.max(0, mark.newEnd - mark.newStart + 1);
+		const next = [
+			...lines.slice(0, start),
+			...mark.originalLines,
+			...lines.slice(start + count),
+		].join('\n');
+		// Applied through Monaco as one undoable edit; onChange updates the store.
+		replaceRequest = { nonce: (replaceRequest?.nonce ?? 0) + 1, text: next };
+	}
 
 	function onSplitResize(delta: number): void {
 		const width = splitContainer?.clientWidth ?? 0;
@@ -366,20 +420,18 @@
 					<Icon name={iconForFile(diff.path)} size="sm" class="shrink-0 text-muted-foreground" />
 					<button
 						type="button"
-						class="max-w-44 cursor-pointer truncate hover:text-foreground {diffDecoration?.textClass ??
-							''}"
+						class="max-w-44 cursor-pointer truncate hover:text-foreground {diff.preview
+							? 'italic opacity-70'
+							: ''} {diffDecoration?.textClass ?? ''}"
 						title={tabTooltip(diff.path, diffDecoration, dirty)}
 						onclick={() => {
 							ide.focusPane(pane.id);
 							ide.setPaneActiveDiff(pane.id, diff.key);
 							cursor = null;
 						}}
+						ondblclick={() => ide.pinDiff(diff.key)}
 					>
-						{diffTitle(
-							diff.path,
-							diff.base.kind,
-							diff.base.kind === 'commit' ? diff.base.commit : undefined,
-						)}{dirty ? ' •' : ''}{#if diffDecoration?.letter}<span
+						{diffTitle(diff.path, diff.base)}{dirty ? ' •' : ''}{#if diffDecoration?.letter}<span
 								class="ml-1 font-mono font-semibold {diffDecoration.letterClass}"
 								>{diffDecoration.letter}</span
 							>{/if}
@@ -568,36 +620,104 @@
 							</div>
 						{/if}
 						{#snippet editorPane()}
-							<MonacoEditor
-								filePath={active.path}
-								conn={active.conn}
-								paneId={pane.id}
-								value={active.content}
-								language={active.language}
-								readOnly={active.truncated}
-								contentReady={!active.loading}
-								{gutterMarks}
-								revealLine={ide.pendingReveal?.path === active.path
-									? (ide.pendingReveal.line ?? null)
-									: null}
-								revealCol={ide.pendingReveal?.path === active.path
-									? (ide.pendingReveal.col ?? null)
-									: null}
-								onChange={(next) => ide.updateContent(active.path, next, active.conn)}
-								onSave={() => {
-									if (!active.isBinary && !active.saving)
-										void ide.saveFile(active.path, false, active.conn);
-								}}
-								onCursor={(line, col) => {
-									if (
-										pane.id === ide.focusedPaneId &&
-										activeKey === connKeyOf(active.conn, active.path)
-									) {
-										cursor = { line, col };
-										onCursorChange?.(cursor);
-									}
-								}}
-							/>
+							<div class="relative h-full min-h-0">
+								<MonacoEditor
+									filePath={active.path}
+									conn={active.conn}
+									paneId={pane.id}
+									value={active.content}
+									language={active.language}
+									readOnly={active.truncated}
+									contentReady={!active.loading}
+									{gutterMarks}
+									{replaceRequest}
+									revealLine={ide.pendingReveal?.path === active.path
+										? (ide.pendingReveal.line ?? null)
+										: (activeMark?.line ?? null)}
+									revealCol={ide.pendingReveal?.path === active.path
+										? (ide.pendingReveal.col ?? null)
+										: activeMark
+											? 1
+											: null}
+									onChange={(next) => ide.updateContent(active.path, next, active.conn)}
+									onSave={() => {
+										if (!active.isBinary && !active.saving)
+											void ide.saveFile(active.path, false, active.conn);
+									}}
+									{onGutterClick}
+									onCursor={(line, col) => {
+										if (
+											pane.id === ide.focusedPaneId &&
+											activeKey === connKeyOf(active.conn, active.path)
+										) {
+											cursor = { line, col };
+											onCursorChange?.(cursor);
+										}
+									}}
+								/>
+								{#if activeMark}
+									<div
+										role="presentation"
+										class="absolute right-3 top-3 z-canvas-float w-72 max-w-[calc(100%-1.5rem)] surface-float p-2 text-micro"
+										onmousedown={(event) => event.preventDefault()}
+									>
+										<div class="flex items-center gap-1">
+											<span class="min-w-0 flex-1 truncate font-medium">
+												{markKindLabel(activeMark.kind)} +{activeMark.currentLines.length} −{activeMark
+													.originalLines.length}
+											</span>
+											<IconButton
+												icon="chevron-up"
+												label={t('page.ide.prevChange')}
+												compact
+												variant="ghost"
+												onclick={() => stepMark(-1)}
+											/>
+											<IconButton
+												icon="chevron-down"
+												label={t('page.ide.nextChange')}
+												compact
+												variant="ghost"
+												onclick={() => stepMark(1)}
+											/>
+											<IconButton
+												icon="x"
+												label={t('common.close')}
+												compact
+												variant="ghost"
+												onclick={() => (activeMarkLine = null)}
+											/>
+										</div>
+										{#if activeMark.originalLines.length > 0}
+											<div
+												class="mt-1 max-h-40 overflow-y-auto rounded bg-muted/40 p-1 font-mono text-micro"
+											>
+												{#each activeMark.originalLines.slice(0, 8) as line, index (index)}
+													<div class="whitespace-pre-wrap text-destructive">
+														<span class="pr-2 text-muted-foreground"
+															>{activeMark.oldStart + index}</span
+														>{line}
+													</div>
+												{/each}
+												{#if activeMark.originalLines.length > 8}
+													<div class="text-muted-foreground">…</div>
+												{/if}
+											</div>
+										{/if}
+										<div class="mt-1 flex items-center gap-1">
+											{#if !active.truncated}
+												<Button size="sm" variant="outline" onclick={() => revertMark(activeMark)}>
+													{t('page.ide.markRevert')}
+												</Button>
+											{/if}
+											<span class="flex-1"></span>
+											<Button size="sm" variant="ghost" onclick={() => onOpenFullDiff?.()}>
+												{t('page.ide.viewDiff')}
+											</Button>
+										</div>
+									</div>
+								{/if}
+							</div>
 						{/snippet}
 						{#if isMarkdownPath(active.path)}
 							{#if markdownMode === 'preview'}

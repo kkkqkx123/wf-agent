@@ -844,6 +844,7 @@ pub fn git_file(
                 path: path.to_string(),
                 rev,
                 content: String::new(),
+                content_base64: None,
                 size: 0,
                 truncated: false,
                 is_binary: false,
@@ -856,12 +857,20 @@ pub fn git_file(
     let capped = bytes.len().min(crate::fs::MAX_READ_BYTES);
     let head = &bytes[..capped];
     if crate::fs::is_binary_bytes(head) {
+        let is_image = crate::fs::mime_for_path(path).starts_with("image/");
+        let within_cap = bytes.len() <= capped;
+        let content_base64 = if is_image && within_cap {
+            Some(base64::engine::general_purpose::STANDARD.encode(head))
+        } else {
+            None
+        };
         return Ok(GitFileView {
             path: path.to_string(),
             rev,
             content: String::new(),
+            content_base64,
             size,
-            truncated: false,
+            truncated: is_image && !within_cap,
             is_binary: true,
             exists: true,
         });
@@ -870,6 +879,7 @@ pub fn git_file(
         path: path.to_string(),
         rev,
         content: String::from_utf8_lossy(head).into_owned(),
+        content_base64: None,
         size,
         truncated: bytes.len() > capped,
         is_binary: false,

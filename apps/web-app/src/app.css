@@ -361,3 +361,27 @@ html[data-reduce-motion='true'] *::after {
 	background: hsl(var(--diff-delete));
 	border-top: 2px solid hsl(var(--diff-delete));
 }
+
+/* IDE inline blame: faint attribution appended after the cursor line. */
+.ide-inline-blame {
+	color: hsl(var(--muted-foreground));
+	font-style: italic;
+	opacity: 0.75;
+	font-size: 0.9em;
+	white-space: nowrap;
+}
+
+/* IDE conflict block decorations. */
+.ide-conflict-marker {
+	background: hsl(var(--warning) / 0.16);
+	font-weight: 600;
+}
+.ide-conflict-ours {
+	background: hsl(var(--diff-add) / 0.14);
+}
+.ide-conflict-base {
+	background: hsl(var(--muted) / 0.6);
+}
+.ide-conflict-theirs {
+	background: hsl(var(--diff-delete) / 0.14);
+}

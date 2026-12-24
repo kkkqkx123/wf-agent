@@ -886,7 +886,7 @@
 			}
 		}
 		if (files.length === 0) return;
-		ide.openDiff(diffTargetFor(doc, commit, files[0]!.path));
+		ide.openDiff(diffTargetFor(doc, commit, files[0]!.path), { preview: true });
 	}
 
 	function resolveCommitForFile(path: string): CommitEntry | null {
@@ -905,7 +905,7 @@
 		const doc = activeDoc;
 		if (!doc) return;
 		const target = selectedCount > 1 ? resolveCommitForFile(path) ?? commit : commit;
-		ide.openDiff(diffTargetFor(doc, target, path));
+		ide.openDiff(diffTargetFor(doc, target, path), { preview: true });
 	}
 
 	function primaryRemoteUrl(): string {

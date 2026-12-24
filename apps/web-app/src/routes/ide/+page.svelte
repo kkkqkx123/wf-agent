@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -25,11 +26,11 @@
 	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
 	import { ide, type IdeConn, connKeyOf, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { getDiff } from '#lib/services/git';
+	import { getGitFile } from '#lib/services/git';
 	import { onConnectionsChange, onDirectoryChange } from '#lib/api/client';
 	import { statFs, readFsRaw, downloadFsBlob } from '#lib/services/fs';
 	import { parentOf, pasteClipboard, selectAllLoaded, uploadFiles } from '#lib/ide/clipboard';
-	import { diffToLineMap, type GutterMark } from '#lib/ide/git-diff-lines';
+	import { computeLineMap, type GutterMark } from '#lib/ide/git-diff-lines';
 	import type { DiffTarget } from '#lib/ide/diff-tabs';
 	import { parseIdeQuery } from '#lib/utils/ide-url';
 	import { preloadIdeEditor } from '#lib/ide/editor-models';
@@ -187,60 +188,119 @@
 	}
 
 	let gutterSeq = 0;
+	let gutterTimer: ReturnType<typeof setTimeout> | null = null;
 	let lastGutterKey = '';
 	let lastGutterVersion = -1;
 
+	interface HeadBaseline {
+		version: number;
+		exists: boolean;
+		content: string;
+	}
+	const headBaselines = new SvelteMap<string, HeadBaseline>();
+
+	function clearGutter(): void {
+		gutterMarks = [];
+		changeLines = [];
+		changeIndex = -1;
+		diffOverflow = false;
+	}
+
+	async function headBaseline(conn: string, path: string, version: number): Promise<HeadBaseline> {
+		const key = connKeyOf(conn, path);
+		const cached = headBaselines.get(key);
+		if (cached && cached.version === version) return cached;
+		const view = await getGitFile(path, undefined, conn);
+		const entry: HeadBaseline = { version, exists: view.exists, content: view.content };
+		headBaselines.set(key, entry);
+		return entry;
+	}
+
+	/** Gutter marks are computed locally from the HEAD baseline and the live
+	 * buffer so unsaved edits show immediately without a round trip. */
 	async function refreshActiveDiff(): Promise<void> {
 		const seq = ++gutterSeq;
 		const active = ide.active();
 		const path = active?.path;
-		if (!path || !active) {
-			gutterMarks = [];
-			changeLines = [];
-			changeIndex = -1;
-			diffOverflow = false;
+		if (!active || !path || active.loading || active.isBinary) {
+			clearGutter();
 			return;
 		}
 		try {
-			const diffs = await getDiff(path, active.conn);
+			const version = ide.gitVersion(active.conn);
+			const base = await headBaseline(active.conn, path, version);
 			if (seq !== gutterSeq) return;
-			const map = diffToLineMap(diffs);
-			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
+			const current = ide.active();
+			if (!current || current.conn !== active.conn || current.path !== path) return;
+			// A file outside HEAD (untracked or new) falls back to the saved
+			// disk content so only unsaved edits are marked.
+			const baseline = base.exists ? base.content : current.original;
+			const map = computeLineMap(baseline, current.content);
 			gutterMarks = map.marks;
 			changeLines = map.changeLines;
 			diffOverflow = map.overflow;
-			changeIndex = map.changeLines.length > 0 ? 0 : -1;
+			changeIndex =
+				map.changeLines.length > 0
+					? Math.min(Math.max(changeIndex, 0), map.changeLines.length - 1)
+					: -1;
 		} catch {
 			if (seq !== gutterSeq) return;
-			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
-			gutterMarks = [];
-			changeLines = [];
-			changeIndex = -1;
-			diffOverflow = false;
+			const current = ide.active();
+			if (!current || current.conn !== active.conn || current.path !== path) return;
+			clearGutter();
 		}
 	}
 
-	// Gutter marks reload only when the active file's own connection shard
-	// published a change touching this path.
+	function scheduleGutter(immediate: boolean): void {
+		if (gutterTimer !== null) {
+			clearTimeout(gutterTimer);
+			gutterTimer = null;
+		}
+		if (immediate) {
+			void refreshActiveDiff();
+			return;
+		}
+		gutterTimer = setTimeout(() => {
+			gutterTimer = null;
+			void refreshActiveDiff();
+		}, 180);
+	}
+
+	// Gutter marks reload on file switch, on a shard change touching this
+	// path, and (debounced) on buffer edits.
 	$effect(() => {
 		void ide.activePath;
 		const active = ide.active();
 		const path = active?.path ?? null;
 		const conn = active?.conn ?? '';
-		const key = path ? connKeyOf(conn, path) : '';
+		const content = active?.content ?? '';
+		const original = active?.original ?? '';
+		const loading = active?.loading ?? false;
+		const binary = active?.isBinary ?? false;
 		const version = path ? ide.gitVersion(conn) : -1;
 		const changedPaths = path ? ide.gitChangedPaths(conn) : [];
-		if (key !== lastGutterKey) {
-			lastGutterKey = key;
-			lastGutterVersion = -1;
-		}
-		if (path && version === lastGutterVersion) return;
-		if (path && lastGutterVersion !== -1 && !gitChangeAffectsPath(changedPaths, path)) {
-			lastGutterVersion = version;
+		if (!path || loading || binary) {
+			lastGutterKey = '';
+			clearGutter();
 			return;
 		}
-		lastGutterVersion = version;
-		void refreshActiveDiff();
+		const key = connKeyOf(conn, path);
+		if (key !== lastGutterKey) {
+			lastGutterKey = key;
+			lastGutterVersion = version;
+			changeIndex = -1;
+			scheduleGutter(true);
+			return;
+		}
+		if (version !== lastGutterVersion) {
+			lastGutterVersion = version;
+			if (changedPaths.length > 0 && !gitChangeAffectsPath(changedPaths, path)) return;
+			scheduleGutter(true);
+			return;
+		}
+		void content;
+		void original;
+		scheduleGutter(false);
 	});
 
 	// Tabs and diff tabs can reference connections outside the open set;
@@ -264,7 +324,7 @@
 	}
 
 	function openDiffTab(target: DiffTarget & { conn?: IdeConn }): void {
-		ide.openDiff(target);
+		ide.openDiff(target, { preview: true });
 	}
 
 	async function downloadTargets(targets: {

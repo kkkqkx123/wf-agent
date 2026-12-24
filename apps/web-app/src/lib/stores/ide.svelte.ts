@@ -101,6 +101,9 @@ export interface IdeDiffTab {
 	conn: IdeConn;
 	path: string;
 	base: DiffBase;
+	/** Preview tabs are recycled by the next preview open; an explicit pin
+	 * (or editing the unstaged side) keeps the tab. */
+	preview: boolean;
 }
 
 /** A view over the shared document pool. Tabs are referenced by compound
@@ -826,23 +829,41 @@ export class IdeStore {
 		return this.tabs.filter((t) => t.content !== t.original).map((t) => t.path);
 	}
 
-	/** Open one diff tab per file per base per connection. Repeat opens focus the tab. */
-	openDiff(target: DiffTarget & { conn?: IdeConn }): void {
+	/** Open one diff tab per file per base per connection. Repeat opens focus
+	 * the tab; a preview open recycles the previous unpinned preview tab. */
+	openDiff(target: DiffTarget & { conn?: IdeConn }, options?: { preview?: boolean }): void {
 		const conn = this.resolveConn(target.conn);
 		const key = diffKeyFor({ ...target, conn });
+		const preview = options?.preview ?? false;
 		const hit = this.diffs.find((d) => d.key === key);
 		if (hit) {
+			if (!preview) hit.preview = false;
 			this.setPaneActiveDiff(this.focusedPaneId, key);
 			return;
 		}
-		this.diffs.push({ key, conn, path: target.path, base: { ...target.base } });
+		if (preview) {
+			const previous = this.diffs.find((d) => d.preview);
+			if (previous && previous.key !== key) {
+				this.diffs = this.diffs.filter((d) => d !== previous);
+				this.dropDiffsFromPanes(new SvelteSet([previous.key]));
+			}
+		}
+		this.diffs.push({ key, conn, path: target.path, base: { ...target.base }, preview });
 		while (this.diffs.length > MAX_DIFF_TABS) {
-			const victim = this.diffs.find((d) => d.key !== key);
+			const victim =
+				this.diffs.find((d) => d.key !== key && !d.preview) ??
+				this.diffs.find((d) => d.key !== key);
 			if (!victim) break;
 			this.diffs = this.diffs.filter((d) => d !== victim);
 			this.dropDiffsFromPanes(new SvelteSet([victim.key]));
 		}
 		this.setPaneActiveDiff(this.focusedPaneId, key);
+	}
+
+	/** Pin a preview diff tab so later preview opens leave it alone. */
+	pinDiff(key: string): void {
+		const tab = this.diffs.find((d) => d.key === key);
+		if (tab) tab.preview = false;
 	}
 
 	closeDiff(key: string): void {

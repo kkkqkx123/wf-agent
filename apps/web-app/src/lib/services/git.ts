@@ -620,6 +620,8 @@ export interface GitFileView {
 	path: string;
 	rev: string;
 	content: string;
+	/** Base64 payload for small binary files (image diff), null otherwise. */
+	content_base64: string | null;
 	size: number;
 	truncated: boolean;
 	is_binary: boolean;
@@ -642,6 +644,7 @@ export async function getGitFile(
 		path: String(v.path ?? path),
 		rev: String(v.rev ?? rev ?? 'HEAD'),
 		content: typeof v.content === 'string' ? v.content : '',
+		content_base64: typeof v.content_base64 === 'string' ? v.content_base64 : null,
 		size: Number(v.size ?? 0),
 		truncated: Boolean(v.truncated),
 		is_binary: Boolean(v.is_binary),

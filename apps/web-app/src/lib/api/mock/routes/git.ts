@@ -340,6 +340,7 @@ export function registerGit(router: MockRouter): void {
 			path,
 			rev,
 			content,
+			content_base64: null,
 			size: content.length,
 			truncated: false,
 			is_binary: false,

@@ -1,10 +1,11 @@
-use crate::git::config::command_timeout_ms;
+use crate::git::config::{command_timeout_ms, is_nested_repo_path, validate_repo_path};
 use crate::git::runner::run_git;
-use crate::git::types::GitResult;
+use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    echo_of, finish, optional_param, param, require_confirm, ActionOutcome, ActionRequest,
+    ActionOutcome, ActionRequest, echo_of, finish, optional_param, param, parse_paths_param,
+    require_confirm,
 };
 
 pub fn handle(
@@ -23,6 +24,34 @@ pub fn handle(
     }
 }
 
+/// Resolve a stash target reference. An explicit `id` (full stash
+/// commit oid) locates the entry by identity, since indexes drift;
+/// otherwise `index` selects by position, strictly parsed.
+fn resolve_stash_ref(
+    root: &std::path::Path,
+    timeout: u64,
+    request: &ActionRequest,
+) -> GitResult<String> {
+    if let Some(id) = optional_param(request, "id") {
+        if !(id.len() == 40 || id.len() == 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(GitError::Precondition("invalid stash id".to_string()));
+        }
+        let out = run_git(root, &["stash", "list", "--format=%H"], timeout)?;
+        for (index, line) in out.stdout.lines().enumerate() {
+            if line.trim().eq_ignore_ascii_case(&id) {
+                return Ok(format!("stash@{{{index}}}"));
+            }
+        }
+        return Err(GitError::Precondition(format!("unknown stash id '{id}'")));
+    }
+    let raw = optional_param(request, "index").unwrap_or_else(|| "0".to_string());
+    let index: usize = raw
+        .trim()
+        .parse()
+        .map_err(|_| GitError::Precondition("index must be a number".to_string()))?;
+    Ok(format!("stash@{{{index}}}"))
+}
+
 fn stash_push(
     ctx: &ApiContext,
     action: &str,
@@ -30,10 +59,39 @@ fn stash_push(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let message = optional_param(request, "message").unwrap_or_default();
-    let mut argv = vec!["stash".to_string(), "push".to_string()];
+    if message.len() > 1024 {
+        return Err(GitError::Precondition("message too long".to_string()));
+    }
+    let mut argv: Vec<String> = vec!["stash".to_string(), "push".to_string()];
     if !message.is_empty() {
         argv.push("-m".to_string());
         argv.push(message.clone());
+    }
+    let paths = parse_paths_param(request, "paths")?;
+    if !paths.is_empty() {
+        for path in &paths {
+            validate_repo_path(root, path)?;
+            if is_nested_repo_path(root, path) {
+                return Err(GitError::Precondition(format!(
+                    "path is inside a nested repository: {path}"
+                )));
+            }
+        }
+        // Drop entries already covered by a listed parent directory so
+        // the pathspec set stays minimal.
+        let mut unique: Vec<String> = Vec::new();
+        for path in paths {
+            if !unique.contains(&path)
+                && !unique
+                    .iter()
+                    .any(|kept| path.starts_with(&format!("{kept}/")))
+            {
+                unique.push(path);
+            }
+        }
+        argv.push("--include-untracked".to_string());
+        argv.push("--".to_string());
+        argv.extend(unique);
     }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -47,8 +105,7 @@ fn stash_pop_apply(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let index = optional_param(request, "index").unwrap_or_else(|| "0".to_string());
-    let target = format!("stash@{{{}}}", index.trim().parse::<usize>().unwrap_or(0));
+    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
     let sub = if action == "stash.pop" {
         "pop"
     } else {
@@ -67,8 +124,7 @@ fn stash_drop(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let index = param(request, "index")?;
-    let target = format!("stash@{{{}}}", index.trim().parse::<usize>().unwrap_or(0));
+    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
     require_confirm(request, &target, action)?;
     let argv = vec!["stash".to_string(), "drop".to_string(), target.clone()];
     let echo = echo_of(action, &argv);
@@ -85,8 +141,7 @@ fn stash_to_branch(
 ) -> GitResult<ActionOutcome> {
     let branch = param(request, "branch")?;
     super::validate_branch_name(&branch)?;
-    let index = optional_param(request, "index").unwrap_or_else(|| "0".to_string());
-    let target = format!("stash@{{{}}}", index.trim().parse::<usize>().unwrap_or(0));
+    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
     let argv = vec![
         "stash".to_string(),
         "branch".to_string(),
@@ -105,10 +160,8 @@ fn stash_rename(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let index = param(request, "index")?;
     let message = param(request, "message")?;
-    let idx: usize = index.trim().parse().unwrap_or(0);
-    let target = format!("stash@{{{idx}}}");
+    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
     let commit = run_git(
         root,
         &["rev-parse", &target],

@@ -20,14 +20,39 @@ impl DangerLevel {
     }
 }
 
+/// The in-progress operation a repository is stopped in, derived from the
+/// marker files under the git directory. `none` is the ordinary state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FileKind {
-    Untracked,
-    Staged,
-    Unstaged,
-    Renamed,
-    Conflicted,
+pub enum OperationState {
+    None,
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OperationInfo {
+    pub state: OperationState,
+    /// 1-based index of the step being applied during a rebase.
+    pub rebase_current: Option<u32>,
+    /// Total rebase steps (applied plus remaining).
+    pub rebase_total: Option<u32>,
+    /// Draft commit message (merge message with comment lines stripped)
+    /// while a merge is in progress.
+    pub message_draft: Option<String>,
+}
+
+impl OperationInfo {
+    pub fn none() -> Self {
+        Self {
+            state: OperationState::None,
+            rebase_current: None,
+            rebase_total: None,
+            message_draft: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -40,9 +65,10 @@ pub struct RepoMeta {
     pub behind: u32,
     pub head: String,
     pub bare: bool,
-    pub merge_head: bool,
-    pub rebase_head: bool,
-    pub cherry_pick_head: bool,
+    pub operation: OperationInfo,
+    /// Configured author email (`user.email`, falling back to the git
+    /// author identity). `None` when git has no identity configured.
+    pub user_email: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -55,18 +81,45 @@ pub struct StatusView {
     pub unstaged: usize,
     pub untracked: usize,
     pub conflicted: usize,
-    pub merge_head: bool,
-    pub rebase_head: bool,
-    pub cherry_pick_head: bool,
+    pub operation: OperationInfo,
+    /// Conflicted paths whose worktree content still holds conflict
+    /// markers. Committing stays blocked while this is non-empty.
+    pub unresolved_conflicts: Vec<String>,
+    /// Conflicted paths that were not scanned (too large, binary, or
+    /// unreadable), so clients can tell "no markers" from "not checked".
+    pub conflict_scan_skipped: Vec<String>,
 }
 
+/// One changed path. `staged`/`unstaged` are the raw index/worktree
+/// status letters (`.` clean, `?` untracked, `U` unmerged); clients
+/// derive display grouping from them directly.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FileEntry {
     pub path: String,
     pub staged: String,
     pub unstaged: String,
-    pub kind: FileKind,
     pub renamed_from: Option<String>,
+}
+
+/// Changed paths partitioned against nested repositories: roots of
+/// repositories nested inside this one are reported separately so their
+/// files never surface as ordinary untracked entries of the outer repo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FileListView {
+    pub files: Vec<FileEntry>,
+    pub nested_roots: Vec<String>,
+}
+
+/// Per-path line delta. A `None` counter means git reported the file as
+/// binary or the size cap skipped counting; it is never a silent zero.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LineCountEntry {
+    pub path: String,
+    pub staged_additions: Option<u64>,
+    pub staged_deletions: Option<u64>,
+    pub unstaged_additions: Option<u64>,
+    pub unstaged_deletions: Option<u64>,
+    pub binary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -95,17 +148,41 @@ pub struct DiffFileView {
     pub truncated: bool,
 }
 
+/// Refs pointing at a commit, classified by membership in the real ref
+/// sets so local branches containing slashes stay distinguishable from
+/// remote-tracking branches.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CommitRefs {
+    /// HEAD points at this commit (attached or detached).
+    pub head: bool,
+    /// Local branch HEAD is attached to, when it is one of the refs here.
+    pub head_branch: Option<String>,
+    pub local_branches: Vec<String>,
+    pub remote_branches: Vec<String>,
+    pub tags: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CommitEntry {
     pub id: String,
     pub short_id: String,
     pub author: String,
     pub email: String,
-    pub timestamp: i64,
+    pub author_timestamp: i64,
+    pub committer_name: String,
+    pub committer_email: String,
+    /// Committer timestamp; differs from the author timestamp on cherry
+    /// picks, rebases, and other rewritten commits.
+    pub committer_timestamp: i64,
     pub subject: String,
     pub body: String,
+    /// Real parents from the object graph.
     pub parents: Vec<String>,
-    pub refs: Vec<String>,
+    /// Parents to draw graph edges to. Equals `parents` in full-history
+    /// queries; under a path filter, the nearest in-result ancestors
+    /// that touched the filtered paths.
+    pub display_parents: Vec<String>,
+    pub refs: CommitRefs,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -113,6 +190,10 @@ pub struct CommitFileEntry {
     pub path: String,
     pub status: String,
     pub renamed_from: Option<String>,
+    /// Added lines versus the parent commit; `None` for binary files.
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub binary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -120,7 +201,11 @@ pub struct BlameLine {
     pub commit: String,
     pub short_commit: String,
     pub author: String,
+    pub author_email: String,
     pub timestamp: i64,
+    /// Subject line of the attributing commit; for lines that exist only
+    /// in supplied unsaved contents this describes the working copy.
+    pub summary: String,
     pub line_no: u32,
     pub content: String,
 }
@@ -129,10 +214,16 @@ pub struct BlameLine {
 pub struct BranchEntry {
     pub name: String,
     pub current: bool,
+    /// True for remote-tracking branches (`refs/remotes/...`).
+    pub remote: bool,
     pub upstream: Option<String>,
+    /// Upstream is configured but its ref no longer exists.
+    pub upstream_gone: bool,
+    /// Ahead/behind counts relative to this branch's own upstream.
     pub ahead: u32,
     pub behind: u32,
     pub commit: String,
+    pub timestamp: i64,
     pub subject: String,
 }
 
@@ -147,13 +238,20 @@ pub struct RemoteEntry {
 pub struct TagEntry {
     pub name: String,
     pub commit: String,
+    pub timestamp: i64,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StashEntry {
     pub index: usize,
+    /// Full stash commit oid. Stash indexes drift as entries are added
+    /// or dropped, so this oid is the stable locator for one entry.
+    pub id: String,
     pub name: String,
+    /// Branch the stash was created on, empty when not recoverable.
+    pub branch: String,
+    pub timestamp: i64,
     pub message: String,
 }
 
@@ -179,6 +277,44 @@ pub struct ReflogEntry {
     pub selector: String,
     pub message: String,
     pub timestamp: i64,
+}
+
+/// One recent commit author, deduplicated by email.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuthorEntry {
+    pub name: String,
+    pub email: String,
+    pub last_timestamp: i64,
+}
+
+/// Low-frequency reference data assembled in one pass. A section that
+/// failed reports its error under its key in `errors` and serves its
+/// empty default instead of failing the whole summary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RefsSummary {
+    pub branches: Vec<BranchEntry>,
+    pub tags: Vec<TagEntry>,
+    pub remotes: Vec<RemoteEntry>,
+    pub stash: Vec<StashEntry>,
+    pub worktrees: Vec<WorktreeEntry>,
+    /// Recently checked-out branch names, most recent first.
+    pub recent_branches: Vec<String>,
+    pub recent_authors: Vec<AuthorEntry>,
+    /// Subjects of commits authored by the configured user identity,
+    /// newest first. Includes commits made outside this tool.
+    pub my_messages: Vec<String>,
+    /// Commit message template text, when the repository configures one.
+    pub message_template: Option<String>,
+    pub errors: std::collections::BTreeMap<String, String>,
+}
+
+/// Result of repository discovery from a request directory: the nearest
+/// enclosing repository root (if any) plus every repository root found
+/// scanning downward within the depth cap.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiscoverView {
+    pub current_root: Option<String>,
+    pub roots: Vec<String>,
 }
 
 /// Full file content at one revision for diff left sides.
@@ -230,9 +366,7 @@ pub enum GitError {
     Unavailable(String),
     #[error("git precondition failed: {0}")]
     Precondition(String),
-    #[error(
-        "confirmation required for destructive action '{0}'; pass confirm matching the target"
-    )]
+    #[error("confirmation required for destructive action '{0}'; pass confirm matching the target")]
     ConfirmRequired(String),
     #[error("git command failed: {0}")]
     Command(String),

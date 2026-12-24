@@ -3,33 +3,21 @@ import { aggregateBadges, badgeForFile } from './git-badges';
 
 describe('badgeForFile', () => {
 	it('maps conflict markers to conflicted', () => {
-		expect(
-			badgeForFile({ staged: 'U', unstaged: 'U', kind: 'conflicted', renamedFrom: null }),
-		).toBe('conflicted');
+		expect(badgeForFile({ staged: 'U', unstaged: 'U', renamedFrom: null })).toBe('conflicted');
 	});
 
 	it('maps renames to renamed', () => {
-		expect(badgeForFile({ staged: 'R', unstaged: '.', kind: 'renamed', renamedFrom: 'a.ts' })).toBe(
-			'renamed',
-		);
+		expect(badgeForFile({ staged: 'R', unstaged: '.', renamedFrom: 'a.ts' })).toBe('renamed');
 	});
 
 	it('maps untracked rows', () => {
-		expect(badgeForFile({ staged: '?', unstaged: '?', kind: 'untracked', renamedFrom: null })).toBe(
-			'untracked',
-		);
+		expect(badgeForFile({ staged: '?', unstaged: '?', renamedFrom: null })).toBe('untracked');
 	});
 
 	it('distinguishes added, deleted and modified', () => {
-		expect(badgeForFile({ staged: 'A', unstaged: '.', kind: 'staged', renamedFrom: null })).toBe(
-			'added',
-		);
-		expect(badgeForFile({ staged: '.', unstaged: 'D', kind: 'unstaged', renamedFrom: null })).toBe(
-			'deleted',
-		);
-		expect(badgeForFile({ staged: 'M', unstaged: '.', kind: 'staged', renamedFrom: null })).toBe(
-			'modified',
-		);
+		expect(badgeForFile({ staged: 'A', unstaged: '.', renamedFrom: null })).toBe('added');
+		expect(badgeForFile({ staged: '.', unstaged: 'D', renamedFrom: null })).toBe('deleted');
+		expect(badgeForFile({ staged: 'M', unstaged: '.', renamedFrom: null })).toBe('modified');
 	});
 });
 

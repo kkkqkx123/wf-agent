@@ -15,6 +15,7 @@
 		GitFile,
 	} from '#lib/services/git';
 	import { EMPTY_TREE_SHA, type DiffTarget } from '#lib/ide/diff-tabs';
+	import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -219,12 +220,12 @@
 	}
 
 	const isDetached = $derived(meta ? !branches.some((b) => b.current) : false);
-	const conflictedChanges = $derived(changes.filter((file) => file.kind === 'conflicted'));
+	const conflictedChanges = $derived(changes.filter((file) => isConflictedFile(file)));
 	const stagedChanges = $derived(
-		changes.filter((file) => file.kind !== 'conflicted' && hasStaged(file)),
+		changes.filter((file) => !isConflictedFile(file) && hasStaged(file)),
 	);
 	const unstagedChanges = $derived(
-		changes.filter((file) => file.kind !== 'conflicted' && hasUnstaged(file)),
+		changes.filter((file) => !isConflictedFile(file) && hasUnstaged(file)),
 	);
 
 	function formatTime(ts: number): string {
@@ -358,7 +359,7 @@
 									onclick={() => stageFile(file)}
 									class="h-6 w-6 max-md:h-7 max-md:w-7"
 								/>
-								{#if file.kind !== 'untracked'}
+								{#if !isUntrackedFile(file)}
 									<IconButton
 										icon="undo"
 										label={t('page.ide.discardChanges')}
@@ -580,7 +581,7 @@
 											<span class="min-w-0 flex-1 truncate text-caption">{commit.subject}</span>
 										</button>
 										<p class="truncate px-2 pb-1 text-micro text-muted-foreground">
-											{commit.author} · {formatTime(commit.timestamp)}
+											{commit.author} · {formatTime(commit.authorTimestamp)}
 										</p>
 										{#if isOpen}
 											<div class="px-2 pb-1">

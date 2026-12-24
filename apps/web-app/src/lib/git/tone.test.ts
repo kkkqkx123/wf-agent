@@ -3,22 +3,18 @@ import { branchRowClass, commitRowClass, fileRowClass, markerClass } from './ton
 
 describe('fileRowClass', () => {
 	it('marks conflicted rows destructive and bold', () => {
-		expect(
-			fileRowClass({ staged: 'U', unstaged: 'U', kind: 'conflicted', renamedFrom: null }),
-		).toBe('text-destructive font-semibold');
+		expect(fileRowClass({ staged: 'U', unstaged: 'U', renamedFrom: null })).toBe(
+			'text-destructive font-semibold',
+		);
 	});
 
 	it('marks staged additions green and unstaged modifications amber', () => {
-		expect(fileRowClass({ staged: 'A', unstaged: '.', kind: 'staged', renamedFrom: null })).toBe(
-			'text-success',
-		);
-		expect(fileRowClass({ staged: '.', unstaged: 'M', kind: 'unstaged', renamedFrom: null })).toBe(
-			'text-warning',
-		);
+		expect(fileRowClass({ staged: 'A', unstaged: '.', renamedFrom: null })).toBe('text-success');
+		expect(fileRowClass({ staged: '.', unstaged: 'M', renamedFrom: null })).toBe('text-warning');
 	});
 
 	it('marks untracked rows muted', () => {
-		expect(fileRowClass({ staged: '?', unstaged: '?', kind: 'untracked', renamedFrom: null })).toBe(
+		expect(fileRowClass({ staged: '?', unstaged: '?', renamedFrom: null })).toBe(
 			'text-muted-foreground',
 		);
 	});
@@ -41,7 +37,15 @@ describe('branchRowClass', () => {
 
 describe('commitRowClass', () => {
 	it('highlights head commits', () => {
-		expect(commitRowClass({ refs: ['HEAD -> main'] })).toBe('text-warning');
-		expect(commitRowClass({ refs: [] })).toBe('text-foreground');
+		const headRefs = {
+			head: true,
+			headBranch: 'main',
+			localBranches: ['main'],
+			remoteBranches: [],
+			tags: [],
+		};
+		const plainRefs = { ...headRefs, head: false, headBranch: null };
+		expect(commitRowClass({ refs: headRefs })).toBe('text-warning');
+		expect(commitRowClass({ refs: plainRefs })).toBe('text-foreground');
 	});
 });

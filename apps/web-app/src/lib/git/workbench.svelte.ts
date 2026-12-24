@@ -48,6 +48,7 @@ import {
 	parseToken,
 } from '#lib/git/parse';
 import { STREAMED_ACTIONS, gitActions } from '#lib/git/action-channel.svelte';
+import { isConflictedFile } from '#lib/utils/git-badges';
 
 export { CONFIRM_DANGERS, GUARDED_DANGERS };
 import { copyPlainText } from '#lib/utils/clipboard';
@@ -224,6 +225,7 @@ export class GitWorkbench {
 	meta = $state<RepoMeta | null>(null);
 	status = $state<StatusCounts | null>(null);
 	files = $state<GitFile[]>([]);
+	nestedRoots = $state<string[]>([]);
 	branches = $state<BranchEntry[]>([]);
 	commits = $state<CommitEntry[]>([]);
 	commitsOffset = $state(0);
@@ -342,24 +344,24 @@ export class GitWorkbench {
 	helpOpen = $state(false);
 
 	tokenResult = $derived(parseToken(this.token, this.panel));
-	isMidOperation = $derived(
-		Boolean(this.meta?.mergeHead || this.meta?.rebaseHead || this.meta?.cherryPickHead),
-	);
+	isMidOperation = $derived(this.meta !== null && this.meta.operation.state !== 'none');
 	midOperationKind = $derived(
-		this.meta?.mergeHead
+		this.meta?.operation.state === 'merge'
 			? ('merge' as const)
-			: this.meta?.rebaseHead
+			: this.meta?.operation.state === 'rebase'
 				? ('rebase' as const)
-				: this.meta?.cherryPickHead
+				: this.meta?.operation.state === 'cherry_pick'
 					? ('cherry-pick' as const)
-					: null,
+					: this.meta?.operation.state === 'revert'
+						? ('revert' as const)
+						: null,
 	);
 	controls = $derived(visibleControls(this.panel, 6, this.isMidOperation));
 	filterQuery = $derived(this.filters[this.panel]);
 	visibleFiles = $derived(this.files.filter((f) => matchesFilter(this.filterQuery, f.path)));
 	visibleConflicts = $derived(
 		this.files
-			.filter((f) => f.kind === 'conflicted')
+			.filter((f) => isConflictedFile(f))
 			.filter((f) => matchesFilter(this.filterQuery, f.path)),
 	);
 	visibleBranches = $derived(
@@ -472,7 +474,9 @@ export class GitWorkbench {
 			? (this.files.find((f) => f.path === gitStore.selectedFile) ?? null)
 			: null,
 	);
-	isSelectedConflicted = $derived(this.selectedFileEntry?.kind === 'conflicted');
+	isSelectedConflicted = $derived(
+		this.selectedFileEntry !== null && isConflictedFile(this.selectedFileEntry),
+	);
 	selectionSize = $derived(
 		Object.values(this.lineSelection).reduce(
 			(total, byHunk) => total + Object.values(byHunk).reduce((sum, rows) => sum + rows.length, 0),
@@ -590,7 +594,7 @@ export class GitWorkbench {
 		this.commitFileDiffPath = null;
 		const request = ++this.diffRequest;
 		try {
-			const heads = await listCommits({ branch: name, limit: 1 });
+			const heads = await listCommits({ branches: [name], limit: 1 });
 			if (request !== this.diffRequest) return;
 			const head = heads[0];
 			if (head) await this.showCommitDiff(head.id, false);
@@ -909,7 +913,7 @@ export class GitWorkbench {
 			}
 			this.noRepo = false;
 			const [f, b, c, rf, s, st, wt, sm, rm, tg] = await Promise.all([
-				listFiles().catch(() => []),
+				listFiles().catch(() => ({ files: [] as GitFile[], nestedRoots: [] as string[] })),
 				listBranches().catch(() => []),
 				listCommits({ limit: 50 }).catch(() => []),
 				listReflog().catch(() => []),
@@ -920,7 +924,8 @@ export class GitWorkbench {
 				listRemotes().catch(() => []),
 				listTags().catch(() => []),
 			]);
-			this.files = f;
+			this.files = f.files;
+			this.nestedRoots = f.nestedRoots;
 			this.branches = b;
 			this.commits = c;
 			this.commitsOffset = c.length;
@@ -1342,8 +1347,8 @@ export class GitWorkbench {
 	}
 
 	/** Whether a file entry still has worktree content waiting to be staged. */
-	private needsStaging(file: { kind: string; unstaged: string }): boolean {
-		if (file.kind === 'conflicted') return false;
+	private needsStaging(file: { staged: string; unstaged: string }): boolean {
+		if (isConflictedFile(file)) return false;
 		return file.unstaged !== '.' && file.unstaged !== ' ' && file.unstaged !== '';
 	}
 

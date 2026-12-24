@@ -56,7 +56,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "commit",
         danger: DangerLevel::Recoverable,
-        params: &["message"],
+        params: &["message", "signoff", "no_verify"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -64,7 +64,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "commit.direct",
         danger: DangerLevel::Recoverable,
-        params: &["message"],
+        params: &["message", "selection", "paths", "signoff", "no_verify"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -72,7 +72,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "commit.amend",
         danger: DangerLevel::HistoryRewrite,
-        params: &[],
+        params: &["message", "signoff", "no_verify"],
         available: true,
         unavailable_reason: None,
         needs_confirm: true,
@@ -96,7 +96,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.push",
         danger: DangerLevel::Recoverable,
-        params: &["message"],
+        params: &["message", "paths"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -104,7 +104,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.pop",
         danger: DangerLevel::Recoverable,
-        params: &["index"],
+        params: &["index", "id"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -112,7 +112,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.apply",
         danger: DangerLevel::Recoverable,
-        params: &["index"],
+        params: &["index", "id"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -120,7 +120,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.drop",
         danger: DangerLevel::Destructive,
-        params: &["index"],
+        params: &["index", "id"],
         available: true,
         unavailable_reason: None,
         needs_confirm: true,
@@ -128,7 +128,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.to-branch",
         danger: DangerLevel::Recoverable,
-        params: &["branch", "index"],
+        params: &["branch", "index", "id"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -312,7 +312,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "pull",
         danger: DangerLevel::Recoverable,
-        params: &["remote", "branch", "progress_key"],
+        params: &["remote", "branch", "progress_key", "mode", "autostash"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -320,7 +320,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "fetch",
         danger: DangerLevel::Recoverable,
-        params: &["remote", "progress_key"],
+        params: &["remote", "progress_key", "prune"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,
@@ -648,7 +648,7 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         id: "stash.rename",
         danger: DangerLevel::Recoverable,
-        params: &["index", "message"],
+        params: &["index", "id", "message"],
         available: true,
         unavailable_reason: None,
         needs_confirm: false,

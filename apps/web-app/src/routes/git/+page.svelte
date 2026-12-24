@@ -177,7 +177,7 @@
 					>{workbench.meta.upstream} +{workbench.meta.ahead}/-{workbench.meta.behind}</Badge
 				>
 			{/if}
-			{#if workbench.meta.mergeHead || workbench.meta.rebaseHead || workbench.meta.cherryPickHead}
+			{#if workbench.isMidOperation}
 				<Badge variant="warning" class="hidden sm:inline-flex lg:hidden xl:inline-flex"
 					>{t('page.git.midOperation')}</Badge
 				>

@@ -5847,9 +5847,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_git_blame"];
+        get?: never;
         put?: never;
-        post?: never;
+        post: operations["post_git_blame"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5952,6 +5952,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/git/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_git_discover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/git/file": {
         parameters: {
             query?: never;
@@ -6000,6 +6016,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/git/ignored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_git_ignored"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/git/line-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_git_line_counts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/git/meta": {
         parameters: {
             query?: never;
@@ -6016,6 +6064,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/git/push-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_git_push_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/git/reflog": {
         parameters: {
             query?: never;
@@ -6024,6 +6088,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_git_reflog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/git/refs-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_git_refs_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6875,7 +6955,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_lsp_sessions"];
         put?: never;
         post: operations["post_lsp_sessions"];
         delete?: never;
@@ -6958,6 +7038,27 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["post_lsp_restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lsp/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health view for remote deployments: which configured language
+         *     servers have binaries on this host right now, plus live sessions.
+         *     A missing binary here explains a later NotConfigured on ensure.
+         */
+        get: operations["get_lsp_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12173,6 +12274,14 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_LspStatus: {
+            data?: {
+                servers: components["schemas"]["LspServerProbe"][];
+                sessions: components["schemas"]["LspSession"][];
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_MergeCommitDoc: {
             /**
              * @description Result of merging features into main, one merge commit per feature
@@ -13090,6 +13199,19 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_Vec_LspSession: {
+            data?: {
+                id: string;
+                language_id: string;
+                /** Format: int32 */
+                pid?: number | null;
+                root: string;
+                server_id: string;
+                status: components["schemas"]["LspSessionStatus"];
+            }[];
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_Vec_PartitionDoc: {
             data?: {
                 /** @description Actor id for per-actor lines, absent otherwise. */
@@ -13626,6 +13748,12 @@ export interface components {
         };
         BeginSessionRequest: {
             label?: string | null;
+        };
+        BlameBody: {
+            /** @description Unsaved buffer contents to attribute instead of the on-disk file. */
+            contents?: string | null;
+            path: string;
+            rev?: string | null;
         };
         /**
          * @description Capped chain analysis of one execution's checkpoints (the transport
@@ -15295,6 +15423,13 @@ export interface components {
             /** @description Browser-facing `wf://` document URI. */
             uri: string;
         };
+        LspServerProbe: {
+            command: string;
+            enabled: boolean;
+            found: boolean;
+            resolved?: string | null;
+            server_id: string;
+        };
         LspSession: {
             id: string;
             language_id: string;
@@ -15306,6 +15441,10 @@ export interface components {
         };
         /** @enum {string} */
         LspSessionStatus: "starting" | "ready" | "exited";
+        LspStatus: {
+            servers: components["schemas"]["LspServerProbe"][];
+            sessions: components["schemas"]["LspSession"][];
+        };
         /**
          * @description Result of merging features into main, one merge commit per feature
          *     (`wf_checkpoint::MergeCommitResult` mirrored): a conflicted feature
@@ -46448,17 +46587,18 @@ export interface operations {
             };
         };
     };
-    get_git_blame: {
+    post_git_blame: {
         parameters: {
-            query: {
-                path: string;
-                rev?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlameBody"];
+            };
+        };
         responses: {
             /** @description Line attribution for one file */
             200: {
@@ -46566,7 +46706,21 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                branch?: string;
+                search?: string;
+                /** @description Newline-separated author identity substrings. */
+                authors?: string;
+                /** @description Newline-separated branch or remote-branch names. */
+                branches?: string;
+                /** @description `all`, `local`, or `remote`; applies when `branches` is empty. */
+                branch_scope?: string;
+                since_days?: number;
+                /** @description Newline-separated pathspecs the commit must touch. */
+                paths?: string;
+                first_parent?: boolean;
+                pin?: string;
+                file?: string;
+                line_start?: number;
+                line_end?: number;
             };
             header?: never;
             path?: never;
@@ -46850,6 +47004,63 @@ export interface operations {
             };
         };
     };
+    get_git_discover: {
+        parameters: {
+            query?: {
+                depth?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enclosing and nested repository roots */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_git_file: {
         parameters: {
             query: {
@@ -46919,14 +47130,16 @@ export interface operations {
     };
     get_git_files: {
         parameters: {
-            query?: never;
+            query?: {
+                ignore_submodules_dirty?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Three-state file list */
+            /** @description Changed file list with nested repository roots */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -46982,6 +47195,116 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Repository state fingerprint */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_git_ignored: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ignored paths at directory granularity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_git_line_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-path staged and unstaged line counts */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -47100,6 +47423,64 @@ export interface operations {
             };
         };
     };
+    get_git_push_preview: {
+        parameters: {
+            query?: {
+                remote?: string;
+                branch?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Commits a push would send */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_git_reflog: {
         parameters: {
             query?: never;
@@ -47110,6 +47491,61 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Reflog entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_git_refs_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregated branches, tags, remotes, stash, worktrees and recent identity data */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -51598,6 +52034,61 @@ export interface operations {
             };
         };
     };
+    get_lsp_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All LSP sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_LspSession"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     post_lsp_sessions: {
         parameters: {
             query?: never;
@@ -51920,6 +52411,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_LspSession"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_lsp_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description LSP server probes and sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_LspStatus"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

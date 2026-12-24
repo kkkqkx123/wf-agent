@@ -4,8 +4,9 @@ use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
 use super::{
-    echo_of, finish, param, parse_commit_list, require_confirm, validate_branch_name,
-    validate_ref_token, ActionOutcome, ActionRequest,
+    ActionOutcome, ActionRequest, echo_of, finish, optional_bool_param, optional_param, param,
+    parse_commit_list, parse_paths_param, require_confirm, validate_branch_name,
+    validate_ref_token,
 };
 
 pub fn handle(
@@ -15,7 +16,8 @@ pub fn handle(
     root: &std::path::Path,
 ) -> Option<GitResult<ActionOutcome>> {
     match action {
-        "commit" | "commit.direct" => Some(commit(ctx, action, request, root)),
+        "commit" => Some(commit(ctx, action, request, root)),
+        "commit.direct" => Some(commit_direct(ctx, action, request, root)),
         "commit.amend" => Some(commit_amend(ctx, action, request, root)),
         "commit.amend-old" => Some(commit_amend_old(ctx, action, request, root)),
         "commit.fixup-create" => Some(commit_fixup_create(ctx, action, request, root)),
@@ -40,21 +42,181 @@ pub fn handle(
     }
 }
 
+fn commit_flags(request: &ActionRequest) -> GitResult<Vec<String>> {
+    let mut flags = Vec::new();
+    if optional_bool_param(request, "signoff")? {
+        flags.push("-s".to_string());
+    }
+    if optional_bool_param(request, "no_verify")? {
+        flags.push("--no-verify".to_string());
+    }
+    Ok(flags)
+}
+
+fn commit_message(request: &ActionRequest) -> GitResult<String> {
+    let message = param(request, "message")?;
+    if message.len() > 4096 {
+        return Err(GitError::Precondition("message too long".to_string()));
+    }
+    Ok(message)
+}
+
 fn commit(
     ctx: &ApiContext,
     action: &str,
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let message = param(request, "message")?;
-    if message.len() > 4096 {
-        return Err(GitError::Precondition("message too long".to_string()));
-    }
-    let argv = vec!["commit".to_string(), "-m".to_string(), message.clone()];
+    let message = commit_message(request)?;
+    let argv = {
+        let mut argv = vec!["commit".to_string()];
+        argv.extend(commit_flags(request)?);
+        argv.push("-m".to_string());
+        argv.push(message.clone());
+        argv
+    };
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("committed: {message}"), echo))
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct DirectSelectionRow {
+    path: String,
+    #[serde(rename = "hunkIndex", default)]
+    hunk_index: Option<usize>,
+    #[serde(default)]
+    lines: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct DirectSelection {
+    path: String,
+    hunk_index: Option<String>,
+    lines: Option<String>,
+}
+
+fn parse_direct_selection(
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<Vec<DirectSelection>> {
+    let mut selections: Vec<DirectSelection> = Vec::new();
+    if let Some(raw) = optional_param(request, "selection") {
+        let rows: Vec<DirectSelectionRow> = serde_json::from_str(&raw)
+            .map_err(|_| GitError::Precondition("selection must be a JSON array".to_string()))?;
+        if rows.is_empty() || rows.len() > 512 {
+            return Err(GitError::Precondition(
+                "selection must hold 1..=512 entries".to_string(),
+            ));
+        }
+        for row in rows {
+            validate_repo_path(root, &row.path)?;
+            if row.lines.is_some() && row.hunk_index.is_none() {
+                return Err(GitError::Precondition(
+                    "line selection requires hunkIndex".to_string(),
+                ));
+            }
+            selections.push(DirectSelection {
+                path: row.path,
+                hunk_index: row.hunk_index.map(|n| n.to_string()),
+                lines: row.lines,
+            });
+        }
+    } else {
+        for path in parse_paths_param(request, "paths")? {
+            validate_repo_path(root, &path)?;
+            selections.push(DirectSelection {
+                path,
+                hunk_index: None,
+                lines: None,
+            });
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    selections.retain(|sel| {
+        seen.insert(format!(
+            "{}|{}|{}",
+            sel.path,
+            sel.hunk_index.as_deref().unwrap_or(""),
+            sel.lines.as_deref().unwrap_or("")
+        ))
+    });
+    if selections.is_empty() {
+        return Err(GitError::Precondition(
+            "commit.direct requires a non-empty selection".to_string(),
+        ));
+    }
+    Ok(selections)
+}
+
+/// Checked commit: build a temporary index from HEAD plus exactly the
+/// selected paths/hunks/lines, then commit with `GIT_INDEX_FILE`
+/// pointing at it. The real index is never touched.
+fn commit_direct(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let message = commit_message(request)?;
+    let flags = commit_flags(request)?;
+    let selections = parse_direct_selection(request, root)?;
+    let count = selections.len();
+    let timeout = command_timeout_ms(ctx, false);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_index =
+        std::env::temp_dir().join(format!("wf-direct-index-{}-{nanos}", std::process::id()));
+    let index_str = temp_index.to_string_lossy().to_string();
+    let envs: [(&str, &str); 1] = [("GIT_INDEX_FILE", index_str.as_str())];
+    let result = (|| -> GitResult<()> {
+        let head_exists = run_git(root, &["rev-parse", "--verify", "-q", "HEAD"], timeout).is_ok();
+        if head_exists {
+            run_git_with_env(root, &["read-tree", "HEAD"], timeout, &envs)?;
+        } else {
+            run_git_with_env(root, &["read-tree", "--empty"], timeout, &envs)?;
+        }
+        for sel in &selections {
+            match (&sel.hunk_index, &sel.lines) {
+                (None, Some(_)) => {
+                    return Err(GitError::Precondition(
+                        "line selection requires hunkIndex".to_string(),
+                    ));
+                }
+                (None, None) => {
+                    run_git_with_env(root, &["add", "--", sel.path.as_str()], timeout, &envs)?;
+                }
+                (Some(hunk), lines) => {
+                    let patch = super::staging::build_unstaged_patch(
+                        ctx,
+                        root,
+                        &sel.path,
+                        hunk,
+                        lines.as_deref(),
+                    )?;
+                    super::staging::apply_patch_file(root, timeout, &patch, &["--cached"], &envs)?;
+                }
+            }
+        }
+        let mut argv: Vec<String> = vec!["commit".to_string()];
+        argv.extend(flags.iter().cloned());
+        argv.push("-m".to_string());
+        argv.push(message.clone());
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        run_git_with_env(root, &refs, timeout, &envs)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&temp_index);
+    let _ = std::fs::remove_file(format!("{index_str}.lock"));
+    result?;
+    Ok(finish(
+        action,
+        format!("committed {count} selected item(s): {message}"),
+        format!("git commit (temporary index) -m {message}"),
+    ))
 }
 
 fn short_commit(commit: &str) -> String {
@@ -92,11 +254,21 @@ fn commit_amend(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     require_confirm(request, "amend", action)?;
-    let argv = vec![
-        "commit".to_string(),
-        "--amend".to_string(),
-        "--no-edit".to_string(),
-    ];
+    let message = optional_param(request, "message");
+    if let Some(text) = &message {
+        if text.len() > 4096 {
+            return Err(GitError::Precondition("message too long".to_string()));
+        }
+    }
+    let mut argv: Vec<String> = vec!["commit".to_string(), "--amend".to_string()];
+    argv.extend(commit_flags(request)?);
+    match &message {
+        Some(text) => {
+            argv.push("-m".to_string());
+            argv.push(text.clone());
+        }
+        None => argv.push("--no-edit".to_string()),
+    }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
@@ -307,6 +479,7 @@ fn commit_revert(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
     let argv = vec![
         "revert".to_string(),
         "--no-edit".to_string(),
@@ -325,6 +498,7 @@ fn commit_cherry_pick(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let commit = param(request, "commit")?;
+    validate_ref_token(&commit)?;
     let argv = vec!["cherry-pick".to_string(), commit.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();

@@ -12,6 +12,7 @@
 	import { parseConflictBlocks } from '#lib/git/conflicts';
 	import type { DiffFile, DiffLine } from '#lib/types/diff';
 	import { copyPlainText } from '#lib/utils/clipboard';
+	import { isUntrackedFile } from '#lib/utils/git-badges';
 	import { diffFilesToText, diffHunkToText } from '#lib/types/diff';
 	import { buildIdeUrl } from '#lib/utils/ide-url';
 	import { goto } from '$app/navigation';
@@ -298,7 +299,7 @@
 			<p class="font-mono text-micro text-muted-foreground">
 				{t('domain.git.conflictDescription')}
 			</p>
-			{#if workbench.meta?.mergeHead || workbench.meta?.rebaseHead || workbench.meta?.cherryPickHead}
+			{#if workbench.isMidOperation}
 				<p class="mt-0.5 font-mono text-micro text-warning">
 					{t('page.git.midOperation')} · {t('domain.git.conflictPending')}
 				</p>
@@ -928,8 +929,10 @@
 	{:else if workbench.panel === 'conflicts' && workbench.visibleConflicts.length === 0}
 		<p class="font-mono text-micro text-muted-foreground">{t('domain.git.conflictEmpty')}</p>
 	{:else if workbench.diff.length === 0}
-		{@const isUntracked =
-			selectedPath && workbench.files.find((f) => f.path === selectedPath)?.kind === 'untracked'}
+		{@const selectedEntry = selectedPath
+			? workbench.files.find((f) => f.path === selectedPath)
+			: undefined}
+		{@const isUntracked = selectedEntry !== undefined && isUntrackedFile(selectedEntry)}
 		{#if isUntracked}
 			<p class="font-mono text-micro text-muted-foreground">
 				{t('domain.git.untrackedOnlyFile')}

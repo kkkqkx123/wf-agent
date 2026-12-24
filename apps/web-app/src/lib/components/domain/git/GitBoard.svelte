@@ -20,6 +20,19 @@
 
 	let { workbench }: Props = $props();
 
+	function commitBadgeText(commit: (typeof workbench.commits)[number]): string | undefined {
+		const parts: string[] = [];
+		if (commit.refs.head) {
+			parts.push(commit.refs.headBranch ? `HEAD -> ${commit.refs.headBranch}` : 'HEAD');
+		}
+		for (const branch of commit.refs.localBranches) {
+			if (branch !== commit.refs.headBranch) parts.push(branch);
+		}
+		parts.push(...commit.refs.remoteBranches);
+		for (const tag of commit.refs.tags) parts.push(`tag: ${tag}`);
+		return parts.length > 0 ? parts.join(' ') : undefined;
+	}
+
 	let fileRows = $derived<BoardRow[]>(
 		workbench.fileTreeRows.map((row) => {
 			if (row.isDir) {
@@ -108,7 +121,7 @@
 			label: commit.subject,
 			labelClass: commitRowClass(commit),
 			markers: [{ text: commit.shortId, class: 'text-info' }],
-			badge: commit.refs.length > 0 ? commit.refs.join(' ') : undefined,
+			badge: commitBadgeText(commit),
 		})),
 	);
 	let reflogRows = $derived<BoardRow[]>(

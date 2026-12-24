@@ -29729,29 +29729,21 @@
       }
     },
     "/api/v1/git/blame": {
-      "get": {
+      "post": {
         "tags": [
           "git"
         ],
-        "operationId": "get_git_blame",
-        "parameters": [
-          {
-            "name": "path",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
+        "operationId": "post_git_blame",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlameBody"
+              }
             }
           },
-          {
-            "name": "rev",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Line attribution for one file",
@@ -29854,11 +29846,101 @@
             }
           },
           {
-            "name": "branch",
+            "name": "search",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "authors",
+            "in": "query",
+            "description": "Newline-separated author identity substrings.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branches",
+            "in": "query",
+            "description": "Newline-separated branch or remote-branch names.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch_scope",
+            "in": "query",
+            "description": "`all`, `local`, or `remote`; applies when `branches` is empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "paths",
+            "in": "query",
+            "description": "Newline-separated pathspecs the commit must touch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "first_parent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "pin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line_start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "line_end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -30112,6 +30194,58 @@
         ]
       }
     },
+    "/api/v1/git/discover": {
+      "get": {
+        "tags": [
+          "git"
+        ],
+        "operationId": "get_git_discover",
+        "parameters": [
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enclosing and nested repository roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/git/file": {
       "get": {
         "tags": [
@@ -30186,9 +30320,19 @@
           "git"
         ],
         "operationId": "get_git_files",
+        "parameters": [
+          {
+            "name": "ignore_submodules_dirty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Three-state file list",
+            "description": "Changed file list with nested repository roots",
             "content": {
               "application/json": {
                 "schema": {
@@ -30229,6 +30373,86 @@
         "responses": {
           "200": {
             "description": "Repository state fingerprint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/git/ignored": {
+      "get": {
+        "tags": [
+          "git"
+        ],
+        "operationId": "get_git_ignored",
+        "responses": {
+          "200": {
+            "description": "Ignored paths at directory granularity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/git/line-counts": {
+      "get": {
+        "tags": [
+          "git"
+        ],
+        "operationId": "get_git_line_counts",
+        "responses": {
+          "200": {
+            "description": "Per-path staged and unstaged line counts",
             "content": {
               "application/json": {
                 "schema": {
@@ -30320,6 +30544,64 @@
         ]
       }
     },
+    "/api/v1/git/push-preview": {
+      "get": {
+        "tags": [
+          "git"
+        ],
+        "operationId": "get_git_push_preview",
+        "parameters": [
+          {
+            "name": "remote",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Commits a push would send",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/git/reflog": {
       "get": {
         "tags": [
@@ -30329,6 +30611,46 @@
         "responses": {
           "200": {
             "description": "Reflog entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/git/refs-summary": {
+      "get": {
+        "tags": [
+          "git"
+        ],
+        "operationId": "get_git_refs_summary",
+        "responses": {
+          "200": {
+            "description": "Aggregated branches, tags, remotes, stash, worktrees and recent identity data",
             "content": {
               "application/json": {
                 "schema": {
@@ -34424,6 +34746,44 @@
       }
     },
     "/api/v1/lsp/sessions": {
+      "get": {
+        "tags": [
+          "lsp"
+        ],
+        "operationId": "get_lsp_sessions",
+        "responses": {
+          "200": {
+            "description": "All LSP sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_LspSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "lsp"
@@ -34720,6 +35080,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiEnvelope_LspSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lsp/status": {
+      "get": {
+        "tags": [
+          "lsp"
+        ],
+        "summary": "Health view for remote deployments: which configured language\nservers have binaries on this host right now, plus live sessions.\nA missing binary here explains a later NotConfigured on ensure.",
+        "operationId": "get_lsp_status",
+        "responses": {
+          "200": {
+            "description": "LSP server probes and sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LspStatus"
                 }
               }
             }
@@ -59974,6 +60375,48 @@
           }
         }
       },
+      "ApiEnvelope_LspStatus": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "servers",
+              "sessions"
+            ],
+            "properties": {
+              "servers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LspServerProbe"
+                }
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LspSession"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_MergeCommitDoc": {
         "type": "object",
         "required": [
@@ -63628,6 +64071,65 @@
           }
         }
       },
+      "ApiEnvelope_Vec_LspSession": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "server_id",
+                "language_id",
+                "root",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "language_id": {
+                  "type": "string"
+                },
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "root": {
+                  "type": "string"
+                },
+                "server_id": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/LspSessionStatus"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_Vec_PartitionDoc": {
         "type": "object",
         "required": [
@@ -65369,6 +65871,30 @@
         "type": "object",
         "properties": {
           "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BlameBody": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "contents": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unsaved buffer contents to attribute instead of the on-disk file."
+          },
+          "path": {
+            "type": "string"
+          },
+          "rev": {
             "type": [
               "string",
               "null"
@@ -70097,6 +70623,35 @@
           }
         }
       },
+      "LspServerProbe": {
+        "type": "object",
+        "required": [
+          "server_id",
+          "command",
+          "found",
+          "enabled"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "resolved": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_id": {
+            "type": "string"
+          }
+        }
+      },
       "LspSession": {
         "type": "object",
         "required": [
@@ -70139,6 +70694,27 @@
           "ready",
           "exited"
         ]
+      },
+      "LspStatus": {
+        "type": "object",
+        "required": [
+          "servers",
+          "sessions"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LspServerProbe"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LspSession"
+            }
+          }
+        }
       },
       "MergeCommitDoc": {
         "type": "object",

@@ -1,11 +1,11 @@
+use axum::Router;
 use axum::extract::{Extension, Query, State};
 use axum::response::IntoResponse;
-use axum::routing::get;
-use axum::Router;
+use axum::routing::{get, post};
 use serde::Deserialize;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::directory::{scope_dir, DirectoryScope};
+use crate::directory::{DirectoryScope, scope_dir};
 use crate::envelope::{error_response, ok};
 use crate::router::ApiState;
 
@@ -14,6 +14,11 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/git/meta", get(handle_git_meta))
         .route("/git/status", get(handle_git_status))
         .route("/git/files", get(handle_git_files))
+        .route("/git/ignored", get(handle_git_ignored))
+        .route("/git/line-counts", get(handle_git_line_counts))
+        .route("/git/refs-summary", get(handle_git_refs_summary))
+        .route("/git/discover", get(handle_git_discover))
+        .route("/git/push-preview", get(handle_git_push_preview))
         .route("/git/diff", get(handle_git_diff))
         .route("/git/diff/staged", get(handle_git_diff_staged))
         .route("/git/diff/range", get(handle_git_diff_range))
@@ -27,7 +32,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/git/submodules", get(handle_git_submodules))
         .route("/git/worktrees", get(handle_git_worktrees))
         .route("/git/reflog", get(handle_git_reflog))
-        .route("/git/blame", get(handle_git_blame))
+        .route("/git/blame", post(handle_git_blame))
         .route("/git/fingerprint", get(handle_git_fingerprint))
         .route("/git/registry", get(handle_git_registry))
 }
@@ -51,7 +56,33 @@ pub(crate) struct DiffRangeQuery {
 pub(crate) struct CommitsQuery {
     limit: Option<u32>,
     offset: Option<u32>,
-    branch: Option<String>,
+    search: Option<String>,
+    /// Newline-separated author identity substrings.
+    authors: Option<String>,
+    /// Newline-separated branch or remote-branch names.
+    branches: Option<String>,
+    /// `all`, `local`, or `remote`; applies when `branches` is empty.
+    branch_scope: Option<String>,
+    since_days: Option<u32>,
+    /// Newline-separated pathspecs the commit must touch.
+    paths: Option<String>,
+    first_parent: Option<bool>,
+    pin: Option<String>,
+    file: Option<String>,
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+}
+
+fn split_lines_param(value: &Option<String>) -> Vec<String> {
+    value
+        .as_deref()
+        .map(|raw| {
+            raw.split('\n')
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -82,13 +113,99 @@ pub(crate) async fn handle_git_status(
     }
 }
 
-#[utoipa::path(get, path = "/api/v1/git/files", operation_id = "get_git_files", tag = "git", responses((status = 200, description = "Three-state file list", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct FilesQuery {
+    ignore_submodules_dirty: Option<bool>,
+}
+
+#[utoipa::path(get, path = "/api/v1/git/files", operation_id = "get_git_files", tag = "git", params(FilesQuery), responses((status = 200, description = "Changed file list with nested repository roots", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
 pub(crate) async fn handle_git_files(
     State(state): State<ApiState>,
     Extension(scope): Extension<Option<DirectoryScope>>,
+    Query(query): Query<FilesQuery>,
 ) -> impl IntoResponse {
-    match wf_api::git::file_entries(&state.ctx, scope_dir(&scope)) {
+    match wf_api::git::file_entries(
+        &state.ctx,
+        scope_dir(&scope),
+        query.ignore_submodules_dirty.unwrap_or(false),
+    ) {
         Ok(files) => ok(files).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(get, path = "/api/v1/git/ignored", operation_id = "get_git_ignored", tag = "git", responses((status = 200, description = "Ignored paths at directory granularity", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_ignored(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    match wf_api::git::ignored_paths(&state.ctx, scope_dir(&scope)) {
+        Ok(paths) => ok(paths).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(get, path = "/api/v1/git/line-counts", operation_id = "get_git_line_counts", tag = "git", responses((status = 200, description = "Per-path staged and unstaged line counts", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_line_counts(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    match wf_api::git::line_counts(&state.ctx, scope_dir(&scope)) {
+        Ok(counts) => ok(counts).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(get, path = "/api/v1/git/refs-summary", operation_id = "get_git_refs_summary", tag = "git", responses((status = 200, description = "Aggregated branches, tags, remotes, stash, worktrees and recent identity data", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_refs_summary(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    match wf_api::git::refs_summary(&state.ctx, scope_dir(&scope)) {
+        Ok(summary) => ok(summary).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct DiscoverQuery {
+    depth: Option<u32>,
+}
+
+#[utoipa::path(get, path = "/api/v1/git/discover", operation_id = "get_git_discover", tag = "git", params(DiscoverQuery), responses((status = 200, description = "Enclosing and nested repository roots", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_discover(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Query(query): Query<DiscoverQuery>,
+) -> impl IntoResponse {
+    match wf_api::git::discover(&state.ctx, scope_dir(&scope), query.depth.unwrap_or(2)) {
+        Ok(view) => ok(view).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct PushPreviewQuery {
+    remote: Option<String>,
+    branch: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/git/push-preview", operation_id = "get_git_push_preview", tag = "git", params(PushPreviewQuery), responses((status = 200, description = "Commits a push would send", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_push_preview(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Query(query): Query<PushPreviewQuery>,
+) -> impl IntoResponse {
+    match wf_api::git::push_preview(
+        &state.ctx,
+        scope_dir(&scope),
+        query.remote.as_deref(),
+        query.branch.as_deref(),
+    ) {
+        Ok(commits) => ok(commits).into_response(),
         Err(err) => error_response(err.into()),
     }
 }
@@ -165,13 +282,22 @@ pub(crate) async fn handle_git_commits(
     Extension(scope): Extension<Option<DirectoryScope>>,
     Query(query): Query<CommitsQuery>,
 ) -> impl IntoResponse {
-    match wf_api::git::commits(
-        &state.ctx,
-        scope_dir(&scope),
-        query.limit.unwrap_or(50),
-        query.offset.unwrap_or(0),
-        query.branch.as_deref(),
-    ) {
+    let commit_query = wf_api::git::CommitQuery {
+        limit: query.limit.unwrap_or(50),
+        offset: query.offset.unwrap_or(0),
+        search: query.search.clone(),
+        authors: split_lines_param(&query.authors),
+        branches: split_lines_param(&query.branches),
+        branch_scope: query.branch_scope.clone(),
+        since_days: query.since_days,
+        paths: split_lines_param(&query.paths),
+        first_parent: query.first_parent.unwrap_or(false),
+        pin: query.pin.clone(),
+        file: query.file.clone(),
+        line_start: query.line_start,
+        line_end: query.line_end,
+    };
+    match wf_api::git::commits(&state.ctx, scope_dir(&scope), &commit_query) {
         Ok(commits) => ok(commits).into_response(),
         Err(err) => error_response(err.into()),
     }
@@ -266,24 +392,26 @@ pub(crate) async fn handle_git_reflog(
     }
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct BlameQuery {
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct BlameBody {
     path: String,
     rev: Option<String>,
+    /// Unsaved buffer contents to attribute instead of the on-disk file.
+    contents: Option<String>,
 }
 
-#[utoipa::path(get, path = "/api/v1/git/blame", operation_id = "get_git_blame", tag = "git", params(BlameQuery), responses((status = 200, description = "Line attribution for one file", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+#[utoipa::path(post, path = "/api/v1/git/blame", operation_id = "post_git_blame", tag = "git", request_body = BlameBody, responses((status = 200, description = "Line attribution for one file", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
 pub(crate) async fn handle_git_blame(
     State(state): State<ApiState>,
     Extension(scope): Extension<Option<DirectoryScope>>,
-    Query(query): Query<BlameQuery>,
+    axum::Json(body): axum::Json<BlameBody>,
 ) -> impl IntoResponse {
     match wf_api::git::blame(
         &state.ctx,
         scope_dir(&scope),
-        &query.path,
-        query.rev.as_deref(),
+        &body.path,
+        body.rev.as_deref(),
+        body.contents.as_deref(),
     ) {
         Ok(lines) => ok(lines).into_response(),
         Err(err) => error_response(err.into()),

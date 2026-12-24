@@ -1,4 +1,4 @@
-use std::io::BufRead;
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,116 +17,186 @@ pub struct GitBytesOutput {
     pub stdout: Vec<u8>,
 }
 
-pub fn run_git_with_env(
+struct RawOutput {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Single execution core for every runner shape. Stdout and stderr are
+/// drained on scoped reader threads while the caller polls for exit,
+/// so a child producing more than a pipe buffer of output cannot block
+/// on a full pipe while the poll loop waits. Optional stdin bytes are
+/// fed from a writer thread, and an optional callback receives stderr
+/// lines as they arrive (carriage-return updates split into lines,
+/// empty lines dropped), matching the streaming contract.
+fn run_core(
     root: &Path,
     args: &[&str],
     timeout_ms: u64,
     envs: &[(&str, &str)],
-) -> GitResult<GitOutput> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
-    for (k, v) in envs {
-        // already spawned; env must be set before spawn. Re-spawn below.
-        let _ = (k, v);
-    }
-    // Re-spawn with env vars properly set.
-    let _ = child.kill();
-    let _ = child.wait();
+    stdin: Option<&[u8]>,
+    on_line: Option<&dyn Fn(&str)>,
+) -> GitResult<RawOutput> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(root)
         .env("GIT_PAGER", "cat")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in envs {
-        cmd.env(k, v);
+        .stderr(Stdio::piped())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    for (key, value) in envs {
+        cmd.env(key, value);
     }
     let mut child = cmd
         .spawn()
         .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(GitError::Timeout(timeout_ms));
-                }
-                std::thread::sleep(Duration::from_millis(10));
+
+    std::thread::scope(|scope| {
+        if let Some(bytes) = stdin {
+            let owned: Vec<u8> = bytes.to_vec();
+            if let Some(mut pipe) = child.stdin.take() {
+                scope.spawn(move || {
+                    let _ = pipe.write_all(&owned);
+                });
             }
-            Err(e) => return Err(GitError::Command(format!("git wait failed: {e}"))),
         }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| GitError::Command(format!("git output failed: {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        return Err(GitError::Command(detail));
-    }
-    Ok(GitOutput {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            scope.spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
+        let streaming = on_line.is_some();
+        let stderr_handle = child.stderr.take().map(|pipe| {
+            scope.spawn(move || {
+                let mut buf: Vec<u8> = Vec::new();
+                if streaming {
+                    let mut reader = BufReader::new(pipe);
+                    let mut chunk: Vec<u8> = Vec::new();
+                    loop {
+                        chunk.clear();
+                        match std::io::BufRead::read_until(&mut reader, b'\n', &mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                buf.extend_from_slice(&chunk);
+                                let text = String::from_utf8_lossy(&chunk)
+                                    .replace('\r', "\n")
+                                    .trim()
+                                    .to_string();
+                                if text.is_empty() {
+                                    continue;
+                                }
+                                for line in text.lines() {
+                                    let _ = line_tx.send(line.to_string());
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mut pipe = pipe;
+                    let _ = pipe.read_to_end(&mut buf);
+                }
+                buf
+            })
+        });
+
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
+        let status = loop {
+            if let Some(callback) = on_line {
+                while let Ok(line) = line_rx.try_recv() {
+                    callback(&line);
+                }
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(GitError::Timeout(timeout_ms));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => break Err(GitError::Command(format!("git wait failed: {e}"))),
+            }
+        };
+        let status = match status {
+            Ok(status) => status,
+            Err(err) => return Err(err),
+        };
+        let stdout = stdout_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        if let Some(callback) = on_line {
+            while let Ok(line) = line_rx.try_recv() {
+                callback(&line);
+            }
+        }
+        if !status.success() {
+            let stderr_text = String::from_utf8_lossy(&stderr).trim().to_string();
+            let stdout_text = String::from_utf8_lossy(&stdout).trim().to_string();
+            let detail = if stderr_text.is_empty() {
+                stdout_text
+            } else {
+                stderr_text
+            };
+            return Err(GitError::Command(detail));
+        }
+        Ok(RawOutput { stdout, stderr })
     })
+}
+
+fn into_text(raw: RawOutput) -> GitOutput {
+    GitOutput {
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+    }
+}
+
+pub fn run_git_with_env(
+    root: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+    envs: &[(&str, &str)],
+) -> GitResult<GitOutput> {
+    Ok(into_text(run_core(
+        root, args, timeout_ms, envs, None, None,
+    )?))
+}
+
+/// Run git feeding `input` to its stdin (for example `blame --contents -`).
+pub fn run_git_with_input(
+    root: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+    input: &[u8],
+) -> GitResult<GitOutput> {
+    Ok(into_text(run_core(
+        root,
+        args,
+        timeout_ms,
+        &[],
+        Some(input),
+        None,
+    )?))
 }
 
 /// Byte-preserving variant of `run_git` for blob reads. Failure detail
 /// still decodes lossy since it only feeds error messages.
 pub fn run_git_bytes(root: &Path, args: &[&str], timeout_ms: u64) -> GitResult<GitBytesOutput> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(GitError::Timeout(timeout_ms));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(GitError::Command(format!("git wait failed: {e}"))),
-        }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| GitError::Command(format!("git output failed: {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        return Err(GitError::Command(detail));
-    }
-    Ok(GitBytesOutput {
-        stdout: output.stdout,
-    })
+    let raw = run_core(root, args, timeout_ms, &[], None, None)?;
+    Ok(GitBytesOutput { stdout: raw.stdout })
 }
 
 /// Streaming variant of `run_git`: stderr lines are forwarded to `on_line`
@@ -141,120 +211,23 @@ pub fn run_git_streaming(
     timeout_ms: u64,
     on_line: &dyn Fn(&str),
 ) -> GitResult<GitOutput> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
-    let stderr = child.stderr.take();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        if let Some(pipe) = stderr {
-            let reader = std::io::BufReader::new(pipe);
-            for chunk in reader.split(b'\n') {
-                match chunk {
-                    Ok(bytes) => {
-                        let text = String::from_utf8_lossy(&bytes)
-                            .replace('\r', "\n")
-                            .trim()
-                            .to_string();
-                        if text.is_empty() {
-                            continue;
-                        }
-                        for line in text.lines() {
-                            if tx.send(line.to_string()).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-    });
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
-    let mut lines: Vec<String> = Vec::new();
-    loop {
-        for line in rx.try_iter() {
-            on_line(&line);
-            lines.push(line);
-        }
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(GitError::Timeout(timeout_ms));
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(e) => return Err(GitError::Command(format!("git wait failed: {e}"))),
-        }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| GitError::Command(format!("git output failed: {e}")))?;
-    for line in rx.try_iter() {
-        on_line(&line);
-        lines.push(line);
-    }
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        return Err(GitError::Command(detail));
-    }
-    Ok(GitOutput {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: lines.join("\n"),
-    })
+    Ok(into_text(run_core(
+        root,
+        args,
+        timeout_ms,
+        &[],
+        None,
+        Some(on_line),
+    )?))
 }
 
 pub fn run_git(root: &Path, args: &[&str], timeout_ms: u64) -> GitResult<GitOutput> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(GitError::Timeout(timeout_ms));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(GitError::Command(format!("git wait failed: {e}"))),
-        }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| GitError::Command(format!("git output failed: {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        return Err(GitError::Command(detail));
-    }
-    Ok(GitOutput {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
+    Ok(into_text(run_core(
+        root,
+        args,
+        timeout_ms,
+        &[],
+        None,
+        None,
+    )?))
 }

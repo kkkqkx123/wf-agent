@@ -3,6 +3,28 @@ import { call, requireData } from '#lib/api/envelope';
 import { gitHunksToDiffFile } from '#lib/types/diff';
 import type { DiffFile } from '#lib/types/diff';
 
+export interface OperationInfo {
+	state: string;
+	rebaseCurrent: number | null;
+	rebaseTotal: number | null;
+	messageDraft: string | null;
+}
+
+function toOperationInfo(raw: Record<string, unknown> | undefined): OperationInfo {
+	return {
+		state: String(raw?.state ?? 'none'),
+		rebaseCurrent:
+			raw?.rebase_current === null || raw?.rebase_current === undefined
+				? null
+				: Number(raw.rebase_current),
+		rebaseTotal:
+			raw?.rebase_total === null || raw?.rebase_total === undefined
+				? null
+				: Number(raw.rebase_total),
+		messageDraft: (raw?.message_draft as string | null) ?? null,
+	};
+}
+
 export interface RepoMeta {
 	name: string;
 	root: string;
@@ -12,17 +34,29 @@ export interface RepoMeta {
 	behind: number;
 	head: string;
 	bare: boolean;
-	mergeHead: boolean;
-	rebaseHead: boolean;
-	cherryPickHead: boolean;
+	operation: OperationInfo;
+	userEmail: string | null;
 }
 
 export interface GitFile {
 	path: string;
 	staged: string;
 	unstaged: string;
-	kind: string;
 	renamedFrom: string | null;
+}
+
+export interface FileListView {
+	files: GitFile[];
+	nestedRoots: string[];
+}
+
+export interface LineCountEntry {
+	path: string;
+	stagedAdditions: number | null;
+	stagedDeletions: number | null;
+	unstagedAdditions: number | null;
+	unstagedDeletions: number | null;
+	binary: boolean;
 }
 
 interface DiffHunk {
@@ -50,31 +84,78 @@ function wireToDiffFile(f: DiffFileWire): DiffFile {
 	};
 }
 
+export interface CommitRefs {
+	head: boolean;
+	headBranch: string | null;
+	localBranches: string[];
+	remoteBranches: string[];
+	tags: string[];
+}
+
 export interface CommitEntry {
 	id: string;
 	shortId: string;
 	author: string;
 	email: string;
-	timestamp: number;
+	authorTimestamp: number;
+	committerName: string;
+	committerEmail: string;
+	committerTimestamp: number;
 	subject: string;
 	body: string;
 	parents: string[];
-	refs: string[];
+	displayParents: string[];
+	refs: CommitRefs;
+}
+
+function toCommitRefs(raw: Record<string, unknown> | undefined): CommitRefs {
+	const refs = (raw ?? {}) as Record<string, unknown>;
+	return {
+		head: Boolean(refs.head),
+		headBranch: (refs.head_branch as string | null) ?? null,
+		localBranches: (refs.local_branches as string[]) ?? [],
+		remoteBranches: (refs.remote_branches as string[]) ?? [],
+		tags: (refs.tags as string[]) ?? [],
+	};
+}
+
+function toCommitEntry(c: Record<string, unknown>): CommitEntry {
+	return {
+		id: String(c.id ?? ''),
+		shortId: String(c.short_id ?? String(c.id ?? '').slice(0, 7)),
+		author: String(c.author ?? ''),
+		email: String(c.email ?? ''),
+		authorTimestamp: Number(c.author_timestamp ?? 0),
+		committerName: String(c.committer_name ?? ''),
+		committerEmail: String(c.committer_email ?? ''),
+		committerTimestamp: Number(c.committer_timestamp ?? 0),
+		subject: String(c.subject ?? ''),
+		body: String(c.body ?? ''),
+		parents: (c.parents as string[]) ?? [],
+		displayParents: (c.display_parents as string[]) ?? ((c.parents as string[]) ?? []),
+		refs: toCommitRefs(c.refs as Record<string, unknown> | undefined),
+	};
 }
 
 export interface BranchEntry {
 	name: string;
 	current: boolean;
+	remote: boolean;
 	upstream: string | null;
+	upstreamGone: boolean;
 	ahead: number;
 	behind: number;
 	commit: string;
+	timestamp: number;
 	subject: string;
 }
 
 export interface StashEntry {
 	index: number;
+	id: string;
 	name: string;
+	branch: string;
+	timestamp: number;
 	message: string;
 }
 
@@ -82,6 +163,9 @@ export interface CommitFileEntry {
 	path: string;
 	status: string;
 	renamedFrom: string | null;
+	additions: number | null;
+	deletions: number | null;
+	binary: boolean;
 }
 
 export interface RemoteEntry {
@@ -93,7 +177,32 @@ export interface RemoteEntry {
 export interface TagEntry {
 	name: string;
 	commit: string;
+	timestamp: number;
 	message: string;
+}
+
+export interface AuthorEntry {
+	name: string;
+	email: string;
+	lastTimestamp: number;
+}
+
+export interface RefsSummary {
+	branches: BranchEntry[];
+	tags: TagEntry[];
+	remotes: RemoteEntry[];
+	stash: StashEntry[];
+	worktrees: WorktreeEntry[];
+	recentBranches: string[];
+	recentAuthors: AuthorEntry[];
+	myMessages: string[];
+	messageTemplate: string | null;
+	errors: Record<string, string>;
+}
+
+export interface DiscoverView {
+	currentRoot: string | null;
+	roots: string[];
 }
 
 export interface SubmoduleEntry {
@@ -132,6 +241,58 @@ export interface Fingerprint {
 	branchSummary: string;
 }
 
+function toBranchEntry(row: Record<string, unknown>): BranchEntry {
+	return {
+		name: String(row.name ?? ''),
+		current: Boolean(row.current),
+		remote: Boolean(row.remote),
+		upstream: (row.upstream as string | null) ?? null,
+		upstreamGone: Boolean(row.upstream_gone ?? row.upstreamGone),
+		ahead: Number(row.ahead ?? 0),
+		behind: Number(row.behind ?? 0),
+		commit: String(row.commit ?? ''),
+		timestamp: Number(row.timestamp ?? 0),
+		subject: String(row.subject ?? ''),
+	};
+}
+
+function toTagEntry(row: Record<string, unknown>): TagEntry {
+	return {
+		name: String(row.name ?? ''),
+		commit: String(row.commit ?? ''),
+		timestamp: Number(row.timestamp ?? 0),
+		message: String(row.message ?? ''),
+	};
+}
+
+function toStashEntry(row: Record<string, unknown>): StashEntry {
+	return {
+		index: Number(row.index ?? 0),
+		id: String(row.id ?? ''),
+		name: String(row.name ?? ''),
+		branch: String(row.branch ?? ''),
+		timestamp: Number(row.timestamp ?? 0),
+		message: String(row.message ?? ''),
+	};
+}
+
+function toRemoteEntry(row: Record<string, unknown>): RemoteEntry {
+	return {
+		name: String(row.name ?? ''),
+		url: String(row.url ?? ''),
+		branches: (row.branches as string[]) ?? [],
+	};
+}
+
+function toWorktreeEntry(row: Record<string, unknown>): WorktreeEntry {
+	return {
+		path: String(row.path ?? ''),
+		branch: String(row.branch ?? ''),
+		commit: String(row.commit ?? ''),
+		bare: Boolean(row.bare),
+	};
+}
+
 export async function getMeta(directory?: string): Promise<RepoMeta> {
 	const data = await call<Record<string, unknown>>(
 		client.GET('/api/v1/git/meta', { ...directoryHeaders(directory) }),
@@ -146,18 +307,23 @@ export async function getMeta(directory?: string): Promise<RepoMeta> {
 		behind: Number(v.behind ?? 0),
 		head: String(v.head ?? ''),
 		bare: Boolean(v.bare ?? false),
-		mergeHead: Boolean(v.merge_head ?? false),
-		rebaseHead: Boolean(v.rebase_head ?? false),
-		cherryPickHead: Boolean(v.cherry_pick_head ?? false),
+		operation: toOperationInfo(v.operation as Record<string, unknown> | undefined),
+		userEmail: (v.user_email as string | null) ?? null,
 	};
 }
 
 export interface StatusCounts {
 	branch: string;
+	upstream: string | null;
+	ahead: number;
+	behind: number;
 	staged: number;
 	unstaged: number;
 	untracked: number;
 	conflicted: number;
+	operation: OperationInfo;
+	unresolvedConflicts: string[];
+	conflictScanSkipped: string[];
 }
 
 export async function getStatus(directory?: string): Promise<StatusCounts> {
@@ -167,24 +333,74 @@ export async function getStatus(directory?: string): Promise<StatusCounts> {
 	const v = requireData(data, 'Git status') as Record<string, unknown>;
 	return {
 		branch: String(v.branch ?? ''),
+		upstream: (v.upstream as string | null) ?? null,
+		ahead: Number(v.ahead ?? 0),
+		behind: Number(v.behind ?? 0),
 		staged: Number(v.staged ?? 0),
 		unstaged: Number(v.unstaged ?? 0),
 		untracked: Number(v.untracked ?? 0),
 		conflicted: Number(v.conflicted ?? 0),
+		operation: toOperationInfo(v.operation as Record<string, unknown> | undefined),
+		unresolvedConflicts: (v.unresolved_conflicts as string[]) ?? [],
+		conflictScanSkipped: (v.conflict_scan_skipped as string[]) ?? [],
 	};
 }
 
-export async function listFiles(directory?: string): Promise<GitFile[]> {
+export async function listFiles(
+	directory?: string,
+	options?: { ignoreSubmodulesDirty?: boolean },
+): Promise<FileListView> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/git/files', { ...directoryHeaders(directory) }),
+		client.GET('/api/v1/git/files', {
+			params: { query: { ignore_submodules_dirty: options?.ignoreSubmodulesDirty } },
+			...directoryHeaders(directory),
+		}),
 	);
-	const rows = requireData(data, 'Git files') as Array<Record<string, unknown>>;
-	return (Array.isArray(rows) ? rows : []).map((f) => ({
-		path: String(f.path ?? ''),
-		staged: String(f.staged ?? ''),
-		unstaged: String(f.unstaged ?? ''),
-		kind: String(f.kind ?? ''),
-		renamedFrom: (f.renamed_from as string | null) ?? null,
+	const v = requireData(data, 'Git files') as Record<string, unknown>;
+	const rows = (v.files as Array<Record<string, unknown>> | undefined) ?? [];
+	return {
+		files: (Array.isArray(rows) ? rows : []).map((f) => ({
+			path: String(f.path ?? ''),
+			staged: String(f.staged ?? ''),
+			unstaged: String(f.unstaged ?? ''),
+			renamedFrom: (f.renamed_from as string | null) ?? null,
+		})),
+		nestedRoots: (v.nested_roots as string[]) ?? [],
+	};
+}
+
+export async function listIgnored(directory?: string): Promise<string[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/ignored', { ...directoryHeaders(directory) }),
+	);
+	const rows = requireData(data, 'Git ignored') as string[];
+	return Array.isArray(rows) ? rows : [];
+}
+
+export async function getLineCounts(directory?: string): Promise<LineCountEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/line-counts', { ...directoryHeaders(directory) }),
+	);
+	const rows = requireData(data, 'Git line counts') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map((row) => ({
+		path: String(row.path ?? ''),
+		stagedAdditions:
+			row.staged_additions === null || row.staged_additions === undefined
+				? null
+				: Number(row.staged_additions),
+		stagedDeletions:
+			row.staged_deletions === null || row.staged_deletions === undefined
+				? null
+				: Number(row.staged_deletions),
+		unstagedAdditions:
+			row.unstaged_additions === null || row.unstaged_additions === undefined
+				? null
+				: Number(row.unstaged_additions),
+		unstagedDeletions:
+			row.unstaged_deletions === null || row.unstaged_deletions === undefined
+				? null
+				: Number(row.unstaged_deletions),
+		binary: Boolean(row.binary),
 	}));
 }
 
@@ -192,19 +408,21 @@ export interface BlameLine {
 	commit: string;
 	shortCommit: string;
 	author: string;
+	authorEmail: string;
 	timestamp: number;
+	summary: string;
 	lineNo: number;
 	content: string;
 }
 
 export async function getBlame(
 	path: string,
-	rev?: string,
+	options?: { rev?: string; contents?: string },
 	directory?: string,
 ): Promise<BlameLine[]> {
 	const data = await call<unknown>(
-		client.GET('/api/v1/git/blame', {
-			params: { query: { path, rev } },
+		client.POST('/api/v1/git/blame', {
+			body: { path, rev: options?.rev, contents: options?.contents },
 			...directoryHeaders(directory),
 		}),
 	);
@@ -214,7 +432,9 @@ export async function getBlame(
 		commit: String(row.commit ?? ''),
 		shortCommit: String(row.short_commit ?? row.shortCommit ?? ''),
 		author: String(row.author ?? ''),
+		authorEmail: String(row.author_email ?? row.authorEmail ?? ''),
 		timestamp: Number(row.timestamp ?? 0),
+		summary: String(row.summary ?? ''),
 		lineNo: Number(row.line_no ?? row.lineNo ?? 0),
 		content: String(row.content ?? ''),
 	}));
@@ -242,12 +462,24 @@ export async function getStagedDiff(path?: string, directory?: string): Promise<
 	return (Array.isArray(rows) ? rows : []).map(wireToDiffFile);
 }
 
+export interface CommitQueryParams {
+	limit?: number;
+	offset?: number;
+	search?: string;
+	authors?: string[];
+	branches?: string[];
+	branchScope?: 'all' | 'local' | 'remote';
+	sinceDays?: number;
+	paths?: string[];
+	firstParent?: boolean;
+	pin?: string;
+	file?: string;
+	lineStart?: number;
+	lineEnd?: number;
+}
+
 export async function listCommits(
-	params?: {
-		limit?: number;
-		offset?: number;
-		branch?: string;
-	},
+	params?: CommitQueryParams,
 	directory?: string,
 ): Promise<CommitEntry[]> {
 	const data = await call<unknown>(
@@ -256,40 +488,64 @@ export async function listCommits(
 				query: {
 					limit: params?.limit,
 					offset: params?.offset,
-					branch: params?.branch,
+					search: params?.search,
+					authors:
+						params?.authors && params.authors.length > 0
+							? params.authors.join('\n')
+							: undefined,
+					branches:
+						params?.branches && params.branches.length > 0
+							? params.branches.join('\n')
+							: undefined,
+					branch_scope: params?.branchScope,
+					since_days: params?.sinceDays,
+					paths:
+						params?.paths && params.paths.length > 0
+							? params.paths.join('\n')
+							: undefined,
+					first_parent: params?.firstParent,
+					pin: params?.pin,
+					file: params?.file,
+					line_start: params?.lineStart,
+					line_end: params?.lineEnd,
 				},
 			},
 			...directoryHeaders(directory),
 		}),
 	);
 	const rows = requireData(data, 'Git commits') as Array<Record<string, unknown>>;
-	return (Array.isArray(rows) ? rows : []).map((c) => ({
-		id: String(c.id ?? ''),
-		shortId: String(c.short_id ?? String(c.id ?? '').slice(0, 7)),
-		author: String(c.author ?? ''),
-		email: String(c.email ?? ''),
-		timestamp: Number(c.timestamp ?? 0),
-		subject: String(c.subject ?? ''),
-		body: String(c.body ?? ''),
-		parents: (c.parents as string[]) ?? [],
-		refs: (c.refs as string[]) ?? [],
-	}));
+	return (Array.isArray(rows) ? rows : []).map(toCommitEntry);
+}
+
+export async function getPushPreview(
+	remote?: string,
+	branch?: string,
+	directory?: string,
+): Promise<CommitEntry[]> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/push-preview', {
+			params: { query: { remote, branch } },
+			...directoryHeaders(directory),
+		}),
+	);
+	const rows = requireData(data, 'Git push preview') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toCommitEntry);
 }
 
 export async function listBranches(directory?: string): Promise<BranchEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/branches', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git branches') as BranchEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git branches') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toBranchEntry);
 }
 
 export async function listStash(directory?: string): Promise<StashEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/stash', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git stash') as StashEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git stash') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toStashEntry);
 }
 
 export async function getCommitFiles(
@@ -307,6 +563,11 @@ export async function getCommitFiles(
 		path: String(f.path ?? ''),
 		status: String(f.status ?? ''),
 		renamedFrom: (f.renamed_from as string | null) ?? null,
+		additions:
+			f.additions === null || f.additions === undefined ? null : Number(f.additions),
+		deletions:
+			f.deletions === null || f.deletions === undefined ? null : Number(f.deletions),
+		binary: Boolean(f.binary),
 	}));
 }
 
@@ -366,16 +627,62 @@ export async function listRemotes(directory?: string): Promise<RemoteEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/remotes', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git remotes') as RemoteEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git remotes') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toRemoteEntry);
 }
 
 export async function listTags(directory?: string): Promise<TagEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/tags', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git tags') as TagEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git tags') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toTagEntry);
+}
+
+export async function getRefsSummary(directory?: string): Promise<RefsSummary> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/refs-summary', { ...directoryHeaders(directory) }),
+	);
+	const v = requireData(data, 'Git refs summary') as Record<string, unknown>;
+	const branchRows = (v.branches as Array<Record<string, unknown>> | undefined) ?? [];
+	const tagRows = (v.tags as Array<Record<string, unknown>> | undefined) ?? [];
+	const remoteRows = (v.remotes as Array<Record<string, unknown>> | undefined) ?? [];
+	const stashRows = (v.stash as Array<Record<string, unknown>> | undefined) ?? [];
+	const worktreeRows = (v.worktrees as Array<Record<string, unknown>> | undefined) ?? [];
+	const authorRows = (v.recent_authors as Array<Record<string, unknown>> | undefined) ?? [];
+	return {
+		branches: branchRows.map(toBranchEntry),
+		tags: tagRows.map(toTagEntry),
+		remotes: remoteRows.map(toRemoteEntry),
+		stash: stashRows.map(toStashEntry),
+		worktrees: worktreeRows.map(toWorktreeEntry),
+		recentBranches: (v.recent_branches as string[]) ?? [],
+		recentAuthors: authorRows.map((row) => ({
+			name: String(row.name ?? ''),
+			email: String(row.email ?? ''),
+			lastTimestamp: Number(row.last_timestamp ?? 0),
+		})),
+		myMessages: (v.my_messages as string[]) ?? [],
+		messageTemplate: (v.message_template as string | null) ?? null,
+		errors: (v.errors as Record<string, string>) ?? {},
+	};
+}
+
+export async function discoverRepos(
+	depth = 2,
+	directory?: string,
+): Promise<DiscoverView> {
+	const data = await call<unknown>(
+		client.GET('/api/v1/git/discover', {
+			params: { query: { depth } },
+			...directoryHeaders(directory),
+		}),
+	);
+	const v = requireData(data, 'Git discover') as Record<string, unknown>;
+	return {
+		currentRoot: (v.current_root as string | null) ?? null,
+		roots: (v.roots as string[]) ?? [],
+	};
 }
 
 /** Linked worktrees of the user repository, read-only. */
@@ -383,8 +690,8 @@ export async function listWorktrees(directory?: string): Promise<WorktreeEntry[]
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/worktrees', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git worktrees') as WorktreeEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git worktrees') as Array<Record<string, unknown>>;
+	return (Array.isArray(rows) ? rows : []).map(toWorktreeEntry);
 }
 
 /** Nested submodule states of the user repository, read-only. */

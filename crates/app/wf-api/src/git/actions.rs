@@ -57,6 +57,41 @@ pub(crate) fn optional_param(request: &ActionRequest, key: &str) -> Option<Strin
         .filter(|s| !s.is_empty())
 }
 
+/// Parse a boolean action parameter. Absent means false; the accepted
+/// spellings are the usual truthy/falsy words, anything else is a
+/// precondition failure instead of a silent default.
+pub(crate) fn optional_bool_param(request: &ActionRequest, key: &str) -> GitResult<bool> {
+    match request.params.get(key) {
+        None => Ok(false),
+        Some(raw) => match raw.trim().to_lowercase().as_str() {
+            "" | "false" | "0" | "no" | "off" => Ok(false),
+            "true" | "1" | "yes" | "on" => Ok(true),
+            _ => Err(GitError::Precondition(format!(
+                "param '{key}' must be a boolean"
+            ))),
+        },
+    }
+}
+
+/// Parse a newline-separated path list parameter (paths may contain
+/// commas and spaces, never newlines from this client).
+pub(crate) fn parse_paths_param(request: &ActionRequest, key: &str) -> GitResult<Vec<String>> {
+    let Some(raw) = request.params.get(key) else {
+        return Ok(Vec::new());
+    };
+    let paths: Vec<String> = raw
+        .split('\n')
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if paths.len() > 512 {
+        return Err(GitError::Precondition(format!(
+            "param '{key}' holds at most 512 paths"
+        )));
+    }
+    Ok(paths)
+}
+
 pub(crate) fn require_confirm(
     request: &ActionRequest,
     expected: &str,
@@ -69,16 +104,10 @@ pub(crate) fn require_confirm(
 }
 
 pub(crate) fn validate_ref_token(raw: &str) -> GitResult<()> {
-    if raw.is_empty()
-        || raw.len() > 128
-        || raw.starts_with('-')
-        || !raw
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "^~_-./".contains(c))
-    {
+    if raw.len() > 256 {
         return Err(GitError::Precondition(format!("invalid ref '{raw}'")));
     }
-    Ok(())
+    super::config::validate_revision_token(raw)
 }
 
 pub(crate) fn parse_commit_list(raw: &str) -> GitResult<Vec<String>> {

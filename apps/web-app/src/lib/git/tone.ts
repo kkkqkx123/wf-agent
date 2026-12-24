@@ -3,7 +3,7 @@ import type { BranchEntry, CommitEntry, GitFile } from '#lib/services/git';
 
 /** Row text tone for a file entry, following staged-first coloring. */
 export function fileRowClass(
-	file: Pick<GitFile, 'staged' | 'unstaged' | 'kind' | 'renamedFrom'>,
+	file: Pick<GitFile, 'staged' | 'unstaged' | 'renamedFrom'>,
 ): string {
 	const level = badgeForFile(file);
 	switch (level) {
@@ -44,7 +44,7 @@ export function branchRowClass(branch: Pick<BranchEntry, 'current'>): string {
 
 /** Commit rows highlight refs that point at the checked-out head. */
 export function commitRowClass(commit: Pick<CommitEntry, 'refs'>): string {
-	return commit.refs.some((ref) => ref.includes('HEAD')) ? 'text-warning' : 'text-foreground';
+	return commit.refs.head ? 'text-warning' : 'text-foreground';
 }
 
 /** Stash rows carry no state tone. */

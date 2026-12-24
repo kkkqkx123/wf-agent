@@ -1,10 +1,10 @@
-use crate::git::config::{command_timeout_ms, validate_repo_path};
+use crate::git::config::{command_timeout_ms, is_nested_repo_path, validate_repo_path};
 use crate::git::parse::parse_diff_unified;
-use crate::git::runner::run_git;
+use crate::git::runner::{run_git, run_git_with_env};
 use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 
-use super::{echo_of, finish, param, require_confirm, ActionOutcome, ActionRequest};
+use super::{ActionOutcome, ActionRequest, echo_of, finish, param, require_confirm};
 
 pub fn handle(
     ctx: &ApiContext,
@@ -102,6 +102,7 @@ fn discard(
     let path = param(request, "path")?;
     require_confirm(request, &path, action)?;
     validate_repo_path(root, &path)?;
+    reject_nested_path(root, &path)?;
     let argv = vec![
         "restore".to_string(),
         "--source=HEAD".to_string(),
@@ -125,6 +126,7 @@ fn discard_unstaged(
     let path = param(request, "path")?;
     require_confirm(request, &path, action)?;
     validate_repo_path(root, &path)?;
+    reject_nested_path(root, &path)?;
     let argv = vec![
         "restore".to_string(),
         "--source=HEAD".to_string(),
@@ -136,6 +138,18 @@ fn discard_unstaged(
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("discarded unstaged {path}"), echo))
+}
+
+/// Discard-class actions refuse paths inside nested repositories:
+/// the outer repository cannot restore them, and treating a nested
+/// root as an ordinary file risks deleting another repository.
+fn reject_nested_path(root: &std::path::Path, path: &str) -> GitResult<()> {
+    if is_nested_repo_path(root, path) {
+        return Err(GitError::Precondition(format!(
+            "path is inside a nested repository: {path}"
+        )));
+    }
+    Ok(())
 }
 
 fn split_hunks(diff_text: &str) -> (String, Vec<String>) {
@@ -406,20 +420,21 @@ fn temp_patch_path(action: &str, idx: usize) -> std::path::PathBuf {
     ))
 }
 
-fn apply_patch(
+/// Write a patch to a temp file, verify it with `apply --check`, then
+/// apply it. `envs` lets callers redirect the index (temporary-index
+/// commits); the temp patch file is removed on every path.
+pub(crate) fn apply_patch_file(
     root: &std::path::Path,
     timeout: u64,
     patch: &str,
     extra: &[&str],
-    echo: String,
-    action: &str,
-    message: String,
-) -> GitResult<ActionOutcome> {
+    envs: &[(&str, &str)],
+) -> GitResult<()> {
     let mut owned = patch.to_string();
     if !owned.ends_with('\n') {
         owned.push('\n');
     }
-    let patch_path = temp_patch_path(action, owned.len() % 100003);
+    let patch_path = temp_patch_path("patch", owned.len() % 100003);
     std::fs::write(&patch_path, &owned)
         .map_err(|e| GitError::Command(format!("failed to write patch: {e}")))?;
     let patch_str = patch_path.to_string_lossy().to_string();
@@ -427,8 +442,7 @@ fn apply_patch(
     check_argv.extend(extra.iter().map(|s| s.to_string()));
     check_argv.push(patch_str.clone());
     let check_refs: Vec<&str> = check_argv.iter().map(String::as_str).collect();
-    let check_result = run_git(root, &check_refs, timeout);
-    if let Err(err) = check_result {
+    if let Err(err) = run_git_with_env(root, &check_refs, timeout, envs) {
         let _ = std::fs::remove_file(&patch_path);
         let detail = err.to_string();
         return Err(GitError::Precondition(format!(
@@ -439,23 +453,40 @@ fn apply_patch(
     apply_argv.extend(extra.iter().map(|s| s.to_string()));
     apply_argv.push(patch_str);
     let apply_refs: Vec<&str> = apply_argv.iter().map(String::as_str).collect();
-    let apply_result = run_git(root, &apply_refs, timeout);
+    let apply_result = run_git_with_env(root, &apply_refs, timeout, envs);
     let _ = std::fs::remove_file(&patch_path);
-    apply_result?;
+    apply_result.map(|_| ())
+}
+
+fn apply_patch(
+    root: &std::path::Path,
+    timeout: u64,
+    patch: &str,
+    extra: &[&str],
+    echo: String,
+    action: &str,
+    message: String,
+) -> GitResult<ActionOutcome> {
+    apply_patch_file(root, timeout, patch, extra, &[])?;
     Ok(finish(action, message, echo))
 }
 
-fn stage_hunk(
+/// Build the unstaged patch for one hunk, or for selected lines of
+/// one hunk, so staging and temporary-index commits share exactly
+/// one patch construction.
+pub(crate) fn build_unstaged_patch(
     ctx: &ApiContext,
-    action: &str,
-    request: &ActionRequest,
     root: &std::path::Path,
-) -> GitResult<ActionOutcome> {
-    let path = param(request, "path")?;
-    let hunk_index_str = param(request, "hunkIndex")?;
-    validate_repo_path(root, &path)?;
-    let diff_text = raw_diff(ctx, root, &path, false)?;
-    let (binary, _) = file_flags(&diff_text, &path);
+    path: &str,
+    hunk_index: &str,
+    lines: Option<&str>,
+) -> GitResult<String> {
+    if let Some(lines_raw) = lines {
+        return line_patch_for(ctx, root, path, false, hunk_index, lines_raw)
+            .map(|(patch, _idx)| patch);
+    }
+    let diff_text = raw_diff(ctx, root, path, false)?;
+    let (binary, _) = file_flags(&diff_text, path);
     if binary {
         return Err(GitError::Precondition(
             "binary files support file-level actions only".to_string(),
@@ -467,12 +498,25 @@ fn stage_hunk(
             "no hunks available for this file".to_string(),
         ));
     }
-    let idx = parse_hunk_index(&hunk_index_str, hunks.len())?;
-    let selected = hunks[idx].clone();
-    check_header(&header, &path)?;
+    let idx = parse_hunk_index(hunk_index, hunks.len())?;
+    check_header(&header, path)?;
     let mut patch = String::new();
     patch.push_str(&header);
-    patch.push_str(&selected);
+    patch.push_str(&hunks[idx]);
+    Ok(patch)
+}
+
+fn stage_hunk(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let path = param(request, "path")?;
+    let hunk_index_str = param(request, "hunkIndex")?;
+    validate_repo_path(root, &path)?;
+    let patch = build_unstaged_patch(ctx, root, &path, &hunk_index_str, None)?;
+    let idx: usize = hunk_index_str.trim().parse().unwrap_or(0);
     apply_patch(
         root,
         command_timeout_ms(ctx, false),

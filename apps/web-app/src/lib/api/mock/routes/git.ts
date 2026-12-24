@@ -10,6 +10,8 @@ import {
 	gitStash,
 	gitReflog,
 	gitRegistry,
+	gitIgnored,
+	gitLineCounts,
 } from '#lib/fixtures/git';
 import type { MockRouter } from '../router';
 import { changedCount, changedDiffs, changedFiles } from '../workspace';
@@ -26,8 +28,8 @@ const liveStash = gitStash.map((entry) => ({ ...entry }));
 const liveBranches = gitBranches.map((branch) => ({ ...branch }));
 const liveCommits = gitCommits.map((commit) => ({
 	...commit,
-	refs: [...commit.refs],
 	parents: [...commit.parents],
+	display_parents: [...commit.display_parents],
 }));
 let mutationSeq = 0;
 
@@ -38,30 +40,37 @@ function reindexStash(): void {
 	});
 }
 
+function isConflictedPreview(file: (typeof liveFiles)[number]): boolean {
+	return (
+		file.staged === 'U' ||
+		file.unstaged === 'U' ||
+		(file.staged === 'A' && file.unstaged === 'A') ||
+		(file.staged === 'D' && file.unstaged === 'D')
+	);
+}
+
 function togglePreviewFile(path: string): string {
 	const file = liveFiles.find((entry) => entry.path === path);
 	if (!file) return `preview stage.toggle: ${path} is not on the board`;
-	if (file.kind === 'conflicted') return `preview stage.toggle: resolve ${path} first`;
-	if (file.kind === 'staged') {
+	if (isConflictedPreview(file)) return `preview stage.toggle: resolve ${path} first`;
+	const stagedNow: string = file.staged;
+	if (stagedNow !== '.' && stagedNow !== '?') {
 		if (file.staged === 'A') {
 			file.staged = '.';
 			file.unstaged = '?';
-			file.kind = 'untracked';
 		} else {
 			file.unstaged = file.staged;
 			file.staged = '.';
-			file.kind = 'unstaged';
 		}
 		mutationSeq += 1;
 		return `preview unstaged ${path}`;
 	}
-	if (file.kind === 'untracked') {
+	if (stagedNow === '?') {
 		file.staged = 'A';
 	} else {
 		file.staged = file.unstaged === '.' ? 'M' : file.unstaged;
 	}
 	file.unstaged = '.';
-	file.kind = 'staged';
 	mutationSeq += 1;
 	return `preview staged ${path}`;
 }
@@ -69,8 +78,8 @@ function togglePreviewFile(path: string): string {
 function stageAllPreview(): string {
 	let count = 0;
 	for (const file of liveFiles) {
-		if (file.kind === 'conflicted' || file.kind === 'staged') continue;
-		if (file.kind === 'untracked') {
+		if (isConflictedPreview(file) || (file.staged !== '.' && file.staged !== '?')) continue;
+		if (file.staged === '?') {
 			file.staged = 'A';
 		} else if (file.unstaged !== '.') {
 			file.staged = file.unstaged;
@@ -78,7 +87,6 @@ function stageAllPreview(): string {
 			continue;
 		}
 		file.unstaged = '.';
-		file.kind = 'staged';
 		count += 1;
 	}
 	mutationSeq += 1;
@@ -88,15 +96,13 @@ function stageAllPreview(): string {
 function unstageAllPreview(): string {
 	let count = 0;
 	for (const file of liveFiles) {
-		if (file.kind !== 'staged') continue;
+		if (file.staged === '.' || file.staged === '?' || isConflictedPreview(file)) continue;
 		if (file.staged === 'A') {
 			file.staged = '.';
 			file.unstaged = '?';
-			file.kind = 'untracked';
 		} else {
 			file.unstaged = file.staged;
 			file.staged = '.';
-			file.kind = 'unstaged';
 		}
 		count += 1;
 	}
@@ -115,28 +121,43 @@ function discardPreview(path: string): string {
 function commitPreview(message: string): string {
 	const subject = message.trim() || 'preview commit';
 	const id = `preview-commit-${liveCommits.length + 1}`;
+	const now = Math.floor(Date.now() / 1000);
+	const parents = liveCommits.length > 0 && liveCommits[0] ? [liveCommits[0].id] : [];
 	liveCommits.unshift({
 		id,
 		short_id: id.slice(0, 7),
 		author: 'Preview Author',
 		email: 'preview@example.com',
-		timestamp: Math.floor(Date.now() / 1000),
+		author_timestamp: now,
+		committer_name: 'Preview Author',
+		committer_email: 'preview@example.com',
+		committer_timestamp: now,
 		subject,
 		body: '',
-		parents: liveCommits.length > 0 && liveCommits[0] ? [liveCommits[0].id] : [],
-		refs: [],
+		parents,
+		display_parents: [...parents],
+		refs: { head: false, head_branch: null, local_branches: [], remote_branches: [], tags: [] },
 	});
-	const committed = liveFiles.filter((file) => file.kind === 'staged').length;
-	liveFiles = liveFiles.filter((file) => file.kind !== 'staged');
+	const isStaged = (file: (typeof liveFiles)[number]) =>
+		file.staged !== '.' && file.staged !== '?' && !isConflictedPreview(file);
+	const committed = liveFiles.filter(isStaged).length;
+	liveFiles = liveFiles.filter((file) => !isStaged(file));
 	mutationSeq += 1;
 	return `preview committed ${committed} file(s): ${subject}`;
 }
 
 function stashPushPreview(message: string): string {
 	const text = message.trim() || 'WIP on main: preview work';
-	liveStash.unshift({ index: 0, name: 'stash@{0}', message: text });
+	liveStash.unshift({
+		index: 0,
+		id: `preview-stash-${Date.now()}`,
+		name: 'stash@{0}',
+		branch: 'main',
+		timestamp: Math.floor(Date.now() / 1000),
+		message: text,
+	});
 	reindexStash();
-	liveFiles = liveFiles.filter((file) => file.kind === 'conflicted');
+	liveFiles = liveFiles.filter((file) => isConflictedPreview(file));
 	mutationSeq += 1;
 	return `preview stashed: ${text}`;
 }
@@ -179,9 +200,9 @@ function applyPreviewAction(action: string, params: Record<string, unknown>): st
 			const target = String(params.path ?? '');
 			const file = liveFiles.find((entry) => entry.path === target);
 			if (!file) return `preview discard.unstaged: ${target} is not on the board`;
-			if (file.kind === 'untracked') return `preview discard.unstaged: ${target} is untracked`;
-			if (file.kind === 'staged') {
-				file.kind = 'staged';
+			if (file.staged === '?') return `preview discard.unstaged: ${target} is untracked`;
+			if (file.staged !== '.') {
+				// Staged content stays; only the unstaged side is dropped.
 			} else {
 				const at = liveFiles.findIndex((entry) => entry.path === target);
 				if (at >= 0) liveFiles.splice(at, 1);
@@ -211,10 +232,13 @@ function applyPreviewAction(action: string, params: Record<string, unknown>): st
 				liveBranches.push({
 					name,
 					current: false,
+					remote: false,
 					upstream: null,
+					upstream_gone: false,
 					ahead: 0,
 					behind: 0,
 					commit: liveCommits[0]?.short_id ?? 'previ3w',
+					timestamp: 0,
 					subject: 'preview branch',
 				});
 				mutationSeq += 1;
@@ -246,13 +270,42 @@ export function registerGit(router: MockRouter): void {
 		unstaged:
 			liveFiles.filter((file) => file.unstaged !== '.' && file.unstaged !== '?').length +
 			changedCount(),
-		untracked: liveFiles.filter((file) => file.kind === 'untracked').length,
-		conflicted: liveFiles.filter((file) => file.kind === 'conflicted').length,
-		merge_head: false,
-		rebase_head: false,
-		cherry_pick_head: false,
+		untracked: liveFiles.filter((file) => file.staged === '?').length,
+		conflicted: liveFiles.filter((file) => isConflictedPreview(file)).length,
+		operation: {
+			state: 'none',
+			rebase_current: null,
+			rebase_total: null,
+			message_draft: null,
+		},
+		unresolved_conflicts: [],
+		conflict_scan_skipped: [],
 	}));
-	router.on('GET', '/api/v1/git/files', () => [...liveFiles, ...changedFiles()]);
+	router.on('GET', '/api/v1/git/files', () => ({
+		files: [...liveFiles, ...changedFiles()],
+		nested_roots: [] as string[],
+	}));
+	router.on('GET', '/api/v1/git/ignored', () => [...gitIgnored]);
+	router.on('GET', '/api/v1/git/line-counts', () => gitLineCounts);
+	router.on('GET', '/api/v1/git/refs-summary', () => ({
+		branches: liveBranches,
+		tags: [{ name: 'v1-preview', commit: 'previ3w', timestamp: 1700000300, message: 'preview tag' }],
+		remotes: [{ name: 'origin', url: 'https://preview.example/wf-agent.git', branches: ['main'] }],
+		stash: liveStash,
+		worktrees: [{ path: '/preview/wf-agent', branch: 'main', commit: 'previ3w', bare: false }],
+		recent_branches: ['main', 'preview/demo'],
+		recent_authors: [
+			{ name: 'Preview Author', email: 'preview@example.com', last_timestamp: 1700000400 },
+		],
+		my_messages: liveCommits.map((commit) => commit.subject),
+		message_template: null,
+		errors: {},
+	}));
+	router.on('GET', '/api/v1/git/discover', () => ({
+		current_root: '/preview/wf-agent',
+		roots: ['/preview/wf-agent'],
+	}));
+	router.on('GET', '/api/v1/git/push-preview', () => liveCommits.slice(0, 2));
 	router.on('GET', '/api/v1/git/diff', (_p, query) => {
 		const path = typeof query.path === 'string' ? query.path.trim() : '';
 		const all = [...gitDiff, ...changedDiffs()];
@@ -300,15 +353,17 @@ export function registerGit(router: MockRouter): void {
 		{ name: 'origin', url: 'https://preview.example/wf-agent.git', branches: ['main'] },
 	]);
 	router.on('GET', '/api/v1/git/tags', () => [
-		{ name: 'v1-preview', commit: 'previ3w', message: 'preview tag' },
+		{ name: 'v1-preview', commit: 'previ3w', timestamp: 1700000300, message: 'preview tag' },
 	]);
 	router.on('GET', '/api/v1/git/stash', () => liveStash);
-	router.on('GET', '/api/v1/git/blame', () => [
+	router.on('POST', '/api/v1/git/blame', () => [
 		{
 			commit: 'previ3w0aaa00000000000000000000000000000000',
 			short_commit: 'previ3w',
 			author: 'Preview Author',
+			author_email: 'preview@example.com',
 			timestamp: 1700000000,
+			summary: 'Add git workbench skeleton',
 			line_no: 1,
 			content: 'preview blame line one',
 		},
@@ -316,7 +371,9 @@ export function registerGit(router: MockRouter): void {
 			commit: 'previ3w0bbb00000000000000000000000000000000',
 			short_commit: 'previ3w',
 			author: 'Preview Author',
+			author_email: 'preview@example.com',
 			timestamp: 1700000100,
+			summary: 'Add git workbench skeleton',
 			line_no: 2,
 			content: 'preview blame line two',
 		},

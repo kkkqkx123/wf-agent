@@ -13,20 +13,22 @@ pub mod registry;
 pub mod runner;
 pub mod types;
 
-pub use actions::{execute_action, ActionRequest};
+pub use actions::{ActionRequest, execute_action};
 pub use config::{git_config, repo_root};
 pub use parse::{
     parse_branches, parse_diff_unified, parse_log_entries, parse_porcelain_v2_branch_info,
     parse_porcelain_v2_files, parse_stash_list, parse_tags,
 };
 pub use queries::{
-    blame, branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged, file_entries,
-    fingerprint, git_file, meta, reflog, remotes, stash_list, status, submodule_status, tags,
-    worktrees,
+    CommitQuery, blame, branches, commit_files, commits, diff_refs, diff_staged, diff_unstaged,
+    discover, file_entries, fingerprint, git_file, ignored_paths, line_counts, meta, push_preview,
+    reflog, refs_summary, remotes, stash_list, status, submodule_status, tags, worktrees,
 };
 pub use registry::{action_registry, registry_snapshot};
 pub use types::{
-    BlameLine, BranchEntry, CommitEntry, CommitFileEntry, DangerLevel, DiffFileView, DiffHunk,
-    FileEntry, FileKind, Fingerprint, GitError, GitFileView, GitResult, ReflogEntry, RegistryEntry,
-    RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry, TagEntry, WorktreeEntry,
+    AuthorEntry, BlameLine, BranchEntry, CommitEntry, CommitFileEntry, CommitRefs, DangerLevel,
+    DiffFileView, DiffHunk, DiscoverView, FileEntry, FileListView, Fingerprint, GitError,
+    GitFileView, GitResult, LineCountEntry, OperationInfo, OperationState, ReflogEntry,
+    RefsSummary, RegistryEntry, RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry,
+    TagEntry, WorktreeEntry,
 };

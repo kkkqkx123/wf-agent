@@ -1,11 +1,13 @@
-use crate::git::config::command_timeout_ms;
+use crate::git::config::{command_timeout_ms, validate_branch_ref, validate_remote_name};
+use crate::git::queries::{current_branch_name, resolve_push_target, upstream_short};
 use crate::git::runner::{run_git, run_git_streaming};
 use crate::git::types::{GitError, GitResult};
 use crate::infra::context::ApiContext;
 use wf_types::events::{BaseEvent, EventType};
 
 use super::{
-    echo_of, finish, optional_param, param, require_confirm, ActionOutcome, ActionRequest,
+    ActionOutcome, ActionRequest, echo_of, finish, optional_bool_param, optional_param, param,
+    require_confirm,
 };
 
 pub fn handle(
@@ -76,27 +78,54 @@ fn run_network(
     }
 }
 
+fn push_inner(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+    force: bool,
+) -> GitResult<ActionOutcome> {
+    let timeout = command_timeout_ms(ctx, true);
+    let remote_param = optional_param(request, "remote");
+    let branch_param = optional_param(request, "branch");
+    let target = resolve_push_target(
+        root,
+        timeout,
+        remote_param.as_deref(),
+        branch_param.as_deref(),
+    )?;
+    let confirm_target = format!("{} {}", target.remote, target.branch);
+    require_confirm(request, &confirm_target, action)?;
+    let mut argv: Vec<String> = vec!["push".to_string()];
+    if target.set_upstream {
+        argv.push("-u".to_string());
+    }
+    if force {
+        argv.push("--force-with-lease".to_string());
+    }
+    argv.push("--end-of-options".to_string());
+    argv.push(target.remote.clone());
+    argv.push(target.branch.clone());
+    let echo = echo_of(action, &argv);
+    run_network(ctx, action, request, root, &argv)?;
+    if force {
+        Ok(finish(
+            action,
+            format!("force-pushed {confirm_target} (with lease)"),
+            echo,
+        ))
+    } else {
+        Ok(finish(action, format!("pushed {confirm_target}"), echo))
+    }
+}
+
 fn push(
     ctx: &ApiContext,
     action: &str,
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let remote = optional_param(request, "remote").unwrap_or_else(|| "origin".to_string());
-    let branch = optional_param(request, "branch").unwrap_or_default();
-    let target = if branch.is_empty() {
-        remote.clone()
-    } else {
-        format!("{remote} {branch}")
-    };
-    require_confirm(request, &target, action)?;
-    let mut argv = vec!["push".to_string(), remote.clone()];
-    if !branch.is_empty() {
-        argv.push(branch.clone());
-    }
-    let echo = echo_of(action, &argv);
-    run_network(ctx, action, request, root, &argv)?;
-    Ok(finish(action, format!("pushed {target}"), echo))
+    push_inner(ctx, action, request, root, false)
 }
 
 fn push_force(
@@ -105,29 +134,7 @@ fn push_force(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let remote = optional_param(request, "remote").unwrap_or_else(|| "origin".to_string());
-    let branch = optional_param(request, "branch").unwrap_or_default();
-    let target = if branch.is_empty() {
-        remote.clone()
-    } else {
-        format!("{remote} {branch}")
-    };
-    require_confirm(request, &target, action)?;
-    let mut argv = vec![
-        "push".to_string(),
-        "--force-with-lease".to_string(),
-        remote.clone(),
-    ];
-    if !branch.is_empty() {
-        argv.push(branch.clone());
-    }
-    let echo = echo_of(action, &argv);
-    run_network(ctx, action, request, root, &argv)?;
-    Ok(finish(
-        action,
-        format!("force-pushed {target} (with lease)"),
-        echo,
-    ))
+    push_inner(ctx, action, request, root, true)
 }
 
 fn pull(
@@ -136,15 +143,60 @@ fn pull(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let remote = optional_param(request, "remote").unwrap_or_else(|| "origin".to_string());
-    let branch = optional_param(request, "branch").unwrap_or_default();
-    let mut argv = vec!["pull".to_string(), "--ff-only".to_string(), remote.clone()];
-    if !branch.is_empty() {
-        argv.push(branch.clone());
+    let timeout = command_timeout_ms(ctx, true);
+    let mode = optional_param(request, "mode");
+    if let Some(m) = mode.as_deref() {
+        if !matches!(m, "merge" | "rebase" | "ff-only") {
+            return Err(GitError::Precondition(format!("invalid pull mode '{m}'")));
+        }
     }
+    let autostash = optional_bool_param(request, "autostash")?;
+    if autostash && mode.as_deref() == Some("ff-only") {
+        return Err(GitError::Precondition(
+            "autostash cannot combine with ff-only pull".to_string(),
+        ));
+    }
+    let remote_param = optional_param(request, "remote");
+    if let Some(remote) = remote_param.as_deref() {
+        validate_remote_name(remote)?;
+    }
+    let branch_param = optional_param(request, "branch");
+    if let Some(branch) = branch_param.as_deref() {
+        validate_branch_ref(branch)?;
+    }
+    let branch = match branch_param {
+        Some(branch) => branch,
+        None => current_branch_name(root, timeout)?,
+    };
+    let remote = match remote_param {
+        Some(remote) => remote,
+        None => upstream_short(root, timeout, &branch)
+            .and_then(|upstream| {
+                if upstream.contains('/') {
+                    upstream.split('/').next().map(str::to_string)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "origin".to_string()),
+    };
+    validate_remote_name(&remote)?;
+    let mut argv: Vec<String> = vec!["pull".to_string()];
+    match mode.as_deref() {
+        Some("merge") => argv.push("--no-edit".to_string()),
+        Some("rebase") => argv.push("--rebase".to_string()),
+        Some("ff-only") => argv.push("--ff-only".to_string()),
+        _ => {}
+    }
+    if autostash {
+        argv.push("--autostash".to_string());
+    }
+    argv.push("--end-of-options".to_string());
+    argv.push(remote.clone());
+    argv.push(branch.clone());
     let echo = echo_of(action, &argv);
     run_network(ctx, action, request, root, &argv)?;
-    Ok(finish(action, "pulled".to_string(), echo))
+    Ok(finish(action, format!("pulled {remote} {branch}"), echo))
 }
 
 fn fetch(
@@ -153,11 +205,27 @@ fn fetch(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let remote = optional_param(request, "remote").unwrap_or_else(|| "origin".to_string());
-    let argv = vec!["fetch".to_string(), remote.clone()];
+    let prune = optional_bool_param(request, "prune")?;
+    let remote_param = optional_param(request, "remote");
+    let mut argv: Vec<String> = vec!["fetch".to_string()];
+    if prune {
+        argv.push("--prune".to_string());
+    }
+    let label: String = match remote_param.as_deref() {
+        None | Some("*") => {
+            argv.push("--all".to_string());
+            "all remotes".to_string()
+        }
+        Some(remote) => {
+            validate_remote_name(remote)?;
+            argv.push("--end-of-options".to_string());
+            argv.push(remote.to_string());
+            remote.to_string()
+        }
+    };
     let echo = echo_of(action, &argv);
     run_network(ctx, action, request, root, &argv)?;
-    Ok(finish(action, format!("fetched {remote}"), echo))
+    Ok(finish(action, format!("fetched {label}"), echo))
 }
 
 fn remote_add(
@@ -167,9 +235,10 @@ fn remote_add(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let name = param(request, "name")?;
+    validate_remote_name(&name)?;
     let url = param(request, "url")?;
-    if name.is_empty() || name.contains(' ') || name.contains('\0') {
-        return Err(GitError::Precondition("invalid remote name".to_string()));
+    if url.starts_with('-') || url.chars().any(|c| c.is_control()) {
+        return Err(GitError::Precondition("invalid remote url".to_string()));
     }
     let argv = vec![
         "remote".to_string(),
@@ -190,6 +259,7 @@ fn remote_remove(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let name = param(request, "name")?;
+    validate_remote_name(&name)?;
     require_confirm(request, &name, action)?;
     let argv = vec!["remote".to_string(), "remove".to_string(), name.clone()];
     let echo = echo_of(action, &argv);
@@ -205,7 +275,11 @@ fn remote_set_url(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let name = param(request, "name")?;
+    validate_remote_name(&name)?;
     let url = param(request, "url")?;
+    if url.starts_with('-') || url.chars().any(|c| c.is_control()) {
+        return Err(GitError::Precondition("invalid remote url".to_string()));
+    }
     let argv = vec![
         "remote".to_string(),
         "set-url".to_string(),

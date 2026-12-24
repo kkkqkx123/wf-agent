@@ -536,7 +536,6 @@ export interface WorkspaceGitFile {
 	path: string;
 	staged: string;
 	unstaged: string;
-	kind: string;
 	renamed_from: null;
 }
 
@@ -609,13 +608,12 @@ export function changedFiles(): WorkspaceGitFile[] {
 			path,
 			staged: '.',
 			unstaged: BASELINE.has(path) ? 'M' : '?',
-			kind: BASELINE.has(path) ? 'unstaged' : 'untracked',
 			renamed_from: null,
 		});
 	}
 	for (const path of BASELINE.keys()) {
 		if (!FILES.has(path)) {
-			rows.push({ path, staged: '.', unstaged: 'D', kind: 'unstaged', renamed_from: null });
+			rows.push({ path, staged: '.', unstaged: 'D', renamed_from: null });
 		}
 	}
 	return rows;

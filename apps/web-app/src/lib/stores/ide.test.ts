@@ -3,6 +3,7 @@ import type {
 	BranchEntry,
 	CommitEntry,
 	CommitFileEntry,
+	FileListView,
 	GitFile,
 	RepoMeta,
 	StatusCounts,
@@ -24,7 +25,7 @@ function deferred<T>(): Deferred<T> {
 	return { promise, resolve, reject };
 }
 
-const fileReqs: Array<{ directory?: string; request: Deferred<GitFile[]> }> = [];
+const fileReqs: Array<{ directory?: string; request: Deferred<FileListView> }> = [];
 const metaReqs: Array<{ directory?: string; request: Deferred<RepoMeta> }> = [];
 const statusReqs: Array<{ directory?: string; request: Deferred<StatusCounts> }> = [];
 const branchReqs: Array<{ directory?: string; request: Deferred<BranchEntry[]> }> = [];
@@ -37,7 +38,7 @@ const commitFileReqs: Array<{ commit: string; request: Deferred<CommitFileEntry[
 
 vi.mock('#lib/services/git', () => ({
 	listFiles: vi.fn((directory?: string) => {
-		const request = deferred<GitFile[]>();
+		const request = deferred<FileListView>();
 		fileReqs.push({ directory, request });
 		return request.promise;
 	}),
@@ -115,18 +116,29 @@ function metaFor(branch: string): RepoMeta {
 		behind: 0,
 		head: `head-${branch}`,
 		bare: false,
-		mergeHead: false,
-		rebaseHead: false,
-		cherryPickHead: false,
+		operation: { state: 'none', rebaseCurrent: null, rebaseTotal: null, messageDraft: null },
+		userEmail: null,
 	};
 }
 
 function countsFor(): StatusCounts {
-	return { branch: '', staged: 1, unstaged: 0, untracked: 0, conflicted: 0 };
+	return {
+		branch: '',
+		upstream: null,
+		ahead: 0,
+		behind: 0,
+		staged: 1,
+		unstaged: 0,
+		untracked: 0,
+		conflicted: 0,
+		operation: { state: 'none', rebaseCurrent: null, rebaseTotal: null, messageDraft: null },
+		unresolvedConflicts: [],
+		conflictScanSkipped: [],
+	};
 }
 
 function fileFor(path: string): GitFile {
-	return { path, staged: 'M', unstaged: ' ', kind: 'modified', renamedFrom: null };
+	return { path, staged: 'M', unstaged: ' ', renamedFrom: null };
 }
 
 function commitFor(id: string): CommitEntry {
@@ -135,11 +147,21 @@ function commitFor(id: string): CommitEntry {
 		shortId: id.slice(0, 7),
 		author: 'A',
 		email: 'a@example.com',
-		timestamp: 1,
+		authorTimestamp: 1,
+		committerName: 'A',
+		committerEmail: 'a@example.com',
+		committerTimestamp: 1,
 		subject: `commit ${id}`,
 		body: '',
 		parents: [],
-		refs: [],
+		displayParents: [],
+		refs: {
+			head: false,
+			headBranch: null,
+			localBranches: [],
+			remoteBranches: [],
+			tags: [],
+		},
 	};
 }
 
@@ -149,7 +171,7 @@ function resolveRound(
 	files: GitFile[],
 	meta: RepoMeta,
 ): void {
-	fileReqs[index]!.request.resolve(files);
+	fileReqs[index]!.request.resolve({ files, nestedRoots: [] });
 	metaReqs[index]!.request.resolve(meta);
 	statusReqs[index]!.request.resolve(countsFor());
 }
@@ -225,10 +247,10 @@ describe('IdeStore git snapshots', () => {
 		expect(fileReqs.map((r) => r.directory)).toEqual(['/a', '/b']);
 
 		// Resolve B first; A must still publish its own rows afterwards.
-		fileReqs[1]!.request.resolve([fileFor('b.rs')]);
+		fileReqs[1]!.request.resolve({ files: [fileFor('b.rs')], nestedRoots: [] });
 		metaReqs[1]!.request.resolve(metaFor('b-branch'));
 		statusReqs[1]!.request.resolve(countsFor());
-		fileReqs[0]!.request.resolve([fileFor('a.rs')]);
+		fileReqs[0]!.request.resolve({ files: [fileFor('a.rs')], nestedRoots: [] });
 		metaReqs[0]!.request.resolve(metaFor('a-branch'));
 		statusReqs[0]!.request.resolve(countsFor());
 
@@ -262,7 +284,7 @@ describe('IdeStore git snapshots', () => {
 
 		const files = store.gitCommitFiles('/a', 'c1');
 		commitFileReqs[0]!.request.resolve([
-			{ path: 'x.rs', status: 'M', renamedFrom: null },
+			{ path: 'x.rs', status: 'M', renamedFrom: null, additions: null, deletions: null, binary: false },
 		]);
 		await files;
 		expect(store.gitShard('/a').history.filesByCommit.c1).toHaveLength(1);

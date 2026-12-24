@@ -1681,8 +1681,8 @@ export class IdeStore {
 			} = { files: null, meta: null, counts: null, metaError: null };
 			const pending: Promise<void> = Promise.all([
 				listFiles(scope.directory).then(
-					(rows) => {
-						outcome.files = rows;
+					(view) => {
+						outcome.files = view.files;
 					},
 					() => {
 						outcome.files = null;

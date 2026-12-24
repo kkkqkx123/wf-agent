@@ -108,7 +108,7 @@ fn build_arch_check_filter(list: &[i64], kill_on_match: bool) -> Vec<libc::sock_
 /// pidfd_getfd / open_by_handle_at ...).
 fn base_denied_syscalls() -> Vec<i64> {
     use libc::*;
-    vec![
+    let mut denied: Vec<i64> = vec![
         SYS_ptrace,
         SYS_process_vm_readv,
         SYS_process_vm_writev,
@@ -120,10 +120,7 @@ fn base_denied_syscalls() -> Vec<i64> {
         SYS_init_module,
         SYS_delete_module,
         SYS_finit_module,
-        SYS_iopl,
-        SYS_ioperm,
         SYS_chroot,
-        SYS_modify_ldt,
         SYS_pivot_root,
         SYS_mount,
         SYS_umount2,
@@ -173,7 +170,13 @@ fn base_denied_syscalls() -> Vec<i64> {
         SYS_quotactl_fd,
         SYS_setns,
         SYS_unshare,
-    ]
+    ];
+    // x86 legacy syscalls that do not exist on aarch64/arm. On those
+    // architectures process creation is covered by clone/clone3 and there is
+    // no iopl/ioperm/modify_ldt, so the base deny list simply omits them.
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    denied.extend_from_slice(&[SYS_iopl, SYS_ioperm, SYS_modify_ldt]);
+    denied
 }
 
 fn network_allowed(policy: &SandboxPolicy) -> bool {
@@ -234,7 +237,12 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy, landlock_active: bo
         .and_then(|p| p.allow_fork)
         .unwrap_or(true);
     if !allow_fork {
+        // aarch64/arm expose no fork/vfork syscalls; clone/clone3 cover
+        // process creation on every supported architecture.
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         denied.extend_from_slice(&[SYS_fork, SYS_vfork, SYS_clone, SYS_clone3]);
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        denied.extend_from_slice(&[SYS_clone, SYS_clone3]);
     }
 
     // Filesystem policy: write authorization does NOT imply delete
@@ -254,41 +262,31 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy, landlock_active: bo
         .and_then(|f| f.allowed_remove_paths.as_deref())
         .unwrap_or(&[]);
     if !landlock_active && write_paths.is_empty() {
+        // x86/x86_64 keep the legacy path syscalls plus the *at variants;
+        // aarch64/arm only expose the *at variants.
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         denied.extend_from_slice(&[
-            SYS_mkdir,
-            SYS_mkdirat,
-            SYS_symlink,
-            SYS_symlinkat,
-            SYS_link,
-            SYS_linkat,
-            SYS_mknod,
-            SYS_mknodat,
-            SYS_chmod,
-            SYS_fchmod,
-            SYS_fchmodat,
-            SYS_chown,
-            SYS_fchown,
-            SYS_fchownat,
-            SYS_lchown,
-            SYS_truncate,
-            SYS_ftruncate,
-            SYS_utime,
-            SYS_utimes,
-            SYS_utimensat,
-            SYS_futimesat,
-            SYS_fallocate,
+            SYS_mkdir, SYS_mkdirat, SYS_symlink, SYS_symlinkat, SYS_link, SYS_linkat, SYS_mknod,
+            SYS_mknodat, SYS_chmod, SYS_fchmod, SYS_fchmodat, SYS_chown, SYS_fchown, SYS_fchownat,
+            SYS_lchown, SYS_truncate, SYS_ftruncate, SYS_utime, SYS_utimes, SYS_utimensat,
+            SYS_futimesat, SYS_fallocate, SYS_copy_file_range,
+        ]);
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        denied.extend_from_slice(&[
+            SYS_mkdirat, SYS_symlinkat, SYS_linkat, SYS_mknodat, SYS_fchmod, SYS_fchmodat,
+            SYS_fchown, SYS_fchownat, SYS_truncate, SYS_ftruncate, SYS_utimensat, SYS_fallocate,
             SYS_copy_file_range,
         ]);
     }
     if !landlock_active && remove_paths.is_empty() {
+        // x86/x86_64 keep the legacy delete/rename syscalls; aarch64/arm use
+        // the *at variants only.
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         denied.extend_from_slice(&[
-            SYS_rmdir,
-            SYS_unlink,
-            SYS_unlinkat,
-            SYS_rename,
-            SYS_renameat,
-            SYS_renameat2,
+            SYS_rmdir, SYS_unlink, SYS_unlinkat, SYS_rename, SYS_renameat, SYS_renameat2,
         ]);
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        denied.extend_from_slice(&[SYS_unlinkat, SYS_renameat, SYS_renameat2]);
     }
 
     denied.sort();
@@ -617,6 +615,21 @@ mod tests {
     use super::*;
     use wf_types::script::sandbox::FilesystemPolicy;
 
+    // Architecture-neutral representative syscalls for filesystem deny checks:
+    // x86/x86_64 use the legacy names, aarch64/arm use the *at variants.
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    const FS_MODIFY: i64 = libc::SYS_mkdir;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+    const FS_MODIFY: i64 = libc::SYS_mkdirat;
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    const FS_DELETE: i64 = libc::SYS_unlink;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+    const FS_DELETE: i64 = libc::SYS_unlinkat;
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    const FS_RENAME: i64 = libc::SYS_rename;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+    const FS_RENAME: i64 = libc::SYS_renameat;
+
     fn policy_with_filesystem(
         write: Option<Vec<String>>,
         remove: Option<Vec<String>>,
@@ -634,8 +647,8 @@ mod tests {
     fn empty_filesystem_denies_modify_and_delete_classes_without_landlock() {
         let policy = policy_with_filesystem(Some(vec![]), Some(vec![]));
         let denied = policy_denied_syscalls(&policy, false);
-        assert!(denied.contains(&libc::SYS_mkdir));
-        assert!(denied.contains(&libc::SYS_unlink));
+        assert!(denied.contains(&FS_MODIFY));
+        assert!(denied.contains(&FS_DELETE));
         assert!(denied.contains(&libc::SYS_truncate));
     }
 
@@ -644,11 +657,11 @@ mod tests {
         let policy = policy_with_filesystem(Some(vec![]), Some(vec![]));
         let denied = policy_denied_syscalls(&policy, true);
         assert!(
-            !denied.contains(&libc::SYS_mkdir),
+            !denied.contains(&FS_MODIFY),
             "modify class must defer to Landlock EACCES"
         );
-        assert!(!denied.contains(&libc::SYS_unlink));
-        assert!(!denied.contains(&libc::SYS_rename));
+        assert!(!denied.contains(&FS_DELETE));
+        assert!(!denied.contains(&FS_RENAME));
         assert!(denied.contains(&libc::SYS_ptrace), "base deny stays");
         assert!(denied.contains(&libc::SYS_mount), "base deny stays");
     }
@@ -657,16 +670,16 @@ mod tests {
     fn configured_write_allows_modify_but_not_delete_without_landlock() {
         let policy = policy_with_filesystem(Some(vec!["/tmp".to_string()]), Some(vec![]));
         let denied = policy_denied_syscalls(&policy, false);
-        assert!(!denied.contains(&libc::SYS_mkdir));
-        assert!(denied.contains(&libc::SYS_unlink));
+        assert!(!denied.contains(&FS_MODIFY));
+        assert!(denied.contains(&FS_DELETE));
     }
 
     #[test]
     fn configured_remove_allows_delete_without_landlock() {
         let policy = policy_with_filesystem(Some(vec![]), Some(vec!["/tmp".to_string()]));
         let denied = policy_denied_syscalls(&policy, false);
-        assert!(denied.contains(&libc::SYS_mkdir));
-        assert!(!denied.contains(&libc::SYS_unlink));
-        assert!(!denied.contains(&libc::SYS_rmdir));
+        assert!(denied.contains(&FS_MODIFY));
+        assert!(!denied.contains(&FS_DELETE));
+        assert!(!denied.contains(&FS_RENAME));
     }
 }

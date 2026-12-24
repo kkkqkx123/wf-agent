@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use wf_acp::session::{AcpConfigOptionSelection, AcpPromptRequest, AcpSessionSelection};
 use wf_types::events::ExecutionStreamEvent;
-use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock, AcpMcpServerDecl};
+use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock};
 
 use crate::acp::host::ToolAcpHost;
 use crate::error::{ToolError, ToolResult};
@@ -95,8 +95,8 @@ fn outcome_value(outcome: &wf_acp::session::AcpPromptOutcome) -> Value {
         "usage": outcome.usage,
         "modes": outcome.modes,
         "current_mode": outcome.current_mode,
+        "session_title": outcome.session_title,
         "config_options": outcome.config_options,
-        "raw_updates": outcome.raw_updates,
         "raw_updates_truncated": outcome.raw_updates_truncated,
         "capability_gaps": outcome.capability_gaps,
     })
@@ -138,15 +138,10 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
         }
 
         let cwd = working_dir(context);
-        let shell_config = resources
-            .shell_config
-            .as_ref()
-            .map(|config| (**config).clone())
-            .unwrap_or_default();
-        let host = Arc::new(ToolAcpHost::new(
+        let host = Arc::new(ToolAcpHost::from_wiring(
             context.clone(),
             cwd.clone(),
-            shell_config,
+            resources.shell_config.clone(),
             resources.sandbox.clone(),
         ));
         let selection = session_selection(&params);
@@ -157,7 +152,12 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
             .into_iter()
             .map(|(config_id, value)| AcpConfigOptionSelection { config_id, value })
             .collect();
-        let mcp_servers = mcp_declarations(&params.mcp_servers, resources);
+        let mcp_resolution = crate::acp::resolve_mcp_declarations(
+            &params.mcp_servers,
+            resources.mcp_manager.as_ref(),
+        );
+        let mcp_servers = mcp_resolution.declarations;
+        let mcp_gaps = mcp_resolution.gaps;
 
         let parent_tx = context
             .parent_link
@@ -227,6 +227,16 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
         };
 
         if !params.wait {
+            let Some(background_session_id) = params.session_id.clone() else {
+                return Err(ToolError::ValidationFailed(
+                    "call_external_agent wait=false requires session_id of an existing session; \
+                     a new session id is only known after creation, which a background dispatch cannot return"
+                        .to_string(),
+                ));
+            };
+            if !mcp_gaps.is_empty() {
+                tracing::warn!(agent = %params.agent, gaps = ?mcp_gaps, "background ACP prompt carries capability gaps that will not surface in a tool result");
+            }
             let manager_clone = manager.clone();
             let agent_label = params.agent.clone();
             tokio::spawn(async move {
@@ -241,6 +251,7 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
                 "agent": params.agent,
                 "status": "running",
                 "background": true,
+                "session_id": background_session_id,
             }));
         }
 
@@ -255,84 +266,29 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
                 background: None,
             });
         }
-        let outcome = result.map_err(|error| match error {
-            wf_acp::AcpError::Cancelled(_) => ToolError::Cancelled {
+        let mut outcome = result.map_err(|error| match &error {
+            wf_acp::AcpError::Cancelled { .. } => ToolError::Cancelled {
                 tool_id: "call_external_agent".to_string(),
             },
             other => ToolError::ExecutionError(format!(
-                "external ACP agent '{}' failed: {other}",
-                params.agent
+                "external ACP agent '{}' failed: {other}{}",
+                params.agent,
+                other
+                    .session_id()
+                    .map(|session_id| format!(" (session_id: '{session_id}')"))
+                    .unwrap_or_default()
             )),
         })?;
+        outcome.capability_gaps.extend(mcp_gaps);
         match outcome.stop_reason.as_str() {
             "end_turn" => Ok(outcome_value(&outcome)),
             "cancelled" => Err(ToolError::Cancelled {
                 tool_id: "call_external_agent".to_string(),
             }),
             other => Err(ToolError::ExecutionError(format!(
-                "external ACP agent '{}' stopped with reason '{}'",
-                params.agent, other
+                "external ACP agent '{}' stopped with reason '{}' (session_id: '{}')",
+                params.agent, other, outcome.session_id
             ))),
         }
     }
-}
-
-/// Resolve declared MCP server names against the runtime MCP manager when
-/// present. Unknown names are skipped with a warning: declaration must
-/// never fail the turn for an unrelated settings typo in another entry.
-fn mcp_declarations(
-    names: &[String],
-    resources: &BuiltinHandlerResources,
-) -> Vec<AcpMcpServerDecl> {
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let Some(manager) = &resources.mcp_manager else {
-        if !names.is_empty() {
-            tracing::warn!(
-                requested = ?names,
-                "ACP mcp_servers requested but no MCP manager is wired"
-            );
-        }
-        return Vec::new();
-    };
-    let mut declarations = Vec::new();
-    for name in names {
-        let Some(config) = manager
-            .registry()
-            .get(name)
-            .map(|entry| entry.config.clone())
-        else {
-            tracing::warn!(server = %name, "ACP mcp_servers entry names an unknown MCP server");
-            continue;
-        };
-        match config {
-            wf_types::tool::mcp_connection::McpServerConfig::Stdio(stdio) => {
-                declarations.push(AcpMcpServerDecl::Stdio {
-                    name: name.clone(),
-                    command: stdio.command,
-                    args: stdio.args,
-                    env: stdio.env.map(|env| {
-                        env.into_iter()
-                            .map(|(key, value)| {
-                                let text = match value {
-                                    Value::String(text) => text,
-                                    other => other.to_string(),
-                                };
-                                (key, text)
-                            })
-                            .collect()
-                    }),
-                });
-            }
-            wf_types::tool::mcp_connection::McpServerConfig::StreamableHttp(http) => {
-                declarations.push(AcpMcpServerDecl::Http {
-                    name: name.clone(),
-                    url: http.url,
-                    headers: http.headers,
-                });
-            }
-        }
-    }
-    declarations
 }

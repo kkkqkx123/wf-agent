@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
 	import Chip from '#lib/ui/components/Chip.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { t } from '#lib/i18n';
 	import { toasts } from '#lib/stores/toast.svelte';
@@ -21,6 +23,8 @@
 	let prompts = $state<Record<string, string>>({});
 	let sendingId = $state<string | null>(null);
 	let outcomes = $state<Record<string, AcpPromptOutcome>>({});
+	let modeSelections = $state<Record<string, string>>({});
+	let configSelections = $state<Record<string, Record<string, string | boolean>>>({});
 
 	function messageOf(err: unknown): string {
 		return err instanceof Error ? err.message : String(err);
@@ -71,7 +75,16 @@
 		if (!prompt) return;
 		sendingId = agentId;
 		try {
-			outcomes[agentId] = await promptAcpAgent(agentId, { prompt });
+			const previous = outcomes[agentId];
+			const configOptions = configSelections[agentId] ?? {};
+			outcomes[agentId] = await promptAcpAgent(agentId, {
+				prompt,
+				// Continue the earlier direct session in place instead of
+				// creating a fresh agent session on every send.
+				session_id: previous?.session_id,
+				mode: modeSelections[agentId] || previous?.current_mode || undefined,
+				config_options: Object.keys(configOptions).length ? configOptions : undefined
+			});
 			await load();
 		} catch (err) {
 			toasts.error(t('page.settings.acpPromptFailed'), messageOf(err));
@@ -129,6 +142,48 @@
 							{/if}
 						</p>
 					{/if}
+					{#if outcomes[agent.agent_id]?.modes?.length}
+						<Select
+							value={modeSelections[agent.agent_id] ??
+								outcomes[agent.agent_id]?.current_mode ??
+								''}
+							options={(outcomes[agent.agent_id]?.modes ?? []).map((mode) => ({
+								value: mode.id,
+								label: mode.name
+							}))}
+							placeholder={outcomes[agent.agent_id]?.modes?.find(
+								(mode) => mode.id === outcomes[agent.agent_id]?.current_mode
+							)?.name}
+							onchange={(value) => (modeSelections[agent.agent_id] = value)}
+						/>
+					{/if}
+					{#each outcomes[agent.agent_id]?.config_options ?? [] as option (option.id)}
+						{#if option.kind.type === 'select'}
+							<Select
+								value={(configSelections[agent.agent_id]?.[option.id] as string) ??
+									option.kind.current_value}
+								options={option.kind.options.map((entry) => ({
+									value: entry.value,
+									label: entry.name
+								}))}
+								placeholder={option.name}
+								onchange={(value) => {
+									(configSelections[agent.agent_id] ??= {})[option.id] = value;
+								}}
+							/>
+						{:else}
+							<Checkbox
+								label={option.name}
+								checked={(configSelections[agent.agent_id]?.[option.id] as boolean) ??
+									(option.kind.type === 'boolean'
+										? option.kind.current_value
+										: false)}
+								onchange={(checked) => {
+									(configSelections[agent.agent_id] ??= {})[option.id] = checked;
+								}}
+							/>
+						{/if}
+					{/each}
 					<Textarea
 						label={t('page.settings.acpPromptLabel')}
 						placeholder={t('page.settings.acpPromptPlaceholder')}

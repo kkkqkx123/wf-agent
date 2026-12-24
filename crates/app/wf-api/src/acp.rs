@@ -19,7 +19,7 @@ use wf_types::tool::acp_connection::{
 };
 
 use crate::infra::context::ApiContext;
-use crate::workflow::tool_approval_handler::{host_approval_options, InteractionApprovalHandler};
+use crate::workflow::tool_approval_handler::host_approval_options;
 
 /// One configured external agent as seen by management surfaces.
 #[derive(Debug, Clone)]
@@ -42,7 +42,7 @@ pub struct AcpDirectPromptRequest {
     pub cwd: Option<PathBuf>,
     pub mode: Option<String>,
     pub config_options: Option<HashMap<String, AcpConfigValue>>,
-    /// Turn wall-clock bound in milliseconds.
+    /// Turn wall-clock bound in milliseconds; absent uses a 600 second bound.
     pub timeout_ms: Option<u64>,
     pub system_prompt: Option<String>,
 }
@@ -115,22 +115,12 @@ pub async fn acp_run_prompt(
     let execution_id = wf_common::generate_id();
 
     // Host approval wiring: policy options always resolve (balanced
-    // defaults when the host did not configure approval), the human
-    // interaction handler attaches only when host approval is enabled.
+    // defaults when the host did not configure approval). No interaction
+    // handler attaches here: this direct surface owns no conversation
+    // flow that could deliver an Ask to a human, so policy Asks fail
+    // closed (Cancelled) instead of hanging a turn nobody can answer.
     let options = host_approval_options(ctx);
-    let handler: Option<Arc<dyn wf_execution_shared::approval::ToolApprovalHandler>> = if ctx
-        .tool_approval
-        .as_ref()
-        .is_some_and(|config| config.enabled)
-    {
-        Some(Arc::new(InteractionApprovalHandler::new(
-            ctx,
-            execution_id.clone(),
-        )))
-    } else {
-        None
-    };
-    let decider = acp_permission_decider(Some(options), handler);
+    let decider = acp_permission_decider(Some(options), None);
 
     let scope = direct_scope(&cwd);
     let mut tool_ctx =
@@ -148,15 +138,10 @@ pub async fn acp_run_prompt(
         }
     }
 
-    let shell_config = ctx
-        .tool_registry
-        .shell_config()
-        .map(|config| (*config).clone())
-        .unwrap_or_default();
-    let host = Arc::new(wf_tools::acp::host::ToolAcpHost::new(
+    let host = Arc::new(wf_tools::acp::host::ToolAcpHost::from_wiring(
         tool_ctx,
         cwd.clone(),
-        shell_config,
+        ctx.tool_registry.shell_config(),
         Some(ctx.sandbox.clone()),
     ));
     let selection = match &request.session_id {
@@ -187,7 +172,14 @@ pub async fn acp_run_prompt(
             host,
             events: None,
             cancellation: None,
-            timeout: request.timeout_ms.map(Duration::from_millis),
+            // Direct one-shot prompts are always time-bounded so an
+            // unattended turn cannot hang the HTTP handler forever.
+            timeout: Some(
+                request
+                    .timeout_ms
+                    .map(Duration::from_millis)
+                    .unwrap_or(Duration::from_secs(600)),
+            ),
             system_prompt: request.system_prompt.clone(),
             mode: request.mode.clone(),
             config_options,

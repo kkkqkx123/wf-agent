@@ -42,6 +42,33 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/acp/agents/{id}/prompt", post(handle_prompt_agent))
 }
 
+/// Replace secret-bearing config values (stdio `env` entries and remote
+/// `headers` entries) with a redaction marker, keeping keys visible so
+/// operators can see what is configured without learning its value.
+fn scrub_acp_config_secrets(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                if key == "env" || key == "headers" {
+                    if let serde_json::Value::Object(inner) = entry {
+                        for secret in inner.values_mut() {
+                            *secret = serde_json::Value::String("<redacted>".to_string());
+                        }
+                        continue;
+                    }
+                }
+                scrub_acp_config_secrets(entry);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scrub_acp_config_secrets(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn api_error(message: impl Into<String>) -> axum::response::Response {
     error_response(wf_api::ApiError::Validation(message.into()))
 }
@@ -60,10 +87,15 @@ pub(crate) async fn handle_list_agents(State(state): State<ApiState>) -> impl In
     let agents: Vec<serde_json::Value> = wf_api::acp_agents(&state.ctx)
         .into_iter()
         .map(|info| {
+            // Listing must never return operator secrets from the local
+            // settings file: stdio env values and remote headers are
+            // scrubbed before the config leaves the server.
+            let mut config = serde_json::to_value(&info.config).unwrap_or(serde_json::Value::Null);
+            scrub_acp_config_secrets(&mut config);
             serde_json::json!({
                 "agent_id": info.agent_id,
                 "status": info.status,
-                "config": info.config,
+                "config": config,
                 "snapshot": info.snapshot,
             })
         })
@@ -152,5 +184,26 @@ pub(crate) async fn handle_prompt_agent(
             ok(value).into_response()
         }
         Err(message) => api_error(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_scrub_redacts_env_and_headers_only() {
+        let mut value = serde_json::json!({
+            "type": "stdio",
+            "command": "my-agent",
+            "env": { "API_KEY": "sk-secret" },
+            "trust": "unknown",
+            "headers": { "Authorization": "Bearer secret" }
+        });
+        scrub_acp_config_secrets(&mut value);
+        assert_eq!(value["env"]["API_KEY"], "<redacted>");
+        assert_eq!(value["headers"]["Authorization"], "<redacted>");
+        assert_eq!(value["command"], "my-agent");
+        assert_eq!(value["trust"], "unknown");
     }
 }

@@ -25,6 +25,16 @@ export interface AcpAgentInfo {
 	snapshot: AcpCapabilitySnapshot | null;
 }
 
+/** One session config option as reported in a prompt outcome. */
+export interface AcpConfigOptionInfo {
+	id: string;
+	name: string;
+	category?: string | null;
+	kind:
+		| { type: 'select'; current_value: string; options: Array<{ value: string; name: string }> }
+		| { type: 'boolean'; current_value: boolean };
+}
+
 /** Terminal outcome of one direct prompt turn. */
 export interface AcpPromptOutcome {
 	session_id: string;
@@ -34,7 +44,10 @@ export interface AcpPromptOutcome {
 	history_text?: string;
 	tools?: Array<Record<string, unknown>>;
 	usage?: Record<string, unknown> | null;
+	modes?: Array<{ id: string; name: string }>;
 	current_mode?: string | null;
+	session_title?: string | null;
+	config_options?: AcpConfigOptionInfo[];
 	[key: string]: unknown;
 }
 
@@ -68,7 +81,14 @@ export async function probeAcpAgent(agentId: string): Promise<AcpCapabilitySnaps
 /** Run one direct prompt turn against an external agent. */
 export async function promptAcpAgent(
 	agentId: string,
-	body: { prompt: string; session_id?: string; load_session?: boolean; timeout_ms?: number },
+	body: {
+		prompt: string;
+		session_id?: string;
+		load_session?: boolean;
+		timeout_ms?: number;
+		mode?: string;
+		config_options?: Record<string, string | boolean>;
+	},
 ): Promise<AcpPromptOutcome> {
 	return unwrap<AcpPromptOutcome>(
 		await request('POST', `/api/v1/acp/agents/${encodeURIComponent(agentId)}/prompt`, { body }),

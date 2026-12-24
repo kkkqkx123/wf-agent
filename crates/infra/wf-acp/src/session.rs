@@ -84,6 +84,7 @@ pub struct AcpPromptOutcome {
     pub usage: Option<AcpUsageInfo>,
     pub modes: Vec<AcpSessionModeInfo>,
     pub current_mode: Option<String>,
+    pub session_title: Option<String>,
     pub config_options: Vec<AcpConfigOptionInfo>,
     pub raw_updates: Vec<serde_json::Value>,
     /// True when the raw update trace hit its retention ceiling.
@@ -201,6 +202,20 @@ fn to_initial_option(selection: &AcpConfigOptionSelection) -> v1::InitialSession
     )
 }
 
+/// Entry-level option layers in ascending precedence: configured defaults
+/// first, then the operator favorites, so call-site selections win last.
+fn layered_config_defaults(
+    base: &wf_types::tool::acp_connection::AcpServerConfigBase,
+) -> HashMap<String, AcpConfigValue> {
+    let mut layered = base.default_config_options.clone().unwrap_or_default();
+    if let Some(favorites) = &base.favorite_config_option_values {
+        for (config_id, value) in favorites {
+            layered.insert(config_id.clone(), value.clone());
+        }
+    }
+    layered
+}
+
 fn merged_config_options(
     defaults: &HashMap<String, AcpConfigValue>,
     explicit: &[AcpConfigOptionSelection],
@@ -284,15 +299,27 @@ impl TurnLease {
         host: Arc<dyn AcpHost>,
         events: Option<mpsc::UnboundedSender<ExecutionStreamEvent>>,
         cancel: CancellationToken,
+        wait_cancel: &Option<CancellationToken>,
     ) -> AcpResult<Self> {
         let route = runtime.acquire_route(session_id);
-        let guard = route.prompt_lock.clone().lock_owned().await;
+        let guard = tokio::select! {
+            biased;
+            _ = pending_until_cancelled(wait_cancel) => {
+                runtime.release_route(session_id, &route);
+                return Err(AcpError::cancelled(
+                    format!("ACP session '{session_id}' queue wait cancelled before its turn started"),
+                    Some(session_id.to_string()),
+                ));
+            }
+            guard = route.prompt_lock.clone().lock_owned() => guard,
+        };
         if route.is_closed() {
             drop(guard);
             runtime.release_route(session_id, &route);
-            return Err(AcpError::Cancelled(format!(
-                "ACP session route '{session_id}' closed while waiting for its turn lock"
-            )));
+            return Err(AcpError::cancelled(
+                format!("ACP session route '{session_id}' closed while waiting for its turn lock"),
+                Some(session_id.to_string()),
+            ));
         }
         let binding = Arc::new(TurnBinding {
             host,
@@ -328,6 +355,7 @@ fn state_from_negotiated(
     current_mode: &Option<String>,
     config_options: &[AcpConfigOptionInfo],
     selections: &[AcpConfigOptionSelection],
+    title: Option<String>,
 ) -> SessionState {
     let mut applied_configs = HashMap::new();
     for selection in selections {
@@ -339,6 +367,7 @@ fn state_from_negotiated(
         current_mode: current_mode.clone(),
         config_options: config_options.to_vec(),
         applied_configs,
+        title,
     }
 }
 
@@ -365,11 +394,7 @@ impl crate::connection::AcpConnectionManager {
         check_content_gates(&request.content, &snapshot)?;
 
         let runtime = self.runtime(&request.agent_id)?;
-        let defaults = config
-            .base()
-            .default_config_options
-            .clone()
-            .unwrap_or_default();
+        let defaults = layered_config_defaults(config.base());
         let selections = merged_config_options(&defaults, &request.config_options);
         if !selections.is_empty() && !snapshot.session_options {
             return Err(AcpError::CapabilityUnavailable(format!(
@@ -442,6 +467,7 @@ impl crate::connection::AcpConnectionManager {
                     request.host.clone(),
                     request.events.clone(),
                     turn_cancel.clone(),
+                    &request.cancellation,
                 )
                 .await?;
                 lease.route.set_session_state(state_from_negotiated(
@@ -449,6 +475,7 @@ impl crate::connection::AcpConnectionManager {
                     &current_mode,
                     &config_options,
                     &selections,
+                    None,
                 ));
             }
             AcpSessionSelection::Load {
@@ -468,6 +495,7 @@ impl crate::connection::AcpConnectionManager {
                     request.host.clone(),
                     request.events.clone(),
                     turn_cancel.clone(),
+                    &request.cancellation,
                 )
                 .await?;
                 let mut load_request =
@@ -500,11 +528,15 @@ impl crate::connection::AcpConnectionManager {
                     }
                 }
                 fold_lock(lease.fold()).reset();
+                // Preserve a title learned from replay updates; the load
+                // response itself carries no title field.
+                let replayed_title = lease.route.session_state().title;
                 lease.route.set_session_state(state_from_negotiated(
                     &modes,
                     &current_mode,
                     &config_options,
                     &selections,
+                    replayed_title,
                 ));
                 session_id = requested_id.clone();
             }
@@ -517,8 +549,14 @@ impl crate::connection::AcpConnectionManager {
                     request.host.clone(),
                     request.events.clone(),
                     turn_cancel.clone(),
+                    &request.cancellation,
                 )
                 .await?;
+                if !wire_mcp.is_empty() {
+                    capability_gaps.push(format!(
+                        "mcp servers skipped for existing session '{requested_id}': declarations attach at session creation or load only"
+                    ));
+                }
                 session_id = requested_id.clone();
             }
         }
@@ -667,24 +705,30 @@ impl crate::connection::AcpConnectionManager {
             _ = pending_until_cancelled(&cancel_token) => {
                 turn_cancel.cancel();
                 let _ = cx.send_notification(v1::CancelNotification::new(session_id.clone()));
-                Err(AcpError::Cancelled(format!(
-                    "prompt turn cancelled for agent '{}'",
-                    request.agent_id
-                )))
+                Err(AcpError::cancelled(
+                    format!("prompt turn cancelled for agent '{}'", request.agent_id),
+                    Some(session_id.clone()),
+                ))
             }
             _ = pending_for_timeout(timeout) => {
                 turn_cancel.cancel();
                 let _ = cx.send_notification(v1::CancelNotification::new(session_id.clone()));
-                Err(AcpError::Timeout(format!(
-                    "prompt turn for agent '{}' exceeded its deadline (session id not retained)",
-                    request.agent_id
-                )))
+                Err(AcpError::timeout(
+                    format!(
+                        "prompt turn for agent '{}' exceeded its deadline",
+                        request.agent_id
+                    ),
+                    Some(session_id.clone()),
+                ))
             }
             _ = route_cancel.cancelled() => {
-                Err(AcpError::Cancelled(format!(
-                    "prompt turn for agent '{}' interrupted because its connection route closed",
-                    request.agent_id
-                )))
+                Err(AcpError::cancelled(
+                    format!(
+                        "prompt turn for agent '{}' interrupted because its connection route closed",
+                        request.agent_id
+                    ),
+                    Some(session_id.clone()),
+                ))
             }
         };
 
@@ -692,7 +736,7 @@ impl crate::connection::AcpConnectionManager {
             Ok(response) => Some(stop_reason_word(&response.stop_reason)),
             Err(_) => None,
         };
-        let cancelled = matches!(&outcome_result, Err(AcpError::Cancelled(_)))
+        let cancelled = matches!(&outcome_result, Err(AcpError::Cancelled { .. }))
             || wire_stop.as_deref() == Some("cancelled");
         let mut final_events = Vec::new();
         {
@@ -711,17 +755,25 @@ impl crate::connection::AcpConnectionManager {
         };
         let stop_reason = stop_reason_word(&response.stop_reason);
         if stop_reason == "cancelled" {
-            return Err(AcpError::Cancelled(format!(
-                "prompt turn for agent '{}' ended cancelled",
-                request.agent_id
-            )));
+            return Err(AcpError::cancelled(
+                format!(
+                    "prompt turn for agent '{}' ended cancelled",
+                    request.agent_id
+                ),
+                Some(session_id.clone()),
+            ));
         }
 
         let state = lease.route.session_state();
-        let (modes, current_mode, config_options) = if state.known {
-            (state.modes, state.current_mode, state.config_options)
+        let (modes, current_mode, config_options, session_title) = if state.known {
+            (
+                state.modes,
+                state.current_mode,
+                state.config_options,
+                state.title,
+            )
         } else {
-            (Vec::new(), None, Vec::new())
+            (Vec::new(), None, Vec::new(), None)
         };
         let fold = fold_lock(lease.fold());
         Ok(AcpPromptOutcome {
@@ -734,6 +786,7 @@ impl crate::connection::AcpConnectionManager {
             usage: fold.usage.clone(),
             modes,
             current_mode,
+            session_title,
             config_options,
             raw_updates: fold.raw_updates.clone(),
             raw_updates_truncated: fold.raw_updates_truncated,
@@ -803,9 +856,7 @@ impl crate::connection::AcpConnectionManager {
         let route = self.runtime(agent_id)?.route(session_id);
         if let Some(route) = &route {
             let state = route.session_state();
-            if state.known
-                && state.applied_configs.get(config_id) == Some(value)
-            {
+            if state.known && state.applied_configs.get(config_id) == Some(value) {
                 return Ok(());
             }
             if state.known
@@ -850,5 +901,37 @@ async fn pending_for_timeout(timeout: Option<Duration>) {
     match timeout {
         Some(duration) => tokio::time::sleep(duration).await,
         None => futures::future::pending::<()>().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_types::tool::acp_connection::AcpServerConfigBase;
+
+    #[test]
+    fn layered_defaults_prefer_favorites_over_defaults() {
+        let mut defaults = HashMap::new();
+        defaults.insert("model".to_string(), AcpConfigValue::Id("slow".to_string()));
+        defaults.insert("fast".to_string(), AcpConfigValue::Bool(false));
+        let mut favorites = HashMap::new();
+        favorites.insert("model".to_string(), AcpConfigValue::Id("fast".to_string()));
+        let base = AcpServerConfigBase {
+            disabled: None,
+            lifecycle: None,
+            connect_timeout_secs: None,
+            idle_timeout_secs: None,
+            trust: None,
+            protocol_negotiation: None,
+            default_mode: None,
+            default_config_options: Some(defaults),
+            favorite_config_option_values: Some(favorites),
+        };
+        let layered = layered_config_defaults(&base);
+        assert_eq!(
+            layered.get("model"),
+            Some(&AcpConfigValue::Id("fast".to_string()))
+        );
+        assert_eq!(layered.get("fast"), Some(&AcpConfigValue::Bool(false)));
     }
 }

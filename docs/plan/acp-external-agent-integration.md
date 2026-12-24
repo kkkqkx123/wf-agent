@@ -206,10 +206,40 @@ wf-acp 定义 permission、fs、terminal、认证提示四端口；`wf-tools` �
 
 不自研 JSON-RPC；不默认开 `unstable` 聚合；不自动批准且不自动选 allow_always；不为健康探测启动会话；不从远端注册表自动下载并执行启动命令（ACP11 阶段的设置面只编辑本地条目）；MVP 不扩 `ExecutionStreamEvent` 枚举；wf 自身扮演 ACP Agent 与 Conductor 编排另行立项。
 
-## 实施记录
+## 实施记录（修订）
 
-- MVP（ACP1–ACP6）、工作流节点与直连面（ACP7–ACP9）、远程传输与设置面（ACP10–ACP11 的配置、列表、探测、直连回合与前端设置分区）已落地；ACP12 落配置字段与显式拒绝，未做 v2 线缆协商。
-- MCP 注入走会话声明的 stdio/http MCP 服务器（复用已配置 MCP 条目）；原生 MCP-over-ACP 传输与 polyfill 桥未启用（unstable 面），能力快照中 mcp_acp 恒 false。
-- `wait=false` 的工具姿态为后台派发只回运行态句柄，尚无 ACP 会话状态查询工具；收藏的 config option 值已入配置契约，界面尚未应用。
-- 前端经原始请求助手调用新端点；OpenAPI 快照已按官方刷新路径（`WF_REFRESH_OPENAPI=1` 快照测试）刷新并通过无漂移断言，`wf-client` 的 progenitor 代码生成与前端 `schema.d.ts` 均已重新生成核验。
-- 验证：全仓 check 通过；wf-acp/wf-config/wf-types/wf-tools/wf-workflow/wf-api/wf-runtime 相关测试通过；另有一条自带假 agent 的真实子进程线缆测试覆盖初始化、回合与文件反向请求。
+状态以任务为单位核对，不再作整阶段打包表述：
+
+| 任务 | 状态 | 说明 |
+|---|---|---|
+| ACP1 配置契约与加载 | 完成 | 全局加项目层合并，项目层同 id 覆盖；解析失败整文件告警跳过 |
+| ACP2 连接管理与进程 | 完成 | 按实例 entry、连接锁、idle 与活跃回合守卫、进程组终止；子进程手写启动以落实 env allowlist，未用 SDK 的进程 feature |
+| ACP3 会话与回合 | 完成（含本轮修正） | 同会话串行、跨会话并行、模式与配置去重下发、取消回收悬挂权限；排队等待可取消；超时与取消保留 session id |
+| ACP4 事件映射 | 部分完成 | 文本、thought、工具聚合、子代理完成；用量不上报事件、只进回合结果；plan、命令、模式、标题等经自定义事件透传但无 UI 消费者，枚举扩展待定 |
+| ACP5 宿主端口 | 完成（含本轮加固） | 作用域、符号链接、检查点、终端策略与沙箱、权限回选规则均已兑现；终端加 reaper 与宽限终止 |
+| ACP6 工具姿态 | 完成（含本轮修正） | `wait=false` 收紧为只允许续接既有会话并回传 session id；原始线缆更新不再回传给 LLM 工具结果 |
+| ACP7 工作流节点 | 部分完成 | 后端节点、长时登记、错误分类完成；前端节点类型已登记，专用配置面板未做 |
+| ACP8 直连会话 | 部分完成（降级定位） | 当前是无会话存储的一次性直连 prompt 端点，不是 conversation 后端；审批 Ask 在该面 fail-closed，回合强制有界 |
+| ACP9 快照、认证与选项 | 部分完成 | 快照契约、收藏值分层应用、会话 live 状态合并完成；认证状态与流程、完整 composer 控件未做 |
+| ACP10 远程与 MCP 注入 | 部分完成 | HTTP 远程传输与声明式 stdio/http MCP（仅新建与 load 会话）完成；原生 MCP-over-ACP 桥与 polyfill 未启用，`mcp_acp` 恒 false |
+| ACP11 设置面 | 部分完成 | 列表（已脱敏）、显式探测、直连回合、前端设置分区完成；条目增删改、热重载、类型化 OpenAPI 未做 |
+| ACP12 v2 协商 | 未做 | 仅配置字段与显式拒绝；v2 类型未抽象，前置条件见剩余阶段 |
+
+本轮修正分三个阶段完成：
+
+- 阶段一（终态与安全面）：`Timeout`/`Cancelled` 携带 session id，工具与工作流失败信息回带可续接句柄；agent 列表端点脱敏 env 与 headers；直连面取消无人应答的交互审批挂起并给出默认回合上限。
+- 阶段二（会话与宿主加固）：回合排队等待响应取消；模式、配置选项、标题的 agent 侧更新合并进会话状态并进回合结果；终端 reaper 记录退出、deadline 后台强制、SIGTERM 宽限后 SIGKILL、退出后不再按 pid 信号、agent 环境覆盖过滤加载器变量与 PATH；shell 与沙箱改由统一接线构造，缺失时拒绝终端而非默认放行；MCP 声明解析抽为工具层单实现，未知命名与既有会话跳过进能力缺口；收藏值在默认层之上、显式选择之下生效。
+- 阶段三（前端补齐）：`ACP_AGENT` 登记进前端节点类型；设置面直连改为同会话连续发送并可在首回合后切换模式与配置选项（仅设置面验证闭环，不等于完整 composer）。
+
+剩余阶段（按前置条件排序，未启动）：
+
+1. 真正的直连会话后端：接入 conversation 事件流、取消通道、会话元数据与重放折叠，替换降级端点定位；TUI 与 headless 接面同属此阶段。
+2. 认证与控件：认证状态进快照、认证端点与界面动作、elicitation 到 followup 的映射；完整 composer 的模式与选项控件。
+3. 后台回合的状态查询与结果回取工具，补齐 `wait=false` 闭环。
+4. 原生 MCP-over-ACP 桥（含桥上工具的审批、作用域、检查点策略设计）与 polyfill；远程传输按本地或远程来源收紧能力宣告。
+5. 设置面条目编辑与热重载、类型化响应 DTO 与生成客户端；前端当前手写类型经原始请求助手调用。
+6. v2 协商：先把线缆更新与协商类型中立化，再开 v2 先行与两类失败回退。
+7. 自定义事件的真实消费者落地后，再决定是否扩正式事件枚举。
+8. 单发工具路径的执行上下文改为必传，替换裸上下文加 fail-closed 兜底。
+
+验证（本轮实际执行）：前端本地执行 `npm run check`（svelte-check 0 错误）、`lint:ui` 与 `lint:i18n`（均通过）、`node-kind` 与 `display-model` 定向 vitest（80 项通过）。Rust 按 devs 同步与远程编译指南同步到服务器执行：`check.sh` 全仓 `cargo check --locked` 通过（仅 1 个与本次无关的既有 tui-render dead_code 警告）；远程 `cargo test` 覆盖 wf-acp、wf-tools、wf-server 的 acp 相关测试（含新增的超时保留 session、既有会话 MCP 缺口、排队取消、终端 reaper 与环境过滤、列表脱敏）全部通过，wf-acp 全量单元测试 9 项通过。

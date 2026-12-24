@@ -89,6 +89,65 @@ struct TerminalState {
     exit: TokioMutex<Option<AcpTerminalExitStatus>>,
     readers: TokioMutex<Vec<tokio::task::JoinHandle<()>>>,
     deadline: Instant,
+    timeout_ms: u64,
+    grace_ms: u64,
+    exited: std::sync::atomic::AtomicBool,
+}
+
+/// Whether an agent-supplied terminal environment entry may be applied.
+/// Loader variables and PATH overrides would let a requested command
+/// resolve or load code outside the command policy decision, so agent
+/// overlays cannot set them; operator shell defaults still can.
+fn agent_env_allowed(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper != "PATH" && !upper.starts_with("LD_") && !upper.starts_with("DYLD_")
+}
+
+/// Observe the child once: when it has exited, drain the reader tasks,
+/// record the exit status and mark the state exited (after which the
+/// stored pid must never be signalled again). Returns whether exited.
+async fn observe_exit(state: &TerminalState) -> bool {
+    if state.exited.load(std::sync::atomic::Ordering::SeqCst) {
+        return true;
+    }
+    let status = {
+        let mut guard = state.child.lock().await;
+        match guard.as_mut() {
+            Some(child) => child.try_wait().ok().flatten(),
+            None => None,
+        }
+    };
+    match status {
+        Some(status) => {
+            let exit = exit_status_of(&status);
+            finish_readers(state).await;
+            *state.exit.lock().await = Some(exit);
+            state
+                .exited
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Background reaper: records exit even when the agent only polls output,
+/// and enforces the deadline kill without a wait_for_exit call.
+fn spawn_terminal_reaper(state: Arc<TerminalState>) {
+    tokio::spawn(async move {
+        let mut deadline_killed = false;
+        loop {
+            if observe_exit(&state).await {
+                break;
+            }
+            if !deadline_killed && Instant::now() >= state.deadline {
+                deadline_killed = true;
+                kill_state(&state).await;
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
 }
 
 async fn finish_readers(state: &TerminalState) {
@@ -134,8 +193,8 @@ pub struct ToolAcpHost {
     context: ToolExecutionContext,
     decider: Option<Arc<dyn AcpPermissionDecider>>,
     cwd: PathBuf,
-    shell_config: ShellToolConfig,
-    policy: CommandPolicy,
+    shell_config: Option<ShellToolConfig>,
+    policy: Option<CommandPolicy>,
     sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
     terminals: Arc<std::sync::Mutex<HashMap<String, Arc<TerminalState>>>>,
     terminal_seq: Arc<std::sync::atomic::AtomicU64>,
@@ -148,8 +207,34 @@ impl ToolAcpHost {
         shell_config: ShellToolConfig,
         sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
     ) -> Self {
+        Self::new_parts(context, cwd, Some(shell_config), sandbox)
+    }
+
+    /// Build from runtime wiring slots. A missing shell configuration
+    /// leaves file and permission surfaces intact but denies terminal
+    /// creation instead of silently falling back to default policy.
+    pub fn from_wiring(
+        context: ToolExecutionContext,
+        cwd: PathBuf,
+        shell_config: Option<Arc<ShellToolConfig>>,
+        sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
+    ) -> Self {
+        Self::new_parts(
+            context,
+            cwd,
+            shell_config.map(|config| (*config).clone()),
+            sandbox,
+        )
+    }
+
+    fn new_parts(
+        context: ToolExecutionContext,
+        cwd: PathBuf,
+        shell_config: Option<ShellToolConfig>,
+        sandbox: Option<Arc<wf_sandbox::SandboxRuntime>>,
+    ) -> Self {
         let decider = context.acp_permission_decider.clone();
-        let policy = CommandPolicy::from_config(&shell_config);
+        let policy = shell_config.as_ref().map(CommandPolicy::from_config);
         Self {
             context,
             decider,
@@ -187,10 +272,7 @@ impl ToolAcpHost {
     }
 
     fn within_cwd(&self, path: &Path) -> Result<PathBuf, String> {
-        let canonical_cwd = self
-            .cwd
-            .canonicalize()
-            .unwrap_or_else(|_| self.cwd.clone());
+        let canonical_cwd = self.cwd.canonicalize().unwrap_or_else(|_| self.cwd.clone());
         let bounds = vec![canonical_cwd.to_string_lossy().to_string()];
         match check_path_bounds(path, &bounds) {
             PathVerdict::Inside(physical) => Ok(physical),
@@ -311,6 +393,9 @@ impl Drop for ToolAcpHost {
             Err(poisoned) => poisoned.into_inner(),
         };
         for state in terminals.values() {
+            if state.exited.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
             if let Some(pid) = state.pid {
                 kill_process_group(pid);
             }
@@ -348,9 +433,9 @@ impl AcpHost for ToolAcpHost {
     ) -> Result<String, String> {
         check_cancelled(&cancel)?;
         let resolved = self.resolve_agent_path(path, false)?;
-        let metadata = tokio::fs::metadata(&resolved).await.map_err(|e| {
-            format!("failed to read '{}': {e}", resolved.display())
-        })?;
+        let metadata = tokio::fs::metadata(&resolved)
+            .await
+            .map_err(|e| format!("failed to read '{}': {e}", resolved.display()))?;
         if metadata.len() > MAX_ACP_READ_BYTES {
             return Err(format!(
                 "file '{}' exceeds the {} byte read limit",
@@ -362,9 +447,7 @@ impl AcpHost for ToolAcpHost {
             .await
             .map_err(|e| format!("failed to read '{}': {e}", resolved.display()))?;
         check_cancelled(&cancel)?;
-        let start = line
-            .map(|l| l.saturating_sub(1) as usize)
-            .unwrap_or(0);
+        let start = line.map(|l| l.saturating_sub(1) as usize).unwrap_or(0);
         let take = limit
             .map(|l| (l as usize).min(MAX_ACP_READ_LINES))
             .unwrap_or(MAX_ACP_READ_LINES);
@@ -402,6 +485,12 @@ impl AcpHost for ToolAcpHost {
         cancel: CancellationToken,
     ) -> Result<String, String> {
         check_cancelled(&cancel)?;
+        let Some(shell_config) = self.shell_config.as_ref() else {
+            return Err("terminal commands require a wired shell configuration".to_string());
+        };
+        let Some(policy) = self.policy.as_ref() else {
+            return Err("terminal commands require a wired shell configuration".to_string());
+        };
         let cwd = match &request.cwd {
             Some(cwd) => self.resolve_agent_path(cwd, true)?,
             None => self.cwd.clone(),
@@ -417,7 +506,7 @@ impl AcpHost for ToolAcpHost {
         } else {
             format!("{} {}", request.command, request.args.join(" "))
         };
-        match self.policy.decision(&full_command) {
+        match policy.decision(&full_command) {
             CommandDecision::AutoDeny => {
                 return Err(format!(
                     "command '{}' is denied by the shell command policy",
@@ -450,8 +539,7 @@ impl AcpHost for ToolAcpHost {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(false);
-        let sandbox_policy = self
-            .shell_config
+        let sandbox_policy = shell_config
             .sandbox_policy
             .clone()
             .or_else(|| self.sandbox.as_ref().map(|runtime| runtime.shell_policy()));
@@ -477,11 +565,13 @@ impl AcpHost for ToolAcpHost {
                 cmd.env(key, value);
             }
         }
-        for (key, value) in &self.shell_config.default_env {
+        for (key, value) in &shell_config.default_env {
             cmd.env(key, value);
         }
         for (key, value) in &request.env {
-            cmd.env(key, value);
+            if agent_env_allowed(key) {
+                cmd.env(key, value);
+            }
         }
         #[cfg(unix)]
         {
@@ -535,7 +625,8 @@ impl AcpHost for ToolAcpHost {
             .terminal_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let terminal_id = format!("acp-terminal-{seq}");
-        let timeout_ms = self.shell_config.max_timeout_ms.max(1);
+        let timeout_ms = shell_config.max_timeout_ms.max(1);
+        let grace_ms = shell_config.graceful_kill_timeout_ms;
         let state = Arc::new(TerminalState {
             child: TokioMutex::new(Some(child)),
             pid,
@@ -544,14 +635,18 @@ impl AcpHost for ToolAcpHost {
             exit: TokioMutex::new(None),
             readers: TokioMutex::new(readers),
             deadline: Instant::now() + Duration::from_millis(timeout_ms),
+            timeout_ms,
+            grace_ms,
+            exited: std::sync::atomic::AtomicBool::new(false),
         });
         {
             let mut terminals = match self.terminals.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            terminals.insert(terminal_id.clone(), state);
+            terminals.insert(terminal_id.clone(), state.clone());
         }
+        spawn_terminal_reaper(state);
         Ok(terminal_id)
     }
 
@@ -577,20 +672,8 @@ impl AcpHost for ToolAcpHost {
             if let Some(status) = state.exit.lock().await.clone() {
                 return Ok(status);
             }
-            {
-                let mut guard = state.child.lock().await;
-                if let Some(child) = guard.as_mut() {
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            let exit = exit_status_of(&status);
-                            finish_readers(&state).await;
-                            *state.exit.lock().await = Some(exit.clone());
-                            return Ok(exit);
-                        }
-                        Ok(None) => {}
-                        Err(e) => return Err(format!("failed to wait for terminal: {e}")),
-                    }
-                } else if let Some(status) = state.exit.lock().await.clone() {
+            if observe_exit(&state).await {
+                if let Some(status) = state.exit.lock().await.clone() {
                     return Ok(status);
                 }
             }
@@ -602,7 +685,7 @@ impl AcpHost for ToolAcpHost {
                 kill_state(&state).await;
                 return Err(format!(
                     "terminal command exceeded the {} ms timeout",
-                    self.shell_config.max_timeout_ms
+                    state.timeout_ms
                 ));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -639,11 +722,34 @@ impl AcpHost for ToolAcpHost {
 }
 
 async fn kill_state(state: &TerminalState) {
-    let mut guard = state.child.lock().await;
-    if let Some(child) = guard.as_mut() {
-        kill_child(child);
-    } else if let Some(pid) = state.pid {
-        kill_process_group(pid);
+    if state.exited.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let pid = {
+        let guard = state.child.lock().await;
+        guard.as_ref().and_then(|child| child.id())
+    };
+    if let Some(pid) = pid {
+        signal_process_group(pid, false);
+    }
+    let deadline = Instant::now() + Duration::from_millis(state.grace_ms.max(1));
+    loop {
+        if observe_exit(state).await {
+            return;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    if !state.exited.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Some(pid) = pid {
+            signal_process_group(pid, true);
+        }
+        let mut guard = state.child.lock().await;
+        if let Some(child) = guard.as_mut() {
+            let _ = child.start_kill();
+        }
     }
 }
 
@@ -663,26 +769,27 @@ fn exit_status_of(status: &std::process::ExitStatus) -> AcpTerminalExitStatus {
     }
 }
 
-fn kill_child(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        kill_process_group(pid);
-    }
-    let _ = child.start_kill();
-}
-
-fn kill_process_group(pid: u32) {
+fn signal_process_group(pid: u32, hard: bool) {
     #[cfg(unix)]
     {
-        // SAFETY: pid comes from the live child handle owned by this host.
+        let signal = if hard { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: pid comes from the live child handle owned by this host
+        // and callers only signal while the process is not yet exited.
         unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGTERM);
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+            libc::killpg(pid as libc::pid_t, signal);
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
+        let _ = (pid, hard);
     }
+}
+
+/// Last-resort synchronous termination used only from Drop, where no
+/// grace period can be awaited.
+fn kill_process_group(pid: u32) {
+    signal_process_group(pid, false);
+    signal_process_group(pid, true);
 }
 
 /// Build the approval request parameters value for logging decisions.
@@ -753,10 +860,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wf-acp-host-closed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("create root");
-        let outside = std::env::temp_dir().join(format!(
-            "wf-acp-closed-outside-{}.txt",
-            std::process::id()
-        ));
+        let outside =
+            std::env::temp_dir().join(format!("wf-acp-closed-outside-{}.txt", std::process::id()));
         std::fs::write(&outside, "secret").expect("write outside fixture");
         let scope = ResolvedFileScope {
             enabled: false,
@@ -797,10 +902,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wf-acp-host-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("create root");
-        let outside_dir = std::env::temp_dir().join(format!(
-            "wf-acp-host-outside-dir-{}",
-            std::process::id()
-        ));
+        let outside_dir =
+            std::env::temp_dir().join(format!("wf-acp-host-outside-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside_dir);
         std::fs::create_dir_all(&outside_dir).expect("create outside dir");
         symlink(&outside_dir, root.join("escape")).expect("create symlink");
@@ -812,7 +915,10 @@ mod tests {
                 CancellationToken::new(),
             )
             .await;
-        assert!(result.is_err(), "symlink escape must be rejected: {result:?}");
+        assert!(
+            result.is_err(),
+            "symlink escape must be rejected: {result:?}"
+        );
         assert!(!outside_dir.join("pwned.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside_dir);
@@ -959,7 +1065,10 @@ mod tests {
                 CancellationToken::new(),
             )
             .await;
-        assert!(result.is_err(), "ask command without handler must fail: {result:?}");
+        assert!(
+            result.is_err(),
+            "ask command without handler must fail: {result:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -994,7 +1103,9 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
             cancel_trigger.cancel();
         });
-        let result = host.wait_for_terminal_exit(&terminal_id, token.clone()).await;
+        let result = host
+            .wait_for_terminal_exit(&terminal_id, token.clone())
+            .await;
         assert!(
             matches!(&result, Err(message) if message.contains("cancelled")),
             "expected cancelled wait, got {result:?}"
@@ -1033,6 +1144,60 @@ mod tests {
             .release_terminal(&timeout_terminal, CancellationToken::new())
             .await
             .expect("release timeout terminal");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agent_env_overlay_rejects_loader_and_path_overrides() {
+        assert!(!agent_env_allowed("LD_PRELOAD"));
+        assert!(!agent_env_allowed("ld_library_path"));
+        assert!(!agent_env_allowed("DYLD_INSERT_LIBRARIES"));
+        assert!(!agent_env_allowed("PATH"));
+        assert!(agent_env_allowed("OVERLAY"));
+    }
+
+    #[tokio::test]
+    async fn terminal_output_reports_exit_without_wait() {
+        let root = std::env::temp_dir().join(format!("wf-acp-host-outexit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create root");
+        let shell = ShellToolConfig {
+            allowed_commands: vec!["printf".to_string()],
+            ..Default::default()
+        };
+        let host = host_with_shell(&root, shell);
+        let terminal_id = host
+            .create_terminal(
+                AcpTerminalCreateRequest {
+                    command: "printf".to_string(),
+                    args: vec!["done".to_string()],
+                    env: HashMap::new(),
+                    cwd: None,
+                    output_byte_limit: None,
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .expect("create terminal");
+        let mut exit_status = None;
+        for _ in 0..200 {
+            let output = host
+                .terminal_output(&terminal_id, CancellationToken::new())
+                .await
+                .expect("terminal output");
+            if output.exit_status.is_some() {
+                exit_status = output.exit_status;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            exit_status.is_some(),
+            "reaper must record exit without a wait call"
+        );
+        host.release_terminal(&terminal_id, CancellationToken::new())
+            .await
+            .expect("release terminal");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

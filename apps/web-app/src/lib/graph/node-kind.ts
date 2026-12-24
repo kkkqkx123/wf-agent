@@ -29,6 +29,7 @@ export const STATIC_NODE_TYPES = [
 	'LOOP_START',
 	'LOOP_END',
 	'AGENT_LOOP',
+	'ACP_AGENT',
 	'START_FROM_MESSAGE',
 	'CONTINUE_FROM_MESSAGE',
 ] as const;

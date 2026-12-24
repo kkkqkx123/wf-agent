@@ -16,7 +16,7 @@ use wf_acp::AcpConnectionManager;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
 use wf_types::events::{BaseEvent, EventType, ExecutionStreamEvent};
 use wf_types::node::StaticNodeType;
-use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock, AcpMcpServerDecl};
+use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock};
 use wf_types::workflow::error_branch::{NodeErrorCategory, NodeFailureSource};
 
 use crate::error::{WorkflowError, WorkflowResult};
@@ -208,14 +208,12 @@ impl AcpAgentHandler {
         let shell_config = ctx
             .tool_registry
             .as_ref()
-            .and_then(|registry| registry.shell_config())
-            .map(|config| (*config).clone())
-            .unwrap_or_default();
+            .and_then(|registry| registry.shell_config());
         let sandbox = ctx
             .tool_registry
             .as_ref()
             .and_then(|registry| registry.sandbox());
-        let host = Arc::new(wf_tools::acp::host::ToolAcpHost::new(
+        let host = Arc::new(wf_tools::acp::host::ToolAcpHost::from_wiring(
             tool_ctx,
             cwd.clone(),
             shell_config,
@@ -231,7 +229,14 @@ impl AcpAgentHandler {
             .collect();
         let _ = &mut config_options;
 
-        let mcp_servers = resolve_mcp_declarations(&config.mcp_servers, ctx);
+        let mcp_manager = ctx
+            .tool_registry
+            .as_ref()
+            .and_then(|registry| registry.mcp_manager());
+        let mcp_resolution =
+            wf_tools::acp::resolve_mcp_declarations(&config.mcp_servers, mcp_manager.as_ref());
+        let mcp_servers = mcp_resolution.declarations;
+        let mut mcp_gaps = mcp_resolution.gaps;
 
         // Forward mapped stream events onto the workflow event bus as
         // custom engine events so node observers see external progress.
@@ -314,7 +319,7 @@ impl AcpAgentHandler {
             let _ = handle.await;
         }
 
-        let outcome = match prompt_result {
+        let mut outcome = match prompt_result {
             Ok(outcome) if outcome.stop_reason == "end_turn" => outcome,
             Ok(outcome) => {
                 let category = if outcome.stop_reason == "cancelled" {
@@ -326,25 +331,43 @@ impl AcpAgentHandler {
                     node_id: ctx.node_id.clone(),
                     category,
                     detail: format!(
-                        "ACP_AGENT node for agent '{}' stopped with reason '{}'",
-                        config.agent, outcome.stop_reason
+                        "ACP_AGENT node for agent '{}' stopped with reason '{}' (session_id: '{}')",
+                        config.agent, outcome.stop_reason, outcome.session_id
                     ),
                     failure_source: NodeFailureSource::Handler,
                 });
             }
-            Err(wf_acp::AcpError::Cancelled(message)) => {
+            Err(wf_acp::AcpError::Cancelled {
+                message,
+                session_id,
+            }) => {
                 return Err(WorkflowError::NodeFailure {
                     node_id: ctx.node_id.clone(),
                     category: NodeErrorCategory::CancelledInterrupted,
-                    detail: format!("ACP_AGENT node cancelled: {message}"),
+                    detail: format!(
+                        "ACP_AGENT node cancelled: {message}{}",
+                        session_id
+                            .as_ref()
+                            .map(|id| format!(" (session_id: '{id}')"))
+                            .unwrap_or_default()
+                    ),
                     failure_source: NodeFailureSource::Handler,
                 });
             }
-            Err(wf_acp::AcpError::Timeout(message)) => {
+            Err(wf_acp::AcpError::Timeout {
+                message,
+                session_id,
+            }) => {
                 return Err(WorkflowError::NodeFailure {
                     node_id: ctx.node_id.clone(),
                     category: NodeErrorCategory::TransportTimeout,
-                    detail: format!("ACP_AGENT node timed out: {message}"),
+                    detail: format!(
+                        "ACP_AGENT node timed out: {message}{}",
+                        session_id
+                            .as_ref()
+                            .map(|id| format!(" (session_id: '{id}')"))
+                            .unwrap_or_default()
+                    ),
                     failure_source: NodeFailureSource::Handler,
                 });
             }
@@ -357,6 +380,7 @@ impl AcpAgentHandler {
                 });
             }
         };
+        outcome.capability_gaps.append(&mut mcp_gaps);
 
         let output = serde_json::json!({
             "text": outcome.text,
@@ -375,6 +399,7 @@ impl AcpAgentHandler {
             })).collect::<Vec<_>>(),
             "usage": outcome.usage,
             "current_mode": outcome.current_mode,
+            "session_title": outcome.session_title,
             "modes": outcome.modes,
             "config_options": outcome.config_options,
             "raw_updates": outcome.raw_updates,
@@ -396,59 +421,4 @@ impl AcpAgentHandler {
         }
         Ok(result)
     }
-}
-
-fn resolve_mcp_declarations(names: &[String], ctx: &NodeExecutionContext) -> Vec<AcpMcpServerDecl> {
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let Some(registry) = &ctx.tool_registry else {
-        tracing::warn!(
-            requested = ?names,
-            "ACP_AGENT mcp_servers requested but no tool registry is available"
-        );
-        return Vec::new();
-    };
-    let Some(manager) = registry.mcp_manager() else {
-        tracing::warn!(
-            requested = ?names,
-            "ACP_AGENT mcp_servers requested but no MCP manager is wired"
-        );
-        return Vec::new();
-    };
-    let mut declarations = Vec::new();
-    for name in names {
-        let Some(entry) = manager.registry().get(name) else {
-            tracing::warn!(server = %name, "ACP_AGENT mcp_servers entry names an unknown MCP server");
-            continue;
-        };
-        match entry.config {
-            wf_types::tool::mcp_connection::McpServerConfig::Stdio(stdio) => {
-                declarations.push(AcpMcpServerDecl::Stdio {
-                    name: name.clone(),
-                    command: stdio.command,
-                    args: stdio.args,
-                    env: stdio.env.map(|env| {
-                        env.into_iter()
-                            .map(|(key, value)| {
-                                let text = match value {
-                                    Value::String(text) => text,
-                                    other => other.to_string(),
-                                };
-                                (key, text)
-                            })
-                            .collect()
-                    }),
-                });
-            }
-            wf_types::tool::mcp_connection::McpServerConfig::StreamableHttp(http) => {
-                declarations.push(AcpMcpServerDecl::Http {
-                    name: name.clone(),
-                    url: http.url,
-                    headers: http.headers,
-                });
-            }
-        }
-    }
-    declarations
 }

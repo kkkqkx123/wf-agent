@@ -21,9 +21,9 @@ use agent_client_protocol::{ByteStreams, Client, ConnectTo};
 use dashmap::DashMap;
 use wf_types::events::ExecutionStreamEvent;
 use wf_types::tool::acp_connection::{
-    AcpAgentConfig, AcpCapabilitySnapshot, AcpConfigOptionInfo, AcpConfigValue,
-    AcpProtocolNegotiation, AcpServerLifecycle, AcpServerStatus, AcpSessionModeInfo,
-    AcpSettings, AcpSideEffectTrust,
+    AcpAgentConfig, AcpCapabilitySnapshot, AcpConfigOptionInfo, AcpConfigOptionKindInfo,
+    AcpConfigValue, AcpProtocolNegotiation, AcpServerLifecycle, AcpServerStatus,
+    AcpSessionModeInfo, AcpSettings, AcpSideEffectTrust,
 };
 
 use crate::capabilities::snapshot_from_initialize;
@@ -94,6 +94,7 @@ pub(crate) struct SessionState {
     pub current_mode: Option<String>,
     pub config_options: Vec<AcpConfigOptionInfo>,
     pub applied_configs: HashMap<String, AcpConfigValue>,
+    pub title: Option<String>,
 }
 
 pub(crate) struct SessionRoute {
@@ -155,6 +156,50 @@ impl SessionRoute {
 
     pub(crate) fn update_session_state(&self, update: impl FnOnce(&mut SessionState)) {
         update(&mut lock(&self.state));
+    }
+
+    /// Merge agent-initiated state updates into the remembered session
+    /// state so later turns report and dedupe against live values rather
+    /// than the snapshot taken at session setup.
+    pub(crate) fn apply_live_update(&self, update: &v1::SessionUpdate) {
+        match update {
+            v1::SessionUpdate::CurrentModeUpdate(mode) => {
+                let current = mode.current_mode_id.0.to_string();
+                self.update_session_state(|state| state.current_mode = Some(current));
+            }
+            v1::SessionUpdate::ConfigOptionUpdate(options) => {
+                let options =
+                    crate::capabilities::config_options_from(&Some(options.config_options.clone()));
+                self.update_session_state(|state| {
+                    for option in &options {
+                        let value = match &option.kind {
+                            AcpConfigOptionKindInfo::Select { current_value, .. } => {
+                                AcpConfigValue::Id(current_value.clone())
+                            }
+                            AcpConfigOptionKindInfo::Boolean { current_value } => {
+                                AcpConfigValue::Bool(*current_value)
+                            }
+                        };
+                        state.applied_configs.insert(option.id.clone(), value);
+                    }
+                    state.config_options = options;
+                });
+            }
+            v1::SessionUpdate::SessionInfoUpdate(info) => {
+                use agent_client_protocol::schema::MaybeUndefined;
+                match &info.title {
+                    MaybeUndefined::Value(title) => {
+                        let title = title.clone();
+                        self.update_session_state(|state| state.title = Some(title));
+                    }
+                    MaybeUndefined::Null => {
+                        self.update_session_state(|state| state.title = None);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -570,10 +615,13 @@ impl AcpConnectionManager {
             }
             Err(_) => {
                 entry.teardown().await;
-                Err(AcpError::Timeout(format!(
-                    "ACP agent '{}' initialize exceeded {connect_timeout:?}",
-                    entry.agent_id
-                )))
+                Err(AcpError::timeout(
+                    format!(
+                        "ACP agent '{}' initialize exceeded {connect_timeout:?}",
+                        entry.agent_id
+                    ),
+                    None,
+                ))
             }
         }
     }
@@ -753,11 +801,9 @@ where
                     let caps_config = driver_entry.client_capabilities.clone();
                     let mut capabilities = v1::ClientCapabilities::new();
                     if caps_config.fs_read_text_file || caps_config.fs_write_text_file {
-                        capabilities = capabilities.fs(
-                            v1::FileSystemCapabilities::new()
-                                .read_text_file(caps_config.fs_read_text_file)
-                                .write_text_file(caps_config.fs_write_text_file),
-                        );
+                        capabilities = capabilities.fs(v1::FileSystemCapabilities::new()
+                            .read_text_file(caps_config.fs_read_text_file)
+                            .write_text_file(caps_config.fs_write_text_file));
                     }
                     if caps_config.terminal {
                         capabilities = capabilities.terminal(true);
@@ -840,6 +886,9 @@ fn handle_session_notification(
             Err(poisoned) => poisoned.into_inner(),
         };
         apply_update(&mut fold, &notification.update, &mut events);
+    }
+    if let Some(route) = runtime.route(&session_id) {
+        route.apply_live_update(&notification.update);
     }
     if events.is_empty() {
         return;

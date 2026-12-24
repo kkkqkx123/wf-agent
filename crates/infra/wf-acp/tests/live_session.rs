@@ -41,14 +41,8 @@ fn session_config_options() -> Vec<v1::SessionConfigOption> {
         "Model",
         v1::SessionConfigValueId::new("slow"),
         vec![
-            v1::SessionConfigSelectOption::new(
-                v1::SessionConfigValueId::new("slow"),
-                "Slow",
-            ),
-            v1::SessionConfigSelectOption::new(
-                v1::SessionConfigValueId::new("fast"),
-                "Fast",
-            ),
+            v1::SessionConfigSelectOption::new(v1::SessionConfigValueId::new("slow"), "Slow"),
+            v1::SessionConfigSelectOption::new(v1::SessionConfigValueId::new("fast"), "Fast"),
         ],
     )]
 }
@@ -414,7 +408,10 @@ async fn run_test() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let probe_snapshot = manager.probe("fake").await.expect("probe while active");
     assert_eq!(probe_snapshot.agent_name.as_deref(), Some("fake-agent"));
-    let active_outcome = active.await.expect("join active").expect("active turn survives probe");
+    let active_outcome = active
+        .await
+        .expect("join active")
+        .expect("active turn survives probe");
     assert_eq!(active_outcome.stop_reason, "end_turn");
 
     // Client cancellation surfaces as a cancelled error.
@@ -446,7 +443,7 @@ async fn run_test() {
     cancel_trigger.cancel();
     let cancel_result = cancel_handle.await.expect("join cancel");
     assert!(
-        matches!(cancel_result, Err(wf_acp::AcpError::Cancelled(_))),
+        matches!(cancel_result, Err(wf_acp::AcpError::Cancelled { .. })),
         "expected cancelled error, got {cancel_result:?}"
     );
     tokio::time::sleep(std::time::Duration::from_millis(180)).await;
@@ -470,9 +467,121 @@ async fn run_test() {
             mcp_servers: Vec::new(),
         })
         .await;
+    match &timed_out {
+        Err(wf_acp::AcpError::Timeout { session_id, .. }) => assert!(
+            session_id.as_deref().is_some_and(|id| !id.is_empty()),
+            "timeout must retain the created session id, got {timed_out:?}"
+        ),
+        other => panic!("expected timeout error, got {other:?}"),
+    }
+
+    // MCP declarations cannot attach to an existing session; the skip must
+    // surface as a capability gap instead of vanishing silently.
+    let existing_mcp_gap = manager
+        .run_prompt(AcpPromptRequest {
+            agent_id: "fake".to_string(),
+            cwd: root.clone(),
+            session: AcpSessionSelection::Existing {
+                session_id: "fake-session-1".to_string(),
+            },
+            content: vec![AcpContentBlock::Text {
+                text: "mcp-gap".to_string(),
+            }],
+            host: Arc::new(TestHost),
+            events: None,
+            cancellation: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+            system_prompt: None,
+            mode: None,
+            config_options: Vec::new(),
+            mcp_servers: vec![AcpMcpServerDecl::Stdio {
+                name: "local".to_string(),
+                command: "local-mcp".to_string(),
+                args: None,
+                env: None,
+            }],
+        })
+        .await
+        .expect("existing turn with skipped mcp declaration");
     assert!(
-        matches!(timed_out, Err(wf_acp::AcpError::Timeout(_))),
-        "expected timeout error, got {timed_out:?}"
+        existing_mcp_gap
+            .capability_gaps
+            .iter()
+            .any(|gap| gap.contains("existing session")),
+        "expected existing-session mcp gap, got {:?}",
+        existing_mcp_gap.capability_gaps
+    );
+
+    // A turn queued behind another turn on the same session observes its
+    // own cancellation while waiting for the prompt lock.
+    let queued_token = CancellationToken::new();
+    let queued_trigger = queued_token.clone();
+    let holder_manager = manager.clone();
+    let holder_cwd = root.clone();
+    let holder = tokio::spawn(async move {
+        holder_manager
+            .run_prompt(AcpPromptRequest {
+                agent_id: "fake".to_string(),
+                cwd: holder_cwd,
+                session: AcpSessionSelection::Existing {
+                    session_id: "fake-session-1".to_string(),
+                },
+                content: vec![AcpContentBlock::Text {
+                    text: "sleep:400".to_string(),
+                }],
+                host: Arc::new(TestHost),
+                events: None,
+                cancellation: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+                system_prompt: None,
+                mode: None,
+                config_options: Vec::new(),
+                mcp_servers: Vec::new(),
+            })
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let waiter_manager = manager.clone();
+    let waiter_cwd = root.clone();
+    let waiter = tokio::spawn(async move {
+        waiter_manager
+            .run_prompt(AcpPromptRequest {
+                agent_id: "fake".to_string(),
+                cwd: waiter_cwd,
+                session: AcpSessionSelection::Existing {
+                    session_id: "fake-session-1".to_string(),
+                },
+                content: vec![AcpContentBlock::Text {
+                    text: "queued".to_string(),
+                }],
+                host: Arc::new(TestHost),
+                events: None,
+                cancellation: Some(queued_token),
+                timeout: Some(std::time::Duration::from_secs(10)),
+                system_prompt: None,
+                mode: None,
+                config_options: Vec::new(),
+                mcp_servers: Vec::new(),
+            })
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    queued_trigger.cancel();
+    let queued_result = waiter.await.expect("join queued turn");
+    assert!(
+        matches!(
+            &queued_result,
+            Err(wf_acp::AcpError::Cancelled {
+                session_id: Some(_),
+                ..
+            })
+        ),
+        "queued turn must cancel while waiting, got {queued_result:?}"
+    );
+    let holder_result = holder.await.expect("join holder turn");
+    assert!(
+        matches!(&holder_result, Ok(outcome) if outcome.stop_reason == "end_turn"),
+        "holder turn must complete unaffected, got {holder_result:?}"
     );
 
     manager.shutdown().await;

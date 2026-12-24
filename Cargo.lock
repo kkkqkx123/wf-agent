@@ -9210,6 +9210,7 @@ dependencies = [
  "wf-integration",
  "wf-llm",
  "wf-llm-catalog",
+ "wf-lsp",
  "wf-metrics",
  "wf-rag",
  "wf-resource",
@@ -9520,6 +9521,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wf-lsp"
+version = "0.1.0"
+dependencies = [
+ "dashmap",
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "wf-metrics"
 version = "0.1.0"
 dependencies = [
@@ -9754,6 +9768,7 @@ dependencies = [
  "wf-config",
  "wf-core",
  "wf-llm-catalog",
+ "wf-lsp",
  "wf-metrics",
  "wf-rag",
  "wf-resource",

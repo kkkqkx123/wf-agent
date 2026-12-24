@@ -62,8 +62,7 @@ async function refreshAfterWrite(touched: string[], conn?: IdeConn): Promise<voi
 	// Reload every touched parent: invalidation alone leaves the tree showing
 	// pre-mutation rows until an unrelated reload happens to cover them.
 	for (const dir of parents) await ide.loadDir(resolved, dir, true);
-	await ide.refreshGitStatus(resolved);
-	ide.bumpGitRefresh();
+	ide.invalidateGit(resolved, touched.filter((path) => path !== ''));
 }
 
 /** Paste the session clipboard into `destDir`. Same-connection cut uses

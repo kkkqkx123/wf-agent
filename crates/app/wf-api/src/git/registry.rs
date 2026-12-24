@@ -823,6 +823,7 @@ pub fn action_registry() -> Vec<RegistryEntry> {
             params: spec.params.iter().map(ToString::to_string).collect(),
             available: spec.available,
             reason: spec.unavailable_reason.map(str::to_string),
+            needs_confirm: spec.needs_confirm,
         })
         .collect()
 }

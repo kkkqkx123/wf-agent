@@ -4,7 +4,6 @@ import { toasts } from '#lib/stores/toast.svelte';
 import { ui } from '#lib/stores/ui.svelte';
 import { t } from '#lib/i18n';
 import { git as gitStore } from '#lib/stores/git.svelte';
-import { live } from '#lib/stores/live.svelte';
 import { hasDetailView, isNarrowWidth } from '#lib/git/narrow';
 import { setDirectory } from '#lib/api/workspace';
 import {
@@ -13,7 +12,6 @@ import {
 	getDiff,
 	getDiffRange,
 	getMeta,
-	getRegistry,
 	getStagedDiff,
 	getStatus,
 	listBranches,
@@ -25,7 +23,6 @@ import {
 	listSubmodules,
 	listTags,
 	listWorktrees,
-	runAction,
 	type BlameLine,
 	type BranchEntry,
 	type CommitEntry,
@@ -43,7 +40,16 @@ import {
 } from '#lib/services/git';
 import { checkDrift, UNDO_TOAST_ACTIONS, visibleControls } from '#lib/git/bindings';
 import type { DiffFile, DiffLine } from '#lib/types/diff';
-import { CLIENT_ONLY_ACTIONS, confirmTarget, parseToken } from '#lib/git/parse';
+import {
+	CLIENT_ONLY_ACTIONS,
+	CONFIRM_DANGERS,
+	GUARDED_DANGERS,
+	confirmTarget,
+	parseToken,
+} from '#lib/git/parse';
+import { STREAMED_ACTIONS, gitActions } from '#lib/git/action-channel.svelte';
+
+export { CONFIRM_DANGERS, GUARDED_DANGERS };
 import { copyPlainText } from '#lib/utils/clipboard';
 
 export const PANELS = [
@@ -85,9 +91,6 @@ export const PANEL_ORDER: PanelId[] = [...PRIMARY_PANELS];
 export function groupForPanel(panel: PanelId): PanelGroup {
 	return PANEL_GROUPS.find((group) => group.panels.includes(panel)) ?? PANEL_GROUPS[0];
 }
-
-/** Actions whose stderr streams as GitProgress events while the call is in flight. */
-const STREAMED_ACTIONS: ReadonlySet<string> = new Set(['push', 'push.force', 'pull', 'fetch']);
 
 export type MainViewMode = 'diff' | 'staging' | 'commitFiles' | 'blame';
 
@@ -138,13 +141,6 @@ export const PARAM_DEFAULTS: Record<string, Record<string, string>> = {
 	'push.force': { remote: 'origin' },
 	pull: { remote: 'origin' },
 };
-
-/** Actions that must pass an explicit confirm dialog. The client echoes
- * the exact target, so the server-side exact-match check still holds without
- * asking the user to retype it. */
-export const CONFIRM_DANGERS = new SvelteSet(['destructive', 'history_rewrite']);
-/** Actions that additionally require typing the exact target. */
-export const GUARDED_DANGERS = new SvelteSet(['history_rewrite']);
 
 /** Hunk and line actions whose target resolves from staging focus or the line selection. */
 const HUNK_GUIDED_ACTIONS: ReadonlySet<string> = new Set([
@@ -259,51 +255,9 @@ export class GitWorkbench {
 	/** File tree presentation for the files panel; collapsed dirs hide children. */
 	treeEnabled = $state(false);
 	collapsedDirs = $state<string[]>([]);
-	/** Network progress stream state, keyed by the in-flight operation. */
-	progressKey = $state<string | null>(null);
-	progressLines = $state<string[]>([]);
-	private stopProgress: (() => void) | null = null;
 
-	/** Latest streamed line while a network action runs; null otherwise. */
-	progressLatest = $derived(
-		this.progressKey && this.progressLines.length > 0
-			? this.progressLines[this.progressLines.length - 1]
-			: null,
-	);
-
-	/** Subscribe to GitProgress bus events for one network operation. */
-	private startProgress(action: string): string {
-		this.stopProgress?.();
-		const key = `${action}-${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffff).toString(36)}`;
-		this.progressKey = key;
-		this.progressLines = [];
-		this.stopProgress = live.subscribe((event) => {
-			if (event.type !== 'GIT_PROGRESS' || this.progressKey !== key) return;
-			let meta: { progress_key?: unknown; line?: unknown; done?: unknown } = {};
-			try {
-				meta = JSON.parse(event.payload) as typeof meta;
-			} catch {
-				return;
-			}
-			if (meta.progress_key !== key) return;
-			if (typeof meta.line === 'string' && meta.line !== '') {
-				this.progressLines = [...this.progressLines, meta.line].slice(-30);
-			}
-			if (meta.done === true) this.finishProgress(key);
-		});
-		return key;
-	}
-
-	/** Stop the progress stream; the tail stays in the command log. */
-	private finishProgress(key: string): void {
-		if (this.progressKey !== key) return;
-		this.stopProgress?.();
-		this.stopProgress = null;
-		this.progressKey = null;
-		if (this.progressLines.length > 0) {
-			this.pushActionLog('progress', {}, this.progressLines.slice(-5).join(' | '));
-		}
-	}
+	/** Latest streamed line while a network action runs; owned by the action channel. */
+	progressLatest = $derived(gitActions.progressLatestFor(undefined));
 
 	/** Switch the whole app workspace after a context-moving action. */
 	private switchWorkspace(directory: string, action: string): void {
@@ -982,7 +936,7 @@ export class GitWorkbench {
 				// The registry is static per backend version; later refreshes
 				// reuse the first load instead of refetching every cycle.
 				if (this.registry.length === 0) {
-					this.registry = await getRegistry();
+					this.registry = await gitActions.ensureRegistry();
 					const drift = checkDrift(
 						this.registry.filter((entry) => entry.available).map((entry) => entry.id),
 					);
@@ -1862,17 +1816,15 @@ export class GitWorkbench {
 			}
 			params = { ...params, path: selected };
 		}
-		gitStore.beginAction(action);
-		const progressKey = STREAMED_ACTIONS.has(action) ? this.startProgress(action) : null;
+		let outcome: Awaited<ReturnType<typeof gitActions.runGitAction>>;
 		try {
-			const outcome = await runAction(
-				action,
-				params,
-				confirm,
-				undefined,
-				progressKey ? { progressKey } : undefined,
-			);
-			if (progressKey) this.finishProgress(progressKey);
+			outcome = await gitActions.runGitAction({ action, params, confirm, invalidate: false });
+			if (STREAMED_ACTIONS.has(action)) {
+				const lines = gitActions.progressFor(undefined);
+				if (lines.length > 0) {
+					this.pushActionLog('progress', {}, lines.slice(-5).join(' | '));
+				}
+			}
 			if (action === 'branch.rebase') this.rebaseBase = null;
 			this.reportOutcome(action, spec, outcome.message || action, outcome.echo, params);
 			if (outcome.directory) {
@@ -1902,10 +1854,8 @@ export class GitWorkbench {
 				if (takeFocusBack) this.focusBoardRowOrFirst(panel, actedId);
 			}
 		} catch (e) {
-			if (progressKey) this.finishProgress(progressKey);
 			const message = e instanceof Error ? e.message : 'Git action failed';
 			this.pushActionLog(action, params, `failed: ${message}`);
-			gitStore.endAction(message);
 			const offerForcePush = action === 'push' && isNonFastForward(message);
 			toasts.push({
 				title: t('domain.git.actionFailedTitle'),
@@ -1927,7 +1877,6 @@ export class GitWorkbench {
 			});
 			return;
 		}
-		gitStore.endAction();
 	}
 
 	/**

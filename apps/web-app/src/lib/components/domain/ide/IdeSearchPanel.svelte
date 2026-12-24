@@ -81,7 +81,11 @@
 		};
 	});
 
+	/** Monotonic search request id; only the latest round may publish. */
+	let searchSeq = 0;
+
 	async function runContentSearch(append = false): Promise<void> {
+		const seq = ++searchSeq;
 		const needle = contentQuery.trim();
 		if (needle.length < 2) {
 			matches = [];
@@ -123,6 +127,7 @@
 				for (const hit of part.result.matches) merged.push({ ...hit, conn: part.conn });
 				cut = cut || part.result.truncated;
 			}
+			if (seq !== searchSeq) return;
 			if (merged.length === 0 && firstError !== null) throw firstError;
 			matches = merged;
 			contentTruncated = cut;
@@ -130,10 +135,11 @@
 			contentSelected = 0;
 			contentError = null;
 		} catch (e) {
+			if (seq !== searchSeq) return;
 			if (!append) matches = [];
 			contentError = e instanceof Error ? e.message : String(e);
 		} finally {
-			searching = false;
+			if (seq === searchSeq) searching = false;
 		}
 	}
 
@@ -242,6 +248,13 @@
 				for (const entry of result.skipped) skipped.push(entry.path);
 			}
 			const dirty = await syncChangedTabs(changed);
+			const byConn = new Map<IdeConn, string[]>();
+			for (const entry of changed) {
+				const list = byConn.get(entry.conn) ?? [];
+				list.push(entry.path);
+				byConn.set(entry.conn, list);
+			}
+			for (const [conn, paths] of byConn) ide.invalidateGit(conn, paths);
 			const allSkipped = [...skipped, ...dirty];
 			if (total === 0) {
 				replaceNotice = t('page.ide.replaceNoMatch');

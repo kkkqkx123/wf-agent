@@ -210,6 +210,10 @@ pub struct RegistryEntry {
     pub params: Vec<String>,
     pub available: bool,
     pub reason: Option<String>,
+    /// Whether execution requires a confirm token matching the target.
+    /// Mirrors the server-side spec so clients never synthesize the
+    /// requirement from the danger level alone.
+    pub needs_confirm: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

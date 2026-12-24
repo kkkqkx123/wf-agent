@@ -3,9 +3,10 @@
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import DiffView from '#lib/ui/components/DiffView.svelte';
 	import MonacoDiffEditor from './MonacoDiffEditor.svelte';
-	import { ide } from '#lib/stores/ide.svelte';
+	import { ide, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
+	import { gitActions } from '#lib/git/action-channel.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { getDiff, getDiffRange, getGitFile, getStagedDiff, runAction } from '#lib/services/git';
+	import { getDiff, getDiffRange, getGitFile, getStagedDiff } from '#lib/services/git';
 	import { readFsFile, languageForPath } from '#lib/services/fs';
 	import type { DiffBase } from '#lib/ide/diff-tabs';
 	import { diffEditable } from '#lib/ide/diff-tabs';
@@ -37,17 +38,20 @@
 	let modifiedReady = $state(false);
 	let binary = $state(false);
 	let truncated = $state(false);
-	let staging = $state(false);
 
 	const editable = $derived(diffEditable(base));
 	const language = $derived(languageForPath(path));
+	const busy = $derived(gitActions.busyFor(conn) !== null);
 
 	/** Full-text view needs both sides present, decodable and uncut. */
 	const fullText = $derived(
 		originalReady && modifiedReady && !originalMissing && !binary && !truncated,
 	);
 
+	let loadSeq = 0;
+
 	async function load(): Promise<void> {
+		const seq = ++loadSeq;
 		loading = true;
 		error = null;
 		hunks = [];
@@ -57,28 +61,32 @@
 		binary = false;
 		truncated = false;
 		try {
+			let nextOriginal = '';
+			let nextModified = '';
+			let nextMissing = false;
+			let nextBinary = false;
+			let nextTruncated = false;
+			let nextHunks: DiffFile[] = [];
 			if (base.kind === 'unstaged') {
 				await ide.ensureFileTab(path, conn);
 				const tab = ide.tabs.find((entry) => entry.conn === conn && entry.path === path);
 				if (tab?.isBinary) {
-					binary = true;
-					hunks = await getDiff(path, conn);
+					nextBinary = true;
+					nextHunks = await getDiff(path, conn);
 				} else {
 					const [original, rows] = await Promise.all([
 						getGitFile(path, undefined, conn),
 						getDiff(path, conn),
 					]);
-					originalMissing = !original.exists;
-					originalText = original.content;
-					originalReady = true;
-					binary = original.is_binary;
-					truncated = original.truncated;
-					modifiedText =
+					nextMissing = !original.exists;
+					nextOriginal = original.content;
+					nextBinary = original.is_binary;
+					nextTruncated = original.truncated;
+					nextModified =
 						tab && !tab.loading
 							? tab.content
 							: ((await readFsFile(path, { directory: conn || undefined })).content ?? '');
-					modifiedReady = true;
-					hunks = rows.filter((row) => row.path === path);
+					nextHunks = rows.filter((row) => row.path === path);
 				}
 			} else if (base.kind === 'staged') {
 				const [original, modified, rows] = await Promise.all([
@@ -86,40 +94,60 @@
 					getGitFile(path, ':staged', conn),
 					getStagedDiff(path, conn),
 				]);
-				originalMissing = !original.exists && !modified.exists;
-				originalText = original.exists ? original.content : '';
-				originalReady = true;
-				modifiedText = modified.exists ? modified.content : '';
-				modifiedReady = true;
-				binary = original.is_binary || modified.is_binary;
-				truncated = original.truncated || modified.truncated;
-				hunks = rows.filter((row) => row.path === path);
+				nextMissing = !original.exists && !modified.exists;
+				nextOriginal = original.exists ? original.content : '';
+				nextModified = modified.exists ? modified.content : '';
+				nextBinary = original.is_binary || modified.is_binary;
+				nextTruncated = original.truncated || modified.truncated;
+				nextHunks = rows.filter((row) => row.path === path);
 			} else {
 				const [original, modified, rows] = await Promise.all([
 					getGitFile(path, base.parent, conn),
 					getGitFile(path, base.commit, conn),
 					getDiffRange(base.parent, base.commit, path, conn),
 				]);
-				originalMissing = !original.exists && !modified.exists;
-				originalText = original.exists ? original.content : '';
-				originalReady = true;
-				modifiedText = modified.exists ? modified.content : '';
-				modifiedReady = true;
-				binary = original.is_binary || modified.is_binary;
-				truncated = original.truncated || modified.truncated;
-				hunks = rows.filter((row) => row.path === path);
+				nextMissing = !original.exists && !modified.exists;
+				nextOriginal = original.exists ? original.content : '';
+				nextModified = modified.exists ? modified.content : '';
+				nextBinary = original.is_binary || modified.is_binary;
+				nextTruncated = original.truncated || modified.truncated;
+				nextHunks = rows.filter((row) => row.path === path);
 			}
+			if (seq !== loadSeq) return;
+			originalMissing = nextMissing;
+			originalText = nextOriginal;
+			originalReady = true;
+			modifiedText = nextModified;
+			modifiedReady = true;
+			binary = nextBinary;
+			truncated = nextTruncated;
+			hunks = nextHunks;
 		} catch (e) {
+			if (seq !== loadSeq) return;
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
-			loading = false;
+			if (seq === loadSeq) loading = false;
 		}
 	}
 
+	let lastLoadedKey = '';
+	let lastLoadedVersion = -1;
+
 	$effect(() => {
-		void diffKey;
-		void path;
-		void ide.gitRefreshSeq;
+		const key = `${diffKey}\n${path}\n${conn}\n${base.kind}:${base.kind === 'commit' ? base.commit : ''}`;
+		const version = ide.gitVersion(conn);
+		const changedPaths = ide.gitChangedPaths(conn);
+		if (key === lastLoadedKey) {
+			if (version === lastLoadedVersion) return;
+			lastLoadedVersion = version;
+			// Commit bases are immutable; working-tree shards only reload
+			// unstaged/staged tabs whose path the change touched.
+			if (base.kind === 'commit') return;
+			if (!gitChangeAffectsPath(changedPaths, path)) return;
+		} else {
+			lastLoadedKey = key;
+			lastLoadedVersion = version;
+		}
 		void load();
 	});
 
@@ -128,16 +156,15 @@
 	}
 
 	async function toggleStage(): Promise<void> {
-		if (staging || (base.kind !== 'unstaged' && base.kind !== 'staged')) return;
-		staging = true;
+		if (busy || (base.kind !== 'unstaged' && base.kind !== 'staged')) return;
 		try {
-			await runAction('stage.toggle', { path }, undefined, conn || undefined);
-			await ide.refreshGitStatus(conn);
-			ide.bumpGitRefresh();
+			await gitActions.runGitAction({
+				action: 'stage.toggle',
+				params: { path },
+				directory: conn || undefined,
+			});
 		} catch (e) {
 			toasts.error(stageLabel(), e instanceof Error ? e.message : undefined);
-		} finally {
-			staging = false;
 		}
 	}
 
@@ -152,11 +179,8 @@
 	}
 
 	async function saveFromDiff(): Promise<void> {
-		const ok = await ide.saveFile(path, false, conn);
-		if (ok) {
-			await ide.refreshGitStatus(conn);
-			ide.bumpGitRefresh();
-		}
+		// Successful saves invalidate the connection shard inside the store.
+		await ide.saveFile(path, false, conn);
 	}
 </script>
 
@@ -176,7 +200,7 @@
 			<IconButton icon="copy" label={t('page.ide.copyDiff')} onclick={() => void copyDiffText()} />
 		{/if}
 		{#if base.kind !== 'commit'}
-			<Button size="sm" variant="ghost" disabled={staging} onclick={() => void toggleStage()}>
+			<Button size="sm" variant="ghost" disabled={busy} onclick={() => void toggleStage()}>
 				{stageLabel()}
 			</Button>
 		{/if}

@@ -6,19 +6,13 @@
 	import Input from '#lib/ui/components/Input.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
+	import { gitActions } from '#lib/git/action-channel.svelte';
 	import { fileRowClass, markerClass } from '#lib/git/tone';
-	import {
-		getCommitFiles,
-		getMeta,
-		listBranches,
-		listCommits,
-		listFiles,
-		runAction,
-		type BranchEntry,
-		type CommitEntry,
-		type CommitFileEntry,
-		type GitFile,
-		type RepoMeta,
+	import type {
+		BranchEntry,
+		CommitEntry,
+		CommitFileEntry,
+		GitFile,
 	} from '#lib/services/git';
 	import { EMPTY_TREE_SHA, type DiffTarget } from '#lib/ide/diff-tabs';
 	import { t } from '#lib/i18n';
@@ -30,16 +24,9 @@
 
 	let { onViewFileDiff, onOpenInGit }: Props = $props();
 
-	let loading = $state(true);
-	let error = $state<string | null>(null);
-	let meta = $state<RepoMeta | null>(null);
-	let changes = $state<GitFile[]>([]);
-	let branches = $state<BranchEntry[]>([]);
-	let commits = $state<CommitEntry[]>([]);
-	let hasMore = $state(false);
-	let loadingMore = $state(false);
+	/** Panel-local validation failures; action failures come from the channel. */
+	let actionError = $state<string | null>(null);
 	let expandedCommit = $state<string | null>(null);
-	let filesByCommit = $state<Record<string, CommitFileEntry[]>>({});
 	let filesLoading = $state(false);
 	let branchOpen = $state(false);
 	let checkoutTarget = $state<CommitEntry | null>(null);
@@ -53,8 +40,6 @@
 	];
 	let resetConfirmInput = $state('');
 	let discardTarget = $state<GitFile | null>(null);
-	let busyAction = $state<string | null>(null);
-	let actionError = $state<string | null>(null);
 	let changesOpen = $state(true);
 	let commitsOpen = $state(true);
 	let conflictedOpen = $state(true);
@@ -62,67 +47,42 @@
 	let unstagedOpen = $state(true);
 	let commitMessage = $state('');
 
-	const COMMIT_PAGE = 30;
 	const COMMIT_FILE_CAP = 50;
 	const CHANGES_PAGE = 30;
 
-	let lastSeq = -1;
-	let lastConn: string | null = null;
-
 	/** History follows the active tab's workspace, falling back to main. */
 	const panelConn = $derived(ide.active()?.conn ?? ide.mainDir());
+	const shard = $derived(ide.gitShard(panelConn));
+	const meta = $derived(shard?.meta ?? null);
+	const changes = $derived(shard?.files ?? []);
+	const branches: BranchEntry[] = $derived(shard?.history.branches ?? []);
+	const commits: CommitEntry[] = $derived(shard?.history.commits ?? []);
+	const filesByCommit: Record<string, CommitFileEntry[]> = $derived(
+		shard?.history.filesByCommit ?? {},
+	);
+	const hasMore = $derived(shard?.history.hasMore ?? false);
+	const loadingMore = $derived(shard?.history.loadingMore ?? false);
+	const historyLoaded = $derived(shard?.history.loaded ?? false);
+	const loading = $derived(!shard || !shard.loaded);
+	const error = $derived(shard && shard.loaded && !shard.meta ? 'No repository' : null);
+	const busy = $derived(gitActions.busyFor(panelConn) !== null);
+	const displayError = $derived(actionError ?? gitActions.errorFor(panelConn));
 
 	$effect(() => {
-		const seq = ide.gitRefreshSeq;
 		const conn = panelConn;
-		if (seq === lastSeq && conn === lastConn) return;
-		lastSeq = seq;
-		lastConn = conn;
-		void reload();
+		// Re-ensure history whenever a core publish or an invalidation moves
+		// the shard; the loader itself decides whether a fetch is due.
+		void shard?.version;
+		void shard?.history.epoch;
+		void ide.ensureGitSnapshot(conn);
+		void ide.ensureGitHistory(conn);
+		void gitActions.ensureRegistry(conn || undefined);
 	});
 
-	async function reload(): Promise<void> {
-		loading = true;
-		error = null;
-		const conn = panelConn || undefined;
-		try {
-			const [m, files, branchList, commitList] = await Promise.all([
-				getMeta(conn).catch(() => null),
-				listFiles(conn).catch(() => [] as GitFile[]),
-				listBranches(conn).catch(() => [] as BranchEntry[]),
-				listCommits({ limit: COMMIT_PAGE }, conn).catch(() => [] as CommitEntry[]),
-			]);
-			meta = m;
-			if (!m) {
-				error = 'No repository';
-				return;
-			}
-			changes = files;
-			branches = branchList;
-			commits = commitList;
-			hasMore = commitList.length >= COMMIT_PAGE;
-		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
-		} finally {
-			loading = false;
-		}
-	}
-
 	async function loadMore(): Promise<void> {
-		if (loadingMore || !hasMore) return;
-		loadingMore = true;
-		try {
-			const more = await listCommits(
-				{ limit: COMMIT_PAGE, offset: commits.length },
-				panelConn || undefined,
-			);
-			commits = [...commits, ...more];
-			hasMore = more.length >= COMMIT_PAGE;
-		} catch (e) {
-			actionError = e instanceof Error ? e.message : String(e);
-		} finally {
-			loadingMore = false;
-		}
+		actionError = null;
+		const failure = await ide.loadMoreGitCommits(panelConn);
+		if (failure) actionError = failure;
 	}
 
 	async function toggleCommit(commit: CommitEntry): Promise<void> {
@@ -132,13 +92,16 @@
 		}
 		expandedCommit = commit.id;
 		if (filesByCommit[commit.id]) return;
+		const conn = panelConn;
 		filesLoading = true;
 		try {
-			filesByCommit[commit.id] = await getCommitFiles(commit.id, panelConn || undefined);
+			await ide.gitCommitFiles(conn, commit.id);
 		} catch (e) {
-			actionError = e instanceof Error ? e.message : String(e);
+			if (expandedCommit === commit.id) {
+				actionError = e instanceof Error ? e.message : String(e);
+			}
 		} finally {
-			filesLoading = false;
+			if (expandedCommit === commit.id && panelConn === conn) filesLoading = false;
 		}
 	}
 
@@ -170,35 +133,26 @@
 		return file.unstaged !== '' && file.unstaged !== '.' && file.unstaged !== ' ';
 	}
 
-	async function afterWrite(): Promise<void> {
-		await ide.refreshGitStatus(panelConn);
-		ide.bumpGitRefresh();
-		await reload();
-	}
-
-	async function runStaging(
-		action: string,
-		params: Record<string, string>,
-		confirm?: string,
-	): Promise<boolean> {
-		if (busyAction !== null) return false;
-		busyAction = action;
+	/** Execute one action through the unified channel; success invalidates
+	 * the shard and the effect above refetches what the panel renders. */
+	async function act(action: string, params: Record<string, string>): Promise<boolean> {
 		actionError = null;
 		try {
-			await runAction(action, params, confirm, panelConn || undefined);
-			await afterWrite();
+			await gitActions.runGitAction({
+				action,
+				params,
+				directory: panelConn || undefined,
+			});
 			return true;
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 			return false;
-		} finally {
-			busyAction = null;
 		}
 	}
 
 	async function commitStaged(): Promise<void> {
 		const message = commitMessage.trim();
-		if (busyAction !== null) return;
+		if (busy) return;
 		if (message === '') {
 			actionError = t('page.ide.commitEmpty');
 			return;
@@ -207,20 +161,20 @@
 			actionError = t('page.ide.commitNeedStaged');
 			return;
 		}
-		const ok = await runStaging('commit', { message });
+		const ok = await act('commit', { message });
 		if (ok) commitMessage = '';
 	}
 
 	function stageFile(file: GitFile): void {
-		void runStaging('stage.toggle', { path: file.path });
+		void act('stage.toggle', { path: file.path });
 	}
 
 	function stageAll(): void {
-		void runStaging('stage.all', {});
+		void act('stage.all', {});
 	}
 
 	function unstageAll(): void {
-		void runStaging('unstage.all', {});
+		void act('unstage.all', {});
 	}
 
 	function openDiscard(file: GitFile): void {
@@ -229,9 +183,9 @@
 
 	function confirmDiscard(): void {
 		const target = discardTarget;
-		if (!target || busyAction !== null) return;
+		if (!target || busy) return;
 		discardTarget = null;
-		void runStaging('discard.unstaged', { path: target.path }, target.path);
+		void act('discard.unstaged', { path: target.path });
 	}
 
 	async function openFile(path: string): Promise<void> {
@@ -240,60 +194,28 @@
 
 	async function switchBranch(name: string): Promise<void> {
 		branchOpen = false;
-		busyAction = 'branch.checkout';
-		actionError = null;
-		try {
-			await runAction('branch.checkout', { branch: name }, undefined, panelConn || undefined);
-			await ide.refreshGitStatus(panelConn);
-			ide.bumpGitRefresh();
-			await reload();
-		} catch (e) {
-			actionError = e instanceof Error ? e.message : String(e);
-		} finally {
-			busyAction = null;
-		}
+		await act('branch.checkout', { branch: name });
 	}
 
 	async function confirmCheckout(): Promise<void> {
 		const target = checkoutTarget;
 		checkoutTarget = null;
 		if (!target) return;
-		busyAction = 'checkout';
-		actionError = null;
-		try {
-			await runAction('branch.checkout', { branch: target.id }, undefined, panelConn || undefined);
-			await ide.refreshGitStatus(panelConn);
-			ide.bumpGitRefresh();
-			await reload();
-		} catch (e) {
-			actionError = e instanceof Error ? e.message : String(e);
-		} finally {
-			busyAction = null;
-		}
+		await act('branch.checkout', { branch: target.id });
 	}
 
 	async function confirmReset(): Promise<void> {
 		const target = resetTarget;
 		if (!target) return;
+		// The typed short hash is a user-interface gate only; the channel
+		// derives the server confirm token (the full commit id) itself.
 		if (resetMode === 'reset.hard' && resetConfirmInput.trim() !== target.shortId) {
 			actionError = t('page.ide.resetHardConfirmHint', { sha: target.shortId });
 			return;
 		}
 		resetTarget = null;
 		resetConfirmInput = '';
-		busyAction = resetMode;
-		actionError = null;
-		try {
-			const confirm = resetMode === 'reset.hard' ? target.shortId : undefined;
-			await runAction(resetMode, { commit: target.id }, confirm, panelConn || undefined);
-			await ide.refreshGitStatus(panelConn);
-			ide.bumpGitRefresh();
-			await reload();
-		} catch (e) {
-			actionError = e instanceof Error ? e.message : String(e);
-		} finally {
-			busyAction = null;
-		}
+		await act(resetMode, { commit: target.id });
 	}
 
 	const isDetached = $derived(meta ? !branches.some((b) => b.current) : false);
@@ -328,21 +250,16 @@
 				{meta.branch || meta.head.slice(0, 7)}
 			</span>
 		{/if}
-		<Button
-			size="sm"
-			variant="ghost"
-			onclick={() => (branchOpen = true)}
-			disabled={busyAction !== null}
-		>
+		<Button size="sm" variant="ghost" onclick={() => (branchOpen = true)} disabled={busy}>
 			{t('page.ide.branchSwitch')}
 		</Button>
 	</div>
 
-	{#if actionError}
+	{#if displayError}
 		<p
 			class="border-b border-destructive/30 bg-destructive/10 px-2 py-1 text-micro text-destructive"
 		>
-			{actionError}
+			{displayError}
 		</p>
 	{/if}
 
@@ -354,7 +271,7 @@
 					size="sm"
 					placeholder={t('page.ide.commitPlaceholder')}
 					aria-label={t('page.ide.commit')}
-					disabled={busyAction !== null}
+					disabled={busy}
 					class="min-w-0 flex-1"
 					onkeydown={(e) => {
 						if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void commitStaged();
@@ -364,9 +281,7 @@
 					size="sm"
 					variant="default"
 					title={t('page.ide.commitStagedHint')}
-					disabled={busyAction !== null ||
-						commitMessage.trim() === '' ||
-						stagedChanges.length === 0}
+					disabled={busy || commitMessage.trim() === '' || stagedChanges.length === 0}
 					onclick={() => void commitStaged()}
 				>
 					{t('page.ide.commit')}
@@ -386,8 +301,13 @@
 		{:else if error}
 			<div class="space-y-2 px-3 py-4">
 				<p class="text-caption text-destructive">{error}</p>
-				<Button size="sm" variant="outline" onclick={() => void reload()}
-					>{t('common.retry')}</Button
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => {
+						void ide.refreshGit(panelConn);
+						void ide.ensureGitHistory(panelConn, true);
+					}}>{t('common.retry')}</Button
 				>
 			</div>
 		{:else}
@@ -404,7 +324,6 @@
 
 			{#snippet changeRow(file: GitFile, group: 'staged' | 'unstaged' | 'conflicted')}
 				{@const letter = group === 'staged' ? file.staged : file.unstaged}
-				{@const busy = busyAction !== null}
 				<div>
 					<div class="group relative flex items-center gap-1 px-2 py-0.5">
 						<button
@@ -496,7 +415,7 @@
 						<span class="min-w-0 flex-1 truncate">{section} · {count}</span>
 					</button>
 					{#if stageLabel && onStage && open && count > 0}
-						<Button size="sm" variant="ghost" disabled={busyAction !== null} onclick={onStage}>
+						<Button size="sm" variant="ghost" disabled={busy} onclick={onStage}>
 							{stageLabel}
 						</Button>
 					{/if}
@@ -538,12 +457,12 @@
 							</span>
 						</button>
 						{#if changesOpen && unstagedChanges.length > 0}
-							<Button size="sm" variant="ghost" disabled={busyAction !== null} onclick={stageAll}>
+							<Button size="sm" variant="ghost" disabled={busy} onclick={stageAll}>
 								{t('page.ide.stageAll')}
 							</Button>
 						{/if}
 						{#if changesOpen && stagedChanges.length > 0}
-							<Button size="sm" variant="ghost" disabled={busyAction !== null} onclick={unstageAll}>
+							<Button size="sm" variant="ghost" disabled={busy} onclick={unstageAll}>
 								{t('page.ide.unstageAll')}
 							</Button>
 						{/if}
@@ -638,7 +557,9 @@
 					</div>
 					{#if commitsOpen}
 						<div class="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-							{#if commits.length === 0}
+							{#if !historyLoaded}
+								<p class="px-3 py-1 text-micro text-muted-foreground">{t('common.loading')}</p>
+							{:else if commits.length === 0}
 								<p class="px-3 py-1 text-micro text-muted-foreground">
 									{t('page.ide.historyEmpty')}
 								</p>
@@ -787,7 +708,7 @@
 			<Button
 				size="sm"
 				variant="default"
-				disabled={busyAction !== null || !discardTarget}
+				disabled={busy || !discardTarget}
 				onclick={confirmDiscard}
 			>
 				{t('page.ide.discardChanges')}

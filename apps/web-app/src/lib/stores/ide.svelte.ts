@@ -3,7 +3,21 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { releaseFileModel, retargetFileModel } from '#lib/ide/editor-models';
 import { diffKeyFor, type DiffBase, type DiffTarget } from '#lib/ide/diff-tabs';
 import { listFs, readFsFile, writeFsFile, languageForPath } from '#lib/services/fs';
-import { getMeta, getStatus, listFiles, type RepoMeta, type StatusCounts } from '#lib/services/git';
+import {
+	getCommitFiles,
+	getMeta,
+	getStatus,
+	listBranches,
+	listCommits,
+	listFiles,
+	type BranchEntry,
+	type CommitEntry,
+	type CommitFileEntry,
+	type GitFile,
+	type RepoMeta,
+	type StatusCounts,
+} from '#lib/services/git';
+import { git as gitStore } from '#lib/stores/git.svelte';
 import { aggregateBadges, badgeForFile, type GitBadgeLevel } from '#lib/utils/git-badges';
 import {
 	resolveDirDecoration,
@@ -41,6 +55,23 @@ function mainConn(): string {
 /** Compound store key namespacing one relative path under one connection. */
 export function connKeyOf(conn: IdeConn, path: string): string {
 	return `${conn}\n${path}`;
+}
+
+/**
+ * Whether a git invalidation touches `path`. An empty path set means the
+ * whole repository changed. Ancestor and descendant paths count as
+ * touching each other: renaming a directory invalidates every path
+ * beneath it, and a changed file invalidates its containing views.
+ */
+export function gitChangeAffectsPath(paths: readonly string[], path: string): boolean {
+	if (paths.length === 0) return true;
+	for (const changed of paths) {
+		if (!changed) continue;
+		if (changed === path || changed.startsWith(`${path}/`) || path.startsWith(`${changed}/`)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 export interface IdeFileTab {
@@ -91,6 +122,45 @@ export interface IdeDirState {
 	pending: Promise<void> | null;
 	/** Bumped by every invalidate; a fetch that spans one is stale. */
 	epoch: number;
+}
+
+/** History half of one connection's git shard: branches, the loaded commit
+ * page window and the per-commit file cache. Invalidations bump `epoch`;
+ * the next publish resets the window and clears the cache. */
+export interface IdeGitHistory {
+	branches: BranchEntry[];
+	commits: CommitEntry[];
+	hasMore: boolean;
+	filesByCommit: Record<string, CommitFileEntry[]>;
+	loaded: boolean;
+	loading: boolean;
+	loadingMore: boolean;
+	pending: Promise<void> | null;
+	epoch: number;
+	loadedEpoch: number;
+}
+
+/**
+ * One connection's git snapshot shard. Meta, counts and file entries are
+ * published together from a single fetch round; `version` increments on
+ * every publish so path-bound surfaces (gutter, diff tabs) can tell a
+ * working-tree change from a history-only append. `changedPaths` carries
+ * the paths of the latest invalidation (empty = whole repository).
+ */
+export interface IdeGitShard {
+	meta: RepoMeta | null;
+	counts: StatusCounts | null;
+	files: GitFile[] | null;
+	loaded: boolean;
+	loading: boolean;
+	/** Message of the latest meta fetch failure, for page-level gating. */
+	error: string | null;
+	pending: Promise<void> | null;
+	epoch: number;
+	loadedEpoch: number;
+	version: number;
+	changedPaths: string[];
+	history: IdeGitHistory;
 }
 
 function storageKey(suffix: string): string {
@@ -174,6 +244,9 @@ function writeSession(key: string, value: unknown): void {
 }
 
 const MAX_OPEN_TABS = 20;
+const GIT_COMMIT_PAGE = 30;
+/** Window merging bursts of git invalidations into one fetch round. */
+const GIT_INVALIDATE_COALESCE_MS = 250;
 const MAX_DIFF_TABS = 10;
 const MAX_PANES = 4;
 
@@ -442,11 +515,12 @@ export class IdeStore {
 	quickOpenOpen = $state(false);
 	/** Most recently closed file tabs, newest last; bounded for session use. */
 	recentlyClosed = $state<Array<{ conn: IdeConn; path: string }>>([]);
-	/** Repo meta and status counts per connection directory. */
-	gitMetaByConn = $state<SvelteMap<string, RepoMeta | null>>(new SvelteMap());
-	gitCountsByConn = $state<SvelteMap<string, StatusCounts | null>>(new SvelteMap());
-	/** Bumped after saves and git writes so gutter and history refresh. */
-	gitRefreshSeq = $state(0);
+	/** Per-connection git snapshot shards keyed by connection directory. Meta,
+	 * counts, file entries and history publish from this single owner so
+	 * every surface reads one consistent point in time. */
+	gitShards = $state<SvelteMap<string, IdeGitShard>>(new SvelteMap());
+	private gitTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	private gitWatches = new Map<string, () => void>();
 
 	constructor() {
 		this.restoreTabs();
@@ -544,12 +618,12 @@ export class IdeStore {
 
 	/** Repo meta recorded for one connection (`undefined` = current main). */
 	gitMetaFor(conn?: IdeConn): RepoMeta | null {
-		return this.gitMetaByConn.get(conn === undefined ? this.mainDir() : conn) ?? null;
+		return this.gitShards.get(this.resolveConn(conn))?.meta ?? null;
 	}
 
 	/** Status counts recorded for one connection (`undefined` = current main). */
 	gitCountsFor(conn?: IdeConn): StatusCounts | null {
-		return this.gitCountsByConn.get(conn === undefined ? this.mainDir() : conn) ?? null;
+		return this.gitShards.get(this.resolveConn(conn))?.counts ?? null;
 	}
 
 	/** Find one tab by connection and path. `undefined` connection prefers a
@@ -1062,6 +1136,7 @@ export class IdeStore {
 			tab.original = tab.content;
 			tab.hash = saved.hash ?? tab.hash;
 			this.clearDraft(tab.conn, path);
+			this.invalidateGit(tab.conn, [path]);
 			return true;
 		} catch (e) {
 			tab.error = e instanceof Error ? e.message : String(e);
@@ -1273,10 +1348,6 @@ export class IdeStore {
 		return this.selectedPaths.includes(path);
 	}
 
-	bumpGitRefresh(): void {
-		this.gitRefreshSeq += 1;
-	}
-
 	/** Rewrite open tabs after a move/copy target change, scoped to one connection. */
 	retargetPath(from: string, to: string, conn?: IdeConn): void {
 		const resolved = this.resolveConn(conn);
@@ -1440,33 +1511,346 @@ export class IdeStore {
 		this.uploadRequest = { conn, dir, nonce: (this.uploadRequest?.nonce ?? 0) + 1 };
 	}
 
-	/** Refresh the version-status table, repository meta and counts for one
-	 * connection (`undefined` = current main). Never throws. */
-	async refreshGitStatus(conn?: IdeConn): Promise<void> {
+	/**
+	 * Shard for one connection, created on first sight the same way
+	 * directory listings are: the creation write runs untracked so
+	 * template and derived callers never throw state_unsafe_mutation.
+	 */
+	gitShard(conn?: IdeConn): IdeGitShard {
 		const resolved = this.resolveConn(conn);
-		const scope = this.scopeOf(resolved);
-		const [files, meta, counts] = await Promise.all([
-			listFiles(scope.directory).catch(() => null),
-			getMeta(scope.directory).catch(() => null),
-			getStatus(scope.directory).catch(() => null),
-		]);
-		this.gitMetaByConn.set(resolved, meta);
-		this.gitCountsByConn.set(resolved, counts);
-		if (files === null) {
-			for (const key of [...this.gitBadges.keys()]) {
-				if (key === resolved || key.startsWith(`${resolved}\n`)) this.gitBadges.delete(key);
+		const hit = this.gitShards.get(resolved);
+		if (hit) return hit;
+		return untrack(() => {
+			let shard = this.gitShards.get(resolved);
+			if (!shard) {
+				shard = {
+					meta: null,
+					counts: null,
+					files: null,
+					loaded: false,
+					loading: false,
+					error: null,
+					pending: null,
+					epoch: 0,
+					loadedEpoch: -1,
+					version: 0,
+					changedPaths: [],
+					history: {
+						branches: [],
+						commits: [],
+						hasMore: false,
+						filesByCommit: {},
+						loaded: false,
+						loading: false,
+						loadingMore: false,
+						pending: null,
+						epoch: 0,
+						loadedEpoch: -1,
+					},
+				};
+				this.gitShards.set(resolved, shard);
 			}
-			this.gitMetaByConn.set(resolved, null);
-			this.gitCountsByConn.set(resolved, null);
-			return;
-		}
+			return shard;
+		});
+	}
+
+	/** Publish a shard snapshot so template readers see the new rows. Map
+	 * values are not deeply reactive, so every user-visible transition
+	 * replaces the entry, mirroring directory listings. */
+	private publishGitShard(conn: IdeConn, shard: IdeGitShard): IdeGitShard {
+		const snapshot: IdeGitShard = { ...shard };
+		this.gitShards.set(conn, snapshot);
+		return snapshot;
+	}
+
+	private clearGitBadges(conn: IdeConn): void {
 		for (const key of [...this.gitBadges.keys()]) {
-			if (key === resolved || key.startsWith(`${resolved}\n`)) this.gitBadges.delete(key);
+			if (key === conn || key.startsWith(`${conn}\n`)) this.gitBadges.delete(key);
 		}
-		for (const file of files) {
-			const level = badgeForFile(file);
-			if (level) this.gitBadges.set(connKeyOf(resolved, file.path), level);
+	}
+
+	/** Publish counter of one connection's working-tree snapshot. */
+	gitVersion(conn?: IdeConn): number {
+		return this.gitShards.get(this.resolveConn(conn))?.version ?? 0;
+	}
+
+	/** Paths named by the latest invalidation of one connection (empty =
+	 * whole repository). */
+	gitChangedPaths(conn?: IdeConn): string[] {
+		return this.gitShards.get(this.resolveConn(conn))?.changedPaths ?? [];
+	}
+
+	/**
+	 * Register change notifications for one connection for the page
+	 * lifetime. A directory change only invalidates the matching shard;
+	 * the coalescing loader decides when to actually refetch.
+	 */
+	watchGit(conn?: IdeConn): void {
+		const resolved = this.resolveConn(conn);
+		if (this.gitWatches.has(resolved)) return;
+		const unsubscribe = gitStore.subscribeDirectory(resolved, (_directory, paths) => {
+			this.invalidateGit(resolved, [...paths]);
+		});
+		this.gitWatches.set(resolved, unsubscribe);
+	}
+
+	/**
+	 * Register that one connection's snapshot is stale. Bursts coalesce
+	 * into one fetch round after a short window; an invalidation landing
+	 * mid-flight voids that round and the loader re-reads. Connections
+	 * without any consumer only record the stale epoch. `paths` empty or
+	 * omitted means the whole repository changed.
+	 */
+	invalidateGit(conn?: IdeConn, paths?: string[]): void {
+		const resolved = this.resolveConn(conn);
+		const shard = this.gitShard(resolved);
+		shard.epoch += 1;
+		shard.history.epoch += 1;
+		if (!paths || paths.length === 0) {
+			shard.changedPaths = [];
+		} else if (shard.changedPaths.length === 0) {
+			shard.changedPaths = [...paths];
+		} else {
+			shard.changedPaths = [...new Set([...shard.changedPaths, ...paths])];
 		}
+		const interested = shard.loaded || shard.loading || this.gitWatches.has(resolved);
+		if (!interested || this.gitTimers.has(resolved)) return;
+		const timer = setTimeout(() => {
+			this.gitTimers.delete(resolved);
+			void this.loadGitSnapshot(resolved, false);
+		}, GIT_INVALIDATE_COALESCE_MS);
+		this.gitTimers.set(resolved, timer);
+	}
+
+	/** Force-refresh one connection's snapshot now, skipping the coalescing
+	 * window. Manual refresh entry points call this. */
+	async refreshGit(conn?: IdeConn): Promise<void> {
+		const resolved = this.resolveConn(conn);
+		this.watchGit(resolved);
+		const timer = this.gitTimers.get(resolved);
+		if (timer !== undefined) {
+			clearTimeout(timer);
+			this.gitTimers.delete(resolved);
+		}
+		await this.loadGitSnapshot(resolved, true);
+	}
+
+	/** Load one connection's snapshot if absent or stale, registering its
+	 * change watch. The returned shard is the published snapshot. */
+	async ensureGitSnapshot(conn?: IdeConn): Promise<IdeGitShard> {
+		const resolved = this.resolveConn(conn);
+		this.watchGit(resolved);
+		return this.loadGitSnapshot(resolved, false);
+	}
+
+	/**
+	 * Fetch discipline mirrors directory listings: one in-flight round per
+	 * shard, non-forced callers join it, forced callers wait for it and
+	 * re-read, and a round spanning an invalidate is discarded and re-read.
+	 * Meta, counts, files and derived badges publish together from the
+	 * same round; background rounds keep the previous rows visible.
+	 */
+	private async loadGitSnapshot(conn: IdeConn, force = false): Promise<IdeGitShard> {
+		let shard = this.gitShard(conn);
+		if (shard.loading) {
+			if (!force || !shard.pending) {
+				if (shard.pending) await shard.pending;
+				return this.gitShard(conn);
+			}
+			try {
+				await shard.pending;
+			} catch {
+				// A failed stale fetch must not block the fresh load below.
+			}
+			shard = this.gitShard(conn);
+		} else if (shard.loaded && shard.loadedEpoch === shard.epoch && !force) {
+			return shard;
+		}
+		const scope = this.scopeOf(conn);
+		for (;;) {
+			shard = this.gitShard(conn);
+			const seen = shard.epoch;
+			shard.loading = true;
+			shard.error = null;
+			shard = this.publishGitShard(conn, shard);
+			const outcome: {
+				files: GitFile[] | null;
+				meta: RepoMeta | null;
+				counts: StatusCounts | null;
+				metaError: string | null;
+			} = { files: null, meta: null, counts: null, metaError: null };
+			const pending: Promise<void> = Promise.all([
+				listFiles(scope.directory).then(
+					(rows) => {
+						outcome.files = rows;
+					},
+					() => {
+						outcome.files = null;
+					},
+				),
+				getMeta(scope.directory).then(
+					(row) => {
+						outcome.meta = row;
+					},
+					(e) => {
+						outcome.metaError = e instanceof Error ? e.message : String(e);
+					},
+				),
+				getStatus(scope.directory).then(
+					(row) => {
+						outcome.counts = row;
+					},
+					() => {
+						outcome.counts = null;
+					},
+				),
+			]).then(() => undefined);
+			shard.pending = pending;
+			await pending;
+			shard = this.gitShard(conn);
+			if (shard.pending === pending) {
+				shard.pending = null;
+				shard.loading = false;
+			}
+			if (shard.epoch !== seen) continue;
+			this.clearGitBadges(conn);
+			if (outcome.files === null) {
+				shard.meta = null;
+				shard.counts = null;
+				shard.files = null;
+			} else {
+				shard.meta = outcome.meta;
+				shard.counts = outcome.counts;
+				shard.files = outcome.files;
+				for (const file of outcome.files) {
+					const level = badgeForFile(file);
+					if (level) this.gitBadges.set(connKeyOf(conn, file.path), level);
+				}
+			}
+			shard.error = outcome.metaError;
+			shard.loaded = true;
+			shard.loadedEpoch = seen;
+			shard.version += 1;
+			if (outcome.meta?.root) this.rootByConn.set(conn, outcome.meta.root);
+			return this.publishGitShard(conn, shard);
+		}
+	}
+
+	/**
+	 * Load the history half of one shard (branches and the first commit
+	 * page) when its epoch moved. Publishing resets the pagination window
+	 * and clears the per-commit file cache; appends never reset it.
+	 */
+	async ensureGitHistory(conn?: IdeConn, force = false): Promise<IdeGitHistory> {
+		const resolved = this.resolveConn(conn);
+		this.watchGit(resolved);
+		let shard = this.gitShard(resolved);
+		let history = shard.history;
+		if (history.pending) {
+			if (!force) {
+				await history.pending;
+				return this.gitShard(resolved).history;
+			}
+			try {
+				await history.pending;
+			} catch {
+				// A failed stale fetch must not block the fresh load below.
+			}
+			shard = this.gitShard(resolved);
+			history = shard.history;
+		}
+		if (history.loaded && history.loadedEpoch === history.epoch && !force) return history;
+		const scope = this.scopeOf(resolved);
+		for (;;) {
+			shard = this.gitShard(resolved);
+			history = shard.history;
+			const seen = history.epoch;
+			history.loading = true;
+			const outcome: { branches: BranchEntry[]; commits: CommitEntry[] } = {
+				branches: [],
+				commits: [],
+			};
+			const pending: Promise<void> = Promise.all([
+				listBranches(scope.directory).then(
+					(rows) => {
+						outcome.branches = rows;
+					},
+					() => {
+						outcome.branches = [];
+					},
+				),
+				listCommits({ limit: GIT_COMMIT_PAGE }, scope.directory).then(
+					(rows) => {
+						outcome.commits = rows;
+					},
+					() => {
+						outcome.commits = [];
+					},
+				),
+			]).then(() => undefined);
+			history.pending = pending;
+			shard = this.publishGitShard(resolved, shard);
+			await pending;
+			shard = this.gitShard(resolved);
+			history = shard.history;
+			if (history.pending === pending) {
+				history.pending = null;
+				history.loading = false;
+			}
+			if (history.epoch !== seen) continue;
+			history.branches = outcome.branches;
+			history.commits = outcome.commits;
+			history.hasMore = outcome.commits.length >= GIT_COMMIT_PAGE;
+			history.loaded = true;
+			history.loadedEpoch = seen;
+			history.filesByCommit = {};
+			return this.publishGitShard(resolved, shard).history;
+		}
+	}
+
+	/** Append the next commit page. Returns an error message on failure;
+	 * an invalidation landing mid-append discards the page. */
+	async loadMoreGitCommits(conn?: IdeConn): Promise<string | null> {
+		const resolved = this.resolveConn(conn);
+		let shard = this.gitShard(resolved);
+		const history = shard.history;
+		if (!history.loaded || history.loadingMore || !history.hasMore) return null;
+		const seen = history.epoch;
+		const offset = history.commits.length;
+		history.loadingMore = true;
+		shard = this.publishGitShard(resolved, shard);
+		try {
+			const more = await listCommits(
+				{ limit: GIT_COMMIT_PAGE, offset },
+				this.scopeOf(resolved).directory,
+			);
+			shard = this.gitShard(resolved);
+			if (shard.history.epoch === seen) {
+				shard.history.commits = [...shard.history.commits, ...more];
+				shard.history.hasMore = more.length >= GIT_COMMIT_PAGE;
+			}
+			return null;
+		} catch (e) {
+			return e instanceof Error ? e.message : String(e);
+		} finally {
+			shard = this.gitShard(resolved);
+			shard.history.loadingMore = false;
+			this.publishGitShard(resolved, shard);
+		}
+	}
+
+	/** Files of one commit, cached in its connection shard. Commit ids are
+	 * immutable, so a cached entry never needs epoch checks. Throws on
+	 * fetch failure so callers can surface the error. */
+	async gitCommitFiles(conn: IdeConn, commit: string): Promise<CommitFileEntry[]> {
+		const resolved = this.resolveConn(conn);
+		const cached = this.gitShard(resolved).history.filesByCommit[commit];
+		if (cached) return cached;
+		const rows = await getCommitFiles(commit, this.scopeOf(resolved).directory);
+		const shard = this.gitShard(resolved);
+		shard.history.filesByCommit = { ...shard.history.filesByCommit, [commit]: rows };
+		this.publishGitShard(resolved, shard);
+		return rows;
 	}
 
 	/** Record Monaco marker counts for one file. Zero counts clear the entry. */

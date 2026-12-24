@@ -10,7 +10,6 @@
 	import { connKeyOf, ide, type IdeConn } from '#lib/stores/ide.svelte';
 	import { ptyStoreFor } from '#lib/stores/pty-session.svelte';
 	import { createFsEntry, downloadFsBlob, readFsRaw, renameFsEntry } from '#lib/services/fs';
-	import { getMeta } from '#lib/services/git';
 	import { deletePaths, parentOf, pasteClipboard, uploadFiles } from '#lib/ide/clipboard';
 	import { t } from '#lib/i18n';
 	import { buildIdeUrl } from '#lib/utils/ide-url';
@@ -142,29 +141,20 @@
 		for (const conn of sections) {
 			expanded.add(keyOf(conn, ''));
 			void ide.loadDir(conn, '');
-			if (!ide.rootFor(conn)) {
-				void getMeta(ide.directoryOf(conn))
-					.then((meta) => ide.setRoot(meta.root, conn))
-					.catch(() => {});
-			}
+			void ide.ensureGitSnapshot(conn);
 		}
-		void ide.refreshGitStatus();
 		const offConnections = onConnectionsChange(() => {
 			refreshSections();
 			for (const conn of sections) {
 				if (!expanded.has(keyOf(conn, ''))) expanded.add(keyOf(conn, ''));
 				void ide.loadDir(conn, '');
-				if (!ide.rootFor(conn)) {
-					void getMeta(ide.directoryOf(conn))
-						.then((meta) => ide.setRoot(meta.root, conn))
-						.catch(() => {});
-				}
+				void ide.ensureGitSnapshot(conn);
 			}
 		});
 		const offDirectory = onDirectoryChange(() => {
 			refreshSections();
 			void ide.loadDir(undefined, '', true);
-			void ide.refreshGitStatus();
+			void ide.ensureGitSnapshot();
 		});
 		return () => {
 			offConnections();
@@ -356,7 +346,7 @@
 			ide.invalidateDir(draft.conn, draft.parent);
 			invalidateFsTreeIndex();
 			await ide.loadDir(draft.conn, draft.parent, true);
-			void ide.refreshGitStatus(draft.conn);
+			ide.invalidateGit(draft.conn, [target]);
 			if (!draft.isDir) await ide.openFile(target, false, null, null, draft.conn);
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
@@ -389,8 +379,7 @@
 			// guarded reload would never run and the tree would keep the old name.
 			await ide.loadDir(conn, base, true);
 			if (targetBase !== base) await ide.loadDir(conn, targetBase, true);
-			void ide.refreshGitStatus(conn);
-			ide.bumpGitRefresh();
+			ide.invalidateGit(conn, [path, target]);
 			ide.retargetPath(path, target, conn);
 			ide.setSelection([target], conn);
 			ide.anchorPath = target;
@@ -642,7 +631,7 @@
 			else if (id === 'paste') void doPaste(conn, '');
 			else if (id === 'refresh') {
 				void ide.loadDir(conn, '', true);
-				void ide.refreshGitStatus(conn);
+				void ide.refreshGit(conn);
 			}
 			return;
 		}
@@ -1052,7 +1041,7 @@
 							variant="ghost"
 							onclick={() => {
 								void ide.loadDir(conn, '', true);
-								void ide.refreshGitStatus(conn);
+								void ide.refreshGit(conn);
 							}}
 						/>
 					</div>

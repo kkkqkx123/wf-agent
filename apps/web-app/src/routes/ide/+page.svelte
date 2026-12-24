@@ -22,9 +22,10 @@
 	import IdeProblemsPanel from '#lib/components/domain/ide/IdeProblemsPanel.svelte';
 	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
 	import IdeQuickOpen from '#lib/components/domain/ide/IdeQuickOpen.svelte';
-	import { ide, type IdeConn, connKeyOf } from '#lib/stores/ide.svelte';
+	import { ide, type IdeConn, connKeyOf, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import { getMeta, getDiff } from '#lib/services/git';
+	import { getDiff } from '#lib/services/git';
+	import { onConnectionsChange, onDirectoryChange } from '#lib/api/client';
 	import { statFs, readFsRaw, downloadFsBlob } from '#lib/services/fs';
 	import { parentOf, pasteClipboard, selectAllLoaded, uploadFiles } from '#lib/ide/clipboard';
 	import { diffToLineMap, type GutterMark } from '#lib/ide/git-diff-lines';
@@ -61,11 +62,26 @@
 			loadError = null;
 		}
 		try {
-			const meta = await getMeta();
-			ide.setRoot(meta.root);
+			const shard = await ide.ensureGitSnapshot();
+			if (!shard.meta) {
+				const message = shard.error ?? t('page.ide.noRepoTitle');
+				const noRepoHint =
+					message.includes('no payload') ||
+					message.includes('user-git') ||
+					message.includes('workspace');
+				if (background) {
+					toasts.error(t('page.ide.title'), message);
+					return;
+				}
+				if (noRepoHint) {
+					noRepo = true;
+				} else {
+					loadError = message;
+				}
+				return;
+			}
 			noRepo = false;
 			await ide.loadDir(undefined, '', true);
-			void ide.refreshGitStatus();
 			const requested = parseIdeQuery(page.url.searchParams);
 			if (requested) {
 				lastQueryKey = `${requested.conn ?? ''}:${requested.path}:${requested.line ?? ''}:${requested.col ?? ''}`;
@@ -114,6 +130,18 @@
 		} else {
 			window.setTimeout(() => preloadIdeEditor(), 1500);
 		}
+		// Subscribe every open connection for the page lifetime so external
+		// git changes invalidate only the matching shard.
+		const watchAll = (): void => {
+			for (const conn of ide.connectionDirs()) ide.watchGit(conn);
+		};
+		watchAll();
+		const offConnections = onConnectionsChange(() => watchAll());
+		const offDirectory = onDirectoryChange(() => watchAll());
+		return () => {
+			offConnections();
+			offDirectory();
+		};
 	});
 
 	function editingFocused(): boolean {
@@ -134,7 +162,7 @@
 	function refreshTree(): void {
 		const conn = ide.active()?.conn;
 		void ide.loadDir(conn, '', true);
-		void ide.refreshGitStatus(conn);
+		void ide.refreshGit(conn);
 	}
 
 	function clipboardTargets(): { paths: string[]; conn: IdeConn | undefined } {
@@ -157,7 +185,12 @@
 		return { dir: active ? parentOf(active.path) : '', conn: active?.conn };
 	}
 
+	let gutterSeq = 0;
+	let lastGutterKey = '';
+	let lastGutterVersion = -1;
+
 	async function refreshActiveDiff(): Promise<void> {
+		const seq = ++gutterSeq;
 		const active = ide.active();
 		const path = active?.path;
 		if (!path || !active) {
@@ -169,6 +202,7 @@
 		}
 		try {
 			const diffs = await getDiff(path, active.conn);
+			if (seq !== gutterSeq) return;
 			const map = diffToLineMap(diffs);
 			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
 			gutterMarks = map.marks;
@@ -176,6 +210,7 @@
 			diffOverflow = map.overflow;
 			changeIndex = map.changeLines.length > 0 ? 0 : -1;
 		} catch {
+			if (seq !== gutterSeq) return;
 			if (ide.activeKey !== connKeyOf(active.conn, path)) return;
 			gutterMarks = [];
 			changeLines = [];
@@ -184,10 +219,34 @@
 		}
 	}
 
+	// Gutter marks reload only when the active file's own connection shard
+	// published a change touching this path.
 	$effect(() => {
 		void ide.activePath;
-		void ide.gitRefreshSeq;
+		const active = ide.active();
+		const path = active?.path ?? null;
+		const conn = active?.conn ?? '';
+		const key = path ? connKeyOf(conn, path) : '';
+		const version = path ? ide.gitVersion(conn) : -1;
+		const changedPaths = path ? ide.gitChangedPaths(conn) : [];
+		if (key !== lastGutterKey) {
+			lastGutterKey = key;
+			lastGutterVersion = -1;
+		}
+		if (path && version === lastGutterVersion) return;
+		if (path && lastGutterVersion !== -1 && !gitChangeAffectsPath(changedPaths, path)) {
+			lastGutterVersion = version;
+			return;
+		}
+		lastGutterVersion = version;
 		void refreshActiveDiff();
+	});
+
+	// Tabs and diff tabs can reference connections outside the open set;
+	// watch those too for the page lifetime.
+	$effect(() => {
+		for (const tab of ide.tabs) ide.watchGit(tab.conn);
+		for (const diff of ide.diffs) ide.watchGit(diff.conn);
 	});
 
 	function stepChange(direction: 1 | -1): void {
@@ -260,20 +319,11 @@
 			saveFile: () => {
 				const current = ide.active();
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path, false, current.conn).then((ok) => {
-						if (ok) {
-							void ide.refreshGitStatus(current.conn);
-							ide.bumpGitRefresh();
-						}
-					});
+					void ide.saveFile(current.path, false, current.conn);
 				}
 			},
 			saveAll: () => {
-				const current = ide.active();
-				void ide.saveAll().then(() => {
-					void ide.refreshGitStatus(current?.conn);
-					ide.bumpGitRefresh();
-				});
+				void ide.saveAll();
 			},
 			closeTab: () => {
 				const current = ide.active();
@@ -387,19 +437,11 @@
 				break;
 			case 'saveFile':
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path, false, current.conn).then((ok) => {
-						if (ok) {
-							void ide.refreshGitStatus(current.conn);
-							ide.bumpGitRefresh();
-						}
-					});
+					void ide.saveFile(current.path, false, current.conn);
 				}
 				break;
 			case 'saveAll':
-				void ide.saveAll().then(() => {
-					void ide.refreshGitStatus(current?.conn);
-					ide.bumpGitRefresh();
-				});
+				void ide.saveAll();
 				break;
 			case 'reveal':
 				if (current) ide.requestReveal(current.path, current.conn);
@@ -521,11 +563,7 @@
 		if (!pending) return;
 		if (save) {
 			void ide.saveFile(pending.path, false, pending.conn).then((ok) => {
-				if (ok) {
-					ide.forceClose(pending.path, pending.conn);
-					void ide.refreshGitStatus(pending.conn);
-					ide.bumpGitRefresh();
-				}
+				if (ok) ide.forceClose(pending.path, pending.conn);
 			});
 		} else {
 			ide.forceClose(pending.path, pending.conn);

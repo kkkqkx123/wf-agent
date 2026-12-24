@@ -123,6 +123,7 @@ export interface RegistryEntry {
 	params: string[];
 	available: boolean;
 	reason: string | null;
+	needsConfirm: boolean;
 }
 
 export interface Fingerprint {
@@ -414,8 +415,16 @@ export async function getRegistry(directory?: string): Promise<RegistryEntry[]> 
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/registry', { ...directoryHeaders(directory) }),
 	);
-	const rows = requireData(data, 'Git registry') as RegistryEntry[];
-	return Array.isArray(rows) ? rows : [];
+	const rows = requireData(data, 'Git registry') as Array<Record<string, unknown>>;
+	if (!Array.isArray(rows)) return [];
+	return rows.map((row) => ({
+		id: String(row.id ?? ''),
+		danger: String(row.danger ?? ''),
+		params: Array.isArray(row.params) ? (row.params as string[]) : [],
+		available: Boolean(row.available),
+		reason: (row.reason as string | null) ?? null,
+		needsConfirm: Boolean(row.needs_confirm ?? row.needsConfirm),
+	}));
 }
 
 export async function getFingerprint(directory?: string): Promise<Fingerprint> {

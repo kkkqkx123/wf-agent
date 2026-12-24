@@ -12,6 +12,13 @@ export interface TokenResult {
 /** Actions that only touch client view state; they never reach the server. */
 export const CLIENT_ONLY_ACTIONS: ReadonlySet<string> = new Set(['focus']);
 
+/** Actions that must pass an explicit confirm dialog. The client echoes
+ * the exact target, so the server-side exact-match check still holds without
+ * asking the user to retype it. */
+export const CONFIRM_DANGERS: ReadonlySet<string> = new Set(['destructive', 'history_rewrite']);
+/** Actions that additionally require typing the exact target. */
+export const GUARDED_DANGERS: ReadonlySet<string> = new Set(['history_rewrite']);
+
 /**
  * Confirmation token the server expects for guarded actions: the client must
  * echo the exact target the backend will compare against.

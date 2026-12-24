@@ -72,8 +72,9 @@ pub use compaction::{
     unregister_compaction_engine, validate_replacement, CompactionCall, CompactionEngine,
     CompactionEngineError, CompactionEngineFactory, CompactionEngineResult, CompactionOutcome,
     EngineCapabilities, ManualRequest, NoopProgressSink, ProgressSink, Replacement, ShrinkProof,
-    TracingProgressSink, ViewPlan, BUILTIN_ENGINE_NAME, ENGINE_API_VERSION,
+    TracingProgressSink, ViewPlan, BUILTIN_ENGINE_NAME, ECONOMIC_ENGINE_NAME, ENGINE_API_VERSION,
 };
+pub use compaction::{EconomicAssessment, EconomicEngine, EconomicPolicy};
 pub use compaction::{
     build_plan, builtin_compaction_limits, compaction_ratios_valid, compaction_strategy_name,
     context_budget_from_profile, context_budget_from_window,

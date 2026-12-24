@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use dashmap::DashMap;
 
 use super::builtin::BuiltinEngine;
+use super::economic::{EconomicEngine, EconomicPolicy, ECONOMIC_ENGINE_NAME};
 use super::engine::{
     CompactionEngine, CompactionEngineFactory, BUILTIN_ENGINE_NAME, ENGINE_API_VERSION,
 };
@@ -54,7 +55,10 @@ pub fn unregister_compaction_engine(name: &str) -> bool {
 /// Whether a name resolves to an engine (built-in or registered factory).
 pub fn has_compaction_engine(name: &str) -> bool {
     let trimmed = name.trim();
-    trimmed.is_empty() || trimmed == BUILTIN_ENGINE_NAME || factories().contains_key(trimmed)
+    trimmed.is_empty()
+        || trimmed == BUILTIN_ENGINE_NAME
+        || trimmed == ECONOMIC_ENGINE_NAME
+        || factories().contains_key(trimmed)
 }
 
 /// Build a fresh engine instance for a name. Unknown names return `None` so
@@ -63,6 +67,11 @@ pub fn build_compaction_engine(name: &str) -> Option<Arc<dyn CompactionEngine>> 
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed == BUILTIN_ENGINE_NAME {
         return Some(Arc::new(BuiltinEngine));
+    }
+    if trimmed == ECONOMIC_ENGINE_NAME {
+        return Some(Arc::new(EconomicEngine::new(EconomicPolicy::from_config(
+            &serde_json::Value::Null,
+        ))));
     }
     factories()
         .get(trimmed)
@@ -79,6 +88,11 @@ pub fn build_compaction_engine_with_config(
     if trimmed.is_empty() || trimmed == BUILTIN_ENGINE_NAME {
         return Some(Arc::new(BuiltinEngine));
     }
+    if trimmed == ECONOMIC_ENGINE_NAME {
+        return Some(Arc::new(EconomicEngine::new(EconomicPolicy::from_config(
+            &config,
+        ))));
+    }
     factories()
         .get(trimmed)
         .and_then(|factory| factory.build(config).ok())
@@ -87,7 +101,10 @@ pub fn build_compaction_engine_with_config(
 /// Snapshot of all registered engine names, including the built-in. Useful
 /// for startup validation diagnostics and settings surfaces.
 pub fn registered_compaction_engines() -> Vec<String> {
-    let mut names = vec![BUILTIN_ENGINE_NAME.to_string()];
+    let mut names = vec![
+        BUILTIN_ENGINE_NAME.to_string(),
+        ECONOMIC_ENGINE_NAME.to_string(),
+    ];
     names.extend(factories().iter().map(|entry| entry.key().clone()));
     names.sort();
     names
@@ -179,6 +196,20 @@ mod tests {
         let engine = build_compaction_engine("builtin").expect("builtin resolves");
         assert_eq!(engine.name(), BUILTIN_ENGINE_NAME);
         assert!(build_compaction_engine("").is_some());
+    }
+
+    #[test]
+    fn economic_engine_resolves_by_name_and_is_listed() {
+        let engine =
+            build_compaction_engine(ECONOMIC_ENGINE_NAME).expect("economic engine resolves");
+        assert_eq!(engine.name(), ECONOMIC_ENGINE_NAME);
+        assert!(has_compaction_engine(ECONOMIC_ENGINE_NAME));
+        assert!(registered_compaction_engines()
+            .iter()
+            .any(|name| name == ECONOMIC_ENGINE_NAME));
+        // The builtin engine stays the default and is untouched.
+        let builtin = build_compaction_engine("builtin").expect("builtin resolves");
+        assert_eq!(builtin.name(), "builtin");
     }
 
     #[test]

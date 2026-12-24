@@ -2,6 +2,7 @@ pub mod blocks;
 pub mod budget;
 pub mod builtin;
 pub mod decision;
+pub mod economic;
 pub mod engine;
 pub mod plan;
 pub mod registry;
@@ -26,6 +27,7 @@ pub use decision::{
     decide_compaction, CompactionDecision, REASON_ALL_BLOCKS_SMALL, REASON_HARD_LIMIT,
     REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH,
 };
+pub use economic::{EconomicAssessment, EconomicEngine, EconomicPolicy, ECONOMIC_ENGINE_NAME};
 pub use engine::{
     recompute_shrink_proof, validate_replacement, CompactionCall, CompactionEngine,
     CompactionEngineError, CompactionEngineFactory, CompactionEngineResult, CompactionOutcome,

@@ -57,3 +57,14 @@ tool_distill = true                   # distill tool output before it enters his
 plan_max_items = 8                  # summary-chain calls per compaction round at most
 # summary_call_budget_tokens = 16000 # one summary call budget; unset derives from the model window
 file_dedup = true                     # deduplicate file reads by content hash
+
+# Optional compaction engine selector for A/B evaluation. Left unset (or
+# `builtin`) the threshold-driven native engine runs unchanged. Set to
+# `economic` to add an expected-value gate: in the non-urgent band between the
+# compact line and the hard line the engine compacts only when the reclaim pays
+# back its cache-equivalent cost (fixed compaction cost + expected re-read),
+# while the hard-window valve still always compacts so the window never
+# overflows. `engine_config` is opaque to the host and parsed by the engine.
+# engine = "economic"
+# engine_config = { price_rates = [3.0, 0.3, 15.0], cache_write_multiplier = 1.0, lambda = 1.0, active_work_hysteresis = 2.0, reuse_tau_steps = 10.0, summary_ratio = 0.08, compact_out_tokens = 1000.0, offload_q = 0.1, min_payback_calls = 20, payback_tau_mult = 3.0 }
+# Additional engine_config keys: pricing_cliff_tokens = 200000 (optional tiered-pricing cliff; crossing below it forces a beneficial compaction).

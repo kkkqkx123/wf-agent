@@ -14,8 +14,7 @@ pub static CALL_EXTERNAL_AGENT: ToolDefinition = ToolDefinition {
     create_checkpoint: None,
     category: "agent",
     tags: &["call", "acp", "external"],
-    description:
-        "Delegate one prompt turn to a configured external ACP agent (for example a locally installed coding agent speaking the Agent Client Protocol). The external agent runs its own model, tools and loop; this host observes its streamed text, tool calls and usage, answers its permission/file/terminal requests under local policy, and returns the folded result plus the ACP session id for continuation. Cancelling the caller cancels the external turn.",
+    description: "Delegate one prompt turn to a configured external ACP agent (for example a locally installed coding agent speaking the Agent Client Protocol). The external agent runs its own model, tools and loop; this host observes its streamed text, tool calls and usage, answers its permission/file/terminal requests under local policy, and returns the folded result plus the ACP session id for continuation. Cancelling the caller cancels the external turn.",
     parameters: &[
         ToolParameter {
             name: "agent",
@@ -77,7 +76,7 @@ pub static CALL_EXTERNAL_AGENT: ToolDefinition = ToolDefinition {
             name: "wait",
             r#type: "boolean",
             required: false,
-            description: "Whether to wait for the external turn to complete",
+            description: "Whether to wait for the external turn to complete; false dispatches detached and returns a background_id to poll with external_agent_result",
             default_json: Some("true"),
             constraints: None,
         },

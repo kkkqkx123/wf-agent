@@ -69,6 +69,9 @@ impl Runtime {
             if let Some(manager) = &self.acp_manager {
                 ctx = ctx.with_acp_manager(manager.clone());
             }
+            if let Some(path) = &self.acp_settings_write_path {
+                ctx = ctx.with_acp_settings_write_path(path.clone());
+            }
             // Apply the host default tool approval config: when enabled,
             // executions launched through this context route every tool call
             // through the persisted interaction flow (the library default

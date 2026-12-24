@@ -1,11 +1,13 @@
 //! External ACP agent routes: configured-agent listing with passive
-//! status, explicit initialize-only probing, and direct one-turn prompts.
-//! Listing never starts a connection; probing starts and tears down one
-//! initialize-only connection without creating a session.
+//! status, explicit initialize-only probing, authentication, settings
+//! entry editing with hot reload, and direct sessions (create, turn,
+//! read, delete) against external agents. Listing never starts a
+//! connection; probing starts and tears down one initialize-only
+//! connection without creating a session.
 
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -16,14 +18,26 @@ use crate::extract::IdPath;
 use crate::router::ApiState;
 
 #[derive(Debug, Deserialize, ToSchema)]
-pub(crate) struct AcpPromptBody {
-    pub prompt: String,
+pub(crate) struct AcpAuthenticateBody {
+    pub method_id: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct AcpCreateSessionBody {
+    pub agent_id: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
     pub load_session: bool,
     #[serde(default)]
-    pub cwd: Option<String>,
+    pub system_prompt: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct AcpDirectTurnBody {
+    pub prompt: String,
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
@@ -31,15 +45,26 @@ pub(crate) struct AcpPromptBody {
     /// Turn wall-clock bound in milliseconds.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
-    #[serde(default)]
-    pub system_prompt: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
-        .route("/acp/agents", get(handle_list_agents))
-        .route("/acp/agents/{id}/probe", post(handle_probe_agent))
-        .route("/acp/agents/{id}/prompt", post(handle_prompt_agent))
+        .route("/acp/agents", get(handle_list_acp_agents))
+        .route("/acp/agents/{id}/probe", post(handle_probe_acp_agent))
+        .route(
+            "/acp/agents/{id}/authenticate",
+            post(handle_authenticate_acp_agent),
+        )
+        .route(
+            "/acp/agents/{id}",
+            put(handle_upsert_acp_agent).delete(handle_delete_acp_agent),
+        )
+        .route("/acp/sessions", post(handle_create_acp_session))
+        .route(
+            "/acp/sessions/{id}",
+            get(handle_get_acp_session).delete(handle_delete_acp_session),
+        )
+        .route("/acp/sessions/{id}/turns", post(handle_acp_direct_turn))
 }
 
 /// Replace secret-bearing config values (stdio `env` entries and remote
@@ -69,6 +94,20 @@ fn scrub_acp_config_secrets(value: &mut serde_json::Value) {
     }
 }
 
+fn agent_info_value(info: &wf_api::AcpAgentInfo) -> serde_json::Value {
+    // Listing must never return operator secrets from the local
+    // settings file: stdio env values and remote headers are scrubbed
+    // before the config leaves the server.
+    let mut config = serde_json::to_value(&info.config).unwrap_or(serde_json::Value::Null);
+    scrub_acp_config_secrets(&mut config);
+    serde_json::json!({
+        "agent_id": info.agent_id,
+        "status": info.status,
+        "config": config,
+        "snapshot": info.snapshot,
+    })
+}
+
 fn api_error(message: impl Into<String>) -> axum::response::Response {
     error_response(wf_api::ApiError::Validation(message.into()))
 }
@@ -83,22 +122,10 @@ fn api_error(message: impl Into<String>) -> axum::response::Response {
     ),
     security(("api_key" = []))
 )]
-pub(crate) async fn handle_list_agents(State(state): State<ApiState>) -> impl IntoResponse {
+pub(crate) async fn handle_list_acp_agents(State(state): State<ApiState>) -> impl IntoResponse {
     let agents: Vec<serde_json::Value> = wf_api::acp_agents(&state.ctx)
-        .into_iter()
-        .map(|info| {
-            // Listing must never return operator secrets from the local
-            // settings file: stdio env values and remote headers are
-            // scrubbed before the config leaves the server.
-            let mut config = serde_json::to_value(&info.config).unwrap_or(serde_json::Value::Null);
-            scrub_acp_config_secrets(&mut config);
-            serde_json::json!({
-                "agent_id": info.agent_id,
-                "status": info.status,
-                "config": config,
-                "snapshot": info.snapshot,
-            })
-        })
+        .iter()
+        .map(agent_info_value)
         .collect();
     ok(agents).into_response()
 }
@@ -114,7 +141,7 @@ pub(crate) async fn handle_list_agents(State(state): State<ApiState>) -> impl In
     ),
     security(("api_key" = []))
 )]
-pub(crate) async fn handle_probe_agent(
+pub(crate) async fn handle_probe_acp_agent(
     State(state): State<ApiState>,
     Path(IdPath { id }): Path<IdPath>,
 ) -> impl IntoResponse {
@@ -129,20 +156,173 @@ pub(crate) async fn handle_probe_agent(
 
 #[utoipa::path(
     post,
-    path = "/api/v1/acp/agents/{id}/prompt",
+    path = "/api/v1/acp/agents/{id}/authenticate",
     tag = "acp",
     params(IdPath),
-    request_body = AcpPromptBody,
+    request_body = AcpAuthenticateBody,
+    responses(
+        (status = 200, description = "Refreshed negotiation snapshot", body = serde_json::Value),
+        (status = 400, description = "Authentication failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_authenticate_acp_agent(
+    State(state): State<ApiState>,
+    Path(IdPath { id }): Path<IdPath>,
+    Json(body): Json<AcpAuthenticateBody>,
+) -> impl IntoResponse {
+    match wf_api::acp_authenticate(&state.ctx, &id, &body.method_id).await {
+        Ok(snapshot) => {
+            let value = serde_json::to_value(snapshot).unwrap_or(serde_json::Value::Null);
+            ok(value).into_response()
+        }
+        Err(message) => api_error(message),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/agents/{id}",
+    tag = "acp",
+    params(IdPath),
+    request_body = serde_json::Value,
+    responses(
+        (status = 200, description = "Registered agent entry", body = serde_json::Value),
+        (status = 400, description = "Invalid agent entry", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_upsert_acp_agent(
+    State(state): State<ApiState>,
+    Path(IdPath { id }): Path<IdPath>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let config: wf_types::tool::acp_connection::AcpAgentConfig = match serde_json::from_value(body)
+    {
+        Ok(config) => config,
+        Err(error) => {
+            return api_error(format!("invalid ACP agent config: {error}"));
+        }
+    };
+    match wf_api::acp_upsert_agent(&state.ctx, &id, config).await {
+        Ok(info) => ok(agent_info_value(&info)).into_response(),
+        Err(message) => api_error(message),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/agents/{id}",
+    tag = "acp",
+    params(IdPath),
+    responses(
+        (status = 200, description = "Deleted agent entry", body = serde_json::Value),
+        (status = 400, description = "Delete failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_delete_acp_agent(
+    State(state): State<ApiState>,
+    Path(IdPath { id }): Path<IdPath>,
+) -> impl IntoResponse {
+    match wf_api::acp_delete_agent(&state.ctx, &id).await {
+        Ok(()) => ok(serde_json::json!({"deleted": id})).into_response(),
+        Err(message) => api_error(message),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions",
+    tag = "acp",
+    request_body = AcpCreateSessionBody,
+    responses(
+        (status = 200, description = "Created direct session", body = serde_json::Value),
+        (status = 400, description = "Create failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_create_acp_session(
+    State(state): State<ApiState>,
+    Json(body): Json<AcpCreateSessionBody>,
+) -> impl IntoResponse {
+    match wf_api::acp_create_direct_session(
+        &state.ctx,
+        &body.agent_id,
+        body.cwd.map(std::path::PathBuf::from),
+        body.session_id,
+        body.load_session,
+        body.system_prompt,
+    )
+    .await
+    {
+        Ok(info) => {
+            let value = serde_json::to_value(info).unwrap_or(serde_json::Value::Null);
+            ok(value).into_response()
+        }
+        Err(message) => api_error(message),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}",
+    tag = "acp",
+    params(IdPath),
+    responses(
+        (status = 200, description = "Direct session with history", body = serde_json::Value),
+        (status = 400, description = "Session not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_get_acp_session(
+    State(state): State<ApiState>,
+    Path(IdPath { id }): Path<IdPath>,
+) -> impl IntoResponse {
+    match wf_api::acp_direct_session(&state.ctx, &id).await {
+        Ok(info) => {
+            let value = serde_json::to_value(info).unwrap_or(serde_json::Value::Null);
+            ok(value).into_response()
+        }
+        Err(message) => api_error(message),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/sessions/{id}",
+    tag = "acp",
+    params(IdPath),
+    responses(
+        (status = 200, description = "Deleted direct session", body = serde_json::Value),
+        (status = 400, description = "Delete failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_delete_acp_session(
+    State(state): State<ApiState>,
+    Path(IdPath { id }): Path<IdPath>,
+) -> impl IntoResponse {
+    let deleted = wf_api::acp_delete_direct_session(&state.ctx, &id).await;
+    ok(serde_json::json!({"deleted": deleted, "session_id": id})).into_response()
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/turns",
+    tag = "acp",
+    params(IdPath),
+    request_body = AcpDirectTurnBody,
     responses(
         (status = 200, description = "Prompt turn outcome", body = serde_json::Value),
         (status = 400, description = "Prompt failed", body = crate::envelope::ErrorResponse),
     ),
     security(("api_key" = []))
 )]
-pub(crate) async fn handle_prompt_agent(
+pub(crate) async fn handle_acp_direct_turn(
     State(state): State<ApiState>,
     Path(IdPath { id }): Path<IdPath>,
-    Json(body): Json<AcpPromptBody>,
+    Json(body): Json<AcpDirectTurnBody>,
 ) -> impl IntoResponse {
     let config_options = match body.config_options {
         Some(values) => {
@@ -152,8 +332,8 @@ pub(crate) async fn handle_prompt_agent(
                     serde_json::Value::Bool(flag) => {
                         wf_types::tool::acp_connection::AcpConfigValue::Bool(flag)
                     }
-                    serde_json::Value::String(id) => {
-                        wf_types::tool::acp_connection::AcpConfigValue::Id(id)
+                    serde_json::Value::String(option_id) => {
+                        wf_types::tool::acp_connection::AcpConfigValue::Id(option_id)
                     }
                     other => {
                         return api_error(format!(
@@ -167,18 +347,16 @@ pub(crate) async fn handle_prompt_agent(
         }
         None => None,
     };
-    let request = wf_api::AcpDirectPromptRequest {
-        agent_id: id,
-        prompt: body.prompt,
-        session_id: body.session_id,
-        load_session: body.load_session,
-        cwd: body.cwd.map(std::path::PathBuf::from),
-        mode: body.mode,
+    match wf_api::acp_run_direct_turn(
+        &state.ctx,
+        &id,
+        &body.prompt,
+        body.mode,
         config_options,
-        timeout_ms: body.timeout_ms,
-        system_prompt: body.system_prompt,
-    };
-    match wf_api::acp_run_prompt(&state.ctx, request).await {
+        body.timeout_ms,
+    )
+    .await
+    {
         Ok(outcome) => {
             let value = serde_json::to_value(outcome).unwrap_or(serde_json::Value::Null);
             ok(value).into_response()

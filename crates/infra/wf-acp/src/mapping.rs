@@ -1,6 +1,11 @@
 //! Folding of ACP session updates into wf execution stream events and a
 //! per-turn accumulator. Unknown and not-yet-surfaced update variants are
 //! retained raw and forwarded as engine custom events, never dropped.
+//!
+//! Updates enter as a wire-neutral enum (`WireUpdate`) so the fold never
+//! depends on one protocol version's types: the v1 conversion lives in
+//! `wire_from_v1` alone, and a future protocol version converts in its
+//! own function feeding the same fold.
 
 use agent_client_protocol::v1::schema as v1;
 use serde_json::Value;
@@ -164,7 +169,152 @@ fn custom_event(kind: &str, raw: Value) -> ExecutionStreamEvent {
     })
 }
 
-/// Apply one session update to the fold, appending any wf events to `out`.
+/// One tool call start as a wire-neutral value.
+pub(crate) struct WireToolCall {
+    id: String,
+    title: String,
+    name: Option<String>,
+    kind: String,
+    status: String,
+    raw_input: Option<Value>,
+    raw_output: Option<Value>,
+    result_text: String,
+}
+
+/// One tool call patch as a wire-neutral value; a `None` field means
+/// the patch does not touch that aspect of the call.
+pub(crate) struct WireToolCallUpdate {
+    id: String,
+    title: Option<String>,
+    name: Option<String>,
+    kind: Option<String>,
+    status: Option<String>,
+    result_text: Option<String>,
+    raw_input: Option<Value>,
+    raw_output: Option<Value>,
+}
+
+/// Subagent lifecycle state reduced to what the fold reports.
+pub(crate) enum WireSubagentState {
+    Idle { cancelled: bool },
+    Running,
+    Other,
+}
+
+/// Protocol-neutral session update. Every protocol version converts its
+/// native update type into this shape; the fold below is version-blind.
+pub(crate) enum WireUpdate {
+    AgentText(String),
+    ThoughtText(String),
+    UserText(String),
+    ToolCall(WireToolCall),
+    ToolCallUpdate(WireToolCallUpdate),
+    Usage {
+        used: u64,
+        size: u64,
+        cost: Option<f64>,
+    },
+    Subagent {
+        id: String,
+        title: String,
+        state: WireSubagentState,
+    },
+    /// A variant with no dedicated wf event; `kind` names it for the
+    /// custom-event channel and the raw payload rides separately.
+    Other(&'static str),
+}
+
+/// Convert one stable-v1 session update into the neutral shape. This is
+/// the only place the fold layer reads v1 update types.
+fn wire_from_v1(update: &v1::SessionUpdate) -> WireUpdate {
+    use agent_client_protocol::schema::MaybeUndefined;
+
+    match update {
+        v1::SessionUpdate::AgentMessageChunk(chunk) => match content_text(&chunk.content) {
+            Some(text) => WireUpdate::AgentText(text),
+            None => WireUpdate::Other("agent_message_non_text"),
+        },
+        v1::SessionUpdate::AgentThoughtChunk(chunk) => match content_text(&chunk.content) {
+            Some(text) => WireUpdate::ThoughtText(text),
+            None => WireUpdate::Other("agent_thought_non_text"),
+        },
+        v1::SessionUpdate::UserMessageChunk(chunk) => match content_text(&chunk.content) {
+            Some(text) => WireUpdate::UserText(text),
+            None => WireUpdate::Other("user_message_non_text"),
+        },
+        v1::SessionUpdate::ToolCall(call) => WireUpdate::ToolCall(WireToolCall {
+            id: call.tool_call_id.0.to_string(),
+            title: call.title.clone(),
+            name: call.name.clone(),
+            kind: tool_kind_word(&call.kind),
+            status: tool_status_word(&call.status).to_string(),
+            raw_input: call.raw_input.clone(),
+            raw_output: call.raw_output.clone(),
+            result_text: tool_content_text(&call.content),
+        }),
+        v1::SessionUpdate::ToolCallUpdate(update) => {
+            let fields = &update.fields;
+            WireUpdate::ToolCallUpdate(WireToolCallUpdate {
+                id: update.tool_call_id.0.to_string(),
+                title: fields.title.clone(),
+                name: fields.name.clone(),
+                kind: fields.kind.as_ref().map(tool_kind_word),
+                status: fields
+                    .status
+                    .as_ref()
+                    .map(|s| tool_status_word(s).to_string()),
+                result_text: fields
+                    .content
+                    .as_ref()
+                    .map(|content| tool_content_text(content)),
+                raw_input: fields.raw_input.clone(),
+                raw_output: fields.raw_output.clone(),
+            })
+        }
+        v1::SessionUpdate::UsageUpdate(usage) => WireUpdate::Usage {
+            used: usage.used,
+            size: usage.size,
+            cost: usage.cost.as_ref().map(|cost| cost.amount),
+        },
+        v1::SessionUpdate::SubagentUpdate(subagent) => {
+            let id = subagent.session_id.0.to_string();
+            let title = match &subagent.title {
+                MaybeUndefined::Value(title) => title.clone(),
+                _ => id.clone(),
+            };
+            let state = match &subagent.state {
+                MaybeUndefined::Value(state) => match state {
+                    v1::StateUpdate::Idle(idle) => WireSubagentState::Idle {
+                        cancelled: idle.stop_reason.as_ref().is_some_and(|reason| {
+                            format!("{reason:?}").to_lowercase().contains("cancel")
+                        }),
+                    },
+                    v1::StateUpdate::Running(_) => WireSubagentState::Running,
+                    _ => WireSubagentState::Other,
+                },
+                _ => WireSubagentState::Other,
+            };
+            WireUpdate::Subagent { id, title, state }
+        }
+        other => WireUpdate::Other(match other {
+            v1::SessionUpdate::Plan(_) => "plan",
+            v1::SessionUpdate::PlanUpdate(_) => "plan_update",
+            v1::SessionUpdate::PlanRemoved(_) => "plan_removed",
+            v1::SessionUpdate::AvailableCommandsUpdate(_) => "available_commands_update",
+            v1::SessionUpdate::CurrentModeUpdate(_) => "current_mode_update",
+            v1::SessionUpdate::ConfigOptionUpdate(_) => "config_option_update",
+            v1::SessionUpdate::SessionInfoUpdate(_) => "session_info_update",
+            v1::SessionUpdate::Notice(_) => "notice",
+            v1::SessionUpdate::CompactionUpdate(_) => "compaction_update",
+            v1::SessionUpdate::CompactionSummaryChunk(_) => "compaction_summary_chunk",
+            _ => "other",
+        }),
+    }
+}
+
+/// Apply one v1 session update to the fold, appending any wf events to
+/// `out`. The fold consumes the neutral conversion; the raw wire form is
+/// retained for the trace and the custom-event channel.
 pub fn apply_update(
     fold: &mut TurnFold,
     update: &v1::SessionUpdate,
@@ -176,64 +326,48 @@ pub fn apply_update(
     } else {
         fold.raw_updates_truncated = true;
     }
+    apply_wire_update(fold, wire_from_v1(update), raw, out);
+}
 
+/// Apply one neutral update to the fold.
+pub(crate) fn apply_wire_update(
+    fold: &mut TurnFold,
+    update: WireUpdate,
+    raw: Value,
+    out: &mut Vec<ExecutionStreamEvent>,
+) {
     match update {
-        v1::SessionUpdate::AgentMessageChunk(chunk) => {
-            if let Some(text) = content_text(&chunk.content) {
-                fold.text.push_str(&text);
-                out.push(ExecutionStreamEvent::LlmDelta { content: text });
-            }
+        WireUpdate::AgentText(text) => {
+            fold.text.push_str(&text);
+            out.push(ExecutionStreamEvent::LlmDelta { content: text });
         }
-        v1::SessionUpdate::AgentThoughtChunk(chunk) => {
-            if let Some(text) = content_text(&chunk.content) {
-                fold.thought_text.push_str(&text);
-                out.push(ExecutionStreamEvent::ReasoningDelta { content: text });
-            }
+        WireUpdate::ThoughtText(text) => {
+            fold.thought_text.push_str(&text);
+            out.push(ExecutionStreamEvent::ReasoningDelta { content: text });
         }
-        v1::SessionUpdate::UserMessageChunk(chunk) => {
-            if let Some(text) = content_text(&chunk.content) {
-                fold.user_text.push_str(&text);
-            }
+        WireUpdate::UserText(text) => {
+            fold.user_text.push_str(&text);
         }
-        v1::SessionUpdate::ToolCall(call) => {
-            apply_tool_call(fold, call, out);
-        }
-        v1::SessionUpdate::ToolCallUpdate(update) => {
-            apply_tool_call_update(fold, update, out);
-        }
-        v1::SessionUpdate::UsageUpdate(usage) => {
+        WireUpdate::ToolCall(call) => apply_tool_call(fold, call, out),
+        WireUpdate::ToolCallUpdate(update) => apply_tool_call_update(fold, update, out),
+        WireUpdate::Usage { used, size, cost } => {
             // Usage event policy for stable v1: usage_update carries context
             // occupancy and cost only; per-call token counts live behind an
             // unstable feature and are not read here. This layer therefore
             // never fabricates a token-count Usage event; the values stay on
             // the turn fold and in the raw update trace.
             let mut info = fold.usage.clone().unwrap_or_default();
-            info.context_used = Some(usage.used);
-            info.context_size = Some(usage.size);
-            if let Some(cost) = &usage.cost {
-                info.cost = Some(cost.amount);
+            info.context_used = Some(used);
+            info.context_size = Some(size);
+            if let Some(cost) = cost {
+                info.cost = Some(cost);
             }
             fold.usage = Some(info);
         }
-        v1::SessionUpdate::SubagentUpdate(subagent) => {
-            apply_subagent_update(fold, subagent, out);
+        WireUpdate::Subagent { id, title, state } => {
+            apply_subagent_update(fold, id, title, state, out)
         }
-        other => {
-            let kind = match other {
-                v1::SessionUpdate::Plan(_) => "plan",
-                v1::SessionUpdate::PlanUpdate(_) => "plan_update",
-                v1::SessionUpdate::PlanRemoved(_) => "plan_removed",
-                v1::SessionUpdate::AvailableCommandsUpdate(_) => "available_commands_update",
-                v1::SessionUpdate::CurrentModeUpdate(_) => "current_mode_update",
-                v1::SessionUpdate::ConfigOptionUpdate(_) => "config_option_update",
-                v1::SessionUpdate::SessionInfoUpdate(_) => "session_info_update",
-                v1::SessionUpdate::Notice(_) => "notice",
-                v1::SessionUpdate::CompactionUpdate(_) => "compaction_update",
-                v1::SessionUpdate::CompactionSummaryChunk(_) => "compaction_summary_chunk",
-                _ => "other",
-            };
-            out.push(custom_event(kind, raw));
-        }
+        WireUpdate::Other(kind) => out.push(custom_event(kind, raw)),
     }
 }
 
@@ -264,26 +398,25 @@ fn emit_tool_end(fold: &mut TurnFold, info: &AcpToolCallInfo, out: &mut Vec<Exec
     });
 }
 
-fn apply_tool_call(fold: &mut TurnFold, call: &v1::ToolCall, out: &mut Vec<ExecutionStreamEvent>) {
-    let id = call.tool_call_id.0.to_string();
+fn apply_tool_call(fold: &mut TurnFold, call: WireToolCall, out: &mut Vec<ExecutionStreamEvent>) {
     let info = AcpToolCallInfo {
-        tool_call_id: id.clone(),
+        tool_call_id: call.id.clone(),
         title: call.title.clone(),
         name: call.name.clone(),
-        kind: Some(tool_kind_word(&call.kind)),
-        status: tool_status_word(&call.status).to_string(),
+        kind: Some(call.kind.clone()),
+        status: call.status.clone(),
         raw_input: call.raw_input.clone(),
         raw_output: call.raw_output.clone(),
-        result_text: tool_content_text(&call.content),
+        result_text: call.result_text.clone(),
     };
-    if !fold.tools.contains_key(&id) {
-        fold.tool_order.push(id.clone());
+    if !fold.tools.contains_key(&call.id) {
+        fold.tool_order.push(call.id.clone());
         out.push(ExecutionStreamEvent::ToolStart {
-            tool_call_id: id.clone(),
+            tool_call_id: call.id.clone(),
             tool_name: info.name.clone().unwrap_or_else(|| info.title.clone()),
         });
     }
-    fold.tools.insert(id, info.clone());
+    fold.tools.insert(call.id.clone(), info.clone());
     if info.status == "completed" || info.status == "failed" {
         emit_tool_end(fold, &info, out);
     }
@@ -291,20 +424,19 @@ fn apply_tool_call(fold: &mut TurnFold, call: &v1::ToolCall, out: &mut Vec<Execu
 
 fn apply_tool_call_update(
     fold: &mut TurnFold,
-    update: &v1::ToolCallUpdate,
+    update: WireToolCallUpdate,
     out: &mut Vec<ExecutionStreamEvent>,
 ) {
-    let id = update.tool_call_id.0.to_string();
-    let fields = &update.fields;
+    let id = update.id.clone();
     let mut info = fold
         .tools
         .get(&id)
         .cloned()
         .unwrap_or_else(|| AcpToolCallInfo {
             tool_call_id: id.clone(),
-            title: fields.title.clone().unwrap_or_else(|| id.clone()),
-            name: fields.name.clone(),
-            kind: fields.kind.as_ref().map(tool_kind_word),
+            title: update.title.clone().unwrap_or_else(|| id.clone()),
+            name: update.name.clone(),
+            kind: update.kind.clone(),
             status: "pending".to_string(),
             raw_input: None,
             raw_output: None,
@@ -317,26 +449,26 @@ fn apply_tool_call_update(
             tool_name: info.name.clone().unwrap_or_else(|| info.title.clone()),
         });
     }
-    if let Some(kind) = &fields.kind {
-        info.kind = Some(tool_kind_word(kind));
+    if let Some(kind) = &update.kind {
+        info.kind = Some(kind.clone());
     }
-    if let Some(status) = &fields.status {
-        info.status = tool_status_word(status).to_string();
+    if let Some(status) = &update.status {
+        info.status = status.clone();
     }
-    if let Some(title) = &fields.title {
+    if let Some(title) = &update.title {
         info.title = title.clone();
     }
-    if fields.name.is_some() {
-        info.name = fields.name.clone();
+    if let Some(name) = &update.name {
+        info.name = Some(name.clone());
     }
-    if let Some(content) = &fields.content {
-        info.result_text = tool_content_text(content);
+    if let Some(result_text) = &update.result_text {
+        info.result_text = result_text.clone();
     }
-    if fields.raw_input.is_some() {
-        info.raw_input = fields.raw_input.clone();
+    if update.raw_input.is_some() {
+        info.raw_input = update.raw_input.clone();
     }
-    if fields.raw_output.is_some() {
-        info.raw_output = fields.raw_output.clone();
+    if update.raw_output.is_some() {
+        info.raw_output = update.raw_output.clone();
     }
     fold.tools.insert(id, info.clone());
     if info.status == "completed" || info.status == "failed" {
@@ -346,23 +478,14 @@ fn apply_tool_call_update(
 
 fn apply_subagent_update(
     fold: &mut TurnFold,
-    subagent: &v1::SubagentUpdate,
+    id: String,
+    title: String,
+    state: WireSubagentState,
     out: &mut Vec<ExecutionStreamEvent>,
 ) {
-    use agent_client_protocol::schema::MaybeUndefined;
-
-    let id = subagent.session_id.0.to_string();
-    let title = match &subagent.title {
-        MaybeUndefined::Value(title) => title.clone(),
-        _ => id.clone(),
-    };
     let first_seen = fold.seen_subagents.insert(id.clone());
-    let state = match &subagent.state {
-        MaybeUndefined::Value(state) => Some(state.clone()),
-        _ => None,
-    };
-    match &state {
-        Some(v1::StateUpdate::Idle(idle)) => {
+    match state {
+        WireSubagentState::Idle { cancelled } => {
             if first_seen {
                 out.push(ExecutionStreamEvent::SubAgentStarted {
                     id: id.clone(),
@@ -373,10 +496,6 @@ fn apply_subagent_update(
                     background: None,
                 });
             }
-            let cancelled = idle
-                .stop_reason
-                .as_ref()
-                .is_some_and(|reason| format!("{reason:?}").to_lowercase().contains("cancel"));
             out.push(ExecutionStreamEvent::SubAgentEnded {
                 id,
                 name: title,
@@ -385,7 +504,7 @@ fn apply_subagent_update(
                 background: None,
             });
         }
-        Some(v1::StateUpdate::Running(_)) => {
+        WireSubagentState::Running => {
             if first_seen {
                 out.push(ExecutionStreamEvent::SubAgentStarted {
                     id,
@@ -405,7 +524,7 @@ fn apply_subagent_update(
                 });
             }
         }
-        _ => {
+        WireSubagentState::Other => {
             if first_seen {
                 out.push(ExecutionStreamEvent::SubAgentStarted {
                     id,

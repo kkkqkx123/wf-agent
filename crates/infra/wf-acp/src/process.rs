@@ -66,9 +66,34 @@ pub fn filtered_child_env(
         }
     }
     for (key, value) in overrides {
+        // Loader variables would let the agent process load code outside
+        // the configured command, so entry env cannot set them; this
+        // mirrors the terminal host's agent-env filter.
+        let upper = key.to_ascii_uppercase();
+        if upper.starts_with("LD_") || upper.starts_with("DYLD_") {
+            tracing::warn!(env_key = %key, "ignoring loader variable in ACP agent env override");
+            continue;
+        }
         env.insert(key.clone(), value.clone());
     }
     env
+}
+
+impl SpawnedAgentProcess {
+    /// Bounded stderr tail captured so far, trimmed for error messages.
+    pub fn stderr_tail(&self) -> String {
+        let guard = match self.stderr_tail.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let trimmed = guard.trim();
+        let start = trimmed.len().saturating_sub(500);
+        let mut start = start;
+        while start < trimmed.len() && !trimmed.is_char_boundary(start) {
+            start += 1;
+        }
+        trimmed[start..].to_string()
+    }
 }
 
 fn push_stderr_tail(tail: &Arc<std::sync::Mutex<String>>, chunk: &[u8]) {

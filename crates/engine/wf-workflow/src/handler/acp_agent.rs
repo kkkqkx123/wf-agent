@@ -7,7 +7,6 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +15,7 @@ use wf_acp::AcpConnectionManager;
 use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult};
 use wf_types::events::{BaseEvent, EventType, ExecutionStreamEvent};
 use wf_types::node::StaticNodeType;
-use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock};
+use wf_types::tool::acp_connection::AcpConfigValue;
 use wf_types::workflow::error_branch::{NodeErrorCategory, NodeFailureSource};
 
 use crate::error::{WorkflowError, WorkflowResult};
@@ -167,13 +166,6 @@ impl AcpAgentHandler {
             ));
         }
 
-        let cwd = ctx
-            .file_scope
-            .as_ref()
-            .and_then(|scope| scope.workdir.as_ref())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-
         // Build the tool host context from the node context so scope,
         // checkpoint, cancellation and approval wiring match local tools.
         let mut tool_ctx =
@@ -213,12 +205,8 @@ impl AcpAgentHandler {
             .tool_registry
             .as_ref()
             .and_then(|registry| registry.sandbox());
-        let host = Arc::new(wf_tools::acp::host::ToolAcpHost::from_wiring(
-            tool_ctx,
-            cwd.clone(),
-            shell_config,
-            sandbox,
-        ));
+        let cwd = wf_tools::acp::workdir_for_context(&tool_ctx);
+        let host = wf_tools::acp::host_for_context(tool_ctx, cwd.clone(), shell_config, sandbox);
 
         let mut config_options: Vec<AcpConfigOptionSelection> = config
             .config_options
@@ -298,22 +286,15 @@ impl AcpAgentHandler {
             .map(Duration::from_millis)
             .or_else(|| ctx.parent_node_timeout_ms.map(Duration::from_millis));
 
-        let prompt_result = manager
-            .run_prompt(AcpPromptRequest {
-                agent_id: config.agent.clone(),
-                cwd,
-                session: selection,
-                content: vec![AcpContentBlock::Text { text: prompt }],
-                host,
-                events: Some(events_tx),
-                cancellation: ctx.cancellation.clone(),
-                timeout,
-                system_prompt: None,
-                mode: config.mode.clone(),
-                config_options,
-                mcp_servers,
-            })
-            .await;
+        let mut prompt_request =
+            AcpPromptRequest::text_turn(config.agent.clone(), cwd, selection, prompt, host);
+        prompt_request.events = Some(events_tx);
+        prompt_request.cancellation = ctx.cancellation.clone();
+        prompt_request.timeout = timeout;
+        prompt_request.mode = config.mode.clone();
+        prompt_request.config_options = config_options;
+        prompt_request.mcp_servers = mcp_servers;
+        let prompt_result = manager.run_prompt(prompt_request).await;
 
         if let Some(handle) = forwarder {
             let _ = handle.await;

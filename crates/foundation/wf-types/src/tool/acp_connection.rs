@@ -313,26 +313,23 @@ pub struct AcpCapabilitySnapshot {
     pub session_fork: bool,
     #[serde(default)]
     pub auth_methods: Vec<AcpAuthMethodInfo>,
+    /// Latest auth state word reported by the agent (`authenticated`,
+    /// `unauthenticated`, `not_required`, `unknown`); absent until the
+    /// agent reports status on this connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_state: Option<String>,
+    /// Account labels the agent reported for display; empty when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auth_accounts: Vec<String>,
     pub trust: AcpSideEffectTrust,
     pub protocol_negotiation: AcpProtocolNegotiation,
 }
 
-/// Normalized token usage for one prompt turn. Fields are present only
-/// when the agent reported them; unknown stays unknown, never zero-filled.
+/// Normalized usage for one prompt turn. Stable ACP usage updates carry
+/// only context occupancy and cost; per-call token counts are not read
+/// and stay absent rather than zero-filled.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct AcpUsageInfo {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completion_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_read_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_write_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
     /// Context-window occupancy as reported by usage_update (used/size).

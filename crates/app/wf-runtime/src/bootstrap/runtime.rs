@@ -29,6 +29,9 @@ pub struct Runtime {
     /// Shared ACP connection manager; `None` when no external ACP agent
     /// is configured.
     pub acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
+    /// Settings file ACP entry edits are written to; `None` when ACP has
+    /// no configured source.
+    pub acp_settings_write_path: Option<std::path::PathBuf>,
     pub event_bus: Arc<EventBus>,
     pub metrics: Option<Arc<MetricsContext>>,
     pub llm_gateway: Arc<LlmGateway>,

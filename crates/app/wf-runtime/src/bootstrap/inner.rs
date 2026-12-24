@@ -225,6 +225,10 @@ impl Runtime {
         // ACP external agents: load merged settings (global + project) and
         // register entries; lazy agents connect on first use.
         let acp_manager = init_acp(&config.acp).await;
+        let acp_settings_write_path = wf_config::acp::acp_write_path(
+            config.acp.settings_dir.as_deref(),
+            config.acp.project_root.as_deref(),
+        );
         if let Some(manager) = &acp_manager {
             info!(
                 "ACP manager initialized: {} agents registered",
@@ -411,6 +415,7 @@ impl Runtime {
         if let Some(manager) = &acp_manager {
             tool_registry.set_acp_manager(manager.clone());
             tool_registry.register_tool(wf_tools::predefined::external_agent_tool_def());
+            tool_registry.register_tool(wf_tools::predefined::external_agent_result_tool_def());
         }
 
         // Persisted tool definitions are restored before remote wiring so the
@@ -860,6 +865,7 @@ impl Runtime {
             tool_registry,
             mcp_manager,
             acp_manager,
+            acp_settings_write_path,
             event_bus,
             metrics,
             llm_gateway,

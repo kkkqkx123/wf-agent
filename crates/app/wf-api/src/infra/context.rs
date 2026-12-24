@@ -64,6 +64,12 @@ pub struct ApiContext {
     /// Shared ACP connection manager for external agents; `None` keeps
     /// every ACP surface reporting unconfigured.
     pub acp_manager: Option<Arc<wf_acp::AcpConnectionManager>>,
+    /// Direct (non-conversation) ACP session registry for external-agent
+    /// turns driven through the ACP HTTP surface.
+    pub acp_direct_sessions: Arc<crate::acp::AcpDirectSessionRegistry>,
+    /// Settings file the ACP management surface writes agent entries to;
+    /// `None` makes entry editing fail explicitly instead of guessing.
+    pub acp_settings_write_path: Option<std::path::PathBuf>,
     /// Shared sandbox runtime used by `ScriptApi::execute` and the script
     /// handlers. Created once per context; profiles/rules are compiled at
     /// construction so per-execution setup stays cheap.
@@ -323,6 +329,8 @@ impl ApiContext {
             litellm_catalog: Arc::new(wf_llm_catalog::LiteLlmCatalogService::empty()),
             tool_registry,
             acp_manager: None,
+            acp_direct_sessions: Arc::new(crate::acp::AcpDirectSessionRegistry::new()),
+            acp_settings_write_path: None,
             sandbox: Arc::new(wf_sandbox::SandboxRuntime::new()),
             checkpoint_store: Arc::new(storage.checkpoint.store().clone()),
             keyword_index: None,
@@ -523,6 +531,12 @@ impl ApiContext {
     pub fn with_acp_manager(mut self, manager: Arc<wf_acp::AcpConnectionManager>) -> Self {
         self.acp_manager = Some(manager);
         self.handlers = self.build_default_handlers();
+        self
+    }
+
+    /// Set the settings file path ACP entry edits are written to.
+    pub fn with_acp_settings_write_path(mut self, path: std::path::PathBuf) -> Self {
+        self.acp_settings_write_path = Some(path);
         self
     }
 

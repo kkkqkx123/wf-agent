@@ -67,9 +67,31 @@ pub fn snapshot_from_initialize(
         // Session fork stays behind an unstable feature in this build.
         session_fork: false,
         auth_methods,
+        auth_state: None,
+        auth_accounts: Vec::new(),
         trust: base.trust_or_default(),
         protocol_negotiation: base.negotiation_or_default(),
     }
+}
+
+/// Auth state word for one agent-reported status value. Unrecognized
+/// values read as `unknown` so consumers never treat them as signed in.
+pub fn auth_state_word(state: &v1::AuthState) -> String {
+    match state {
+        v1::AuthState::Authenticated => "authenticated".to_string(),
+        v1::AuthState::Unauthenticated => "unauthenticated".to_string(),
+        v1::AuthState::NotRequired => "not_required".to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+/// Account labels from one auth status response, for display only.
+pub fn auth_accounts_from(response: &v1::AuthStatusResponse) -> Vec<String> {
+    response
+        .accounts
+        .iter()
+        .map(|account| account.label.clone())
+        .collect()
 }
 
 pub fn modes_from_state(state: &Option<v1::SessionModeState>) -> Vec<AcpSessionModeInfo> {

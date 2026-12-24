@@ -13,6 +13,8 @@ export interface AcpCapabilitySnapshot {
 	mcp_sse?: boolean;
 	mcp_acp?: boolean;
 	auth_methods?: Array<{ id: string; name: string; terminal?: boolean }>;
+	auth_state?: string | null;
+	auth_accounts?: string[];
 	trust?: string;
 	[key: string]: unknown;
 }
@@ -48,7 +50,29 @@ export interface AcpPromptOutcome {
 	current_mode?: string | null;
 	session_title?: string | null;
 	config_options?: AcpConfigOptionInfo[];
+	raw_updates?: unknown[];
 	[key: string]: unknown;
+}
+
+/** One folded turn in a direct session's history. */
+export interface AcpDirectTurnRecord {
+	prompt: string;
+	stop_reason: string;
+	text: string;
+	acp_session_id?: string | null;
+	mode?: string | null;
+	title?: string | null;
+	notices?: string[];
+	error?: string | null;
+}
+
+/** A direct session: wf-side binding to one external agent. */
+export interface AcpDirectSession {
+	session_id: string;
+	agent_id: string;
+	acp_session_id?: string | null;
+	cwd?: string;
+	history?: AcpDirectTurnRecord[];
 }
 
 interface AcpEnvelope<T> {
@@ -78,20 +102,74 @@ export async function probeAcpAgent(agentId: string): Promise<AcpCapabilitySnaps
 	);
 }
 
-/** Run one direct prompt turn against an external agent. */
-export async function promptAcpAgent(
+/** Authenticate one agent with an advertised method; returns the refreshed snapshot. */
+export async function authenticateAcpAgent(
 	agentId: string,
+	methodId: string,
+): Promise<AcpCapabilitySnapshot> {
+	return unwrap<AcpCapabilitySnapshot>(
+		await request('POST', `/api/v1/acp/agents/${encodeURIComponent(agentId)}/authenticate`, {
+			body: { method_id: methodId },
+		}),
+		'ACP authentication failed',
+	);
+}
+
+/** Create or replace one agent settings entry (hot-reloaded server-side). */
+export async function upsertAcpAgent(agentId: string, config: unknown): Promise<AcpAgentInfo> {
+	return unwrap<AcpAgentInfo>(
+		await request('PUT', `/api/v1/acp/agents/${encodeURIComponent(agentId)}`, { body: config }),
+		'ACP agent save failed',
+	);
+}
+
+/** Delete one agent settings entry and unregister it server-side. */
+export async function deleteAcpAgent(agentId: string): Promise<{ deleted: string }> {
+	return unwrap<{ deleted: string }>(
+		await request('DELETE', `/api/v1/acp/agents/${encodeURIComponent(agentId)}`),
+		'ACP agent delete failed',
+	);
+}
+
+/** Create a direct session bound to one configured agent. */
+export async function createAcpDirectSession(body: {
+	agent_id: string;
+	cwd?: string;
+	session_id?: string;
+	load_session?: boolean;
+	system_prompt?: string;
+}): Promise<AcpDirectSession> {
+	return unwrap<AcpDirectSession>(await request('POST', '/api/v1/acp/sessions', { body }), 'ACP session create failed');
+}
+
+/** Read a direct session with its folded turn history. */
+export async function getAcpDirectSession(sessionId: string): Promise<AcpDirectSession> {
+	return unwrap<AcpDirectSession>(
+		await request('GET', `/api/v1/acp/sessions/${encodeURIComponent(sessionId)}`),
+		'ACP session load failed',
+	);
+}
+
+/** Delete a direct session; an in-flight turn is cancelled server-side. */
+export async function deleteAcpDirectSession(sessionId: string): Promise<{ deleted: boolean }> {
+	return unwrap<{ deleted: boolean }>(
+		await request('DELETE', `/api/v1/acp/sessions/${encodeURIComponent(sessionId)}`),
+		'ACP session delete failed',
+	);
+}
+
+/** Run one prompt turn inside a direct session. */
+export async function runAcpDirectTurn(
+	sessionId: string,
 	body: {
 		prompt: string;
-		session_id?: string;
-		load_session?: boolean;
 		timeout_ms?: number;
 		mode?: string;
 		config_options?: Record<string, string | boolean>;
 	},
 ): Promise<AcpPromptOutcome> {
 	return unwrap<AcpPromptOutcome>(
-		await request('POST', `/api/v1/acp/agents/${encodeURIComponent(agentId)}/prompt`, { body }),
+		await request('POST', `/api/v1/acp/sessions/${encodeURIComponent(sessionId)}/turns`, { body }),
 		'ACP prompt failed',
 	);
 }

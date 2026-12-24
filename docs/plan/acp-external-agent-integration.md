@@ -243,3 +243,5 @@ wf-acp 定义 permission、fs、terminal、认证提示四端口；`wf-tools` �
 8. 单发工具路径的执行上下文改为必传，替换裸上下文加 fail-closed 兜底。
 
 验证（本轮实际执行）：前端本地执行 `npm run check`（svelte-check 0 错误）、`lint:ui` 与 `lint:i18n`（均通过）、`node-kind` 与 `display-model` 定向 vitest（80 项通过）。Rust 按 devs 同步与远程编译指南同步到服务器执行：`check.sh` 全仓 `cargo check --locked` 通过（仅 1 个与本次无关的既有 tui-render dead_code 警告）；远程 `cargo test` 覆盖 wf-acp、wf-tools、wf-server 的 acp 相关测试（含新增的超时保留 session、既有会话 MCP 缺口、排队取消、终端 reaper 与环境过滤、列表脱敏）全部通过，wf-acp 全量单元测试 9 项通过。
+
+后续进展：上列剩余阶段 1–8 已整理为任务清单 `docs/plan/acp-remaining-tasks.md` 并按安全收益顺序实施（R1–R11 完成，R12–R15 设计完成按触发条件延后），状态与验证记录见该清单文首。

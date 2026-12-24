@@ -321,8 +321,37 @@ impl ConnectionEntry {
         }
     }
 
+    /// Capabilities this entry actually advertises at initialize: a
+    /// remote entry never advertises fs or terminal, so a remote agent
+    /// cannot drive local files or commands through reverse requests.
+    fn effective_client_capabilities(&self) -> AcpClientCapabilities {
+        match &self.config {
+            AcpAgentConfig::Remote(_) => AcpClientCapabilities {
+                fs_read_text_file: false,
+                fs_write_text_file: false,
+                terminal: false,
+                plan: self.client_capabilities.plan,
+                subagents: self.client_capabilities.subagents,
+            },
+            AcpAgentConfig::Stdio(_) => self.client_capabilities.clone(),
+        }
+    }
+
+    async fn process_stderr_tail(&self) -> String {
+        let guard = self.runtime.process.lock().await;
+        guard
+            .as_ref()
+            .map(|process| process.stderr_tail())
+            .unwrap_or_default()
+    }
+
     /// Idle timeout elapsed with no active turn holding the connection.
+    /// Keep-alive entries are exempt: their operator opted into a pinned
+    /// connection regardless of the idle window.
     fn idle_timed_out(&self) -> bool {
+        if self.config.base().lifecycle_or_default() == AcpServerLifecycle::KeepAlive {
+            return false;
+        }
         let idle_secs = self.config.base().idle_timeout_secs.unwrap_or(0);
         if idle_secs == 0 || self.active_turns.load(Ordering::SeqCst) > 0 {
             return false;
@@ -362,6 +391,9 @@ impl Drop for TurnGuard {
 pub struct AcpConnectionManager {
     entries: DashMap<String, Arc<ConnectionEntry>>,
     client_capabilities: AcpClientCapabilities,
+    idle_sweeper: TokioMutex<Option<tokio::task::JoinHandle<()>>>,
+    sweeper_shutdown: std::sync::Mutex<CancellationToken>,
+    background_turns: DashMap<String, BackgroundTurnRecord>,
 }
 
 impl Default for AcpConnectionManager {
@@ -375,7 +407,37 @@ impl AcpConnectionManager {
         Self {
             entries: DashMap::new(),
             client_capabilities: AcpClientCapabilities::default(),
+            idle_sweeper: TokioMutex::new(None),
+            sweeper_shutdown: std::sync::Mutex::new(CancellationToken::new()),
+            background_turns: DashMap::new(),
         }
+    }
+
+    /// Start the background idle sweep (idempotent): every few seconds,
+    /// entries past their idle window with no active turn disconnect.
+    /// Without a request stream to piggyback on, connections would
+    /// otherwise stay pinned until the next turn on any agent.
+    pub fn start_idle_sweeper(self: &Arc<Self>) {
+        let mut guard = match self.idle_sweeper.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        if guard.is_some() {
+            return;
+        }
+        let shutdown = CancellationToken::new();
+        *lock(&self.sweeper_shutdown) = shutdown.clone();
+        let manager = self.clone();
+        *guard = Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                        manager.disconnect_idle().await;
+                    }
+                }
+            }
+        }));
     }
 
     /// Declare which reverse-request surfaces the manager's hosts can
@@ -435,6 +497,21 @@ impl AcpConnectionManager {
         self.entries.get(agent_id).map(|e| lock(&e.status).clone())
     }
 
+    pub(crate) fn update_snapshot_auth(
+        &self,
+        agent_id: &str,
+        state: String,
+        accounts: Vec<String>,
+    ) {
+        if let Some(entry) = self.entries.get(agent_id) {
+            let mut snapshot = lock(&entry.snapshot);
+            if let Some(snapshot) = snapshot.as_mut() {
+                snapshot.auth_state = Some(state);
+                snapshot.auth_accounts = accounts;
+            }
+        }
+    }
+
     pub fn snapshot(&self, agent_id: &str) -> Option<AcpCapabilitySnapshot> {
         self.entries
             .get(agent_id)
@@ -459,8 +536,21 @@ impl AcpConnectionManager {
         }
     }
 
+    /// Remove one agent registration entirely and tear its connection
+    /// down. Used when a settings entry is deleted or disabled out from
+    /// under the running manager.
+    pub async fn unregister(&self, agent_id: &str) {
+        if let Some((_, entry)) = self.entries.remove(agent_id) {
+            entry.teardown().await;
+        }
+    }
+
     /// Shut down every live connection; processes terminate in bounded time.
     pub async fn shutdown(&self) {
+        lock(&self.sweeper_shutdown).cancel();
+        if let Some(handle) = self.idle_sweeper.lock().await.take() {
+            handle.abort();
+        }
         for entry in self.entries.iter() {
             entry.value().teardown().await;
         }
@@ -603,26 +693,130 @@ impl AcpConnectionManager {
                 ))),
             },
             Ok(Ok(Err(message))) => {
+                let tail = entry.process_stderr_tail().await;
                 entry.teardown().await;
-                Err(AcpError::Connection(message))
+                Err(AcpError::Connection(with_stderr_tail(message, &tail)))
             }
             Ok(Err(_)) => {
+                let tail = entry.process_stderr_tail().await;
                 entry.teardown().await;
-                Err(AcpError::Connection(format!(
-                    "ACP agent '{}' driver exited before negotiation completed",
-                    entry.agent_id
+                Err(AcpError::Connection(with_stderr_tail(
+                    format!(
+                        "ACP agent '{}' driver exited before negotiation completed",
+                        entry.agent_id
+                    ),
+                    &tail,
                 )))
             }
             Err(_) => {
+                let tail = entry.process_stderr_tail().await;
                 entry.teardown().await;
                 Err(AcpError::timeout(
-                    format!(
-                        "ACP agent '{}' initialize exceeded {connect_timeout:?}",
-                        entry.agent_id
+                    with_stderr_tail(
+                        format!(
+                            "ACP agent '{}' initialize exceeded {connect_timeout:?}",
+                            entry.agent_id
+                        ),
+                        &tail,
                     ),
                     None,
                 ))
             }
+        }
+    }
+}
+
+fn with_stderr_tail(message: String, tail: &str) -> String {
+    if tail.is_empty() {
+        message
+    } else {
+        format!("{message}; agent stderr: {tail}")
+    }
+}
+
+/// One detached prompt turn tracked for later result retrieval.
+#[derive(Debug, Clone)]
+pub struct BackgroundTurnRecord {
+    pub background_id: String,
+    pub agent_id: String,
+    /// ACP session id when known (existing/load selections, or filled in
+    /// once a newly created session finishes its first turn).
+    pub session_id: Option<String>,
+    pub status: String,
+    pub outcome: Option<crate::session::AcpPromptOutcome>,
+    pub error: Option<String>,
+}
+
+const MAX_BACKGROUND_TURNS: usize = 256;
+
+impl AcpConnectionManager {
+    /// Dispatch one prompt turn detached and return its background id.
+    /// The outcome is retained in the registry for later retrieval; a
+    /// full registry drops the oldest finished record, never a running
+    /// one (a running record is how its caller observes progress).
+    pub fn run_prompt_background(
+        self: &Arc<Self>,
+        mut request: crate::session::AcpPromptRequest,
+    ) -> String {
+        let background_id = wf_common::generate_id();
+        let agent_id = request.agent_id.clone();
+        let session_id = match &request.session {
+            crate::session::AcpSessionSelection::Existing { session_id }
+            | crate::session::AcpSessionSelection::Load { session_id } => Some(session_id.clone()),
+            crate::session::AcpSessionSelection::New => None,
+        };
+        // Detached turns report through the registry, not a stream.
+        request.events = None;
+        self.prune_background_turns();
+        self.background_turns.insert(
+            background_id.clone(),
+            BackgroundTurnRecord {
+                background_id: background_id.clone(),
+                agent_id: agent_id.clone(),
+                session_id,
+                status: "running".to_string(),
+                outcome: None,
+                error: None,
+            },
+        );
+        let manager = self.clone();
+        let record_id = background_id.clone();
+        tokio::spawn(async move {
+            let result = manager.run_prompt(request).await;
+            if let Some(mut record) = manager.background_turns.get_mut(&record_id) {
+                match result {
+                    Ok(outcome) => {
+                        record.session_id = Some(outcome.session_id.clone());
+                        record.outcome = Some(outcome);
+                        record.status = "completed".to_string();
+                    }
+                    Err(error) => {
+                        record.session_id = error.session_id().map(str::to_string);
+                        record.error = Some(error.to_string());
+                        record.status = "failed".to_string();
+                    }
+                }
+            }
+        });
+        background_id
+    }
+
+    /// Look up one detached turn by background id.
+    pub fn background_turn(&self, background_id: &str) -> Option<BackgroundTurnRecord> {
+        self.background_turns.get(background_id).map(|r| r.clone())
+    }
+
+    fn prune_background_turns(&self) {
+        if self.background_turns.len() < MAX_BACKGROUND_TURNS {
+            return;
+        }
+        let finished = self
+            .background_turns
+            .iter()
+            .find(|entry| entry.value().status != "running")
+            .map(|entry| entry.key().clone());
+        if let Some(id) = finished {
+            self.background_turns.remove(&id);
         }
     }
 }
@@ -727,6 +921,7 @@ where
         let runtime_kill = runtime.clone();
         let runtime_release = runtime.clone();
 
+        let auth_entry = entry.clone();
         let driver_entry = entry.clone();
         let init_agent_id = agent_id.clone();
         let result = Client
@@ -738,6 +933,39 @@ where
                     Ok::<(), agent_client_protocol::Error>(())
                 },
                 agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_notification(
+                async move |notification: v1::AuthStatusUpdateNotification, _cx| {
+                    let state = crate::capabilities::auth_state_word(&notification.state);
+                    let accounts = notification
+                        .accounts
+                        .iter()
+                        .map(|account| account.label.clone())
+                        .collect();
+                    let mut snapshot = lock(&auth_entry.snapshot);
+                    if let Some(snapshot) = snapshot.as_mut() {
+                        snapshot.auth_state = Some(state);
+                        snapshot.auth_accounts = accounts;
+                    }
+                    Ok::<(), agent_client_protocol::Error>(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_request(
+                async move |request: v1::CreateElicitationRequest, responder, _cx| {
+                    // No followup channel is wired on this surface yet, so
+                    // the elicitation declines explicitly instead of
+                    // hanging or pretending a user answered.
+                    tracing::debug!(
+                        message = %request.message,
+                        "declining ACP elicitation: no interactive followup channel wired"
+                    );
+                    let _ = responder.respond(v1::CreateElicitationResponse::new(
+                        v1::ElicitationAction::Decline,
+                    ));
+                    Ok::<(), agent_client_protocol::Error>(())
+                },
+                agent_client_protocol::on_receive_request!(),
             )
             .on_receive_request(
                 async move |request: v1::RequestPermissionRequest, responder, cx| {
@@ -798,7 +1026,7 @@ where
             .connect_with(
                 transport,
                 async move |cx: ConnectionTo<agent_client_protocol::Agent>| {
-                    let caps_config = driver_entry.client_capabilities.clone();
+                    let caps_config = driver_entry.effective_client_capabilities();
                     let mut capabilities = v1::ClientCapabilities::new();
                     if caps_config.fs_read_text_file || caps_config.fs_write_text_file {
                         capabilities = capabilities.fs(v1::FileSystemCapabilities::new()

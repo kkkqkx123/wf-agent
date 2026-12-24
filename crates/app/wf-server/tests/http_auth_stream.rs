@@ -24,6 +24,7 @@ fn app() -> Router {
         auth: AuthConfig {
             enabled: true,
             api_keys: vec!["test-key".to_string()],
+            allow_query_param: true,
             ..AuthConfig::default()
         },
         ..ServerMiddlewareConfig::default()

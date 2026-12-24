@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 use crate::output::OutputFormat;
 
+pub use crate::args_acp::AcpSub;
 pub use crate::args_agent_loop::AgentLoopSub;
 pub use crate::args_checkpoint::{ApprovalSub, CheckpointDomain, CheckpointSub};
 pub use crate::args_entity::{MessageSub, SkillSub, TaskSub, VariableSub};
@@ -452,6 +453,11 @@ pub enum Command {
     Workflow {
         #[command(subcommand)]
         sub: WorkflowSub,
+    },
+    /// External ACP agent commands (list, probe, authenticate, direct sessions).
+    Acp {
+        #[command(subcommand)]
+        sub: AcpSub,
     },
     /// Execution management commands.
     Execution {

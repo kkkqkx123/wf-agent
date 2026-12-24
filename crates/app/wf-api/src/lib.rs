@@ -40,7 +40,12 @@ pub mod workflow;
 // direct dependency on the tool crate.
 pub use wf_tools::managed_backend::ManagedBackend;
 
-pub use acp::{acp_agents, acp_probe, acp_run_prompt, AcpAgentInfo, AcpDirectPromptRequest};
+pub use acp::{
+    acp_agents, acp_authenticate, acp_create_direct_session, acp_delete_agent,
+    acp_delete_direct_session, acp_direct_session, acp_probe, acp_run_direct_turn,
+    acp_upsert_agent, AcpAgentInfo, AcpDirectSessionInfo, AcpDirectSessionRegistry,
+    AcpDirectTurnRecord,
+};
 pub use agent::agent_checkpoint::AgentCheckpointStatistics;
 pub use agent::agent_draft::{
     get_draft as get_agent_draft, list_drafts as list_agent_drafts, save_draft as save_agent_draft,

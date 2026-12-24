@@ -15,10 +15,12 @@ pub async fn init_acp(config: &AcpRuntimeConfig) -> Option<Arc<wf_acp::AcpConnec
         config.settings_dir.as_deref(),
         config.project_root.as_deref(),
     );
-    if settings.agents.is_empty() {
-        return None;
-    }
+    // The manager exists whenever a settings source is configured, even
+    // with zero entries yet: the management surface creates the first
+    // entry through it instead of requiring a restart with a hand-made
+    // file.
     let manager = Arc::new(wf_acp::AcpConnectionManager::new());
     manager.register_settings(&settings).await;
+    manager.start_idle_sweeper();
     Some(manager)
 }

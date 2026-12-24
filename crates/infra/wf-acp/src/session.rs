@@ -68,6 +68,36 @@ pub struct AcpPromptRequest {
     pub mcp_servers: Vec<AcpMcpServerDecl>,
 }
 
+impl AcpPromptRequest {
+    /// One text-only prompt turn with every optional surface at its
+    /// neutral default; callers set the fields their posture needs
+    /// (events, cancellation, timeout, mode, config options, MCP).
+    pub fn text_turn(
+        agent_id: impl Into<String>,
+        cwd: PathBuf,
+        session: AcpSessionSelection,
+        prompt: impl Into<String>,
+        host: Arc<dyn AcpHost>,
+    ) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+            cwd,
+            session,
+            content: vec![AcpContentBlock::Text {
+                text: prompt.into(),
+            }],
+            host,
+            events: None,
+            cancellation: None,
+            timeout: None,
+            system_prompt: None,
+            mode: None,
+            config_options: Vec::new(),
+            mcp_servers: Vec::new(),
+        }
+    }
+}
+
 /// Terminal outcome of one prompt turn.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AcpPromptOutcome {
@@ -128,7 +158,9 @@ fn check_content_gates(
                     "agent does not advertise prompt audio support".to_string(),
                 ));
             }
-            AcpContentBlock::ResourceText { .. } if !snapshot.prompt.embedded_context => {
+            AcpContentBlock::ResourceLink { .. } | AcpContentBlock::ResourceText { .. }
+                if !snapshot.prompt.embedded_context =>
+            {
                 return Err(AcpError::CapabilityUnavailable(
                     "agent does not advertise embedded prompt context support".to_string(),
                 ));
@@ -795,6 +827,10 @@ impl crate::connection::AcpConnectionManager {
     }
 
     /// Authenticate against the named agent with one advertised method.
+    /// On success the reported auth status is refreshed best-effort so
+    /// the snapshot reflects the new state without a second round trip
+    /// from callers; agents that do not answer status keep their prior
+    /// snapshot fields.
     pub async fn authenticate(&self, agent_id: &str, method_id: &str) -> AcpResult<()> {
         let cx = self.ensure_connected(agent_id).await?;
         cx.send_request(v1::AuthenticateRequest::new(v1::AuthMethodId::new(
@@ -803,7 +839,23 @@ impl crate::connection::AcpConnectionManager {
         .block_task()
         .await
         .map_err(AcpError::from)?;
+        let _ = self.auth_status(agent_id).await;
         Ok(())
+    }
+
+    /// Query the agent's current auth status and merge it into the
+    /// capability snapshot. Returns the state word and account labels.
+    pub async fn auth_status(&self, agent_id: &str) -> AcpResult<(String, Vec<String>)> {
+        let cx = self.ensure_connected(agent_id).await?;
+        let response = cx
+            .send_request(v1::AuthStatusRequest::new())
+            .block_task()
+            .await
+            .map_err(AcpError::from)?;
+        let state = crate::capabilities::auth_state_word(&response.state);
+        let accounts = crate::capabilities::auth_accounts_from(&response);
+        self.update_snapshot_auth(agent_id, state.clone(), accounts.clone());
+        Ok((state, accounts))
     }
 
     /// Switch the mode of a routed session, skipping no-op switches and

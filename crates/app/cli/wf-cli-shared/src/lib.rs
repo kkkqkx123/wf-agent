@@ -9,6 +9,7 @@
 
 pub mod app_config;
 pub mod args;
+pub mod args_acp;
 pub mod args_agent_loop;
 pub mod args_checkpoint;
 pub mod args_entity;
@@ -93,6 +94,9 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         }
         Some(Command::LlmProbe { sub }) => {
             return cmd::llm::run_probe(&cli, sub).await;
+        }
+        Some(Command::Acp { sub }) => {
+            return cmd::acp::run(&cli, sub).await;
         }
         Some(Command::Skill { sub }) => {
             return cmd::skill::run(&cli, sub).await;

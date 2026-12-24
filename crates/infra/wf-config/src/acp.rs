@@ -87,6 +87,16 @@ pub fn try_load_and_merge_acp_settings(
     load_and_merge_acp_settings(settings_dir, project_root).unwrap_or_default()
 }
 
+/// File the management surface writes edited entries to: the global
+/// settings file when a settings directory is configured, else the
+/// project file. `None` when neither source exists.
+pub fn acp_write_path(settings_dir: Option<&Path>, project_root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = settings_dir {
+        return Some(get_global_acp_settings_path(dir));
+    }
+    project_root.map(get_project_acp_path)
+}
+
 /// Write ACP settings to a JSON file atomically (temporary sibling plus
 /// rename), so a full disk leaves the previous file intact instead of a
 /// truncated one.

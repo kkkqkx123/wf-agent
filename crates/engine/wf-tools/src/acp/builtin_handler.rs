@@ -7,15 +7,12 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use wf_acp::session::{AcpConfigOptionSelection, AcpPromptRequest, AcpSessionSelection};
 use wf_types::events::ExecutionStreamEvent;
-use wf_types::tool::acp_connection::{AcpConfigValue, AcpContentBlock};
+use wf_types::tool::acp_connection::AcpConfigValue;
 
-use crate::acp::host::ToolAcpHost;
 use crate::error::{ToolError, ToolResult};
 use crate::executor::builtin_handler::{BuiltinHandlerResources, BuiltinToolHandler};
 use crate::executor::trait_def::ToolExecutionContext;
@@ -64,17 +61,6 @@ fn session_selection(params: &CallExternalAgentParams) -> AcpSessionSelection {
         },
         None => AcpSessionSelection::New,
     }
-}
-
-fn working_dir(context: &ToolExecutionContext) -> PathBuf {
-    if let Some(workdir) = context
-        .file_scope
-        .as_ref()
-        .and_then(|scope| scope.workdir.as_ref())
-    {
-        return PathBuf::from(workdir);
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 fn outcome_value(outcome: &wf_acp::session::AcpPromptOutcome) -> Value {
@@ -137,13 +123,13 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
             ));
         }
 
-        let cwd = working_dir(context);
-        let host = Arc::new(ToolAcpHost::from_wiring(
+        let cwd = crate::acp::workdir_for_context(context);
+        let host = crate::acp::host_for_context(
             context.clone(),
             cwd.clone(),
             resources.shell_config.clone(),
             resources.sandbox.clone(),
-        ));
+        );
         let selection = session_selection(&params);
         let config_options: Vec<AcpConfigOptionSelection> = params
             .config_options
@@ -209,49 +195,34 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
             tx
         });
 
-        let request = AcpPromptRequest {
-            agent_id: params.agent.clone(),
+        let mut request = AcpPromptRequest::text_turn(
+            params.agent.clone(),
             cwd,
-            session: selection,
-            content: vec![AcpContentBlock::Text {
-                text: params.prompt.clone(),
-            }],
+            selection,
+            params.prompt.clone(),
             host,
-            events: events_sender,
-            cancellation: context.cancellation.clone(),
-            timeout: params.timeout_ms.map(Duration::from_millis),
-            system_prompt: None,
-            mode: params.mode.clone(),
-            config_options,
-            mcp_servers,
-        };
+        );
+        request.events = events_sender;
+        request.cancellation = context.cancellation.clone();
+        request.timeout = params.timeout_ms.map(Duration::from_millis);
+        request.mode = params.mode.clone();
+        request.config_options = config_options;
+        request.mcp_servers = mcp_servers;
 
         if !params.wait {
-            let Some(background_session_id) = params.session_id.clone() else {
-                return Err(ToolError::ValidationFailed(
-                    "call_external_agent wait=false requires session_id of an existing session; \
-                     a new session id is only known after creation, which a background dispatch cannot return"
-                        .to_string(),
-                ));
-            };
-            if !mcp_gaps.is_empty() {
-                tracing::warn!(agent = %params.agent, gaps = ?mcp_gaps, "background ACP prompt carries capability gaps that will not surface in a tool result");
-            }
-            let manager_clone = manager.clone();
-            let agent_label = params.agent.clone();
-            tokio::spawn(async move {
-                match manager_clone.run_prompt(request).await {
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!(agent = %agent_label, error = %error, "background ACP prompt failed");
-                    }
-                }
-            });
+            // Detached dispatch: the connection manager's background
+            // registry retains the outcome for external_agent_result
+            // instead of dropping it into a log line. New sessions are
+            // allowed; the created session id arrives with the result.
+            request.events = None;
+            let background_id = manager.run_prompt_background(request);
             return Ok(serde_json::json!({
                 "agent": params.agent,
                 "status": "running",
                 "background": true,
-                "session_id": background_session_id,
+                "background_id": background_id,
+                "session_id": params.session_id,
+                "capability_gaps": mcp_gaps,
             }));
         }
 
@@ -290,5 +261,69 @@ impl BuiltinToolHandler for CallExternalAgentHandler {
                 params.agent, other, outcome.session_id
             ))),
         }
+    }
+}
+
+/// Parameters of the `external_agent_result` tool.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalAgentResultParams {
+    /// Background turn id returned by `call_external_agent` with `wait=false`.
+    pub background_id: String,
+}
+
+/// Handler reading one detached turn back from the manager registry.
+pub struct ExternalAgentResultHandler;
+
+#[async_trait]
+impl BuiltinToolHandler for ExternalAgentResultHandler {
+    fn tool_name(&self) -> &'static str {
+        "external_agent_result"
+    }
+
+    async fn handle(
+        &self,
+        parameters: &Value,
+        _context: &ToolExecutionContext,
+        resources: &BuiltinHandlerResources,
+    ) -> ToolResult<Value> {
+        let manager = resources.acp_manager.clone().ok_or_else(|| {
+            ToolError::ExecutionError(
+                "external ACP agents are not configured in this runtime".to_string(),
+            )
+        })?;
+        let params: ExternalAgentResultParams = serde_json::from_value(parameters.clone())
+            .map_err(|e| {
+                ToolError::ValidationFailed(format!(
+                    "Invalid external_agent_result parameters: {e}"
+                ))
+            })?;
+        if params.background_id.is_empty() {
+            return Err(ToolError::ValidationFailed(
+                "external_agent_result requires a non-empty 'background_id' parameter".to_string(),
+            ));
+        }
+        let record = manager
+            .background_turn(&params.background_id)
+            .ok_or_else(|| {
+                ToolError::ExecutionError(format!(
+                    "unknown external-agent background turn '{}'",
+                    params.background_id
+                ))
+            })?;
+        let mut value = serde_json::json!({
+            "background_id": record.background_id,
+            "agent": record.agent_id,
+            "status": record.status,
+            "session_id": record.session_id,
+        });
+        if let Some(outcome) = &record.outcome {
+            value["session_id"] = serde_json::json!(outcome.session_id);
+            value["outcome"] = outcome_value(outcome);
+        }
+        if let Some(error) = &record.error {
+            value["error"] = serde_json::json!(error);
+        }
+        Ok(value)
     }
 }

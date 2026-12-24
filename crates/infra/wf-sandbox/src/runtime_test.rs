@@ -308,10 +308,31 @@ fn vfs_config() -> wf_types::script::sandbox::VfsConfig {
         storage: None,
         db_path: None,
         workspace_root: None,
-        path_policy: Some(wf_types::script::sandbox::PathPolicy {
-            allowed_read: vec!["/tmp".to_string()],
-            allowed_write: vec!["/tmp".to_string()],
+    }
+}
+
+/// Policy whose filesystem lists allow `/tmp`: after the single-source
+/// switch this is where overlay path policy comes from.
+fn tmp_filesystem_policy() -> SandboxPolicy {
+    // System prefixes ride along in read so a Landlock-capable kernel can
+    // still exec the shell and load its libraries; missing ones are
+    // filtered out so required-mode installation would stay valid.
+    let mut read_paths = vec!["/tmp".to_string()];
+    for candidate in ["/usr", "/bin", "/lib", "/lib64", "/etc"] {
+        if std::path::Path::new(candidate).is_dir() {
+            read_paths.push(candidate.to_string());
+        }
+    }
+    SandboxPolicy {
+        filesystem: Some(wf_types::script::sandbox::FilesystemPolicy {
+            allowed_read_paths: Some(read_paths),
+            allowed_write_paths: Some(vec!["/tmp".to_string()]),
+            allowed_remove_paths: Some(vec![]),
+            allowed_execute_paths: Some(vec![]),
+            copy_on_write: None,
+            max_file_size: None,
         }),
+        ..default_sandbox_policy().clone()
     }
 }
 
@@ -319,6 +340,7 @@ fn vfs_config() -> wf_types::script::sandbox::VfsConfig {
 async fn test_vfs_gate_chain_denies_write_outside_policy() {
     let runtime = SandboxRuntime::new();
     let config = SandboxConfig {
+        policy: Some(tmp_filesystem_policy()),
         shell_strategy: Some(vec!["vfs-gate".to_string(), "os-hook".to_string()]),
         vfs: Some(vfs_config()),
         ..make_config(Some(SandboxMode::Strict))
@@ -344,6 +366,7 @@ async fn test_vfs_gate_chain_denies_write_outside_policy() {
 async fn test_vfs_gate_chain_allows_write_inside_policy() {
     let runtime = SandboxRuntime::new();
     let config = SandboxConfig {
+        policy: Some(tmp_filesystem_policy()),
         shell_strategy: Some(vec!["vfs-gate".to_string(), "os-hook".to_string()]),
         vfs: Some(vfs_config()),
         ..make_config(Some(SandboxMode::Strict))
@@ -365,6 +388,7 @@ async fn test_vfs_gate_chain_allows_write_inside_policy() {
 async fn test_vfs_auto_injects_gate_without_vfs_gate() {
     let runtime = SandboxRuntime::new();
     let config = SandboxConfig {
+        policy: Some(tmp_filesystem_policy()),
         shell_strategy: Some(vec!["static-analyzer".to_string(), "os-hook".to_string()]),
         vfs: Some(vfs_config()),
         ..make_config(Some(SandboxMode::Strict))
@@ -751,6 +775,8 @@ fn injected_overlay(dir: &std::path::Path) -> (Arc<OverlayVfs>, Arc<dyn VfsProvi
         wf_types::script::sandbox::PathPolicy {
             allowed_read: vec!["f6".to_string()],
             allowed_write: vec!["f6".to_string()],
+            allowed_remove: vec!["f6".to_string()],
+            allowed_execute: vec![],
         },
     ));
     let provider: Arc<dyn VfsProvider> = overlay.clone();

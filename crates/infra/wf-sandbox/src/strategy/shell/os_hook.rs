@@ -24,7 +24,7 @@ impl StrategyImplementation for LinuxSeccompStrategy {
     fn description(&self) -> &str {
         "Linux seccomp-bpf system call filtering (AUDIT_ARCH validated, \
          policy-driven deny/allow list) plus rlimits, env clearing and \
-         optional Landlock path enforcement"
+         Landlock path enforcement derived from the filesystem policy"
     }
 
     fn kind(&self) -> StrategyKind {
@@ -43,7 +43,6 @@ impl StrategyImplementation for LinuxSeccompStrategy {
         let cmd_text = options.command.clone();
         let workdir = options.workdir.clone();
         let env_vars = options.env_vars.clone();
-        let path_policy = options.vfs.as_ref().and_then(|v| v.path_policy());
         let timeout_ms = options.timeout_ms;
         let policy = policy.clone();
 
@@ -66,7 +65,7 @@ impl StrategyImplementation for LinuxSeccompStrategy {
                     &policy,
                     &ApplyOptions {
                         clear_env: true,
-                        path_policy,
+                        enforcement: crate::cmd::LandlockEnforcement::BestEffort,
                         cwd: None,
                     },
                 )?;

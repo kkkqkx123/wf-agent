@@ -1,6 +1,6 @@
 use crate::error::{ConfigError, ConfigResult};
 use crate::processor::file_scope::{
-    validate_optional_scope_path, validate_optional_scope_path_list, validate_scope_path_list,
+    validate_optional_scope_path, validate_optional_scope_path_list,
 };
 use crate::validator::validate_min;
 
@@ -203,10 +203,11 @@ pub fn validate_sandbox_config(config: &SandboxConfig) -> ConfigResult<()> {
     Ok(())
 }
 
-/// Lexically check the filesystem allow lists and the virtual filesystem
-/// path policy without changing any merge semantics. Unknown policy chain
-/// identifiers stay a runtime concern; the config layer never copies the
-/// allow lists.
+/// Lexically check the filesystem allow lists (the single configured
+/// filesystem policy consumed by seccomp, Landlock and the overlay VFS)
+/// and the VFS workspace root without changing any merge semantics.
+/// Unknown policy chain identifiers stay a runtime concern; the config
+/// layer never copies the allow lists.
 pub fn validate_sandbox_paths(
     policy: &Option<wf_types::script::sandbox::SandboxPolicy>,
     vfs: &Option<wf_types::script::sandbox::VfsConfig>,
@@ -233,16 +234,6 @@ pub fn validate_sandbox_paths(
         }
     }
     if let Some(vfs) = vfs.as_ref() {
-        if let Some(path_policy) = vfs.path_policy.as_ref() {
-            validate_scope_path_list(
-                &path_policy.allowed_read,
-                &format!("{field}.vfs.path_policy.allowed_read"),
-            )?;
-            validate_scope_path_list(
-                &path_policy.allowed_write,
-                &format!("{field}.vfs.path_policy.allowed_write"),
-            )?;
-        }
         validate_optional_scope_path(
             vfs.workspace_root.as_deref(),
             &format!("{field}.vfs.workspace_root"),
@@ -600,31 +591,42 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_sandbox_vfs_path_policy() {
-        use wf_types::script::sandbox::{PathPolicy, VfsConfig};
+    fn test_validate_sandbox_filesystem_blank_path_rejected() {
+        use wf_types::script::sandbox::{FilesystemPolicy, SandboxPolicy};
         let config = SandboxConfig {
             mode: Some(SandboxMode::Strict),
-            policy: None,
+            policy: Some(SandboxPolicy {
+                mode: None,
+                shell: None,
+                python: None,
+                javascript: None,
+                lua: None,
+                filesystem: Some(FilesystemPolicy {
+                    allowed_read_paths: Some(vec!["/repo".to_string()]),
+                    allowed_write_paths: Some(vec!["   ".to_string()]),
+                    allowed_remove_paths: None,
+                    allowed_execute_paths: None,
+                    copy_on_write: None,
+                    max_file_size: None,
+                }),
+                process: None,
+                network: None,
+                resource: None,
+            }),
             shell_strategy: None,
             python_strategy: None,
             javascript_strategy: None,
             lua_strategy: None,
-            vfs: Some(VfsConfig {
-                enabled: true,
-                storage: None,
-                db_path: None,
-                workspace_root: Some("/repo".to_string()),
-                path_policy: Some(PathPolicy {
-                    allowed_read: vec!["/repo".to_string()],
-                    allowed_write: vec!["   ".to_string()],
-                }),
-            }),
+            vfs: None,
             workdir: None,
             env: None,
             resource_limits: None,
             skip_gate_check: None,
         };
-        let err = validate_sandbox_config(&config).expect_err("blank vfs path must fail");
-        assert!(err.to_string().contains("allowed_write"), "error: {err}");
+        let err = validate_sandbox_config(&config).expect_err("blank filesystem path must fail");
+        assert!(
+            err.to_string().contains("allowed_write_paths"),
+            "error must point at the filesystem list: {err}"
+        );
     }
 }

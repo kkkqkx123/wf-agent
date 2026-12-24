@@ -188,7 +188,12 @@ fn network_allowed(policy: &SandboxPolicy) -> bool {
 
 /// Policy-driven deny list: base dangerous syscalls plus the policy-derived
 /// groups (network / process creation / filesystem modification).
-pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
+///
+/// When `landlock_active` is true the filesystem modify/delete groups are
+/// skipped entirely: path-level refusals then come from Landlock as EACCES
+/// (the process survives and can diagnose the denial) instead of a seccomp
+/// kill. The base deny list is unaffected in both modes.
+pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy, landlock_active: bool) -> Vec<i64> {
     use libc::*;
     let mut denied = base_denied_syscalls();
 
@@ -248,7 +253,7 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
         .as_ref()
         .and_then(|f| f.allowed_remove_paths.as_deref())
         .unwrap_or(&[]);
-    if write_paths.is_empty() {
+    if !landlock_active && write_paths.is_empty() {
         denied.extend_from_slice(&[
             SYS_mkdir,
             SYS_mkdirat,
@@ -275,7 +280,7 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
             SYS_copy_file_range,
         ]);
     }
-    if remove_paths.is_empty() {
+    if !landlock_active && remove_paths.is_empty() {
         denied.extend_from_slice(&[
             SYS_rmdir,
             SYS_unlink,
@@ -295,7 +300,7 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
 /// opt-in allow-list mode only; the deny-list mode stays the default because
 /// an allow-list can never cover every syscall a legitimate program needs.
 #[cfg(target_arch = "x86_64")]
-fn base_allowed_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
+fn base_allowed_syscalls(policy: &SandboxPolicy, landlock_active: bool) -> Vec<i64> {
     let mut allowed: Vec<i64> = vec![
         // I/O and file access
         0,   // read
@@ -532,7 +537,7 @@ fn base_allowed_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
         .as_ref()
         .and_then(|f| f.allowed_remove_paths.as_deref())
         .unwrap_or(&[]);
-    if !write_paths.is_empty() {
+    if landlock_active || !write_paths.is_empty() {
         allowed.extend_from_slice(&[
             83,  // mkdir
             258, // mkdirat
@@ -554,7 +559,7 @@ fn base_allowed_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
             132, // utime
         ]);
     }
-    if !remove_paths.is_empty() {
+    if landlock_active || !remove_paths.is_empty() {
         allowed.extend_from_slice(&[
             84,  // rmdir
             87,  // unlink
@@ -571,7 +576,7 @@ fn base_allowed_syscalls(policy: &SandboxPolicy) -> Vec<i64> {
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-fn base_allowed_syscalls(_policy: &SandboxPolicy) -> Vec<i64> {
+fn base_allowed_syscalls(_policy: &SandboxPolicy, _landlock_active: bool) -> Vec<i64> {
     // Allow-list semantics on non-x86_64 architectures are not yet curated;
     // refusing to build a possibly-incomplete list is safer than allowing
     // an unvalidated one.
@@ -583,14 +588,17 @@ fn base_allowed_syscalls(_policy: &SandboxPolicy) -> Vec<i64> {
 /// `ProcessPolicy::allowlist_syscalls` selects allow-list semantics (default
 /// deny); otherwise deny-list semantics (default allow) with the policy-
 /// driven deny groups. Both variants validate `AUDIT_ARCH` first.
-pub fn build_filter(policy: &SandboxPolicy) -> io::Result<Vec<libc::sock_filter>> {
+pub fn build_filter(
+    policy: &SandboxPolicy,
+    landlock_active: bool,
+) -> io::Result<Vec<libc::sock_filter>> {
     let allowlist = policy
         .process
         .as_ref()
         .and_then(|p: &ProcessPolicy| p.allowlist_syscalls)
         .unwrap_or(false);
     if allowlist {
-        let allowed = base_allowed_syscalls(policy);
+        let allowed = base_allowed_syscalls(policy, landlock_active);
         if allowed.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -599,7 +607,66 @@ pub fn build_filter(policy: &SandboxPolicy) -> io::Result<Vec<libc::sock_filter>
         }
         Ok(build_arch_check_filter(&allowed, false))
     } else {
-        let denied = policy_denied_syscalls(policy);
+        let denied = policy_denied_syscalls(policy, landlock_active);
         Ok(build_arch_check_filter(&denied, true))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use wf_types::script::sandbox::FilesystemPolicy;
+
+    fn policy_with_filesystem(
+        write: Option<Vec<String>>,
+        remove: Option<Vec<String>>,
+    ) -> SandboxPolicy {
+        let mut policy = crate::default_policy::default_sandbox_policy().clone();
+        policy.filesystem = Some(FilesystemPolicy {
+            allowed_write_paths: write,
+            allowed_remove_paths: remove,
+            ..FilesystemPolicy::default()
+        });
+        policy
+    }
+
+    #[test]
+    fn empty_filesystem_denies_modify_and_delete_classes_without_landlock() {
+        let policy = policy_with_filesystem(Some(vec![]), Some(vec![]));
+        let denied = policy_denied_syscalls(&policy, false);
+        assert!(denied.contains(&libc::SYS_mkdir));
+        assert!(denied.contains(&libc::SYS_unlink));
+        assert!(denied.contains(&libc::SYS_truncate));
+    }
+
+    #[test]
+    fn landlock_active_skips_filesystem_groups_but_keeps_base_deny() {
+        let policy = policy_with_filesystem(Some(vec![]), Some(vec![]));
+        let denied = policy_denied_syscalls(&policy, true);
+        assert!(
+            !denied.contains(&libc::SYS_mkdir),
+            "modify class must defer to Landlock EACCES"
+        );
+        assert!(!denied.contains(&libc::SYS_unlink));
+        assert!(!denied.contains(&libc::SYS_rename));
+        assert!(denied.contains(&libc::SYS_ptrace), "base deny stays");
+        assert!(denied.contains(&libc::SYS_mount), "base deny stays");
+    }
+
+    #[test]
+    fn configured_write_allows_modify_but_not_delete_without_landlock() {
+        let policy = policy_with_filesystem(Some(vec!["/tmp".to_string()]), Some(vec![]));
+        let denied = policy_denied_syscalls(&policy, false);
+        assert!(!denied.contains(&libc::SYS_mkdir));
+        assert!(denied.contains(&libc::SYS_unlink));
+    }
+
+    #[test]
+    fn configured_remove_allows_delete_without_landlock() {
+        let policy = policy_with_filesystem(Some(vec![]), Some(vec!["/tmp".to_string()]));
+        let denied = policy_denied_syscalls(&policy, false);
+        assert!(denied.contains(&libc::SYS_mkdir));
+        assert!(!denied.contains(&libc::SYS_unlink));
+        assert!(!denied.contains(&libc::SYS_rmdir));
     }
 }

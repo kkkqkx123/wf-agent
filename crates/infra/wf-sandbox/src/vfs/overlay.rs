@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use wf_types::script::sandbox::PathPolicy;
 
+use crate::path_policy::{normalize_path, path_contains};
 use crate::resolver::VfsProvider;
 use crate::vfs::whiteout::WhiteoutCache;
 
@@ -16,16 +17,33 @@ pub struct OverlayVfs {
     /// Paths explicitly deleted through `delete_file`. Like writes these stay
     /// in-memory until `flush` commits them onto the base directory.
     whiteouts: Arc<std::sync::Mutex<WhiteoutCache>>,
-    path_policy: PathPolicy,
+    /// Policy buckets normalized against `base` at construction, so every
+    /// check compares canonical existing prefixes with the same semantics
+    /// the kernel applies to Landlock rules.
+    read_prefixes: Vec<PathBuf>,
+    write_prefixes: Vec<PathBuf>,
+    remove_prefixes: Vec<PathBuf>,
 }
 
 impl OverlayVfs {
     pub fn new(base: PathBuf, path_policy: PathPolicy) -> Self {
+        let normalize_bucket = |entries: &[String]| -> Vec<PathBuf> {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    normalize_path(entry, Some(&base))
+                        .ok()
+                        .or_else(|| Some(PathBuf::from(entry)))
+                })
+                .collect()
+        };
         Self {
+            read_prefixes: normalize_bucket(&path_policy.allowed_read),
+            write_prefixes: normalize_bucket(&path_policy.allowed_write),
+            remove_prefixes: normalize_bucket(&path_policy.allowed_remove),
             base,
             delta: Arc::new(std::sync::Mutex::new(HashMap::new())),
             whiteouts: Arc::new(std::sync::Mutex::new(WhiteoutCache::new())),
-            path_policy,
         }
     }
 
@@ -37,18 +55,7 @@ impl OverlayVfs {
     }
 
     pub async fn read_file(&self, path: &Path) -> Result<Vec<u8>, std::io::Error> {
-        let path_str = path.to_string_lossy().to_string();
-        if !self
-            .path_policy
-            .allowed_read
-            .iter()
-            .any(|p| wf_types::config::file_scope::scope_path_contains(p, &path_str))
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "Read not allowed",
-            ));
-        }
+        self.check_path(&path.to_string_lossy(), &self.read_prefixes, "Read")?;
 
         if self.is_whiteouted(path) {
             return Err(std::io::Error::new(
@@ -89,7 +96,9 @@ impl OverlayVfs {
     /// checks treat the path as missing immediately. This keeps "file
     /// emptied" (an empty write) distinguishable from "file deleted".
     pub async fn delete_file(&self, path: &Path) -> Result<(), std::io::Error> {
-        self.check_write(&path.to_string_lossy()).await?;
+        // Deletion is its own bucket: write access does not imply remove,
+        // matching the Landlock and seccomp layers.
+        self.check_path(&path.to_string_lossy(), &self.remove_prefixes, "Remove")?;
 
         if let Ok(mut delta) = self.delta.lock() {
             delta.remove(path);
@@ -105,8 +114,9 @@ impl OverlayVfs {
     /// Pending writes are written back with content addressing: base files
     /// whose bytes already match the delta entry are skipped. Whiteouted
     /// paths are removed from the base directory (missing files are
-    /// tolerated). Every pending path is re-checked against the write policy
-    /// before any filesystem mutation so a commit never lands outside the
+    /// tolerated). Every pending path is re-checked against its policy
+    /// bucket (deletions against remove, writes against write) before any
+    /// filesystem mutation so a commit never lands outside the
     /// allowed set, and relative paths are confined inside the canonical
     /// base directory (absolute paths stay governed by the policy gate, the
     /// same rule reads and existence checks use). On success the delta and
@@ -129,12 +139,11 @@ impl OverlayVfs {
             .map(|whiteouts| whiteouts.paths())
             .unwrap_or_default();
 
-        for rel_path in deletions.iter().chain(writes.iter().map(|(path, _)| path)) {
-            self.check_path(
-                &rel_path.to_string_lossy(),
-                &self.path_policy.allowed_write,
-                "Write",
-            )?;
+        for rel_path in &deletions {
+            self.check_path(&rel_path.to_string_lossy(), &self.remove_prefixes, "Remove")?;
+        }
+        for (rel_path, _) in &writes {
+            self.check_path(&rel_path.to_string_lossy(), &self.write_prefixes, "Write")?;
         }
         let canonical_base = self
             .base
@@ -223,14 +232,20 @@ impl OverlayVfs {
     fn check_path(
         &self,
         path: &str,
-        allowed: &[String],
+        allowed: &[PathBuf],
         action: &str,
     ) -> Result<(), std::io::Error> {
-        let normalized = wf_types::config::file_scope::normalize_scope_path(path);
-        if allowed
-            .iter()
-            .any(|p| wf_types::config::file_scope::scope_path_contains(p, &normalized))
-        {
+        // Same normalization the Landlock layer uses: relative paths
+        // resolve against the overlay base, the longest existing prefix is
+        // canonicalized (so a symlink escape is judged by its target), and
+        // the missing tail is normalized lexically.
+        let normalized = normalize_path(path, Some(&self.base)).map_err(|reason| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{action} not allowed: {reason}"),
+            )
+        })?;
+        if allowed.iter().any(|p| path_contains(p, &normalized)) {
             Ok(())
         } else {
             Err(std::io::Error::new(
@@ -271,15 +286,11 @@ impl VfsProvider for OverlayVfs {
     }
 
     async fn check_read(&self, path: &str) -> Result<(), std::io::Error> {
-        self.check_path(path, &self.path_policy.allowed_read, "Read")
+        self.check_path(path, &self.read_prefixes, "Read")
     }
 
     async fn check_write(&self, path: &str) -> Result<(), std::io::Error> {
-        self.check_path(path, &self.path_policy.allowed_write, "Write")
-    }
-
-    fn path_policy(&self) -> Option<wf_types::script::sandbox::PathPolicy> {
-        Some(self.path_policy.clone())
+        self.check_path(path, &self.write_prefixes, "Write")
     }
 
     fn take_delta(&self) -> HashMap<PathBuf, Vec<u8>> {
@@ -298,6 +309,8 @@ mod tests {
         PathPolicy {
             allowed_read: vec![prefix.to_string()],
             allowed_write: vec![prefix.to_string()],
+            allowed_remove: vec![prefix.to_string()],
+            allowed_execute: vec![],
         }
     }
 
@@ -316,6 +329,8 @@ mod tests {
         let policy = PathPolicy {
             allowed_read: vec!["/tmp".to_string()],
             allowed_write: vec!["/tmp".to_string()],
+            allowed_remove: vec!["/tmp".to_string()],
+            allowed_execute: vec![],
         };
         let vfs = OverlayVfs::new(dir.clone(), policy);
 
@@ -335,10 +350,7 @@ mod tests {
         let dir = std::env::temp_dir().join("vfs-test-deny");
         let _ = tokio::fs::create_dir_all(&dir).await;
 
-        let policy = PathPolicy {
-            allowed_read: vec![],
-            allowed_write: vec![],
-        };
+        let policy = PathPolicy::default();
         let vfs = OverlayVfs::new(dir.clone(), policy);
 
         let result = vfs.write_file(Path::new("/etc/passwd"), vec![]).await;
@@ -504,6 +516,62 @@ mod tests {
         vfs.flush()
             .await
             .expect("deleting a non-existent base file must not fail flush");
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn test_delete_requires_remove_bucket_not_just_write() {
+        let dir = temp_dir("vfs-test-remove-bucket");
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+
+        let policy = PathPolicy {
+            allowed_read: vec!["data".to_string()],
+            allowed_write: vec!["data".to_string()],
+            allowed_remove: vec![],
+            allowed_execute: vec![],
+        };
+        let vfs = OverlayVfs::new(dir.clone(), policy);
+        let err = vfs.delete_file(Path::new("data/x.txt")).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("Remove"), "error: {err}");
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_symlink_escape_is_denied_by_canonical_prefix() {
+        let dir = temp_dir("vfs-test-symlink-escape");
+        let ws = dir.join("ws");
+        let outside = dir.join("outside");
+        tokio::fs::create_dir_all(&ws).await.unwrap();
+        tokio::fs::create_dir_all(&outside).await.unwrap();
+        tokio::fs::write(outside.join("secret.txt"), b"s")
+            .await
+            .unwrap();
+        std::os::unix::fs::symlink(&outside, ws.join("link")).unwrap();
+
+        let ws_text = ws.to_string_lossy().into_owned();
+        let vfs = OverlayVfs::new(
+            dir.clone(),
+            PathPolicy {
+                allowed_read: vec![ws_text.clone()],
+                allowed_write: vec![ws_text],
+                allowed_remove: vec![],
+                allowed_execute: vec![],
+            },
+        );
+
+        // Lexically inside the workspace, canonically outside: the check
+        // must follow the link target, like the kernel does.
+        let escape = ws.join("link").join("secret.txt");
+        let err = vfs.read_file(&escape).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        // A `..` tail that stays inside after lexical resolution passes.
+        let inside = ws.join("missing/../ok.txt");
+        vfs.write_file(&inside, b"ok".to_vec()).await.unwrap();
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }

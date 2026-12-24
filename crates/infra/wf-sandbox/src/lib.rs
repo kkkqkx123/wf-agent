@@ -1,10 +1,11 @@
 pub mod allow_once;
 pub mod cmd;
 pub mod cmd_landlock;
-pub mod lsp_profile;
 pub mod cmd_seccomp;
 pub mod command_policy;
 pub mod default_policy;
+pub mod lsp_profile;
+pub mod path_policy;
 pub mod policy;
 pub mod profile;
 pub mod resolver;
@@ -13,7 +14,8 @@ pub mod security;
 pub mod strategy;
 pub mod vfs;
 
-pub use cmd::ApplyOptions;
+pub use cmd::{ApplyOptions, LandlockEnforcement};
+pub use path_policy::derive_path_policy;
 pub use policy::SandboxPolicyManager;
 pub use profile::{SandboxProfileError, SandboxProfileResolver};
 pub use resolver::{

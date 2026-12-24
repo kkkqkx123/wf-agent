@@ -144,6 +144,8 @@ mod tests {
             PathPolicy {
                 allowed_read: vec!["/tmp".to_string()],
                 allowed_write: vec!["/tmp".to_string()],
+                allowed_remove: vec!["/tmp".to_string()],
+                allowed_execute: vec![],
             },
         )) as Arc<dyn crate::resolver::VfsProvider>;
 

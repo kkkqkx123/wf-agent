@@ -301,6 +301,9 @@ fn sandbox_hook_for(
         Some(wf_sandbox::lsp_profile::LSP_PROFILE_NAME) => Some(Arc::new(|cmd, cwd| {
             wf_sandbox::lsp_profile::apply_lsp_profile(cmd, cwd)
         })),
+        Some(wf_sandbox::lsp_profile::LSP_CONFINED_PROFILE_NAME) => Some(Arc::new(|cmd, cwd| {
+            wf_sandbox::lsp_profile::apply_lsp_confined_profile(cmd, cwd)
+        })),
         Some(other) => {
             tracing::warn!(
                 server = %config.id,

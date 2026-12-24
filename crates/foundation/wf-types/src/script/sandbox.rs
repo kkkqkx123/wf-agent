@@ -146,7 +146,6 @@ pub struct VfsConfig {
     pub storage: Option<VfsStorageType>,
     pub db_path: Option<String>,
     pub workspace_root: Option<String>,
-    pub path_policy: Option<PathPolicy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -155,10 +154,31 @@ pub enum VfsStorageType {
     Sqlite,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Internal four-bucket path policy derived from [`FilesystemPolicy`].
+///
+/// This is the single enforcement view shared by the Landlock rules, the
+/// seccomp filesystem gates and the overlay VFS checks. It is built from
+/// the merged `SandboxPolicy.filesystem` lists, never configured directly.
+/// Each bucket lists paths (directories apply to themselves and everything
+/// beneath them) the sandboxed process may touch with that access kind.
+/// Write does not imply remove, and read does not imply execute when the
+/// execute bucket is non-empty.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PathPolicy {
     pub allowed_read: Vec<String>,
     pub allowed_write: Vec<String>,
+    pub allowed_remove: Vec<String>,
+    pub allowed_execute: Vec<String>,
+}
+
+impl PathPolicy {
+    /// Whether every bucket is empty (nothing to enforce at path level).
+    pub fn is_empty(&self) -> bool {
+        self.allowed_read.is_empty()
+            && self.allowed_write.is_empty()
+            && self.allowed_remove.is_empty()
+            && self.allowed_execute.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

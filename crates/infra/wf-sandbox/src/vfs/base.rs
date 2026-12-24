@@ -41,8 +41,4 @@ impl VfsProvider for HostFs {
     async fn check_write(&self, _path: &str) -> Result<(), std::io::Error> {
         Ok(())
     }
-
-    fn path_policy(&self) -> Option<wf_types::script::sandbox::PathPolicy> {
-        None
-    }
 }

@@ -550,7 +550,7 @@ impl AcpHost for ToolAcpHost {
                 policy,
                 &ApplyOptions {
                     clear_env: true,
-                    path_policy: None,
+                    enforcement: wf_sandbox::LandlockEnforcement::BestEffort,
                     cwd: Some(cwd.clone()),
                 },
             )

@@ -22,7 +22,7 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use wf_sandbox::cmd::{self, ApplyOptions};
+use wf_sandbox::cmd::{self, ApplyOptions, LandlockEnforcement};
 use wf_types::script::sandbox::SandboxPolicy;
 
 use crate::backend::{graceful_kill_child, PipeBackend, PtyBackend};
@@ -65,8 +65,8 @@ pub fn build_shell_command(
             policy,
             &ApplyOptions {
                 clear_env: true,
-                path_policy: None,
-                cwd: None,
+                enforcement: LandlockEnforcement::BestEffort,
+                cwd: cwd.map(|p| p.to_path_buf()),
             },
         )
         .map_err(|e| ShellError::ExecutionError(format!("Failed to sandbox command: {e}")))?;

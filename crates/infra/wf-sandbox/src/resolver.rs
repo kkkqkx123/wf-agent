@@ -85,10 +85,6 @@ pub trait VfsProvider: Send + Sync {
     /// Pure access check; must not mutate VFS state. Used by pre-execution
     /// analysis gates to validate write paths (e.g. redirect targets).
     async fn check_write(&self, path: &str) -> Result<(), std::io::Error>;
-    /// The path policy backing this VFS, when available. Execution-time
-    /// enforcement (e.g. Landlock) mirrors the same rules the analysis gate
-    /// applied, so analysis and execution stay consistent.
-    fn path_policy(&self) -> Option<wf_types::script::sandbox::PathPolicy>;
     /// Drain the pending in-memory write delta, if the implementation keeps
     /// one. Returns the written paths (as passed to `write_file`) with their
     /// bytes; draining removes the returned entries from the provider so a

@@ -15,7 +15,9 @@
 //! Landlock rules are derived from `policy.filesystem` in the parent
 //! process (see [`LandlockEnforcement`]). A confined child can only execute
 //! binaries and load libraries covered by its read/execute paths, so
-//! policies that confine paths must also cover the toolchain prefix.
+//! policies that confine paths must also cover the toolchain prefix —
+//! including ancestor directories of the binaries, whose search
+//! permission execve checks as EXECUTE access.
 
 use std::io;
 use std::path::{Path, PathBuf};

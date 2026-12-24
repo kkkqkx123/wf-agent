@@ -84,10 +84,15 @@ fn existing_exec_dirs() -> Vec<String> {
             dirs.push(candidate.to_string());
         }
     };
+    // Ancestors of the bin directories are included because kernel path
+    // traversal during execve needs EXECUTE (search) access on every
+    // covered ancestor directory, not only on the binary's own directory.
     for candidate in [
+        "/usr",
         "/usr/bin",
         "/bin",
         "/usr/local/bin",
+        "/opt",
         "/opt/bin",
         "/usr/sbin",
     ] {

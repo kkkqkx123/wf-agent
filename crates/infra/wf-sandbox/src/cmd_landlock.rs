@@ -126,12 +126,20 @@ struct LandlockPathBeneathAttr {
 }
 
 /// Create a ruleset carrying `handled` and return its fd, or `None` when the
-/// kernel rejects the handled set.
+/// kernel rejects the handled set. The size argument must be the struct
+/// size; 0 is rejected with EINVAL even though the struct is small.
 fn try_create_ruleset(handled: u64) -> Option<i32> {
     let attr = LandlockRulesetAttr {
         handled_access_fs: handled,
     };
-    let fd = unsafe { libc::syscall(SYS_LANDLOCK_CREATE_RULESET, &attr as *const _, 0usize) };
+    let fd = unsafe {
+        libc::syscall(
+            SYS_LANDLOCK_CREATE_RULESET,
+            &attr as *const _,
+            std::mem::size_of::<LandlockRulesetAttr>(),
+            0u32,
+        )
+    };
     if fd < 0 {
         None
     } else {
@@ -147,15 +155,33 @@ fn close_fd(fd: i32) {
 
 /// Probe the kernel Landlock ABI in the parent process (cached).
 ///
-/// Returns 0 when Landlock is unavailable (old kernel or LSM disabled),
-/// otherwise the highest ABI version whose handled-access bits the kernel
-/// accepts: 1 for the base set, 2 once TRUNCATE is accepted, 3 once REFER
-/// is accepted. REFER support is recorded in the returned ABI but never
+/// Returns 0 when Landlock is unavailable (old kernel or LSM disabled).
+/// Otherwise returns the kernel ABI version: via the VERSION query on
+/// kernels that support it (values above 3 on newer kernels), or by bit
+/// probing on older ones (1 = base set, 2 = TRUNCATE accepted, 3 = REFER
+/// accepted). REFER support is recorded in the returned ABI but never
 /// enabled in the handled set.
 pub(crate) fn landlock_abi() -> u32 {
     static ABI: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ABI.get_or_init(|| {
-        let Some(fd) = try_create_ruleset(0) else {
+        // Preferred query (kernel 5.19+): a NULL attr with the VERSION flag
+        // returns the ABI version directly instead of an fd.
+        let version = unsafe {
+            libc::syscall(
+                SYS_LANDLOCK_CREATE_RULESET,
+                std::ptr::null::<LandlockRulesetAttr>(),
+                0usize,
+                1u32, // LANDLOCK_CREATE_RULESET_VERSION
+            )
+        };
+        if version > 0 {
+            return version as u32;
+        }
+        // Fallback for kernels without the VERSION flag: an empty handled
+        // set is rejected on real kernels, so probe with concrete bits.
+        // Acceptance of the ABI-v1 mask proves availability; TRUNCATE and
+        // REFER acceptance then distinguish ABI 2 and 3.
+        let Some(fd) = try_create_ruleset(LANDLOCK_HANDLED_FS_V1) else {
             return 0;
         };
         close_fd(fd);
@@ -254,8 +280,14 @@ pub(crate) fn apply_landlock(rules: &[ResolvedRule], handled: u64) -> io::Result
     let attr = LandlockRulesetAttr {
         handled_access_fs: handled,
     };
-    let ruleset_fd =
-        unsafe { libc::syscall(SYS_LANDLOCK_CREATE_RULESET, &attr as *const _, 0usize) };
+    let ruleset_fd = unsafe {
+        libc::syscall(
+            SYS_LANDLOCK_CREATE_RULESET,
+            &attr as *const _,
+            std::mem::size_of::<LandlockRulesetAttr>(),
+            0u32,
+        )
+    };
     if ruleset_fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -461,7 +493,15 @@ mod tests {
                 allowed_read_paths: Some(read_paths),
                 allowed_write_paths: Some(vec![inside.to_string_lossy().into_owned()]),
                 allowed_remove_paths: Some(vec![inside.to_string_lossy().into_owned()]),
-                allowed_execute_paths: Some(existing(&["/usr/bin", "/bin", "/usr/local/bin"])),
+                // Ancestor directories of the executables belong here too:
+                // kernel path traversal during execve needs EXECUTE (search)
+                // access on every covered ancestor directory.
+                allowed_execute_paths: Some(existing(&[
+                    "/usr",
+                    "/usr/bin",
+                    "/bin",
+                    "/usr/local/bin",
+                ])),
                 copy_on_write: None,
                 max_file_size: None,
             }),

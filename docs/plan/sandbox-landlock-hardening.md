@@ -11,11 +11,18 @@
 | L3 | 已完成 | `ApplyOptions` 删除 `path_policy`，新增 `LandlockEnforcement`（Off/BestEffort 默认/Required）；`prepare` 阶段探测、派生、fail-closed 判定，`pre_exec` 只执行确定性 restrict；shell spawn、CLI executor、ACP host、os-hook 四调用点改默认 BestEffort；LSP 新增 `lsp-confined` 档（Required）与 `apply_lsp_confined_profile`，管理器接线；`lsp` 档同走派生 BestEffort |
 | L4 | 已完成 | `build_filter`/`policy_denied_syscalls`/`base_allowed_syscalls` 增 `landlock_active` 入参：生效时跳过 filesystem 修改/删除类组（deny-list 与 allow-list 双模式），Landlock 未生效时空策略等既有类级拦截不变；纯逻辑单测覆盖 deny 集增减 |
 | L5 | 已完成 | 新增 `normalize_path`（相对→cwd 绝对、最长存在前缀 canonicalize、尾部词法归一，含悬挂软链解析）；OverlayVFS `check_path` 与 Landlock 规则安装共用；祖先回退仅当祖先已被同桶覆盖才允许（防放宽不变式），Required 模式不可安装即 Err、BestEffort warn 后跳过；相对路径无 cwd 计为不可安装 |
-| L6 | 已完成（内核真机验证待办） | 纯逻辑单测全补（派生四桶、enforcement 判定用可注入 ABI、规范化含软链逃逸与 `..`、seccomp deny 集、OverlayVFS 软链逃逸/删除桶）；内核集成测试以 `landlock_abi() == 0` 运行时门控并显式 SKIP 输出原因，devs（4.15）已确认走 skip。**待办：在 ≥5.13 且启用 Landlock LSM 的环境手动执行一次 `landlock_kernel_enforcement_end_to_end` 并把结论回填本文** |
+| L6 | 已完成（含真机验证） | 纯逻辑单测全补（派生四桶、enforcement 判定用可注入 ABI、规范化含软链逃逸与 `..`、seccomp deny 集、OverlayVFS 软链逃逸/删除桶）；内核集成测试以 `landlock_abi() == 0` 运行时门控并显式 SKIP 输出原因。已在 WSL2 内核 6.18（Landlock ABI 7）上真机执行通过：允许目录内写/读/删成功、桶外写与删均被 EACCES 拒；devs（4.15）上确认走 skip |
+
+真机验证回填（2026-12-24，WSL2 内核 6.18.58.1-microsoft-standard-WSL2，`CONFIG_SECURITY_LANDLOCK=y` 且在 LSM 列表中）：
+
+- 探测修正：空 handled 集合在真机被拒（ENOMSG/EINVAL），旧探测（原实现即如此、从未在真机跑过）会误判不可用。现探测先走 VERSION 查询（返回 ABI 版本），回退为具体位探测（v1 掩码 → TRUNCATE → REFER）。
+- 创建修正：`landlock_create_ruleset` 的 size 参数传 0 在真机返回 EINVAL，且 flags 参数必须显式传递（变参未传实参时寄存器为垃圾值）。两处创建调用已补 `sizeof(attr)` 与显式 flags=0。
+- exec 语义修正：execve 路径遍历要求被覆盖的祖先目录具备 EXECUTE（search）位；LSP 执行桶已补祖先目录（/usr、/opt）。
+- 环境结论：devs（4.15）不支持且无 sudo、/dev/kvm 不可达用户态、qemu 未安装，容器共用宿主内核亦不能提供 Landlock；在 devs 上可下载环境的方式是 LXD 虚拟机（守护进程 active、当前用户在 lxd 组、镜像站可达，如 `lxc launch ubuntu:24.04 --vm`，自带 6.8+ 内核）；本机 WSL2 已原生支持，无需另行下载。 |
 
 环境约束（实测 2026-12-24）：devs 内核为 4.15，无 Landlock（需 ≥5.13 且 LSM 启用）。一切 Landlock 内核集成测试在 devs 上只能走运行时跳过，真实行为验证需另行在新内核环境执行；纯逻辑层（策略派生、路径规范化）单测不受此限制，须在本任务内补齐以保证 devs 可回归。
 
-实施回填（2026-12-24，devs 内核 4.15）：
+实施回填（2026-12-24，devs 内核 4.15 与本机 WSL2 6.18 双环境验证）：
 
 - devs 定向验证通过：wf-sandbox 新增纯逻辑与 gated 测试全绿（240 passed；6 个既有失败为环境问题——无 node 二进制、python <3.9 无 `ast.unparse`，与本次改动无关），wf-config/wf-types 全绿，clippy 对受影响 crate 无新增警告。具体条目见 L6 行。
 - 既有失败（非本次引入）：wf-shell 两个沙箱用例在 devs 上确定性失败——检测到的 shell 为 bash 4.4，其启动调用 `socket(AF_UNIX)`，被既有 seccomp 网络拒绝组以 SIGSYS 杀死（子进程层无网络组未改动；dash 不调用 socket 故 os-hook 用例通过）。修复方向是网络组区分 AF_UNIX 本地套接字，属独立后续任务。

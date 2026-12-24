@@ -17,8 +17,12 @@ import {
 	lineDeltaFor,
 	operationActionIds,
 	reconcileSelection,
+	serializeHunkLines,
+	splitSelectionHunks,
 	stashGroups,
 	syncPrimaryAction,
+	toggleHunkBlock,
+	toggleHunkLine,
 	toggleSelectedPath,
 	undoCommitTarget,
 } from './selection';
@@ -277,7 +281,11 @@ describe('sync and operation state', () => {
 		expect(operationActionIds('merge')).toEqual(['merge.continue', 'merge.abort']);
 		expect(operationActionIds('rebase')).toContain('rebase.skip');
 		expect(operationActionIds('cherry_pick')).toContain('cherry-pick.continue');
-		expect(operationActionIds('revert')).toEqual([]);
+		expect(operationActionIds('revert')).toEqual([
+			'revert.continue',
+			'revert.skip',
+			'revert.abort',
+		]);
 		expect(
 			availableOperationActions('rebase', [
 				{
@@ -359,5 +367,47 @@ describe('branch, stash and undo helpers', () => {
 		expect(undoCommitTarget({ head: 'c2' }, commit('c2', ['c1']))).toBe('c1');
 		expect(undoCommitTarget({ head: 'c3' }, commit('c2', ['c1']))).toBeNull();
 		expect(undoCommitTarget({ head: 'c2' }, commit('c2', []))).toBeNull();
+	});
+});
+
+describe('diff hunk selection', () => {
+	const diffFile = {
+		path: 'src/app.ts',
+		kind: 'modified',
+		additions: 2,
+		deletions: 1,
+		binary: false,
+		truncated: false,
+		lines: [
+			{ type: 'meta' as const, text: '@@ -1,2 +1,3 @@' },
+			{ type: 'context' as const, text: 'const a = 1;' },
+			{ type: 'del' as const, text: 'const b = 2;' },
+			{ type: 'add' as const, text: 'const b = 3;' },
+			{ type: 'meta' as const, text: '@@ -10,1 +11,1 @@' },
+			{ type: 'add' as const, text: 'const c = 4;' },
+		],
+	};
+
+	it('splits hunks and indexes only content rows', () => {
+		const blocks = splitSelectionHunks(diffFile);
+		expect(blocks).toHaveLength(2);
+		expect(blocks[0]?.header).toBe('@@ -1,2 +1,3 @@');
+		expect(blocks[0]?.selectable).toEqual([1, 2]);
+		expect(blocks[1]?.selectable).toEqual([0]);
+		expect(blocks[1]?.rows[0]?.index).toBe(0);
+	});
+
+	it('toggles lines and whole hunk blocks', () => {
+		expect(toggleHunkLine([], 1, [1, 2])).toEqual([1]);
+		expect(toggleHunkLine([1], 1, [1, 2])).toEqual([]);
+		expect(toggleHunkLine([], 0, [1, 2])).toEqual([]);
+		expect(toggleHunkBlock([], [1, 2])).toEqual([1, 2]);
+		expect(toggleHunkBlock([2, 1], [1, 2])).toEqual([]);
+		expect(toggleHunkBlock([], [])).toEqual([]);
+	});
+
+	it('serializes selected lines as sorted unique indices', () => {
+		expect(serializeHunkLines([3, 1, 3, 2])).toBe('1,2,3');
+		expect(serializeHunkLines([])).toBe('');
 	});
 });

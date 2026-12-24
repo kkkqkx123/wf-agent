@@ -1,7 +1,15 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
+	import Checkbox from '#lib/ui/components/Checkbox.svelte';
+	import Icon from '#lib/ui/icons/Icon.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import DiffView from '#lib/ui/components/DiffView.svelte';
+	import {
+		serializeHunkLines,
+		splitSelectionHunks,
+		toggleHunkBlock,
+		toggleHunkLine,
+	} from '#lib/git/selection';
 	import MonacoDiffEditor from './MonacoDiffEditor.svelte';
 	import { ide, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
 	import { gitActions } from '#lib/git/action-channel.svelte';
@@ -38,6 +46,8 @@
 	let modifiedReady = $state(false);
 	let binary = $state(false);
 	let truncated = $state(false);
+	let selectionOpen = $state(false);
+	let selectedByHunk = $state<Record<string, number[]>>({});
 
 	const editable = $derived(diffEditable(base));
 	const language = $derived(languageForPath(path));
@@ -60,6 +70,7 @@
 		originalMissing = false;
 		binary = false;
 		truncated = false;
+		selectedByHunk = {};
 		try {
 			let nextOriginal = '';
 			let nextModified = '';
@@ -182,6 +193,101 @@
 		// Successful saves invalidate the connection shard inside the store.
 		await ide.saveFile(path, false, conn);
 	}
+
+	const selectableSide = $derived(base.kind === 'unstaged' || base.kind === 'staged');
+	const blocksByFile = $derived(hunks.map((file) => ({ file, blocks: splitSelectionHunks(file) })));
+	const selectedTotal = $derived(
+		Object.values(selectedByHunk).reduce((sum, lines) => sum + lines.length, 0),
+	);
+
+	function selectionKey(filePath: string, hunkIndex: number): string {
+		return `${filePath}:${hunkIndex}`;
+	}
+
+	function selectedFor(filePath: string, hunkIndex: number): number[] {
+		return selectedByHunk[selectionKey(filePath, hunkIndex)] ?? [];
+	}
+
+	function toggleLine(
+		filePath: string,
+		hunkIndex: number,
+		lineIndex: number,
+		selectable: number[],
+	): void {
+		const key = selectionKey(filePath, hunkIndex);
+		const current = selectedByHunk[key] ?? [];
+		const next = toggleHunkLine(current, lineIndex, selectable);
+		const updated = { ...selectedByHunk };
+		if (next.length > 0) updated[key] = next;
+		else delete updated[key];
+		selectedByHunk = updated;
+	}
+
+	function toggleBlock(filePath: string, hunkIndex: number, selectable: number[]): void {
+		const key = selectionKey(filePath, hunkIndex);
+		const current = selectedByHunk[key] ?? [];
+		const next = toggleHunkBlock(current, selectable);
+		const updated = { ...selectedByHunk };
+		if (next.length > 0) updated[key] = next;
+		else delete updated[key];
+		selectedByHunk = updated;
+	}
+
+	function blockSelected(filePath: string, hunkIndex: number, selectable: number[]): boolean {
+		const current = selectedFor(filePath, hunkIndex);
+		return selectable.length > 0 && selectable.every((index) => current.includes(index));
+	}
+
+	async function stageSelection(): Promise<void> {
+		if (busy || !selectableSide || selectedTotal === 0) return;
+		const unstage = base.kind === 'staged';
+		const entries: Array<{ filePath: string; hunkIndex: number; lines: number[]; all: boolean }> =
+			[];
+		for (const { file, blocks } of blocksByFile) {
+			for (const block of blocks) {
+				const selected = selectedFor(file.path, block.hunkIndex);
+				if (selected.length === 0) continue;
+				const valid = selected.filter((index) => block.selectable.includes(index));
+				if (valid.length === 0) continue;
+				entries.push({
+					filePath: file.path,
+					hunkIndex: block.hunkIndex,
+					lines: valid,
+					all: valid.length === block.selectable.length,
+				});
+			}
+		}
+		// Highest hunk first keeps earlier hunk indices stable as patches apply.
+		entries.sort((a, b) => b.hunkIndex - a.hunkIndex);
+		try {
+			for (const entry of entries) {
+				if (entry.all) {
+					await gitActions.runGitAction({
+						action: unstage ? 'unstage.hunk' : 'stage.hunk',
+						params: { path: entry.filePath, hunkIndex: String(entry.hunkIndex) },
+						directory: conn || undefined,
+					});
+				} else {
+					await gitActions.runGitAction({
+						action: unstage ? 'unstage.lines' : 'stage.lines',
+						params: {
+							path: entry.filePath,
+							hunkIndex: String(entry.hunkIndex),
+							lines: serializeHunkLines(entry.lines),
+						},
+						directory: conn || undefined,
+					});
+				}
+			}
+			selectedByHunk = {};
+			await load();
+		} catch (e) {
+			toasts.error(
+				unstage ? t('page.ide.unstageSelected') : t('page.ide.stageSelected'),
+				e instanceof Error ? e.message : undefined,
+			);
+		}
+	}
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
@@ -210,6 +316,78 @@
 			</Button>
 		{/if}
 	</div>
+	{#if !loading && !error && selectableSide && !binary && blocksByFile.some((item) => item.blocks.length > 0)}
+		<div class="border-b border-border bg-muted/30">
+			<button
+				type="button"
+				class="flex w-full cursor-pointer items-center gap-1 px-3 py-1 text-left text-micro text-muted-foreground hover:text-foreground"
+				aria-expanded={selectionOpen}
+				onclick={() => (selectionOpen = !selectionOpen)}
+			>
+				<Icon name={selectionOpen ? 'chevron-down' : 'chevron-right'} size="xs" />
+				<span>{t('page.ide.selectChanges')}</span>
+				{#if selectedTotal > 0}
+					<span class="text-info">{t('page.ide.selectedLines', { count: selectedTotal })}</span>
+				{/if}
+			</button>
+			{#if selectionOpen}
+				<div class="max-h-44 overflow-y-auto border-t border-border px-3 py-1">
+					{#each blocksByFile as item, fileIndex (fileIndex)}
+						{#each item.blocks as block (block.hunkIndex)}
+							{@const key = selectionKey(item.file.path, block.hunkIndex)}
+							<div class="mb-1">
+								<div class="flex items-center gap-1 py-0.5">
+									<Checkbox
+										checked={blockSelected(item.file.path, block.hunkIndex, block.selectable)}
+										disabled={block.selectable.length === 0}
+										label={`${t('page.ide.selectHunk')} ${block.hunkIndex + 1}`}
+										hideLabel
+										onchange={() => toggleBlock(item.file.path, block.hunkIndex, block.selectable)}
+									/>
+									<span class="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground"
+										>{block.header}</span
+									>
+								</div>
+								{#each block.rows as row (row.index)}
+									<div class="flex items-center gap-1 py-0.5 pl-4">
+										<Checkbox
+											checked={(selectedByHunk[key] ?? []).includes(row.index)}
+											disabled={!row.selectable}
+											label={`${t('page.ide.selectLine')} ${row.index + 1}`}
+											hideLabel
+											onchange={() =>
+												toggleLine(item.file.path, block.hunkIndex, row.index, block.selectable)}
+										/>
+										<span
+											class="min-w-0 flex-1 truncate font-mono text-micro {row.line.type === 'add'
+												? 'text-success'
+												: row.line.type === 'del'
+													? 'text-destructive'
+													: 'text-muted-foreground'}"
+										>
+											{row.line.type === 'add' ? '+' : row.line.type === 'del' ? '-' : ' '}{row.line
+												.text}
+										</span>
+									</div>
+								{/each}
+							</div>
+						{/each}
+					{/each}
+				</div>
+				<div class="flex items-center gap-2 border-t border-border px-3 py-1">
+					<span class="flex-1"></span>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={busy || selectedTotal === 0}
+						onclick={() => void stageSelection()}
+					>
+						{base.kind === 'staged' ? t('page.ide.unstageSelected') : t('page.ide.stageSelected')}
+					</Button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 	<div class="min-h-0 flex-1">
 		{#if loading}
 			<p class="p-4 text-caption text-muted-foreground">{t('common.loading')}</p>

@@ -269,6 +269,17 @@ const MAX_PANES = 4;
 const TERMINAL_HEIGHT_DEFAULT = 192;
 const TERMINAL_HEIGHT_MIN = 120;
 const TERMINAL_HEIGHT_MAX = 600;
+const LOG_HEIGHT_DEFAULT = 300;
+const LOG_HEIGHT_MIN = 160;
+const LOG_HEIGHT_MAX = 640;
+const LOG_DOCS_STORAGE_KEY = 'wf.ide.v1.log-docs';
+
+export interface IdeLogDoc {
+	id: string;
+	kind: 'main' | 'file';
+	conn: IdeConn;
+	path?: string;
+}
 const SIDEBAR_WIDTH_DEFAULT = 256;
 const SIDEBAR_WIDTH_MIN = 160;
 const SIDEBAR_WIDTH_MAX = 480;
@@ -497,6 +508,14 @@ export class IdeStore {
 	terminalOpen = $state(false);
 	terminalHeight = $state(TERMINAL_HEIGHT_DEFAULT);
 	terminalMaximized = $state(false);
+	/** Bottom git log panel: mounted like the terminal, hidden instead of disposed. */
+	logOpen = $state(false);
+	logHeight = $state(LOG_HEIGHT_DEFAULT);
+	logMaximized = $state(false);
+	logDocs = $state<IdeLogDoc[]>([{ id: 'main', kind: 'main', conn: '' }]);
+	logActiveId = $state('main');
+	/** Commit the log panel should select after an external open request. */
+	logTargetCommit = $state<string | null>(null);
 	sidebarOpen = $state(true);
 	sidebarWidth = $state(SIDEBAR_WIDTH_DEFAULT);
 	pendingReveal = $state<IdeReveal | null>(null);
@@ -545,6 +564,19 @@ export class IdeStore {
 				this.terminalHeight = height;
 			}
 			this.terminalMaximized = sessionStorage.getItem(storageKey('term-max')) === '1';
+			this.logOpen = sessionStorage.getItem(storageKey('log')) === '1';
+			const logHeight = Number(
+				sessionStorage.getItem(storageKey('log-height')) ?? String(LOG_HEIGHT_DEFAULT),
+			);
+			if (
+				Number.isFinite(logHeight) &&
+				logHeight >= LOG_HEIGHT_MIN &&
+				logHeight <= LOG_HEIGHT_MAX
+			) {
+				this.logHeight = logHeight;
+			}
+			this.logMaximized = sessionStorage.getItem(storageKey('log-max')) === '1';
+			this.restoreLogDocs();
 			const sidebar = sessionStorage.getItem(storageKey('sidebar'));
 			this.sidebarOpen = sidebar === null ? true : sidebar === '1';
 			const sidebarWidth = Number(
@@ -1226,6 +1258,131 @@ export class IdeStore {
 		this.terminalOpen = open;
 		try {
 			sessionStorage.setItem(storageKey('terminal'), open ? '1' : '0');
+		} catch {
+			// Ignore storage failures.
+		}
+	}
+
+	private restoreLogDocs(): void {
+		try {
+			if (typeof sessionStorage === 'undefined') return;
+			const raw = sessionStorage.getItem(LOG_DOCS_STORAGE_KEY);
+			if (!raw) return;
+			const parsed = JSON.parse(raw) as unknown;
+			if (!Array.isArray(parsed)) return;
+			const docs: IdeLogDoc[] = [{ id: 'main', kind: 'main', conn: '' }];
+			for (const entry of parsed) {
+				if (!entry || typeof entry !== 'object') continue;
+				const row = entry as Record<string, unknown>;
+				if (row.kind !== 'file' || typeof row.path !== 'string' || !row.path) continue;
+				const conn = typeof row.conn === 'string' ? row.conn : '';
+				const id = `file:${conn}\n${row.path}`;
+				if (docs.some((doc) => doc.id === id)) continue;
+				docs.push({ id, kind: 'file', conn, path: row.path });
+				if (docs.length >= 24) break;
+			}
+			this.logDocs = docs;
+			const active = sessionStorage.getItem(storageKey('log-active')) ?? '';
+			this.logActiveId = docs.some((doc) => doc.id === active) ? active : 'main';
+		} catch {
+			// Session storage is untrusted; drop malformed log documents.
+		}
+	}
+
+	private persistLogDocs(): void {
+		try {
+			if (typeof sessionStorage === 'undefined') return;
+			sessionStorage.setItem(
+				LOG_DOCS_STORAGE_KEY,
+				JSON.stringify(
+					this.logDocs
+						.filter((doc) => doc.kind === 'file')
+						.map((doc) => ({ kind: doc.kind, conn: doc.conn, path: doc.path })),
+				),
+			);
+			sessionStorage.setItem(storageKey('log-active'), this.logActiveId);
+		} catch {
+			// Ignore storage failures.
+		}
+	}
+
+	setLogOpen(open: boolean): void {
+		this.logOpen = open;
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.setItem(storageKey('log'), open ? '1' : '0');
+			}
+		} catch {
+			// Ignore storage failures.
+		}
+	}
+
+	openLog(): void {
+		this.setLogOpen(true);
+		if (!this.logDocs.some((doc) => doc.id === 'main')) {
+			this.logDocs = [{ id: 'main', kind: 'main', conn: '' }, ...this.logDocs];
+		}
+		this.logActiveId = 'main';
+		this.persistLogDocs();
+	}
+
+	openLogAtCommit(commitId: string): void {
+		this.logTargetCommit = commitId;
+		this.openLog();
+	}
+
+	openFileHistory(path: string, conn?: IdeConn): void {
+		const resolved = this.resolveConn(conn);
+		const id = `file:${resolved}\n${path}`;
+		if (!this.logDocs.some((doc) => doc.id === id)) {
+			this.logDocs = [...this.logDocs, { id, kind: 'file', conn: resolved, path }];
+		}
+		this.logActiveId = id;
+		this.setLogOpen(true);
+		this.persistLogDocs();
+	}
+
+	closeLogDoc(id: string): void {
+		if (id === 'main') return;
+		this.logDocs = this.logDocs.filter((doc) => doc.id !== id);
+		if (this.logActiveId === id) this.logActiveId = 'main';
+		this.persistLogDocs();
+	}
+
+	setLogActive(id: string): void {
+		if (!this.logDocs.some((doc) => doc.id === id)) return;
+		this.logActiveId = id;
+		this.persistLogDocs();
+	}
+
+	consumeLogTarget(): string | null {
+		const commit = this.logTargetCommit;
+		this.logTargetCommit = null;
+		return commit;
+	}
+
+	setLogHeight(height: number): void {
+		const clamped = Math.min(LOG_HEIGHT_MAX, Math.max(LOG_HEIGHT_MIN, Math.round(height)));
+		this.logHeight = clamped;
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.setItem(storageKey('log-height'), String(clamped));
+			}
+		} catch {
+			// Ignore storage failures.
+		}
+	}
+
+	resetLogHeight(): void {
+		this.setLogHeight(LOG_HEIGHT_DEFAULT);
+	}
+
+	setLogMaximized(maximized: boolean): void {
+		this.logMaximized = maximized;
+		try {
+			if (typeof sessionStorage !== 'undefined') {
+				sessionStorage.setItem(storageKey('log-max'), maximized ? '1' : '0');
+			}
 		} catch {
 			// Ignore storage failures.
 		}

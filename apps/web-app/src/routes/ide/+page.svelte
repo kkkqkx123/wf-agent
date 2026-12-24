@@ -18,6 +18,7 @@
 	import IdeSearchPanel from '#lib/components/domain/ide/IdeSearchPanel.svelte';
 	import IdeGitPanel from '#lib/components/domain/ide/IdeGitPanel.svelte';
 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
+	import IdeLogPanel from '#lib/components/domain/ide/IdeLogPanel.svelte';
 	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
 	import IdeProblemsPanel from '#lib/components/domain/ide/IdeProblemsPanel.svelte';
 	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
@@ -606,10 +607,7 @@
 		<IdeSearchPanel />
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'git' ? '' : 'hidden'}">
-		<IdeGitPanel
-			onViewFileDiff={(target) => openDiffTab(target)}
-			onOpenInGit={() => void goto(resolve('/git'))}
-		/>
+		<IdeGitPanel onViewFileDiff={(target) => openDiffTab(target)} />
 	</div>
 	<div class="min-h-0 flex-1 {ide.sidebarView === 'outline' ? '' : 'hidden'}">
 		<IdeOutlinePanel />
@@ -663,6 +661,14 @@
 				ide.setSidebarOpen(true);
 				ide.sidebarView = 'git';
 			}}
+		/>
+		<IconButton
+			icon="git-commit"
+			label={t('page.ide.showLogPanel')}
+			compact
+			active={ide.logOpen}
+			aria-pressed={ide.logOpen}
+			onclick={() => (ide.logOpen ? ide.setLogOpen(false) : ide.openLog())}
 		/>
 		<IconButton
 			icon="terminal"
@@ -769,6 +775,13 @@
 							{/each}
 						</div>
 					</section>
+				</div>
+				<div
+					class="mx-1.5 mb-1.5 shrink-0 overflow-hidden surface-island {ide.logOpen
+						? ''
+						: 'hidden'}"
+				>
+					<IdeLogPanel />
 				</div>
 				<!-- Keep the terminal mounted while hidden so open sessions and sockets survive toggling. -->
 				<div

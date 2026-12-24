@@ -777,6 +777,39 @@ const RAW_BINDINGS: RawBinding[] = [
 		contexts: ['files', 'conflicts'],
 	},
 	{
+		id: 'revert.continue',
+		name: 'Continue revert',
+		aliases: [],
+		hint: 'revert.continue',
+		hidden: false,
+		weight: 46,
+		danger: 'recoverable',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'revert.abort',
+		name: 'Abort revert',
+		aliases: [],
+		hint: 'revert.abort',
+		hidden: false,
+		weight: 44,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
+		id: 'revert.skip',
+		name: 'Skip revert commit',
+		aliases: [],
+		hint: 'revert.skip',
+		hidden: true,
+		weight: 30,
+		danger: 'destructive',
+		params: [],
+		contexts: ['files', 'conflicts'],
+	},
+	{
 		id: 'remote-branch.checkout',
 		name: 'Checkout remote branch',
 		aliases: ['o', ' '],
@@ -1104,9 +1137,9 @@ const BINDINGS: BindingItem[] = RAW_BINDINGS.map(hydrate);
 
 export const GIT_BINDINGS: BindingItem[] = BINDINGS;
 
-/** Merge/rebase/cherry-pick lifecycle actions. They only make sense while
- * a merge, rebase or cherry-pick is in progress, so the control strip hides
- * them otherwise; the mid-operation banner and the key input still expose them. */
+/** In-progress operation lifecycle actions. They only make sense while
+ * the matching operation is in progress, so the control strip hides them
+ * otherwise; the mid-operation banner and the key input still expose them. */
 export const MID_OP_ACTIONS: ReadonlySet<string> = new Set([
 	'merge.continue',
 	'merge.abort',
@@ -1116,6 +1149,9 @@ export const MID_OP_ACTIONS: ReadonlySet<string> = new Set([
 	'cherry-pick.continue',
 	'cherry-pick.abort',
 	'cherry-pick.skip',
+	'revert.continue',
+	'revert.abort',
+	'revert.skip',
 ]);
 
 export function bindingsFor(context: string): BindingItem[] {

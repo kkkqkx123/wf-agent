@@ -15,6 +15,7 @@
 	import AppearanceSettings from '#lib/components/domain/settings/AppearanceSettings.svelte';
 	import PortabilitySettings from '#lib/components/domain/settings/PortabilitySettings.svelte';
 	import GitShortcutsSettings from '#lib/components/domain/settings/GitShortcutsSettings.svelte';
+	import GitSettings from '#lib/components/domain/settings/GitSettings.svelte';
 	import ServerSettings from '#lib/components/domain/settings/ServerSettings.svelte';
 	import WorkspaceSettings from '#lib/components/domain/settings/WorkspaceSettings.svelte';
 	import { behavior } from '#lib/stores/behavior.svelte';
@@ -272,6 +273,8 @@
 				<AcpAgentsSettings />
 			{:else if section === 'portability'}
 				<PortabilitySettings />
+			{:else if section === 'git'}
+				<GitSettings />
 			{:else if section === 'execution' || section === 'notifications'}
 				<ServerSettings {section} />
 			{:else}

@@ -49,14 +49,18 @@
 	import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
 	import { setDirectory } from '#lib/api/workspace';
 	import { shortWorkspaceName } from '#lib/api/client';
+	import { copyPlainText } from '#lib/utils/clipboard';
+	import { toasts } from '#lib/stores/toast.svelte';
+	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
+	import { branchWebUrl, openWebUrl } from '#lib/git/links';
+	import { suggestCommitMessage } from '#lib/services/git';
 	import { t } from '#lib/i18n';
 
 	interface Props {
 		onViewFileDiff?: (target: DiffTarget & { conn?: IdeConn }) => void;
-		onOpenInGit?: () => void;
 	}
 
-	let { onViewFileDiff, onOpenInGit }: Props = $props();
+	let { onViewFileDiff }: Props = $props();
 
 	interface ViewPrefs {
 		mode: CommitViewMode;
@@ -77,11 +81,11 @@
 				unknown
 			>;
 			return {
-				mode: parsed.mode === 'index' ? 'index' : 'select',
-				layout: parsed.layout === 'tree' ? 'tree' : 'flat',
-				recentOpen: parsed.recentOpen === true,
-				signoff: parsed.signoff === true,
-				noVerify: parsed.noVerify === true,
+				mode: parsed.mode === 'index' || parsed.mode === 'select' ? parsed.mode : undefined,
+				layout: parsed.layout === 'tree' || parsed.layout === 'flat' ? parsed.layout : undefined,
+				recentOpen: typeof parsed.recentOpen === 'boolean' ? parsed.recentOpen : undefined,
+				signoff: typeof parsed.signoff === 'boolean' ? parsed.signoff : undefined,
+				noVerify: typeof parsed.noVerify === 'boolean' ? parsed.noVerify : undefined,
 			};
 		} catch {
 			return {};
@@ -105,11 +109,14 @@
 
 	const saved = readPrefs();
 	const drafts = readDrafts();
-	let viewMode = $state<CommitViewMode>(saved.mode ?? 'select');
-	let listLayout = $state<'flat' | 'tree'>(saved.layout ?? 'flat');
+	let viewMode = $state<CommitViewMode>(saved.mode ?? gitPrefs.defaultMode);
+	let listLayout = $state<'flat' | 'tree'>(
+		saved.layout ?? (gitPrefs.commitTreeDefault ? 'tree' : 'flat'),
+	);
 	let recentOpen = $state(saved.recentOpen ?? false);
 	let signoff = $state(saved.signoff ?? false);
 	let noVerify = $state(saved.noVerify ?? false);
+	let generatingMessage = $state(false);
 	let stashOpen = $state(true);
 	let worktreeOpen = $state(true);
 
@@ -765,8 +772,8 @@
 			},
 			{
 				id: 'open-log',
-				label: t('page.ide.historyViewAll'),
-				onselect: () => onOpenInGit?.(),
+				label: t('page.ide.openLog'),
+				onselect: () => ide.openLog(),
 			},
 		];
 	}
@@ -796,8 +803,69 @@
 		await act('worktree.add', { path, branch: target.branch });
 	}
 
+	function remoteUrlForBranch(branch: BranchEntry): string {
+		if (branch.remote) {
+			const remoteName = branch.name.includes('/')
+				? branch.name.slice(0, branch.name.indexOf('/'))
+				: '';
+			const match = remotes.find((remote) => remote.name === remoteName);
+			if (match?.url) return match.url;
+		}
+		if (branch.upstream && branch.upstream.includes('/')) {
+			const remoteName = branch.upstream.slice(0, branch.upstream.indexOf('/'));
+			const match = remotes.find((remote) => remote.name === remoteName);
+			if (match?.url) return match.url;
+		}
+		return remotes.find((remote) => remote.name === 'origin')?.url ?? remotes[0]?.url ?? '';
+	}
+
+	function branchWebLink(branch: BranchEntry): string | null {
+		const remoteUrl = remoteUrlForBranch(branch);
+		const name = branch.remote
+			? branch.name.includes('/')
+				? branch.name.slice(branch.name.indexOf('/') + 1)
+				: branch.name
+			: branch.name;
+		return branchWebUrl(remoteUrl, name, gitPrefs.forgeMappings);
+	}
+
+	async function generateMessage(): Promise<void> {
+		if (generatingMessage || busy) return;
+		generatingMessage = true;
+		try {
+			const text = await suggestCommitMessage(panelConn);
+			if (text.trim()) message = text.trim();
+			else toasts.info(t('domain.git.view.aiEmpty'), t('domain.git.view.aiEmptyDetail'));
+		} catch (e) {
+			toasts.error(
+				t('domain.git.view.aiFailed'),
+				e instanceof Error ? e.message : t('domain.git.view.aiFailedDetail'),
+			);
+		} finally {
+			generatingMessage = false;
+		}
+	}
+
 	function branchMenuItems(branch: BranchEntry): MenuItem[] {
 		const items: MenuItem[] = [];
+		const webUrl = branchWebLink(branch);
+		if (webUrl) {
+			items.push({
+				id: 'open-web',
+				label: t('domain.git.view.openWeb'),
+				onselect: () => openWebUrl(webUrl),
+			});
+			items.push({
+				id: 'copy-web',
+				label: t('domain.git.view.copyWeb'),
+				onselect: () => {
+					void copyPlainText(webUrl).then((ok) => {
+						if (ok) toasts.success(t('common.copied'));
+						else toasts.error(t('common.copyFailed'), t('common.copyFailedDetail'));
+					});
+				},
+			});
+		}
 		if (!branch.current) {
 			items.push({
 				id: 'checkout',
@@ -885,6 +953,12 @@
 				return t('domain.git.skipCherryPick');
 			case 'cherry-pick.abort':
 				return t('domain.git.abortCherryPick');
+			case 'revert.continue':
+				return t('domain.git.continueRevert');
+			case 'revert.skip':
+				return t('domain.git.skipRevert');
+			case 'revert.abort':
+				return t('domain.git.abortRevert');
 			default:
 				return id;
 		}
@@ -1097,11 +1171,6 @@
 					</span>
 				{/if}
 			</div>
-			{#if operation.state === 'revert'}
-				<p class="mt-1 text-micro text-muted-foreground">
-					{t('domain.git.view.operationRevertNoActions')}
-				</p>
-			{/if}
 			{#if operationActions.length > 0}
 				<div class="mt-1 flex flex-wrap gap-1">
 					{#each operationActions as id (id)}
@@ -1314,7 +1383,7 @@
 											onclick={() => openChangeDiff(group.id, file)}
 										>
 											<span class="min-w-0 flex-1 truncate">{displayPath}</span>
-											{#if delta.additions !== null || delta.deletions !== null}
+											{#if gitPrefs.showLineCounts && (delta.additions !== null || delta.deletions !== null)}
 												<span class="shrink-0 text-micro tabular-nums">
 													{#if delta.additions !== null}
 														<span class="text-success">+{delta.additions}</span>
@@ -1521,65 +1590,69 @@
 				{/if}
 			</section>
 
-			<section class="pb-1">
-				<div class="flex items-center gap-1 px-2 pt-2 pb-1">
-					<button
-						type="button"
-						class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-[hsl(var(--state-hover))]"
-						aria-expanded={recentOpen}
-						onclick={() => (recentOpen = !recentOpen)}
-					>
-						<span class="w-3 shrink-0 font-mono">{recentOpen ? '▾' : '▸'}</span>
-						<span class="min-w-0 flex-1 truncate">{t('domain.git.panelCommits')}</span>
-					</button>
-				</div>
-				{#if recentOpen}
-					<div class="flex items-center gap-1 px-3 py-0.5">
-						<Button
-							size="sm"
-							variant="ghost"
-							disabled={busy || !undoParent}
-							disabledReason={undoReason || undefined}
-							onclick={requestUndoLast}
+			{#if gitPrefs.showRecentCommits}
+				<section class="pb-1">
+					<div class="flex items-center gap-1 px-2 pt-2 pb-1">
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-micro font-medium tracking-wide text-muted-foreground uppercase hover:bg-[hsl(var(--state-hover))]"
+							aria-expanded={recentOpen}
+							onclick={() => (recentOpen = !recentOpen)}
 						>
-							{t('domain.git.view.undoLast')}
-						</Button>
-						<span class="flex-1"></span>
-						<Button size="sm" variant="ghost" onclick={() => onOpenInGit?.()}>
-							{t('page.ide.historyViewAll')}
-						</Button>
+							<span class="w-3 shrink-0 font-mono">{recentOpen ? '▾' : '▸'}</span>
+							<span class="min-w-0 flex-1 truncate">{t('domain.git.panelCommits')}</span>
+						</button>
 					</div>
-					{#if historyLoading && !historyLoaded}
-						<p class="px-3 py-0.5 text-micro text-muted-foreground">{t('common.loading')}</p>
-					{:else if commits.length === 0}
-						<p class="px-3 py-0.5 text-micro text-muted-foreground">{t('page.ide.historyEmpty')}</p>
-					{:else}
-						{#each commits.slice(0, 8) as commit (commit.id)}
-							<button
-								type="button"
-								class="flex w-full cursor-pointer items-center gap-1 px-3 py-0.5 text-left text-caption hover:bg-[hsl(var(--state-hover))] {commitRowClass(
-									commit,
-								)}"
-								title={commit.subject}
-								onclick={() => onOpenInGit?.()}
-							>
-								<span class="shrink-0 font-mono text-micro text-info">{commit.shortId}</span>
-								<span class="min-w-0 flex-1 truncate">{commit.subject}</span>
-							</button>
-						{/each}
-						{#if historyHasMore}
+					{#if recentOpen}
+						<div class="flex items-center gap-1 px-3 py-0.5">
 							<Button
 								size="sm"
 								variant="ghost"
-								disabled={historyLoadingMore}
-								onclick={() => void loadMoreCommits()}
+								disabled={busy || !undoParent}
+								disabledReason={undoReason || undefined}
+								onclick={requestUndoLast}
 							>
-								{t('domain.git.view.loadMore')}
+								{t('domain.git.view.undoLast')}
 							</Button>
+							<span class="flex-1"></span>
+							<Button size="sm" variant="ghost" onclick={() => ide.openLog()}>
+								{t('page.ide.historyViewAll')}
+							</Button>
+						</div>
+						{#if historyLoading && !historyLoaded}
+							<p class="px-3 py-0.5 text-micro text-muted-foreground">{t('common.loading')}</p>
+						{:else if commits.length === 0}
+							<p class="px-3 py-0.5 text-micro text-muted-foreground">
+								{t('page.ide.historyEmpty')}
+							</p>
+						{:else}
+							{#each commits.slice(0, 8) as commit (commit.id)}
+								<button
+									type="button"
+									class="flex w-full cursor-pointer items-center gap-1 px-3 py-0.5 text-left text-caption hover:bg-[hsl(var(--state-hover))] {commitRowClass(
+										commit,
+									)}"
+									title={commit.subject}
+									onclick={() => ide.openLogAtCommit(commit.id)}
+								>
+									<span class="shrink-0 font-mono text-micro text-info">{commit.shortId}</span>
+									<span class="min-w-0 flex-1 truncate">{commit.subject}</span>
+								</button>
+							{/each}
+							{#if historyHasMore}
+								<Button
+									size="sm"
+									variant="ghost"
+									disabled={historyLoadingMore}
+									onclick={() => void loadMoreCommits()}
+								>
+									{t('domain.git.view.loadMore')}
+								</Button>
+							{/if}
 						{/if}
 					{/if}
-				{/if}
-			</section>
+				</section>
+			{/if}
 		{/if}
 	</div>
 
@@ -1598,6 +1671,16 @@
 				label={t('domain.git.view.coAuthors')}
 				width="16rem"
 			/>
+			{#if gitPrefs.aiCommitMessage}
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={generatingMessage || busy}
+					onclick={() => void generateMessage()}
+				>
+					{generatingMessage ? t('domain.git.view.aiGenerating') : t('domain.git.view.aiMessage')}
+				</Button>
+			{/if}
 		</div>
 		<Textarea
 			value={message}

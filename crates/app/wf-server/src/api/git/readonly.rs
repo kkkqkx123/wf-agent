@@ -35,6 +35,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/git/blame", post(handle_git_blame))
         .route("/git/fingerprint", get(handle_git_fingerprint))
         .route("/git/registry", get(handle_git_registry))
+        .route("/git/commit-message", post(handle_git_commit_message))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -433,4 +434,13 @@ pub(crate) async fn handle_git_fingerprint(
 pub(crate) async fn handle_git_registry(State(state): State<ApiState>) -> impl IntoResponse {
     let _ = &state.ctx;
     ok(wf_api::git::registry_snapshot()).into_response()
+}
+
+#[utoipa::path(post, path = "/api/v1/git/commit-message", operation_id = "post_git_commit_message", tag = "git", responses((status = 200, description = "Suggested commit message or null when unavailable", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_commit_message(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    let text = wf_api::git::suggest_commit_message(&state.ctx, scope_dir(&scope)).await;
+    ok(serde_json::json!({ "text": text })).into_response()
 }

@@ -399,6 +399,9 @@ export const gitRegistry = [
 	{ id: 'cherry-pick.continue', danger: 'recoverable', params: [], available: true, reason: null },
 	{ id: 'cherry-pick.abort', danger: 'destructive', params: [], available: true, reason: null },
 	{ id: 'cherry-pick.skip', danger: 'destructive', params: [], available: true, reason: null },
+	{ id: 'revert.continue', danger: 'recoverable', params: [], available: true, reason: null },
+	{ id: 'revert.abort', danger: 'destructive', params: [], available: true, reason: null },
+	{ id: 'revert.skip', danger: 'destructive', params: [], available: true, reason: null },
 	{
 		id: 'branch.rebase',
 		danger: 'history_rewrite',

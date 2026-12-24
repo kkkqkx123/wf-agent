@@ -500,6 +500,7 @@
 		if (!multi && !menu.isDir) {
 			items.push({ id: 'download', label: t('page.ide.download') });
 			items.push({ id: 'view-diff', label: t('page.ide.viewDiff') });
+			items.push({ id: 'file-history', label: t('page.ide.fileHistory') });
 		}
 		if (multi) {
 			items.push({ id: 'download', label: t('page.ide.download') });
@@ -667,6 +668,7 @@
 			void doPaste(conn, dest);
 		} else if (id === 'download') void downloadPaths(conn, targets);
 		else if (id === 'view-diff') onViewDiff?.(conn, target);
+		else if (id === 'file-history') ide.openFileHistory(target, conn);
 		else if (id === 'upload') openUploadPicker(conn, current.isDir ? target : parentOf(target));
 		else if (id === 'copy-path') void copyText(target);
 		else if (id === 'copy-relative-path') void copyText(target);

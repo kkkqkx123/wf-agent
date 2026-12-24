@@ -278,6 +278,30 @@ pub const ACTION_SPECS: &[ActionSpec] = &[
         needs_confirm: true,
     },
     ActionSpec {
+        id: "revert.continue",
+        danger: DangerLevel::Recoverable,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: false,
+    },
+    ActionSpec {
+        id: "revert.abort",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
+        id: "revert.skip",
+        danger: DangerLevel::Destructive,
+        params: &[],
+        available: true,
+        unavailable_reason: None,
+        needs_confirm: true,
+    },
+    ActionSpec {
         id: "commit.to-branch",
         danger: DangerLevel::Recoverable,
         params: &["commit", "branch"],
@@ -877,7 +901,12 @@ mod tests {
 
     #[test]
     fn mid_operation_lifecycle_actions_are_wired() {
-        for id in ["merge.continue", "rebase.continue", "cherry-pick.continue"] {
+        for id in [
+            "merge.continue",
+            "rebase.continue",
+            "cherry-pick.continue",
+            "revert.continue",
+        ] {
             let spec = action_spec(id).unwrap();
             assert!(spec.available, "{id} must be marked available");
             assert!(!spec.needs_confirm, "{id} continues without a confirm gate");
@@ -888,6 +917,8 @@ mod tests {
             "rebase.skip",
             "cherry-pick.abort",
             "cherry-pick.skip",
+            "revert.abort",
+            "revert.skip",
             "rebase.interactive",
         ] {
             let spec = action_spec(id).unwrap();

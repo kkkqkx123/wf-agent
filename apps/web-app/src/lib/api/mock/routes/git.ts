@@ -289,7 +289,9 @@ export function registerGit(router: MockRouter): void {
 	router.on('GET', '/api/v1/git/line-counts', () => gitLineCounts);
 	router.on('GET', '/api/v1/git/refs-summary', () => ({
 		branches: liveBranches,
-		tags: [{ name: 'v1-preview', commit: 'previ3w', timestamp: 1700000300, message: 'preview tag' }],
+		tags: [
+			{ name: 'v1-preview', commit: 'previ3w', timestamp: 1700000300, message: 'preview tag' },
+		],
 		remotes: [{ name: 'origin', url: 'https://preview.example/wf-agent.git', branches: ['main'] }],
 		stash: liveStash,
 		worktrees: [{ path: '/preview/wf-agent', branch: 'main', commit: 'previ3w', bare: false }],
@@ -389,6 +391,9 @@ export function registerGit(router: MockRouter): void {
 		branch_summary: 'preview-branches',
 	}));
 	router.on('GET', '/api/v1/git/registry', () => gitRegistry);
+	router.on('POST', '/api/v1/git/commit-message', () => ({
+		text: 'chore: update preview changes',
+	}));
 	router.on('POST', '/api/v1/git/action', (_p, _q, body) => {
 		const action = String((body as { action?: unknown } | undefined)?.action ?? 'unknown');
 		const params = ((body as { params?: unknown } | undefined)?.params ?? {}) as Record<

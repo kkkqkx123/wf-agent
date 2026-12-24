@@ -48,6 +48,10 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 			return 'abort-cherry-pick';
 		case 'cherry-pick.skip':
 			return 'skip-cherry-pick';
+		case 'revert.abort':
+			return 'abort-revert';
+		case 'revert.skip':
+			return 'skip-revert';
 		default:
 			return value('branch') || value('path') || value('commit') || value('base') || value('onto');
 	}

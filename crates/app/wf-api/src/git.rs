@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod config;
+pub mod llm;
 pub mod parse;
 pub mod queries;
 pub mod registry;
@@ -15,6 +16,7 @@ pub mod types;
 
 pub use actions::{ActionRequest, execute_action};
 pub use config::{git_config, repo_root};
+pub use llm::suggest_commit_message;
 pub use parse::{
     parse_branches, parse_diff_unified, parse_log_entries, parse_porcelain_v2_branch_info,
     parse_porcelain_v2_files, parse_stash_list, parse_tags,

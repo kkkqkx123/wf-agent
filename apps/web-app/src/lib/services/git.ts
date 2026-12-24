@@ -1,4 +1,10 @@
-import { client, directoryHeaders } from '#lib/api/client';
+import {
+	API_BASE_URL,
+	client,
+	directoryHeaders,
+	resolveApiKey,
+	resolveDirectory,
+} from '#lib/api/client';
 import { call, requireData } from '#lib/api/envelope';
 import { gitHunksToDiffFile } from '#lib/types/diff';
 import type { DiffFile } from '#lib/types/diff';
@@ -132,7 +138,7 @@ function toCommitEntry(c: Record<string, unknown>): CommitEntry {
 		subject: String(c.subject ?? ''),
 		body: String(c.body ?? ''),
 		parents: (c.parents as string[]) ?? [],
-		displayParents: (c.display_parents as string[]) ?? ((c.parents as string[]) ?? []),
+		displayParents: (c.display_parents as string[]) ?? (c.parents as string[]) ?? [],
 		refs: toCommitRefs(c.refs as Record<string, unknown> | undefined),
 	};
 }
@@ -462,6 +468,35 @@ export async function getStagedDiff(path?: string, directory?: string): Promise<
 	return (Array.isArray(rows) ? rows : []).map(wireToDiffFile);
 }
 
+/**
+ * Ask the server for a commit message suggestion built from the current diff.
+ * Empty string means silence: no model, no changes, timeout or request error.
+ */
+export async function suggestCommitMessage(directory?: string): Promise<string> {
+	try {
+		const key = resolveApiKey();
+		const resolved = directory ?? resolveDirectory();
+		const response = await fetch(`${API_BASE_URL}/api/v1/git/commit-message`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				...(key ? { 'x-api-key': key } : {}),
+				...(resolved ? { 'x-wf-directory': resolved } : {}),
+			},
+			body: '{}',
+		});
+		if (!response.ok) return '';
+		const envelope = (await response.json()) as {
+			success?: boolean;
+			data?: { text?: string | null };
+		};
+		const text = envelope.data?.text;
+		return typeof text === 'string' ? text.trim() : '';
+	} catch {
+		return '';
+	}
+}
+
 export interface CommitQueryParams {
 	limit?: number;
 	offset?: number;
@@ -490,19 +525,12 @@ export async function listCommits(
 					offset: params?.offset,
 					search: params?.search,
 					authors:
-						params?.authors && params.authors.length > 0
-							? params.authors.join('\n')
-							: undefined,
+						params?.authors && params.authors.length > 0 ? params.authors.join('\n') : undefined,
 					branches:
-						params?.branches && params.branches.length > 0
-							? params.branches.join('\n')
-							: undefined,
+						params?.branches && params.branches.length > 0 ? params.branches.join('\n') : undefined,
 					branch_scope: params?.branchScope,
 					since_days: params?.sinceDays,
-					paths:
-						params?.paths && params.paths.length > 0
-							? params.paths.join('\n')
-							: undefined,
+					paths: params?.paths && params.paths.length > 0 ? params.paths.join('\n') : undefined,
 					first_parent: params?.firstParent,
 					pin: params?.pin,
 					file: params?.file,
@@ -563,10 +591,8 @@ export async function getCommitFiles(
 		path: String(f.path ?? ''),
 		status: String(f.status ?? ''),
 		renamedFrom: (f.renamed_from as string | null) ?? null,
-		additions:
-			f.additions === null || f.additions === undefined ? null : Number(f.additions),
-		deletions:
-			f.deletions === null || f.deletions === undefined ? null : Number(f.deletions),
+		additions: f.additions === null || f.additions === undefined ? null : Number(f.additions),
+		deletions: f.deletions === null || f.deletions === undefined ? null : Number(f.deletions),
 		binary: Boolean(f.binary),
 	}));
 }
@@ -668,10 +694,7 @@ export async function getRefsSummary(directory?: string): Promise<RefsSummary> {
 	};
 }
 
-export async function discoverRepos(
-	depth = 2,
-	directory?: string,
-): Promise<DiscoverView> {
+export async function discoverRepos(depth = 2, directory?: string): Promise<DiscoverView> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/git/discover', {
 			params: { query: { depth } },

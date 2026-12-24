@@ -11,6 +11,7 @@ export const SETTINGS_SECTIONS = [
 	{ id: 'execution', label: 'page.settings.executionDefaults', icon: 'activity' },
 	{ id: 'notifications', label: 'page.settings.notifications', icon: 'bell' },
 	{ id: 'workspace', label: 'page.settings.workspace', icon: 'sliders' },
+	{ id: 'git', label: 'page.settings.gitTitle', icon: 'git-branch' },
 	{ id: 'remote', label: 'page.settings.remoteServers', icon: 'monitor' },
 	{ id: 'acp', label: 'page.settings.acpAgents', icon: 'cpu' },
 	{ id: 'portability', label: 'page.settings.portability', icon: 'archive' },
@@ -105,6 +106,16 @@ export const SETTINGS_TOPICS: readonly SettingsTopic[] = [
 		section: 'remote',
 		label: 'page.settings.remoteServers',
 		keywords: 'page.settings.keywords.remote',
+	},
+	{
+		section: 'git',
+		label: 'page.settings.gitTitle',
+		keywords: 'page.settings.keywords.git',
+	},
+	{
+		section: 'git',
+		label: 'page.settings.git.forgesTitle',
+		keywords: 'page.settings.keywords.gitForges',
 	},
 	{
 		section: 'portability',

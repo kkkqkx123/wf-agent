@@ -87,6 +87,15 @@
 				<span class="tabular-nums">↓{meta.behind}</span>
 			{/if}
 		</button>
+		<button
+			type="button"
+			class="flex h-full items-center rounded-md px-1.5 hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+			title={t('page.ide.statusOpenLog')}
+			aria-pressed={ide.logOpen}
+			onclick={() => (ide.logOpen ? ide.setLogOpen(false) : ide.openLog())}
+		>
+			<Icon name="history" size="xs" />
+		</button>
 	{/if}
 
 	{#if changes > 0}

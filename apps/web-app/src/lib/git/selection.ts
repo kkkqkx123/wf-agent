@@ -8,6 +8,7 @@ import type {
 	StashEntry,
 	TagEntry,
 } from '#lib/services/git';
+import type { DiffFile, DiffLine } from '#lib/types/diff';
 import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
 
 export type CommitViewMode = 'select' | 'index';
@@ -325,6 +326,8 @@ export function operationActionIds(state: string): string[] {
 			return ['rebase.continue', 'rebase.skip', 'rebase.abort'];
 		case 'cherry_pick':
 			return ['cherry-pick.continue', 'cherry-pick.skip', 'cherry-pick.abort'];
+		case 'revert':
+			return ['revert.continue', 'revert.skip', 'revert.abort'];
 		default:
 			return [];
 	}
@@ -417,4 +420,77 @@ export function hasWorktreeEntries(
 	worktrees: readonly { path: string; branch: string }[] | undefined,
 ): boolean {
 	return (worktrees?.length ?? 0) > 0;
+}
+
+export interface HunkSelectionRow {
+	/** Content-line index inside the hunk, matching the backend line patch contract. */
+	index: number;
+	line: DiffLine;
+	selectable: boolean;
+}
+
+export interface HunkSelectionBlock {
+	hunkIndex: number;
+	header: string;
+	rows: HunkSelectionRow[];
+	selectable: number[];
+}
+
+/**
+ * Split a rendered diff file into hunk blocks. Header rows become hunk titles;
+ * content-line indices count non-meta rows only, so they line up with
+ * `stage.lines` / `unstage.lines`.
+ */
+export function splitSelectionHunks(file: DiffFile): HunkSelectionBlock[] {
+	const blocks: HunkSelectionBlock[] = [];
+	let current: HunkSelectionBlock | null = null;
+	const ensure = (): HunkSelectionBlock => {
+		if (!current) {
+			current = { hunkIndex: blocks.length, header: '', rows: [], selectable: [] };
+			blocks.push(current);
+		}
+		return current;
+	};
+	for (const line of file.lines) {
+		if (line.type === 'meta') {
+			current = null;
+			const block = ensure();
+			block.header = line.text;
+			continue;
+		}
+		const block = ensure();
+		const index = block.rows.length;
+		const selectable = line.type === 'add' || line.type === 'del';
+		block.rows.push({ index, line, selectable });
+		if (selectable) block.selectable.push(index);
+	}
+	return blocks;
+}
+
+/** Toggle one line inside a hunk selection. */
+export function toggleHunkLine(
+	selected: readonly number[],
+	lineIndex: number,
+	selectable: readonly number[],
+): number[] {
+	if (!selectable.includes(lineIndex)) return [...selected];
+	const next = new Set(selected);
+	if (next.has(lineIndex)) next.delete(lineIndex);
+	else next.add(lineIndex);
+	return [...next].filter((index) => selectable.includes(index)).sort((a, b) => a - b);
+}
+
+/** Select every selectable line of a hunk, or clear it when already complete. */
+export function toggleHunkBlock(
+	selected: readonly number[],
+	selectable: readonly number[],
+): number[] {
+	if (selectable.length === 0) return [];
+	const allSelected = selectable.every((index) => selected.includes(index));
+	return allSelected ? [] : [...selectable];
+}
+
+/** Sorting lines ascending matches the contiguous patch builder expectations. */
+export function serializeHunkLines(lines: readonly number[]): string {
+	return [...new Set(lines)].sort((a, b) => a - b).join(',');
 }

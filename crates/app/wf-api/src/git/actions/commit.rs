@@ -31,6 +31,9 @@ pub fn handle(
         "cherry-pick.continue" => Some(cherry_pick_continue(ctx, action, request, root)),
         "cherry-pick.abort" => Some(cherry_pick_abort(ctx, action, request, root)),
         "cherry-pick.skip" => Some(cherry_pick_skip(ctx, action, request, root)),
+        "revert.continue" => Some(revert_continue(ctx, action, request, root)),
+        "revert.abort" => Some(revert_abort(ctx, action, request, root)),
+        "revert.skip" => Some(revert_skip(ctx, action, request, root)),
         "commit.to-branch" => Some(commit_to_branch(ctx, action, request, root)),
         "commit.to-tag" => Some(commit_to_tag(ctx, action, request, root)),
         "commit.reword" => Some(commit_reword(ctx, action, request, root)),
@@ -545,6 +548,49 @@ fn cherry_pick_skip(
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "cherry-pick skipped".to_string(), echo))
+}
+
+fn revert_continue(
+    ctx: &ApiContext,
+    action: &str,
+    _request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    let argv = ["revert", "--continue"];
+    let echo = echo_of(action, &argv.map(ToString::to_string));
+    run_git_with_env(
+        root,
+        &argv,
+        command_timeout_ms(ctx, false),
+        &[("GIT_EDITOR", "true")],
+    )?;
+    Ok(finish(action, "revert continued".to_string(), echo))
+}
+
+fn revert_abort(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "abort-revert", action)?;
+    let argv = ["revert", "--abort"];
+    let echo = echo_of(action, &argv.map(ToString::to_string));
+    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "revert aborted".to_string(), echo))
+}
+
+fn revert_skip(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "skip-revert", action)?;
+    let argv = ["revert", "--skip"];
+    let echo = echo_of(action, &argv.map(ToString::to_string));
+    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "revert skipped".to_string(), echo))
 }
 
 fn commit_to_branch(

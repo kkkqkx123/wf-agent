@@ -280,6 +280,25 @@
 					onclick={() => void workbench.runActionId('cherry-pick.abort')}
 					>{t('domain.git.abortCherryPick')}</Button
 				>
+			{:else if workbench.midOperationKind === 'revert'}
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={() => void workbench.runActionId('revert.continue')}
+					>{t('domain.git.continueRevert')}</Button
+				>
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => void workbench.runActionId('revert.skip')}
+					>{t('domain.git.skipRevert')}</Button
+				>
+				<Button
+					size="sm"
+					variant="ghost"
+					onclick={() => void workbench.runActionId('revert.abort')}
+					>{t('domain.git.abortRevert')}</Button
+				>
 			{/if}
 		</div>
 	{/if}

@@ -427,6 +427,7 @@ use utoipa::OpenApi;
         crate::api::git::readonly::handle_git_blame,
         crate::api::git::readonly::handle_git_fingerprint,
         crate::api::git::readonly::handle_git_registry,
+        crate::api::git::readonly::handle_git_commit_message,
         crate::api::git::actions::handle_git_action,
         // ── pty ──
         crate::api::pty::handle_create_pty,

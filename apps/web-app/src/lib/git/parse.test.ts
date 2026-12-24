@@ -97,6 +97,10 @@ describe('confirmTarget', () => {
 		expect(confirmTarget('branch.delete', { branch: 'feature' })).toBe('feature');
 	});
 
+	it('uses the tag name for tag deletion', () => {
+		expect(confirmTarget('tag.delete', { tag: 'v1.0.0' })).toBe('v1.0.0');
+	});
+
 	it('joins remote and branch for pushes', () => {
 		expect(confirmTarget('push', { remote: 'origin', branch: 'main' })).toBe('origin main');
 		expect(confirmTarget('push', { remote: 'origin', branch: '' })).toBe('origin');

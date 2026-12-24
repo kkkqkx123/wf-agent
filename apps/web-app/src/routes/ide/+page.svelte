@@ -779,7 +779,7 @@
 				<div
 					class="mx-1.5 mb-1.5 shrink-0 overflow-hidden surface-island {ide.logOpen
 						? ''
-						: 'hidden'}"
+						: 'hidden'} max-md:fixed max-md:inset-0 max-md:z-workbench max-md:m-0 max-md:rounded-none"
 				>
 					<IdeLogPanel />
 				</div>

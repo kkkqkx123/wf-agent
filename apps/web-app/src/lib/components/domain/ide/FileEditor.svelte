@@ -127,6 +127,7 @@
 			items.push(
 				{ id: 'reveal', label: t('page.ide.locateInTree') },
 				{ id: 'viewDiff', label: t('page.ide.viewDiff') },
+				{ id: 'fileHistory', label: t('page.ide.fileHistory') },
 			);
 		}
 		return items;
@@ -186,6 +187,10 @@
 		if (id === 'viewDiff') {
 			if (menu.conn !== null)
 				ide.openDiff({ path: menu.path, base: { kind: 'unstaged' }, conn: menu.conn });
+			return;
+		}
+		if (id === 'fileHistory') {
+			if (menu.conn !== null) ide.openFileHistory(menu.path, menu.conn);
 		}
 	}
 

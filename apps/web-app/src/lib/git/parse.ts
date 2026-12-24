@@ -53,7 +53,14 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 		case 'revert.skip':
 			return 'skip-revert';
 		default:
-			return value('branch') || value('path') || value('commit') || value('base') || value('onto');
+			return (
+				value('branch') ||
+				value('tag') ||
+				value('path') ||
+				value('commit') ||
+				value('base') ||
+				value('onto')
+			);
 	}
 }
 

@@ -217,6 +217,27 @@ impl IngestEconomics {
         econ
     }
 
+    /// Build economics from real price rates, deriving the carry factor
+    /// dynamically (`rIn * cache_write / rCached + carry_calls`) instead of the
+    /// static default, mirroring penro-loop's `carryFactor`.
+    pub fn from_price_rates(
+        price_rates: [f64; 3],
+        cache_write_multiplier: f64,
+        carry_calls: f64,
+        offload_q: f64,
+    ) -> Self {
+        let defaults = Self::default();
+        Self {
+            carry_factor: dynamic_carry_factor(price_rates, cache_write_multiplier, carry_calls),
+            offload_q: if (0.0..=1.0).contains(&offload_q) {
+                offload_q
+            } else {
+                defaults.offload_q
+            },
+            ..defaults
+        }
+    }
+
     /// Whether an output of `total_tokens` is worth offloading: the carried
     /// bulk beyond the preview, amplified by `carry_factor`, must exceed the
     /// probability-weighted re-read cost. A size floor guards tiny noise.
@@ -229,6 +250,21 @@ impl IngestEconomics {
         let reread = self.offload_q * self.reread_cost_tokens as f64;
         carried > reread
     }
+}
+
+/// Cache-equivalent carry factor from real prices: the uncached-vs-cached
+/// price gap (amplified by the cache-write multiplier) plus the number of times
+/// the bulk is re-carried. Mirrors penro-loop's
+/// `carryFactor = rIn * cw / rC + carryCalls`. Always at least 1.0 so carrying
+/// is never treated as free.
+pub fn dynamic_carry_factor(
+    price_rates: [f64; 3],
+    cache_write_multiplier: f64,
+    carry_calls: f64,
+) -> f64 {
+    let cached = price_rates[1].max(1e-9);
+    let gap = (price_rates[0] * cache_write_multiplier) / cached;
+    (gap + carry_calls.max(0.0)).max(1.0)
 }
 
 /// Approximate token count for a raw text blob (4 chars/token heuristic).
@@ -319,5 +355,29 @@ mod tests {
         // Certain re-read (q=1) of an expensive blob (100k) outweighs carrying
         // a 6000-token output: keep inline instead of offloading.
         assert!(!econ.should_offload(6_000));
+    }
+
+    #[test]
+    fn dynamic_carry_factor_matches_penro_formula() {
+        // Standard card: uncached 3.0 / cached 0.3 = 10x, multiplier 1, no carry.
+        assert!((dynamic_carry_factor([3.0, 0.3, 15.0], 1.0, 0.0) - 10.0).abs() < 1e-9);
+        // The cache-write multiplier widens the gap.
+        assert!((dynamic_carry_factor([3.0, 0.3, 15.0], 1.25, 0.0) - 12.5).abs() < 1e-9);
+        // Carry calls add linearly on top of the price gap.
+        assert!((dynamic_carry_factor([3.0, 0.3, 15.0], 1.0, 2.0) - 12.0).abs() < 1e-9);
+        // Degenerate rates never yield a sub-1 factor (carrying is never free).
+        assert!(dynamic_carry_factor([0.0, 0.0, 0.0], 1.0, 0.0) >= 1.0);
+    }
+
+    #[test]
+    fn from_price_rates_uses_dynamic_carry_and_shared_q() {
+        let econ = IngestEconomics::from_price_rates([3.0, 0.3, 15.0], 1.0, 2.0, 0.25);
+        assert!((econ.carry_factor - 12.0).abs() < 1e-9);
+        assert!((econ.offload_q - 0.25).abs() < 1e-9);
+        // A larger carry factor offloads the same blob more eagerly.
+        let mut eager = econ.clone();
+        eager.carry_factor = 100.0;
+        assert!(eager.should_offload(50_000));
+        assert!(!econ.should_offload(50_000) || econ.carry_factor < eager.carry_factor);
     }
 }

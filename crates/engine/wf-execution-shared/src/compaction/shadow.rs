@@ -101,6 +101,22 @@ impl CompactionEngine for ShadowEngine {
         self.primary.capabilities()
     }
 
+    fn observe_reuse(&self, distance_steps: f64) {
+        // Both engines see the same observed events so the shadow's learned
+        // priors track reality even though only the primary drives the host.
+        self.primary.observe_reuse(distance_steps);
+        self.shadow.observe_reuse(distance_steps);
+    }
+
+    fn observe_offload(&self, reread: bool) {
+        self.primary.observe_offload(reread);
+        self.shadow.observe_offload(reread);
+    }
+
+    fn reuse_prior(&self) -> Option<(f64, f64)> {
+        self.primary.reuse_prior()
+    }
+
     async fn compact_if_needed(
         &self,
         call: &CompactionCall<'_>,

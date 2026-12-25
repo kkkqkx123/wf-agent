@@ -23,6 +23,7 @@ use super::engine::{
     CompactionCall, CompactionEngine, CompactionEngineResult, CompactionOutcome,
     EngineCapabilities, ManualRequest, ProgressSink, ViewPlan,
 };
+use super::estimator::ReuseEstimator;
 use super::plan::{build_plan, stateless_plan_for_estimate, CompactionPlan};
 use super::strategy::{compaction_strategy_name, is_single_summary_strategy};
 
@@ -447,13 +448,18 @@ pub struct EconomicEngine {
     /// consumers read it after each settlement instead of accumulating a
     /// history inside the engine.
     last_assessment: std::sync::Arc<std::sync::Mutex<Option<EconomicAssessment>>>,
+    /// Online estimator bank seeded from the policy priors; adapts the reuse
+    /// horizon and offload re-read probability from observed events.
+    estimator: std::sync::Arc<std::sync::Mutex<ReuseEstimator>>,
 }
 
 impl EconomicEngine {
     pub fn new(policy: EconomicPolicy) -> Self {
+        let estimator = ReuseEstimator::from_prior(policy.reuse_tau_steps, policy.offload_q);
         Self {
             policy,
             last_assessment: std::sync::Arc::default(),
+            estimator: std::sync::Arc::new(std::sync::Mutex::new(estimator)),
         }
     }
 
@@ -479,6 +485,36 @@ impl EconomicEngine {
             .lock()
             .ok()
             .and_then(|mut slot| slot.take())
+    }
+
+    /// Current `(reuse_tau_steps, offload_q)` from the online estimator bank.
+    fn current_estimates(&self) -> (f64, f64) {
+        match self.estimator.lock() {
+            Ok(est) => (est.tau(), est.offload_q()),
+            Err(_) => (self.policy.reuse_tau_steps, self.policy.offload_q),
+        }
+    }
+
+    /// Feed one observed reuse distance (steps back a compacted block was read
+    /// again) so the reuse horizon adapts online. No-op on a poisoned lock.
+    pub fn feed_reuse(&self, distance_steps: f64) {
+        if let Ok(mut est) = self.estimator.lock() {
+            est.observe_reuse(distance_steps);
+        }
+    }
+
+    /// Feed one observed offload outcome (`true` = content was read back later)
+    /// so the re-read probability adapts online. No-op on a poisoned lock.
+    pub fn feed_offload(&self, reread: bool) {
+        if let Ok(mut est) = self.estimator.lock() {
+            est.observe_offload(reread);
+        }
+    }
+
+    /// Current learned `(reuse_tau_steps, offload_q)` snapshot for audit and
+    /// offline evaluation.
+    pub fn estimate_snapshot(&self) -> (f64, f64) {
+        self.current_estimates()
     }
 
     /// Build the plan-shaped outcome for a compaction decision. Returns `None`
@@ -602,7 +638,16 @@ impl EconomicEngine {
         plan: &CompactionPlan,
     ) -> EconomicAssessment {
         let (net, suffix_rewrite, expected_summary) = self.gate_inputs(call, plan);
-        let assessment = self.policy.assess_net_with_state(
+        // Price the plan against the online-adapted priors: the reuse horizon and
+        // re-read probability evolve from observed events instead of staying at
+        // their cold-start defaults.
+        let (tau, offload_q) = self.current_estimates();
+        let tuned = EconomicPolicy {
+            reuse_tau_steps: tau,
+            offload_q,
+            ..self.policy.clone()
+        };
+        let assessment = tuned.assess_net_with_state(
             call.state,
             call.hot_tokens,
             net,
@@ -681,6 +726,18 @@ impl CompactionEngine for EconomicEngine {
 
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities::default()
+    }
+
+    fn observe_reuse(&self, distance_steps: f64) {
+        self.feed_reuse(distance_steps);
+    }
+
+    fn observe_offload(&self, reread: bool) {
+        self.feed_offload(reread);
+    }
+
+    fn reuse_prior(&self) -> Option<(f64, f64)> {
+        Some(self.estimate_snapshot())
     }
 
     async fn compact_if_needed(

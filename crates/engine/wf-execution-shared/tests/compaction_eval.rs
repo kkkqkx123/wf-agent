@@ -17,10 +17,12 @@
 //! pricing cliff, when configured, doubles the whole step bill past the
 //! cliff; the cache-write multiplier applies to the uncached part only.
 //!
-//! Trace `reuseDists`/`archiveRead` fields are parsed and counted. The
-//! current engines carry static reuse priors and expose no reuse-event
-//! intake, so the fields have no consumer yet; the count in the report
-//! keeps that gap visible instead of silent.
+//! Trace `reuseDists`/`archiveRead` fields are parsed and counted, and the
+//! economic engine's online estimator bank consumes them (see
+//! `economic_engine_consumes_reuse_trace`): reuse distances adapt the reuse
+//! horizon and archive reads adapt the offload re-read probability, so the A/B
+//! gate prices with learned priors instead of frozen ones. The report still
+//! counts the observations for visibility.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1297,5 +1299,99 @@ async fn cliff_early_trigger_recovers_below_cliff() {
         "cliff recovery must save under cliff billing: econ={} builtin={}",
         economic.total_usd,
         builtin.total_usd
+    );
+}
+
+/// The online estimator bank consumes the replayed reuse/archiveRead trace:
+/// feeding reuse distances and offload re-reads moves the learned horizon and
+/// re-read probability away from their cold-start priors, and the gate then
+/// prices with the adapted values.
+#[tokio::test]
+async fn economic_engine_consumes_reuse_trace() {
+    let fixture = load_fixture("coding");
+    let adaptive = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let (tau0, q0) = adaptive.estimate_snapshot();
+    assert!(
+        (tau0 - 10.0).abs() < 1e-9,
+        "cold-start tau should be 10, got {tau0}"
+    );
+    assert!(
+        (q0 - 0.10).abs() < 1e-9,
+        "cold-start q should be 0.10, got {q0}"
+    );
+
+    let mut reuse_events = 0u64;
+    let mut archive_reads = 0u64;
+    for step in &fixture.steps {
+        for distance in &step.reuse_dists {
+            adaptive.feed_reuse(*distance as f64);
+            reuse_events += 1;
+        }
+        if step.archive_read {
+            adaptive.feed_offload(true);
+            archive_reads += 1;
+        }
+    }
+    assert!(
+        reuse_events > 0,
+        "coding fixture must carry reuse distances"
+    );
+    assert!(archive_reads > 0, "coding fixture must carry archive reads");
+
+    let (tau1, q1) = adaptive.estimate_snapshot();
+    assert!(
+        (tau1 - tau0).abs() > 1e-9,
+        "tau did not adapt: {tau0} -> {tau1}"
+    );
+    assert!(
+        (q1 - q0).abs() > 1e-9,
+        "offload q did not adapt: {q0} -> {q1}"
+    );
+
+    // Two engines fed opposite offload evidence must price the same plan
+    // differently through expected_rework_cost, proving the gate consumes q.
+    let reread_engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let miss_engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    for _ in 0..30 {
+        reread_engine.feed_offload(true);
+        miss_engine.feed_offload(false);
+    }
+    let limits = eval_limits();
+    let (messages, seqs, state) = hand_built_state(240_000, &limits, 20_000, 10);
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let call = CompactionCall {
+        execution_id: "estimator-consumer",
+        messages: &messages,
+        history: &messages,
+        seqs: &seqs,
+        fold_anchors: &[],
+        view: &MessageView::Full,
+        state: &state,
+        limits: &limits,
+        hot_tokens: 172_100,
+        estimator: &estimator,
+        window_tokens: 240_000,
+        context_limit: 240_000,
+        version: 1,
+        cancel: &cancel,
+    };
+    let _ = reread_engine
+        .compact_if_needed(&call, &NoopProgressSink)
+        .await
+        .expect("reread call");
+    let _ = miss_engine
+        .compact_if_needed(&call, &NoopProgressSink)
+        .await
+        .expect("miss call");
+    let high = reread_engine
+        .take_last_assessment()
+        .expect("reread assessment");
+    let low = miss_engine.take_last_assessment().expect("miss assessment");
+    assert!(
+        high.expected_rework_cost > low.expected_rework_cost,
+        "higher learned q must raise expected rework cost: {} vs {}",
+        high.expected_rework_cost,
+        low.expected_rework_cost
     );
 }

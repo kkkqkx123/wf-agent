@@ -298,6 +298,23 @@ pub trait CompactionEngine: Send + Sync {
     /// Declared capabilities, checked by the host against returned outcomes.
     fn capabilities(&self) -> EngineCapabilities;
 
+    /// Feed one observed reuse distance (how many steps back a compacted block
+    /// was read again) so an economy-aware engine can adapt its reuse horizon
+    /// online. Default: ignore, leaving static-prior engines (the builtin one)
+    /// unchanged. A host with an archive-read signal may call this each
+    /// settlement; engines that do not adapt simply discard it.
+    fn observe_reuse(&self, _distance_steps: f64) {}
+
+    /// Feed one observed offload outcome (`true` = the offloaded content was
+    /// read back later). Default: ignore.
+    fn observe_offload(&self, _reread: bool) {}
+
+    /// Current learned `(reuse_horizon, offload_q)` if the engine adapts its
+    /// priors online. Default: `None` (static priors).
+    fn reuse_prior(&self) -> Option<(f64, f64)> {
+        None
+    }
+
     /// Automatic/safe-step entrance. `None` means no compaction is due.
     /// Handoff and oldest-block dropping remain host safety nets and are
     /// evaluated before the engine is called.

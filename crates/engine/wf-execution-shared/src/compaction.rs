@@ -4,6 +4,7 @@ pub mod builtin;
 pub mod decision;
 pub mod economic;
 pub mod engine;
+pub mod estimator;
 pub mod plan;
 pub mod registry;
 pub mod shadow;
@@ -37,6 +38,7 @@ pub use engine::{
     EngineCapabilities, ManualRequest, NoopProgressSink, ProgressSink, Replacement, ShrinkProof,
     TracingProgressSink, ViewPlan, BUILTIN_ENGINE_NAME, ENGINE_API_VERSION,
 };
+pub use estimator::ReuseEstimator;
 pub use plan::{
     build_plan, build_stateless_plan, outcomes_match_plan, plan_covers_snapshot,
     sanitize_directive, stateless_plan_for_estimate, CompactionPlan, DirectiveTooLong,

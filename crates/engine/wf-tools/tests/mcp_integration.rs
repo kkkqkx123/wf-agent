@@ -66,6 +66,7 @@ fn stdio_config(command: &str) -> McpServerConfig {
             lifecycle: None,
             idle_timeout: None,
             health_check_interval: None,
+            expected_catalog_fingerprint: None,
         },
         command: command.to_string(),
         args: None,

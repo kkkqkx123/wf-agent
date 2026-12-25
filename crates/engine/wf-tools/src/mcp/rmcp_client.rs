@@ -353,8 +353,30 @@ impl RmcpClient {
     }
 }
 
+/// Parent-environment keys a stdio MCP child may keep. Everything else
+/// is dropped: the child is a third-party process and must not inherit
+/// host credentials (API keys, cloud tokens, proxy secrets) by default.
+/// Operator-declared `env` entries overlay this list.
+const STDIO_ENV_KEEP: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SystemRoot",
+    "PATHEXT",
+];
+
 /// Build a tokio command for a stdio server, applying args / cwd / env.
+///
+/// The environment starts from an empty slate: only [`STDIO_ENV_KEEP`]
+/// entries carry over from the parent (with a sane default PATH when the
+/// parent has none on Unix), then the configured `env` overlays them.
 fn build_stdio_command(c: &McpStdioConfig) -> ToolResult<Command> {
+    let entries = stdio_env_entries(c);
     let command = Command::new(&c.command).configure(|cmd| {
         if let Some(args) = &c.args {
             cmd.args(args);
@@ -362,13 +384,84 @@ fn build_stdio_command(c: &McpStdioConfig) -> ToolResult<Command> {
         if let Some(cwd) = &c.cwd {
             cmd.current_dir(cwd);
         }
-        if let Some(env) = &c.env {
-            for (key, value) in metadata_to_pairs(env) {
-                cmd.env(key, value);
-            }
+        cmd.env_clear();
+        for (key, value) in entries {
+            cmd.env(key, value);
         }
     });
     Ok(command)
+}
+
+/// The explicit environment a stdio child receives after the clear:
+/// whitelisted parent carry-overs, then the configured overlay. A pure
+/// function of the config and the parent environment so tests can
+/// assert the exact surface without spawning.
+fn stdio_env_entries(c: &McpStdioConfig) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = STDIO_ENV_KEEP
+        .iter()
+        .filter_map(|key| std::env::var(key).ok().map(|v| ((*key).to_string(), v)))
+        .collect();
+    #[cfg(unix)]
+    if !entries.iter().any(|(key, _)| key == "PATH") {
+        entries.push((
+            "PATH".to_string(),
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string(),
+        ));
+    }
+    if let Some(env) = &c.env {
+        entries.extend(metadata_to_pairs(env));
+    }
+    entries
+}
+
+/// Expand `${VAR}` references in a configured header value from the
+/// process environment. A missing variable is an error: sending the
+/// literal reference would leak configuration shape and silently fail
+/// authentication downstream.
+fn expand_env_refs(value: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            return Err("unterminated '${' in MCP header value".to_string());
+        };
+        let name = &after[..end];
+        if name.is_empty()
+            || !name
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            return Err(format!("invalid environment variable name '{name}'"));
+        }
+        match std::env::var(name) {
+            Ok(v) => out.push_str(&v),
+            Err(_) => return Err(format!("environment variable '{name}' is not set")),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Reject a streamable-HTTP server URL carrying inline userinfo: secrets
+/// belong in headers via `${VAR}` references, not in persisted URLs.
+fn reject_url_userinfo(url: &str) -> ToolResult<()> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| {
+        ToolError::TransportError("invalid MCP server URL".to_string())
+    })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ToolError::TransportError(
+            "MCP server URL must not embed credentials; use a header with a ${VAR} reference instead"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Build a reqwest client carrying the configured default headers and the
@@ -378,6 +471,7 @@ fn build_http_client(
     c: &McpStreamableHttpConfig,
     proxy_credential: Option<(&str, &str)>,
 ) -> ToolResult<reqwest::Client> {
+    reject_url_userinfo(&c.url)?;
     if let Some(route) = c.proxy.as_deref() {
         llm_proxy::reject_userinfo(route).map_err(|_| {
             ToolError::TransportError(
@@ -403,6 +497,11 @@ fn build_http_client(
     if let Some(headers) = &c.headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         for (key, value) in metadata_to_pairs(headers) {
+            // ${VAR} expansion failures abort the build (fail-closed): a
+            // literal reference must never reach the wire.
+            let value = expand_env_refs(&value).map_err(|reason| {
+                ToolError::TransportError(format!("MCP header '{key}': {reason}"))
+            })?;
             if let (Ok(name), Ok(val)) = (
                 reqwest::header::HeaderName::from_bytes(key.as_bytes()),
                 reqwest::header::HeaderValue::from_str(&value),
@@ -556,5 +655,104 @@ fn map_init_error(server: &str, e: rmcp::service::ClientInitializeError) -> Tool
     ToolError::ConnectionFailed {
         server: server.to_string(),
         reason: e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_types::tool::mcp_connection::McpServerConfigBase;
+
+    #[test]
+    fn env_refs_expand_and_fail_closed() {
+        std::env::set_var("WF_AGENT_TEST_TOKEN", "s3cr3t");
+        assert_eq!(
+            expand_env_refs("Bearer ${WF_AGENT_TEST_TOKEN}").expect("expands"),
+            "Bearer s3cr3t"
+        );
+        assert_eq!(expand_env_refs("plain value").expect("plain"), "plain value");
+        assert_eq!(expand_env_refs("cost $5").expect("bare dollar"), "cost $5");
+        let missing = expand_env_refs("Bearer ${WF_AGENT_TEST_MISSING_9Z}")
+            .expect_err("missing var must fail");
+        assert!(missing.contains("WF_AGENT_TEST_MISSING_9Z"), "{missing}");
+        assert!(expand_env_refs("Bearer ${OPEN").is_err());
+        std::env::remove_var("WF_AGENT_TEST_TOKEN");
+    }
+
+    #[test]
+    fn url_userinfo_is_rejected() {
+        assert!(reject_url_userinfo("https://svc:pass@endpoint.test/mcp").is_err());
+        assert!(reject_url_userinfo("https://endpoint.test/mcp").is_ok());
+        assert!(reject_url_userinfo("http://127.0.0.1:9/mcp").is_ok());
+    }
+
+    #[test]
+    fn stdio_command_drops_parent_secrets_but_keeps_whitelist_and_overlay() {
+        std::env::set_var("WF_AGENT_PARENT_SECRET", "must-not-leak");
+        let mut env = wf_types::Metadata::new();
+        env.insert(
+            "EXPLICIT_OVERLAY".to_string(),
+            Value::String("declared".to_string()),
+        );
+        let config = McpStdioConfig {
+            base: McpServerConfigBase {
+                disabled: None,
+                timeout: None,
+                always_allow: None,
+                disabled_tools: None,
+                lifecycle: None,
+                idle_timeout: None,
+                health_check_interval: None,
+                expected_catalog_fingerprint: None,
+            },
+            command: "echo".to_string(),
+            args: None,
+            cwd: None,
+            env: Some(env),
+        };
+        let explicit: Vec<String> = stdio_env_entries(&config)
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        assert!(
+            !explicit.iter().any(|kv| kv.starts_with("WF_AGENT_PARENT_SECRET")),
+            "parent secret must not be an explicit child env: {explicit:?}"
+        );
+        assert!(
+            explicit.iter().any(|kv| kv == "EXPLICIT_OVERLAY=declared"),
+            "operator overlay must be present: {explicit:?}"
+        );
+        assert!(
+            explicit.iter().any(|kv| kv.starts_with("PATH=")),
+            "PATH must carry over: {explicit:?}"
+        );
+        std::env::remove_var("WF_AGENT_PARENT_SECRET");
+    }
+
+    #[test]
+    fn http_client_rejects_missing_header_env_var() {
+        let mut headers = wf_types::Metadata::new();
+        headers.insert(
+            "Authorization".to_string(),
+            Value::String("Bearer ${WF_AGENT_TEST_MISSING_9Z}".to_string()),
+        );
+        let config = McpStreamableHttpConfig {
+            base: McpServerConfigBase {
+                disabled: None,
+                timeout: None,
+                always_allow: None,
+                disabled_tools: None,
+                lifecycle: None,
+                idle_timeout: None,
+                health_check_interval: None,
+                expected_catalog_fingerprint: None,
+            },
+            url: "http://127.0.0.1:9/mcp".to_string(),
+            headers: Some(headers),
+            proxy: None,
+            no_proxy: None,
+        };
+        let err = build_http_client(&config, None).expect_err("missing env var must fail");
+        assert!(err.to_string().contains("WF_AGENT_TEST_MISSING_9Z"), "{err}");
     }
 }

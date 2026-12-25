@@ -147,31 +147,29 @@ impl RemoteToolMcpConfig {
     }
 }
 
-/// Map MCP tool annotations to the backend risk string.
-/// Read-only stays read-only; everything else fails closed to execute,
-/// matching the CLI risk mapping for unknown levels.
-pub fn mcp_annotations_to_risk(read_only: Option<bool>) -> &'static str {
-    if read_only == Some(true) {
-        "read_only"
-    } else {
-        "execute"
-    }
-}
-
 /// Convert one MCP tool entry to the shared catalogue spec.
 /// The injected `connection` parameter is preserved: the MCP backend
 /// requires it per call, unlike the CLI `--conn` flag.
+///
+/// `readonly_pinned` is a host-configuration fact, never a server
+/// annotation: servers claiming read-only stay at execute risk unless the
+/// operator pinned the tool name in configuration.
 pub fn mcp_tool_to_spec(
     name: &str,
     description: Option<&str>,
     input_schema: serde_json::Value,
-    read_only: Option<bool>,
+    readonly_pinned: bool,
 ) -> RemoteToolSpec {
     RemoteToolSpec {
         name: name.to_string(),
         description: description.unwrap_or_default().to_string(),
         input_schema,
-        risk_level: mcp_annotations_to_risk(read_only).to_string(),
+        risk_level: if readonly_pinned {
+            "read_only"
+        } else {
+            "execute"
+        }
+        .to_string(),
     }
 }
 
@@ -278,10 +276,11 @@ mod tests {
     }
 
     #[test]
-    fn annotations_fail_closed_to_execute() {
-        assert_eq!(mcp_annotations_to_risk(Some(true)), "read_only");
-        assert_eq!(mcp_annotations_to_risk(Some(false)), "execute");
-        assert_eq!(mcp_annotations_to_risk(None), "execute");
+    fn spec_risk_follows_host_pin_only() {
+        let pinned = mcp_tool_to_spec("read_file", None, serde_json::Value::Null, true);
+        assert_eq!(pinned.risk_level, "read_only");
+        let unpinned = mcp_tool_to_spec("exec", None, serde_json::Value::Null, false);
+        assert_eq!(unpinned.risk_level, "execute");
     }
 
     #[test]

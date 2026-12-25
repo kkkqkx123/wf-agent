@@ -83,6 +83,7 @@ pub fn computer_server_config(
         lifecycle: Some(McpServerLifecycle::Eager),
         idle_timeout: None,
         health_check_interval: None,
+        expected_catalog_fingerprint: None,
     };
     match config.backend {
         ComputerBackend::Desktop => {

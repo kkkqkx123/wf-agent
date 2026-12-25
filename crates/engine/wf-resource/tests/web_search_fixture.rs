@@ -94,7 +94,8 @@ async fn declarative_backend_replays_fixture_over_local_http() {
         5_000,
         10,
         NetworkProxy::default(),
-        NetworkDomainPolicy::default(),
+        NetworkDomainPolicy::default()
+            .with_private_network_exemptions(vec!["127.0.0.1".into(), "localhost".into()]),
     )
     .expect("fixture backend builds");
     let response = backend
@@ -182,7 +183,8 @@ async fn declarative_backend_renders_post_request_and_maps_json() {
         5_000,
         10,
         NetworkProxy::default(),
-        NetworkDomainPolicy::default(),
+        NetworkDomainPolicy::default()
+            .with_private_network_exemptions(vec!["127.0.0.1".into(), "localhost".into()]),
     )
     .expect("JSON backend builds");
     let response = backend

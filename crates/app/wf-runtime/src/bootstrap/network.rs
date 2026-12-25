@@ -18,6 +18,8 @@ use crate::error::{RuntimeError, RuntimeResult};
 /// network tools are configured to auto-approve; otherwise a human approval
 /// remains the authority for other domains. Search engines receive the
 /// denial rules only because their endpoints are not the searched sites.
+/// Declared allowed domains also exempt their hosts from the transport
+/// private-network IP floor.
 pub fn build_network_domain_policy(approval: &ToolApprovalConfig) -> NetworkDomainPolicy {
     let options = approval.resolved_options();
     let network = options.network;
@@ -26,6 +28,13 @@ pub fn build_network_domain_policy(approval: &ToolApprovalConfig) -> NetworkDoma
         .as_ref()
         .and_then(|categories| categories.always_allow_network)
         == Some(true);
+    // Operator-declared domains double as private-network exemptions:
+    // naming a domain here is the explicit act that permits reaching an
+    // internal endpoint, whether or not network tools auto-approve.
+    let exempt_hosts: Vec<String> = network
+        .as_ref()
+        .and_then(|settings| settings.allowed_domains.clone())
+        .unwrap_or_default();
     let allowed = if always_allow {
         network
             .as_ref()
@@ -34,7 +43,7 @@ pub fn build_network_domain_policy(approval: &ToolApprovalConfig) -> NetworkDoma
         None
     };
     let denied = network.and_then(|settings| settings.denied_domains);
-    NetworkDomainPolicy::new(allowed, denied)
+    NetworkDomainPolicy::new(allowed, denied).with_private_network_exemptions(exempt_hosts)
 }
 
 /// Resolve credentials for one route-only proxy address.

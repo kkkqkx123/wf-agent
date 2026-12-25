@@ -67,6 +67,11 @@ pub struct RemoteToolConfig {
     /// Optional MCP backend. Absent keeps the CLI subprocess path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<RemoteToolMcpConfig>,
+    /// MCP-discovered tools the operator pins at read-only risk. Server
+    /// annotations never lower risk; only this host-written list does.
+    /// All other MCP-discovered tools run at execute risk.
+    #[serde(default)]
+    pub readonly_tools: Vec<String>,
 }
 
 impl Default for RemoteToolConfig {
@@ -89,6 +94,7 @@ impl Default for RemoteToolConfig {
             proxy_except: Vec::new(),
             refresh_interval_secs: None,
             mcp: None,
+            readonly_tools: Vec::new(),
         }
     }
 }
@@ -126,6 +132,9 @@ impl RemoteToolConfig {
         if self.proxy_except.iter().any(|name| name.trim().is_empty()) {
             return Err("remote-tool proxyExcept must not contain blanks".to_string());
         }
+        if self.readonly_tools.iter().any(|name| name.trim().is_empty()) {
+            return Err("remote-tool readonlyTools must not contain blanks".to_string());
+        }
         if self.refresh_interval_secs.is_some_and(|secs| secs < 1) {
             return Err("remote-tool refreshIntervalSecs must be at least 1".to_string());
         }
@@ -140,6 +149,13 @@ impl RemoteToolConfig {
     /// is allowed.
     pub fn component_request(&self) -> crate::component::ComponentRequest {
         self.component.request(&self.binary)
+    }
+
+    /// Whether `tool` is pinned read-only by host configuration. Only
+    /// MCP-discovered tools consult this; catalogue-provided risk strings
+    /// from the CLI path are operator-generated and unaffected.
+    pub fn is_readonly_pinned(&self, tool: &str) -> bool {
+        self.readonly_tools.iter().any(|name| name.trim() == tool)
     }
 
     /// Whether `tool_id` stays local even when proxy mode is enabled.
@@ -227,6 +243,17 @@ mod tests {
             ..RemoteToolConfig::default()
         };
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn readonly_pin_matches_by_trimmed_name() {
+        let config = RemoteToolConfig {
+            readonly_tools: vec!["read_file".to_string()],
+            ..RemoteToolConfig::default()
+        };
+        assert!(config.is_readonly_pinned("read_file"));
+        assert!(!config.is_readonly_pinned("exec"));
+        assert!(RemoteToolConfig::default().validate().is_ok());
     }
 
     #[test]

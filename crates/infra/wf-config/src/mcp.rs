@@ -237,6 +237,7 @@ mod tests {
                         lifecycle: None,
                         idle_timeout: None,
                         health_check_interval: None,
+                        expected_catalog_fingerprint: None,
                     },
                     command: "cmd".to_string(),
                     args: None,

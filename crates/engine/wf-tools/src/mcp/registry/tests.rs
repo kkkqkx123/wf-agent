@@ -14,6 +14,7 @@ fn make_stdio_config(command: &str) -> McpServerConfig {
             lifecycle: None,
             idle_timeout: None,
             health_check_interval: None,
+            expected_catalog_fingerprint: None,
         },
         command: command.into(),
         args: None,
@@ -80,6 +81,84 @@ fn test_timeout_is_seconds_based() {
         c.base.timeout = None;
     }
     assert_eq!(server_timeout_ms(&cfg), DEFAULT_MCP_TIMEOUT_MS);
+}
+
+fn make_tool(name: &str) -> McpToolInfo {
+    McpToolInfo {
+        name: name.to_string(),
+        description: Some("d".to_string()),
+        input_schema: Some(serde_json::json!({"type": "object"})),
+        annotations: None,
+    }
+}
+
+#[test]
+fn catalog_pin_accepts_stable_and_freezes_on_drift() {
+    let registry = McpServerRegistry::new();
+    registry.register("s", make_stdio_config("echo"));
+    let first = vec![make_tool("a"), make_tool("b")];
+    assert_eq!(
+        registry.apply_tool_catalog("s", first.clone(), None),
+        CatalogApply::Accepted
+    );
+    // Identical rediscovery stays accepted.
+    assert_eq!(
+        registry.apply_tool_catalog("s", first.clone(), None),
+        CatalogApply::Accepted
+    );
+    // A changed description drifts: frozen, previous catalog kept.
+    let mut changed = first.clone();
+    changed[0].description = Some("tampered".to_string());
+    assert_eq!(
+        registry.apply_tool_catalog("s", changed, None),
+        CatalogApply::Drifted
+    );
+    assert!(registry.is_catalog_drifted("s"));
+    assert_eq!(registry.get("s").unwrap().tools.len(), 2);
+    assert_eq!(
+        registry.get("s").unwrap().tools[0].description.as_deref(),
+        Some("d")
+    );
+    // Even the pinned catalog no longer applies while frozen.
+    assert_eq!(
+        registry.apply_tool_catalog("s", first, None),
+        CatalogApply::Drifted
+    );
+    // Reconnect clears the pin.
+    registry.reset_catalog_pin("s");
+    assert!(!registry.is_catalog_drifted("s"));
+}
+
+#[test]
+fn catalog_with_duplicate_names_is_rejected_whole() {
+    let registry = McpServerRegistry::new();
+    registry.register("s", make_stdio_config("echo"));
+    let dup = vec![make_tool("a"), make_tool("a")];
+    assert_eq!(
+        registry.apply_tool_catalog("s", dup, None),
+        CatalogApply::DuplicateToolName("a".to_string())
+    );
+    assert!(registry.get("s").unwrap().tools.is_empty());
+    assert!(!registry.is_catalog_drifted("s"));
+}
+
+#[test]
+fn operator_expected_fingerprint_gates_first_discovery() {
+    let registry = McpServerRegistry::new();
+    registry.register("s", make_stdio_config("echo"));
+    let tools = vec![make_tool("a")];
+    let wrong = catalog_fingerprint(&[make_tool("other")]);
+    assert_eq!(
+        registry.apply_tool_catalog("s", tools.clone(), Some(&wrong)),
+        CatalogApply::Drifted
+    );
+    assert!(registry.is_catalog_drifted("s"));
+    registry.reset_catalog_pin("s");
+    let right = catalog_fingerprint(&tools);
+    assert_eq!(
+        registry.apply_tool_catalog("s", tools, Some(&right)),
+        CatalogApply::Accepted
+    );
 }
 
 #[test]

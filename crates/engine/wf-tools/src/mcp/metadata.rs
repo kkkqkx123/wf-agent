@@ -381,6 +381,7 @@ mod tests {
                 lifecycle: None,
                 idle_timeout: None,
                 health_check_interval: None,
+                expected_catalog_fingerprint: None,
             },
             command: "echo".into(),
             args: None,

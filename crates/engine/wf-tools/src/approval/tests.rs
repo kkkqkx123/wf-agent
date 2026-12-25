@@ -494,6 +494,7 @@ fn test_mcp_disabled_tool_is_denied_not_asked() {
                 lifecycle: None,
                 idle_timeout: None,
                 health_check_interval: None,
+                expected_catalog_fingerprint: None,
             },
             command: "echo".into(),
             args: None,

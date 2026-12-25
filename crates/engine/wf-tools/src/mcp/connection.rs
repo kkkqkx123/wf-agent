@@ -142,6 +142,9 @@ impl McpConnectionManager {
             return Err(e);
         }
         self.clients.insert(server_name.to_string(), client.clone());
+        // A fresh session pins fresh: clear any previous catalog pin and
+        // drift freeze before first discovery of this session.
+        self.registry.reset_catalog_pin(server_name);
         self.registry
             .update_status(server_name, McpServerStatus::Connected);
         self.record_activity(server_name);
@@ -179,6 +182,7 @@ impl McpConnectionManager {
             client.disconnect().await?;
         }
         self.last_activity.remove(server_name);
+        self.registry.reset_catalog_pin(server_name);
         self.registry
             .update_status(server_name, McpServerStatus::Disconnected);
         Ok(())
@@ -240,6 +244,13 @@ impl McpConnectionManager {
             return Err(crate::error::ToolError::McpError(format!(
                 "Tool '{}' is not allowed on server '{}'",
                 tool_name, server_name
+            )));
+        }
+
+        if self.registry.is_catalog_drifted(server_name) {
+            return Err(crate::error::ToolError::McpError(format!(
+                "Tool catalog of server '{}' drifted from the session pin; calls are frozen until reconnect",
+                server_name
             )));
         }
 
@@ -319,8 +330,42 @@ impl McpConnectionManager {
 
         let timeout_ms = self.server_timeout_ms(server_name);
         let tools = client.list_tools(timeout_ms).await?;
-        self.registry.update_tools(server_name, tools.clone());
-        Ok(tools)
+        // Session pin: the first catalog of a session is the baseline
+        // (subject to an operator-pinned expected fingerprint); any later
+        // deviation freezes the server with its previous catalog intact.
+        let expected = self
+            .registry
+            .get(server_name)
+            .and_then(|entry| base_config(&entry.config).cloned())
+            .and_then(|base| base.expected_catalog_fingerprint);
+        match self
+            .registry
+            .apply_tool_catalog(server_name, tools.clone(), expected.as_deref())
+        {
+            super::registry::CatalogApply::Accepted => Ok(tools),
+            super::registry::CatalogApply::Drifted => {
+                tracing::warn!(
+                    server = server_name,
+                    "MCP tool catalog drifted from the session pin; keeping the pinned catalog and freezing calls until reconnect"
+                );
+                Err(crate::error::ToolError::McpError(format!(
+                    "MCP server '{}' tool catalog drifted from the session pin; refusing the new catalog",
+                    server_name
+                )))
+            }
+            super::registry::CatalogApply::DuplicateToolName(name) => {
+                Err(crate::error::ToolError::McpError(format!(
+                    "MCP server '{}' returned duplicate tool name '{}'; catalog rejected",
+                    server_name, name
+                )))
+            }
+            super::registry::CatalogApply::UnknownServer => {
+                Err(crate::error::ToolError::NotFound(format!(
+                    "MCP server '{}' not registered",
+                    server_name
+                )))
+            }
+        }
     }
 
     fn server_timeout_ms(&self, server_name: &str) -> u64 {
@@ -468,6 +513,9 @@ impl McpConnectionManager {
     fn find_client_for_tool(&self, tool_name: &str) -> Option<(String, Arc<RmcpClient>)> {
         for entry in self.clients.iter() {
             let server_name = entry.key().clone();
+            if self.registry.is_catalog_drifted(&server_name) {
+                continue;
+            }
             if !self.registry.is_tool_allowed(&server_name, tool_name) {
                 continue;
             }

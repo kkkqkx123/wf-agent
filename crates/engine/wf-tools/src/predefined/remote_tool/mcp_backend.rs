@@ -62,8 +62,8 @@ impl McpRemoteBackend {
     }
 
     /// Catalogue snapshot converted to the shared spec shape.
-    /// Risk comes from MCP annotations through the shared codec so
-    /// approval sees the same levels as the CLI path.
+    /// Risk comes from the host pin list only: server annotations are
+    /// never trusted to lower it.
     pub fn list_specs(&self) -> Vec<RemoteToolSpec> {
         let tools = self
             .manager
@@ -78,7 +78,7 @@ impl McpRemoteBackend {
                     &info.name,
                     info.description.as_deref(),
                     info.input_schema.clone().unwrap_or(Value::Null),
-                    info.annotations.as_ref().and_then(|a| a.read_only),
+                    self.config.is_readonly_pinned(&info.name),
                 )
             })
             .collect()

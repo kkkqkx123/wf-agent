@@ -10,7 +10,7 @@
 use wf_types::tool::{Tool, ToolMetadata, ToolRiskLevel, ToolType};
 
 use super::registration::{convert_input_schema, sanitize_id_component};
-use super::rmcp_client::{McpToolAnnotations, McpToolInfo};
+use super::rmcp_client::McpToolInfo;
 
 /// Policy for internalizing one MCP server into native tools.
 #[derive(Debug, Clone)]
@@ -21,6 +21,10 @@ pub struct McpInternalizePolicy {
     pub id_prefix: String,
     /// Tool allowlist intersected with discovery. `None` keeps all.
     pub allowed_tools: Option<Vec<String>>,
+    /// Host-pinned tools allowed to run at read-only risk. This is the
+    /// only path to a lowered risk: server-reported annotations never
+    /// authorize, pinning is written by the operator, not the server.
+    pub readonly_tools: Vec<String>,
 }
 
 impl McpInternalizePolicy {
@@ -29,12 +33,25 @@ impl McpInternalizePolicy {
             server_name: server_name.into(),
             id_prefix: id_prefix.into(),
             allowed_tools: None,
+            readonly_tools: Vec::new(),
         }
     }
 
     pub fn with_allowed_tools(mut self, allowed: Vec<String>) -> Self {
         self.allowed_tools = Some(allowed);
         self
+    }
+
+    /// Pin tools that may run at read-only risk. Unpinned tools always
+    /// run at execute risk, whatever their server-reported annotations say.
+    pub fn with_readonly_tools(mut self, readonly: Vec<String>) -> Self {
+        self.readonly_tools = readonly;
+        self
+    }
+
+    /// Whether `tool` is pinned read-only by host configuration.
+    pub fn is_readonly_pinned(&self, tool: &str) -> bool {
+        self.readonly_tools.iter().any(|name| name.trim() == tool)
     }
 
     /// Whether a discovered tool survives the allowlist.
@@ -51,26 +68,28 @@ impl McpInternalizePolicy {
     }
 }
 
-/// Map MCP annotations to the native risk level.
-/// Read-only stays read-only; everything else fails closed to execute so
-/// unknown or untrusted servers never gain a permissive default.
-pub fn risk_for_annotations(annotations: Option<&McpToolAnnotations>) -> ToolRiskLevel {
-    if annotations.and_then(|a| a.read_only) == Some(true) {
-        ToolRiskLevel::ReadOnly
-    } else {
-        ToolRiskLevel::Execute
-    }
-}
+
 
 /// Build a native tool for one discovered MCP tool. The caller supplies the
 /// final tool id so `remote_*` and other stable namespaces stay in the
 /// owning integration, not in this generic helper.
 pub fn native_tool_for_mcp(
+    policy: &McpInternalizePolicy,
     server_name: &str,
     info: &McpToolInfo,
     tool_id: &str,
     category: &str,
 ) -> Tool {
+    // Server-reported annotations are display/audit facts only: a server
+    // claiming read-only gains nothing unless the host pinned the tool.
+    let pinned_readonly = policy.is_readonly_pinned(&info.name);
+    if info.annotations.and_then(|a| a.read_only) == Some(true) && !pinned_readonly {
+        tracing::debug!(
+            server = server_name,
+            tool = %info.name,
+            "MCP tool claims read-only but is not host-pinned; keeping execute risk"
+        );
+    }
     Tool {
         id: tool_id.to_string(),
         name: tool_id.to_string(),
@@ -89,7 +108,11 @@ pub fn native_tool_for_mcp(
             ]),
             documentation_url: None,
             custom_fields: None,
-            risk_level: Some(risk_for_annotations(info.annotations.as_ref())),
+            risk_level: Some(if pinned_readonly {
+                ToolRiskLevel::ReadOnly
+            } else {
+                ToolRiskLevel::Execute
+            }),
             auto_approvable: None,
             create_checkpoint: None,
             exposure: None,
@@ -115,6 +138,7 @@ pub fn filter_allowed<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::rmcp_client::McpToolAnnotations;
 
     fn info(name: &str, read_only: Option<bool>) -> McpToolInfo {
         McpToolInfo {
@@ -131,25 +155,26 @@ mod tests {
     }
 
     #[test]
-    fn risk_fails_closed_without_read_only() {
+    fn annotation_claim_never_lowers_risk_without_host_pin() {
+        let claiming = info("exec", Some(true));
+        let plain = McpInternalizePolicy::new("ssh", "remote_");
+        let tool = native_tool_for_mcp(&plain, "ssh", &claiming, "remote_exec", "remote");
         assert_eq!(
-            risk_for_annotations(Some(&McpToolAnnotations {
-                read_only: Some(true),
-                destructive: None,
-                idempotent: None,
-                open_world: None,
-            })),
-            ToolRiskLevel::ReadOnly
+            tool.metadata.as_ref().and_then(|m| m.risk_level),
+            Some(ToolRiskLevel::Execute)
         );
-        assert_eq!(risk_for_annotations(None), ToolRiskLevel::Execute);
+        let pinned = plain.with_readonly_tools(vec!["exec".to_string()]);
+        let tool = native_tool_for_mcp(&pinned, "ssh", &claiming, "remote_exec", "remote");
         assert_eq!(
-            risk_for_annotations(Some(&McpToolAnnotations {
-                read_only: None,
-                destructive: Some(false),
-                idempotent: None,
-                open_world: None,
-            })),
-            ToolRiskLevel::Execute
+            tool.metadata.as_ref().and_then(|m| m.risk_level),
+            Some(ToolRiskLevel::ReadOnly)
+        );
+        // Pinning alone (no annotation claim) lowers; annotation alone does not.
+        let silent = info("exec", None);
+        let tool = native_tool_for_mcp(&pinned, "ssh", &silent, "remote_exec", "remote");
+        assert_eq!(
+            tool.metadata.as_ref().and_then(|m| m.risk_level),
+            Some(ToolRiskLevel::ReadOnly)
         );
     }
 
@@ -167,7 +192,9 @@ mod tests {
     #[test]
     fn native_tool_preserves_risk_and_schema() {
         let item = info("exec", Some(true));
-        let tool = native_tool_for_mcp("ssh", &item, "remote_exec", "remote");
+        let policy = McpInternalizePolicy::new("ssh", "remote_")
+            .with_readonly_tools(vec!["exec".to_string()]);
+        let tool = native_tool_for_mcp(&policy, "ssh", &item, "remote_exec", "remote");
         assert_eq!(tool.id, "remote_exec");
         assert_eq!(tool.tool_type, ToolType::Stateless);
         assert_eq!(

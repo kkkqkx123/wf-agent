@@ -14,8 +14,8 @@ use reqwest::header::{IF_MODIFIED_SINCE, IF_NONE_MATCH};
 use std::sync::LazyLock;
 use wf_metrics::ToolMetricsCollector;
 use wf_tools::{
-    redact_transport_error, FetchBackendInfo, FetchToolConfig, WebFetchBackend, WebFetchError,
-    WebFetchQuery, WebFetchResponse,
+    redact_transport_error, FetchBackendInfo, FetchToolConfig, NetworkDomainPolicy,
+    WebFetchBackend, WebFetchError, WebFetchQuery, WebFetchResponse,
 };
 
 use super::backend::SearchBackendClient;
@@ -243,6 +243,7 @@ impl RobotsRules {
 pub struct HttpFetchBackend {
     id: String,
     client: reqwest::Client,
+    domain_policy: NetworkDomainPolicy,
     user_agent: String,
     max_content_bytes: usize,
     respect_robots_txt: bool,
@@ -277,6 +278,7 @@ impl HttpFetchBackend {
         Ok(Self {
             id: id.into(),
             client,
+            domain_policy: config.domain_policy.clone(),
             user_agent: config.user_agent.clone(),
             max_content_bytes: config.max_content_bytes,
             respect_robots_txt: config.respect_robots_txt,
@@ -406,6 +408,15 @@ impl WebFetchBackend for HttpFetchBackend {
         let parsed = reqwest::Url::parse(&query.url).map_err(|_| WebFetchError::InvalidUrl)?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(WebFetchError::UnsupportedScheme);
+        }
+        // Literal-IP floor for the initial request: IP literals bypass
+        // the transport resolver, and the redirect policy only sees hops.
+        if let Some(host) = parsed.host_str() {
+            if let Err(reason) = self.domain_policy.check_ip_floor_for_host(host) {
+                let error = WebFetchError::DomainDenied(reason);
+                self.record_call(false, started.elapsed());
+                return Err(error);
+            }
         }
 
         let mut robots = RobotsRules::default();
@@ -977,6 +988,8 @@ mod tests {
         let config = FetchToolConfig {
             cache_ttl_ms: 60_000,
             cache_capacity: 8,
+            domain_policy: wf_tools::NetworkDomainPolicy::default()
+                .with_private_network_exemptions(vec!["127.0.0.1".into()]),
             ..Default::default()
         };
         let backend = HttpFetchBackend::new("http-test", &config, None).expect("backend builds");

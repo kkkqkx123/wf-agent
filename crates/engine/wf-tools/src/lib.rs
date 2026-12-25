@@ -45,8 +45,8 @@ pub use handlers::{
     create_default_tool_registry, register_builtin_handlers, BuiltinHandlersConfig,
 };
 pub use network::{
-    network_domains, redact_transport_error, set_network_domains, NetworkDomainPolicy,
-    NetworkProxy, NETWORK_DOMAINS_METADATA_KEY,
+    ip_is_private_network, network_domains, redact_transport_error, set_network_domains,
+    NetworkDomainPolicy, NetworkProxy, NETWORK_DOMAINS_METADATA_KEY,
 };
 pub use predefined::web::{
     FetchBackendInfo, FetchToolConfig, SearchBackend, SearchBackendInfo, WebFetchBackend,

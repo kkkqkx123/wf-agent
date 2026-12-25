@@ -9,9 +9,7 @@ pub mod rmcp_client;
 
 pub use analytics::{McpUsageAnalytics, ToolStats};
 pub use connection::{McpConnectionManager, McpServerEntry, McpServerRegistry};
-pub use internalize::{
-    filter_allowed, native_tool_for_mcp, risk_for_annotations, McpInternalizePolicy,
-};
+pub use internalize::{filter_allowed, native_tool_for_mcp, McpInternalizePolicy};
 pub use metadata::{
     CachedServerMetadata, GeneratedMcpToolsContext, McpToolMetadataCache, McpToolsContextOptions,
     McpToolsDynamicContextProvider,

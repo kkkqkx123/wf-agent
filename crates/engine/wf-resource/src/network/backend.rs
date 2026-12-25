@@ -3,9 +3,69 @@
 use std::collections::HashSet;
 use std::io;
 
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE};
 use reqwest::Url;
-use wf_tools::{redact_transport_error, NetworkDomainPolicy, NetworkProxy, WebSearchResult};
+use wf_tools::{
+    ip_is_private_network, redact_transport_error, NetworkDomainPolicy, NetworkProxy,
+    WebSearchResult,
+};
+
+/// DNS resolver enforcing the private-network IP floor at connection
+/// time. Every connection (initial or redirect hop) resolves through
+/// here, denied-range addresses are filtered out, and only the surviving
+/// addresses reach the connector — closing the resolve-then-connect
+/// rebinding window. Hosts exempted in the policy keep all addresses.
+/// Proxied requests resolve at the proxy instead and bypass this layer.
+struct PrivateNetworkResolver {
+    policy: NetworkDomainPolicy,
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+impl Resolve for PrivateNetworkResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        let policy = self.policy.clone();
+        Box::pin(async move {
+            resolve_with_floor(host, &policy)
+                .await
+                .map(|addrs| Box::new(addrs.into_iter()) as Addrs)
+                .map_err(|e| Box::new(e) as BoxError)
+        })
+    }
+}
+
+async fn resolve_with_floor(host: String, policy: &NetworkDomainPolicy) -> io::Result<Vec<SocketAddr>> {
+    let exempt = policy.is_private_network_exempt(&host);
+    let denied = |ip: IpAddr| !exempt && ip_is_private_network(ip);
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if denied(ip) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("private network address {ip} blocked for host '{host}'"),
+            ));
+        }
+        return Ok(vec![SocketAddr::new(ip, 0)]);
+    }
+    let resolved = tokio::net::lookup_host((host.as_str(), 0))
+        .await?
+        .collect::<Vec<_>>();
+    let kept: Vec<SocketAddr> = resolved
+        .into_iter()
+        .filter(|addr| !denied(addr.ip()))
+        .collect();
+    if kept.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("all resolved addresses are private network addresses for host '{host}'"),
+        ));
+    }
+    Ok(kept)
+}
 
 /// Shared hard bound for search backend response bodies.
 pub const SEARCH_RESPONSE_LIMIT_BYTES: usize = 2_000_000;
@@ -40,6 +100,9 @@ impl SearchBackendClient {
             reqwest::header::HeaderValue::from_static("en-US,en;q=0.9"),
         );
         let mut builder = reqwest::Client::builder()
+            .dns_resolver(Arc::new(PrivateNetworkResolver {
+                policy: domain_policy.clone(),
+            }))
             .timeout(std::time::Duration::from_millis(timeout_ms.max(1)))
             .connect_timeout(std::time::Duration::from_millis(
                 timeout_ms.clamp(1, 10_000),
@@ -171,6 +234,22 @@ mod tests {
         format!("http://{address}/start")
     }
 
+    fn loopback_exempt_policy() -> NetworkDomainPolicy {
+        NetworkDomainPolicy::default()
+            .with_private_network_exemptions(vec!["127.0.0.1".into()])
+    }
+
+    fn error_detail(error: &reqwest::Error) -> String {
+        let mut detail = error.to_string();
+        let mut source = std::error::Error::source(error);
+        while let Some(cause) = source {
+            detail.push(' ');
+            detail.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        detail
+    }
+
     #[tokio::test]
     async fn redirect_cap_stops_long_chains() {
         let url = spawn_redirect_chain(10);
@@ -178,7 +257,7 @@ mod tests {
             5_000,
             "test",
             &NetworkProxy::default(),
-            &NetworkDomainPolicy::default(),
+            &loopback_exempt_policy(),
             2,
         )
         .expect("client builds");
@@ -204,11 +283,61 @@ mod tests {
             5_000,
             "test",
             &NetworkProxy::default(),
-            &NetworkDomainPolicy::default(),
+            &loopback_exempt_policy(),
             5,
         )
         .expect("client builds");
         let response = client.get(&url).send().await.expect("short chain succeeds");
         assert!(response.status().is_success());
+    }
+
+    #[test]
+    fn loopback_literal_is_blocked_at_dispatch_without_exemption() {
+        // IP literals bypass DNS resolvers, so the dispatch gate
+        // (enforce_endpoint, used by every backend before sending) is
+        // the floor for the initial request; exemption lifts it.
+        let url = spawn_redirect_chain(0);
+        let denied = enforce_endpoint(&url, &NetworkDomainPolicy::default())
+            .expect_err("loopback must be floored");
+        assert!(denied.contains("private network"), "{denied}");
+        assert!(enforce_endpoint(&url, &loopback_exempt_policy()).is_ok());
+    }
+
+    fn spawn_redirect_to(location: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local redirect server");
+        let address = listener.local_addr().expect("resolve address");
+        let location = location.to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{address}/start")
+    }
+
+    #[tokio::test]
+    async fn redirect_to_metadata_ip_is_blocked_at_resolve() {
+        let url = spawn_redirect_to("http://169.254.169.254/latest/meta-data/");
+        let client = SearchBackendClient::build(
+            5_000,
+            "test",
+            &NetworkProxy::default(),
+            &loopback_exempt_policy(),
+            5,
+        )
+        .expect("client builds");
+        let error = client
+            .get(&url)
+            .send()
+            .await
+            .expect_err("metadata redirect must be floored");
+        let detail = error_detail(&error);
+        assert!(detail.contains("private network"), "detail: {detail}");
     }
 }

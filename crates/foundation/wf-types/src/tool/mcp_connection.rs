@@ -58,6 +58,11 @@ pub struct McpServerConfigBase {
     /// Health check interval in seconds (keep-alive servers only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health_check_interval: Option<u64>,
+    /// Operator-pinned fingerprint of the tool catalog. When set, the
+    /// first discovery of a session must match it or the server is
+    /// frozen. Absent means the session pins whatever it first sees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_catalog_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -204,6 +209,7 @@ mod tests {
                 lifecycle: None,
                 idle_timeout: None,
                 health_check_interval: None,
+                expected_catalog_fingerprint: None,
             },
             url: "http://localhost:9000/mcp".to_string(),
             headers: Some(headers),

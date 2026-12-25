@@ -537,6 +537,7 @@ pub struct RemoteToolConfigInput {
     pub proxy_enabled: Option<bool>,
     pub proxy_remote_root: Option<String>,
     pub proxy_except: Option<Vec<String>>,
+    pub readonly_tools: Option<Vec<String>>,
     pub refresh_interval_secs: Option<u64>,
     pub mcp: Option<RemoteToolMcpConfigInput>,
 }
@@ -606,6 +607,15 @@ pub fn validate_remote_tool_config(input: &RemoteToolConfigInput) -> ConfigResul
     {
         return Err(ConfigError::Validation(
             "remote-tool proxyExcept must not contain blanks".into(),
+        ));
+    }
+    if input
+        .readonly_tools
+        .as_deref()
+        .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
+    {
+        return Err(ConfigError::Validation(
+            "remote-tool readonlyTools must not contain blanks".into(),
         ));
     }
     if input.refresh_interval_secs.is_some_and(|secs| secs < 1) {
@@ -717,6 +727,13 @@ pub fn transform_remote_tool_config(
         proxy_remote_root: blank_to_none(input.proxy_remote_root),
         proxy_except: input
             .proxy_except
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect(),
+        readonly_tools: input
+            .readonly_tools
             .unwrap_or_default()
             .into_iter()
             .map(|name| name.trim().to_string())

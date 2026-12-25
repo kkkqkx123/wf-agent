@@ -387,6 +387,7 @@ fn mcp_server_config(
         lifecycle: None,
         idle_timeout: None,
         health_check_interval: None,
+        expected_catalog_fingerprint: None,
     };
     match mcp.transport {
         RemoteToolMcpTransport::Stdio => {

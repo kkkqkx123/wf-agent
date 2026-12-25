@@ -110,6 +110,7 @@ function metaFor(branch: string): RepoMeta {
 	return {
 		name: 'repo',
 		root: `/root-${branch}`,
+		gitCommonDir: `/root-${branch}/.git`,
 		branch,
 		upstream: null,
 		ahead: 0,

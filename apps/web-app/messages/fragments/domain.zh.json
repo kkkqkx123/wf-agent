@@ -1382,5 +1382,22 @@
 	"domain.git.log.resizeRefs": "调整分支面板宽度",
 	"domain.git.tagDelete": "删除标签",
 	"domain.git.tagDeleteTitle": "删除标签",
-	"domain.git.tagDeleteDesc": "删除标签 {tag}？"
+	"domain.git.tagDeleteDesc": "删除标签 {tag}？",
+	"domain.git.errorDetails": "详情",
+	"domain.git.networkError.authTitle": "认证失败",
+	"domain.git.networkError.authGuidance": "请在部署环境中配置凭据或 SSH 密钥后重试。",
+	"domain.git.networkError.hostKeyTitle": "主机密钥验证失败",
+	"domain.git.networkError.hostKeyGuidance": "请先在部署环境确认远程主机密钥后再重试。",
+	"domain.git.networkError.rejectedTitle": "远程拒绝了更新",
+	"domain.git.networkError.rejectedGuidance": "请先抓取并处理分叉历史或分支保护限制后再推送。",
+	"domain.git.networkError.networkTitle": "无法连接远程",
+	"domain.git.networkError.networkGuidance": "请检查远程地址、DNS、代理与网络连通性后重试。",
+	"domain.git.view.discoveredRepos": "发现的仓库",
+	"domain.git.view.discovering": "发现中…",
+	"domain.git.view.discoverFailed": "摘要不可用",
+	"domain.git.view.changeCount": "{count} 处改动",
+	"domain.git.view.worktreeOpenTitle": "打开工作树",
+	"domain.git.view.worktreeOpenDesc": "选择打开 {path} 的方式。",
+	"domain.git.view.worktreeOpenConnection": "打开为新连接",
+	"domain.git.view.worktreeOpenReplace": "替换当前连接"
 }

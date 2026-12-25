@@ -44,15 +44,16 @@
 		RegistryEntry,
 		StashEntry,
 	} from '#lib/services/git';
-	import { getPushPreview } from '#lib/services/git';
+	import { discoverRepos, getPushPreview, getStatus } from '#lib/services/git';
 	import type { DiffTarget } from '#lib/ide/diff-tabs';
 	import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
-	import { setDirectory } from '#lib/api/workspace';
+	import { addBackgroundConnection, setDirectory } from '#lib/api/workspace';
 	import { shortWorkspaceName } from '#lib/api/client';
 	import { copyPlainText } from '#lib/utils/clipboard';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
 	import { branchWebUrl, openWebUrl } from '#lib/git/links';
+	import { parseGitError } from '#lib/git/errors';
 	import { suggestCommitMessage } from '#lib/services/git';
 	import { t } from '#lib/i18n';
 
@@ -164,6 +165,7 @@
 	let actionError = $state<string | null>(null);
 	const channelError = $derived(gitActions.errorFor(panelConn));
 	const displayError = $derived(actionError ?? channelError ?? shard.error);
+	const errorView = $derived(displayError ? parseGitError(displayError) : null);
 	const progressLine = $derived(gitActions.progressLatestFor(panelConn));
 	const syncAction = $derived<SyncAction>(syncPrimaryAction(meta));
 	const locationName = $derived(
@@ -236,6 +238,58 @@
 			}
 		}
 	});
+
+	$effect(() => {
+		const conn = panelConn;
+		const depth = gitPrefs.scanDepth;
+		void loadDiscovered(conn, depth);
+	});
+
+	async function loadDiscovered(conn: string, depth: number): Promise<void> {
+		if (!conn) {
+			discovered = [];
+			return;
+		}
+		const token = ++discoveredToken;
+		try {
+			const view = await discoverRepos(depth, conn);
+			if (token !== discoveredToken) return;
+			const skip = new Set([conn, view.currentRoot ?? '']);
+			const roots = view.roots.filter((root) => !skip.has(root));
+			discovered = roots.map((root) => ({
+				root,
+				loading: true,
+				branch: '',
+				ahead: 0,
+				behind: 0,
+				changes: 0,
+				failed: false,
+			}));
+			await Promise.all(
+				roots.map(async (root) => {
+					let patch: Partial<DiscoveredRepoSummary>;
+					try {
+						const status = await getStatus(root);
+						patch = {
+							loading: false,
+							branch: status.branch,
+							ahead: status.ahead,
+							behind: status.behind,
+							changes: status.staged + status.unstaged + status.untracked + status.conflicted,
+						};
+					} catch {
+						patch = { loading: false, failed: true };
+					}
+					if (token !== discoveredToken) return;
+					discovered = discovered.map((entry) =>
+						entry.root === root ? { ...entry, ...patch } : entry,
+					);
+				}),
+			);
+		} catch {
+			if (token === discoveredToken) discovered = [];
+		}
+	}
 
 	let selectedPaths = $state<string[]>([]);
 	let selectionSeeded = false;
@@ -317,6 +371,19 @@
 	let pullMode = $state<'default' | 'merge' | 'rebase' | 'ff-only'>('default');
 	let pullAutostash = $state(false);
 	let syncDialog = $state(false);
+
+	interface DiscoveredRepoSummary {
+		root: string;
+		loading: boolean;
+		branch: string;
+		ahead: number;
+		behind: number;
+		changes: number;
+		failed: boolean;
+	}
+	let discovered = $state<DiscoveredRepoSummary[]>([]);
+	let discoveredToken = 0;
+	let worktreeChoice = $state<string | null>(null);
 
 	let newBranchTarget = $state<{ base: string | null; name: string } | null>(null);
 	let newBranchName = $state('');
@@ -542,6 +609,10 @@
 		if (!pushBranch) return;
 		const remote = pushRemote;
 		const branch = pushBranch;
+		if (!force && !gitPrefs.confirmPush) {
+			await act('push', { remote, branch });
+			return;
+		}
 		pushDialog = {
 			action: force ? 'push.force' : 'push',
 			remote,
@@ -572,7 +643,7 @@
 	}
 
 	function openPull(): void {
-		pullMode = 'default';
+		pullMode = gitPrefs.pullDefault;
 		pullAutostash = false;
 		pullDialog = true;
 	}
@@ -622,6 +693,12 @@
 
 	function locationItems(): MenuItem[] {
 		const items: MenuItem[] = [];
+		const listed = new Set<string>([
+			panelConn,
+			meta?.root ?? '',
+			...ide.connectionDirs(),
+			...worktrees.map((worktree) => worktree.path),
+		]);
 		for (const conn of ide.connectionDirs()) {
 			if (conn === panelConn) continue;
 			items.push({
@@ -635,15 +712,45 @@
 			items.push({
 				id: `wt:${worktree.path}`,
 				label: `${worktree.branch || t('domain.git.view.detached')} · ${worktree.path}`,
-				onselect: () => void switchWorktree(worktree.path),
+				onselect: () => chooseWorktreeOpen(worktree.path),
 			});
+		}
+		const otherRepos = discovered.filter((repo) => !listed.has(repo.root));
+		if (otherRepos.length > 0) {
+			items.push({
+				id: 'discovered-label',
+				label: t('domain.git.view.discoveredRepos'),
+				disabled: true,
+			});
+			for (const repo of otherRepos) {
+				const summary = repo.loading
+					? t('domain.git.view.discovering')
+					: repo.failed
+						? t('domain.git.view.discoverFailed')
+						: `${repo.branch || 'HEAD'}${repo.ahead > 0 ? ` ↑${repo.ahead}` : ''}${repo.behind > 0 ? ` ↓${repo.behind}` : ''} · ${t('domain.git.view.changeCount', { count: repo.changes })}`;
+				items.push({
+					id: `repo:${repo.root}`,
+					label: `${shortWorkspaceName(repo.root) || repo.root} · ${summary}`,
+					onselect: () => switchDirectory(repo.root),
+				});
+			}
 		}
 		return items;
 	}
 
-	async function switchWorktree(path: string): Promise<void> {
+	function chooseWorktreeOpen(path: string): void {
+		if (gitPrefs.worktreeOpen === 'ask') {
+			worktreeChoice = path;
+			return;
+		}
+		void applyWorktreeOpen(path, gitPrefs.worktreeOpen);
+	}
+
+	async function applyWorktreeOpen(path: string, mode: 'connection' | 'replace'): Promise<void> {
 		const outcome = await act('worktree.switch', { path });
-		if (outcome?.directory) setDirectory(outcome.directory);
+		if (!outcome?.directory) return;
+		if (mode === 'connection') addBackgroundConnection(outcome.directory);
+		else setDirectory(outcome.directory);
 	}
 
 	function switchDirectory(conn: string): void {
@@ -1188,11 +1295,22 @@
 		</div>
 	{/if}
 
-	{#if displayError}
+	{#if errorView}
 		<div
 			class="mx-2 mt-2 rounded-md border border-destructive/40 px-2 py-1 text-micro text-destructive"
 		>
-			<p class="break-words">{displayError}</p>
+			{#if errorView.titleKey}
+				<p class="font-medium">{t(errorView.titleKey as never)}</p>
+				{#if errorView.guidanceKey}
+					<p class="text-muted-foreground">{t(errorView.guidanceKey as never)}</p>
+				{/if}
+				<details class="mt-1">
+					<summary class="cursor-pointer">{t('domain.git.errorDetails')}</summary>
+					<p class="mt-1 break-words whitespace-pre-wrap">{errorView.detail}</p>
+				</details>
+			{:else}
+				<p class="break-words whitespace-pre-wrap">{errorView.detail}</p>
+			{/if}
 			<Button
 				size="sm"
 				variant="ghost"
@@ -1461,11 +1579,17 @@
 						{t('domain.git.view.nestedRoots', { count: nestedRoots.length })}
 					</p>
 					{#each nestedRoots as root (root)}
-						<div class="flex items-center gap-1 py-0.5 text-caption text-muted-foreground">
+						<button
+							type="button"
+							class="flex w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-caption text-muted-foreground hover:bg-[hsl(var(--state-hover))]"
+							title={root}
+							onclick={() =>
+								switchDirectory(root.startsWith('/') ? root : `${meta?.root ?? ''}/${root}`)}
+						>
 							<Icon name="folder" size="xs" class="shrink-0" />
-							<span class="min-w-0 flex-1 truncate" title={root}>{root}</span>
+							<span class="min-w-0 flex-1 truncate">{root}</span>
 							<span class="text-micro">{t('domain.git.view.nestedRepo')}</span>
-						</div>
+						</button>
 					{/each}
 				</section>
 			{/if}
@@ -1503,7 +1627,7 @@
 										compact
 										iconSize="sm"
 										disabled={busy}
-										onclick={() => void switchWorktree(worktree.path)}
+										onclick={() => chooseWorktreeOpen(worktree.path)}
 									/>
 								{/if}
 							</div>
@@ -1888,6 +2012,44 @@
 			onclick={() => void confirmWorktree()}
 		>
 			{t('domain.git.view.worktreeCheckout')}
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	open={worktreeChoice !== null}
+	title={t('domain.git.view.worktreeOpenTitle')}
+	description={worktreeChoice
+		? t('domain.git.view.worktreeOpenDesc', { path: worktreeChoice })
+		: ''}
+	onclose={() => (worktreeChoice = null)}
+>
+	<div></div>
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (worktreeChoice = null)}>
+			{t('common.cancel')}
+		</Button>
+		<Button
+			size="sm"
+			variant="outline"
+			onclick={() => {
+				const path = worktreeChoice;
+				worktreeChoice = null;
+				if (path) void applyWorktreeOpen(path, 'connection');
+			}}
+		>
+			{t('domain.git.view.worktreeOpenConnection')}
+		</Button>
+		<Button
+			size="sm"
+			variant="default"
+			onclick={() => {
+				const path = worktreeChoice;
+				worktreeChoice = null;
+				if (path) void applyWorktreeOpen(path, 'replace');
+			}}
+		>
+			{t('domain.git.view.worktreeOpenReplace')}
 		</Button>
 	{/snippet}
 </Dialog>

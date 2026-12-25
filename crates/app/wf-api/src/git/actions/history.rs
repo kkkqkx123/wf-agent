@@ -42,7 +42,7 @@ fn reset(
     let argv = vec!["reset".to_string(), flag.to_string(), commit.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("reset {flag} to {commit}"), echo))
 }
 
@@ -187,7 +187,7 @@ fn conflict_resolve_block(
     let argv = ["add".to_string(), "--".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("resolved block {block} of {path} with {side}"),
@@ -216,10 +216,10 @@ fn conflict_accept(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     let argv = ["add".to_string(), "--".to_string(), path.clone()];
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("accepted {side} for {path}"), echo))
 }
 

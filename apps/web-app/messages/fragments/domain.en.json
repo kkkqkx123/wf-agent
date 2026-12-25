@@ -1382,5 +1382,22 @@
 	"domain.git.log.resizeRefs": "Resize branch panel",
 	"domain.git.tagDelete": "Delete tag",
 	"domain.git.tagDeleteTitle": "Delete tag",
-	"domain.git.tagDeleteDesc": "Delete tag {tag}?"
+	"domain.git.tagDeleteDesc": "Delete tag {tag}?",
+	"domain.git.errorDetails": "Details",
+	"domain.git.networkError.authTitle": "Authentication failed",
+	"domain.git.networkError.authGuidance": "Configure credentials or SSH keys in the deployment environment, then retry.",
+	"domain.git.networkError.hostKeyTitle": "Host key verification failed",
+	"domain.git.networkError.hostKeyGuidance": "Verify the remote host key in the deployment environment before retrying.",
+	"domain.git.networkError.rejectedTitle": "Remote rejected the update",
+	"domain.git.networkError.rejectedGuidance": "Fetch first and resolve diverged history or branch protection before pushing again.",
+	"domain.git.networkError.networkTitle": "Cannot reach the remote",
+	"domain.git.networkError.networkGuidance": "Check the remote URL, DNS, proxy and network connectivity, then retry.",
+	"domain.git.view.discoveredRepos": "Discovered repositories",
+	"domain.git.view.discovering": "Discovering…",
+	"domain.git.view.discoverFailed": "Summary unavailable",
+	"domain.git.view.changeCount": "{count} changes",
+	"domain.git.view.worktreeOpenTitle": "Open worktree",
+	"domain.git.view.worktreeOpenDesc": "Choose how to open {path}.",
+	"domain.git.view.worktreeOpenConnection": "Open as new connection",
+	"domain.git.view.worktreeOpenReplace": "Replace current connection"
 }

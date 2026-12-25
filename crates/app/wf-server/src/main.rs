@@ -90,8 +90,13 @@ fn build_runtime_config(args: &Args) -> (RuntimeConfig, InfraSourceConfig) {
         Ok(raw) if raw.trim().eq_ignore_ascii_case("no") => false,
         _ => true,
     };
+    let git_program = std::env::var("WF_GIT_PROGRAM")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     config.user_git = Some(UserGitConfig {
         enabled: workspace_enabled,
+        git_program,
         ..Default::default()
     });
 

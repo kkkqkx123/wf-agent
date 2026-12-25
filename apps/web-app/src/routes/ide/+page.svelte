@@ -36,6 +36,8 @@
 	import { preloadIdeEditor } from '#lib/ide/editor-models';
 	import { registerIdeShortcuts } from '#lib/ide/ide-shortcuts';
 	import { t } from '#lib/i18n';
+	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
+	import { runAutoFetchTick } from '#lib/git/auto-fetch';
 
 	let loading = $state(true);
 	/** Background refetch keeps the editor mounted; only the first load swaps in the skeleton. */
@@ -119,6 +121,15 @@
 			refreshing = false;
 		}
 	}
+
+	$effect(() => {
+		if (!gitPrefs.autoFetch) return;
+		const intervalMs = Math.max(1, gitPrefs.autoFetchIntervalMin) * 60_000;
+		const timer = window.setInterval(() => {
+			void runAutoFetchTick();
+		}, intervalMs);
+		return () => window.clearInterval(timer);
+	});
 
 	onMount(() => {
 		void reload();

@@ -395,6 +395,29 @@ export function registerGit(router: MockRouter): void {
 	router.on('POST', '/api/v1/git/commit-message', () => ({
 		text: 'chore: update preview changes',
 	}));
+	router.on('GET', '/api/v1/git/diagnostics', () => ({
+		program: '/usr/bin/git',
+		version: '2.43.0',
+		min_version: '2.24',
+		meets_minimum: true,
+		program_error: null,
+		credential_helpers: [
+			{ origin: 'file:/preview/.gitconfig', helper: 'store --file=/preview/.git-credentials' },
+		],
+		repository: {
+			root: '/preview/wf-agent',
+			git_common_dir: '/preview/wf-agent/.git',
+			fingerprint: 'preview-risk-0001',
+			items: [
+				{ kind: 'fsmonitor', key: 'core.fsmonitor', value: '/preview/hooks/fsmonitor.sh' },
+				{ kind: 'hook', key: 'pre-commit', value: 'preview-hook-hash' },
+			],
+		},
+	}));
+	router.on('POST', '/api/v1/git/credentials/clear', (_p, _q, body) => {
+		const host = String((body as { host?: unknown } | undefined)?.host ?? '');
+		return { host, rejected: true };
+	});
 	router.on('POST', '/api/v1/git/action', (_p, _q, body) => {
 		const action = String((body as { action?: unknown } | undefined)?.action ?? 'unknown');
 		const params = ((body as { params?: unknown } | undefined)?.params ?? {}) as Record<

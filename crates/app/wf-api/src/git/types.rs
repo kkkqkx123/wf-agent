@@ -59,6 +59,9 @@ impl OperationInfo {
 pub struct RepoMeta {
     pub name: String,
     pub root: String,
+    /// Shared git directory for this worktree's repository; worktrees of
+    /// the same repository report the same path.
+    pub git_common_dir: String,
     pub branch: String,
     pub upstream: Option<String>,
     pub ahead: u32,
@@ -343,6 +346,76 @@ pub struct Fingerprint {
     pub branch_summary: String,
 }
 
+/// One repository configuration or hook entry that can execute commands
+/// when git runs inside the repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RiskItem {
+    pub kind: String,
+    pub key: String,
+    pub value: String,
+}
+
+/// Executable configuration and hook inventory for one repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RepositoryRisk {
+    pub root: String,
+    pub git_common_dir: String,
+    pub fingerprint: String,
+    pub items: Vec<RiskItem>,
+}
+
+/// One configured credential helper with the config scope that defined it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CredentialHelperInfo {
+    pub origin: String,
+    pub helper: String,
+}
+
+/// Server-side git execution diagnostics surfaced in settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GitDiagnostics {
+    pub program: String,
+    pub version: Option<String>,
+    pub min_version: String,
+    pub meets_minimum: bool,
+    pub program_error: Option<String>,
+    pub credential_helpers: Vec<CredentialHelperInfo>,
+    pub repository: Option<RepositoryRisk>,
+}
+
+/// Result of clearing one host's stored credentials through git helpers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CredentialClearResult {
+    pub host: String,
+    pub rejected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkErrorKind {
+    Auth,
+    HostKey,
+    Rejected,
+    Network,
+}
+
+impl NetworkErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auth => "auth",
+            Self::HostKey => "host_key",
+            Self::Rejected => "rejected",
+            Self::Network => "network",
+        }
+    }
+}
+
+impl std::fmt::Display for NetworkErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RegistryEntry {
     pub id: String,
@@ -376,6 +449,11 @@ pub enum GitError {
     ConfirmRequired(String),
     #[error("git command failed: {0}")]
     Command(String),
+    #[error("git network failure [{kind}]: {detail}")]
+    Network {
+        kind: NetworkErrorKind,
+        detail: String,
+    },
     #[error("git command timed out after {0}ms")]
     Timeout(u64),
 }
@@ -396,6 +474,10 @@ impl From<GitError> for crate::ApiError {
                 crate::ApiError::Conflict(err.to_string())
             }
             GitError::Timeout(_) => crate::ApiError::Timeout(err.to_string()),
+            GitError::Network { .. } => crate::ApiError::execution_categorized(
+                err.to_string(),
+                crate::ApiErrorCategory::ServiceUnavailable,
+            ),
             GitError::Command(_) => crate::ApiError::execution(err.to_string()),
         }
     }

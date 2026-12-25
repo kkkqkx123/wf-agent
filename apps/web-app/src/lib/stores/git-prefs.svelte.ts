@@ -12,6 +12,7 @@ export interface GitPreferencesState {
 	showRecentCommits: boolean;
 	logAllBranches: boolean;
 	defaultMode: CommitModePreference;
+	confirmPush: boolean;
 	confirmCommitAll: boolean;
 	worktreeOpen: WorktreeOpenPreference;
 	pullDefault: PullPreference;
@@ -31,6 +32,7 @@ const DEFAULTS: GitPreferencesState = {
 	showRecentCommits: true,
 	logAllBranches: true,
 	defaultMode: 'select',
+	confirmPush: true,
 	confirmCommitAll: true,
 	worktreeOpen: 'ask',
 	pullDefault: 'default',
@@ -78,6 +80,7 @@ function read(): Partial<GitPreferencesState> {
 				parsed.defaultMode === 'index' || parsed.defaultMode === 'select'
 					? parsed.defaultMode
 					: undefined,
+			confirmPush: typeof parsed.confirmPush === 'boolean' ? parsed.confirmPush : undefined,
 			confirmCommitAll:
 				typeof parsed.confirmCommitAll === 'boolean' ? parsed.confirmCommitAll : undefined,
 			worktreeOpen:
@@ -123,6 +126,7 @@ class GitPreferencesStore {
 	showRecentCommits = $state(DEFAULTS.showRecentCommits);
 	logAllBranches = $state(DEFAULTS.logAllBranches);
 	defaultMode = $state<CommitModePreference>(DEFAULTS.defaultMode);
+	confirmPush = $state(DEFAULTS.confirmPush);
 	confirmCommitAll = $state(DEFAULTS.confirmCommitAll);
 	worktreeOpen = $state<WorktreeOpenPreference>(DEFAULTS.worktreeOpen);
 	pullDefault = $state<PullPreference>(DEFAULTS.pullDefault);
@@ -140,6 +144,7 @@ class GitPreferencesStore {
 		if (stored.showRecentCommits !== undefined) this.showRecentCommits = stored.showRecentCommits;
 		if (stored.logAllBranches !== undefined) this.logAllBranches = stored.logAllBranches;
 		if (stored.defaultMode !== undefined) this.defaultMode = stored.defaultMode;
+		if (stored.confirmPush !== undefined) this.confirmPush = stored.confirmPush;
 		if (stored.confirmCommitAll !== undefined) this.confirmCommitAll = stored.confirmCommitAll;
 		if (stored.worktreeOpen !== undefined) this.worktreeOpen = stored.worktreeOpen;
 		if (stored.pullDefault !== undefined) this.pullDefault = stored.pullDefault;
@@ -162,6 +167,7 @@ class GitPreferencesStore {
 				showRecentCommits: this.showRecentCommits,
 				logAllBranches: this.logAllBranches,
 				defaultMode: this.defaultMode,
+				confirmPush: this.confirmPush,
 				confirmCommitAll: this.confirmCommitAll,
 				worktreeOpen: this.worktreeOpen,
 				pullDefault: this.pullDefault,

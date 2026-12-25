@@ -33,7 +33,7 @@ fn submodule_init(
     let argv = vec!["submodule".to_string(), "init".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("initialized submodule {path}"),
@@ -52,7 +52,7 @@ fn submodule_update(
     let argv = vec!["submodule".to_string(), "update".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("updated submodule {path}"), echo))
 }
 
@@ -73,7 +73,7 @@ fn submodule_add(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("added submodule {path}"), echo))
 }
 
@@ -94,7 +94,7 @@ fn submodule_set_url(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("set url for submodule {path}"),
@@ -118,11 +118,11 @@ fn submodule_remove(
         path.clone(),
     ];
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let _ = run_git(root, &refs, command_timeout_ms(ctx, false));
+    let _ = run_git(ctx, root, &refs, command_timeout_ms(ctx, false));
     let argv = vec!["rm".to_string(), "-f".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("removed submodule {path}"), echo))
 }
 

@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -7,9 +8,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::config::{
-    command_timeout_ms, find_repo_root, is_repo_dir, repo_root_for, validate_branch_ref,
-    validate_pathspec, validate_remote_name, validate_repo_path, validate_revision_token,
-    validated_request_dir,
+    command_timeout_ms, find_repo_root, is_repo_dir, normalize_join, repo_root_for,
+    validate_branch_ref, validate_pathspec, validate_remote_name, validate_repo_path,
+    validate_revision_token, validated_request_dir,
 };
 use super::parse::{
     compute_display_parents, escape_ere_literal, log_format_args, merge_commit_files,
@@ -49,18 +50,18 @@ fn status_output(
     if ignore_submodules_dirty {
         args.push("--ignore-submodules=dirty");
     }
-    let out = run_git(&root, &args, timeout)?;
+    let out = run_git(ctx, &root, &args, timeout)?;
     Ok((root, out.stdout))
 }
 
-fn head_commit(root: &std::path::Path, timeout: u64) -> String {
-    run_git(root, &["rev-parse", "HEAD"], timeout)
+fn head_commit(ctx: &ApiContext, root: &std::path::Path, timeout: u64) -> String {
+    run_git(ctx, root, &["rev-parse", "HEAD"], timeout)
         .map(|o| o.stdout.trim().to_string())
         .unwrap_or_default()
 }
 
-fn branch_summary(root: &std::path::Path, timeout: u64) -> String {
-    run_git(
+fn branch_summary(ctx: &ApiContext, root: &std::path::Path, timeout: u64) -> String {
+    run_git(ctx,
         root,
         &[
             "for-each-ref",
@@ -100,8 +101,8 @@ fn read_u32_file(path: &Path) -> Option<u32> {
 
 /// In-progress operation derived from git-directory marker files, with
 /// rebase progress and the merge message draft when available.
-fn operation_info(root: &Path, timeout: u64) -> OperationInfo {
-    let git_dir = run_git(root, &["rev-parse", "--absolute-git-dir"], timeout)
+fn operation_info(ctx: &ApiContext, root: &Path, timeout: u64) -> OperationInfo {
+    let git_dir = run_git(ctx, root, &["rev-parse", "--absolute-git-dir"], timeout)
         .map(|o| o.stdout.trim().to_string())
         .unwrap_or_default();
     if git_dir.is_empty() {
@@ -167,14 +168,14 @@ fn operation_info(root: &Path, timeout: u64) -> OperationInfo {
 
 /// Configured author email, falling back to the identity git would use
 /// for a new commit when `user.email` is unset.
-fn user_email(root: &Path, timeout: u64) -> Option<String> {
-    if let Ok(out) = run_git(root, &["config", "--get", "user.email"], timeout) {
+fn user_email(ctx: &ApiContext, root: &Path, timeout: u64) -> Option<String> {
+    if let Ok(out) = run_git(ctx, root, &["config", "--get", "user.email"], timeout) {
         let value = out.stdout.trim().to_string();
         if !value.is_empty() {
             return Some(value);
         }
     }
-    let ident = run_git(root, &["var", "GIT_AUTHOR_IDENT"], timeout).ok()?;
+    let ident = run_git(ctx, root, &["var", "GIT_AUTHOR_IDENT"], timeout).ok()?;
     let start = ident.stdout.find('<')?;
     let end = ident.stdout[start..].find('>')? + start;
     let email = ident.stdout[start + 1..end].trim().to_string();
@@ -188,8 +189,8 @@ fn user_email(root: &Path, timeout: u64) -> Option<String> {
 pub fn fingerprint(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Fingerprint> {
     let (root, status) = status_output(ctx, dir, false)?;
     let timeout = command_timeout_ms(ctx, false);
-    let head = head_commit(&root, timeout);
-    let summary = branch_summary(&root, timeout);
+    let head = head_commit(ctx, &root, timeout);
+    let summary = branch_summary(ctx, &root, timeout);
     Ok(Fingerprint {
         status_hash: hash_hex(&status),
         head,
@@ -201,32 +202,48 @@ pub fn meta(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<RepoMe
     let (root, status) = status_output(ctx, dir, false)?;
     let timeout = command_timeout_ms(ctx, false);
     let (branch, upstream, ahead, behind) = parse_porcelain_v2_branch_info(&status);
-    let head = head_commit(&root, timeout);
+    let head = head_commit(ctx, &root, timeout);
     let name = root
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "repository".to_string());
-    let bare = run_git(&root, &["rev-parse", "--is-bare-repository"], timeout)
+    let bare = run_git(ctx, &root, &["rev-parse", "--is-bare-repository"], timeout)
         .map(|o| o.stdout.trim() == "true")
         .unwrap_or(false);
     let branch = if branch.is_empty() {
-        run_git(&root, &["branch", "--show-current"], timeout)
+        run_git(ctx, &root, &["branch", "--show-current"], timeout)
             .map(|o| o.stdout.trim().to_string())
             .unwrap_or_default()
     } else {
         branch
     };
+    let git_common_dir = run_git(ctx, &root, &["rev-parse", "--git-common-dir"], timeout)
+        .map(|o| {
+            let raw = o.stdout.trim();
+            let path = Path::new(raw);
+            if raw.is_empty() {
+                root.join(".git")
+            } else if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                normalize_join(&root, &root.join(path))
+            }
+        })
+        .unwrap_or_else(|_| root.join(".git"))
+        .to_string_lossy()
+        .to_string();
     Ok(RepoMeta {
         name,
         root: root.to_string_lossy().to_string(),
+        git_common_dir,
         branch,
         upstream,
         ahead,
         behind,
         head,
         bare,
-        operation: operation_info(&root, timeout),
-        user_email: user_email(&root, timeout),
+        operation: operation_info(ctx, &root, timeout),
+        user_email: user_email(ctx, &root, timeout),
     })
 }
 
@@ -317,7 +334,7 @@ pub fn status(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Stat
         unstaged,
         untracked,
         conflicted,
-        operation: operation_info(&root, timeout),
+        operation: operation_info(ctx, &root, timeout),
         unresolved_conflicts,
         conflict_scan_skipped,
     })
@@ -384,6 +401,7 @@ pub fn ignored_paths(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResu
     let root = repo_root_for(ctx, dir)?;
     let timeout = command_timeout_ms(ctx, false);
     let out = run_git(
+        ctx,
         &root,
         &[
             "status",
@@ -497,21 +515,42 @@ pub fn line_counts(
 ) -> GitResult<Vec<LineCountEntry>> {
     let root = repo_root_for(ctx, dir)?;
     let timeout = command_timeout_ms(ctx, false);
-    let head_spec = if run_git(&root, &["rev-parse", "--verify", "-q", "HEAD"], timeout).is_ok() {
+    let head_spec = if run_git(
+        ctx,
+        &root,
+        &["rev-parse", "--verify", "-q", "HEAD"],
+        timeout,
+    )
+    .is_ok()
+    {
         "HEAD"
     } else {
         EMPTY_TREE
     };
     let staged_rows = run_git(
+        ctx,
         &root,
-        &["diff", "--cached", "--numstat", "-z", head_spec],
+        &[
+            "diff",
+            "--cached",
+            "--no-textconv",
+            "--no-ext-diff",
+            "--numstat",
+            "-z",
+            head_spec,
+        ],
         timeout,
     )
     .map(|o| parse_numstat_z(&o.stdout))
     .unwrap_or_default();
-    let unstaged_rows = run_git(&root, &["diff", "--numstat", "-z"], timeout)
-        .map(|o| parse_numstat_z(&o.stdout))
-        .unwrap_or_default();
+    let unstaged_rows = run_git(
+        ctx,
+        &root,
+        &["diff", "--no-textconv", "--no-ext-diff", "--numstat", "-z"],
+        timeout,
+    )
+    .map(|o| parse_numstat_z(&o.stdout))
+    .unwrap_or_default();
     let mut by_path: BTreeMap<String, LineCountEntry> = BTreeMap::new();
     for row in staged_rows {
         let entry = by_path.entry(row.path.clone()).or_insert(LineCountEntry {
@@ -578,13 +617,20 @@ pub fn diff_unstaged(
     if let Some(path) = path {
         validate_repo_path(&root, path)?;
     }
-    let mut args: Vec<&str> = vec!["diff", "--no-color", "--unified=3", "--no-ext-diff", "--"];
+    let mut args: Vec<&str> = vec![
+        "diff",
+        "--no-color",
+        "--unified=3",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--",
+    ];
     let owned;
     if let Some(path) = path {
         owned = path.to_string();
         args.push(&owned);
     }
-    let out = run_git(&root, &args, timeout)?;
+    let out = run_git(ctx, &root, &args, timeout)?;
     let files = parse_diff_unified(&out.stdout);
     if !files.is_empty() || path.is_none() {
         return Ok(files);
@@ -597,7 +643,12 @@ pub fn diff_unstaged(
     if requested.is_empty() {
         return Ok(files);
     }
-    let unmerged = run_git(&root, &["ls-files", "--unmerged", "--", requested], timeout)?;
+    let unmerged = run_git(
+        ctx,
+        &root,
+        &["ls-files", "--unmerged", "--", requested],
+        timeout,
+    )?;
     if unmerged.stdout.trim().is_empty() {
         return Ok(files);
     }
@@ -653,6 +704,7 @@ pub fn diff_staged(
         "--no-color",
         "--unified=3",
         "--no-ext-diff",
+        "--no-textconv",
         "--",
     ];
     let owned;
@@ -660,7 +712,7 @@ pub fn diff_staged(
         owned = path.to_string();
         args.push(&owned);
     }
-    let out = run_git(&root, &args, timeout)?;
+    let out = run_git(ctx, &root, &args, timeout)?;
     Ok(parse_diff_unified(&out.stdout))
 }
 
@@ -679,7 +731,13 @@ pub fn diff_refs(
         validate_repo_path(&root, path)?;
     }
     let range = format!("{from}...{to}");
-    let mut args: Vec<&str> = vec!["diff", "--no-color", "--unified=3", "--no-ext-diff"];
+    let mut args: Vec<&str> = vec![
+        "diff",
+        "--no-color",
+        "--unified=3",
+        "--no-ext-diff",
+        "--no-textconv",
+    ];
     let owned_range = range;
     args.push(&owned_range);
     args.push("--");
@@ -688,7 +746,7 @@ pub fn diff_refs(
         owned_path = path.to_string();
         args.push(&owned_path);
     }
-    let out = run_git(&root, &args, timeout)?;
+    let out = run_git(ctx, &root, &args, timeout)?;
     Ok(parse_diff_unified(&out.stdout))
 }
 
@@ -720,7 +778,7 @@ pub fn blame(
         }
     }
     let timeout = command_timeout_ms(ctx, false);
-    let mut args: Vec<&str> = vec!["blame", "--porcelain"];
+    let mut args: Vec<&str> = vec!["blame", "--porcelain", "--no-textconv"];
     if contents.is_some() {
         args.push("--contents");
         args.push("-");
@@ -731,8 +789,8 @@ pub fn blame(
     args.push("--");
     args.push(path);
     let out = match contents {
-        Some(contents) => run_git_with_input(&root, &args, timeout, contents.as_bytes())?,
-        None => run_git(&root, &args, timeout)?,
+        Some(contents) => run_git_with_input(ctx, &root, &args, timeout, contents.as_bytes())?,
+        None => run_git(ctx, &root, &args, timeout)?,
     };
     Ok(parse_blame_porcelain(&out.stdout))
 }
@@ -835,7 +893,7 @@ pub fn git_file(
     } else {
         format!("{rev}:{path}")
     };
-    let bytes = match run_git_bytes(&root, &["show", &spec], timeout) {
+    let bytes = match run_git_bytes(ctx, &root, &["show", &spec], timeout) {
         Ok(out) => out.stdout,
         Err(GitError::Command(detail))
             if detail.contains("does not exist") || detail.contains("but not in") =>
@@ -917,9 +975,14 @@ pub struct CommitQuery {
     pub line_end: Option<u32>,
 }
 
-fn load_ref_sets(root: &Path, timeout: u64) -> GitResult<(HashSet<String>, HashSet<String>)> {
+fn load_ref_sets(
+    ctx: &ApiContext,
+    root: &Path,
+    timeout: u64,
+) -> GitResult<(HashSet<String>, HashSet<String>)> {
     let format = "%(refname)%1f%(symref)%1e";
     let out = run_git(
+        ctx,
         root,
         &[
             "for-each-ref",
@@ -954,6 +1017,7 @@ fn load_ref_sets(root: &Path, timeout: u64) -> GitResult<(HashSet<String>, HashS
 }
 
 fn fetch_log(
+    ctx: &ApiContext,
     root: &Path,
     timeout: u64,
     args: &[String],
@@ -961,7 +1025,7 @@ fn fetch_log(
     symbolic: &HashSet<String>,
 ) -> GitResult<Vec<CommitEntry>> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = run_git(root, &refs, timeout)?;
+    let out = run_git(ctx, root, &refs, timeout)?;
     Ok(parse_log_entries(&out.stdout, remote, symbolic))
 }
 
@@ -1079,13 +1143,20 @@ pub fn commits(
         args.push("--".to_string());
         args.extend(query.paths.iter().cloned());
     }
-    let (remote, symbolic) = load_ref_sets(&root, timeout)?;
-    let mut entries = fetch_log(&root, timeout, &args, &remote, &symbolic)?;
+    let (remote, symbolic) = load_ref_sets(ctx, &root, timeout)?;
+    let mut entries = fetch_log(ctx, &root, timeout, &args, &remote, &symbolic)?;
     if let Some(pin) = &query.pin {
         let pin = pin.trim();
         if !entries.iter().any(|entry| entry.id == pin) {
             let verify = format!("{pin}^{{commit}}");
-            if run_git(&root, &["rev-parse", "--verify", "-q", &verify], timeout).is_err() {
+            if run_git(
+                ctx,
+                &root,
+                &["rev-parse", "--verify", "-q", &verify],
+                timeout,
+            )
+            .is_err()
+            {
                 return Err(GitError::Precondition(format!(
                     "unknown pin revision '{pin}'"
                 )));
@@ -1097,7 +1168,7 @@ pub fn commits(
             ];
             pin_args.extend(log_format_args());
             pin_args.push(pin.to_string());
-            let pinned = fetch_log(&root, timeout, &pin_args, &remote, &symbolic)?;
+            let pinned = fetch_log(ctx, &root, timeout, &pin_args, &remote, &symbolic)?;
             if let Some(first) = pinned.into_iter().next() {
                 if !entries.iter().any(|entry| entry.id == first.id) {
                     entries.insert(0, first);
@@ -1118,11 +1189,14 @@ pub fn commit_files(
     let root = repo_root_for(ctx, dir)?;
     let timeout = command_timeout_ms(ctx, false);
     let names = run_git(
+        ctx,
         &root,
         &[
             "show",
             "--root",
             "--no-color",
+            "--no-textconv",
+            "--no-ext-diff",
             "--name-status",
             "-z",
             "--format=",
@@ -1131,11 +1205,14 @@ pub fn commit_files(
         timeout,
     )?;
     let nums = run_git(
+        ctx,
         &root,
         &[
             "show",
             "--root",
             "--no-color",
+            "--no-textconv",
+            "--no-ext-diff",
             "--numstat",
             "-z",
             "--format=",
@@ -1154,8 +1231,9 @@ const BRANCH_FORMAT: &str = "%(refname:short)%1f%(HEAD)%1f%(upstream:short)%1f%(
 /// Local and remote-tracking branches in one listing. Ahead/behind
 /// comes from each branch's own upstream track atom, never from HEAD;
 /// symbolic remote refs (remote HEAD) are skipped by the parser.
-fn branches_at(root: &Path, timeout: u64) -> GitResult<Vec<BranchEntry>> {
+fn branches_at(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<BranchEntry>> {
     let local_out = run_git(
+        ctx,
         root,
         &[
             "for-each-ref",
@@ -1165,6 +1243,7 @@ fn branches_at(root: &Path, timeout: u64) -> GitResult<Vec<BranchEntry>> {
         timeout,
     )?;
     let remote_out = run_git(
+        ctx,
         root,
         &[
             "for-each-ref",
@@ -1176,7 +1255,7 @@ fn branches_at(root: &Path, timeout: u64) -> GitResult<Vec<BranchEntry>> {
     let mut entries = parse_branches(&local_out.stdout, false);
     entries.extend(parse_branches(&remote_out.stdout, true));
     if !entries.iter().any(|entry| entry.current) {
-        if let Ok(current) = run_git(root, &["branch", "--show-current"], timeout) {
+        if let Ok(current) = run_git(ctx, root, &["branch", "--show-current"], timeout) {
             let current = current.stdout.trim();
             if !current.is_empty() {
                 for entry in entries.iter_mut().filter(|e| !e.remote) {
@@ -1193,11 +1272,11 @@ fn branches_at(root: &Path, timeout: u64) -> GitResult<Vec<BranchEntry>> {
 
 pub fn branches(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Vec<BranchEntry>> {
     let root = repo_root_for(ctx, dir)?;
-    branches_at(&root, command_timeout_ms(ctx, false))
+    branches_at(ctx, &root, command_timeout_ms(ctx, false))
 }
 
-fn remotes_at(root: &Path, timeout: u64) -> GitResult<Vec<RemoteEntry>> {
-    let out = run_git(root, &["remote", "-v"], timeout)?;
+fn remotes_at(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<RemoteEntry>> {
+    let out = run_git(ctx, root, &["remote", "-v"], timeout)?;
     let mut map: std::collections::BTreeMap<String, String> = Default::default();
     for line in out.stdout.lines() {
         let mut parts = line.split_whitespace();
@@ -1210,6 +1289,7 @@ fn remotes_at(root: &Path, timeout: u64) -> GitResult<Vec<RemoteEntry>> {
         map.entry(name).or_insert(url);
     }
     let branch_out = run_git(
+        ctx,
         root,
         &[
             "for-each-ref",
@@ -1254,12 +1334,13 @@ fn remotes_at(root: &Path, timeout: u64) -> GitResult<Vec<RemoteEntry>> {
 
 pub fn remotes(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Vec<RemoteEntry>> {
     let root = repo_root_for(ctx, dir)?;
-    remotes_at(&root, command_timeout_ms(ctx, true))
+    remotes_at(ctx, &root, command_timeout_ms(ctx, true))
 }
 
-fn tags_at(root: &Path, timeout: u64) -> GitResult<Vec<TagEntry>> {
+fn tags_at(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<TagEntry>> {
     let format = "%(refname:short)%1f%(objectname)%1f%(*objectname)%1f%(*committerdate:unix)%1f%(committerdate:unix)%1f%(subject)%1e";
     let out = run_git(
+        ctx,
         root,
         &["for-each-ref", &format!("--format={format}"), "refs/tags"],
         timeout,
@@ -1269,11 +1350,12 @@ fn tags_at(root: &Path, timeout: u64) -> GitResult<Vec<TagEntry>> {
 
 pub fn tags(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Vec<TagEntry>> {
     let root = repo_root_for(ctx, dir)?;
-    tags_at(&root, command_timeout_ms(ctx, false))
+    tags_at(ctx, &root, command_timeout_ms(ctx, false))
 }
 
-fn stash_list_at(root: &Path, timeout: u64) -> GitResult<Vec<StashEntry>> {
+fn stash_list_at(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<StashEntry>> {
     let out = run_git(
+        ctx,
         root,
         &["stash", "list", "--format=%H%x1f%ct%x1f%gs%x1f%gd"],
         timeout,
@@ -1283,7 +1365,7 @@ fn stash_list_at(root: &Path, timeout: u64) -> GitResult<Vec<StashEntry>> {
 
 pub fn stash_list(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Vec<StashEntry>> {
     let root = repo_root_for(ctx, dir)?;
-    stash_list_at(&root, command_timeout_ms(ctx, false))
+    stash_list_at(ctx, &root, command_timeout_ms(ctx, false))
 }
 
 pub fn submodule_status(
@@ -1292,7 +1374,7 @@ pub fn submodule_status(
 ) -> GitResult<Vec<SubmoduleEntry>> {
     let root = repo_root_for(ctx, dir)?;
     let timeout = command_timeout_ms(ctx, false);
-    let out = run_git(&root, &["submodule", "status"], timeout);
+    let out = run_git(ctx, &root, &["submodule", "status"], timeout);
     let output = match out {
         Ok(o) => o.stdout,
         Err(_) => return Ok(Vec::new()),
@@ -1323,8 +1405,8 @@ pub fn submodule_status(
     Ok(entries)
 }
 
-fn worktrees_at(root: &Path, timeout: u64) -> GitResult<Vec<WorktreeEntry>> {
-    let out = run_git(root, &["worktree", "list", "--porcelain"], timeout);
+fn worktrees_at(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<WorktreeEntry>> {
+    let out = run_git(ctx, root, &["worktree", "list", "--porcelain"], timeout);
     let output = match out {
         Ok(o) => o.stdout,
         Err(_) => return Ok(Vec::new()),
@@ -1369,11 +1451,12 @@ fn worktrees_at(root: &Path, timeout: u64) -> GitResult<Vec<WorktreeEntry>> {
 
 pub fn worktrees(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<Vec<WorktreeEntry>> {
     let root = repo_root_for(ctx, dir)?;
-    worktrees_at(&root, command_timeout_ms(ctx, false))
+    worktrees_at(ctx, &root, command_timeout_ms(ctx, false))
 }
 
-fn recent_branch_checkouts(root: &Path, timeout: u64) -> GitResult<Vec<String>> {
+fn recent_branch_checkouts(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Vec<String>> {
     let out = run_git(
+        ctx,
         root,
         &["reflog", "show", "HEAD", "--format=%gs", "-n", "100"],
         timeout,
@@ -1389,9 +1472,13 @@ struct LogIdentityRow {
     subject: String,
 }
 
-fn recent_log_identities(root: &Path, timeout: u64) -> GitResult<Vec<LogIdentityRow>> {
+fn recent_log_identities(
+    ctx: &ApiContext,
+    root: &Path,
+    timeout: u64,
+) -> GitResult<Vec<LogIdentityRow>> {
     let format = "--format=%an%x1f%ae%x1f%at%x1f%ce%x1f%s";
-    let out = run_git(root, &["log", format, "--max-count=200"], timeout)?;
+    let out = run_git(ctx, root, &["log", format, "--max-count=200"], timeout)?;
     let mut rows = Vec::new();
     for line in out.stdout.lines() {
         let fields: Vec<&str> = line.split('\u{1f}').collect();
@@ -1409,9 +1496,9 @@ fn recent_log_identities(root: &Path, timeout: u64) -> GitResult<Vec<LogIdentity
     Ok(rows)
 }
 
-fn message_template(root: &Path, timeout: u64) -> GitResult<Option<String>> {
+fn message_template(ctx: &ApiContext, root: &Path, timeout: u64) -> GitResult<Option<String>> {
     const TEMPLATE_CAP_BYTES: u64 = 64 * 1024;
-    let configured = run_git(root, &["config", "--get", "commit.template"], timeout)
+    let configured = run_git(ctx, root, &["config", "--get", "commit.template"], timeout)
         .ok()
         .map(|o| o.stdout.trim().to_string())
         .filter(|v| !v.is_empty());
@@ -1482,36 +1569,40 @@ pub fn refs_summary(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResul
     let branches = take_section(
         &mut errors,
         "branches",
-        branches_at(&root, remaining(deadline)),
+        branches_at(ctx, &root, remaining(deadline)),
     )
     .unwrap_or_default();
-    let tags =
-        take_section(&mut errors, "tags", tags_at(&root, remaining(deadline))).unwrap_or_default();
+    let tags = take_section(
+        &mut errors,
+        "tags",
+        tags_at(ctx, &root, remaining(deadline)),
+    )
+    .unwrap_or_default();
     let remotes = take_section(
         &mut errors,
         "remotes",
-        remotes_at(&root, remaining(deadline)),
+        remotes_at(ctx, &root, remaining(deadline)),
     )
     .unwrap_or_default();
     let stash = take_section(
         &mut errors,
         "stash",
-        stash_list_at(&root, remaining(deadline)),
+        stash_list_at(ctx, &root, remaining(deadline)),
     )
     .unwrap_or_default();
     let worktrees = take_section(
         &mut errors,
         "worktrees",
-        worktrees_at(&root, remaining(deadline)),
+        worktrees_at(ctx, &root, remaining(deadline)),
     )
     .unwrap_or_default();
     let recent_branches = take_section(
         &mut errors,
         "recent_branches",
-        recent_branch_checkouts(&root, remaining(deadline)),
+        recent_branch_checkouts(ctx, &root, remaining(deadline)),
     )
     .unwrap_or_default();
-    let identities = recent_log_identities(&root, remaining(deadline));
+    let identities = recent_log_identities(ctx, &root, remaining(deadline));
     let (recent_authors, my_messages) = match identities {
         Ok(rows) => {
             let mut authors: Vec<AuthorEntry> = Vec::new();
@@ -1533,7 +1624,7 @@ pub fn refs_summary(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResul
                     }
                 }
             }
-            let messages = match user_email(&root, remaining(deadline)) {
+            let messages = match user_email(ctx, &root, remaining(deadline)) {
                 Some(mine) => {
                     let mut out: Vec<String> = Vec::new();
                     for row in &rows {
@@ -1560,7 +1651,7 @@ pub fn refs_summary(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResul
     let message_template = take_section(
         &mut errors,
         "message_template",
-        message_template(&root, remaining(deadline)),
+        message_template(ctx, &root, remaining(deadline)),
     )
     .flatten();
     Ok(RefsSummary {
@@ -1658,8 +1749,12 @@ pub fn discover(
 
 /// Name of the branch HEAD is attached to; detached HEAD is a
 /// precondition failure naming the remedy.
-pub(crate) fn current_branch_name(root: &Path, timeout: u64) -> GitResult<String> {
-    let out = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"], timeout)?;
+pub(crate) fn current_branch_name(
+    ctx: &ApiContext,
+    root: &Path,
+    timeout: u64,
+) -> GitResult<String> {
+    let out = run_git(ctx, root, &["rev-parse", "--abbrev-ref", "HEAD"], timeout)?;
     let name = out.stdout.trim().to_string();
     if name.is_empty() || name == "HEAD" {
         return Err(GitError::Precondition(
@@ -1669,9 +1764,15 @@ pub(crate) fn current_branch_name(root: &Path, timeout: u64) -> GitResult<String
     Ok(name)
 }
 
-pub(crate) fn upstream_short(root: &Path, timeout: u64, branch: &str) -> Option<String> {
+pub(crate) fn upstream_short(
+    ctx: &ApiContext,
+    root: &Path,
+    timeout: u64,
+    branch: &str,
+) -> Option<String> {
     let reference = format!("{branch}@{{upstream}}");
     let out = run_git(
+        ctx,
         root,
         &["rev-parse", "--abbrev-ref", reference.as_str()],
         timeout,
@@ -1693,8 +1794,8 @@ pub(crate) struct PushTarget {
     pub set_upstream: bool,
 }
 
-fn config_first_value(root: &Path, timeout: u64, key: &str) -> Option<String> {
-    let out = run_git(root, &["config", "--get", key], timeout).ok()?;
+fn config_first_value(ctx: &ApiContext, root: &Path, timeout: u64, key: &str) -> Option<String> {
+    let out = run_git(ctx, root, &["config", "--get", key], timeout).ok()?;
     let value = out.stdout.trim().to_string();
     if value.is_empty() {
         None
@@ -1709,6 +1810,7 @@ fn config_first_value(root: &Path, timeout: u64, key: &str) -> Option<String> {
 /// one or the remote carries configured push refspecs (for example
 /// review refs), which govern the destination instead.
 pub(crate) fn resolve_push_target(
+    ctx: &ApiContext,
     root: &Path,
     timeout: u64,
     remote_param: Option<&str>,
@@ -1722,9 +1824,9 @@ pub(crate) fn resolve_push_target(
     }
     let branch = match branch_param {
         Some(branch) => branch.trim().to_string(),
-        None => current_branch_name(root, timeout)?,
+        None => current_branch_name(ctx, root, timeout)?,
     };
-    let upstream = upstream_short(root, timeout, &branch);
+    let upstream = upstream_short(ctx, root, timeout, &branch);
     let upstream_remote = upstream.as_deref().and_then(|u| {
         if u.contains('/') {
             u.split('/').next().map(str::to_string)
@@ -1737,10 +1839,11 @@ pub(crate) fn resolve_push_target(
         .filter(|r| !r.is_empty())
         .map(str::to_string)
         .or_else(|| upstream_remote.clone())
-        .or_else(|| config_first_value(root, timeout, "remote.pushDefault"))
+        .or_else(|| config_first_value(ctx, root, timeout, "remote.pushDefault"))
         .unwrap_or_else(|| "origin".to_string());
     validate_remote_name(&remote)?;
     let has_push_refspec = run_git(
+        ctx,
         root,
         &["config", "--get-all", &format!("remote.{remote}.push")],
         timeout,
@@ -1766,13 +1869,20 @@ pub fn push_preview(
 ) -> GitResult<Vec<CommitEntry>> {
     let root = repo_root_for(ctx, dir)?;
     let timeout = command_timeout_ms(ctx, false);
-    let target = resolve_push_target(&root, timeout, remote, branch)?;
+    let target = resolve_push_target(ctx, &root, timeout, remote, branch)?;
     let range = if let Some(upstream) = &target.upstream {
         format!("{upstream}..{}", target.branch)
     } else {
         let remote_ref = format!("refs/remotes/{}/{}", target.remote, target.branch);
         let verify = format!("{remote_ref}^{{commit}}");
-        if run_git(&root, &["rev-parse", "--verify", "-q", &verify], timeout).is_ok() {
+        if run_git(
+            ctx,
+            &root,
+            &["rev-parse", "--verify", "-q", &verify],
+            timeout,
+        )
+        .is_ok()
+        {
             format!("{remote_ref}..{}", target.branch)
         } else {
             target.branch.clone()
@@ -1785,8 +1895,8 @@ pub fn push_preview(
     ];
     args.extend(log_format_args());
     args.push(range);
-    let (remote_set, symbolic) = load_ref_sets(&root, timeout)?;
-    fetch_log(&root, timeout, &args, &remote_set, &symbolic)
+    let (remote_set, symbolic) = load_ref_sets(ctx, &root, timeout)?;
+    fetch_log(ctx, &root, timeout, &args, &remote_set, &symbolic)
 }
 
 pub fn reflog(
@@ -1798,6 +1908,7 @@ pub fn reflog(
     let timeout = command_timeout_ms(ctx, false);
     let limit = limit.clamp(1, 200).to_string();
     let out = run_git(
+        ctx,
         &root,
         &[
             "reflog",

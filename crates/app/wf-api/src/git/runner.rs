@@ -3,7 +3,52 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::config::git_program;
 use super::types::{GitError, GitResult};
+use crate::infra::context::ApiContext;
+
+/// Environment variables that relocate repository discovery or inject
+/// configuration into a git process. Stripping them prevents an ambient
+/// parent process from redirecting a request into another repository or
+/// changing which repository config applies.
+const REPO_LOCATION_ENV_VARS: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_QUARANTINE_PATH",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_SUPER_PREFIX",
+    "GIT_WORK_TREE",
+];
+
+/// Environment variables that can change how parsed paths or commands
+/// are interpreted. Server-run commands always use explicit repository
+/// and pathspec arguments.
+const BEHAVIOR_ENV_VARS: &[&str] = &[
+    "GIT_ASKPASS",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+];
+
+/// Global config override applied to every server-run command. Repository
+/// fsmonitor hooks execute arbitrary commands, so they are never used by
+/// the server even when a repository configures one.
+const GLOBAL_CONFIG_OVERRIDES: &[&str] = &["-c", "core.fsmonitor=false"];
 
 pub struct GitOutput {
     pub stdout: String,
@@ -30,6 +75,7 @@ struct RawOutput {
 /// lines as they arrive (carriage-return updates split into lines,
 /// empty lines dropped), matching the streaming contract.
 fn run_core(
+    ctx: &ApiContext,
     root: &Path,
     args: &[&str],
     timeout_ms: u64,
@@ -37,12 +83,18 @@ fn run_core(
     stdin: Option<&[u8]>,
     on_line: Option<&dyn Fn(&str)>,
 ) -> GitResult<RawOutput> {
-    let mut cmd = Command::new("git");
-    cmd.args(args)
+    let program = git_program(ctx);
+    let mut cmd = Command::new(&program);
+    cmd.args(GLOBAL_CONFIG_OVERRIDES)
+        .args(args)
         .current_dir(root)
+        .env("LC_ALL", "C")
         .env("GIT_PAGER", "cat")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .env("GIT_MERGE_AUTOEDIT", "no")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(if stdin.is_some() {
@@ -50,12 +102,20 @@ fn run_core(
         } else {
             Stdio::null()
         });
+    for key in REPO_LOCATION_ENV_VARS
+        .iter()
+        .chain(BEHAVIOR_ENV_VARS.iter())
+    {
+        cmd.env_remove(key);
+    }
     for (key, value) in envs {
         cmd.env(key, value);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| GitError::Command(format!("failed to spawn git: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        GitError::Command(format!(
+            "git executable '{program}' could not be started: {e}; configure user_git.git_program or install git on PATH"
+        ))
+    })?;
 
     std::thread::scope(|scope| {
         if let Some(bytes) = stdin {
@@ -165,24 +225,27 @@ fn into_text(raw: RawOutput) -> GitOutput {
 }
 
 pub fn run_git_with_env(
+    ctx: &ApiContext,
     root: &Path,
     args: &[&str],
     timeout_ms: u64,
     envs: &[(&str, &str)],
 ) -> GitResult<GitOutput> {
     Ok(into_text(run_core(
-        root, args, timeout_ms, envs, None, None,
+        ctx, root, args, timeout_ms, envs, None, None,
     )?))
 }
 
 /// Run git feeding `input` to its stdin (for example `blame --contents -`).
 pub fn run_git_with_input(
+    ctx: &ApiContext,
     root: &Path,
     args: &[&str],
     timeout_ms: u64,
     input: &[u8],
 ) -> GitResult<GitOutput> {
     Ok(into_text(run_core(
+        ctx,
         root,
         args,
         timeout_ms,
@@ -194,8 +257,13 @@ pub fn run_git_with_input(
 
 /// Byte-preserving variant of `run_git` for blob reads. Failure detail
 /// still decodes lossy since it only feeds error messages.
-pub fn run_git_bytes(root: &Path, args: &[&str], timeout_ms: u64) -> GitResult<GitBytesOutput> {
-    let raw = run_core(root, args, timeout_ms, &[], None, None)?;
+pub fn run_git_bytes(
+    ctx: &ApiContext,
+    root: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+) -> GitResult<GitBytesOutput> {
+    let raw = run_core(ctx, root, args, timeout_ms, &[], None, None)?;
     Ok(GitBytesOutput { stdout: raw.stdout })
 }
 
@@ -206,12 +274,14 @@ pub fn run_git_bytes(root: &Path, args: &[&str], timeout_ms: u64) -> GitResult<G
 /// outcome tails. Used for network operations whose progress the client
 /// follows over the event bus while the response is pending.
 pub fn run_git_streaming(
+    ctx: &ApiContext,
     root: &Path,
     args: &[&str],
     timeout_ms: u64,
     on_line: &dyn Fn(&str),
 ) -> GitResult<GitOutput> {
     Ok(into_text(run_core(
+        ctx,
         root,
         args,
         timeout_ms,
@@ -221,8 +291,14 @@ pub fn run_git_streaming(
     )?))
 }
 
-pub fn run_git(root: &Path, args: &[&str], timeout_ms: u64) -> GitResult<GitOutput> {
+pub fn run_git(
+    ctx: &ApiContext,
+    root: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+) -> GitResult<GitOutput> {
     Ok(into_text(run_core(
+        ctx,
         root,
         args,
         timeout_ms,

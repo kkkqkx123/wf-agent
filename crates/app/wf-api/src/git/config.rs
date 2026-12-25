@@ -12,6 +12,17 @@ pub fn git_config(ctx: &ApiContext) -> GitResult<UserGitConfig> {
         .ok_or(GitError::NotEnabled)
 }
 
+/// Git executable used for every git invocation. An empty or missing
+/// configured path falls back to PATH lookup for `git`.
+pub fn git_program(ctx: &ApiContext) -> String {
+    ctx.user_git_config()
+        .and_then(|c| c.git_program.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("git")
+        .to_string()
+}
+
 pub fn repo_root(ctx: &ApiContext) -> GitResult<PathBuf> {
     repo_root_for(ctx, None)
 }
@@ -157,7 +168,7 @@ pub fn validate_repo_path(root: &Path, path: &str) -> GitResult<PathBuf> {
     Ok(normalized)
 }
 
-fn normalize_join(root: &Path, joined: &Path) -> PathBuf {
+pub(crate) fn normalize_join(root: &Path, joined: &Path) -> PathBuf {
     let mut out = PathBuf::from(root);
     if let Ok(rel) = joined.strip_prefix(root) {
         for component in rel.components() {

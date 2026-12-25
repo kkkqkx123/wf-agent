@@ -20,6 +20,7 @@ fn redo_stack_path(git_dir: &std::path::Path) -> std::path::PathBuf {
 
 fn resolve_git_dir(ctx: &ApiContext, root: &std::path::Path) -> GitResult<std::path::PathBuf> {
     let out = run_git(
+        ctx,
         root,
         &["rev-parse", "--absolute-git-dir"],
         command_timeout_ms(ctx, false),
@@ -36,8 +37,8 @@ fn resolve_git_dir(ctx: &ApiContext, root: &std::path::Path) -> GitResult<std::p
     }
 }
 
-fn current_head(root: &std::path::Path, timeout: u64) -> GitResult<String> {
-    match run_git(root, &["rev-parse", "HEAD"], timeout) {
+fn current_head(ctx: &ApiContext, root: &std::path::Path, timeout: u64) -> GitResult<String> {
+    match run_git(ctx, root, &["rev-parse", "HEAD"], timeout) {
         Ok(out) => {
             let sha = out.stdout.trim().to_string();
             if sha.is_empty() {
@@ -50,8 +51,8 @@ fn current_head(root: &std::path::Path, timeout: u64) -> GitResult<String> {
     }
 }
 
-fn current_branch(root: &std::path::Path, timeout: u64) -> String {
-    run_git(root, &["branch", "--show-current"], timeout)
+fn current_branch(ctx: &ApiContext, root: &std::path::Path, timeout: u64) -> String {
+    run_git(ctx, root, &["branch", "--show-current"], timeout)
         .map(|o| o.stdout.trim().to_string())
         .unwrap_or_default()
 }
@@ -126,8 +127,13 @@ fn short_of(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
-fn ensure_object(root: &std::path::Path, timeout: u64, sha: &str) -> GitResult<()> {
-    run_git(root, &["cat-file", "-e", sha], timeout).map_err(|_| {
+fn ensure_object(
+    ctx: &ApiContext,
+    root: &std::path::Path,
+    timeout: u64,
+    sha: &str,
+) -> GitResult<()> {
+    run_git(ctx, root, &["cat-file", "-e", sha], timeout).map_err(|_| {
         GitError::Precondition(format!(
             "reflog target {} is no longer available",
             short_of(sha)
@@ -153,8 +159,8 @@ fn undo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
     let timeout = command_timeout_ms(ctx, false);
     let git_dir = resolve_git_dir(ctx, root)?;
     guard_mid_operation(&git_dir)?;
-    let cur_sha = current_head(root, timeout)?;
-    let cur_branch = current_branch(root, timeout);
+    let cur_sha = current_head(ctx, root, timeout)?;
+    let cur_branch = current_branch(ctx, root, timeout);
     let logs = super::super::queries::reflog(ctx, Some(root), 20)?;
     if logs.is_empty() {
         return Err(GitError::Precondition("nothing to undo".to_string()));
@@ -163,7 +169,7 @@ fn undo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
         .iter()
         .find(|entry| entry.id != cur_sha)
         .ok_or_else(|| GitError::Precondition("nothing to undo".to_string()))?;
-    ensure_object(root, timeout, &prev.id)?;
+    ensure_object(ctx, root, timeout, &prev.id)?;
     let top_message = logs
         .first()
         .map(|entry| entry.message.as_str())
@@ -181,14 +187,14 @@ fn undo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
         let argv = vec!["checkout".to_string(), target.clone()];
         let echo = echo_of("undo", &argv);
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match run_git(root, &refs, timeout) {
+        match run_git(ctx, root, &refs, timeout) {
             Ok(_) => {}
             Err(err) => {
                 if target_branch.is_some() {
                     let fallback = vec!["checkout".to_string(), prev.id.clone()];
                     let echo_fallback = echo_of("undo", &fallback);
                     let refs: Vec<&str> = fallback.iter().map(String::as_str).collect();
-                    run_git(root, &refs, timeout).map_err(|_| err)?;
+                    run_git(ctx, root, &refs, timeout).map_err(|_| err)?;
                     save_redo_stack(&git_dir, &stack)?;
                     return Ok(finish(
                         "undo",
@@ -209,7 +215,7 @@ fn undo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
         let argv = vec!["reset".to_string(), "--soft".to_string(), prev.id.clone()];
         let echo = echo_of("undo", &argv);
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        run_git(root, &refs, timeout)?;
+        run_git(ctx, root, &refs, timeout)?;
         save_redo_stack(&git_dir, &stack)?;
         Ok(finish(
             "undo",
@@ -227,7 +233,7 @@ fn redo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
     let entry = stack
         .pop()
         .ok_or_else(|| GitError::Precondition("nothing to redo".to_string()))?;
-    ensure_object(root, timeout, &entry.sha)?;
+    ensure_object(ctx, root, timeout, &entry.sha)?;
     if entry.checkout {
         let target = if entry.branch.trim().is_empty() {
             entry.sha.clone()
@@ -237,7 +243,7 @@ fn redo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
         let argv = vec!["checkout".to_string(), target.clone()];
         let echo = echo_of("redo", &argv);
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match run_git(root, &refs, timeout) {
+        match run_git(ctx, root, &refs, timeout) {
             Ok(_) => {
                 save_redo_stack(&git_dir, &stack)?;
                 Ok(finish(
@@ -251,7 +257,7 @@ fn redo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
                     let fallback = vec!["checkout".to_string(), entry.sha.clone()];
                     let echo_fallback = echo_of("redo", &fallback);
                     let refs: Vec<&str> = fallback.iter().map(String::as_str).collect();
-                    run_git(root, &refs, timeout).map_err(|_| err)?;
+                    run_git(ctx, root, &refs, timeout).map_err(|_| err)?;
                     save_redo_stack(&git_dir, &stack)?;
                     return Ok(finish(
                         "redo",
@@ -268,7 +274,7 @@ fn redo(ctx: &ApiContext, root: &std::path::Path) -> GitResult<ActionOutcome> {
         let argv = vec!["reset".to_string(), "--soft".to_string(), entry.sha.clone()];
         let echo = echo_of("redo", &argv);
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match run_git(root, &refs, timeout) {
+        match run_git(ctx, root, &refs, timeout) {
             Ok(_) => {
                 save_redo_stack(&git_dir, &stack)?;
                 Ok(finish(

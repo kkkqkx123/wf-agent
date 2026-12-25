@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod config;
+pub mod diagnostics;
 pub mod llm;
 pub mod parse;
 pub mod queries;
@@ -16,6 +17,7 @@ pub mod types;
 
 pub use actions::{execute_action, ActionRequest};
 pub use config::{git_config, repo_root};
+pub use diagnostics::{clear_saved_credential, diagnostics};
 pub use llm::suggest_commit_message;
 pub use parse::{
     parse_branches, parse_diff_unified, parse_log_entries, parse_porcelain_v2_branch_info,
@@ -28,9 +30,10 @@ pub use queries::{
 };
 pub use registry::{action_registry, registry_snapshot};
 pub use types::{
-    AuthorEntry, BlameLine, BranchEntry, CommitEntry, CommitFileEntry, CommitRefs, DangerLevel,
-    DiffFileView, DiffHunk, DiscoverView, FileEntry, FileListView, Fingerprint, GitError,
-    GitFileView, GitResult, LineCountEntry, OperationInfo, OperationState, ReflogEntry,
-    RefsSummary, RegistryEntry, RemoteEntry, RepoMeta, StashEntry, StatusView, SubmoduleEntry,
-    TagEntry, WorktreeEntry,
+    AuthorEntry, BlameLine, BranchEntry, CommitEntry, CommitFileEntry, CommitRefs,
+    CredentialClearResult, CredentialHelperInfo, DangerLevel, DiffFileView, DiffHunk, DiscoverView,
+    FileEntry, FileListView, Fingerprint, GitDiagnostics, GitError, GitFileView, GitResult,
+    LineCountEntry, NetworkErrorKind, OperationInfo, OperationState, ReflogEntry, RefsSummary,
+    RegistryEntry, RemoteEntry, RepoMeta, RepositoryRisk, RiskItem, StashEntry, StatusView,
+    SubmoduleEntry, TagEntry, WorktreeEntry,
 };

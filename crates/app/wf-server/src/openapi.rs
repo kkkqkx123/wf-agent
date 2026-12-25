@@ -428,6 +428,8 @@ use utoipa::OpenApi;
         crate::api::git::readonly::handle_git_fingerprint,
         crate::api::git::readonly::handle_git_registry,
         crate::api::git::readonly::handle_git_commit_message,
+        crate::api::git::readonly::handle_git_diagnostics,
+        crate::api::git::readonly::handle_git_credentials_clear,
         crate::api::git::actions::handle_git_action,
         // ── pty ──
         crate::api::pty::handle_create_pty,
@@ -1051,6 +1053,7 @@ use utoipa::OpenApi;
         crate::api::checkpoint::file_sync::RebaseRequest,
         crate::api::git::actions::GitActionBody,
         crate::api::git::readonly::BlameBody,
+        crate::api::git::readonly::CredentialClearBody,
         crate::api::fs::FsEntryView,
         crate::api::fs::FsFileView,
         crate::api::fs::FsStatView,

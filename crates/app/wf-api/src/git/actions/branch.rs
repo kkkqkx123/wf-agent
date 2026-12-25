@@ -51,7 +51,7 @@ fn branch_checkout(
     let argv = vec!["checkout".to_string(), branch.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("checked out {branch}"), echo))
 }
 
@@ -70,7 +70,7 @@ fn branch_create(
     }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("created {branch}"), echo))
 }
 
@@ -86,7 +86,7 @@ fn branch_delete(
     let argv = vec!["branch".to_string(), "-d".to_string(), branch.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("deleted {branch}"), echo))
 }
 
@@ -108,7 +108,7 @@ fn branch_rename(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("renamed {from} to {to}"), echo))
 }
 
@@ -123,7 +123,7 @@ fn branch_merge(
     let argv = vec!["merge".to_string(), "--no-edit".to_string(), branch.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("merged {branch}"), echo))
 }
 
@@ -150,7 +150,7 @@ fn branch_rebase(
     };
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, message, echo))
 }
 
@@ -178,7 +178,7 @@ fn remote_branch_checkout(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("checked out {tracked} as {branch}"),
@@ -204,7 +204,7 @@ fn remote_branch_delete(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, true))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, true))?;
     Ok(finish(
         action,
         format!("deleted remote branch {tracked}"),
@@ -228,7 +228,7 @@ fn remote_branch_merge(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("merged {tracked}"), echo))
 }
 
@@ -245,7 +245,7 @@ fn remote_branch_rebase(
     let argv = vec!["rebase".to_string(), tracked.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("rebased onto {tracked}"), echo))
 }
 
@@ -261,7 +261,7 @@ fn remote_branch_set_upstream(
     let argv = vec!["branch".to_string(), format!("--set-upstream-to={tracked}")];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("upstream set to {tracked}"), echo))
 }
 
@@ -274,7 +274,7 @@ fn merge_continue(
     let argv = vec!["merge".to_string(), "--continue".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "merge continued".to_string(), echo))
 }
 
@@ -288,7 +288,7 @@ fn merge_abort(
     let argv = vec!["merge".to_string(), "--abort".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "merge aborted".to_string(), echo))
 }
 
@@ -301,7 +301,7 @@ fn rebase_continue(
     let argv = vec!["rebase".to_string(), "--continue".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "rebase continued".to_string(), echo))
 }
 
@@ -315,7 +315,7 @@ fn rebase_abort(
     let argv = vec!["rebase".to_string(), "--abort".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "rebase aborted".to_string(), echo))
 }
 
@@ -329,7 +329,7 @@ fn rebase_skip(
     let argv = vec!["rebase".to_string(), "--skip".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "rebase skipped".to_string(), echo))
 }
 
@@ -344,7 +344,7 @@ fn branch_fast_forward(
     let argv = vec!["merge".to_string(), "--ff-only".to_string(), branch.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("fast-forwarded {branch}"), echo))
 }
 
@@ -365,7 +365,7 @@ fn branch_set_upstream(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("set upstream for {branch} to {upstream}"),
@@ -388,6 +388,6 @@ fn branch_unset_upstream(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("unset upstream for {branch}"), echo))
 }

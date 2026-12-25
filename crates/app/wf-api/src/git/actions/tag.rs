@@ -32,7 +32,7 @@ fn tag_delete(
     let argv = vec!["tag".to_string(), "-d".to_string(), tag.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("deleted tag {tag}"), echo))
 }
 
@@ -48,7 +48,7 @@ fn tag_push(
     let argv = vec!["push".to_string(), remote.clone(), tag.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, true))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, true))?;
     Ok(finish(
         action,
         format!("pushed tag {tag} to {remote}"),
@@ -66,6 +66,6 @@ fn tag_checkout(
     let argv = vec!["checkout".to_string(), tag.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("checked out tag {tag}"), echo))
 }

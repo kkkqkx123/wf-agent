@@ -34,6 +34,7 @@ function toOperationInfo(raw: Record<string, unknown> | undefined): OperationInf
 export interface RepoMeta {
 	name: string;
 	root: string;
+	gitCommonDir: string;
 	branch: string;
 	upstream: string | null;
 	ahead: number;
@@ -307,6 +308,7 @@ export async function getMeta(directory?: string): Promise<RepoMeta> {
 	return {
 		name: String(v.name ?? ''),
 		root: String(v.root ?? ''),
+		gitCommonDir: String(v.git_common_dir ?? ''),
 		branch: String(v.branch ?? ''),
 		upstream: (v.upstream as string | null) ?? null,
 		ahead: Number(v.ahead ?? 0),
@@ -694,6 +696,86 @@ export async function getRefsSummary(directory?: string): Promise<RefsSummary> {
 		myMessages: (v.my_messages as string[]) ?? [],
 		messageTemplate: (v.message_template as string | null) ?? null,
 		errors: (v.errors as Record<string, string>) ?? {},
+	};
+}
+
+export interface RiskItem {
+	kind: string;
+	key: string;
+	value: string;
+}
+
+export interface RepositoryRisk {
+	root: string;
+	gitCommonDir: string;
+	fingerprint: string;
+	items: RiskItem[];
+}
+
+export interface CredentialHelperInfo {
+	origin: string;
+	helper: string;
+}
+
+export interface GitDiagnostics {
+	program: string;
+	version: string | null;
+	minVersion: string;
+	meetsMinimum: boolean;
+	programError: string | null;
+	credentialHelpers: CredentialHelperInfo[];
+	repository: RepositoryRisk | null;
+}
+
+export async function getGitDiagnostics(directory?: string): Promise<GitDiagnostics> {
+	const data = await call<Record<string, unknown>>(
+		client.GET('/api/v1/git/diagnostics', { ...directoryHeaders(directory) }),
+	);
+	const v = requireData(data, 'Git diagnostics') as Record<string, unknown>;
+	const repoRaw = v.repository as Record<string, unknown> | null | undefined;
+	const repoItems = (repoRaw?.items as Array<Record<string, unknown>> | undefined) ?? [];
+	return {
+		program: String(v.program ?? ''),
+		version: (v.version as string | null) ?? null,
+		minVersion: String(v.min_version ?? ''),
+		meetsMinimum: Boolean(v.meets_minimum ?? false),
+		programError: (v.program_error as string | null) ?? null,
+		credentialHelpers: (
+			(v.credential_helpers as Array<Record<string, unknown>> | undefined) ?? []
+		).map((row) => ({
+			origin: String(row.origin ?? ''),
+			helper: String(row.helper ?? ''),
+		})),
+		repository: repoRaw
+			? {
+					root: String(repoRaw.root ?? ''),
+					gitCommonDir: String(repoRaw.git_common_dir ?? ''),
+					fingerprint: String(repoRaw.fingerprint ?? ''),
+					items: repoItems.map((item) => ({
+						kind: String(item.kind ?? ''),
+						key: String(item.key ?? ''),
+						value: String(item.value ?? ''),
+					})),
+				}
+			: null,
+	};
+}
+
+export async function clearSavedCredential(
+	host: string,
+	username?: string,
+	directory?: string,
+): Promise<{ host: string; rejected: boolean }> {
+	const data = await call<Record<string, unknown>>(
+		client.POST('/api/v1/git/credentials/clear', {
+			body: { host, username: username?.trim() ? username.trim() : undefined },
+			...directoryHeaders(directory),
+		}),
+	);
+	const v = requireData(data, 'Clear saved credential') as Record<string, unknown>;
+	return {
+		host: String(v.host ?? host),
+		rejected: Boolean(v.rejected ?? false),
 	};
 }
 

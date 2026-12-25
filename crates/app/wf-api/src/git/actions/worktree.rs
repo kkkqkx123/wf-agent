@@ -41,7 +41,7 @@ fn worktree_add(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("added worktree {path}"), echo))
 }
 
@@ -56,7 +56,7 @@ fn worktree_remove(
     let argv = vec!["worktree".to_string(), "remove".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("removed worktree {path}"), echo))
 }
 

@@ -1,6 +1,7 @@
 export const gitMeta = {
 	name: 'wf-agent',
 	root: '/preview/wf-agent',
+	git_common_dir: '/preview/wf-agent/.git',
 	branch: 'main',
 	upstream: 'origin/main',
 	ahead: 2,

@@ -35,6 +35,7 @@ function meta(overrides: Partial<RepoMeta>): RepoMeta {
 	return {
 		name: 'repo',
 		root: '/repo',
+		gitCommonDir: '/repo/.git',
 		branch: 'main',
 		upstream: 'origin/main',
 		ahead: 0,

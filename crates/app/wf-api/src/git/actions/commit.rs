@@ -80,7 +80,7 @@ fn commit(
     };
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("committed: {message}"), echo))
 }
 
@@ -176,11 +176,12 @@ fn commit_direct(
     let index_str = temp_index.to_string_lossy().to_string();
     let envs: [(&str, &str); 1] = [("GIT_INDEX_FILE", index_str.as_str())];
     let result = (|| -> GitResult<()> {
-        let head_exists = run_git(root, &["rev-parse", "--verify", "-q", "HEAD"], timeout).is_ok();
+        let head_exists =
+            run_git(ctx, root, &["rev-parse", "--verify", "-q", "HEAD"], timeout).is_ok();
         if head_exists {
-            run_git_with_env(root, &["read-tree", "HEAD"], timeout, &envs)?;
+            run_git_with_env(ctx, root, &["read-tree", "HEAD"], timeout, &envs)?;
         } else {
-            run_git_with_env(root, &["read-tree", "--empty"], timeout, &envs)?;
+            run_git_with_env(ctx, root, &["read-tree", "--empty"], timeout, &envs)?;
         }
         for sel in &selections {
             match (&sel.hunk_index, &sel.lines) {
@@ -190,7 +191,7 @@ fn commit_direct(
                     ));
                 }
                 (None, None) => {
-                    run_git_with_env(root, &["add", "--", sel.path.as_str()], timeout, &envs)?;
+                    run_git_with_env(ctx, root, &["add", "--", sel.path.as_str()], timeout, &envs)?;
                 }
                 (Some(hunk), lines) => {
                     let patch = super::staging::build_unstaged_patch(
@@ -200,7 +201,14 @@ fn commit_direct(
                         hunk,
                         lines.as_deref(),
                     )?;
-                    super::staging::apply_patch_file(root, timeout, &patch, &["--cached"], &envs)?;
+                    super::staging::apply_patch_file(
+                        ctx,
+                        root,
+                        timeout,
+                        &patch,
+                        &["--cached"],
+                        &envs,
+                    )?;
                 }
             }
         }
@@ -209,7 +217,7 @@ fn commit_direct(
         argv.push("-m".to_string());
         argv.push(message.clone());
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        run_git_with_env(root, &refs, timeout, &envs)?;
+        run_git_with_env(ctx, root, &refs, timeout, &envs)?;
         Ok(())
     })();
     let _ = std::fs::remove_file(&temp_index);
@@ -228,6 +236,7 @@ fn short_commit(commit: &str) -> String {
 
 fn has_staged_changes(ctx: &ApiContext, root: &std::path::Path) -> GitResult<bool> {
     let out = run_git(
+        ctx,
         root,
         &["diff", "--cached", "--name-only"],
         command_timeout_ms(ctx, false),
@@ -274,7 +283,7 @@ fn commit_amend(
     }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "amended".to_string(), echo))
 }
 
@@ -294,10 +303,11 @@ fn commit_amend_old(
     }
     let timeout = command_timeout_ms(ctx, false);
     let fixup_target = format!("--fixup={commit}");
-    run_git(root, &["commit", &fixup_target], timeout)?;
+    run_git(ctx, root, &["commit", &fixup_target], timeout)?;
     let base = format!("{commit}^");
     let envs = [("GIT_SEQUENCE_EDITOR", "true"), ("GIT_EDITOR", "true")];
     run_git_with_env(
+        ctx,
         root,
         &["rebase", "-i", "--autosquash", &base],
         timeout,
@@ -326,7 +336,7 @@ fn commit_fixup_create(
     let timeout = command_timeout_ms(ctx, false);
     let fixup_target = format!("--fixup={commit}");
     let argv = ["commit", &fixup_target];
-    run_git(root, &argv, timeout)?;
+    run_git(ctx, root, &argv, timeout)?;
     Ok(finish(
         action,
         format!("created fixup! for {}", short_commit(&commit)),
@@ -346,6 +356,7 @@ fn commit_autosquash(
     let base = format!("{commit}^");
     let envs = [("GIT_SEQUENCE_EDITOR", "true"), ("GIT_EDITOR", "true")];
     run_git_with_env(
+        ctx,
         root,
         &["rebase", "-i", "--autosquash", &base],
         command_timeout_ms(ctx, false),
@@ -371,7 +382,7 @@ fn commit_revert_batch(
     argv.extend(commits);
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("reverted {count} commits"), echo))
 }
 
@@ -388,7 +399,7 @@ fn commit_cherry_pick_batch(
     argv.extend(commits);
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("cherry-picked {count} commits"),
@@ -408,7 +419,7 @@ fn commit_file_checkout(
     validate_repo_path(root, &path)?;
     require_confirm(request, &path, action)?;
     let argv = ["checkout", &commit, "--", &path];
-    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &argv, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("checked out {path} from {}", short_commit(&commit)),
@@ -429,7 +440,7 @@ fn commit_file_discard(
     require_confirm(request, &path, action)?;
     let timeout = command_timeout_ms(ctx, false);
     let parent = format!("{commit}^");
-    let parent_sha = run_git(root, &["rev-parse", "--verify", &parent], timeout)?
+    let parent_sha = run_git(ctx, root, &["rev-parse", "--verify", &parent], timeout)?
         .stdout
         .trim()
         .to_string();
@@ -447,22 +458,24 @@ fn commit_file_discard(
         ("GIT_SEQUENCE_EDITOR", seq_str.as_str()),
         ("GIT_EDITOR", "true"),
     ];
-    let result = run_git_with_env(root, &["rebase", "-i", &parent], timeout, &envs);
+    let result = run_git_with_env(ctx, root, &["rebase", "-i", &parent], timeout, &envs);
     let _ = std::fs::remove_file(&seq_path);
     result?;
-    let restored = run_git(root, &["checkout", &parent_sha, "--", &path], timeout);
+    let restored = run_git(ctx, root, &["checkout", &parent_sha, "--", &path], timeout);
     if restored.is_err() {
         let removed = run_git(
+            ctx,
             root,
             &["rm", "-f", "--ignore-unmatch", "--", &path],
             timeout,
         );
         if let Err(err) = removed {
-            let _ = run_git(root, &["rebase", "--abort"], timeout);
+            let _ = run_git(ctx, root, &["rebase", "--abort"], timeout);
             return Err(err);
         }
     }
     run_git_with_env(
+        ctx,
         root,
         &["rebase", "--continue"],
         timeout,
@@ -490,7 +503,7 @@ fn commit_revert(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("reverted {commit}"), echo))
 }
 
@@ -505,7 +518,7 @@ fn commit_cherry_pick(
     let argv = vec!["cherry-pick".to_string(), commit.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("cherry-picked {commit}"), echo))
 }
 
@@ -518,7 +531,7 @@ fn cherry_pick_continue(
     let argv = vec!["cherry-pick".to_string(), "--continue".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "cherry-pick continued".to_string(), echo))
 }
 
@@ -532,7 +545,7 @@ fn cherry_pick_abort(
     let argv = vec!["cherry-pick".to_string(), "--abort".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "cherry-pick aborted".to_string(), echo))
 }
 
@@ -546,7 +559,7 @@ fn cherry_pick_skip(
     let argv = vec!["cherry-pick".to_string(), "--skip".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "cherry-pick skipped".to_string(), echo))
 }
 
@@ -559,6 +572,7 @@ fn revert_continue(
     let argv = ["revert", "--continue"];
     let echo = echo_of(action, &argv.map(ToString::to_string));
     run_git_with_env(
+        ctx,
         root,
         &argv,
         command_timeout_ms(ctx, false),
@@ -576,7 +590,7 @@ fn revert_abort(
     require_confirm(request, "abort-revert", action)?;
     let argv = ["revert", "--abort"];
     let echo = echo_of(action, &argv.map(ToString::to_string));
-    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &argv, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "revert aborted".to_string(), echo))
 }
 
@@ -589,7 +603,7 @@ fn revert_skip(
     require_confirm(request, "skip-revert", action)?;
     let argv = ["revert", "--skip"];
     let echo = echo_of(action, &argv.map(ToString::to_string));
-    run_git(root, &argv, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &argv, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "revert skipped".to_string(), echo))
 }
 
@@ -605,7 +619,7 @@ fn commit_to_branch(
     let argv = vec!["branch".to_string(), branch.clone(), commit.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("branch {branch} at {commit}"), echo))
 }
 
@@ -623,7 +637,7 @@ fn commit_to_tag(
     let argv = vec!["tag".to_string(), tag.clone(), commit.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("tagged {tag} at {commit}"), echo))
 }
 
@@ -668,6 +682,7 @@ fn commit_reword(
         ("GIT_EDITOR", editor_path.to_str().unwrap_or("true")),
     ];
     let result = run_git_with_env(
+        ctx,
         root,
         &["rebase", "-i", &base],
         command_timeout_ms(ctx, false),
@@ -692,6 +707,7 @@ fn commit_squash(
     let base = param(request, "base")?;
     require_confirm(request, &base, action)?;
     let head_msg = run_git(
+        ctx,
         root,
         &["log", "-1", "--format=%s", "HEAD"],
         command_timeout_ms(ctx, false),
@@ -701,10 +717,10 @@ fn commit_squash(
     .to_string();
     let argv = ["reset".to_string(), "--soft".to_string(), base.clone()];
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     let argv = ["commit".to_string(), "-m".to_string(), head_msg];
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(
         action,
         format!("squashed onto {base}"),
@@ -740,6 +756,7 @@ fn commit_fixup(
     let base = format!("{commit}^");
     let envs = [("GIT_SEQUENCE_EDITOR", seq_path.to_str().unwrap_or("true"))];
     let result = run_git_with_env(
+        ctx,
         root,
         &["rebase", "-i", &base],
         command_timeout_ms(ctx, false),
@@ -771,7 +788,7 @@ fn commit_drop(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("dropped {commit}"), echo))
 }
 
@@ -879,6 +896,7 @@ fn rebase_interactive(
     };
     let result = if from_root {
         run_git_with_env(
+            ctx,
             root,
             &["rebase", "-i", "--root"],
             command_timeout_ms(ctx, false),
@@ -886,6 +904,7 @@ fn rebase_interactive(
         )
     } else {
         run_git_with_env(
+            ctx,
             root,
             &["rebase", "-i", &base],
             command_timeout_ms(ctx, false),

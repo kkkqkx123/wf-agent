@@ -36,6 +36,15 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/git/fingerprint", get(handle_git_fingerprint))
         .route("/git/registry", get(handle_git_registry))
         .route("/git/commit-message", post(handle_git_commit_message))
+        .route("/git/diagnostics", get(handle_git_diagnostics))
+        .route("/git/credentials/clear", post(handle_git_credentials_clear))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct CredentialClearBody {
+    host: String,
+    #[serde(default)]
+    username: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -443,4 +452,32 @@ pub(crate) async fn handle_git_commit_message(
 ) -> impl IntoResponse {
     let text = wf_api::git::suggest_commit_message(&state.ctx, scope_dir(&scope)).await;
     ok(serde_json::json!({ "text": text })).into_response()
+}
+
+#[utoipa::path(get, path = "/api/v1/git/diagnostics", operation_id = "get_git_diagnostics", tag = "git", responses((status = 200, description = "Git executable, credential helper and repository diagnostics", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_diagnostics(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    match wf_api::git::diagnostics(&state.ctx, scope_dir(&scope)) {
+        Ok(diag) => ok(diag).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(post, path = "/api/v1/git/credentials/clear", operation_id = "post_git_credentials_clear", tag = "git", request_body = CredentialClearBody, responses((status = 200, description = "Credential rejected through configured helpers", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_git_credentials_clear(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    axum::Json(body): axum::Json<CredentialClearBody>,
+) -> impl IntoResponse {
+    match wf_api::git::clear_saved_credential(
+        &state.ctx,
+        scope_dir(&scope),
+        &body.host,
+        body.username.as_deref(),
+    ) {
+        Ok(result) => ok(result).into_response(),
+        Err(err) => error_response(err.into()),
+    }
 }

@@ -150,9 +150,12 @@
 	let tagMenu = $state<{ x: number; y: number; tag: TagEntry; items: ContextMenuItem[] } | null>(
 		null,
 	);
-	let rowMenu = $state<{ x: number; y: number; commit: CommitEntry; items: ContextMenuItem[] } | null>(
-		null,
-	);
+	let rowMenu = $state<{
+		x: number;
+		y: number;
+		commit: CommitEntry;
+		items: ContextMenuItem[];
+	} | null>(null);
 	let fileMenu = $state<{
 		x: number;
 		y: number;
@@ -174,8 +177,15 @@
 		return docs[id] ?? EMPTY_DOC;
 	}
 
+	function defaultFilters(): LogFilters {
+		return {
+			...DEFAULT_LOG_FILTERS,
+			branchScope: gitPrefs.logAllBranches ? 'all' : 'local',
+		};
+	}
+
 	function filtersFor(id: string): LogFilters {
-		return filters[id] ?? DEFAULT_LOG_FILTERS;
+		return filters[id] ?? defaultFilters();
 	}
 
 	function connFor(doc: IdeLogDoc): string {
@@ -243,10 +253,7 @@
 			if (detailSeqByDoc[doc.id] !== seq) return;
 			if (detailKeys[doc.id] === key) delete detailKeys[doc.id];
 			patchDoc(doc.id, { detailLoading: false });
-			toasts.error(
-				t('domain.git.log.detailFailed'),
-				e instanceof Error ? e.message : String(e),
-			);
+			toasts.error(t('domain.git.log.detailFailed'), e instanceof Error ? e.message : String(e));
 		}
 	}
 
@@ -259,22 +266,13 @@
 		seqByDoc[doc.id] = seq;
 		const conn = connFor(doc);
 		const offset = append ? before.commits.length : 0;
-		patchDoc(
-			doc.id,
-			append ? { loadingMore: true, error: null } : { loading: true, error: null },
-		);
+		patchDoc(doc.id, append ? { loadingMore: true, error: null } : { loading: true, error: null });
 		try {
 			let rows: CommitEntry[];
 			if (doc.kind === 'file') {
 				const range = parseLineRange(dataFor(doc.id).lineRange);
 				rows = await listCommits(
-					buildFileHistoryQuery(
-						doc.path ?? '',
-						offset,
-						LOG_PAGE_SIZE,
-						range?.start,
-						range?.end,
-					),
+					buildFileHistoryQuery(doc.path ?? '', offset, LOG_PAGE_SIZE, range?.start, range?.end),
 					conn || undefined,
 				);
 			} else {
@@ -466,7 +464,7 @@
 	});
 
 	const activeData = $derived(activeDoc ? dataFor(activeDoc.id) : EMPTY_DOC);
-	const activeFilters = $derived(activeDoc ? filtersFor(activeDoc.id) : DEFAULT_LOG_FILTERS);
+	const activeFilters = $derived(activeDoc ? filtersFor(activeDoc.id) : defaultFilters());
 	const activeConn = $derived(activeDoc ? connFor(activeDoc) : '');
 	const activeRefs = $derived(activeDoc ? refsByConn[activeConn] : undefined);
 	const activeMeta = $derived(activeDoc ? ide.gitMetaFor(activeConn) : undefined);
@@ -511,7 +509,12 @@
 				rows: visible(groups.remote),
 				kind: 'branch',
 			},
-			{ key: 'tags', label: t('domain.git.log.groupTags'), rows: visible(groups.tags), kind: 'tag' },
+			{
+				key: 'tags',
+				label: t('domain.git.log.groupTags'),
+				rows: visible(groups.tags),
+				kind: 'tag',
+			},
 		];
 		return definitions.map((definition) => {
 			const collapsed = new Set<string>();
@@ -529,8 +532,9 @@
 				label: row.label,
 				hasChildren: row.hasChildren,
 				expanded: row.expanded,
-				branch: definition.kind === 'branch' ? (row.row as BranchEntry | null) ?? undefined : undefined,
-				tag: definition.kind === 'tag' ? (row.row as TagEntry | null) ?? undefined : undefined,
+				branch:
+					definition.kind === 'branch' ? ((row.row as BranchEntry | null) ?? undefined) : undefined,
+				tag: definition.kind === 'tag' ? ((row.row as TagEntry | null) ?? undefined) : undefined,
 			}));
 			return { ...definition, count: definition.rows.length, rows };
 		});
@@ -666,7 +670,7 @@
 		if (!doc) return;
 		filters = {
 			...filters,
-			[doc.id]: { ...DEFAULT_LOG_FILTERS, authors: [], branches: [] },
+			[doc.id]: { ...defaultFilters(), authors: [], branches: [] },
 		};
 		applyFilterChange(doc, true);
 	}
@@ -774,12 +778,7 @@
 			return;
 		}
 		let guard = 0;
-		while (
-			data.hasMore &&
-			!data.reachedCap &&
-			data.commits.length < LOG_MAX_ROWS &&
-			guard < 60
-		) {
+		while (data.hasMore && !data.reachedCap && data.commits.length < LOG_MAX_ROWS && guard < 60) {
 			guard += 1;
 			await loadPage(doc, true);
 			data = dataFor(doc.id);
@@ -827,17 +826,10 @@
 			const current = data.selected[data.selected.length - 1] ?? anchor;
 			const index = ids.indexOf(current);
 			const nextIndex =
-				event.key === 'ArrowDown'
-					? Math.min(ids.length - 1, index + 1)
-					: Math.max(0, index - 1);
+				event.key === 'ArrowDown' ? Math.min(ids.length - 1, index + 1) : Math.max(0, index - 1);
 			const target = ids[nextIndex];
 			if (!target) return;
-			const next = clickSelection(
-				{ selected: data.selected, anchor },
-				ids,
-				target,
-				'range',
-			);
+			const next = clickSelection({ selected: data.selected, anchor }, ids, target, 'range');
 			setSelection(doc, { selected: next.selected, anchor });
 			return;
 		}
@@ -871,9 +863,7 @@
 		const doc = activeDoc;
 		if (!doc) return;
 		let files =
-			selectedCount > 1
-				? detailCache.get(connFor(doc), commit.id)
-				: activeData.detailFiles;
+			selectedCount > 1 ? detailCache.get(connFor(doc), commit.id) : activeData.detailFiles;
 		if (!files || files.length === 0) {
 			files = detailCache.get(connFor(doc), commit.id);
 		}
@@ -904,7 +894,7 @@
 	function openFileDiff(commit: CommitEntry, path: string): void {
 		const doc = activeDoc;
 		if (!doc) return;
-		const target = selectedCount > 1 ? resolveCommitForFile(path) ?? commit : commit;
+		const target = selectedCount > 1 ? (resolveCommitForFile(path) ?? commit) : commit;
 		ide.openDiff(diffTargetFor(doc, target, path), { preview: true });
 	}
 
@@ -925,16 +915,18 @@
 	function remoteUrlForBranch(branch: BranchEntry): string {
 		const remotes = activeRefs?.remotes ?? [];
 		const remoteName = branch.remote
-			? splitRemoteBranch(branch.name)?.remote ?? ''
+			? (splitRemoteBranch(branch.name)?.remote ?? '')
 			: branch.upstream
-				? splitRemoteBranch(branch.upstream)?.remote ?? ''
+				? (splitRemoteBranch(branch.upstream)?.remote ?? '')
 				: '';
 		const match = remotes.find((remote) => remote.name === remoteName);
 		return match?.url ?? primaryRemoteUrl();
 	}
 
 	function branchWebLink(branch: BranchEntry): string | null {
-		const localName = branch.remote ? splitRemoteBranch(branch.name)?.branch ?? branch.name : branch.name;
+		const localName = branch.remote
+			? (splitRemoteBranch(branch.name)?.branch ?? branch.name)
+			: branch.name;
 		return branchWebUrl(remoteUrlForBranch(branch), localName, gitPrefs.forgeMappings);
 	}
 
@@ -979,10 +971,7 @@
 			await gitActions.runGitAction({ action, params, directory, confirm });
 			toasts.success(t('domain.git.actionSucceeded'));
 		} catch (e) {
-			toasts.error(
-				t('domain.git.log.actionFailed'),
-				e instanceof Error ? e.message : String(e),
-			);
+			toasts.error(t('domain.git.log.actionFailed'), e instanceof Error ? e.message : String(e));
 		}
 	}
 
@@ -1011,8 +1000,7 @@
 			const target = confirmTarget(action, params);
 			confirmDialog = {
 				title: labels?.title ?? t('domain.git.log.confirmTitle'),
-				description:
-					labels?.description ?? t('domain.git.log.confirmDesc', { action, target }),
+				description: labels?.description ?? t('domain.git.log.confirmDesc', { action, target }),
 				action,
 				params,
 				target,
@@ -1074,7 +1062,7 @@
 
 	function openWorktreeDialog(branch: string): void {
 		const doc = activeDoc;
-		const root = doc ? ide.gitMetaFor(connFor(doc))?.root ?? ide.rootFor(connFor(doc)) : '';
+		const root = doc ? (ide.gitMetaFor(connFor(doc))?.root ?? ide.rootFor(connFor(doc))) : '';
 		inputDialog = {
 			kind: 'worktree',
 			baseKind: 'branch',
@@ -1328,7 +1316,7 @@
 
 	function openFileMenu(event: MouseEvent, file: CommitFileEntry, commit: CommitEntry): void {
 		event.preventDefault();
-		const target = selectedCount > 1 ? resolveCommitForFile(file.path) ?? commit : commit;
+		const target = selectedCount > 1 ? (resolveCommitForFile(file.path) ?? commit) : commit;
 		fileMenu = {
 			x: event.clientX,
 			y: event.clientY,
@@ -1411,10 +1399,14 @@
 					);
 				}
 			} else {
-				void requestAction('branch.rebase', { onto: branch.name }, {
-					title: t('domain.git.view.branchRebaseTitle'),
-					description: t('domain.git.view.branchRebaseDesc', { branch: branch.name }),
-				});
+				void requestAction(
+					'branch.rebase',
+					{ onto: branch.name },
+					{
+						title: t('domain.git.view.branchRebaseTitle'),
+						description: t('domain.git.view.branchRebaseDesc', { branch: branch.name }),
+					},
+				);
 			}
 		} else if (id === 'delete') {
 			if (branch.remote) {
@@ -1555,7 +1547,11 @@
 						title={doc.kind === 'file' ? doc.path : t('domain.git.log.mainTitle')}
 						onclick={() => ide.setLogActive(doc.id)}
 					>
-						<Icon name={doc.kind === 'main' ? 'git-commit' : 'history'} size="xs" class="shrink-0" />
+						<Icon
+							name={doc.kind === 'main' ? 'git-commit' : 'history'}
+							size="xs"
+							class="shrink-0"
+						/>
 						<span class="max-w-40 truncate">{docTitle(doc)}</span>
 					</button>
 					{#if doc.kind === 'file'}
@@ -1701,8 +1697,8 @@
 													{@const tag = row.tag}
 													<button
 														type="button"
-														class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left {activeFilters.branches.length ===
-															1 && activeFilters.branches[0] === tag.name
+														class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left {activeFilters
+															.branches.length === 1 && activeFilters.branches[0] === tag.name
 															? 'bg-[hsl(var(--state-selected))] font-medium'
 															: ''}"
 														onclick={() => toggleBranchFilter(tag.name)}
@@ -1797,11 +1793,7 @@
 								applyFilterChange(activeDoc);
 							}}
 						/>
-						<DropdownMenu
-							items={branchScopeItems}
-							label={branchScopeLabel()}
-							width="11rem"
-						/>
+						<DropdownMenu items={branchScopeItems} label={branchScopeLabel()} width="11rem" />
 						{#if anyFilter}
 							<Button size="sm" variant="ghost" onclick={clearFilters}>
 								{t('domain.git.log.filterClear')}
@@ -1854,8 +1846,7 @@
 							placeholder={t('domain.git.log.pinPlaceholder')}
 							aria-label={t('domain.git.log.pinPlaceholder')}
 							class="w-44"
-							oninput={(event) =>
-								onPinInput((event.currentTarget as HTMLInputElement).value)}
+							oninput={(event) => onPinInput((event.currentTarget as HTMLInputElement).value)}
 							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									event.preventDefault();
@@ -1878,8 +1869,7 @@
 						placeholder={t('domain.git.log.lineRangePlaceholder')}
 						aria-label={t('domain.git.log.lineRangePlaceholder')}
 						class="w-32"
-						oninput={(event) =>
-							onLineRangeInput((event.currentTarget as HTMLInputElement).value)}
+						oninput={(event) => onLineRangeInput((event.currentTarget as HTMLInputElement).value)}
 						onkeydown={(event) => {
 							if (event.key === 'Enter') {
 								event.preventDefault();
@@ -1899,7 +1889,11 @@
 				{#if activeData.error}
 					<div class="flex items-center gap-2 border-b border-border p-2">
 						<p class="min-w-0 flex-1 text-caption text-destructive">{activeData.error}</p>
-						<Button size="sm" variant="outline" onclick={() => activeDoc && void reloadDoc(activeDoc)}>
+						<Button
+							size="sm"
+							variant="outline"
+							onclick={() => activeDoc && void reloadDoc(activeDoc)}
+						>
 							{t('common.retry')}
 						</Button>
 					</div>
@@ -2204,8 +2198,7 @@
 									onclick={() => openFileDiff(commit, file.path)}
 									oncontextmenu={(event) => openFileMenu(event, file, commit)}
 								>
-									<span
-										class="w-4 shrink-0 text-center font-mono text-micro text-muted-foreground"
+									<span class="w-4 shrink-0 text-center font-mono text-micro text-muted-foreground"
 										>{formatStatus(file.status)}</span
 									>
 									<span class="min-w-0 flex-1 truncate text-caption">{file.path}</span>

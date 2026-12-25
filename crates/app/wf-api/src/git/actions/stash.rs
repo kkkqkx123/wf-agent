@@ -28,6 +28,7 @@ pub fn handle(
 /// commit oid) locates the entry by identity, since indexes drift;
 /// otherwise `index` selects by position, strictly parsed.
 fn resolve_stash_ref(
+    ctx: &ApiContext,
     root: &std::path::Path,
     timeout: u64,
     request: &ActionRequest,
@@ -36,7 +37,7 @@ fn resolve_stash_ref(
         if !(id.len() == 40 || id.len() == 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(GitError::Precondition("invalid stash id".to_string()));
         }
-        let out = run_git(root, &["stash", "list", "--format=%H"], timeout)?;
+        let out = run_git(ctx, root, &["stash", "list", "--format=%H"], timeout)?;
         for (index, line) in out.stdout.lines().enumerate() {
             if line.trim().eq_ignore_ascii_case(&id) {
                 return Ok(format!("stash@{{{index}}}"));
@@ -98,7 +99,7 @@ fn stash_push(
     }
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "stashed".to_string(), echo))
 }
 
@@ -108,7 +109,7 @@ fn stash_pop_apply(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
+    let target = resolve_stash_ref(ctx, root, command_timeout_ms(ctx, false), request)?;
     let sub = if action == "stash.pop" {
         "pop"
     } else {
@@ -117,7 +118,7 @@ fn stash_pop_apply(
     let argv = vec!["stash".to_string(), sub.to_string(), target.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("{sub} {target}"), echo))
 }
 
@@ -127,12 +128,12 @@ fn stash_drop(
     request: &ActionRequest,
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
-    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
+    let target = resolve_stash_ref(ctx, root, command_timeout_ms(ctx, false), request)?;
     require_confirm(request, &target, action)?;
     let argv = vec!["stash".to_string(), "drop".to_string(), target.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("dropped {target}"), echo))
 }
 
@@ -144,7 +145,7 @@ fn stash_to_branch(
 ) -> GitResult<ActionOutcome> {
     let branch = param(request, "branch")?;
     super::validate_branch_name(&branch)?;
-    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
+    let target = resolve_stash_ref(ctx, root, command_timeout_ms(ctx, false), request)?;
     let argv = vec![
         "stash".to_string(),
         "branch".to_string(),
@@ -153,7 +154,7 @@ fn stash_to_branch(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("stash {target} to {branch}"), echo))
 }
 
@@ -164,8 +165,9 @@ fn stash_rename(
     root: &std::path::Path,
 ) -> GitResult<ActionOutcome> {
     let message = param(request, "message")?;
-    let target = resolve_stash_ref(root, command_timeout_ms(ctx, false), request)?;
+    let target = resolve_stash_ref(ctx, root, command_timeout_ms(ctx, false), request)?;
     let commit = run_git(
+        ctx,
         root,
         &["rev-parse", &target],
         command_timeout_ms(ctx, false),
@@ -174,6 +176,7 @@ fn stash_rename(
     .trim()
     .to_string();
     let _ = run_git(
+        ctx,
         root,
         &["stash", "drop", &target],
         command_timeout_ms(ctx, false),
@@ -187,6 +190,6 @@ fn stash_rename(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("renamed stash {target}"), echo))
 }

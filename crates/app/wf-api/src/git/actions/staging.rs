@@ -38,6 +38,7 @@ fn stage_toggle(
     let path = param(request, "path")?;
     validate_repo_path(root, &path)?;
     let staged_check = run_git(
+        ctx,
         root,
         &["diff", "--cached", "--name-only", "--", &path],
         command_timeout_ms(ctx, false),
@@ -54,7 +55,7 @@ fn stage_toggle(
     };
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("toggled {path}"), echo))
 }
 
@@ -69,7 +70,7 @@ fn stage_path(
     let argv = vec!["add".to_string(), "--".to_string(), path.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("staged {path}"), echo))
 }
 
@@ -77,7 +78,7 @@ fn stage_all(ctx: &ApiContext, action: &str, root: &std::path::Path) -> GitResul
     let argv = vec!["add".to_string(), "-A".to_string()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "staged all".to_string(), echo))
 }
 
@@ -89,7 +90,7 @@ fn unstage_all(ctx: &ApiContext, action: &str, root: &std::path::Path) -> GitRes
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, "unstaged all".to_string(), echo))
 }
 
@@ -113,7 +114,7 @@ fn discard(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("discarded {path}"), echo))
 }
 
@@ -136,7 +137,7 @@ fn discard_unstaged(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("discarded unstaged {path}"), echo))
 }
 
@@ -251,14 +252,22 @@ fn raw_diff(
             "--no-color",
             "--unified=3",
             "--no-ext-diff",
+            "--no-textconv",
             "--",
         ]
     } else {
-        vec!["diff", "--no-color", "--unified=3", "--no-ext-diff", "--"]
+        vec![
+            "diff",
+            "--no-color",
+            "--unified=3",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--",
+        ]
     };
     let owned = path.to_string();
     args.push(&owned);
-    Ok(run_git(root, &args, command_timeout_ms(ctx, false))?.stdout)
+    Ok(run_git(ctx, root, &args, command_timeout_ms(ctx, false))?.stdout)
 }
 
 fn file_flags(diff_text: &str, path: &str) -> (bool, bool) {
@@ -424,6 +433,7 @@ fn temp_patch_path(action: &str, idx: usize) -> std::path::PathBuf {
 /// apply it. `envs` lets callers redirect the index (temporary-index
 /// commits); the temp patch file is removed on every path.
 pub(crate) fn apply_patch_file(
+    ctx: &ApiContext,
     root: &std::path::Path,
     timeout: u64,
     patch: &str,
@@ -442,7 +452,7 @@ pub(crate) fn apply_patch_file(
     check_argv.extend(extra.iter().map(|s| s.to_string()));
     check_argv.push(patch_str.clone());
     let check_refs: Vec<&str> = check_argv.iter().map(String::as_str).collect();
-    if let Err(err) = run_git_with_env(root, &check_refs, timeout, envs) {
+    if let Err(err) = run_git_with_env(ctx, root, &check_refs, timeout, envs) {
         let _ = std::fs::remove_file(&patch_path);
         let detail = err.to_string();
         return Err(GitError::Precondition(format!(
@@ -453,12 +463,13 @@ pub(crate) fn apply_patch_file(
     apply_argv.extend(extra.iter().map(|s| s.to_string()));
     apply_argv.push(patch_str);
     let apply_refs: Vec<&str> = apply_argv.iter().map(String::as_str).collect();
-    let apply_result = run_git_with_env(root, &apply_refs, timeout, envs);
+    let apply_result = run_git_with_env(ctx, root, &apply_refs, timeout, envs);
     let _ = std::fs::remove_file(&patch_path);
     apply_result.map(|_| ())
 }
 
 fn apply_patch(
+    ctx: &ApiContext,
     root: &std::path::Path,
     timeout: u64,
     patch: &str,
@@ -467,7 +478,7 @@ fn apply_patch(
     action: &str,
     message: String,
 ) -> GitResult<ActionOutcome> {
-    apply_patch_file(root, timeout, patch, extra, &[])?;
+    apply_patch_file(ctx, root, timeout, patch, extra, &[])?;
     Ok(finish(action, message, echo))
 }
 
@@ -518,6 +529,7 @@ fn stage_hunk(
     let patch = build_unstaged_patch(ctx, root, &path, &hunk_index_str, None)?;
     let idx: usize = hunk_index_str.trim().parse().unwrap_or(0);
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,
@@ -556,6 +568,7 @@ fn unstage_hunk(
     patch.push_str(&header);
     patch.push_str(&hunks[idx]);
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,
@@ -620,6 +633,7 @@ fn stage_lines(
     validate_repo_path(root, &path)?;
     let (patch, idx) = line_patch_for(ctx, root, &path, false, &hunk_index_str, &lines_raw)?;
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,
@@ -642,6 +656,7 @@ fn unstage_lines(
     validate_repo_path(root, &path)?;
     let (patch, idx) = line_patch_for(ctx, root, &path, true, &hunk_index_str, &lines_raw)?;
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,
@@ -681,6 +696,7 @@ fn discard_hunk(
     patch.push_str(&header);
     patch.push_str(&hunks[idx]);
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,
@@ -704,6 +720,7 @@ fn discard_lines(
     validate_repo_path(root, &path)?;
     let (patch, idx) = line_patch_for(ctx, root, &path, false, &hunk_index_str, &lines_raw)?;
     apply_patch(
+        ctx,
         root,
         command_timeout_ms(ctx, false),
         &patch,

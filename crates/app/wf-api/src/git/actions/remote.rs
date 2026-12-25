@@ -1,7 +1,7 @@
 use crate::git::config::{command_timeout_ms, validate_branch_ref, validate_remote_name};
 use crate::git::queries::{current_branch_name, resolve_push_target, upstream_short};
 use crate::git::runner::{run_git, run_git_streaming};
-use crate::git::types::{GitError, GitResult};
+use crate::git::types::{GitError, GitResult, NetworkErrorKind};
 use crate::infra::context::ApiContext;
 use wf_types::events::{BaseEvent, EventType};
 
@@ -48,6 +48,78 @@ fn publish_progress(ctx: &ApiContext, action: &str, key: &str, line: &str, done:
     let _ = ctx.event_bus.publish(event);
 }
 
+/// Classify a network command failure from git's own diagnostic text while
+/// preserving the original output for the caller.
+pub(crate) fn classify_network_failure(detail: &str) -> Option<NetworkErrorKind> {
+    let lower = detail.to_ascii_lowercase();
+    let contains_any = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    if contains_any(&[
+        "host key verification failed",
+        "remote host identification has changed",
+        "host key for",
+    ]) {
+        return Some(NetworkErrorKind::HostKey);
+    }
+    if contains_any(&[
+        "pre-receive hook declined",
+        "update hook declined",
+        "hook declined",
+        "remote rejected",
+        "[remote rejected]",
+        "[rejected]",
+        "non-fast-forward",
+        "failed to push some refs",
+        "protected branch",
+    ]) {
+        return Some(NetworkErrorKind::Rejected);
+    }
+    if contains_any(&[
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "invalid username or password",
+        "support for password authentication was removed",
+        "http basic: access denied",
+        "permission denied (publickey",
+        "authentication required",
+        "access denied",
+        "returned error: 401",
+        "returned error: 403",
+    ]) {
+        return Some(NetworkErrorKind::Auth);
+    }
+    if contains_any(&[
+        "could not resolve host",
+        "could not resolve hostname",
+        "unable to access",
+        "failed to connect",
+        "connection timed out",
+        "connection refused",
+        "network is unreachable",
+        "connection reset",
+        "ssl certificate problem",
+        "temporary failure in name resolution",
+        "early eof",
+        "remote end hung up unexpectedly",
+        "gnutls_handshake",
+        "proxyconnect",
+    ]) {
+        return Some(NetworkErrorKind::Network);
+    }
+    None
+}
+
+fn map_network_error(err: GitError) -> GitError {
+    match err {
+        GitError::Command(detail) => match classify_network_failure(&detail) {
+            Some(kind) => GitError::Network { kind, detail },
+            None => GitError::Command(detail),
+        },
+        other => other,
+    }
+}
+
 /// Run a network command, streaming `--progress` stderr lines as
 /// GitProgress bus events when the caller passed a `progress_key`. Without
 /// a key the command runs through the plain blocking runner.
@@ -65,15 +137,17 @@ fn run_network(
             let mut streamed = vec![owned[0].clone(), "--progress".to_string()];
             streamed.extend(owned[1..].iter().cloned());
             let refs: Vec<&str> = streamed.iter().map(String::as_str).collect();
-            let outcome = run_git_streaming(root, &refs, timeout, &|line| {
+            let outcome = run_git_streaming(ctx, root, &refs, timeout, &|line| {
                 publish_progress(ctx, action, &key, line, false);
             });
             publish_progress(ctx, action, &key, "", true);
-            outcome.map(|_| ())
+            outcome.map(|_| ()).map_err(map_network_error)
         }
         None => {
             let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-            run_git(root, &refs, timeout).map(|_| ())
+            run_git(ctx, root, &refs, timeout)
+                .map(|_| ())
+                .map_err(map_network_error)
         }
     }
 }
@@ -89,6 +163,7 @@ fn push_inner(
     let remote_param = optional_param(request, "remote");
     let branch_param = optional_param(request, "branch");
     let target = resolve_push_target(
+        ctx,
         root,
         timeout,
         remote_param.as_deref(),
@@ -166,11 +241,11 @@ fn pull(
     }
     let branch = match branch_param {
         Some(branch) => branch,
-        None => current_branch_name(root, timeout)?,
+        None => current_branch_name(ctx, root, timeout)?,
     };
     let remote = match remote_param {
         Some(remote) => remote,
-        None => upstream_short(root, timeout, &branch)
+        None => upstream_short(ctx, root, timeout, &branch)
             .and_then(|upstream| {
                 if upstream.contains('/') {
                     upstream.split('/').next().map(str::to_string)
@@ -248,7 +323,7 @@ fn remote_add(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("added remote {name}"), echo))
 }
 
@@ -264,7 +339,7 @@ fn remote_remove(
     let argv = vec!["remote".to_string(), "remove".to_string(), name.clone()];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("removed remote {name}"), echo))
 }
 
@@ -288,6 +363,38 @@ fn remote_set_url(
     ];
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    run_git(root, &refs, command_timeout_ms(ctx, false))?;
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
     Ok(finish(action, format!("set url for {name}"), echo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_failure_classifier_separates_categories() {
+        assert_eq!(
+            classify_network_failure(
+                "fatal: Authentication failed for 'https://example.com/repo.git'"
+            ),
+            Some(NetworkErrorKind::Auth)
+        );
+        assert_eq!(
+            classify_network_failure("git@host: Permission denied (publickey).\nfatal: Could not read from remote repository."),
+            Some(NetworkErrorKind::Auth)
+        );
+        assert_eq!(
+            classify_network_failure("@@@@@@@@\nHost key verification failed."),
+            Some(NetworkErrorKind::HostKey)
+        );
+        assert_eq!(
+            classify_network_failure(" ! [rejected] main -> main (non-fast-forward)"),
+            Some(NetworkErrorKind::Rejected)
+        );
+        assert_eq!(
+            classify_network_failure("fatal: unable to access 'https://example.com/': Could not resolve host: example.com"),
+            Some(NetworkErrorKind::Network)
+        );
+        assert_eq!(classify_network_failure("fatal: bad revision 'abc'"), None);
+    }
 }

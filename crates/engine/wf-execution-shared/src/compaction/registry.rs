@@ -14,6 +14,7 @@ use super::economic::{EconomicEngine, EconomicPolicy, ECONOMIC_ENGINE_NAME};
 use super::engine::{
     CompactionEngine, CompactionEngineFactory, BUILTIN_ENGINE_NAME, ENGINE_API_VERSION,
 };
+use super::shadow::{ShadowEngine, ShadowRecord};
 
 static ENGINE_FACTORIES: OnceLock<DashMap<String, Arc<dyn CompactionEngineFactory>>> =
     OnceLock::new();
@@ -80,7 +81,42 @@ pub fn build_compaction_engine(name: &str) -> Option<Arc<dyn CompactionEngine>> 
 
 /// Build a fresh engine instance with private configuration for a name.
 /// The built-in engine ignores the configuration object.
+///
+/// A `shadow` string key in the configuration names a second engine
+/// that observes the same automatic calls without affecting outcomes;
+/// see [`ShadowEngine`]. The shadow instance is built from the same
+/// configuration minus the `shadow` key itself, so wrapping never
+/// recurses. An unresolvable or self-referential shadow name leaves the
+/// primary unwrapped rather than failing the build.
 pub fn build_compaction_engine_with_config(
+    name: &str,
+    config: serde_json::Value,
+) -> Option<Arc<dyn CompactionEngine>> {
+    let primary = build_engine_with_config_inner(name, config.clone())?;
+    let shadow_name = config
+        .get("shadow")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != name.trim())?;
+    let mut shadow_config = config;
+    if let Some(object) = shadow_config.as_object_mut() {
+        object.remove("shadow");
+    }
+    let shadow = build_engine_with_config_inner(&shadow_name, shadow_config)?;
+    let recorder = Arc::new(|record: &ShadowRecord| {
+        tracing::debug!(
+            primary_engine = record.primary_engine.as_str(),
+            shadow_engine = record.shadow_engine.as_str(),
+            primary_outcome = record.primary_outcome,
+            shadow_outcome = record.shadow_outcome,
+            divergent = record.divergent,
+            "compaction shadow comparison"
+        );
+    });
+    Some(Arc::new(ShadowEngine::new(primary, shadow, recorder)))
+}
+
+fn build_engine_with_config_inner(
     name: &str,
     config: serde_json::Value,
 ) -> Option<Arc<dyn CompactionEngine>> {

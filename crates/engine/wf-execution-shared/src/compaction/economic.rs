@@ -23,7 +23,7 @@ use super::engine::{
     CompactionCall, CompactionEngine, CompactionEngineResult, CompactionOutcome,
     EngineCapabilities, ManualRequest, ProgressSink, ViewPlan,
 };
-use super::plan::{build_plan, stateless_plan_for_estimate};
+use super::plan::{build_plan, stateless_plan_for_estimate, CompactionPlan};
 use super::strategy::{compaction_strategy_name, is_single_summary_strategy};
 
 /// Engine name used in `compaction.engine` configuration.
@@ -36,6 +36,10 @@ const DEFAULT_RELOAD_SLICE_TOKENS: f64 = 1_000.0;
 const ROUNDTRIP_IN_TOKENS: f64 = 400.0;
 /// Tool-call output plus reasoning overhead of one re-read round trip.
 const ROUNDTRIP_OUT_TOKENS: f64 = 350.0;
+/// Expected retention when an existing summary is re-compressed: the new
+/// summary keeps roughly this share of the covered summary tokens. Used
+/// to price a plan before any summary exists.
+const REPRESS_EXPECTED_RATIO: f64 = 0.35;
 
 /// Tunable economic parameters. Every field has a conservative default so an
 /// empty `engine_config` still yields a working engine; `from_config` overrides
@@ -282,6 +286,34 @@ impl EconomicPolicy {
         )
     }
 
+    /// Assess a reclaim that has already been priced as a net figure:
+    /// `net_freable_tokens` is the expected hot-size reduction after the
+    /// replacement summaries are kept, and `suffix_rewrite_tokens` is the
+    /// retained content after the first removed message that a rewrite
+    /// would re-bill uncached. The gate uses this form with per-plan
+    /// quantities; `compact_out_override` replaces the calibrated
+    /// average summary size with the plan's own expected total.
+    pub fn assess_net_with_state(
+        &self,
+        state: &CompactionState,
+        hot_tokens: u64,
+        net_freable_tokens: u64,
+        suffix_rewrite_tokens: u64,
+        compact_out_override: Option<f64>,
+    ) -> EconomicAssessment {
+        let est = self.derive_estimates(state);
+        let hysteresis = 1.0 + (self.active_work_hysteresis - 1.0) * est.active_fraction;
+        self.assess_core(
+            hot_tokens,
+            net_freable_tokens as f64,
+            net_freable_tokens,
+            suffix_rewrite_tokens,
+            est.summary_ratio,
+            compact_out_override.unwrap_or(est.compact_out_tokens),
+            hysteresis.max(1.0),
+        )
+    }
+
     fn assess_inner(
         &self,
         hot_tokens: u64,
@@ -291,8 +323,28 @@ impl EconomicPolicy {
         compact_out_tokens: f64,
         hysteresis: f64,
     ) -> EconomicAssessment {
-        let freable = freable_tokens as f64;
-        let net_saved_tokens = (freable * (1.0 - summary_ratio)).max(0.0);
+        let net_saved_tokens = (freable_tokens as f64 * (1.0 - summary_ratio)).max(0.0);
+        self.assess_core(
+            hot_tokens,
+            net_saved_tokens,
+            freable_tokens,
+            suffix_tokens,
+            summary_ratio,
+            compact_out_tokens,
+            hysteresis,
+        )
+    }
+
+    fn assess_core(
+        &self,
+        hot_tokens: u64,
+        net_saved_tokens: f64,
+        cliff_freable_tokens: u64,
+        suffix_tokens: u64,
+        summary_ratio: f64,
+        compact_out_tokens: f64,
+        hysteresis: f64,
+    ) -> EconomicAssessment {
         let fixed_cost =
             self.fixed_compaction_cost(hot_tokens as f64, compact_out_tokens, suffix_tokens as f64);
         let rework = self.rework_cost(hot_tokens as f64, DEFAULT_RELOAD_SLICE_TOKENS);
@@ -308,7 +360,7 @@ impl EconomicPolicy {
         if let Some(cliff) = self.pricing_cliff_tokens {
             let low = ((cliff as f64) * (1.0 - self.cliff_headroom_ratio)).floor() as u64;
             let near_or_above = hot_tokens >= low;
-            let lands_below = hot_tokens.saturating_sub(freable_tokens) <= cliff;
+            let lands_below = hot_tokens.saturating_sub(cliff_freable_tokens) <= cliff;
             if near_or_above && lands_below && net_saved_tokens > 0.0 {
                 cliff_triggered = true;
                 should_compact = true;
@@ -382,15 +434,37 @@ impl EconomicPolicy {
 #[derive(Debug, Clone, Default)]
 pub struct EconomicEngine {
     policy: EconomicPolicy,
+    /// Most recent gate assessment, kept for audit and offline evaluation.
+    /// Bounded to one entry by construction: shadow and calibration
+    /// consumers read it after each settlement instead of accumulating a
+    /// history inside the engine.
+    last_assessment: std::sync::Arc<std::sync::Mutex<Option<EconomicAssessment>>>,
 }
 
 impl EconomicEngine {
     pub fn new(policy: EconomicPolicy) -> Self {
-        Self { policy }
+        Self {
+            policy,
+            last_assessment: std::sync::Arc::default(),
+        }
     }
 
     pub fn policy(&self) -> &EconomicPolicy {
         &self.policy
+    }
+
+    /// The assessment from the most recent economic gate verdict, if this
+    /// engine has gated a call. Hosts and evaluation harnesses read it to
+    /// attribute holds without widening the engine trait contract.
+    pub fn last_assessment(&self) -> Option<EconomicAssessment> {
+        self.last_assessment.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Take the most recent gate assessment, clearing the slot. Replay
+    /// and shadow consumers use this so a verdict from an earlier
+    /// settlement is never attributed to a later one.
+    pub fn take_last_assessment(&self) -> Option<EconomicAssessment> {
+        self.last_assessment.lock().ok().and_then(|mut slot| slot.take())
     }
 
     /// Build the plan-shaped outcome for a compaction decision. Returns `None`
@@ -428,15 +502,159 @@ impl EconomicEngine {
         })))
     }
 
-    /// Economic gate for the non-urgent band. Returns whether compaction pays.
-    fn deserves_compaction(&self, call: &CompactionCall<'_>, freable_tokens: u64) -> bool {
-        if freable_tokens == 0 {
-            return false;
+    /// Price one concrete plan: expected net reclaim (covered and
+    /// dropped tokens minus the summaries that replace them), the
+    /// retained suffix a prefix rewrite would re-bill (kept messages
+    /// after the first removed one), and the expected summary total.
+    /// Pricing the plan as built — instead of trusting the planner's
+    /// gross freed figure — keeps a single merged raw block from
+    /// presenting its whole size as net saving at face value.
+    fn gate_inputs(
+        &self,
+        call: &CompactionCall<'_>,
+        plan: &CompactionPlan,
+    ) -> (u64, u64, f64) {
+        let costs: Vec<u64> = call
+            .messages
+            .iter()
+            .map(|m| wf_llm::count::estimate_message_tokens_with(m, call.estimator) as u64)
+            .collect();
+        let estimates = self.policy.derive_estimates(call.state);
+        let mut removed: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        let mut covered_total = 0u64;
+        let mut expected_summary = 0.0f64;
+        for item in &plan.items {
+            let Some((start, end)) = item.clamped_range(costs.len()) else {
+                continue;
+            };
+            let covered_item: u64 = costs[start..end].iter().sum();
+            for index in start..end {
+                if removed.insert(index) {
+                    covered_total += costs[index];
+                }
+            }
+            expected_summary += if item.depth == 0 {
+                (covered_item as f64 * estimates.summary_ratio)
+                    .round()
+                    .clamp(300.0, 1_800.0)
+            } else {
+                (covered_item as f64 * REPRESS_EXPECTED_RATIO)
+                    .round()
+                    .clamp(400.0, 4_500.0)
+            };
         }
-        let suffix_tokens = call.hot_tokens.saturating_sub(freable_tokens);
-        self.policy
-            .assess_with_state(call.state, call.hot_tokens, freable_tokens, suffix_tokens)
-            .should_compact
+        let mut dropped_tokens = 0u64;
+        for block_id in &plan.drops {
+            let Some(block) = call.state.blocks.iter().find(|b| b.active && &b.block_id == block_id) else {
+                continue;
+            };
+            dropped_tokens += block.size_tokens;
+            if !block.summary_message_id.is_empty() {
+                if let Some(index) = call
+                    .messages
+                    .iter()
+                    .position(|m| m.id == block.summary_message_id)
+                {
+                    removed.insert(index);
+                }
+            }
+        }
+        let suffix_rewrite = match removed.iter().next() {
+            Some(&first) => costs
+                .iter()
+                .enumerate()
+                .skip(first)
+                .filter(|(index, _)| !removed.contains(index))
+                .map(|(_, cost)| *cost)
+                .sum(),
+            None => 0,
+        };
+        let gross = covered_total.saturating_add(dropped_tokens);
+        let net = gross.saturating_sub(expected_summary.round() as u64);
+        (net, suffix_rewrite, expected_summary)
+    }
+
+    fn record_assessment(&self, assessment: &EconomicAssessment) {
+        if let Ok(mut slot) = self.last_assessment.lock() {
+            *slot = Some(assessment.clone());
+        }
+    }
+
+    /// Gate assessment for one concrete plan, recorded for audit.
+    fn gate_assessment(
+        &self,
+        call: &CompactionCall<'_>,
+        plan: &CompactionPlan,
+    ) -> EconomicAssessment {
+        let (net, suffix_rewrite, expected_summary) = self.gate_inputs(call, plan);
+        let assessment = self.policy.assess_net_with_state(
+            call.state,
+            call.hot_tokens,
+            net,
+            suffix_rewrite,
+            Some(expected_summary),
+        );
+        self.record_assessment(&assessment);
+        assessment
+    }
+
+    /// Economic gate for the non-urgent band. Returns whether compaction pays.
+    fn deserves_compaction(&self, call: &CompactionCall<'_>, plan: &CompactionPlan) -> bool {
+        self.gate_assessment(call, plan).should_compact
+    }
+
+    /// Pre-threshold cliff evaluation. When the hot view approaches a
+    /// configured pricing cliff from below, every future turn past the
+    /// cliff is billed at the multiplied rate, so waiting for the
+    /// compact line forfeits the recovery even when the reclaim itself
+    /// is profitable. This path only *evaluates earlier* under the same
+    /// profitability test; sliver reclaims that cannot pay back stay
+    /// held, and single-summary mode (no layered plan to price) opts out.
+    fn cliff_early_outcome(
+        &self,
+        call: &CompactionCall<'_>,
+        progress: &dyn ProgressSink,
+    ) -> CompactionEngineResult<Option<CompactionOutcome>> {
+        let Some(cliff) = self.policy.pricing_cliff_tokens else {
+            return Ok(None);
+        };
+        let low = ((cliff as f64) * (1.0 - self.policy.cliff_headroom_ratio)).floor() as u64;
+        if call.hot_tokens < low {
+            return Ok(None);
+        }
+        if is_single_summary_strategy(&compaction_strategy_name(call.limits)) {
+            return Ok(None);
+        }
+        progress.report("cliff-eval", 0.0);
+        let plan = build_plan(
+            call.state,
+            call.view,
+            call.messages,
+            call.history,
+            call.seqs,
+            call.hot_tokens,
+            call.limits,
+            false,
+            call.estimator,
+        );
+        if plan.is_empty() {
+            progress.report("hold", 1.0);
+            return Ok(None);
+        }
+        let assessment = self.gate_assessment(call, &plan);
+        if assessment.cliff_triggered && assessment.benefit >= assessment.cost {
+            progress.report("plan", 1.0);
+            return Ok(Some(CompactionOutcome::View(ViewPlan {
+                items: plan.items,
+                drops: plan.drops,
+                directive: plan.directive,
+                capped: plan.capped,
+                aggressive: false,
+                freed_tokens: plan.freed_tokens,
+            })));
+        }
+        progress.report("hold-economic", 1.0);
+        Ok(None)
     }
 }
 
@@ -458,6 +676,11 @@ impl CompactionEngine for EconomicEngine {
         progress.report("decide", 0.0);
         let decision = decide_compaction(call.hot_tokens, call.state, call.limits);
         let CompactionDecision::Compact { aggressive } = decision else {
+            // Below the compact line the only early trigger is a pricing
+            // cliff the guard band is about to cross.
+            if matches!(decision, CompactionDecision::Hold) {
+                return self.cliff_early_outcome(call, progress);
+            }
             return Ok(None);
         };
 
@@ -486,7 +709,7 @@ impl CompactionEngine for EconomicEngine {
 
         // The hard-window valve always compacts: overflow safety is not traded
         // for economy. Only the non-urgent band is subject to the economic gate.
-        if !aggressive && !self.deserves_compaction(call, plan.freed_tokens) {
+        if !aggressive && !self.deserves_compaction(call, &plan) {
             progress.report("hold-economic", 1.0);
             return Ok(None);
         }
@@ -717,5 +940,144 @@ mod tests {
         strict.pricing_cliff_tokens = Some(200_000);
         let b = strict.assess(185_000, 20_000, 165_000);
         assert!(!b.cliff_triggered);
+    }
+
+    #[test]
+    fn uniform_price_scaling_preserves_verdict() {
+        // Decisions are expressed in cache-equivalent tokens, so scaling
+        // every rate by one factor must not change any verdict.
+        let cases: [(u64, u64, u64); 4] = [
+            (800_000, 400_000, 400_000),
+            (100_000, 1_000, 99_000),
+            (210_000, 20_000, 190_000),
+            (256_000, 60_000, 196_000),
+        ];
+        let base = EconomicPolicy {
+            price_rates: [10.0, 1.0, 50.0],
+            ..EconomicPolicy::default()
+        };
+        for scale in [0.1, 10.0, 100.0] {
+            let scaled = EconomicPolicy {
+                price_rates: [
+                    base.price_rates[0] * scale,
+                    base.price_rates[1] * scale,
+                    base.price_rates[2] * scale,
+                ],
+                ..EconomicPolicy::default()
+            };
+            for (hot, freable, suffix) in cases {
+                assert_eq!(
+                    base.assess(hot, freable, suffix).should_compact,
+                    scaled.assess(hot, freable, suffix).should_compact,
+                    "scale {scale} changed verdict for hot={hot} freable={freable}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn margin_grows_monotonically_with_freable() {
+        // A larger reclaim at the same hot size is strictly more
+        // attractive: benefit rises while the suffix-rewrite part of the
+        // fixed cost falls. The verdict flips at most once.
+        let p = EconomicPolicy {
+            price_rates: [10.0, 1.0, 50.0],
+            ..EconomicPolicy::default()
+        };
+        let hot = 300_000u64;
+        let mut previous_margin = f64::NEG_INFINITY;
+        let mut flipped = false;
+        let mut was_compact = false;
+        for freable in (10_000..=200_000).step_by(10_000) {
+            let a = p.assess(hot, freable, hot - freable);
+            let margin = a.benefit - a.cost;
+            assert!(
+                margin >= previous_margin - 1e-9,
+                "margin shrank at freable={freable}: {margin} < {previous_margin}"
+            );
+            if was_compact {
+                assert!(a.should_compact, "verdict flipped back at freable={freable}");
+            }
+            if a.should_compact && !was_compact && freable > 10_000 {
+                flipped = true;
+            }
+            was_compact = a.should_compact;
+            previous_margin = margin;
+        }
+        assert!(flipped, "case should cross the verdict boundary inside the range");
+    }
+
+    #[test]
+    fn relative_price_ratios_drive_the_verdict_not_the_level() {
+        // A card whose cached reads are fifty times cheaper than uncached
+        // inputs makes every compaction and suffix rewrite far more
+        // expensive in cache-equivalent tokens, so the same reclaim that
+        // pays on the standard card holds here.
+        let standard = EconomicPolicy {
+            price_rates: [10.0, 1.0, 50.0],
+            ..EconomicPolicy::default()
+        };
+        let deep_discount = EconomicPolicy {
+            price_rates: [0.15, 0.003, 0.6],
+            ..EconomicPolicy::default()
+        };
+        let (hot, freable, suffix) = (800_000, 400_000, 400_000);
+        assert!(standard.assess(hot, freable, suffix).should_compact);
+        assert!(!deep_discount.assess(hot, freable, suffix).should_compact);
+    }
+
+    #[test]
+    fn cliff_requires_landing_below_the_cliff() {
+        let mut p = EconomicPolicy::default();
+        p.pricing_cliff_tokens = Some(200_000);
+        // Above the cliff but the reclaim is too small to land below it.
+        let a = p.assess(300_000, 20_000, 280_000);
+        assert!(!a.cliff_triggered);
+        // Below the cliff entirely: nothing to recover.
+        let b = p.assess(150_000, 20_000, 130_000);
+        assert!(!b.cliff_triggered);
+        // Straddling the cliff with a reclaim that lands below triggers.
+        let c = p.assess(205_000, 20_000, 185_000);
+        assert!(c.cliff_triggered);
+        assert!(c.should_compact);
+    }
+
+    #[test]
+    fn flat_rates_make_rewrite_free_in_cache_equivalents() {
+        // With every rate equal there is no cache discount to lose, so
+        // the fixed cost collapses to input plus output terms and a
+        // large reclaim pays back quickly.
+        let flat = EconomicPolicy {
+            price_rates: [1.0, 1.0, 1.0],
+            cache_write_multiplier: 1.0,
+            ..EconomicPolicy::default()
+        };
+        let a = flat.assess(200_000, 100_000, 100_000);
+        assert!((a.fixed_cost - (200_000.0 + a.compact_out_used)).abs() < 1e-9);
+        assert!(a.should_compact);
+    }
+
+    #[test]
+    fn net_assessment_prices_the_reclaim_as_given() {
+        // The net form takes the reclaim at face value (no second
+        // retention-ratio shrink) and reports the caller-supplied
+        // expected summary size as the output actually used.
+        let standard = EconomicPolicy {
+            price_rates: [10.0, 1.0, 50.0],
+            ..EconomicPolicy::default()
+        };
+        let deep_discount = EconomicPolicy {
+            price_rates: [0.15, 0.003, 0.6],
+            ..EconomicPolicy::default()
+        };
+        let state = CompactionState::default();
+        let (hot, net, suffix) = (172_100, 110_400, 80_000);
+        let a = standard.assess_net_with_state(&state, hot, net, suffix, Some(9_600.0));
+        assert_eq!(a.net_saved_tokens, net as f64);
+        assert_eq!(a.compact_out_used, 9_600.0);
+        assert!(a.should_compact, "{a:?}");
+        let b = deep_discount.assess_net_with_state(&state, hot, net, suffix, Some(9_600.0));
+        assert!(!b.should_compact, "{b:?}");
+        assert!(b.benefit < b.cost);
     }
 }

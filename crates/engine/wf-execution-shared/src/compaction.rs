@@ -6,6 +6,7 @@ pub mod economic;
 pub mod engine;
 pub mod plan;
 pub mod registry;
+pub mod shadow;
 pub mod strategy;
 
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub use plan::{
     sanitize_directive, stateless_plan_for_estimate, CompactionPlan, DirectiveTooLong,
     DIRECTIVE_MAX_CHARS, DIRECTIVE_MAX_EST_TOKENS,
 };
+pub use shadow::{ShadowEngine, ShadowRecord, ShadowRecorder};
 pub use registry::{
     build_compaction_engine, build_compaction_engine_with_config, has_compaction_engine,
     register_compaction_engine, registered_compaction_engines, unregister_compaction_engine,

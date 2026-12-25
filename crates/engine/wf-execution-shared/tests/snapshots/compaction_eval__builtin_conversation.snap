@@ -1,0 +1,27 @@
+---
+source: crates/engine/wf-execution-shared/tests/compaction_eval.rs
+expression: rendered
+---
+{
+  "fixture": "conversation",
+  "engine": "builtin",
+  "window": 112000,
+  "card": "standard",
+  "cliff": null,
+  "calls": 213,
+  "compactions": 6,
+  "aggressive": 0,
+  "veto_holds": 0,
+  "native": 0,
+  "first_trigger_hot": 79729,
+  "peak_input": 83480,
+  "avg_input": 43956,
+  "total_usd": 22.4,
+  "cliff_triggered": 0,
+  "hard_wall_violations": 0,
+  "failed_recovery_violations": 0,
+  "empty_plan_violations": 0,
+  "plan_bound_violations": 0,
+  "protected_recent_covers": 6,
+  "reuse_observations": 530
+}

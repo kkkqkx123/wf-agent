@@ -9263,8 +9263,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "blake3",
+ "criterion",
  "dashmap",
  "futures",
+ "insta",
  "moka",
  "rand 0.8.8",
  "regex",

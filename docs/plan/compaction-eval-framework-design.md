@@ -1,191 +1,142 @@
 # 上下文压缩经济引擎 —— 评测框架设计文档
 
-> 状态：**设计方案（不实现）**。仅描述如何借鉴 penro-loop 的评测基础设施，为 wf-agent 的上下文压缩（`builtin` / `economic` 引擎）与工具输出经济化卸载建立可复现、可门禁的评测基线。
-> 关联：本仓已有 P0（期望价值压缩 + KV-cache 成本核算）/ P0-3（经济化工具输出卸载）/ P1（pricing-cliff、自校准估计器、hysteresis）实现，均通过 `compaction.engine = "economic"` 门控，默认 `builtin` 行为不变。评测只作用于该可选功能。
+> 状态：**已实现（M0–M2）**。本框架借鉴 penro-loop 的评测方法论（离线回放、精确计费、多价位矩阵、冻结基线），落点是 `wf-execution-shared` 的回放集成测试。第一轮实测的关键发现见 §7：economic 门控在真实轨迹上目前不触发否决，这是引擎语义问题而非评测问题，评测的作用正是把它测出来。
+> 关联：`compaction.engine = "economic"` 为可选引擎，默认 `builtin` 不变；评测只作用于该可选功能。
 
 ---
 
 ## 1. 背景与目标
 
-penro-loop 的评测基础设施由三件套构成，值得整体借鉴其**方法论**而非代码：
+penro-loop 的评测基础设施由三件套构成，其价值排序与直觉相反：**合成场景不变式矩阵**（数千组窗口×基线×价位×模式扫掠，检查硬墙、拓扑、候选合法性等结构性质）才是主体，真实轨迹回放与精确计费其次，冻结快照只是把前两者的结论钉住。本框架按同样的优先级移植到 wf-agent：
 
-- **离线 fixtures 回放**（`scripts/fixtures/*.json`：token 级步进轨迹）；
-- **精确计费 + 多价位矩阵**（`RATE_CARDS`、`stepBillUsd` 含 pricing-cliff 2×）；
-- **冻结不变式 + AB 对比脚本**（`verify_paper_v1_invariants.ts` / `verify_latest_vs_paper.ts`：逐字段快照断言 + 跨 preset 对比）。
+- 让「压缩是否省钱、是否伤行为、决策是否可解释」可用数据回答；
+- 在合并前形成回归门禁，漂移必须显式审查。
 
-目标：为 wf-agent 建立等价能力，使「压缩是否省钱、是否伤质量、行为是否可解释」可用数据回答，并在 CI 里形成回归门禁。
-
-**非目标**：不做单元测试的替代品（P0/P1 单测已覆盖数学正确性），不引入付费在线调用（全部离线/回放）。
-
----
+**非目标**：不替代单元测试；不做付费在线调用；LLM 输出质量不在本框架内度量（token 级回放没有内容，质量另行抽样）。
 
 ## 2. 设计原则
 
-1. **离线可复现**：全部基于固定 fixtures 回放，无真实 LLM 付费调用；同一输入输出确定。
-2. **公平 AB**：`builtin` 与 `economic` 使用**完全相同的 `CompactionCall` 序列**，只切换引擎实例。
-3. **冻结基线**：指标快照入库（`insta`，本仓已有先例 `wf-tui/tests/tui_snapshot.rs`），变化即 diff，需 review。
-4. **多轴矩阵**：价位 × 窗口 × 轨迹，验证自适应而非过拟合单点。
-5. **门禁分级**：初期「只报告不阻断」，稳定后转「强阈值阻断」。
-6. **可解释**：每条决策可导出 `EconomicAssessment` 关键量（`fixed_cost / expected_rework / benefit / cliff_triggered / summary_ratio_used / hysteresis_used`），便于归因。
+1. **离线可复现**：固定 fixtures + 确定性生成模式，全部离线；同一输入输出确定。真实 provider 的 `cache_read/write` 采样只属于计费对账，绝不进入回放（决策估计不得回流计费）。
+2. **外生相同、内生分叉**：A/B 对比时两引擎吃**同一条外生轨迹**（steps、reuse 事件），但状态（blocks、hot、缓存前缀）各自演化——首次决策分歧后 `CompactionCall` 不再相同，这是预期行为而非对比失效。
+3. **直接驱动生产 trait**：harness 只合成调用、应用返回的 plan、累计计费，不复制决策逻辑。builtin 与 economic 共用 `build_plan`，这是 wf 相对 penro adapter 子类化方案的现成优势。
+4. **计费独立于决策**：本地 estimator 只决定分组与切分，计费按 provider 口径独立计算（§5）。
+5. **冻结分级**：行为冻结的参照（builtin）用精确快照；演进中的策略（economic）只设结构门禁与方向性断言，精确数值只作报告。
+6. **路径行使守卫**：矩阵的每一行必须断言目标路径真实发生过（如 cliff 触发数 > 0），否则整行可能在默认参数下静默空转。
 
----
+## 3. 三层评测结构
 
-## 3. 评测金字塔（L0–L4）
+| 层 | 内容 | 载体 |
+|---|---|---|
+| A 决策单测 | `assess*` 不变性：均匀价格缩放不变性、边际随可回收量单调、cliff 落点条件、相对价格比值驱动语义 | `compaction/economic.rs` 同文件 `#[cfg(test)]` |
+| B 轨迹回放 | 真实轨迹上两引擎独立推进，产出成本/行为指标；builtin 精确快照冻结，economic 结构门禁 | `tests/compaction_eval.rs` + `tests/fixtures/compaction/*.json` + insta 快照 |
+| C 不变式扫掠 | 生成模式 × 窗口 × 价位矩阵，逐条断言结构不变式（§6） | `compaction_eval.rs` 的 `invariant_sweep_generated_patterns` |
 
-| 层 | 评测内容 | 载体（贴合 AGENTS.md 约定） | 频率 |
-|---|---|---|---|
-| L0 编译基线 | `cargo clippy --all-targets`（x86_64 + aarch64 双 target） | CI 命令/矩阵 | 每次提交 |
-| L1 单元不变式 | 成本函数单调性、assess 触发/不触发、cliff/headroom、hysteresis 分数、ingest should_offload | 同文件 `#[cfg(test)]`（已有） | 每次提交 |
-| L2 集成/golden | `CompactionEngine` 决策对 `CompactionCall` 的 golden 输出；ingest 蒸馏决策 | `tests/` + `insta` 快照 | 每次提交 |
-| L3 离线回放 AB | 成本/质量/行为指标，builtin vs economic | `tests/` + `fixtures/` 回放 | 合并前/每日 |
-| L4 运行时/系统 | 真实会话 shadow 观测；aarch64 运行时冒烟 | 原生 runner / QEMU | 夜间/发布前 |
+层 C 的模式（多轮对话、长单会话、工具风暴、突发编码、短任务）与层 B 的真实夹具（§4）互补：真实轨迹测成本与行为，生成模式测短任务零压缩、硬墙等真实数据里不必然出现的性质；另有手构状态用例，专门行使生产分组下不可达的否决/cliff 路径（§7）。
 
----
+## 4. 夹具来源
 
-## 4. 数据模型：token 级轨迹 fixtures
-
-借鉴 penro 的极简 schema（体积小、可精确计费、与模型无关）：
+统一 schema（与 penro 一致，token 级、与模型无关）：
 
 ```jsonc
 {
-  "baseTokens": 2500,               // 系统提示 + 工具 schema 的固定基线
-  "rates": [3.0, 0.3, 15.0],        // [uncached_in, cached_in, out] / 1M（可选，矩阵覆盖）
-  "window": 128000,                  // 可用窗口
+  "baseTokens": 2500,            // 系统提示 + 工具 schema 的固定基线
   "steps": [
-    {
-      "kind": "user" | "work",
-      "tokens": 631,                 // 该步新增上下文 token（进入 hot view）
-      "outputTokens": 27,            // 该步模型输出 token（计费）
-      "reuseDists": [1, 5],          // 可选：该块在后续第 N 步被重读（估 q / tau）
-      "archiveRead": false           // 可选：是否发生归档回读
-    }
+    { "kind": "user", "tokens": 631 },
+    { "kind": "work", "tokens": 135, "outputTokens": 27,
+      "reuseDists": [1, 5], "archiveRead": false }
   ]
 }
 ```
 
-- 由 harness 依 `steps` 逐步合成 `CompactionState.blocks`（`Raw`/`Compressed`），维护 hot 视图大小与累计计费，替代真实 messages。
-- 真实会话子集（脱敏）只用于**质量回归**，非主指标来源。
+- **penro 三条真实轨迹**（`conversation` / `coding` / `mixed`）：由真实日志提取的 token 计数，含稠密的 `reuseDists`。
+- **pi 两条真实轨迹**（`pi-wfagent` / `pi-coding`）：用 `scripts/eval/extract_pi_fixtures.py` 从本机 pi 会话日志（`~/.pi/agent/sessions`）提取——只输出整数计数，不落任何消息内容、路径或会话标识。映射口径：每个模型调用一步（工具结果与本轮输出合并），`outputTokens` 取 pi 记录的 usage.output；`baseTokens` 由首次调用上报的 input 用量减去此前估算 token 数反推并钳制；轨迹在 pi 自身首次 compaction 条目处截断（之后已被 pi 的压缩塑形，不再是干净的外生轨迹）。重新运行脚本会随语料增长选到不同的会话，最终夹具以入库快照为准。
+- **生成模式**：LCG 确定性生成的五种模式（§3 层 C），种子与模式名绑定，跨引擎同流。
 
----
+`reuseDists`/`archiveRead` 字段目前只解析并计数：现引擎是静态先验、无 reuse 事件入口，报告中保留 `reuse_observations` 让该缺口可见，而不是悄悄丢弃。
 
-## 5. ReplayHarness 架构
+## 5. ReplayHarness 实现
 
-```
-fixtures/*.json ──► StepSynthesizer ──► CompactionState/blocks + hot_tokens 序列
-                                         │
-                      对每个 step 组织 CompactionCall（借用现有类型）:
-                      messages/history/seqs/view/state/limits/hot_tokens/window/context_limit/version/estimator
-                                         │
-              ┌──────────────────────────┴───────────────────────────┐
-        engine = builtin                                       engine = economic
-   (build_compaction_engine)                              (EconomicPolicy::from_config)
-              └──────────────► 同一 call 序列执行 ◄─────────────────┘
-                                         │
-                              每步：决策结果 + 计费
-                                         │
-                                 EvalReport（JSON/快照）
-```
+harness（`tests/compaction_eval.rs`）维护每引擎一条独立轨迹，逐步执行：
 
-要点：
-- **直接复用 `CompactionEngine` trait**（`compact_if_needed`）驱动：harness 只负责构造 `CompactionCall` 与累计计费，不复制决策逻辑，保证与生产一致。
-- 计费独立实现（`stepBillUsd` 等价）：`cost = (uncached·r_in·cw + cached·r_cached + out·r_out)/1e6`，**含 pricing-cliff 跨档 2×**；缓存命中比例由「上一步已见前缀 vs 新增」近似，必要时接入 `token_tracker` 的真实 cache_read/write 采样。
-- 每次决策后追加 `EconomicAssessment` 审计字段，写入报告。
-- 可选：`ingest` 卸载评判复用 `IngestEconomics::should_offload`，对超大 `work` step 计入「卸载/保留」差异。
+1. **合成消息**：每步一条消息，文本为 `'a' × 4·tokens`，harness 用消息级开销为 0 的 estimator，使 estimator 计量与 fixture token 真值同尺（有单测锁定该等式）；`sync_blocks` 按生产路径把消息合成为 Raw blocks（尾部块合并、已压缩块跳过 summary），调用方 `hot_tokens = baseTokens + 视图 token 总和`。
+2. **驱动引擎**：构造借用现有类型的 `CompactionCall`（Full 视图、真实 limits、窗口常量），调用 `compact_if_needed`。economic 的单步审计量经 `take_last_assessment()` 读取（引擎新增的一槽位出口，不拓宽 trait）。
+3. **离线宿主写回**：items 按 block 分组，块原地转 Compressed（depth>0 累加 repress、达上限转 Sealed，与生产 apply 路径一致）；合并的 extra blocks 与 drops 离开块表；每个被覆盖块合成一个 summary 替代其消息，大小按确定比率（append 0.08 钳 [300,1800]，再压缩 0.35 钳 [400,4500]）。
+4. **计费**：每步按 hot 全量输入计费，缓存部分取 `min(prevPrefix, hot)`；压缩轮额外计一次调用，输出为合成 summaries 总量 + 200。压缩后 `prevPrefix` 回退到首个被删消息之前的保留前缀（后缀下轮按未缓存重写）。pricing cliff 存在时整单翻倍，cache-write 倍率只作用于未缓存部分；两者在计费侧（cliff 倍率）与策略侧（`pricing_cliff_tokens` 触发线）是不同概念，不可混用。
+5. **宿主安全网**：引擎返回空而 hot 超窗时，记硬墙违规并执行 native 兜底（保留末 4 条消息 + 2000 token summary、重置块表、前缀回退到 base）——生产中对应的 handoff/drop-oldest 在引擎之外，属已知的未建模部分。
 
----
+与生产路径的已知偏差：harness 用 Full 视图（生产是 Compacted 分段视图）；多 item 同块时聚合成一个 summary（生产链按 item 产出多个 outcome）。这些偏差对两引擎一致，A/B 对比口径不变，但绝对数值不可直接外推为线上账单。
 
-## 6. 指标定义
+## 6. 指标与不变式
 
-| 类别 | 指标 | 含义 |
-|---|---|---|
-| 成本 | `total_cost_usd` | 精确计费总额（核心目标，economic 应 ≤ builtin） |
-| 成本 | `peak_input` / `avg_input` | 峰值/平均输入规模 |
-| 行为 | `compactions`（local/native/forced） | 压缩次数分解 |
-| 行为 | `holds`（economic 主动放弃次数） | 经济门控拦截次数 |
-| 缓存 | `cache_hit_rate` | cached / total input |
-| 质量代理 | `protected_tail_intact` | 受保护最近工作是否被保留（true/false） |
-| 质量代理 | `blocked_early_compactions` | 被经济门控避免的过早压缩数 |
-| 质量（真实轨迹子集） | `task_success_proxy` | 工具成功率 / 测试通过 / golden 片段匹配 |
+报告字段：calls、compactions（及 aggressive 分解）、veto_holds、native、first_trigger_hot、peak/avg input、total_usd、cliff_triggered、reuse_observations，及三类违规计数。
 
----
+硬门禁（扫掠与回放共用）：
 
-## 7. 冻结基线与门禁
+- **硬墙**：hot 超窗而仍有可回收块时引擎必须产出 plan；plan 后仍超窗且有可回收块同样违规；
+- **空计划**：返回的 View 不能 items 与 drops 全空；
+- **界内性**：items 不越出 snapshot、块必须存在且活跃；
+- **veto-only 语义**：economic 压缩次数 ≤ builtin、首次触发 hot ≥ builtin（economic 在现实现中只能否决、不能提前触发）；
+- **短任务零压缩**：短模式两引擎皆不得触发。
 
-- **基线两类**：`builtin` 基线、`economic`（默认参数）基线，各存 `insta` 快照（含 `model/pricing/date` metadata）。
-- **快照内容**：上述指标的确定性序列（每 step 的 `hot_tokens/decision/cost`）摘要。
-- **AB 断言（建议阈值，可配置）**：
-  - `economic.total_cost <= builtin.total_cost * (1 - min_saving)`（如 `min_saving = 0.05`）；
-  - `task_success_proxy >= baseline - ε`；
-  - `forced_compactions` 不增加（爆窗兜底不应被经济门控影响）；
-  - 无 panic / 无非预期 `Replace`（`capabilities.destructive_replace = false`）。
-- **更新流程**：`INSTA_UPDATE=always` 生成；基线变更须在 PR 说明「为何变」（价格/模型/算法），禁止静默漂移。
+`protected_recent_covers`（计划覆盖最近受保护尾部的次数）只报告不设门禁：生产中受保护尾部在投影层定义，plan 层无对应字段，须先统一定义再升级。
 
----
+## 7. 第一轮实测与关键发现
+
+在 devs 服务器上运行（§9），五条真实轨迹（standard 卡，mixed 为 discount）的结果：economic 与 builtin **完全一致**（compactions、峰值、USD 全等，veto_holds = 0），deepseek 卡下同样为 0 次否决：
+
+| 轨迹 | 窗口 | calls | builtin 压缩 | USD | peak |
+|---|---|---|---|---|---|
+| conversation | 112K | 213 | 6 | 22.40 | 83,480 |
+| coding | 240K | 636 | 11 | 98.57 | 182,746 |
+| mixed | 240K | 151 | 4 | 4.26 | 176,753 |
+| pi-wfagent | 240K | 219 | 1 | 25.35 | 168,295 |
+| pi-coding | 240K | 412 | 2 | 55.83 | 168,605 |
+
+原因（可由回放复现）：生产分组下历史同步成单个尾部 Raw 块，计划一次释放整块，门控看到的 suffix 仅剩 base，`benefit ≥ cost` 几乎必然成立——否决与 cliff 触发路径在真实轨迹上不可达（手构多块状态下可达，相应测试已锁定）。这意味着：**economic 相对 builtin 的“省钱”主张在当前引擎语义下无增量，任何全局节省比例门禁（如 5%）都将误报**。门控若要生效，须先在引擎侧解决释放量口径（按计划实际净释放而非整块毛大小、summary 输出进收益项等），那是独立的引擎改进任务；评测框架在改进前后都应保持同一把尺。在此之前，A/B 门禁只设结构性质与 veto-only 语义，成本数字只报告。
 
 ## 8. 参数矩阵
 
-- **价位**（`RATE_CARDS`）：`standard / discount / deepseek / anthropic(cw=1.25) / flat`；
-- **窗口**：128K / 272K / 1M；
-- **轨迹**：`conversation / coding / mixed / long-single / tool-storm`。
+- **价位卡**：`standard [10,1,50]`、`discount [2,0.1,10]`、`deepseek [0.15,0.003,0.6]`、`anthropic [3,0.3,15] cw=1.25`、`flat [1,1,1]`（`tenXCheaper` 的角色由层 A 均匀缩放不变性单测覆盖）。注意：起作用的是价位**比值**，不是水平高低——cached 相对越便宜，固定成本（以 cached-eq 计）越高、门控越保守。
+- **窗口**：64K / 112K / 128K / 240K / 256K（小窗口是硬墙类缺陷的栖息地，不可只测大窗口）。
+- **轨迹**：§4 的五条真实夹具 + 五种生成模式。
+- 每行须带路径行使守卫（§2.6）。
 
-断言 economic 的**方向性自适应**：高价或跨 cliff 时更积极压缩、`flat` 价或重读概率高时更保守；不追求单点最优。
+## 9. shadow 与校准（暂缓，含前置条件）
 
----
+生产 shadow 需要宿主侧双跑，但现有契约规定一个 execution 绑定并冻结单一引擎；且 shadow 的反事实收益有偏（策略真上线后状态轨迹会分叉），它能测的只有分歧率。校准通道目前也只有一半：`take_last_assessment()` 已提供审计出口，但 tau/offload_q 仍是静态先验、无在线更新。**顺序应为**：先决定是否移植 penro 式有状态估计器（或明确放弃 tau/q 校准），再谈 shadow；校准范围至少应覆盖 `derive_estimates` 已能吸收的量（summary ratio、compact_out、hysteresis 比例）。
 
-## 9. shadow 采集与校准
+## 10. ingest 评测（独立）
 
-生产灰度先用 `economic` 的 **shadow 模式**（实际仍执行 `builtin`，只记录 economic 决策与估算收益），采集「决策差异 / 预期降幅 / 误判样本」，用于标定 `tau / summary_ratio / offload_q / lambda / hysteresis` 先验，之后再切换真实引擎。
+工具输出卸载不要混进 compaction 回放：其输入是工具输出大小与重读分布，与轨迹 schema 不同；且 `offload_q` 与 compaction 共用配置键，矩阵中必须隔离。penro 的精确阈值公式与 Beta-Binomial 自适应 q 是参考，wf 现实现只有静态阈值，列为后续独立任务。
 
----
+## 11. 目录、命令与 CI
 
-## 10. 目录与命令（遵 AGENTS.md）
-
-```
+```text
 crates/engine/wf-execution-shared/
-  tests/compaction_eval.rs             # ReplayHarness + AB 集成测试
-  tests/fixtures/compaction/*.json     # token 级轨迹
-  tests/snapshots/*.snap               # insta 冻结基线
-  benches/compaction_decision.rs       # criterion: assess/decide 吞吐（防 settlement 回退）
+  tests/compaction_eval.rs                 # 三层中的 B/C 与手构状态用例
+  tests/fixtures/compaction/*.json         # penro 3 + pi 2 条真实轨迹
+  tests/snapshots/compaction_eval__*.snap  # builtin 冻结基线（每夹具一条）
+  benches/compaction_decision.rs           # build_plan 结算吞吐防回退
 scripts/eval/
-  run_baseline.sh                      # 跑回放并生成报告
-  update_baseline.sh                   # INSTA_UPDATE=always
-  compare.sh                           # builtin vs economic 差异对比
+  run_baseline.sh                          # 全量回放评测
+  update_baseline.sh                       # INSTA_UPDATE=always 重建冻结基线（须在 PR 说明漂移原因）
+  compare.sh                               # builtin vs economic 对照表（--nocapture）
+  extract_pi_fixtures.py                   # 从 pi 会话日志提取 token 级夹具
 ```
 
-- 运行：`cargo test -p wf-execution-shared --test compaction_eval`；
-- 更新：`UPDATE_BASELINE=1 cargo test ...`（或 `INSTA_UPDATE=always`）；
-- 基准：`cargo bench -p wf-execution-shared compaction_decision`；
-- `insta`、`criterion` 均为现有/已用依赖，dev-dependencies 增补即可。
+编译与测试在 devs 服务器执行（`docs/dev/devs同步与远程编译指南.md`）：同步后远端运行 `cargo test -p wf-execution-shared --test compaction_eval -j4` 与 `--lib compaction`、`cargo bench --no-run`。注意整包同步保留文件旧 mtime 时，共享 `CARGO_TARGET_DIR` 的缓存可能不失效，出现莫名其妙的旧产物错误时先 `touch` 相关源文件或清理该包缓存。本仓尚无 CI workflow，先以 `scripts/eval/*.sh` 在任意 CI/服务器上跑通，再谈接入门禁。
 
----
+## 12. 落地进度与后续
 
-## 11. CI 集成
+- **M0（已完成）**：ReplayHarness 骨架、离线宿主写回、计费模型、报告 JSON。
+- **M1（已完成）**：builtin 五夹具冻结基线、A/B 结构门禁、层 A 不变性单测、路径行使守卫。
+- **M2（已完成）**：生成模式不变式扫掠、cliff/anthropic/deepseek 卡用例、criterion 防回退。
+- **后续（以 §7 发现为前提）**：先修引擎释放量口径使门控在真实轨迹上真实工作，再对 economic 增设逐轨成本方向门禁；shadow 校准与 ingest 评测按 §9/§10 独立推进。
 
-矩阵 `{x86_64, aarch64}`：`fmt` → `clippy --all-targets` → 单元 → `insta --check`（golden）→ `compaction_eval`（AB 基线）→ `cargo bench` 冒烟。
-- aarch64 编译在纯编译矩阵完成；运行时冒烟走原生 ARM runner（QEMU 仅用于可执行的纯逻辑测试）。
-- 本仓当前无 CI workflow，可先用 `scripts/eval/*.sh` 本地/任意 CI 跑通，再接入。
+## 13. 风险
 
----
-
-## 12. 质量指标的现实约束
-
-LLM 输出质量难以完全自动化：主指标以**成本/行为代理**为主，质量用「任务完成代理 + 关键片段保留 + 人工抽样 rubric」三者结合；真实轨迹只作抽样回归，避免把评测绑死到特定模型供应商。
-
----
-
-## 13. 落地阶段（建议）
-
-- **M0**：ReplayHarness 骨架 + 1 个 fixture + 指标计算 + 报告 JSON。
-- **M1**：`insta` 冻结 builtin/economic 基线 + AB 断言（先报告后门禁）。
-- **M2**：价位 × 窗口 × 轨迹矩阵 + 方向性自适应断言。
-- **M3**：shadow 采集校准 + CI 门禁 + criterion 防回退。
-
----
-
-## 14. 风险
-
-- fixtures 需脱敏、控体积、许可合规；
-- 计费的缓存命中近似与真实 `cache_read/write` 存在偏差，需用采样校准；
-- 质量代理不等价于真实质量，需抽样兜底；
-- 价格/模型变更要与基线 metadata 绑定，避免基线失真；
-- economic 为可选功能、默认关闭，评测失败不应影响 builtin 主路径。
+- 夹具只含计数、由脚本提取，隐私风险低；但 pi 轨迹的宿主（pi）与 wf 的系统提示/工具面不同，只能作外生工作负载，不能作行为真值；
+- harness 的离线宿主模型与生产写回有已知偏差（§5），绝对 USD 不可外推线上账单，A/B 相对结论更可靠；
+- insta 基线对价格卡与 limits 变更敏感，漂移须按 §11 流程显式审查，禁止静默 `INSTA_UPDATE`；
+- economic 为可选功能、默认关闭，评测失败不应影响 builtin 主路径（builtin 基线单独冻结正是为此）；
+- 生成模式的分布是建模假设（步长、reuse 频率），层 C 结论只对结构性质成立，不对真实工作负载的成本负责。

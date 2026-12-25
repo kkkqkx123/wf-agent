@@ -42,6 +42,12 @@ similar.workspace = true
 [dev-dependencies]
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
 tempfile.workspace = true
+insta.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "compaction_decision"
+harness = false
 
 [features]
 default = []

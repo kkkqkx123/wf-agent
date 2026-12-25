@@ -93,16 +93,21 @@ pub fn build_compaction_engine_with_config(
     config: serde_json::Value,
 ) -> Option<Arc<dyn CompactionEngine>> {
     let primary = build_engine_with_config_inner(name, config.clone())?;
-    let shadow_name = config
+    let Some(shadow_name) = config
         .get("shadow")
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != name.trim())?;
+        .filter(|s| !s.is_empty() && s != name.trim())
+    else {
+        return Some(primary);
+    };
     let mut shadow_config = config;
     if let Some(object) = shadow_config.as_object_mut() {
         object.remove("shadow");
     }
-    let shadow = build_engine_with_config_inner(&shadow_name, shadow_config)?;
+    let Some(shadow) = build_engine_with_config_inner(&shadow_name, shadow_config) else {
+        return Some(primary);
+    };
     let recorder = Arc::new(|record: &ShadowRecord| {
         tracing::debug!(
             primary_engine = record.primary_engine.as_str(),

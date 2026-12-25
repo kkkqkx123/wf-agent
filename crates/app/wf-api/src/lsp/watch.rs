@@ -81,6 +81,9 @@ pub fn to_browser_changes(root: &Path, events: &[(PathBuf, u32)]) -> Vec<(String
 
 /// Owned watcher plus its debounce task handle.
 pub struct RootWatcher {
+    /// Held only to keep the underlying watcher registered: dropping it
+    /// unregisters the watch and events stop flowing.
+    #[allow(dead_code)]
     watcher: notify::RecommendedWatcher,
     task: tokio::task::JoinHandle<()>,
 }

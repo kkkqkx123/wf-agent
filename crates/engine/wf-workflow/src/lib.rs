@@ -108,7 +108,7 @@ pub use navigation_resolve::{
 };
 pub use persistence::build_workflow_execution;
 pub use policy_pause::{PolicyPausePolicy, PolicyPauseRule, MAX_POLICY_PAUSE_PATCH_BYTES};
-pub use prebuilt::{prebuilt_agent_graph, prebuilt_agent_with_review_graph};
+pub use prebuilt::{prebuilt_agent_graph, prebuilt_agent_with_review_graph, prebuilt_dev_workflow_graph};
 pub use reference_closure::{ReferenceClosureReport, ReferenceContext, MAX_REFERENCE_DEPTH};
 pub use registry::{
     create_execution_registry, create_graph_registry, lookup_flow, lookup_graph, lookup_script,

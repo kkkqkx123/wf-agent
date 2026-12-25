@@ -103,6 +103,84 @@ pub fn prebuilt_agent_with_review_graph() -> WorkflowGraphStructure {
     }
 }
 
+/// Build the design-execute-accept dev workflow assembly: a design agent
+/// loop, an optional human confirmation gate, an execute agent loop, and a
+/// script acceptance node, with conditional loop-back edges for rework
+/// (back to execute) and redesign (back to design). All node types already
+/// exist; the loop-backs are ordinary conditional edges, no new
+/// interruption machinery.
+pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
+    WorkflowGraphStructure {
+        nodes: vec![
+            node_with_name("start", "start", "START", json!({})),
+            node_with_name(
+                "design",
+                "design",
+                "AGENT_LOOP",
+                json!({
+                    "agent_loop_id": "prebuilt-dev-design",
+                }),
+            ),
+            node_with_name(
+                "confirm",
+                "confirm",
+                "USER_INTERACTION",
+                json!({
+                    "prompt": "Review the design plan and approve implementation.",
+                    "operation_type": "update_variables",
+                }),
+            ),
+            node_with_name(
+                "execute",
+                "execute",
+                "AGENT_LOOP",
+                json!({
+                    "agent_loop_id": "prebuilt-dev-execute",
+                }),
+            ),
+            node_with_name(
+                "accept",
+                "accept",
+                "SCRIPT",
+                json!({
+                    "script_id": "prebuilt-dev-acceptance",
+                }),
+            ),
+            node_with_name("end", "end", "END", json!({})),
+        ],
+        edges: vec![
+            edge("e-start-design", "start", "design"),
+            edge("e-design-confirm", "design", "confirm"),
+            edge("e-confirm-execute", "confirm", "execute"),
+            edge("e-execute-accept", "execute", "accept"),
+            edge("e-accept-end", "accept", "end"),
+            WorkflowEdge {
+                id: "e-accept-rework".to_string(),
+                source_node_id: "accept".to_string(),
+                target_node_id: "execute".to_string(),
+                r#type: EdgeType::Conditional,
+                condition: Some("eq(verdict,'rework')".to_string()),
+                label: None,
+                description: Some("Acceptance found gaps; retry execution".to_string()),
+                error_route: None,
+            },
+            WorkflowEdge {
+                id: "e-accept-redesign".to_string(),
+                source_node_id: "accept".to_string(),
+                target_node_id: "design".to_string(),
+                r#type: EdgeType::Conditional,
+                condition: Some("eq(verdict,'redesign')".to_string()),
+                label: None,
+                description: Some("Direction drifted; redo the design".to_string()),
+                error_route: None,
+            },
+        ],
+        start_node_id: Some("start".to_string()),
+        end_node_ids: vec!["end".to_string()],
+        error_default: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +196,22 @@ mod tests {
             .nodes
             .iter()
             .any(|n| n.node_type == "USER_INTERACTION"));
+    }
+
+    #[test]
+    fn dev_workflow_graph_validates_with_loop_backs() {
+        let graph = prebuilt_dev_workflow_graph();
+        assert!(crate::validation::GraphValidator::validate(graph.clone()).is_ok());
+        assert_eq!(graph.nodes.len(), 6);
+        let loop_backs = graph
+            .edges
+            .iter()
+            .filter(|e| e.r#type == EdgeType::Conditional)
+            .count();
+        assert_eq!(loop_backs, 2);
+        assert!(graph
+            .nodes
+            .iter()
+            .any(|n| n.node_type == "SCRIPT" && n.id == "accept"));
     }
 }

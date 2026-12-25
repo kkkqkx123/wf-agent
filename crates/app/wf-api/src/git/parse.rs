@@ -781,10 +781,6 @@ mod tests {
                 "abc123{LOG_SEP}def456{LOG_SEP}Alice{LOG_SEP}a@x{LOG_SEP}1700000000{LOG_SEP}Alice{LOG_SEP}a@x{LOG_SEP}1700000500{LOG_SEP}subj{LOG_SEP}body{LOG_SEP}{refs}{LOG_END}"
             )
         };
-        let local: HashSet<String> = ["main", "preview/demo"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
         let remote: HashSet<String> = ["origin/main"].iter().map(|s| s.to_string()).collect();
         let symbolic: HashSet<String> = ["origin/HEAD"].iter().map(|s| s.to_string()).collect();
         let entries = parse_log_entries(

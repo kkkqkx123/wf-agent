@@ -4,6 +4,7 @@
 pub mod agent_loops;
 pub mod approval;
 pub mod assembly;
+pub mod acceptance;
 pub mod builder;
 pub mod composition;
 pub mod definition;

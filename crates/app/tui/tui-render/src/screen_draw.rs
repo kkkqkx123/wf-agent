@@ -138,18 +138,6 @@ fn list_suffix(count: usize, ctx: &ScreenContext) -> String {
     out
 }
 
-/// Window `lines` to `capacity` rows around `scroll`, reporting how many
-/// lines sit below the window.
-fn window_lines(lines: &[String], scroll: usize, capacity: usize) -> (&[String], usize) {
-    if capacity == 0 || lines.is_empty() {
-        return (&[], lines.len());
-    }
-    let max_scroll = lines.len().saturating_sub(capacity);
-    let start = scroll.min(max_scroll);
-    let end = (start + capacity).min(lines.len());
-    (&lines[start..end], lines.len().saturating_sub(end))
-}
-
 /// Detail pane shared by the executions and workflow screens.
 fn draw_detail_pane(
     frame: &mut Frame,

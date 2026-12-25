@@ -20,6 +20,9 @@ pub enum AssemblyFlavor {
     Standard,
     /// Standard assembly followed by an explicit human interaction node.
     Review,
+    /// Design agent loop, human confirmation gate, execute agent loop and
+    /// a script acceptance node, with rework/redesign conditional edges.
+    DevWorkflow,
 }
 
 impl AssemblyFlavor {
@@ -28,6 +31,7 @@ impl AssemblyFlavor {
         match self {
             Self::Standard => "standard",
             Self::Review => "review",
+            Self::DevWorkflow => "dev-workflow",
         }
     }
 
@@ -37,13 +41,14 @@ impl AssemblyFlavor {
         match raw.trim().to_ascii_lowercase().as_str() {
             "standard" => Some(Self::Standard),
             "review" => Some(Self::Review),
+            "dev-workflow" => Some(Self::DevWorkflow),
             _ => None,
         }
     }
 
     /// Every flavour, for listings.
     pub fn all() -> &'static [AssemblyFlavor] {
-        &[Self::Standard, Self::Review]
+        &[Self::Standard, Self::Review, Self::DevWorkflow]
     }
 
     /// Human description of the composition, so the application layer can
@@ -52,6 +57,11 @@ impl AssemblyFlavor {
         match self {
             Self::Standard => "START -> AGENT_LOOP -> END",
             Self::Review => "START -> AGENT_LOOP -> USER_INTERACTION -> END",
+            Self::DevWorkflow => {
+                "START -> AGENT_LOOP(design) -> USER_INTERACTION -> \
+                 AGENT_LOOP(execute) -> SCRIPT(accept) -> END \
+                 with rework/redesign loop-backs"
+            }
         }
     }
 }
@@ -106,11 +116,26 @@ pub async fn expand_assembly(
     let mut graph = match flavor {
         AssemblyFlavor::Standard => wf_workflow::prebuilt_agent_graph("agent"),
         AssemblyFlavor::Review => wf_workflow::prebuilt_agent_with_review_graph(),
+        AssemblyFlavor::DevWorkflow => wf_workflow::prebuilt_dev_workflow_graph(),
     };
     let profile_id = default_profile_id(ctx);
     for node in graph.nodes.iter_mut() {
-        if node.node_type == "AGENT_LOOP" {
-            node.inner = agent_node_payload(&profile_id);
+        match node.node_type.as_str() {
+            "AGENT_LOOP" => {
+                let role = match node.id.as_str() {
+                    "design" => Some("design"),
+                    "execute" => Some("execute"),
+                    _ => None,
+                };
+                node.inner = match role {
+                    Some(role) => dev_agent_node_payload(&profile_id, role),
+                    None => agent_node_payload(&profile_id),
+                };
+            }
+            "SCRIPT" if node.id == "accept" => {
+                node.inner = acceptance_node_payload();
+            }
+            _ => {}
         }
     }
     let display_name = name
@@ -120,6 +145,7 @@ pub async fn expand_assembly(
         .unwrap_or_else(|| match flavor {
             AssemblyFlavor::Standard => "Standard agent assembly".to_string(),
             AssemblyFlavor::Review => "Review agent assembly".to_string(),
+            AssemblyFlavor::DevWorkflow => "Design-execute-accept assembly".to_string(),
         });
     let id = workflow_id
         .map(str::trim)
@@ -200,6 +226,42 @@ fn agent_node_payload(profile_id: &str) -> serde_json::Value {
                 "max_iterations": wf_agent::constants::DEFAULT_MAX_ITERATIONS,
             },
         },
+    })
+}
+
+/// Agent node payload for the dev workflow assembly. The design and
+/// execute loops share the default loop settings but carry distinct
+/// inline ids so a stored definition can target either one by name.
+fn dev_agent_node_payload(profile_id: &str, role: &str) -> serde_json::Value {
+    let mut payload = agent_node_payload(profile_id);
+    let definition = payload
+        .get_mut("inline_definition")
+        .and_then(|value| value.as_object_mut())
+        .expect("agent payload keeps an inline object");
+    definition.insert(
+        "id".to_string(),
+        serde_json::Value::String(format!("prebuilt-dev-{role}")),
+    );
+    definition.insert(
+        "name".to_string(),
+        serde_json::Value::String(format!("prebuilt-dev-{role}")),
+    );
+    definition.insert(
+        "description".to_string(),
+        serde_json::Value::String(match role {
+            "design" => "Design loop of the dev workflow assembly".to_string(),
+            _ => "Execute loop of the dev workflow assembly".to_string(),
+        }),
+    );
+    payload
+}
+
+/// Acceptance script node payload for the dev workflow assembly: the
+/// node id binds it to the acceptance gate runner; gates and review
+/// semantics stay in the application layer (acceptance module).
+fn acceptance_node_payload() -> serde_json::Value {
+    serde_json::json!({
+        "script_id": "prebuilt-dev-acceptance",
     })
 }
 
@@ -309,6 +371,37 @@ mod tests {
         // The stored graph is editable like any other: adding a node and
         // saving goes through the ordinary path.
         assert_eq!(stored.nodes.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn dev_workflow_expands_with_distinct_roles_and_loop_backs() {
+        let ctx = make_ctx();
+        let definition = expand_assembly(&ctx, AssemblyFlavor::DevWorkflow, None, Some("wf-dev"))
+            .await
+            .expect("dev expansion succeeds");
+        assert_eq!(definition.nodes.len(), 6);
+        let agent_ids = definition
+            .nodes
+            .iter()
+            .filter(|node| node.node_type == wf_types::node::StaticNodeType::AgentLoop)
+            .map(|node| node.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(agent_ids, vec!["design".to_string(), "execute".to_string()]);
+        let design = definition
+            .nodes
+            .iter()
+            .find(|node| node.id == "design")
+            .expect("design node present");
+        let payload = design.config.as_ref().and_then(|config| {
+            config["inline_definition"]["id"].as_str()
+        });
+        assert_eq!(payload, Some("prebuilt-dev-design"));
+        let loop_backs = definition
+            .edges
+            .iter()
+            .filter(|edge| edge.r#type == wf_types::workflow::EdgeType::Conditional)
+            .count();
+        assert_eq!(loop_backs, 2);
     }
 
     #[tokio::test]

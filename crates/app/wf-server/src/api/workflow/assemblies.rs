@@ -33,7 +33,7 @@ pub(crate) struct AssemblyFlavorDoc {
 /// Assembly request. `preview` expands and validates without storing.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub(crate) struct AssembleWorkflowBody {
-    /// `standard` or `review`.
+    /// `standard`, `review` or `dev-workflow`.
     pub(crate) flavor: String,
     /// Display name of the new workflow; the flavour label applies when
     /// absent.
@@ -177,7 +177,7 @@ mod tests {
             .unwrap();
         assert_eq!(flavors.status(), axum::http::StatusCode::OK);
         let value = body_json(flavors).await;
-        assert_eq!(value["data"].as_array().unwrap().len(), 2);
+        assert_eq!(value["data"].as_array().unwrap().len(), 3);
 
         let preview = crate::router::api_router(ctx.clone())
             .oneshot(

@@ -18,11 +18,11 @@
 | S2 MCP 目录指纹钉扎、漂移冻结、重复名拒绝 | 已完成 | P0-2；注册表会话 pin + 漂移整服冻结 + 重复名整表拒绝 + 配置期望指纹，注册表单测覆盖三组判定 |
 | S3 传输层 IP 级 SSRF 地板 | 已完成 | P0-3；解析器过滤域名解析结果、分发门与重定向策略查字面 IP、运维允许域即例外名单，回路测试覆盖环回直连与元数据重定向 |
 | S4 MCP 连接面凭据与环境隔离 | 已完成 | P0-4；stdio 子进程环境清空+白名单、header `${VAR}` 引用缺失即失败、URL userinfo 拒绝，单测覆盖三项 |
-| S5 会话污点标签与外发升格 | 待实施 | P1-1 |
-| S6 长期记忆分区与来源标记 | 待实施 | P1-2 |
-| S7 强制层收紧（Landlock 按意图必选、PTY 环境清理、逃生口告警） | 待实施 | P1-3 |
-| S8 否决型 hook 解析失败改 fail-closed | 待实施 | P1-4 |
-| S9 Skill `allowedTools` 改为工具上限语义 | 待实施 | P1-5 |
+| S5 会话污点标签与外发升格 | 已完成 | P1-1；`TaintTracker` 标签/内容上限与去重、文件/shell/MCP 资源读取打标、审批升格 Ask 带来源、canary 四形态外发 Deny、执行释放清理；单测覆盖 `taint::tests`、`approval::tests` 与 `release_managed_backends_for` |
+| S6 长期记忆分区与来源标记 | 已完成 | P1-2；`MemoryBackend` 全签名带 namespace、项目指纹分区（无作用域落 `local`）、来源枚举与时间戳、三工具走上下文快照、`memory_remember` 污点升格；单测 `long_term_memory_is_partitioned_by_project_with_source` 等。关闭记录：`wf-rag` namespace 来自文档 payload、检索端不校验主体，多租户归属检查另立任务 |
+| S7 强制层收紧（Landlock 按意图必选、PTY 环境清理、逃生口告警） | 已完成 | P1-3；`enforcement_for_policy` 按路径四桶判定 Required/BestEffort、PTY `env_clear` + 共享最小环境白名单 + 会话 overlay、启动期 Disabled 逃生口一次性 warn（`Lenient` 不告警）；单测 `enforcement_follows_declared_path_intent`、`test_pty_environment_is_cleared`、`escape_hatches_cover_disabled_modes_only`。`skip_gate_check` 属执行级配置，由执行期 runtime 告警覆盖 |
+| S8 否决型 hook 解析失败改 fail-closed | 已完成 | P1-4；fire 单点分流：门控点（含压缩信号）缺失 handler → Veto 并写明 handler 与 hook 点，观察型保持 Continue；单测 `unresolvable_handler_at_gate_point_vetoes`、`unresolvable_handler_at_workflow_gate_vetoes`、`unresolvable_handler_is_reported_not_fatal` |
+| S9 Skill `allowedTools` 改为工具上限语义 | 已完成 | P1-5；声明集作为执行级工具上限经曝光层裁剪（唯一豁免 `skill`，空集无工具、多技能并集、None 不设限），会话释放清除，冻结快照同步受上限裁剪，文档与注释改为上限语义；单测 `skill_tool_cap_unions_declarations_and_clears`、`skill_cap_narrows_frozen_snapshot_exposure`、`unified_release_clears_execution_security_state` |
 | S10 安全测试夹具（schema、oracle、假 MCP 服务器、quick 试点） | 待实施 | 全项回归面 |
 | S11 P2 收尾（落盘脱敏 v1、描述不可见字符剥离、保护清单补充、服务端小项） | 待实施 | P2 |
 

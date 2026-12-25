@@ -264,6 +264,7 @@ impl Stream for ExecutionEventStream {
                             &ctx, &id,
                         )
                         .await;
+                        ctx.release_managed_backends_for(&id).await;
                     });
                 }
             }

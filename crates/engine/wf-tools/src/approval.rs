@@ -232,10 +232,19 @@ impl ToolApprovalCoordinator {
         // Taint escalation: after this execution read a sensitive source,
         // an auto-approved outward call (Network / Mcp / Execute) or a
         // long-term memory write must be confirmed by a human who can see
-        // the provenance labels. Denials stay terminal; Write (other than
-        // memory_remember), ReadOnly and Interaction are unaffected, so
-        // the normal read-sensitive-then-edit flow keeps working.
-        if matches!(decision, ApprovalDecision::Approve) && !tool.taint_sources.is_empty() {
+        // the provenance labels. The request snapshot is authoritative when
+        // present; an attributed execution without a snapshot still consults
+        // the live tracker so no approval path bypasses the escalation.
+        // Denials stay terminal; Write (other than memory_remember),
+        // ReadOnly and Interaction are unaffected, so the normal
+        // read-sensitive-then-edit flow keeps working.
+        let tainted = !tool.taint_sources.is_empty()
+            || tool
+                .execution_id
+                .as_deref()
+                .and_then(crate::approval::taint::existing_taint)
+                .is_some_and(|tracker| tracker.is_tainted());
+        if matches!(decision, ApprovalDecision::Approve) && tainted {
             let outward = matches!(
                 risk_level,
                 Some(ToolRiskLevel::Network)

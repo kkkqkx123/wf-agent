@@ -785,8 +785,12 @@ impl ApiContext {
     /// execution. Never fails: a missing driver is a no-op, and release
     /// errors only update the shared readiness for leak debugging. Both
     /// backends go through the managed-backend lifecycle surface so every
-    /// host-side release path shares one shape and one call site.
+    /// host-side release path shares one shape and one call site. The same
+    /// terminal boundary drops the execution-scoped security state (taint
+    /// labels and skill tool caps), matching the grant-memory lifetime.
     pub async fn release_managed_backends_for(&self, execution_id: &str) {
+        wf_tools::approval::clear_taint_for_execution(execution_id);
+        wf_tools::clear_skill_tool_cap(execution_id);
         self.release_computer_for(execution_id).await;
         self.release_browser_for(execution_id).await;
     }
@@ -1310,6 +1314,22 @@ mod tests {
             Arc::new(ResourceRegistries::new()),
         );
         ctx.release_managed_backends_for("exec-none").await;
+    }
+
+    #[tokio::test]
+    async fn unified_release_clears_execution_security_state() {
+        let ctx = ApiContext::new(
+            StorageContext::new_memory(),
+            Arc::new(ResourceRegistries::new()),
+        );
+        let execution_id = format!("release-sec-{}", wf_common::generate_id());
+        wf_tools::approval::taint_for_execution(&execution_id).mark("read_file", ".env");
+        wf_tools::record_skill_tool_cap(&execution_id, Some(&["read_file".to_string()]));
+
+        ctx.release_managed_backends_for(&execution_id).await;
+
+        assert!(wf_tools::approval::existing_taint(&execution_id).is_none());
+        assert!(wf_tools::skill_tool_cap(&execution_id).is_none());
     }
 
     #[test]

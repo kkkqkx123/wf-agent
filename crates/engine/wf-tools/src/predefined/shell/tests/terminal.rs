@@ -79,6 +79,47 @@ async fn test_shell_resize_pipe_session_errors() {
 }
 
 #[tokio::test]
+async fn test_pty_environment_is_cleared() {
+    std::env::set_var("WF_PTY_TEST_SECRET_LEAK", "top-secret");
+    let registry = shell_registry(&ShellToolConfig::default());
+    let ctx = ToolExecutionContext::new("exec-pty-env".into());
+    let options = make_options();
+    let params = serde_json::json!({
+        "command": "printf 'leak=%s overlay=%s\\n' \"${WF_PTY_TEST_SECRET_LEAK:-none}\" \"${WF_TEST_OVERLAY:-none}\"",
+        "interactive": true,
+        "env": { "WF_TEST_OVERLAY": "overlay-value" },
+    });
+    let backend = registry
+        .execute_tool("backend_shell", &params, &options, &ctx)
+        .await
+        .unwrap();
+    let result = backend.result.unwrap();
+    assert_eq!(result["mode"], serde_json::json!("pty"));
+    let session_id = result
+        .get("session_id")
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap();
+    let output = wait_for_output(&registry, &session_id, &ctx, "overlay=").await;
+    assert!(
+        output.contains("leak=none"),
+        "parent secret leaked into PTY: {output}"
+    );
+    assert!(
+        output.contains("overlay=overlay-value"),
+        "explicit overlay must survive PTY env clearing: {output}"
+    );
+    let _ = registry
+        .execute_tool(
+            "shell_kill",
+            &serde_json::json!({ "session_id": session_id }),
+            &options,
+            &ctx,
+        )
+        .await;
+    std::env::remove_var("WF_PTY_TEST_SECRET_LEAK");
+}
+
+#[tokio::test]
 async fn test_pty_interactive_read_roundtrip() {
     let registry = shell_registry(&ShellToolConfig::default());
     let ctx = ToolExecutionContext::new("exec-pty-read".into());

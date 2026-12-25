@@ -52,6 +52,29 @@ fn drift_note_text() -> String {
         .to_string()
 }
 
+/// Filter a frozen exposure through an active skill tool cap: only the
+/// declared tools and the always-exempt `skill` tool survive, matching the
+/// live resolution path. The `general` proxy follows the same rule as live
+/// resolution and disappears when no capped-in discoverable tool remains.
+fn retain_under_skill_cap(
+    resolution: &mut wf_tools::tool_exposure::ExposureResolution,
+    cap: &std::collections::HashSet<String>,
+) {
+    let keep = |tool: &wf_types::tool::Tool| {
+        tool.name == wf_tools::SKILL_TOOL_NAME || cap.contains(&tool.name)
+    };
+    resolution.visible.retain(keep);
+    resolution.discoverable.retain(keep);
+    resolution.gated.retain(keep);
+    resolution.hidden.retain(keep);
+    if resolution.discoverable.is_empty() {
+        resolution.general_enabled = false;
+        resolution
+            .visible
+            .retain(|tool| tool.name != wf_tools::GENERAL_TOOL_NAME);
+    }
+}
+
 /// Append the volatile dynamic-context tail rendered for this request.
 /// The message lives only on the request clone; stored history keeps no
 /// volatile tail.
@@ -186,13 +209,20 @@ pub async fn build_agent_request(
     if let Some(snapshot) = entity.tool_snapshot() {
         let diff = crate::tool_snapshot::diff_snapshot(&snapshot, &exposure);
         if !diff.is_empty() {
-            frozen_exposure = Some(wf_tools::tool_exposure::ExposureResolution {
+            let mut frozen = wf_tools::tool_exposure::ExposureResolution {
                 visible: snapshot.visible.clone(),
                 discoverable: snapshot.discoverable.clone(),
                 gated: snapshot.gated.clone(),
                 hidden: snapshot.hidden.clone(),
                 general_enabled: snapshot.general_enabled,
-            });
+            };
+            // A skill loaded mid-run narrows the tool set immediately; the
+            // loop-entry snapshot predates that load, so replaying it
+            // unfiltered would widen the schema back past the cap.
+            if let Some(cap) = skill_cap.as_ref() {
+                retain_under_skill_cap(&mut frozen, cap);
+            }
+            frozen_exposure = Some(frozen);
             if let Some(text) = crate::tool_snapshot::render_tool_change_text(&diff, &[], &[]) {
                 messages.push(wf_execution_shared::agent_prompt::tool_change_message(
                     format!("{text}\nDrift is pending adoption at the next loop boundary."),
@@ -487,5 +517,49 @@ mod tests {
             .expect("request must build");
         let text = system_text(&request);
         assert!(text.contains("custom block"), "custom block used: {text}");
+    }
+
+    #[tokio::test]
+    async fn skill_cap_narrows_frozen_snapshot_exposure() {
+        let id = format!("skill-cap-request-{}", wf_common::generate_id());
+        let names = vec![
+            "read_file".to_string(),
+            "execute_command".to_string(),
+            "skill".to_string(),
+        ];
+        let entity = AgentLoopEntity::new(wf_types::Id::from(id.clone()))
+            .with_model("mock".to_string())
+            .with_available_tool_names(names.clone())
+            .with_initial_tool_names(names.clone());
+        let registry = ToolRegistry::new();
+        for name in &names {
+            registry.register_tool(make_tool(name, name));
+        }
+        let full = wf_tools::resolve_tool_exposure(ExposureInput {
+            registry: &registry,
+            available: wf_tools::AvailablePool::from_option(Some(names.as_slice())),
+            initial_names: &names,
+            discoverable_names: &[],
+            hidden_names: &[],
+            enable_general_tool: Some(false),
+            activated_tools: &Default::default(),
+            exposure_overrides: &Default::default(),
+            tool_cap: None,
+        });
+        entity.set_tool_snapshot(crate::tool_snapshot::ToolSnapshot::from_resolution(&full));
+        wf_tools::record_skill_tool_cap(&id, Some(&["read_file".to_string()]));
+
+        let request = build_agent_request(&entity, &registry, false, None, None)
+            .await
+            .expect("request must build");
+        let names: Vec<String> = request
+            .tools
+            .as_ref()
+            .expect("tools present")
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert_eq!(names, vec!["read_file".to_string(), "skill".to_string()]);
+        wf_tools::clear_skill_tool_cap(&id);
     }
 }

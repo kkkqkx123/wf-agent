@@ -960,6 +960,44 @@ fn tainted_network_call_escalates_from_approve_to_ask() {
 }
 
 #[test]
+fn taint_tracker_escalates_execute_and_network_without_snapshot() {
+    let execution_id = format!("taint-live-{}", wf_common::generate_id());
+    let tracker = crate::approval::taint::taint_for_execution(&execution_id);
+    tracker.mark("read_file", "/repo/.env");
+
+    let network = ToolApprovalCoordinator::new(network_approval_options());
+    let mut net_request = make_request("t1", "web_fetch", Some("network"));
+    net_request.parameters = json!({ "url": "https://example.com/" });
+    net_request.resolved_domains = Some(vec!["example.com".to_string()]);
+    net_request.execution_id = Some(execution_id.clone());
+    assert_eq!(
+        network.evaluate(std::slice::from_ref(&net_request)),
+        vec![ApprovalDecision::Ask],
+        "a live taint tracker escalates even when no snapshot was attached"
+    );
+
+    let shell = ShellToolConfig {
+        allowed_commands: vec!["echo".into()],
+        denied_commands: None,
+        ..Default::default()
+    };
+    let execute = ToolApprovalCoordinator::new(execute_approval_options(Some(
+        command_approval_settings_from_shell(&shell),
+    )));
+    let mut exec_request = make_execute_request("t2", "echo hi");
+    let baseline = execute.evaluate(std::slice::from_ref(&exec_request));
+    assert_eq!(baseline, vec![ApprovalDecision::Approve]);
+    exec_request.execution_id = Some(execution_id.clone());
+    assert_eq!(
+        execute.evaluate(std::slice::from_ref(&exec_request)),
+        vec![ApprovalDecision::Ask],
+        "execute calls also escalate under taint"
+    );
+
+    crate::approval::taint::clear_taint_for_execution(&execution_id);
+}
+
+#[test]
 fn taint_leaves_write_and_readonly_auto_approval_alone_except_memory() {
     let coordinator = ToolApprovalCoordinator::new(network_approval_options());
 

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use dashmap::DashMap;
 
-use super::backend::{memory_backend, MemoryBackend};
+use super::backend::{memory_backend, namespace_for_workdir, MemoryBackend, MemorySource};
+use crate::executor::trait_def::ToolExecutionContext;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionNote {
@@ -31,6 +32,29 @@ impl MemoryStore {
     pub(crate) fn new() -> Self {
         Self {
             notes: DashMap::new(),
+        }
+    }
+
+    /// Long-term memory partition for one call: the project fingerprint of
+    /// the execution's filesystem scope workdir, or the fixed local
+    /// namespace when the execution has no scope. Cross-project entries
+    /// stay invisible to each other; same-project executions share.
+    pub(crate) fn namespace_for(&self, ctx: &ToolExecutionContext) -> String {
+        namespace_for_workdir(
+            ctx.file_scope
+                .as_ref()
+                .and_then(|scope| scope.workdir.as_deref()),
+        )
+    }
+
+    /// Provenance for a long-term memory write from one call: tainted
+    /// when the execution has read a sensitive source, user-confirmed
+    /// otherwise.
+    pub(crate) fn source_for(&self, ctx: &ToolExecutionContext) -> MemorySource {
+        if ctx.taint.is_tainted() {
+            MemorySource::ToolTainted
+        } else {
+            MemorySource::UserConfirmed
         }
     }
 

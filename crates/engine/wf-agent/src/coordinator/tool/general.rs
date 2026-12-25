@@ -74,6 +74,7 @@ impl GeneralToolContext {
             let state = self.entity.state.read().await;
             state.tool_discovery().activated_tools.clone()
         };
+        let skill_cap = wf_tools::skill_tool_cap(&self.entity.id().to_string());
         let resolution = wf_tools::resolve_tool_exposure(wf_tools::ExposureInput {
             registry: self.ctx.registry.as_ref(),
             available: self.entity.available_pool(),
@@ -83,6 +84,7 @@ impl GeneralToolContext {
             enable_general_tool: self.entity.enable_general_tool(),
             activated_tools: &activated_tools,
             exposure_overrides: &self.entity.exposure_overrides().iter().cloned().collect(),
+            tool_cap: skill_cap.as_ref(),
         });
         if resolution.hidden.iter().any(|t| t.name == tool_name) {
             return Err(format!(

@@ -1139,7 +1139,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn static_missing_handler_fails_open() {
+    async fn static_missing_handler_vetoes_at_gate() {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let registry = dispatch_registry(calls.clone());
         let bus = EventBus::new(16);
@@ -1161,12 +1161,17 @@ mod tests {
             &defs,
         )
         .await;
-        assert_eq!(
-            outcome,
-            CompressionSignalOutcome::Taken,
-            "unresolvable static handlers fail open at the gate"
-        );
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The compression signal is a gate point: an unresolvable named
+        // handler vetoes fail-closed instead of waving the takeover
+        // through on a configuration gap.
+        match outcome {
+            CompressionSignalOutcome::Vetoed { reason } => {
+                assert!(reason.contains("not-registered"), "reason: {reason}");
+            }
+            other => panic!("expected vetoed compression, got {other:?}"),
+        }
+        // The veto cancels before the takeover handler runs.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

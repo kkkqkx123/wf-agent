@@ -13,8 +13,11 @@
 //!
 //! When a sandbox policy is attached, the shell runs through the shared
 //! `wf-sandbox` execution gateway instead: the inherited environment is
-//! cleared (minimal PATH/HOME/TMPDIR restored) before the explicit `env`
-//! overlay is applied, so host secrets do not leak into the child.
+//! cleared (shared minimal whitelist restored) before the explicit `env`
+//! overlay is applied, so host secrets do not leak into the child. PTY
+//! sessions have no sandbox gateway, so they clear the inherited
+//! environment the same way and rebuild the minimal whitelist (plus
+//! TERM) before the session overlay.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -33,6 +36,17 @@ use crate::shell_detector::{default_shell_detector, resolve_shell_command, Shell
 /// How long a graceful kill waits after SIGTERM before forcing SIGKILL for
 /// one-shot commands.
 const DEFAULT_GRACEFUL_KILL_TIMEOUT_MS: u64 = 5000;
+
+/// Landlock enforcement required by a policy's declared path intent: any
+/// non-empty derived path bucket means the operator configured path
+/// restrictions, so kernel enforcement is required and spawn fails
+/// closed when Landlock is unavailable. An empty derivation keeps
+/// best-effort: only the seccomp class-level gate was ever configured,
+/// and demanding Landlock on old kernels would break every command for
+/// no path-level gain. Pure function of the policy.
+pub(crate) fn landlock_enforcement_for_policy(policy: &SandboxPolicy) -> LandlockEnforcement {
+    cmd::enforcement_for_policy(policy)
+}
 
 /// Build a configured shell invocation without spawning: resolved shell
 /// program, command arguments, working directory and process-group setup.
@@ -65,7 +79,7 @@ pub fn build_shell_command(
             policy,
             &ApplyOptions {
                 clear_env: true,
-                enforcement: LandlockEnforcement::BestEffort,
+                enforcement: landlock_enforcement_for_policy(policy),
                 cwd: cwd.map(|p| p.to_path_buf()),
             },
         )
@@ -247,6 +261,17 @@ pub(crate) fn spawn_pty_backend(
     if let Some(dir) = cwd {
         cmd.cwd(dir);
     }
+    // A PTY session inherits the full parent environment through the
+    // command builder's base env; clear it and rebuild the shared
+    // minimal environment (plus TERM, without which interactive line
+    // editing degrades), then overlay the session's explicit env.
+    cmd.env_clear();
+    for (key, value) in wf_sandbox::cmd::minimal_env_entries() {
+        cmd.env(key, value);
+    }
+    if let Ok(term) = std::env::var("TERM") {
+        cmd.env("TERM", term);
+    }
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -274,6 +299,58 @@ mod tests {
     fn echo_policy() -> Option<SandboxPolicy> {
         // Default strict policy so sandboxed tests exercise the gateway.
         Some(wf_sandbox::default_policy::default_sandbox_policy().clone())
+    }
+
+    #[test]
+    fn enforcement_follows_declared_path_intent() {
+        use wf_types::script::sandbox::{FilesystemPolicy, SandboxPolicy};
+        fn policy_with(filesystem: Option<FilesystemPolicy>) -> SandboxPolicy {
+            SandboxPolicy {
+                mode: None,
+                shell: None,
+                python: None,
+                javascript: None,
+                lua: None,
+                filesystem,
+                process: None,
+                network: None,
+                resource: None,
+            }
+        }
+        // No filesystem policy at all: no path intent, best effort.
+        assert_eq!(
+            landlock_enforcement_for_policy(&policy_with(None)),
+            LandlockEnforcement::BestEffort
+        );
+        // Filesystem policy with every bucket empty: still no intent.
+        assert_eq!(
+            landlock_enforcement_for_policy(&policy_with(Some(FilesystemPolicy::default()))),
+            LandlockEnforcement::BestEffort
+        );
+        // Any non-empty bucket is declared path intent: required.
+        for filesystem in [
+            FilesystemPolicy {
+                allowed_read_paths: Some(vec!["/r".to_string()]),
+                ..FilesystemPolicy::default()
+            },
+            FilesystemPolicy {
+                allowed_write_paths: Some(vec!["/w".to_string()]),
+                ..FilesystemPolicy::default()
+            },
+            FilesystemPolicy {
+                allowed_remove_paths: Some(vec!["/d".to_string()]),
+                ..FilesystemPolicy::default()
+            },
+            FilesystemPolicy {
+                allowed_execute_paths: Some(vec!["/x".to_string()]),
+                ..FilesystemPolicy::default()
+            },
+        ] {
+            assert_eq!(
+                landlock_enforcement_for_policy(&policy_with(Some(filesystem))),
+                LandlockEnforcement::Required
+            );
+        }
     }
 
     #[test]

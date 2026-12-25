@@ -385,7 +385,7 @@ impl BuiltinToolHandler for SkillHandler {
     async fn handle(
         &self,
         parameters: &Value,
-        _context: &ToolExecutionContext,
+        context: &ToolExecutionContext,
         resources: &BuiltinHandlerResources,
     ) -> ToolResult<Value> {
         let params: SkillParams = serde_json::from_value(parameters.clone())
@@ -415,11 +415,23 @@ impl BuiltinToolHandler for SkillHandler {
             )));
         }
 
-        let context = SkillLoadContext {
+        let load_context = SkillLoadContext {
             variables: params.args,
+            // No availability list at this call site: the handler has no
+            // registry view, so the declared-set availability check stays
+            // with callers that pass `tools`. The cap recorded below is
+            // enforced independently at exposure resolution, where tools
+            // outside the declared set never become callable.
             tools: None,
         };
-        let content = loader.load_skill_content(&params.skill, Some(&context))?;
+        let content = loader.load_skill_content(&params.skill, Some(&load_context))?;
+        // Upper-bound semantics: a successful load registers the declared
+        // set as this execution's tool cap. Later turns expose only
+        // capped-in tools (plus the skill tool itself).
+        let declared = loader
+            .get_skill(&params.skill)
+            .and_then(|metadata| metadata.allowed_tools);
+        crate::skill::record_skill_tool_cap(&context.execution_id.to_string(), declared.as_deref());
         Ok(Value::String(content))
     }
 }

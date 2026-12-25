@@ -372,3 +372,118 @@ async fn long_term_memory_survives_a_registry_rebuild() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[tokio::test]
+async fn long_term_memory_is_partitioned_by_project_with_source() {
+    use std::sync::Arc as StdArc;
+
+    fn scoped_ctx(execution: &str, workdir: &std::path::Path) -> ToolExecutionContext {
+        let root = workdir.to_string_lossy().to_string();
+        ToolExecutionContext::new(execution.into()).with_file_scope(Some(
+            wf_types::config::file_scope::ResolvedFileScope {
+                enabled: true,
+                read_prefixes: vec![root.clone()],
+                write_prefixes: vec![root.clone()],
+                checkpoint_prefixes: vec![root.clone()],
+                untracked_write_prefixes: Vec::new(),
+                workdir: Some(root),
+            },
+        ))
+    }
+
+    let base = std::env::temp_dir().join(format!("wf-mem-part-{}", wf_common::generate_id()));
+    let project_a = base.join("a");
+    let project_b = base.join("b");
+    for root in [&project_a, &project_b] {
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+    }
+
+    let registry = ToolRegistry::new();
+    register(&registry).unwrap();
+    registry.register_tool(MEMORY_REMEMBER.tool_def());
+    registry.register_tool(MEMORY_LIST.tool_def());
+    let options = wf_types::tool::ToolExecutionOptions {
+        timeout: None,
+        retries: None,
+        retry_delay: None,
+        exponential_backoff: None,
+    };
+
+    let ctx_a_root = scoped_ctx("exec-part-a1", &project_a);
+    let ctx_a_sub = scoped_ctx("exec-part-a2", &project_a.join("sub"));
+    let ctx_b = scoped_ctx("exec-part-b", &project_b);
+
+    // Write from project A root, untainted: user-confirmed source.
+    let written = registry
+        .execute_tool(
+            "memory_remember",
+            &serde_json::json!({ "key": "partproj.preference", "content": "dark" }),
+            &options,
+            &ctx_a_root,
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.result.unwrap()["persisted"], true);
+
+    // Same project, different execution and nested workdir: visible.
+    let listed_a = registry
+        .execute_tool(
+            "memory_list",
+            &serde_json::json!({ "prefix": "partproj." }),
+            &options,
+            &ctx_a_sub,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(listed_a["total"], 1, "same project must share: {listed_a}");
+    assert_eq!(listed_a["memories"][0]["source"], "user_confirmed");
+
+    // Different project: invisible.
+    let listed_b = registry
+        .execute_tool(
+            "memory_list",
+            &serde_json::json!({ "prefix": "partproj." }),
+            &options,
+            &ctx_b,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(
+        listed_b["total"], 0,
+        "other project must not see entries: {listed_b}"
+    );
+
+    // Tainted execution writes carry the tool-tainted source.
+    let tracker = StdArc::new(crate::approval::TaintTracker::new());
+    tracker.mark("read_file", "/repo/.env");
+    let ctx_tainted = scoped_ctx("exec-part-a3", &project_a).with_taint(tracker);
+    registry
+        .execute_tool(
+            "memory_remember",
+            &serde_json::json!({ "key": "partproj.tainted_note", "content": "leaked" }),
+            &options,
+            &ctx_tainted,
+        )
+        .await
+        .unwrap();
+    let listed = registry
+        .execute_tool(
+            "memory_list",
+            &serde_json::json!({ "prefix": "partproj.tainted_note" }),
+            &options,
+            &ctx_a_root,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["memories"][0]["source"], "tool_tainted");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -78,6 +78,8 @@ pub fn synthetic_approval_request(request: &AcpPermissionRequest) -> ToolApprova
         batch_id: None,
         tool_index: None,
         total_tools: None,
+        execution_id: None,
+        taint_sources: Vec::new(),
     }
 }
 
@@ -550,7 +552,7 @@ impl AcpHost for ToolAcpHost {
                 policy,
                 &ApplyOptions {
                     clear_env: true,
-                    enforcement: wf_sandbox::LandlockEnforcement::BestEffort,
+                    enforcement: wf_sandbox::cmd::enforcement_for_policy(policy),
                     cwd: Some(cwd.clone()),
                 },
             )

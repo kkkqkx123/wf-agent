@@ -66,6 +66,8 @@ impl ToolApprovalHandler for InteractionApprovalHandler {
             batch_id: request.batch_id.clone(),
             tool_index: request.tool_index,
             total_tools: request.total_tools,
+            execution_id: Some(self.execution_id.clone()),
+            taint_sources: wf_tools::approval::taint_sources_for_execution(&self.execution_id),
         };
         match request_user_approval_in(&self.flow, &self.execution_id, &request_data).await {
             Ok((_interaction_id, response)) => {

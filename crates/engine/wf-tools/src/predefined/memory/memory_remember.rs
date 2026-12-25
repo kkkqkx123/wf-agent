@@ -6,7 +6,10 @@ use std::sync::Arc;
 use wf_types::tool::{ToolRiskLevel, ToolType};
 
 use crate::error::{ToolError, ToolResult};
+use crate::executor::trait_def::ToolExecutionContext;
 use crate::executor::StatefulInstance;
+use crate::predefined::memory::backend::MemorySource;
+use crate::predefined::memory::backend::LOCAL_NAMESPACE;
 use crate::predefined::memory::store::MemoryStore;
 use crate::predefined::schema::{ToolDefinition, ToolParameter};
 use crate::registry::ToolRegistry;
@@ -48,6 +51,22 @@ struct MemoryRememberInstance {
 
 impl StatefulInstance for MemoryRememberInstance {
     fn execute(&self, params: &Value) -> ToolResult<Value> {
+        self.run(params, LOCAL_NAMESPACE, MemorySource::UserConfirmed)
+    }
+
+    fn execute_with_context(
+        &self,
+        params: &Value,
+        ctx: &ToolExecutionContext,
+    ) -> ToolResult<Value> {
+        let namespace = self.store.namespace_for(ctx);
+        let source = self.store.source_for(ctx);
+        self.run(params, &namespace, source)
+    }
+}
+
+impl MemoryRememberInstance {
+    fn run(&self, params: &Value, namespace: &str, source: MemorySource) -> ToolResult<Value> {
         let key = params
             .get("key")
             .and_then(|v| v.as_str())
@@ -64,7 +83,10 @@ impl StatefulInstance for MemoryRememberInstance {
                 ToolError::ValidationFailed("Missing or invalid 'content' parameter".into())
             })?;
 
-        let persisted = self.store.memory().put(&key, Value::String(content.into()));
+        let persisted =
+            self.store
+                .memory()
+                .put(namespace, &key, Value::String(content.into()), source);
         Ok(serde_json::json!({ "remembered": true, "key": key, "persisted": persisted }))
     }
 }

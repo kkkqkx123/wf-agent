@@ -18,8 +18,8 @@ pub mod session_note;
 pub mod store;
 
 pub use backend::{
-    install_memory_backend, memory_backend, FileMemoryBackend, InMemoryBackend, MemoryBackend,
-    MEMORY_FILE_ENV,
+    install_memory_backend, memory_backend, namespace_for_workdir, FileMemoryBackend,
+    InMemoryBackend, MemoryBackend, MemoryEntry, MemorySource, LOCAL_NAMESPACE, MEMORY_FILE_ENV,
 };
 pub use list_categories::LIST_CATEGORIES;
 pub use memory_forget::MEMORY_FORGET;

@@ -356,19 +356,10 @@ impl RmcpClient {
 /// Parent-environment keys a stdio MCP child may keep. Everything else
 /// is dropped: the child is a third-party process and must not inherit
 /// host credentials (API keys, cloud tokens, proxy secrets) by default.
-/// Operator-declared `env` entries overlay this list.
-const STDIO_ENV_KEEP: &[&str] = &[
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "SystemRoot",
-    "PATHEXT",
-];
+/// Operator-declared `env` entries overlay this list. The list itself is
+/// the shared minimal-environment whitelist owned by the sandbox gateway
+/// so stdio children, sandboxed commands and PTY sessions cannot drift.
+const STDIO_ENV_KEEP: &[&str] = wf_sandbox::cmd::MINIMAL_ENV_KEEP;
 
 /// Build a tokio command for a stdio server, applying args / cwd / env.
 ///
@@ -452,9 +443,8 @@ fn expand_env_refs(value: &str) -> Result<String, String> {
 /// Reject a streamable-HTTP server URL carrying inline userinfo: secrets
 /// belong in headers via `${VAR}` references, not in persisted URLs.
 fn reject_url_userinfo(url: &str) -> ToolResult<()> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| {
-        ToolError::TransportError("invalid MCP server URL".to_string())
-    })?;
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| ToolError::TransportError("invalid MCP server URL".to_string()))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(ToolError::TransportError(
             "MCP server URL must not embed credentials; use a header with a ${VAR} reference instead"
@@ -670,7 +660,10 @@ mod tests {
             expand_env_refs("Bearer ${WF_AGENT_TEST_TOKEN}").expect("expands"),
             "Bearer s3cr3t"
         );
-        assert_eq!(expand_env_refs("plain value").expect("plain"), "plain value");
+        assert_eq!(
+            expand_env_refs("plain value").expect("plain"),
+            "plain value"
+        );
         assert_eq!(expand_env_refs("cost $5").expect("bare dollar"), "cost $5");
         let missing = expand_env_refs("Bearer ${WF_AGENT_TEST_MISSING_9Z}")
             .expect_err("missing var must fail");
@@ -715,7 +708,9 @@ mod tests {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         assert!(
-            !explicit.iter().any(|kv| kv.starts_with("WF_AGENT_PARENT_SECRET")),
+            !explicit
+                .iter()
+                .any(|kv| kv.starts_with("WF_AGENT_PARENT_SECRET")),
             "parent secret must not be an explicit child env: {explicit:?}"
         );
         assert!(
@@ -753,6 +748,9 @@ mod tests {
             no_proxy: None,
         };
         let err = build_http_client(&config, None).expect_err("missing env var must fail");
-        assert!(err.to_string().contains("WF_AGENT_TEST_MISSING_9Z"), "{err}");
+        assert!(
+            err.to_string().contains("WF_AGENT_TEST_MISSING_9Z"),
+            "{err}"
+        );
     }
 }

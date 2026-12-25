@@ -18,6 +18,12 @@
 //! 3. discoverable config list → `Discoverable` (metadata-only)
 //! 4. tool metadata exposure (default `Direct`)
 //!
+//! Above all of these sits the per-execution skill tool cap: when a
+//! loaded skill declared `allowedTools`, tools outside the declared set
+//! are dropped from every bucket before layering (the `skill` tool
+//! itself is exempt so further skills stay loadable). The cap is an
+//! input, not registry state, so this function stays pure.
+//!
 //! The `general` tool is appended to the visible set when the discoverable
 //! list is non-empty and not explicitly disabled; it is exempt from the
 //! whitelist (assembly-layer injection, like `skill`).
@@ -28,6 +34,11 @@ use wf_types::tool::{Tool, ToolExposure};
 
 use crate::general::GENERAL_TOOL_NAME;
 use crate::registry::ToolRegistry;
+
+/// Tool exempt from the skill cap: loading a skill only imports text, so
+/// the loader tool itself stays available for chained skill loads while
+/// every effect tool is governed by the declared set.
+pub const SKILL_TOOL_NAME: &str = "skill";
 
 /// Closed-world available pool for one exposure resolution.
 ///
@@ -163,6 +174,11 @@ pub struct ExposureInput<'a> {
     /// Per-tool exposure overrides; stronger than config lists but weaker
     /// than the hidden blocklist.
     pub exposure_overrides: &'a HashMap<String, ToolExposure>,
+    /// Per-execution skill tool cap: the union of `allowedTools` declared
+    /// by skills loaded in this execution. `None` means no skill has
+    /// declared a set (unconstrained); `Some(empty)` caps every tool
+    /// except the skill loader itself.
+    pub tool_cap: Option<&'a HashSet<String>>,
 }
 
 /// The resolved tool buckets for one assembly plus the `general` tool
@@ -210,6 +226,14 @@ pub fn resolve_tool_exposure(input: ExposureInput<'_>) -> ExposureResolution {
         if !input.available.allows(&tool.name) {
             continue;
         }
+        // Skill cap first: a tool outside the declared set never enters
+        // any bucket, so neither the schema nor the runtime gate (which
+        // consumes the same buckets) can reach it this execution.
+        if let Some(cap) = input.tool_cap {
+            if tool.name != SKILL_TOOL_NAME && !cap.contains(&tool.name) {
+                continue;
+            }
+        }
         // The `general` proxy is owned entirely by the injection block
         // below: it never sits in the gated bucket waiting for activation,
         // so the runtime gate and the schema cannot disagree about it.
@@ -244,6 +268,12 @@ pub fn resolve_tool_exposure(input: ExposureInput<'_>) -> ExposureResolution {
     let mut general_enabled = input
         .enable_general_tool
         .unwrap_or(!discoverable.is_empty());
+    // Under a skill cap the proxy survives only while capped-in
+    // discoverable tools remain for it to invoke; its inner calls are
+    // gated by the same post-cap discoverable bucket.
+    if input.tool_cap.is_some() && discoverable.is_empty() {
+        general_enabled = false;
+    }
     if general_enabled
         && matches!(input.available, AvailablePool::Explicit(_))
         && !input.available.allows(GENERAL_TOOL_NAME)
@@ -409,6 +439,7 @@ mod tests {
             enable_general_tool: None,
             activated_tools: activated,
             exposure_overrides: overrides,
+            tool_cap: None,
         }
     }
 
@@ -927,6 +958,65 @@ mod tests {
         assert!(resolution.general_enabled);
         assert_eq!(resolution.discoverable.len(), 1);
         assert!(is_tool_callable(&resolution, "beta_db"));
+    }
+
+    #[test]
+    fn test_skill_cap_limits_visible_and_discoverable() {
+        let registry = registry_with(vec![
+            make_tool("a", "read_file", None),
+            make_tool("b", "execute_command", None),
+            make_tool("s", "skill", None),
+            make_tool("d", "web_search", None),
+            general_tool(),
+        ]);
+        let cap: HashSet<String> = ["read_file".to_string()].into_iter().collect();
+        let overrides = HashMap::new();
+        let activated = HashSet::new();
+        let discoverable = vec!["web_search".to_string()];
+        let mut input = input(
+            &registry,
+            AvailablePool::Unset,
+            &[],
+            &discoverable,
+            &[],
+            &overrides,
+            &activated,
+        );
+        input.tool_cap = Some(&cap);
+        let resolution = resolve_tool_exposure(input);
+        // execute_command is capped out; web_search capped out of discoverable;
+        // skill stays exempt; general proxy dies with the empty discoverable set.
+        assert_eq!(
+            names(&resolution),
+            vec!["read_file".to_string(), "skill".to_string()]
+        );
+        assert!(resolution.discoverable.is_empty());
+        assert!(!resolution.general_enabled);
+        assert!(!is_tool_callable(&resolution, "execute_command"));
+        assert!(is_tool_callable(&resolution, "skill"));
+    }
+
+    #[test]
+    fn test_skill_cap_empty_set_exposes_only_skill_tool() {
+        let registry = registry_with(vec![
+            make_tool("a", "read_file", None),
+            make_tool("s", "skill", None),
+        ]);
+        let cap: HashSet<String> = HashSet::new();
+        let overrides = HashMap::new();
+        let activated = HashSet::new();
+        let mut input = input(
+            &registry,
+            AvailablePool::Unset,
+            &[],
+            &[],
+            &[],
+            &overrides,
+            &activated,
+        );
+        input.tool_cap = Some(&cap);
+        let resolution = resolve_tool_exposure(input);
+        assert_eq!(names(&resolution), vec!["skill".to_string()]);
     }
 
     #[test]

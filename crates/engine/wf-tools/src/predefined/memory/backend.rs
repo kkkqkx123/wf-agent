@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Environment variable naming the memory snapshot file. When set, the tools
@@ -31,19 +32,90 @@ pub const MEMORY_FILE_ENV: &str = "WF_MEMORY_FILE";
 /// Every method is fallible only in the sense of "the backend could not do
 /// it": the tools degrade to an empty or unpersisted result instead of failing
 /// a tool call, because memory is an aid, not a guarantee.
+/// Namespace for executions without a filesystem scope.
+pub const LOCAL_NAMESPACE: &str = "local";
+
+/// Provenance of a long-term memory entry. `UserConfirmed` entries were
+/// written from a conversation with no sensitive-source taint;
+/// `ToolTainted` entries were written while the execution had read a
+/// sensitive source, so the content may derive from that material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySource {
+    UserConfirmed,
+    ToolTainted,
+}
+
+impl MemorySource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MemorySource::UserConfirmed => "user_confirmed",
+            MemorySource::ToolTainted => "tool_tainted",
+        }
+    }
+}
+
+/// One partitioned long-term memory record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryEntry {
+    pub key: String,
+    pub value: Value,
+    pub source: MemorySource,
+    pub updated_at_ms: i64,
+}
+
+/// Partition key for one execution scope: the project fingerprint of the
+/// execution workdir's project root, or [`LOCAL_NAMESPACE`] when the
+/// execution has no scope. Same project, different executions share;
+/// different projects never see each other's entries.
+pub fn namespace_for_workdir(workdir: Option<&str>) -> String {
+    match workdir {
+        Some(workdir) if !workdir.trim().is_empty() => {
+            let root = wf_common::workspace::discover_project_root(Path::new(workdir));
+            wf_common::workspace::project_id_for(&root)
+        }
+        _ => LOCAL_NAMESPACE.to_string(),
+    }
+}
+
 pub trait MemoryBackend: Send + Sync {
-    /// Every stored entry, unordered.
-    fn load_all(&self) -> Vec<(String, Value)>;
-    /// Store one entry. Returns whether the write reached durable storage.
-    fn put(&self, key: &str, value: Value) -> bool;
-    /// Remove one entry. Returns whether the key existed.
-    fn remove(&self, key: &str) -> bool;
+    /// Every stored entry in one namespace, ordered by key.
+    fn load_all(&self, namespace: &str) -> Vec<MemoryEntry>;
+    /// Store one entry in a namespace. Returns whether the write reached
+    /// durable storage.
+    fn put(&self, namespace: &str, key: &str, value: Value, source: MemorySource) -> bool;
+    /// Remove one entry from a namespace. Returns whether the key existed.
+    fn remove(&self, namespace: &str, key: &str) -> bool;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredEntry {
+    value: Value,
+    source: MemorySource,
+    updated_at_ms: i64,
+}
+
+type NamespaceMap = BTreeMap<String, BTreeMap<String, StoredEntry>>;
+
+fn to_entries(namespace: &str, map: &NamespaceMap) -> Vec<MemoryEntry> {
+    match map.get(namespace) {
+        Some(entries) => entries
+            .iter()
+            .map(|(key, stored)| MemoryEntry {
+                key: key.clone(),
+                value: stored.value.clone(),
+                source: stored.source,
+                updated_at_ms: stored.updated_at_ms,
+            })
+            .collect(),
+        None => Vec::new(),
+    }
 }
 
 /// Process-local backend: fast, no IO, forgotten on restart.
 #[derive(Debug, Default)]
 pub struct InMemoryBackend {
-    entries: RwLock<BTreeMap<String, Value>>,
+    entries: RwLock<NamespaceMap>,
 }
 
 impl InMemoryBackend {
@@ -53,12 +125,9 @@ impl InMemoryBackend {
 }
 
 impl MemoryBackend for InMemoryBackend {
-    fn load_all(&self) -> Vec<(String, Value)> {
+    fn load_all(&self, namespace: &str) -> Vec<MemoryEntry> {
         match self.entries.read() {
-            Ok(entries) => entries
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
+            Ok(entries) => to_entries(namespace, &entries),
             Err(error) => {
                 tracing::warn!(error = %error, "memory backend lock poisoned; reporting no memories");
                 Vec::new()
@@ -66,10 +135,17 @@ impl MemoryBackend for InMemoryBackend {
         }
     }
 
-    fn put(&self, key: &str, value: Value) -> bool {
+    fn put(&self, namespace: &str, key: &str, value: Value, source: MemorySource) -> bool {
         match self.entries.write() {
             Ok(mut entries) => {
-                entries.insert(key.to_string(), value);
+                entries.entry(namespace.to_string()).or_default().insert(
+                    key.to_string(),
+                    StoredEntry {
+                        value,
+                        source,
+                        updated_at_ms: wf_common::now(),
+                    },
+                );
                 true
             }
             Err(error) => {
@@ -79,9 +155,12 @@ impl MemoryBackend for InMemoryBackend {
         }
     }
 
-    fn remove(&self, key: &str) -> bool {
+    fn remove(&self, namespace: &str, key: &str) -> bool {
         match self.entries.write() {
-            Ok(mut entries) => entries.remove(key).is_some(),
+            Ok(mut entries) => entries
+                .get_mut(namespace)
+                .map(|ns| ns.remove(key).is_some())
+                .unwrap_or(false),
             Err(error) => {
                 tracing::warn!(key, error = %error, "memory backend lock poisoned; entry not removed");
                 false
@@ -98,7 +177,7 @@ impl MemoryBackend for InMemoryBackend {
 /// breaking every memory call.
 pub struct FileMemoryBackend {
     path: PathBuf,
-    entries: RwLock<BTreeMap<String, Value>>,
+    entries: RwLock<NamespaceMap>,
 }
 
 impl FileMemoryBackend {
@@ -120,7 +199,7 @@ impl FileMemoryBackend {
     /// Flush the current entries to disk. Called after every mutation; a
     /// failure keeps the in-process change and logs, because refusing the write
     /// after accepting it in memory would be the worse inconsistency.
-    fn persist(&self, entries: &BTreeMap<String, Value>) {
+    fn persist(&self, entries: &NamespaceMap) {
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() {
                 if let Err(error) = std::fs::create_dir_all(parent) {
@@ -159,7 +238,7 @@ impl FileMemoryBackend {
     }
 }
 
-fn load_snapshot(path: &Path) -> BTreeMap<String, Value> {
+fn load_snapshot(path: &Path) -> NamespaceMap {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -174,7 +253,7 @@ fn load_snapshot(path: &Path) -> BTreeMap<String, Value> {
             return BTreeMap::new();
         }
     };
-    match serde_json::from_slice::<BTreeMap<String, Value>>(&bytes) {
+    match serde_json::from_slice::<NamespaceMap>(&bytes) {
         Ok(entries) => entries,
         Err(error) => {
             tracing::warn!(
@@ -188,12 +267,9 @@ fn load_snapshot(path: &Path) -> BTreeMap<String, Value> {
 }
 
 impl MemoryBackend for FileMemoryBackend {
-    fn load_all(&self) -> Vec<(String, Value)> {
+    fn load_all(&self, namespace: &str) -> Vec<MemoryEntry> {
         match self.entries.read() {
-            Ok(entries) => entries
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
+            Ok(entries) => to_entries(namespace, &entries),
             Err(error) => {
                 tracing::warn!(error = %error, "memory backend lock poisoned; reporting no memories");
                 Vec::new()
@@ -201,22 +277,32 @@ impl MemoryBackend for FileMemoryBackend {
         }
     }
 
-    fn put(&self, key: &str, value: Value) -> bool {
+    fn put(&self, namespace: &str, key: &str, value: Value, source: MemorySource) -> bool {
         let Ok(mut entries) = self.entries.write() else {
             tracing::warn!(key, "memory backend lock poisoned; entry not stored");
             return false;
         };
-        entries.insert(key.to_string(), value);
+        entries.entry(namespace.to_string()).or_default().insert(
+            key.to_string(),
+            StoredEntry {
+                value,
+                source,
+                updated_at_ms: wf_common::now(),
+            },
+        );
         self.persist(&entries);
         true
     }
 
-    fn remove(&self, key: &str) -> bool {
+    fn remove(&self, namespace: &str, key: &str) -> bool {
         let Ok(mut entries) = self.entries.write() else {
             tracing::warn!(key, "memory backend lock poisoned; entry not removed");
             return false;
         };
-        let removed = entries.remove(key).is_some();
+        let removed = entries
+            .get_mut(namespace)
+            .map(|ns| ns.remove(key).is_some())
+            .unwrap_or(false);
         if removed {
             self.persist(&entries);
         }
@@ -287,15 +373,23 @@ mod tests {
         let path = temp_path("reopen");
         {
             let backend = FileMemoryBackend::open(&path);
-            assert!(backend.put("user_name", Value::String("Alice".into())));
+            assert!(backend.put(
+                "local",
+                "user_name",
+                Value::String("Alice".into()),
+                MemorySource::UserConfirmed
+            ));
         }
         let reopened = FileMemoryBackend::open(&path);
-        let entries = reopened.load_all();
+        let entries = reopened.load_all("local");
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0, "user_name");
-        assert_eq!(entries[0].1, Value::String("Alice".into()));
-        assert!(reopened.remove("user_name"));
-        assert!(reopened.load_all().is_empty());
+        assert_eq!(entries[0].key, "user_name");
+        assert_eq!(entries[0].value, Value::String("Alice".into()));
+        assert_eq!(entries[0].source, MemorySource::UserConfirmed);
+        assert!(entries[0].updated_at_ms > 0);
+        assert!(reopened.load_all("other-ns").is_empty());
+        assert!(reopened.remove("local", "user_name"));
+        assert!(reopened.load_all("local").is_empty());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -304,7 +398,7 @@ mod tests {
         let path = temp_path("corrupt");
         std::fs::write(&path, b"not json").unwrap();
         let backend = FileMemoryBackend::open(&path);
-        assert!(backend.load_all().is_empty());
+        assert!(backend.load_all("local").is_empty());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -312,16 +406,39 @@ mod tests {
     fn missing_snapshot_is_an_empty_store() {
         let path = temp_path("missing");
         let backend = FileMemoryBackend::open(&path);
-        assert!(backend.load_all().is_empty());
+        assert!(backend.load_all("local").is_empty());
     }
 
     #[test]
-    fn in_memory_backend_keeps_its_contract() {
+    fn in_memory_backend_partitions_by_namespace() {
         let backend = InMemoryBackend::new();
-        assert!(backend.put("k", Value::from(1)));
-        assert_eq!(backend.load_all().len(), 1);
-        assert!(backend.remove("k"));
-        assert!(!backend.remove("k"));
-        assert!(backend.load_all().is_empty());
+        assert!(backend.put("ns-a", "k", Value::from(1), MemorySource::UserConfirmed));
+        assert!(backend.put("ns-b", "k", Value::from(2), MemorySource::ToolTainted));
+        let a = backend.load_all("ns-a");
+        let b = backend.load_all("ns-b");
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].value, Value::from(1));
+        assert_eq!(a[0].source, MemorySource::UserConfirmed);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].value, Value::from(2));
+        assert_eq!(b[0].source, MemorySource::ToolTainted);
+        assert!(backend.remove("ns-a", "k"));
+        assert!(!backend.remove("ns-a", "k"));
+        assert!(backend.load_all("ns-a").is_empty());
+        assert_eq!(
+            backend.load_all("ns-b").len(),
+            1,
+            "other namespace untouched"
+        );
+    }
+
+    #[test]
+    fn namespace_derivation() {
+        assert_eq!(namespace_for_workdir(None), LOCAL_NAMESPACE);
+        assert_eq!(namespace_for_workdir(Some("")), LOCAL_NAMESPACE);
+        let root = std::env::temp_dir();
+        let ns = namespace_for_workdir(Some(root.to_str().unwrap()));
+        assert_ne!(ns, LOCAL_NAMESPACE);
+        assert_eq!(ns.len(), 16, "project fingerprint: {ns}");
     }
 }

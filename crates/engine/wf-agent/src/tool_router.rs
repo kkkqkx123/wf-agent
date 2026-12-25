@@ -116,6 +116,7 @@ mod tests {
             enable_general_tool: None,
             activated_tools: &HashSet::new(),
             exposure_overrides: &HashMap::new(),
+            tool_cap: None,
         });
         let router = ToolRouter::from(resolution);
         let visible: Vec<String> = router.visible.iter().map(|t| t.name.clone()).collect();
@@ -140,6 +141,7 @@ mod tests {
             enable_general_tool: Some(false),
             activated_tools: &HashSet::new(),
             exposure_overrides: &HashMap::new(),
+            tool_cap: None,
         });
         let router = ToolRouter::from(resolution);
         assert!(router.visible.iter().any(|t| t.name == "rag_search"));

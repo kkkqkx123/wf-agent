@@ -163,6 +163,7 @@ pub async fn build_agent_request(
         });
     }
 
+    let skill_cap = wf_tools::skill_tool_cap(&entity.id().to_string());
     let exposure = wf_tools::resolve_tool_exposure(ExposureInput {
         registry: tool_registry,
         available: entity.available_pool(),
@@ -172,6 +173,7 @@ pub async fn build_agent_request(
         enable_general_tool: entity.enable_general_tool(),
         activated_tools: &activated_tools,
         exposure_overrides: &entity.exposure_overrides().iter().cloned().collect(),
+        tool_cap: skill_cap.as_ref(),
     });
     // Frozen declarations: when the live registry drifted since loop entry,
     // keep rendering the stored entry declarations so the declaration array

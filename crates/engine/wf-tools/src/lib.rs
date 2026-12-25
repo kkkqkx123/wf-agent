@@ -55,7 +55,9 @@ pub use predefined::web::{
     WEB_FETCH_BACKENDS, WEB_SEARCH_BACKENDS,
 };
 pub use shell::execute_command_handler;
-pub use skill::{SkillLoader, SkillResourceContent};
+pub use skill::{
+    clear_skill_tool_cap, record_skill_tool_cap, skill_tool_cap, SkillLoader, SkillResourceContent,
+};
 pub use tool_call::ToolCallEvent;
 pub use tool_description_generator::{
     discoverable_metadata_options, generate_discoverable_tool_entries_with_options,
@@ -65,6 +67,7 @@ pub use tool_description_generator::{
 pub use tool_exposure::{
     check_direct_tool_callable, declaration_fingerprint, fingerprint_declarations,
     is_tool_callable, resolve_tool_exposure, AvailablePool, ExposureInput, ExposureResolution,
+    SKILL_TOOL_NAME,
 };
 pub use tool_schema_formatter::ToolSchemaFormatter;
 pub use web_text::{

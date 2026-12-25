@@ -392,6 +392,8 @@ pub async fn execute_tool_with_approval(
         batch_id: None,
         tool_index: None,
         total_tools: None,
+        execution_id: Some(execution_id.to_string()),
+        taint_sources: wf_tools::approval::taint_sources_for_execution(execution_id),
     };
 
     let approval =
@@ -446,6 +448,8 @@ mod tests {
             batch_id: None,
             tool_index: None,
             total_tools: None,
+            execution_id: None,
+            taint_sources: Vec::new(),
         }
     }
 

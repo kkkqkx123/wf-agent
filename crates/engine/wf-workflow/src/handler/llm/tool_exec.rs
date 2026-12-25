@@ -257,6 +257,9 @@ pub async fn execute_tool_call(
         }
     }));
     tool_ctx = tool_ctx.with_file_scope(ctx.file_scope.inner.clone());
+    tool_ctx = tool_ctx.with_taint(wf_tools::approval::taint_for_execution(
+        &ctx.execution_id.to_string(),
+    ));
     // External ACP agents ask permission through the same approval wiring
     // as local tools on this node.
     tool_ctx = tool_ctx.with_acp_permission_decider(wf_execution_shared::acp_permission_decider(
@@ -362,6 +365,10 @@ pub async fn execute_tool_call(
                 batch_id: batch.map(|b| b.batch_id.clone()),
                 tool_index: batch.map(|b| b.index),
                 total_tools: batch.map(|b| b.total),
+                execution_id: Some(ctx.execution_id.to_string()),
+                taint_sources: wf_tools::approval::taint_sources_for_execution(
+                    &ctx.execution_id.to_string(),
+                ),
             };
             let coordinator = wf_tools::approval::ToolApprovalCoordinator::new(approval_options);
             let mcp_manager = ctx

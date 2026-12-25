@@ -63,6 +63,7 @@ pub async fn execute_with_checkpoint_session(
     });
     let mut context =
         wf_tools::executor::trait_def::ToolExecutionContext::new(execution_id.to_string());
+    context = context.with_taint(wf_tools::approval::taint_for_execution(execution_id));
     if let Some(sess) = checkpoint_session {
         context = context.with_checkpoint_session(Some(sess));
     }

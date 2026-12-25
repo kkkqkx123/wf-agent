@@ -358,6 +358,7 @@ impl ToolExecutionCoordinator {
             let state = entity.state.read().await;
             state.tool_discovery().activated_tools.clone()
         };
+        let skill_cap = wf_tools::skill_tool_cap(&entity.id().to_string());
         wf_tools::resolve_tool_exposure(wf_tools::ExposureInput {
             registry: self.tool_registry.as_ref(),
             available: entity.available_pool(),
@@ -367,6 +368,7 @@ impl ToolExecutionCoordinator {
             enable_general_tool: entity.enable_general_tool(),
             activated_tools: &activated_tools,
             exposure_overrides: &entity.exposure_overrides().iter().cloned().collect(),
+            tool_cap: skill_cap.as_ref(),
         })
     }
 

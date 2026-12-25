@@ -106,6 +106,46 @@ async fn unresolvable_handler_is_reported_not_fatal() {
 }
 
 #[tokio::test]
+async fn unresolvable_handler_at_gate_point_vetoes() {
+    let registry = HookHandlerRegistry::new();
+    let hooks = vec![hook_def("BEFORE_TOOL_CALL", 1, Some("missing-guard"))];
+    let summary = fire(
+        &registry,
+        &hooks,
+        "BEFORE_TOOL_CALL",
+        &ctx_of("BEFORE_TOOL_CALL"),
+        None,
+    )
+    .await;
+    assert_eq!(summary.handler_results.len(), 1);
+    assert!(summary.handler_results[0].error.is_some());
+    match &summary.outcome {
+        HookOutcome::Veto { reason } => {
+            assert!(reason.contains("missing-guard"), "reason: {reason}");
+            assert!(reason.contains("BEFORE_TOOL_CALL"), "reason: {reason}");
+        }
+        other => panic!("expected veto at gate point, got {other:?}"),
+    }
+    assert!(summary.gate_rejection_detail().is_some());
+}
+
+#[tokio::test]
+async fn unresolvable_handler_at_workflow_gate_vetoes() {
+    let registry = HookHandlerRegistry::new();
+    let hooks = vec![hook_def("BEFORE_EXECUTE", 1, Some("missing-guard"))];
+    let summary = fire(
+        &registry,
+        &hooks,
+        "BEFORE_EXECUTE",
+        &ctx_of("BEFORE_EXECUTE"),
+        None,
+    )
+    .await;
+    assert!(matches!(summary.outcome, HookOutcome::Veto { .. }));
+    assert!(summary.gate_rejection_detail().is_some());
+}
+
+#[tokio::test]
 async fn condition_filters_definition_before_notification() {
     let registry = HookHandlerRegistry::new();
     let calls = Arc::new(AtomicU32::new(0));

@@ -10,6 +10,12 @@ pub mod grant_memory;
 pub mod mcp;
 pub mod network_policy;
 pub mod path_grants;
+pub mod taint;
+
+pub use taint::{
+    clear_taint_for_execution, existing_taint, mark_from_call, taint_for_execution,
+    taint_sources_for_execution, TaintLabel, TaintTracker,
+};
 
 #[cfg(test)]
 mod tests;
@@ -187,17 +193,60 @@ impl ToolApprovalCoordinator {
         mcp_tool: Option<&Tool>,
         mcp_registry: Option<&crate::mcp::connection::McpServerRegistry>,
     ) -> ApprovalDecision {
+        let risk_level =
+            ToolRiskLevel::parse_case_insensitive(tool.risk_level.as_deref().unwrap_or("write"));
+        // Canary deny: an outward call whose parameters carry content
+        // captured from a sensitive read in this execution is refused
+        // outright, whatever the policy decision would be. Deny is
+        // terminal and decided before any auto-approval path.
+        if matches!(
+            risk_level,
+            Some(ToolRiskLevel::Network) | Some(ToolRiskLevel::Mcp)
+        ) {
+            if let Some(tracker) = tool
+                .execution_id
+                .as_deref()
+                .and_then(crate::approval::taint::existing_taint)
+            {
+                if tracker.contains_canary(&tool.parameters) {
+                    return ApprovalDecision::Deny(
+                        "Parameters contain content read from a sensitive source in this \
+                         execution; refusing the outward call"
+                            .to_string(),
+                    );
+                }
+            }
+        }
         let decision = self.check_approval_inner(tool, mcp_tool, mcp_registry);
         // A manual-gate tool is always escalated to a human. Policy denials
         // stay terminal so a gate can never widen the execution scope; every
         // other outcome (including an automatic approval) is raised to Ask.
         // The same wrapper covers rechecks, so edited arguments on a gated
         // tool are rejected instead of silently re-approved.
-        if requires_manual_gate(mcp_tool) && !matches!(decision, ApprovalDecision::Deny(_)) {
-            ApprovalDecision::Ask
-        } else {
-            decision
+        let decision =
+            if requires_manual_gate(mcp_tool) && !matches!(decision, ApprovalDecision::Deny(_)) {
+                ApprovalDecision::Ask
+            } else {
+                decision
+            };
+        // Taint escalation: after this execution read a sensitive source,
+        // an auto-approved outward call (Network / Mcp / Execute) or a
+        // long-term memory write must be confirmed by a human who can see
+        // the provenance labels. Denials stay terminal; Write (other than
+        // memory_remember), ReadOnly and Interaction are unaffected, so
+        // the normal read-sensitive-then-edit flow keeps working.
+        if matches!(decision, ApprovalDecision::Approve) && !tool.taint_sources.is_empty() {
+            let outward = matches!(
+                risk_level,
+                Some(ToolRiskLevel::Network)
+                    | Some(ToolRiskLevel::Mcp)
+                    | Some(ToolRiskLevel::Execute)
+            );
+            if outward || tool.tool_name == "memory_remember" {
+                return ApprovalDecision::Ask;
+            }
         }
+        decision
     }
 
     fn check_approval_inner(

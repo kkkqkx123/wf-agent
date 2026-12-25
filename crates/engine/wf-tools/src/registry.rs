@@ -366,6 +366,21 @@ impl ToolRegistry {
             .await
         {
             Ok(result) => {
+                // Central taint marking: a successful sensitive read taints
+                // the execution tracker carried by the context, after the
+                // tool ran, so only later calls see the labels. Marking
+                // here (not per tool) covers file tools, shell reads and
+                // MCP resources — including inner calls through the
+                // `general` proxy dispatch — through one path.
+                if result.success {
+                    crate::approval::taint::mark_from_call(
+                        &context.taint,
+                        &tool.name,
+                        tool.metadata.as_ref().and_then(|m| m.risk_level),
+                        parameters,
+                        result.result.as_ref(),
+                    );
+                }
                 if let Some(ref metrics) = tool_metrics {
                     let result_size = result
                         .result

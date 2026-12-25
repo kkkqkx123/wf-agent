@@ -66,10 +66,10 @@ pub enum HookOutcome {
     Continue,
     /// Deny the guarded step. `reason` is surfaced on the audit event and,
     /// at gate points, becomes the failure reason (node error / tool
-    /// rejection / cancelled compression). Unresolvable handlers still
-    /// resolve to `Continue`: gates fail open on configuration gaps; a
-    /// handler that wants to deny on its own slow path returns a `Veto`
-    /// itself.
+    /// rejection / cancelled compression). An unresolvable named handler
+    /// at a gate point also resolves here (fail-closed): a configured
+    /// guard that cannot run must not silently allow the guarded step. At
+    /// observation points an unresolvable handler stays `Continue`.
     Veto {
         reason: String,
     },

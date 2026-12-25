@@ -177,8 +177,10 @@ impl HookHandlerRegistry {
     /// taking down the engine task. The handler-declared timeout and the
     /// owning-execution cancellation are enforced here: expiry or a
     /// cancellation-ignoring handler resolves to `Continue` with an error
-    /// note, so gates fail open on infrastructure gaps. A cooperating
-    /// handler still wins the race and its `Veto` is preserved.
+    /// note: a resolved handler that misbehaves at runtime fails open,
+    /// while an unresolvable handler name at a gate point vetoes (see the
+    /// fire path). A cooperating handler still wins the race and its
+    /// `Veto` is preserved.
     pub async fn notify(
         &self,
         ctx: &HookContext,

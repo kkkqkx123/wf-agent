@@ -11,6 +11,11 @@ pub struct SkillMetadata {
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// Upper bound on tools usable after this skill loads: once loaded,
+    /// only tools in this set (plus the `skill` tool itself) stay
+    /// exposed for the rest of the execution. `None` means the skill
+    /// imposes no bound; `Some(empty)` bounds the execution to the skill
+    /// tool alone. This is a cap on use, not an availability assertion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

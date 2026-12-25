@@ -255,6 +255,8 @@ fn approval_view(tool_name: &str) -> crate::approval_overlay::ApprovalView {
             batch_id: None,
             tool_index: None,
             total_tools: None,
+            execution_id: None,
+            taint_sources: Vec::new(),
         },
     )
 }

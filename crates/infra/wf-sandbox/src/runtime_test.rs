@@ -364,6 +364,16 @@ async fn test_vfs_gate_chain_denies_write_outside_policy() {
 
 #[tokio::test]
 async fn test_vfs_gate_chain_allows_write_inside_policy() {
+    // The policy declares path intent, so enforcement is Required: on a
+    // kernel without Landlock the spawn fails closed by design and the
+    // allow path cannot be exercised. Skip loudly, never silently.
+    #[cfg(target_os = "linux")]
+    if !crate::cmd_landlock::landlock_available() {
+        eprintln!(
+            "SKIP test_vfs_gate_chain_allows_write_inside_policy: Landlock unavailable on this kernel"
+        );
+        return;
+    }
     let runtime = SandboxRuntime::new();
     let config = SandboxConfig {
         policy: Some(tmp_filesystem_policy()),
@@ -898,4 +908,41 @@ async fn test_execute_named_with_vfs_none_keeps_legacy_no_vfs_path() {
         outcome.vfs.is_none(),
         "no VFS configured or injected must report no active VFS"
     );
+}
+
+#[test]
+fn escape_hatches_cover_disabled_modes_only() {
+    fn profile(name: &str, mode: Option<SandboxMode>) -> SandboxProfile {
+        SandboxProfile {
+            name: name.to_string(),
+            description: None,
+            mode,
+            shell_strategy: None,
+            python_strategy: None,
+            javascript_strategy: None,
+            lua_strategy: None,
+            policy: None,
+            vfs: None,
+            workdir: None,
+            env: None,
+        }
+    }
+    // Default (Strict) and Lenient configurations declare no hatch.
+    assert!(sandbox_escape_hatches(&SandboxGlobalConfig::default()).is_empty());
+    let lenient = SandboxGlobalConfig {
+        mode: Some(SandboxMode::Lenient),
+        profiles: vec![profile("lenient", Some(SandboxMode::Lenient))],
+        ..SandboxGlobalConfig::default()
+    };
+    assert!(sandbox_escape_hatches(&lenient).is_empty());
+
+    let disabled = SandboxGlobalConfig {
+        mode: Some(SandboxMode::Disabled),
+        profiles: vec![profile("off", Some(SandboxMode::Disabled))],
+        ..SandboxGlobalConfig::default()
+    };
+    let hatches = sandbox_escape_hatches(&disabled);
+    assert_eq!(hatches.len(), 2, "hatches: {hatches:?}");
+    assert!(hatches.iter().any(|h| h.contains("global")));
+    assert!(hatches.iter().any(|h| h.contains("'off'")));
 }

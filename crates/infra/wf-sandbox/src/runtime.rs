@@ -29,6 +29,58 @@ pub struct VfsExecutionOutcome {
     pub vfs: Option<Arc<dyn VfsProvider>>,
 }
 
+/// Escape hatches declared by an assembled global sandbox configuration:
+/// a `Disabled` global mode, a `Disabled` profile mode, or a profile
+/// policy whose mode is `Disabled`. `Lenient` is deliberately absent: it
+/// is a recorded-violations running mode, not an escape hatch. There is
+/// no assembly-level `skip_gate_check` carrier (that flag lives on the
+/// per-execution config and already warns per execution), so this list
+/// covers modes only.
+pub fn sandbox_escape_hatches(global: &SandboxGlobalConfig) -> Vec<String> {
+    let mut hatches = Vec::new();
+    if global.mode == Some(SandboxMode::Disabled) {
+        hatches.push("global sandbox mode is Disabled".to_string());
+    }
+    for profile in &global.profiles {
+        if profile.mode == Some(SandboxMode::Disabled) {
+            hatches.push(format!(
+                "sandbox profile '{}' mode is Disabled",
+                profile.name
+            ));
+        }
+        if profile
+            .policy
+            .as_ref()
+            .and_then(|policy| policy.mode.as_ref())
+            == Some(&SandboxMode::Disabled)
+        {
+            hatches.push(format!(
+                "sandbox profile '{}' policy mode is Disabled",
+                profile.name
+            ));
+        }
+    }
+    hatches
+}
+
+/// Warn once per process about assembled sandbox escape hatches.
+/// Returns the hatch descriptions (empty when none) so callers and tests
+/// can observe the decision without capturing logs.
+pub fn warn_sandbox_escape_hatches(global: &SandboxGlobalConfig) -> Vec<String> {
+    let hatches = sandbox_escape_hatches(global);
+    if hatches.is_empty() {
+        return hatches;
+    }
+    static WARNED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WARNED.set(()).is_ok() {
+        tracing::warn!(
+            escape_hatches = %hatches.join("; "),
+            "sandbox escape hatch in effect at startup; sandboxed execution is weakened or absent for the affected scope"
+        );
+    }
+    hatches
+}
+
 pub struct SandboxRuntime {
     resolver: Arc<dyn StrategyResolver>,
     default_policy: SandboxPolicy,

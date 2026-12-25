@@ -38,8 +38,13 @@ const CACHE_TTL: Duration = Duration::from_secs(300);
 const CONTENT_CACHE_MAX: usize = 100;
 const RESOURCE_CACHE_MAX: usize = 500;
 
-/// Optional context for loading skill content:
-/// variable substitution and permission validation.
+/// Optional context for loading skill content: variable substitution
+/// and the availability check (every declared tool must be in `tools`
+/// when the caller supplies the list). Loading success additionally
+/// records the declared set as the execution's tool cap (see
+/// [`record_skill_tool_cap`]); the availability check and the cap are
+/// separate: the check validates the declaration against what exists,
+/// the cap limits what later turns may use.
 #[derive(Debug, Clone, Default)]
 pub struct SkillLoadContext {
     /// `{{name}}` placeholders replaced with the given values.
@@ -411,6 +416,37 @@ impl SkillLoader {
             name: Some(name.to_string()),
         });
     }
+}
+
+/// Per-execution skill tool caps: the union of `allowedTools` sets
+/// declared by skills loaded during one execution, keyed by execution
+/// id. The exposure resolver consumes the cap for the execution's later
+/// turns; entries are dropped with `clear_skill_tool_cap` at execution
+/// cleanup so caps never leak across executions.
+static SKILL_CAPS: std::sync::LazyLock<DashMap<String, HashSet<String>>> =
+    std::sync::LazyLock::new(DashMap::new);
+
+/// Record one loaded skill's declared tools into the execution cap.
+/// `None` (the skill declared no `allowedTools`) records nothing: an
+/// unconstrained skill neither creates nor widens a cap. `Some(empty)`
+/// creates an explicit empty cap.
+pub fn record_skill_tool_cap(execution_id: &str, declared: Option<&[String]>) {
+    let Some(declared) = declared else {
+        return;
+    };
+    let mut cap = SKILL_CAPS.entry(execution_id.to_string()).or_default();
+    cap.extend(declared.iter().cloned());
+}
+
+/// The current tool cap for one execution, if any loaded skill declared
+/// a set.
+pub fn skill_tool_cap(execution_id: &str) -> Option<std::collections::HashSet<String>> {
+    SKILL_CAPS.get(execution_id).map(|cap| cap.clone())
+}
+
+/// Drop one execution's skill cap (execution cleanup).
+pub fn clear_skill_tool_cap(execution_id: &str) {
+    SKILL_CAPS.remove(execution_id);
 }
 
 fn clear_expired(cache: &mut HashMap<String, CacheEntry>) {

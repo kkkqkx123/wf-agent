@@ -140,7 +140,7 @@ pub trait CliExecutor: Send + Sync {
                 policy,
                 &wf_sandbox::ApplyOptions {
                     clear_env: true,
-                    enforcement: wf_sandbox::LandlockEnforcement::BestEffort,
+                    enforcement: wf_sandbox::cmd::enforcement_for_policy(policy),
                     cwd: options.cwd.clone().map(std::path::PathBuf::from),
                 },
             )

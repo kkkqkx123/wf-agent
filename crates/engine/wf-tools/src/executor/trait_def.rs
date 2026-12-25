@@ -44,6 +44,12 @@ pub struct ToolExecutionContext {
     /// approval options and human handler; `None` keeps the policy-only
     /// fail-closed behavior in the ACP host adapter.
     pub acp_permission_decider: Option<std::sync::Arc<dyn wf_acp::host::AcpPermissionDecider>>,
+    /// Per-execution taint tracker shared across this execution's tool
+    /// calls. Engines inject the execution's shared tracker (see
+    /// `approval::taint_for_execution`); the default is a fresh empty
+    /// tracker so plain contexts stay untainted. Sensitive reads record
+    /// labels (and canary content) here after execution.
+    pub taint: std::sync::Arc<crate::approval::TaintTracker>,
 }
 
 impl std::fmt::Debug for ToolExecutionContext {
@@ -61,6 +67,7 @@ impl std::fmt::Debug for ToolExecutionContext {
                 "acp_permission_decider",
                 &self.acp_permission_decider.is_some(),
             )
+            .field("taint_labels", &self.taint.label_count())
             .finish()
     }
 }
@@ -77,7 +84,17 @@ impl ToolExecutionContext {
             file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
             cancellation: None,
             acp_permission_decider: None,
+            taint: std::sync::Arc::new(crate::approval::TaintTracker::new()),
         }
+    }
+
+    /// Inject the execution's shared taint tracker. Plain `new` contexts
+    /// carry a private empty tracker; engines that run a multi-call
+    /// execution pass the per-execution tracker so sensitive reads taint
+    /// later approval decisions.
+    pub fn with_taint(mut self, taint: std::sync::Arc<crate::approval::TaintTracker>) -> Self {
+        self.taint = taint;
+        self
     }
 
     pub fn with_node_id(mut self, node_id: impl Into<String>) -> Self {

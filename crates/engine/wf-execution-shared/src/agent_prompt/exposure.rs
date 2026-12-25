@@ -48,6 +48,7 @@ pub fn build_exposure_artifacts(
             enable_general_tool,
             activated_tools: &HashSet::new(),
             exposure_overrides: &HashMap::new(),
+            tool_cap: None,
         })
     });
 

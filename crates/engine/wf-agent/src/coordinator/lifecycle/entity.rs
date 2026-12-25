@@ -141,6 +141,7 @@ impl AgentLoopCoordinator {
             enable_general_tool: config.enable_general_tool,
             activated_tools: &activated_tools,
             exposure_overrides: &std::collections::HashMap::new(),
+            tool_cap: None,
         });
         wf_tools::general_history::normalize_history_for_exposure(&filtered, &resolution)
     }
@@ -335,6 +336,7 @@ impl AgentLoopCoordinator {
                 enable_general_tool: config.enable_general_tool,
                 activated_tools: &activated_for_snapshot,
                 exposure_overrides: &std::collections::HashMap::new(),
+                tool_cap: None,
             });
             entity.set_tool_snapshot(crate::tool_snapshot::ToolSnapshot::from_resolution(
                 &snapshot_resolution,

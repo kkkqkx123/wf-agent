@@ -115,6 +115,10 @@ impl StatefulExecutor {
             }
         }
         self.storage.remove(execution_id);
+        // Per-execution security state shares this lifecycle: taint labels
+        // and skill tool caps must not outlive the execution.
+        crate::approval::clear_taint_for_execution(execution_id);
+        crate::skill::clear_skill_tool_cap(execution_id);
     }
 
     pub fn clear_all(&self) {

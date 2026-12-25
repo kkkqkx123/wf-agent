@@ -53,6 +53,22 @@ pub enum LandlockEnforcement {
     Required,
 }
 
+/// Landlock enforcement a policy's declared path intent requires: any
+/// non-empty derived path bucket means the operator configured path
+/// restrictions, so kernel enforcement is required and spawn fails
+/// closed when Landlock is unavailable. An empty derivation keeps
+/// best-effort: only the seccomp class-level gate was ever configured,
+/// and demanding Landlock on old kernels would break every command for
+/// no path-level gain. Pure function of the policy; every gateway caller
+/// (shell spawn, exec strategies, CLI tools, ACP terminals) shares it.
+pub fn enforcement_for_policy(policy: &SandboxPolicy) -> LandlockEnforcement {
+    if crate::path_policy::derive_path_policy_opt(policy.filesystem.as_ref()).is_empty() {
+        LandlockEnforcement::BestEffort
+    } else {
+        LandlockEnforcement::Required
+    }
+}
+
 /// Options controlling how a command is hardened.
 #[derive(Debug, Clone, Default)]
 pub struct ApplyOptions {
@@ -307,6 +323,48 @@ fn warn_landlock_unavailable(derived: &wf_types::script::sandbox::PathPolicy) {
     }
 }
 
+/// Parent-environment keys a confined child may keep. Everything else is
+/// dropped: a third-party or model-driven process must not inherit host
+/// credentials (API keys, cloud tokens, proxy secrets) by default.
+/// Callers overlay explicit variables on top of this list. This is the
+/// single source shared by the sandbox gateway, stdio MCP children and
+/// PTY shell sessions so the lists cannot drift.
+pub const MINIMAL_ENV_KEEP: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SystemRoot",
+    "PATHEXT",
+];
+
+/// Default PATH for Unix children when the parent environment has none.
+const DEFAULT_UNIX_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// The minimal environment a confined child starts from: whitelisted
+/// parent carry-overs ([`MINIMAL_ENV_KEEP`]), with a sane default PATH on
+/// Unix when the parent has none. A pure function of the parent
+/// environment so tests can assert the exact surface without spawning.
+pub fn minimal_env_entries() -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = MINIMAL_ENV_KEEP
+        .iter()
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|value| ((*key).to_string(), value))
+        })
+        .collect();
+    #[cfg(unix)]
+    if !entries.iter().any(|(key, _)| key == "PATH") {
+        entries.push(("PATH".to_string(), DEFAULT_UNIX_PATH.to_string()));
+    }
+    entries
+}
+
 /// Overlay entries currently set on the command (explicit `Command::env`).
 #[cfg(target_os = "linux")]
 fn overlay_envs_std(cmd: &Command) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
@@ -324,18 +382,8 @@ fn apply_minimal_env(
 ) {
     #[cfg(target_os = "linux")]
     {
-        let path = std::ffi::OsString::from(
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        );
-        set(std::ffi::OsStr::new("PATH"), &path);
-        if let Ok(home) = std::env::var("HOME") {
-            set(std::ffi::OsStr::new("HOME"), std::ffi::OsStr::new(&home));
-        }
-        if let Ok(tmpdir) = std::env::var("TMPDIR") {
-            set(
-                std::ffi::OsStr::new("TMPDIR"),
-                std::ffi::OsStr::new(&tmpdir),
-            );
+        for (key, value) in minimal_env_entries() {
+            set(std::ffi::OsStr::new(&key), std::ffi::OsStr::new(&value));
         }
         for (key, value) in overlay {
             set(key, value);
@@ -423,6 +471,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp root");
         dir.canonicalize().expect("canonicalize temp root")
+    }
+
+    #[test]
+    fn minimal_env_entries_keep_whitelist_and_drop_secrets() {
+        std::env::set_var("WF_MIN_ENV_SECRET", "top-secret");
+        let entries = minimal_env_entries();
+        std::env::remove_var("WF_MIN_ENV_SECRET");
+        assert!(
+            entries.iter().all(|(key, _)| key != "WF_MIN_ENV_SECRET"),
+            "secret must not be carried over: {entries:?}"
+        );
+        assert!(
+            entries.iter().any(|(key, _)| key == "PATH"),
+            "PATH (parent or default) must be present: {entries:?}"
+        );
+        for (key, _) in &entries {
+            assert!(
+                MINIMAL_ENV_KEEP.contains(&key.as_str()),
+                "unexpected key carried over: {key}"
+            );
+        }
     }
 
     #[test]

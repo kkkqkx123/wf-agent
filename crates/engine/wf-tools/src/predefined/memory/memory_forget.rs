@@ -6,7 +6,9 @@ use std::sync::Arc;
 use wf_types::tool::{ToolRiskLevel, ToolType};
 
 use crate::error::{ToolError, ToolResult};
+use crate::executor::trait_def::ToolExecutionContext;
 use crate::executor::StatefulInstance;
+use crate::predefined::memory::backend::LOCAL_NAMESPACE;
 use crate::predefined::memory::store::MemoryStore;
 use crate::predefined::schema::{ToolDefinition, ToolParameter};
 use crate::registry::ToolRegistry;
@@ -37,6 +39,21 @@ struct MemoryForgetInstance {
 
 impl StatefulInstance for MemoryForgetInstance {
     fn execute(&self, params: &Value) -> ToolResult<Value> {
+        self.run(params, LOCAL_NAMESPACE)
+    }
+
+    fn execute_with_context(
+        &self,
+        params: &Value,
+        ctx: &ToolExecutionContext,
+    ) -> ToolResult<Value> {
+        let namespace = self.store.namespace_for(ctx);
+        self.run(params, &namespace)
+    }
+}
+
+impl MemoryForgetInstance {
+    fn run(&self, params: &Value, namespace: &str) -> ToolResult<Value> {
         let key = params
             .get("key")
             .and_then(|v| v.as_str())
@@ -44,7 +61,7 @@ impl StatefulInstance for MemoryForgetInstance {
             .ok_or_else(|| {
                 ToolError::ValidationFailed("Missing or invalid 'key' parameter".into())
             })?;
-        let removed = self.store.memory().remove(key);
+        let removed = self.store.memory().remove(namespace, key);
         Ok(serde_json::json!({ "removed": removed, "key": key }))
     }
 }

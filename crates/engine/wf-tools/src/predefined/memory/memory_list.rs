@@ -6,7 +6,9 @@ use std::sync::Arc;
 use wf_types::tool::{ToolRiskLevel, ToolType};
 
 use crate::error::ToolResult;
+use crate::executor::trait_def::ToolExecutionContext;
 use crate::executor::StatefulInstance;
+use crate::predefined::memory::backend::LOCAL_NAMESPACE;
 use crate::predefined::memory::store::MemoryStore;
 use crate::predefined::schema::{ToolDefinition, ToolParameter};
 use crate::registry::ToolRegistry;
@@ -37,6 +39,21 @@ struct MemoryListInstance {
 
 impl StatefulInstance for MemoryListInstance {
     fn execute(&self, params: &Value) -> ToolResult<Value> {
+        self.run(params, LOCAL_NAMESPACE)
+    }
+
+    fn execute_with_context(
+        &self,
+        params: &Value,
+        ctx: &ToolExecutionContext,
+    ) -> ToolResult<Value> {
+        let namespace = self.store.namespace_for(ctx);
+        self.run(params, &namespace)
+    }
+}
+
+impl MemoryListInstance {
+    fn run(&self, params: &Value, namespace: &str) -> ToolResult<Value> {
         let prefix = params
             .get("prefix")
             .and_then(|v| v.as_str())
@@ -46,10 +63,17 @@ impl StatefulInstance for MemoryListInstance {
         let mut entries: Vec<Value> = self
             .store
             .memory()
-            .load_all()
+            .load_all(namespace)
             .into_iter()
-            .filter(|(key, _)| key.starts_with(prefix))
-            .map(|(key, content)| serde_json::json!({ "key": key, "content": content }))
+            .filter(|entry| entry.key.starts_with(prefix))
+            .map(|entry| {
+                serde_json::json!({
+                    "key": entry.key,
+                    "content": entry.value,
+                    "source": entry.source.as_str(),
+                    "updated_at_ms": entry.updated_at_ms,
+                })
+            })
             .collect();
         entries.sort_by_key(|e| e["key"].as_str().unwrap_or("").to_string());
 

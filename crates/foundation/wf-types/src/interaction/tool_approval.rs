@@ -31,6 +31,16 @@ pub struct ToolApprovalRequestData {
     pub tool_index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_tools: Option<u32>,
+    /// Owning execution id, when the caller can attribute the call. The
+    /// approval coordinator uses it to consult per-execution taint state
+    /// (canary scan); `None` keeps the label-only escalation path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
+    /// Provenance labels (`tool:detail`) of sensitive sources read earlier
+    /// in this execution, snapshot at request construction. Empty for
+    /// untainted executions; omitted from serialization when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taint_sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

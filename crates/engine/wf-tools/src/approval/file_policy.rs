@@ -13,6 +13,15 @@ pub fn check_file_permission(
     operation: &FileOperationType,
     settings: &FilePermissionSettings,
 ) -> bool {
+    is_operation_allowed(&file_permission_level(file_path, settings), operation)
+}
+
+/// The permission level governing one path: the first matching rule, or
+/// the configured default (`Write` when unset).
+pub(super) fn file_permission_level(
+    file_path: &str,
+    settings: &FilePermissionSettings,
+) -> FilePermissionLevel {
     let normalized = normalize_file_path(file_path);
 
     for rule in &settings.rules {
@@ -23,16 +32,15 @@ pub fn check_file_permission(
 
         if let Ok(glob) = opts {
             if glob.compile_matcher().is_match(&normalized) {
-                return is_operation_allowed(&rule.permission, operation);
+                return rule.permission.clone();
             }
         }
     }
 
-    let default = settings
+    settings
         .default_permission
-        .as_ref()
-        .unwrap_or(&FilePermissionLevel::Write);
-    is_operation_allowed(default, operation)
+        .clone()
+        .unwrap_or(FilePermissionLevel::Write)
 }
 
 pub(super) fn normalize_file_path(path: &str) -> String {

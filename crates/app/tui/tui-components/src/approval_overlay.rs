@@ -198,6 +198,11 @@ impl ApprovalView {
                 lines.push(format!("batch: {} calls awaiting decision", queue.len()));
             }
         }
+        // Taint provenance: sensitive sources read earlier in this
+        // execution, so the human approves with the flow visible.
+        for source in &self.request.taint_sources {
+            lines.push(format!("tainted by: {source}"));
+        }
         lines
     }
 
@@ -439,6 +444,8 @@ mod tests {
             batch_id: None,
             tool_index: None,
             total_tools: None,
+            execution_id: None,
+            taint_sources: Vec::new(),
         }
     }
 

@@ -381,6 +381,8 @@ fn approval_request() -> ToolApprovalRequestData {
         batch_id: None,
         tool_index: None,
         total_tools: None,
+        execution_id: None,
+        taint_sources: Vec::new(),
     }
 }
 

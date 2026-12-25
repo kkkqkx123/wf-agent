@@ -202,6 +202,9 @@ pub(crate) async fn run_tool(
         if let Some(token) = &ctx.cancellation {
             tool_ctx = tool_ctx.with_cancellation(Some(token.clone()));
         }
+        // Share the execution's taint tracker across calls: sensitive
+        // reads recorded during execution escalate later outward calls.
+        tool_ctx = tool_ctx.with_taint(wf_tools::approval::taint_for_execution(entity_id));
         // External ACP agents ask permission through the same approval
         // wiring as local tools; build the decider from this run snapshot.
         tool_ctx =

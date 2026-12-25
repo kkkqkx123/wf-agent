@@ -146,6 +146,8 @@ fn approval_and_question_requests_render_views() {
         batch_id: None,
         tool_index: None,
         total_tools: None,
+        execution_id: None,
+        taint_sources: Vec::new(),
     });
     assert!(approval.title().contains("execute_command"));
     assert!(!approval.arguments_preview(80).is_empty());

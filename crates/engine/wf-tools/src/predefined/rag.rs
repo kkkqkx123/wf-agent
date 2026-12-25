@@ -539,6 +539,7 @@ mod tests {
             enable_general_tool: Some(false),
             activated_tools: &empty_set,
             exposure_overrides: &empty_overrides,
+            tool_cap: None,
         });
         assert!(resolution.visible.iter().any(|t| t.name == "rag_search"));
     }

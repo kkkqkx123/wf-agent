@@ -63,6 +63,8 @@ impl ToolApprovalGate {
                 .collect();
         }
 
+        let execution_id = entity.id().to_string();
+        let taint_sources = wf_tools::approval::taint_sources_for_execution(&execution_id);
         let requests: Vec<ToolApprovalRequestData> = tool_calls
             .iter()
             .map(|tc| ToolApprovalRequestData {
@@ -79,6 +81,8 @@ impl ToolApprovalGate {
                 batch_id: None,
                 tool_index: None,
                 total_tools: None,
+                execution_id: Some(execution_id.clone()),
+                taint_sources: taint_sources.clone(),
             })
             .collect();
 
@@ -120,7 +124,6 @@ impl ToolApprovalGate {
             .copied()
             .filter(|idx| !matches!(decisions[*idx], ApprovalDecision::Deny(_)))
             .collect();
-        let execution_id = entity.id().to_string();
         // Wider desktop and browser scopes skip the prompt on a grant hit, but never
         // skip the policy denial above: a terminal refusal stays terminal.
         // Unresolvable targets simply miss and ask every time.

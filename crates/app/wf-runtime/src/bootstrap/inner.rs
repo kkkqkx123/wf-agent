@@ -272,6 +272,10 @@ impl Runtime {
             None => wf_sandbox::SandboxRuntime::new(),
         });
         if let Some(global) = &config.sandbox {
+            // Process-level visibility for escape hatches in the assembled
+            // configuration (Disabled modes); enforcement itself is
+            // unchanged by the warning.
+            wf_sandbox::warn_sandbox_escape_hatches(global);
             info!(
                 "Sandbox runtime initialized: {} profiles, {} routing rules",
                 global.profiles.len(),

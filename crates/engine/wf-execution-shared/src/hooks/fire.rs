@@ -121,10 +121,13 @@ impl FireSummary {
 ///    one notified handler vetoed (any replacement is dropped with it);
 ///    otherwise `Replace` when a handler supplied one; only gate points act
 ///    on a veto and only the compression signal dispatch consumes a
-///    replacement (`Continue` otherwise, including panicking, timed-out and
-///    unresolvable handlers: gates fail open on infrastructure gaps; a
-///    handler that wants to deny on its own slow path returns the `Veto`
-///    itself).
+///    replacement (`Continue` otherwise, including panicking and timed-out
+///    handlers: a handler that wants to deny on its own slow path returns
+///    the `Veto` itself). An unresolvable named handler is the one
+///    fail-closed case: at a gate point it resolves to `Veto`, because a
+///    configured guard that cannot run must not silently wave the guarded
+///    step through; at observation points it stays `Continue` with the
+///    registration gap recorded on the audit event.
 ///
 /// Ordering guarantee: every handler settles (panics, timeouts and
 /// cancellations are contained by the registry) before the audit event is
@@ -285,11 +288,13 @@ pub async fn fire(
                 handler_results.push(result);
             }
             PendingNotify::Missing { name, hook_id } => {
-                if wf_types::hook::is_gate_hook(hook_type) {
+                let gate = wf_types::hook::is_gate_hook(hook_type);
+                if gate {
                     tracing::error!(
                         hook_id = %hook_id,
                         handler = %name,
-                        "hook handler '{}' is not registered, gate allows by fail-open; fix the handler name",
+                        hook_type = %hook_type,
+                        "hook handler '{}' is not registered at a gate point; vetoing fail-closed, fix the handler name",
                         name
                     );
                 } else {
@@ -300,10 +305,19 @@ pub async fn fire(
                         name
                     );
                 }
+                let outcome = if gate {
+                    HookOutcome::Veto {
+                        reason: format!(
+                            "hook handler '{name}' is not registered at gate point {hook_type}"
+                        ),
+                    }
+                } else {
+                    HookOutcome::Continue
+                };
                 handler_results.push(HandlerResult {
                     name,
                     hook_id: Some(hook_id),
-                    outcome: HookOutcome::Continue,
+                    outcome,
                     duration_ms: 0,
                     error: Some("handler not registered".to_string()),
                 });

@@ -65,7 +65,7 @@ impl StrategyImplementation for LinuxSeccompStrategy {
                     &policy,
                     &ApplyOptions {
                         clear_env: true,
-                        enforcement: crate::cmd::LandlockEnforcement::BestEffort,
+                        enforcement: crate::cmd::enforcement_for_policy(&policy),
                         cwd: None,
                     },
                 )?;

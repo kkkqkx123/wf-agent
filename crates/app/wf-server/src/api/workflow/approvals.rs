@@ -195,6 +195,8 @@ pub(crate) async fn handle_execute_tool(
         batch_id: None,
         tool_index: None,
         total_tools: None,
+        execution_id: None,
+        taint_sources: Vec::new(),
     };
     let policy_options = wf_api::workflow::tool_approval_handler::host_approval_options(&state.ctx);
     let mcp_manager = state.ctx.tool_registry.mcp_manager();

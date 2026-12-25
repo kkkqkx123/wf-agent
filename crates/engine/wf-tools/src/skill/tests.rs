@@ -481,3 +481,35 @@ fn test_metadata_prompt_generation() {
     assert_eq!(empty, "Hi ");
     assert!(inject_skill_metadata("Hi", &[]).contains("Hi"));
 }
+
+#[test]
+fn skill_tool_cap_unions_declarations_and_clears() {
+    let execution = format!("cap-test-{}", wf_common::generate_id());
+    // No declaration yet: unconstrained.
+    assert!(skill_tool_cap(&execution).is_none());
+    record_skill_tool_cap(&execution, None);
+    assert!(skill_tool_cap(&execution).is_none(), "None declares no cap");
+
+    record_skill_tool_cap(&execution, Some(&["read_file".to_string()]));
+    record_skill_tool_cap(
+        &execution,
+        Some(&["grep".to_string(), "read_file".to_string()]),
+    );
+    // A later unconstrained skill widens nothing and clears nothing.
+    record_skill_tool_cap(&execution, None);
+    let cap = skill_tool_cap(&execution).expect("cap exists");
+    assert!(cap.contains("read_file") && cap.contains("grep"));
+    assert_eq!(cap.len(), 2);
+
+    clear_skill_tool_cap(&execution);
+    assert!(skill_tool_cap(&execution).is_none());
+}
+
+#[test]
+fn skill_tool_cap_explicit_empty_set_is_a_cap() {
+    let execution = format!("cap-empty-{}", wf_common::generate_id());
+    record_skill_tool_cap(&execution, Some(&[]));
+    let cap = skill_tool_cap(&execution).expect("explicit empty cap exists");
+    assert!(cap.is_empty());
+    clear_skill_tool_cap(&execution);
+}

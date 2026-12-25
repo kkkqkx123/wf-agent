@@ -364,6 +364,8 @@ pub enum InteractiveEvent {
         generation: u64,
         session_id: String,
         lines: Vec<HistoryLine>,
+        /// Tool block descriptors parallel to `lines`.
+        tool_blocks: Vec<crate::replay::ReplayToolBlock>,
         /// Conversation records backing this replay, used to seed future
         /// turns so a resumed session keeps its context.
         conversation: Vec<wf_types::message::Message>,
@@ -380,6 +382,8 @@ pub enum InteractiveEvent {
         generation: u64,
         session_id: String,
         lines: Vec<HistoryLine>,
+        /// Tool block descriptors parallel to the prepended `lines`.
+        tool_blocks: Vec<crate::replay::ReplayToolBlock>,
         has_more: bool,
         next_before: Option<i64>,
         /// The fetch failed; no further pages can be requested.
@@ -814,13 +818,6 @@ pub struct InteractiveController {
     /// Whether the pending read has been dispatched to a worker. The
     /// shell drains exactly once per read; landing clears the flag.
     clipboard_read_dispatched: bool,
-    /// Iteration currently streaming, recorded from iteration-start
-    /// events so finished tool calls can be addressed by their server
-    /// coordinates (iteration plus per-iteration position) for spill
-    /// fetches. `None` outside counted iterations.
-    current_iteration: Option<u32>,
-    /// Tools finished so far in the current iteration, in stream order.
-    tool_index_in_iteration: usize,
     /// In-flight full-output fetch for one tool block: ticket, tool call
     /// id and the copy label to queue with the landed text.
     pending_tool_spill: Option<(u64, String, String)>,

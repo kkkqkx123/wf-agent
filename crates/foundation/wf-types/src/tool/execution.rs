@@ -45,6 +45,20 @@ impl OverflowSpill {
     }
 }
 
+/// Authoritative coordinates of one audited tool call for spill fetch:
+/// the iteration number plus the call's position in that iteration's
+/// audit trail. Assigned where the audit record is appended, so the
+/// pair addresses exactly the record the spill endpoint reads. Absent
+/// on calls with no audit record and on calls whose overflow was not
+/// retained; clients must never derive it from stream order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolSpillRef {
+    /// Iteration number carrying the audit record.
+    pub iteration: u32,
+    /// Position of the call inside the iteration's audit trail.
+    pub index: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
     pub id: String,

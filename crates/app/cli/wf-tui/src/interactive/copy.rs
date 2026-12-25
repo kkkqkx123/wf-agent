@@ -2,11 +2,12 @@
 //!
 //! Key and `/copy` command handling resolve through the shared pure
 //! functions in `tui-core::copy` over segment sources enumerated from
-//! the scrollback: contiguous assistant, user-prompt and reasoning
-//! segments plus every fenced code block. The mouse copy glyph resolves
-//! payloads through the same segment rules. Tool outputs copy from the
-//! stored excerpt, or from the server's spilled full text when the
-//! excerpt was capped and a fetch coordinate was recorded. Resolved
+//! the scrollback: assistant rounds (user-bounded, tool rows do not
+//! split a turn), user-prompt and reasoning segments plus every fenced
+//! code block. The mouse copy glyph resolves payloads through the same
+//! segment rules. Tool outputs copy from the
+//! stored excerpt, or from the server's spilled full text when protocol
+//! coordinates were recorded on the block. Resolved
 //! payloads wait as pending requests the shell flushes after the next
 //! frame; nothing here touches the terminal.
 
@@ -132,6 +133,62 @@ fn enumerate_segments(lines: &[HistoryLine]) -> Vec<(CopySegment, String)> {
     segments
 }
 
+/// Assistant rounds over enumerated segments: a user segment closes
+/// the current round, assistant segments inside one round join with a
+/// single newline (tool and reasoning rows between them never enter
+/// the message text), and assistants before the first user segment
+/// form their own leading round. Empty segments are already filtered
+/// by the caller.
+fn round_messages(segments: &[(CopySegment, String)]) -> Vec<String> {
+    let mut rounds = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for (segment, text) in segments {
+        match segment.kind {
+            CopySegmentKind::User => {
+                if !current.is_empty() {
+                    rounds.push(current.join("\n"));
+                    current.clear();
+                }
+            }
+            CopySegmentKind::Assistant => current.push(text.as_str()),
+            CopySegmentKind::Reasoning => {}
+        }
+    }
+    if !current.is_empty() {
+        rounds.push(current.join("\n"));
+    }
+    rounds
+}
+
+/// The assistant round (user prompts as boundaries) containing the
+/// entry at `index`, with the same joining rule as `/copy message`.
+fn round_text_containing(lines: &[HistoryLine], index: usize) -> Option<String> {
+    let segments = enumerate_segments(lines);
+    let position = segments.iter().position(|(segment, _)| {
+        segment.kind == CopySegmentKind::Assistant && segment.start <= index && index <= segment.end
+    })?;
+    let mut start = position;
+    while start > 0 && segments[start - 1].0.kind != CopySegmentKind::User {
+        start -= 1;
+    }
+    let mut end = position;
+    while end + 1 < segments.len() && segments[end + 1].0.kind != CopySegmentKind::User {
+        end += 1;
+    }
+    let texts: Vec<&str> = segments[start..=end]
+        .iter()
+        .filter(|(segment, text)| {
+            segment.kind == CopySegmentKind::Assistant && !text.trim().is_empty()
+        })
+        .map(|(_, text)| text.as_str())
+        .collect();
+    if texts.is_empty() {
+        None
+    } else {
+        Some(texts.join("\n"))
+    }
+}
+
 /// The segment containing `index`, expanded over same-kind neighbors.
 fn segment_containing(lines: &[HistoryLine], index: usize) -> Option<CopySegment> {
     let kind = segment_kind_of(lines.get(index)?)?;
@@ -250,19 +307,20 @@ impl InteractiveController {
             session_id: self.session_id().map(str::to_string),
             ..CopySources::default()
         };
-        for (segment, text) in enumerate_segments(&lines) {
-            if text.trim().is_empty() {
-                continue;
-            }
+        let segments: Vec<(CopySegment, String)> = enumerate_segments(&lines)
+            .into_iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .collect();
+        for (segment, text) in &segments {
             match segment.kind {
                 CopySegmentKind::Assistant => {
-                    sources.code_blocks.extend(extract_code_blocks(&text));
-                    sources.messages.push(text);
+                    sources.code_blocks.extend(extract_code_blocks(text));
                 }
-                CopySegmentKind::User => sources.users.push(text),
-                CopySegmentKind::Reasoning => sources.reasoning.push(text),
+                CopySegmentKind::User => sources.users.push(text.clone()),
+                CopySegmentKind::Reasoning => sources.reasoning.push(text.clone()),
             }
         }
+        sources.messages = round_messages(&segments);
         let mut tool_ids = Vec::new();
         for tool_call_id in &self.tool_order {
             if self
@@ -278,8 +336,8 @@ impl InteractiveController {
     }
 
     /// Copy one tool block's output: cached full text when fetched,
-    /// a server fetch when capped with coordinates, otherwise the
-    /// stored excerpt labeled as such.
+    /// a server fetch when protocol coordinates are present, otherwise
+    /// the stored excerpt labeled as such.
     pub(crate) fn request_tool_output_copy(&mut self, tool_call_id: &str, label: String) {
         if !self.copy_policy.allowed {
             self.pending_copy_notice = Some(self.copy_policy.deny_notice().to_string());
@@ -295,16 +353,13 @@ impl InteractiveController {
             self.queue_copy_text(text, label);
             return;
         }
-        // Only a locally capped excerpt needs the server round trip;
-        // an uncapped excerpt already is the full output.
-        let fetch_ref = if block.output_capped() {
-            block.spill_ref()
-        } else {
-            None
-        };
-        let Some((iteration, index)) = fetch_ref else {
+        // Protocol coordinates mean the server truncated this output and
+        // retained the full text: the stored excerpt is never the full
+        // output in that case, regardless of local capping. Without
+        // coordinates no fetch is ever guessed.
+        let Some((iteration, index)) = block.spill_ref() else {
             let text = block.copy_excerpt();
-            let label = if block.output_capped() {
+            let label = if block.output_capped() || block.is_replay_excerpt() {
                 format!("{label} (excerpt)")
             } else {
                 label
@@ -352,14 +407,25 @@ impl InteractiveController {
         }
         match result {
             Ok(Some(full)) => {
-                let text = {
+                // Cheap assertion on the fetched text: the normalized
+                // local excerpt must appear inside it. A mismatch means
+                // the coordinates pointed at another call; degrade to
+                // the excerpt instead of silently copying foreign text.
+                let (text, label) = {
                     let Some(block) = self.tool_blocks.get_mut(&tool_call_id) else {
                         self.footer
                             .show_notice("copy: tool output is no longer in this view");
                         return;
                     };
-                    block.store_full_output(full.clone());
-                    block.copy_full_text(&full)
+                    if block.excerpt_matches_full(&full) {
+                        block.store_full_output(full.clone());
+                        (block.copy_full_text(&full), label)
+                    } else {
+                        (
+                            block.copy_excerpt(),
+                            format!("{label} (excerpt; coordinate mismatch)"),
+                        )
+                    }
                 };
                 if !self.copy_policy.allowed {
                     self.pending_copy_notice = Some(self.copy_policy.deny_notice().to_string());
@@ -455,13 +521,10 @@ impl InteractiveController {
                 let tool_call_id = self.tool_covering_index(index)?;
                 Some(CopyPayload::Tool { tool_call_id })
             }
-            CopyTargetKind::Message => {
-                let segment = segment_containing(&self.scrollback, index)?;
-                Some(CopyPayload::Ready {
-                    text: segment_text(&self.scrollback, &segment),
-                    label: "message".to_string(),
-                })
-            }
+            CopyTargetKind::Message => Some(CopyPayload::Ready {
+                text: round_text_containing(&self.scrollback, index)?,
+                label: "message".to_string(),
+            }),
             CopyTargetKind::Code => {
                 let segment = segment_containing(&self.scrollback, index)?;
                 let text = assistant_code_block_at(&self.scrollback, &segment, index)?;

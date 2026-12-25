@@ -52,6 +52,10 @@ pub enum AgentStreamEvent {
         /// session back instead of blocking.
         #[serde(default)]
         background: Option<wf_types::tool::BackgroundMarker>,
+        /// Authoritative spill coordinates from the audit-append point;
+        /// `Some` only when the overflow was retained for client fetch.
+        #[serde(default)]
+        spill_ref: Option<wf_types::tool::ToolSpillRef>,
     },
     IterationEnd {
         iteration: u32,

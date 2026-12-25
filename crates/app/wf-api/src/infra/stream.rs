@@ -105,6 +105,7 @@ impl ExecutionEventStream {
                         error_code,
                         display,
                         background,
+                        spill_ref,
                     } => ExecutionStreamEvent::ToolEnd {
                         tool_call_id,
                         tool_name,
@@ -114,6 +115,7 @@ impl ExecutionEventStream {
                         error_code,
                         display,
                         background,
+                        spill_ref,
                     },
                     AgentStreamEvent::IterationEnd {
                         iteration,

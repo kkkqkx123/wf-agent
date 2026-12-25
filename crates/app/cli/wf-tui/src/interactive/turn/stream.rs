@@ -118,10 +118,8 @@ impl InteractiveController {
                 // synchronously through the stream path on the next poll.
                 self.pacer.push_text(content);
             }
-            ExecutionStreamEvent::IterationStart { iteration, .. } => {
+            ExecutionStreamEvent::IterationStart { .. } => {
                 self.flush_stream_tail();
-                self.current_iteration = Some(*iteration);
-                self.tool_index_in_iteration = 0;
             }
             ExecutionStreamEvent::IterationEnd { .. } => {
                 self.flush_stream_tail();
@@ -149,6 +147,7 @@ impl InteractiveController {
                 result,
                 error,
                 display,
+                spill_ref,
                 ..
             } => {
                 self.flush_stream_tail();
@@ -156,10 +155,10 @@ impl InteractiveController {
                     .tool_started_at
                     .remove(tool_call_id)
                     .map(|s| self.now_ms().saturating_sub(s));
-                let spill_ref = self
-                    .current_iteration
-                    .map(|iteration| (iteration, self.tool_index_in_iteration));
-                self.tool_index_in_iteration = self.tool_index_in_iteration.saturating_add(1);
+                // Coordinates come only from the protocol field assigned
+                // at the server audit-append point; stream order is never
+                // counted into an address.
+                let spill_ref = spill_ref.map(|coord| (coord.iteration, coord.index));
                 self.push_tool_end_block(
                     tool_call_id,
                     tool_name,

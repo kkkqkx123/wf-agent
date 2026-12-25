@@ -167,8 +167,6 @@ impl InteractiveController {
             pending_clipboard_read: None,
             clipboard_read_ticket: 0,
             clipboard_read_dispatched: false,
-            current_iteration: None,
-            tool_index_in_iteration: 0,
             pending_tool_spill: None,
             tool_spill_ticket: 0,
             keymap: tui_core::keymap::Keymap::new(),

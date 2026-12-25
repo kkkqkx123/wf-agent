@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 
 use super::document::{DocBlock, Document, StyleRole, StyledLine};
 use super::highlight::{CodeTokenKind, HighlightCache};
-use super::render_options::{ChartMode, RenderOptions};
+use super::render_options::{ChartMode, RenderOptions, SpacingMode};
 use tui_style::motion::{self, MotionMode};
 use tui_style::theme;
 
@@ -240,6 +240,7 @@ pub fn document_to_lines_lazy_with_options(
         &mut 0usize,
         visible.as_ref(),
         options,
+        0,
     )
 }
 
@@ -256,9 +257,18 @@ fn blocks_to_lines_lazy_with_options(
     row: &mut usize,
     visible: Option<&std::ops::Range<usize>>,
     options: &RenderOptions,
+    depth: usize,
 ) -> Vec<Line<'static>> {
     let mut out = Vec::new();
-    for block in blocks {
+    // Comfortable spacing inserts one blank row between top-level
+    // blocks, mirroring the copy projection's blank-line block joins.
+    // Nested quotes keep their compact inner layout.
+    let comfortable = options.spacing == SpacingMode::Comfortable && depth == 0;
+    for (index, block) in blocks.iter().enumerate() {
+        if comfortable && index > 0 {
+            out.push(Line::from(""));
+            *row += 1;
+        }
         match block {
             DocBlock::Paragraph(lines) => {
                 for line in lines {
@@ -291,6 +301,7 @@ fn blocks_to_lines_lazy_with_options(
                     row,
                     visible,
                     options,
+                    depth + 1,
                 ) {
                     let mut spans = vec![marker.clone()];
                     spans.extend(line.spans);
@@ -353,8 +364,25 @@ fn blocks_to_lines_lazy_with_options(
             }
             DocBlock::List(items) => {
                 for item in items {
-                    for line in &item.lines {
-                        out.push(document_line_to_line(line, motion_mode));
+                    // Mirror the copy projection: the recorded marker
+                    // leads the first line (task boxes follow it in the
+                    // line spans), continuation lines align under it.
+                    let marker = item.marker.as_deref().unwrap_or("");
+                    let continuation = " ".repeat(super::document::display_width(marker));
+                    for (index, line) in item.lines.iter().enumerate() {
+                        let mut spans: Vec<Span<'static>> = Vec::new();
+                        if index == 0 {
+                            if !marker.is_empty() {
+                                spans.push(Span::styled(
+                                    marker.to_string(),
+                                    style_for_role(StyleRole::Dim),
+                                ));
+                            }
+                        } else if !continuation.is_empty() {
+                            spans.push(Span::raw(continuation.clone()));
+                        }
+                        spans.extend(document_line_to_line(line, motion_mode).spans);
+                        out.push(Line::from(spans));
                         *row += 1;
                     }
                 }
@@ -721,6 +749,62 @@ mod tests {
             text_lines.len(),
             graphical_lines.len(),
             "chart mode changes geometry"
+        );
+    }
+
+    #[test]
+    fn list_markers_render_on_screen() {
+        let lines = render_styled_lines("- first\n- second\n\n1. one\n2. two\n\n- [ ] todo\n", 80);
+        assert_eq!(
+            text(&lines),
+            vec![
+                "- first".to_string(),
+                "- second".to_string(),
+                "1. one".to_string(),
+                "2. two".to_string(),
+                "- [ ] todo".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn list_continuation_lines_align_under_marker() {
+        let lines = render_styled_lines("1. alpha\n   continued here\n", 80);
+        assert_eq!(
+            text(&lines),
+            vec!["1. alpha".to_string(), "   continued here".to_string()]
+        );
+    }
+
+    #[test]
+    fn comfortable_spacing_inserts_blanks_between_top_level_blocks() {
+        use super::super::render_options::{ChartMode, LatexMode, RenderOptions, SpacingMode};
+        let src = "# Head\n\npara one\n\n> quoted one\n> quoted two\n";
+        let options = RenderOptions::with_modes(
+            SpacingMode::Comfortable,
+            ChartMode::Text,
+            LatexMode::Unicode,
+        );
+        let mut cache = HighlightCache::new();
+        let lines = render_styled_lines_lazy_with_options(
+            src,
+            80,
+            MotionMode::Static,
+            &mut cache,
+            true,
+            None,
+            &options,
+        );
+        assert_eq!(
+            text(&lines),
+            vec![
+                "# Head".to_string(),
+                String::new(),
+                "para one".to_string(),
+                String::new(),
+                "> quoted one".to_string(),
+                "> quoted two".to_string(),
+            ]
         );
     }
 

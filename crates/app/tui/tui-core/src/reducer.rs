@@ -624,6 +624,7 @@ mod tests {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         }
     }
 
@@ -637,6 +638,7 @@ mod tests {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         }
     }
 
@@ -828,6 +830,7 @@ mod tests {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         };
         let (commits, _) = fold(&[failed], "exec-1");
         assert_eq!(
@@ -1057,6 +1060,7 @@ mod tests {
                 session_id: "sess-1".to_string(),
                 backgrounded: true,
             }),
+            spill_ref: None,
         };
         let second = ExecutionStreamEvent::ToolEnd {
             tool_call_id: "t2".to_string(),
@@ -1070,6 +1074,7 @@ mod tests {
                 session_id: "sess-2".to_string(),
                 backgrounded: true,
             }),
+            spill_ref: None,
         };
         let (_, footer) = fold(&[first.clone(), second], "exec-1");
         assert_eq!(footer.background_tasks.len(), 2);
@@ -1086,6 +1091,7 @@ mod tests {
                 session_id: "sess-1".to_string(),
                 backgrounded: true,
             }),
+            spill_ref: None,
         };
         let (_, footer) = fold(&[first, repeat], "exec-1");
         assert_eq!(footer.background_tasks.len(), 1);
@@ -1101,6 +1107,7 @@ mod tests {
                 session_id: "sess-3".to_string(),
                 backgrounded: true,
             }),
+            spill_ref: None,
         };
         let (_, footer) = fold(&[failed], "exec-1");
         assert!(footer.background_tasks.is_empty());

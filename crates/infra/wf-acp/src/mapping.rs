@@ -395,6 +395,8 @@ fn emit_tool_end(fold: &mut TurnFold, info: &AcpToolCallInfo, out: &mut Vec<Exec
         error_code,
         display: None,
         background: None,
+        // External ACP tools have no server audit trail to address.
+        spill_ref: None,
     });
 }
 

@@ -261,6 +261,7 @@ mod tests {
     fn page(lines: Vec<HistoryLine>, has_more: bool, next_before: Option<i64>) -> ReplayPage {
         ReplayPage {
             lines,
+            tool_blocks: Vec::new(),
             next_before,
             has_more,
         }

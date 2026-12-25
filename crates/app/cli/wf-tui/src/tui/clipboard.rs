@@ -10,12 +10,15 @@ use super::input_classify::{classify_paste, PasteTarget};
 use super::TuiApp;
 
 impl TuiApp {
-    /// Flush one queued copy request. Local clipboard tools run first and
-    /// OSC 52 stays the fallback, so headless and remote sessions keep their
-    /// existing policy gate while local sessions stop depending on
-    /// emulator pass-through. Runs after `draw` returns so terminal bytes
-    /// always follow a complete frame. Denied or failed writes surface as
-    /// notices and never touch state.
+    /// Flush one queued copy request. This is the single channel
+    /// decision point for every copy path: the resolved clipboard mode
+    /// decides the channel here and nowhere else, so the disabled mode
+    /// cannot leak a terminal write and entry prechecks never carry
+    /// correctness. External-first modes try local tools and fall back
+    /// to OSC 52 behind the terminal policy; the terminal-only mode goes
+    /// straight there. Runs after `draw` returns so terminal bytes
+    /// always follow a complete frame. Denied or failed writes surface
+    /// as notices and never touch state.
     pub(crate) fn flush_pending_copy(
         &mut self,
         guard: &mut TerminalGuard<CrosstermControl<io::Stdout>>,
@@ -26,26 +29,46 @@ impl TuiApp {
         let Some(payload) = crate::terminal::sanitize_copy_text(&request.text) else {
             return;
         };
-        if crate::clipboard::try_external_clipboard(&payload) {
-            self.app
-                .notice
-                .set(crate::copy::success_notice(&request.label, &payload));
-            self.pending_scope.request(crate::redraw::RedrawScope::Full);
-            return;
-        }
-        if !self.copy_policy.allowed {
-            self.app
-                .notice
-                .set(self.copy_policy.deny_notice().to_string());
-            self.pending_scope.request(crate::redraw::RedrawScope::Full);
-            return;
-        }
-        match guard.control().copy_to_clipboard(&payload) {
-            Ok(()) => self
-                .app
-                .notice
-                .set(crate::copy::success_notice(&request.label, &payload)),
-            Err(err) => self.app.notice.set(format!("copy failed: {err}")),
+        let mode = crate::clipboard::clipboard_mode();
+        let external_first = !matches!(
+            mode,
+            crate::clipboard::ClipboardMode::Osc52 | crate::clipboard::ClipboardMode::None
+        );
+        let external_written = external_first && crate::clipboard::try_external_clipboard(&payload);
+        let success = |channel: crate::clipboard::ClipboardChannel| {
+            format!(
+                "{} via {}",
+                crate::copy::success_notice(&request.label, &payload),
+                channel.label()
+            )
+        };
+        match crate::clipboard::resolve_channel(mode, external_written, self.copy_policy.allowed) {
+            Some(crate::clipboard::ClipboardChannel::External) => {
+                self.app
+                    .notice
+                    .set(success(crate::clipboard::ClipboardChannel::External));
+            }
+            Some(crate::clipboard::ClipboardChannel::Terminal) => {
+                match guard.control().copy_to_clipboard(&payload) {
+                    Ok(()) => self
+                        .app
+                        .notice
+                        .set(success(crate::clipboard::ClipboardChannel::Terminal)),
+                    Err(err) => self.app.notice.set(format!("copy failed: {err}")),
+                }
+            }
+            None => {
+                if mode == crate::clipboard::ClipboardMode::None {
+                    self.app.notice.set(format!(
+                        "copy unavailable: clipboard disabled ({}=none)",
+                        crate::clipboard::CLIPBOARD_ENV
+                    ));
+                } else {
+                    self.app
+                        .notice
+                        .set(self.copy_policy.deny_notice().to_string());
+                }
+            }
         }
         self.pending_scope.request(crate::redraw::RedrawScope::Full);
     }

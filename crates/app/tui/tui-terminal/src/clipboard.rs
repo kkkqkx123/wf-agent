@@ -36,6 +36,52 @@ pub enum ClipboardMode {
     None,
 }
 
+/// The channel one clipboard write actually landed on. Success notices
+/// name it so truncated terminal payloads and remote miswrites are
+/// diagnosable from the notice alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardChannel {
+    /// A local clipboard tool accepted the payload.
+    External,
+    /// The OSC 52 escape sequence carried the payload.
+    Terminal,
+}
+
+impl ClipboardChannel {
+    /// User-facing channel name for success notices.
+    pub fn label(self) -> &'static str {
+        match self {
+            ClipboardChannel::External => "external clipboard",
+            ClipboardChannel::Terminal => "terminal clipboard",
+        }
+    }
+}
+
+/// The single channel decision for one write. `None` mode writes
+/// nowhere; `Osc52` mode is terminal-only behind the terminal policy;
+/// `Auto` and the pinned external modes try local tools first and fall
+/// back to the terminal channel, which still requires the terminal
+/// policy. Callers attempt the external write only for external-first
+/// modes and pass its outcome in; correctness never depends on entry
+/// prechecks elsewhere.
+pub fn resolve_channel(
+    mode: ClipboardMode,
+    external_written: bool,
+    terminal_allowed: bool,
+) -> Option<ClipboardChannel> {
+    match mode {
+        ClipboardMode::None => None,
+        ClipboardMode::Osc52 => terminal_allowed.then_some(ClipboardChannel::Terminal),
+        ClipboardMode::Auto | ClipboardMode::X11 | ClipboardMode::Wayland => {
+            if external_written {
+                Some(ClipboardChannel::External)
+            } else {
+                terminal_allowed.then_some(ClipboardChannel::Terminal)
+            }
+        }
+    }
+}
+
 impl ClipboardMode {
     /// Parse an environment or configuration value. Returns `None` for
     /// unknown input so callers fall back to [`ClipboardMode::Auto`] instead
@@ -465,6 +511,44 @@ mod tests {
             Some("image/webp")
         );
         assert_eq!(image_mime_type(b"not an image"), None);
+    }
+
+    #[test]
+    fn resolve_channel_decides_every_mode_bucket() {
+        // Disabled mode writes nowhere, whatever the other inputs say.
+        assert_eq!(resolve_channel(ClipboardMode::None, true, true), None);
+        assert_eq!(resolve_channel(ClipboardMode::None, false, true), None);
+        // Terminal-only mode needs the terminal policy and nothing else.
+        assert_eq!(
+            resolve_channel(ClipboardMode::Osc52, false, true),
+            Some(ClipboardChannel::Terminal)
+        );
+        assert_eq!(resolve_channel(ClipboardMode::Osc52, false, false), None);
+        assert_eq!(
+            resolve_channel(ClipboardMode::Osc52, true, true),
+            Some(ClipboardChannel::Terminal)
+        );
+        // External-first modes (auto and pinned) prefer local tools and
+        // fall back to the terminal channel behind its policy.
+        for mode in [
+            ClipboardMode::Auto,
+            ClipboardMode::X11,
+            ClipboardMode::Wayland,
+        ] {
+            assert_eq!(
+                resolve_channel(mode, true, false),
+                Some(ClipboardChannel::External),
+                "{mode:?}"
+            );
+            assert_eq!(
+                resolve_channel(mode, false, true),
+                Some(ClipboardChannel::Terminal),
+                "{mode:?}"
+            );
+            assert_eq!(resolve_channel(mode, false, false), None, "{mode:?}");
+        }
+        assert_eq!(ClipboardChannel::External.label(), "external clipboard");
+        assert_eq!(ClipboardChannel::Terminal.label(), "terminal clipboard");
     }
 
     #[test]

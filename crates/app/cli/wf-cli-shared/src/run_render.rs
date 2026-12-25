@@ -392,6 +392,7 @@ mod tests {
                         error_code: None,
                         display: None,
                         background: None,
+                        spill_ref: None,
                     },
                     &diag,
                 )
@@ -407,6 +408,7 @@ mod tests {
                         error_code: None,
                         display: None,
                         background: None,
+                        spill_ref: None,
                     },
                     &diag,
                 )
@@ -439,6 +441,7 @@ mod tests {
                             session_id: session.into(),
                             backgrounded: true,
                         }),
+                        spill_ref: None,
                     },
                     &diag,
                 )
@@ -596,6 +599,7 @@ mod tests {
                         error_code: None,
                         display: None,
                         background: None,
+                        spill_ref: None,
                     },
                     &diag,
                 )
@@ -611,6 +615,7 @@ mod tests {
                         error_code: None,
                         display: None,
                         background: None,
+                        spill_ref: None,
                     },
                     &diag,
                 )

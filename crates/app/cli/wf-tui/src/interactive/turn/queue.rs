@@ -846,6 +846,7 @@ impl InteractiveController {
                     generation,
                     session_id,
                     mut lines,
+                    tool_blocks,
                     conversation,
                     has_more,
                     next_before,
@@ -876,6 +877,7 @@ impl InteractiveController {
                     self.next_seq = 1;
                     self.assign_seq(&mut lines);
                     self.scrollback = lines;
+                    self.register_replay_blocks(tool_blocks, true);
                     let version = self.bump_version();
                     let width = self.last_layout_width;
                     let scrollback = std::mem::take(&mut self.scrollback);
@@ -890,6 +892,7 @@ impl InteractiveController {
                     generation,
                     session_id,
                     mut lines,
+                    tool_blocks,
                     has_more,
                     next_before,
                     failed,
@@ -946,6 +949,7 @@ impl InteractiveController {
                         let mut merged = lines;
                         merged.extend(std::mem::take(&mut self.scrollback));
                         self.scrollback = merged;
+                        self.register_replay_blocks(tool_blocks, false);
                         let version = self.bump_version();
                         let width = self.last_layout_width;
                         let scrollback = std::mem::take(&mut self.scrollback);

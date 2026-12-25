@@ -217,6 +217,7 @@ mod tests {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         };
         assert_eq!(
             unified_from_execution_stream(end),

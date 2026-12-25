@@ -181,6 +181,7 @@ async fn bus_mirror_maps_every_stream_variant() {
                 error_code: None,
                 display: None,
                 background: None,
+                spill_ref: None,
             },
             EventType::AgentToolExecutionCompleted,
         ),

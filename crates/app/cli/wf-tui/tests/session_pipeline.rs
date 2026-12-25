@@ -66,6 +66,7 @@ fn tool_script() -> Vec<ExecutionStreamEvent> {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         },
         it_end(1),
         it(2),

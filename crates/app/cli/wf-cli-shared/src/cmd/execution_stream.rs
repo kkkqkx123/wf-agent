@@ -457,6 +457,7 @@ mod tests {
             error_code: None,
             display: None,
             background: None,
+            spill_ref: None,
         });
         assert!(line.starts_with("tool read_file ok: "), "{line}");
         assert!(line.contains("truncated 10 chars"), "{line}");

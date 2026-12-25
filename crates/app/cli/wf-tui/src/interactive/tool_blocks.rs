@@ -45,6 +45,9 @@ pub(crate) struct ToolBlock {
     display_truncated: bool,
     /// Tool-side call summary naming the invocation.
     call_summary: String,
+    /// Replay-registered block whose stored text is an excerpt by
+    /// construction (no server coordinates); copies must say so.
+    replay_excerpt: bool,
     pub(crate) expandable: bool,
     expanded: bool,
     pub(crate) summary_seq: u64,
@@ -120,6 +123,21 @@ impl ToolBlock {
         self.spill_text = Some(text);
     }
 
+    /// Whether this block stores only a replay excerpt (no coordinates).
+    pub(crate) fn is_replay_excerpt(&self) -> bool {
+        self.replay_excerpt
+    }
+
+    /// Whether the normalized stored excerpt could be part of `full`.
+    /// Normalization removes the client-side omission header and the
+    /// server spill marker line (or its truncated remnant), leaving the
+    /// text that must appear verbatim inside the fetched full output.
+    /// An empty core trusts the protocol coordinates alone.
+    pub(crate) fn excerpt_matches_full(&self, full: &str) -> bool {
+        let core = Self::excerpt_core(&self.output);
+        core.is_empty() || full.contains(core)
+    }
+
     /// Copy payload from the stored excerpt: the complete error leads on
     /// failure, mirroring the viewer composition without its extra
     /// omission marker (the excerpt already carries one when capped).
@@ -146,6 +164,19 @@ impl ToolBlock {
         }
         content.push_str(full.unwrap_or(&self.output));
         content
+    }
+
+    /// Normalize a stored block excerpt for full-text validation: drop
+    /// the client omission header line and cut the server spill marker
+    /// line (complete or truncated remnant) at the tail.
+    pub(crate) fn excerpt_core(output: &str) -> &str {
+        let core = output
+            .strip_prefix("[earlier output omitted]\n")
+            .unwrap_or(output);
+        match core.find("\n[showing lines") {
+            Some(pos) => &core[..pos],
+            None => core,
+        }
     }
 
     /// Whether a copy action has something authoritative to send: a
@@ -256,6 +287,7 @@ fn build_block(
         call_summary: display
             .map(|payload| payload.call_summary.clone())
             .unwrap_or_default(),
+        replay_excerpt: false,
         expandable: false,
         expanded: false,
         summary_seq: 0,
@@ -275,6 +307,60 @@ impl InteractiveController {
     /// Replace the tool-output thresholds (detail level, preview lengths).
     pub(crate) fn set_tool_config(&mut self, config: ToolOutputConfig) {
         self.tool_config = config;
+    }
+
+    /// Register replayed tool blocks whose rows already sit in the
+    /// scrollback. Descriptors carry positions inside the just-landed
+    /// lines, so registration runs after sequence assignment and reads
+    /// each summary row's sequence number from the scrollback itself.
+    /// `replace` drops any prior registrations (initial replay page);
+    /// prepended earlier pages insert ahead of existing blocks.
+    pub(crate) fn register_replay_blocks(
+        &mut self,
+        blocks: Vec<crate::replay::ReplayToolBlock>,
+        replace: bool,
+    ) {
+        if replace {
+            self.tool_blocks.clear();
+            self.tool_order.clear();
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for descriptor in blocks {
+            if self.tool_blocks.contains_key(&descriptor.tool_call_id) {
+                continue;
+            }
+            let (output, capped) =
+                cap_block_bytes(&descriptor.output, self.tool_config.block_max_bytes);
+            let kind = infer_kind(&descriptor.tool_name);
+            let (mut block, _preview) = build_block(
+                &descriptor.tool_call_id,
+                &descriptor.tool_name,
+                descriptor.success,
+                output,
+                capped,
+                None,
+                kind,
+                None,
+                descriptor.spill_ref,
+                &self.tool_config,
+            );
+            block.replay_excerpt = descriptor.spill_ref.is_none();
+            block.body_len = descriptor.body_len;
+            block.summary_seq = self
+                .scrollback
+                .get(descriptor.line_index)
+                .map(|line| line.seq_no())
+                .unwrap_or(0);
+            self.tool_blocks
+                .insert(descriptor.tool_call_id.clone(), block);
+            ids.push(descriptor.tool_call_id);
+        }
+        if replace {
+            self.tool_order = ids;
+        } else {
+            ids.extend(self.tool_order.drain(..));
+            self.tool_order = ids;
+        }
     }
 
     /// Replace the live reasoning visibility resolved at startup.

@@ -60,6 +60,13 @@ pub enum ExecutionStreamEvent {
         /// and older servers; frontends must not sniff the result text.
         #[serde(default)]
         background: Option<crate::tool::BackgroundMarker>,
+        /// Authoritative spill coordinates assigned at the audit-append
+        /// point. `Some` only when the call's overflow was retained and
+        /// can be fetched through the spill endpoint; gate-rejected calls
+        /// and older servers carry `None`. Clients must never derive
+        /// coordinates from stream order.
+        #[serde(default)]
+        spill_ref: Option<crate::tool::ToolSpillRef>,
     },
     /// One execution round finished.
     IterationEnd {

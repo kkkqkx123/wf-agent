@@ -616,6 +616,60 @@ async fn copy_payloads_read_source_segments() {
 }
 
 #[tokio::test]
+async fn copy_messages_count_by_turn_not_segment() {
+    use crate::interactive::copy::CopyPayload;
+    use crate::transcript::{EntryKind, Role};
+    let mut ctl = started_controller().await;
+    ctl.last_layout_width = 40;
+    ctl.last_layout_height = 8;
+    ctl.last_scroll_area = Some(ratatui::layout::Rect::new(0, 0, 40, 8));
+    // Turn one: assistant text interrupted by a reasoning row and a
+    // tool row still counts as one message (segments joined by \n).
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("❯ first question", Role::Accent).with_kind(EntryKind::User));
+    ctl.pending_scroll
+        .push(HistoryLine::markdown("turn one part a"));
+    ctl.pending_scroll.push(
+        HistoryLine::new_role("💭 thinking between", Role::Muted).with_kind(EntryKind::Reasoning),
+    );
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("✓ bash", Role::Add).with_kind(EntryKind::ToolSummary));
+    ctl.pending_scroll
+        .push(HistoryLine::markdown("turn one part b"));
+    // Turn two.
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("❯ second question", Role::Accent).with_kind(EntryKind::User));
+    ctl.pending_scroll
+        .push(HistoryLine::markdown("turn two answer"));
+    ctl.settle_scrollback();
+    ctl.sync_transcript_layout();
+    allow_copy(&mut ctl);
+    ctl.request_copy_with_arg("message 2");
+    assert_eq!(
+        ctl.take_pending_copy().expect("turn one queued").text,
+        "turn one part a\nturn one part b"
+    );
+    ctl.request_copy_with_arg("message 1");
+    assert_eq!(
+        ctl.take_pending_copy().expect("turn two queued").text,
+        "turn two answer"
+    );
+    ctl.request_copy_with_arg("message 3");
+    let notice = ctl.take_copy_notice().expect("range notice");
+    assert!(notice.contains("1..=2"), "{notice}");
+    // The glyph on either part of turn one resolves the same round text.
+    for index in [1usize, 4usize] {
+        match ctl.copy_payload_at_index(index) {
+            Some(CopyPayload::Ready { text, label }) => {
+                assert_eq!(text, "turn one part a\nturn one part b", "index {index}");
+                assert_eq!(label, "message");
+            }
+            _ => panic!("message payload expected at {index}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn selection_text_carries_no_glyph_marker() {
     let mut ctl = seeded_controller(40, 4, &["abc", "def"]).await;
     ctl.hover_cell = Some((39, 0));
@@ -627,7 +681,12 @@ async fn selection_text_carries_no_glyph_marker() {
     );
 }
 
-fn tool_end(id: &str, name: &str, result: &str) -> ExecutionStreamEvent {
+fn tool_end(
+    id: &str,
+    name: &str,
+    result: &str,
+    spill: Option<(u32, usize)>,
+) -> ExecutionStreamEvent {
     ExecutionStreamEvent::ToolEnd {
         tool_call_id: id.to_string(),
         tool_name: name.to_string(),
@@ -637,6 +696,8 @@ fn tool_end(id: &str, name: &str, result: &str) -> ExecutionStreamEvent {
         error_code: None,
         display: None,
         background: None,
+        spill_ref: spill
+            .map(|(iteration, index)| wf_types::tool::ToolSpillRef { iteration, index }),
     }
 }
 
@@ -645,13 +706,13 @@ async fn tool_blocks_record_spill_coordinates_and_fetch_lands() {
     let mut ctl = started_controller().await;
     allow_copy(&mut ctl);
     ctl.tool_config.block_max_bytes = 4;
-    ctl.handle_turn_event(ExecutionStreamEvent::IterationStart {
-        iteration: 3,
-        message_count: 0,
-        array_version: 0,
-    });
-    ctl.handle_turn_event(tool_end("t1", "bash", "0123456789"));
-    ctl.handle_turn_event(tool_end("t2", "bash", "abcdefghij"));
+    // Coordinates arrive only from the protocol field: t1/t2 carry
+    // server-assigned refs, t3 (a gate-style call without an audit
+    // record) carries none even though it streams in the same order.
+    ctl.handle_turn_event(tool_end("t1", "bash", "0123456789", Some((3, 0))));
+    ctl.handle_turn_event(tool_end("t2", "bash", "abcdefghij", Some((3, 1))));
+    ctl.tool_config.block_max_bytes = 64;
+    ctl.handle_turn_event(tool_end("t3", "bash", "short", None));
     assert_eq!(
         ctl.tool_blocks.get("t1").and_then(|b| b.spill_ref()),
         Some((3, 0))
@@ -660,51 +721,98 @@ async fn tool_blocks_record_spill_coordinates_and_fetch_lands() {
         ctl.tool_blocks.get("t2").and_then(|b| b.spill_ref()),
         Some((3, 1))
     );
-    ctl.handle_turn_event(ExecutionStreamEvent::IterationStart {
-        iteration: 4,
-        message_count: 0,
-        array_version: 0,
-    });
-    ctl.tool_config.block_max_bytes = 64;
-    ctl.handle_turn_event(tool_end("t3", "bash", "short"));
-    assert_eq!(
-        ctl.tool_blocks.get("t3").and_then(|b| b.spill_ref()),
-        Some((4, 0))
-    );
-    // The uncapped last tool copies its stored text immediately.
+    assert_eq!(ctl.tool_blocks.get("t3").and_then(|b| b.spill_ref()), None);
+    // The coordinate-less tool copies its stored text immediately,
+    // excerpt-labeled only when locally capped (it is not here).
     ctl.request_copy_with_arg("tool 1");
     assert_eq!(
         ctl.take_pending_copy().expect("excerpt queued").text,
         "short"
     );
-    // The capped first tool arms a server fetch instead of queueing.
+    // A coordinated tool arms a server fetch instead of queueing.
     ctl.request_copy_with_arg("tool 3");
     assert!(ctl.take_pending_copy().is_none());
     let (ticket, pending_id, _) = ctl.pending_tool_spill.clone().expect("fetch armed");
     assert_eq!(pending_id, "t1");
-    ctl.apply_tool_spill_ready(ticket, Ok(Some("full t1".to_string())));
+    // The fetched full text contains the capped excerpt core ("6789").
+    ctl.apply_tool_spill_ready(ticket, Ok(Some("0123456789".to_string())));
     assert_eq!(
         ctl.take_pending_copy().expect("full queued").text,
-        "full t1"
+        "0123456789"
     );
     assert_eq!(
         ctl.tool_blocks
             .get("t1")
             .and_then(|b| b.cached_full_output()),
-        Some("full t1")
+        Some("0123456789")
+    );
+    // A fetch landing foreign text degrades to the excerpt with an
+    // explicit coordinate-mismatch label and caches nothing.
+    ctl.request_copy_with_arg("tool 2");
+    let (ticket, pending_id, _) = ctl.pending_tool_spill.clone().expect("fetch armed");
+    assert_eq!(pending_id, "t2");
+    ctl.apply_tool_spill_ready(ticket, Ok(Some("unrelated output".to_string())));
+    let queued = ctl.take_pending_copy().expect("excerpt queued");
+    assert!(queued.text.contains("ghij"), "{}", queued.text);
+    assert!(
+        queued.label.contains("coordinate mismatch"),
+        "{}",
+        queued.label
+    );
+    assert_eq!(
+        ctl.tool_blocks
+            .get("t2")
+            .and_then(|b| b.cached_full_output()),
+        None
     );
     // A gone spill falls back to the excerpt with an explicit label.
     ctl.request_copy_with_arg("tool 2");
     let (ticket, pending_id, _) = ctl.pending_tool_spill.clone().expect("fetch armed");
-    assert_eq!(pending_id, "t2");
     ctl.apply_tool_spill_ready(ticket, Ok(None));
     let queued = ctl.take_pending_copy().expect("excerpt queued");
-    assert!(queued.text.contains("ghij"), "{}", queued.text);
     assert!(
         queued.label.contains("full output gone"),
         "{}",
         queued.label
     );
+}
+
+#[tokio::test]
+async fn replay_registered_blocks_copy_as_excerpts() {
+    use crate::interactive::copy::CopyTargetKind;
+    use crate::replay::ReplayToolBlock;
+    use crate::transcript::{EntryKind, Role};
+    let mut ctl = started_controller().await;
+    allow_copy(&mut ctl);
+    ctl.pending_scroll.push(
+        HistoryLine::new_role("✓ execute_command", Role::Add).with_kind(EntryKind::ToolSummary),
+    );
+    ctl.pending_scroll.push(
+        HistoryLine::new_role("replayed body line", Role::Muted).with_kind(EntryKind::ToolBody),
+    );
+    ctl.settle_scrollback();
+    ctl.register_replay_blocks(
+        vec![ReplayToolBlock {
+            tool_call_id: "call-r1".to_string(),
+            tool_name: "execute_command".to_string(),
+            success: true,
+            output: "replayed body line".to_string(),
+            spill_ref: None,
+            line_index: 0,
+            body_len: 1,
+        }],
+        true,
+    );
+    assert_eq!(ctl.copy_target_at_index(0), Some(CopyTargetKind::Tool));
+    assert_eq!(ctl.copy_target_at_index(1), Some(CopyTargetKind::Tool));
+    ctl.request_copy_with_arg("tool");
+    let queued = ctl.take_pending_copy().expect("replay excerpt queued");
+    assert_eq!(queued.text, "replayed body line");
+    assert!(queued.label.contains("(excerpt)"), "{}", queued.label);
+    // A fresh replay page replaces stale registrations wholesale.
+    ctl.register_replay_blocks(Vec::new(), true);
+    assert!(ctl.tool_blocks.is_empty());
+    assert!(ctl.tool_order.is_empty());
 }
 
 #[tokio::test]

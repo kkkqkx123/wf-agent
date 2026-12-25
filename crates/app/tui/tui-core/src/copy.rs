@@ -173,7 +173,8 @@ pub enum CopyTargetSpec {
     User { from_end: u32 },
     /// The `from_end`-th contiguous reasoning segment.
     Reasoning { from_end: u32 },
-    /// Every fenced code block of the last message, joined by a blank line.
+    /// Every fenced code block of the whole transcript, joined by a
+    /// blank line (same range as `code`, unlike the per-turn `message`).
     All,
     /// The session / execution identifier.
     Id,
@@ -482,20 +483,12 @@ pub fn resolve_copy(
             CopyResolveError::NoReasoning,
         ),
         CopyTargetSpec::All => {
-            let text = sources
-                .messages
-                .last()
-                .ok_or(CopyResolveError::NoAssistantMessage)?;
-            if text.trim().is_empty() {
-                return Err(CopyResolveError::EmptyReply);
-            }
-            let blocks = extract_code_blocks(text);
-            if blocks.is_empty() {
+            if sources.code_blocks.is_empty() {
                 return Err(CopyResolveError::NoCodeBlocks);
             }
-            let total = blocks.len();
+            let total = sources.code_blocks.len();
             Ok(CopyResolution::Ready {
-                text: blocks.join("\n\n"),
+                text: sources.code_blocks.join("\n\n"),
                 label: format!("{total} code blocks"),
             })
         }
@@ -715,10 +708,11 @@ mod tests {
         let (body, _) =
             ready(resolve_copy(CopyTargetSpec::Code { from_end: 2 }, &sources).expect("prev"));
         assert_eq!(body, "let a = 1;");
-        assert_eq!(
-            resolve_copy(CopyTargetSpec::All, &sources),
-            Err(CopyResolveError::NoCodeBlocks)
-        );
+        // `all` spans the whole transcript, like `code`: it reads the
+        // transcript-wide block list, not the last message's contents.
+        let (body, label) = ready(resolve_copy(CopyTargetSpec::All, &sources).expect("all"));
+        assert_eq!(body, "let a = 1;\n\nb");
+        assert_eq!(label, "2 code blocks");
         let (body, label) =
             ready(resolve_copy(CopyTargetSpec::User { from_end: 1 }, &sources).expect("user"));
         assert_eq!(body, "second prompt");
@@ -770,17 +764,19 @@ mod tests {
     }
 
     #[test]
-    fn resolve_all_uses_only_the_last_message() {
+    fn resolve_all_uses_the_whole_transcript() {
         let sources = CopySources {
-            messages: vec![
-                "```\nold\n```".to_string(),
-                "see:\n```rust\nlet a = 1;\n```\nand:\n```\nb\n```\n".to_string(),
-            ],
+            messages: vec!["latest reply without fences".to_string()],
+            code_blocks: vec!["old".to_string(), "let a = 1;".to_string(), "b".to_string()],
             ..CopySources::default()
         };
         let (body, label) = ready(resolve_copy(CopyTargetSpec::All, &sources).expect("all"));
-        assert_eq!(body, "let a = 1;\n\nb");
-        assert_eq!(label, "2 code blocks");
+        assert_eq!(body, "old\n\nlet a = 1;\n\nb");
+        assert_eq!(label, "3 code blocks");
+        assert_eq!(
+            resolve_copy(CopyTargetSpec::All, &CopySources::default()),
+            Err(CopyResolveError::NoCodeBlocks)
+        );
     }
 
     #[test]

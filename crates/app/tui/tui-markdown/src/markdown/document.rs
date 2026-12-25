@@ -138,8 +138,9 @@ pub enum DocBlock {
 
 /// One list item: its lines plus the marker the item carries in plain
 /// projections (bullet, ordinal, or task-adjacent prefix including
-/// nesting indentation). Styled rendering keeps its legacy layout and
-/// ignores the marker except where the parse already produced one.
+/// nesting indentation). Styled rendering emits the marker before the
+/// first line and aligns continuation lines under it, mirroring the
+/// projection; the wrapped plain view keeps its marker-free layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListItem {
     pub marker: Option<String>,
@@ -316,9 +317,14 @@ fn wrap_blocks(
     rows
 }
 
-/// Wrap a table block: columns share the width evenly, narrative cells wrap
-/// while token-heavy cells (code-like, no spaces) truncate with an ellipsis.
-/// Header and separator rows are emitted first, then body rows.
+/// Wrap a table block. Headed tables always use the record layout
+/// (`Header: cell` lines wrapped at the full width): aligned columns
+/// were unreachable because the shared-width arithmetic always exceeds
+/// the frame, and one width-independent form keeps wide and narrow
+/// screens in agreement. Headerless tables have no column names to
+/// label records with, so they keep aligned rows: columns share the
+/// width evenly, narrative cells wrap while token-heavy cells
+/// (code-like, no spaces) truncate with an ellipsis.
 pub fn wrap_table(
     headers: &[String],
     rows: &[Vec<String>],
@@ -333,14 +339,7 @@ pub fn wrap_table(
         .len()
         .max(rows.iter().map(|r| r.len()).max().unwrap_or(0))
         .max(1);
-    let sep_width = cols.saturating_add(1);
-    let col_width = (width.saturating_sub(sep_width) / cols.max(1)).max(4);
-    // Narrow-table degrade: when the aligned form (each cell padded to
-    // col_width inside its separators) would exceed the frame width,
-    // fall back to a single-column record layout (`Header: cell` lines
-    // wrapped at the full width) instead of producing over-wide rows.
-    let aligned_width = cols.saturating_mul(col_width + 3).saturating_add(1);
-    if !headers.is_empty() && aligned_width > width {
+    if !headers.is_empty() {
         let mut out = Vec::new();
         for (index, row) in rows.iter().enumerate() {
             if index > 0 {
@@ -363,6 +362,8 @@ pub fn wrap_table(
         }
         return out;
     }
+    let sep_width = cols.saturating_add(1);
+    let col_width = (width.saturating_sub(sep_width) / cols.max(1)).max(4);
     let mut out = Vec::new();
     let wrap_cell = |text: &str| -> Vec<String> {
         if display_width(text) <= col_width {
@@ -403,18 +404,6 @@ pub fn wrap_table(
             })
             .collect()
     };
-    if !headers.is_empty() {
-        out.extend(format_row(headers));
-        out.push(StyledLine {
-            spans: vec![StyledSpan::text(
-                format!(
-                    "├{}┤",
-                    "─".repeat((col_width + 2) * cols + cols.saturating_sub(1))
-                ),
-                StyleRole::Dim,
-            )],
-        });
-    }
     for row in rows {
         out.extend(format_row(row));
     }
@@ -772,12 +761,15 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                 current.push(StyledSpan::text(html.to_string(), StyleRole::Html));
             }
             Event::SoftBreak | Event::HardBreak => {
-                flush_line(&mut current, &mut lines);
+                // Inside a list item the line belongs to the item, not
+                // the paragraph buffer: flushing to `lines` first would
+                // drain the spans there and strand the rest of the item.
                 if in_item {
                     flush_line(&mut current, &mut item_lines);
-                }
-                if in_def_item {
+                } else if in_def_item {
                     flush_line(&mut current, &mut def_lines);
+                } else {
+                    flush_line(&mut current, &mut lines);
                 }
             }
             Event::Rule => {
@@ -1193,6 +1185,32 @@ mod tests {
             assert!(
                 display_width(line) <= 20,
                 "over-wide line {line:?} in {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn headed_table_records_are_width_independent() {
+        // Record form is the only headed form: the same cells appear at
+        // any width, only wrapping changes; no aligned separator rows.
+        let headers = vec!["Name".to_string(), "Status".to_string()];
+        let rows = vec![vec!["alpha".to_string(), "running".to_string()]];
+        for width in [20usize, 80, 400] {
+            let lines = wrap_table(&headers, &rows, width, terminal_cell_width);
+            let texts: Vec<String> = lines.iter().map(|line| line.plain_text()).collect();
+            assert!(
+                texts.iter().any(|line| line.contains("Name: alpha")),
+                "width {width}: {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|line| line.contains("Status: running")),
+                "width {width}: {texts:?}"
+            );
+            assert!(
+                texts
+                    .iter()
+                    .all(|line| !line.contains('├') && !line.contains('│')),
+                "width {width} must not emit aligned rows: {texts:?}"
             );
         }
     }

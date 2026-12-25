@@ -6,6 +6,27 @@ use crate::tool_output::{collapse_output, collapse_shell_tail, infer_kind, ToolO
 use crate::transcript::{EntryKind, HistoryLine, Role};
 use wf_types::tool::DisplayKind;
 
+/// One replayed tool block, produced alongside its scrollback rows.
+/// The interactive controller registers these after row sequence
+/// assignment so replayed tool rows gain the same copy glyph, toggle
+/// and `/copy tool` coverage as live blocks. `line_index` is the
+/// summary row's position in the generated lines and `body_len` the
+/// count of body rows after it; `output` keeps the full stored text
+/// the preview rows were collapsed from.
+#[derive(Debug, Clone)]
+pub struct ReplayToolBlock {
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub success: bool,
+    pub output: String,
+    /// Spill coordinates when the replay source carries them (iteration
+    /// history) and the overflow was retained; message-path blocks stay
+    /// excerpt-only with `None`.
+    pub spill_ref: Option<(u32, usize)>,
+    pub line_index: usize,
+    pub body_len: usize,
+}
+
 /// Rebuild scrollback lines for a session id (execution or agent loop id).
 ///
 /// The function tries live then persisted sources: conversation messages plus
@@ -101,6 +122,15 @@ pub async fn replay_scrollack_page_with_rules(
 }
 
 pub async fn replay_scrollack(client: &WfClient, session_id: &str) -> CliResult<Vec<HistoryLine>> {
+    Ok(replay_scrollack_blocks(client, session_id).await?.0)
+}
+
+/// Full replay loader also returning the tool block descriptors
+/// parallel to the generated lines.
+async fn replay_scrollack_blocks(
+    client: &WfClient,
+    session_id: &str,
+) -> CliResult<(Vec<HistoryLine>, Vec<ReplayToolBlock>)> {
     // Validate the session exists (live or persisted).
     let summary = loop_summary(client, session_id).await?;
     if summary.is_none() {
@@ -119,7 +149,7 @@ pub async fn replay_scrollack(client: &WfClient, session_id: &str) -> CliResult<
     records.sort_by_key(|r| r.timestamp);
 
     // Shared record -> row conversion (also used by the paged loader).
-    let mut lines = records_to_lines(&records);
+    let (mut lines, mut blocks) = records_to_lines_and_blocks(&records);
 
     // Enrich with iteration tool details when messages did not cover them.
     // This also covers cases where no messages were persisted (pure iteration
@@ -127,7 +157,7 @@ pub async fn replay_scrollack(client: &WfClient, session_id: &str) -> CliResult<
     if lines.is_empty() {
         let history = iteration_details(client, session_id).await;
         for detail in history {
-            push_iteration_detail(&mut lines, &detail);
+            push_iteration_detail(&mut lines, &mut blocks, &detail);
         }
     } else {
         // Even when messages exist, append any missing tool iterations that
@@ -141,7 +171,7 @@ pub async fn replay_scrollack(client: &WfClient, session_id: &str) -> CliResult<
         });
         if !has_tool_line && !history.is_empty() {
             for detail in &history {
-                push_iteration_tool_calls(&mut lines, detail);
+                push_iteration_tool_calls(&mut lines, &mut blocks, detail);
             }
         }
     }
@@ -171,7 +201,7 @@ pub async fn replay_scrollack(client: &WfClient, session_id: &str) -> CliResult<
         ));
     }
 
-    Ok(lines)
+    Ok((lines, blocks))
 }
 
 /// Default number of records fetched per replay page when a session is too
@@ -182,6 +212,9 @@ pub const REPLAY_PAGE_LIMIT: u64 = 200;
 /// fetch the page that precedes it (older messages).
 pub struct ReplayPage {
     pub lines: Vec<HistoryLine>,
+    /// Tool block descriptors parallel to `lines` (summary row indices
+    /// are positions inside this page's lines).
+    pub tool_blocks: Vec<ReplayToolBlock>,
     /// Timestamp cursor of the earliest record on this page; pass it as
     /// `before_timestamp` to load the older page. `None` means this page
     /// already reached the beginning of the session.
@@ -236,7 +269,7 @@ pub async fn replay_scrollack_page(
     window.reverse();
     let has_more = older_count > window.len();
     let next_before = window.first().map(|r| r.timestamp).filter(|_| has_more);
-    let mut lines = records_to_lines(&window);
+    let (mut lines, tool_blocks) = records_to_lines_and_blocks(&window);
 
     // The newest page is the bottom of the conversation: close it with the
     // same summary line a live session (and the full loader) appends. Older
@@ -245,8 +278,10 @@ pub async fn replay_scrollack_page(
         // No persisted messages at all (pure iteration-history path): fall
         // back to the full loader once so the tail page stays identical to a
         // full replay. Iteration history has no timestamps to page over.
+        let (lines, tool_blocks) = replay_scrollack_blocks(client, session_id).await?;
         return Ok(ReplayPage {
-            lines: replay_scrollack(client, session_id).await?,
+            lines,
+            tool_blocks,
             next_before: None,
             has_more: false,
         });
@@ -266,6 +301,7 @@ pub async fn replay_scrollack_page(
 
     Ok(ReplayPage {
         lines,
+        tool_blocks,
         next_before,
         has_more,
     })
@@ -394,22 +430,69 @@ pub(crate) async fn iteration_details(
         .unwrap_or_default()
 }
 
-fn push_iteration_detail(lines: &mut Vec<HistoryLine>, detail: &serde_json::Value) {
+fn push_iteration_detail(
+    lines: &mut Vec<HistoryLine>,
+    blocks: &mut Vec<ReplayToolBlock>,
+    detail: &serde_json::Value,
+) {
     if let Some(content) = detail.get("response_content").and_then(|v| v.as_str()) {
         if !content.trim().is_empty() {
             lines.push(HistoryLine::markdown(content.to_string()));
         }
     }
-    push_iteration_tool_calls(lines, detail);
+    push_iteration_tool_calls(lines, blocks, detail);
 }
 
-fn push_iteration_tool_calls(lines: &mut Vec<HistoryLine>, detail: &serde_json::Value) {
+/// Whether one iteration-history call carries a fetchable retained
+/// overflow: a local spill path at the call level, or a remote pointer
+/// inside the result payload. Mirrors the spill endpoint criteria.
+fn iteration_call_spill_retained(call: &serde_json::Value) -> bool {
+    if call
+        .get("output_path")
+        .and_then(|v| v.as_str())
+        .is_some_and(|path| !path.is_empty())
+    {
+        return true;
+    }
+    let Some(object) = call.get("result").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    object.get("remote").and_then(|v| v.as_bool()) == Some(true)
+        && object.get("truncated").and_then(|v| v.as_bool()) == Some(true)
+        && ["output_path", "outputPath"].iter().any(|key| {
+            object
+                .get(*key)
+                .and_then(|v| v.as_str())
+                .is_some_and(|path| !path.is_empty())
+        })
+}
+
+/// Stored result text of one iteration-history call: string payloads
+/// verbatim, other payloads as compact JSON, absent as empty.
+fn iteration_call_result_text(call: &serde_json::Value) -> String {
+    match call.get("result") {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(value) => serde_json::to_string(value).unwrap_or_default(),
+    }
+}
+
+fn push_iteration_tool_calls(
+    lines: &mut Vec<HistoryLine>,
+    blocks: &mut Vec<ReplayToolBlock>,
+    detail: &serde_json::Value,
+) {
     let calls = detail
         .get("tool_calls")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    for call in &calls {
+    let iteration = detail
+        .get("iteration")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let (preview_lines, preview_chars) = replay_preview_budgets();
+    for (index, call) in calls.iter().enumerate() {
         let name = call.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
         lines.push(
             HistoryLine::new_role(format!("▲ {name}"), Role::Muted)
@@ -419,13 +502,29 @@ fn push_iteration_tool_calls(lines: &mut Vec<HistoryLine>, detail: &serde_json::
             .get("success")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let result = if success {
-            format!("✓ {name}")
-        } else {
-            format!("✗ {name}")
-        };
-        let role = if success { Role::Add } else { Role::Error };
-        lines.push(HistoryLine::new_role(result, role).with_kind(EntryKind::ToolSummary));
+        let tool_call_id = call
+            .get("tool_call_id")
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("iter-{iteration}-{index}"));
+        // The call's position in the audit trail is its spill index;
+        // the coordinate is only meaningful when an overflow retained.
+        let spill_ref = iteration_call_spill_retained(call).then_some((iteration, index));
+        let text = iteration_call_result_text(call);
+        push_replay_tool_block(
+            lines,
+            blocks,
+            ReplayToolBlockData {
+                tool_call_id,
+                name,
+                success,
+                text: &text,
+                spill_ref,
+            },
+            preview_lines,
+            preview_chars,
+        );
     }
 }
 
@@ -490,11 +589,16 @@ fn role_text_entry(role: &MessageRole, text: String) -> HistoryLine {
 /// part order: thinking parts become reasoning entries instead of being
 /// glued into the surrounding text, tool-use parts are handled by the
 /// declared/rich tool rows the caller appends afterwards.
-fn rich_role_lines(message: &Message) -> Vec<HistoryLine> {
+fn rich_role_lines(
+    message: &Message,
+    lines: &mut Vec<HistoryLine>,
+    blocks: &mut Vec<ReplayToolBlock>,
+    preview_lines: usize,
+    preview_chars: usize,
+) {
     let MessageContentValue::Rich(parts) = &message.content else {
-        return Vec::new();
+        return;
     };
-    let mut lines = Vec::new();
     for part in parts {
         match part {
             MessageContent::Text { text } => {
@@ -518,7 +622,29 @@ fn rich_role_lines(message: &Message) -> Vec<HistoryLine> {
             }
             MessageContent::ToolResult { tool_result } => {
                 if !tool_result.content.trim().is_empty() {
-                    lines.push(role_text_entry(&message.role, tool_result.content.clone()));
+                    // Tool results build a block like text tool messages,
+                    // never a host-role prose entry.
+                    let success = tool_result
+                        .is_error
+                        .map(|is_error| !is_error)
+                        .unwrap_or(true);
+                    let name = message
+                        .tool_name
+                        .clone()
+                        .unwrap_or_else(|| "tool".to_string());
+                    push_replay_tool_block(
+                        lines,
+                        blocks,
+                        ReplayToolBlockData {
+                            tool_call_id: tool_result.tool_use_id.clone(),
+                            name: &name,
+                            success,
+                            text: &tool_result.content,
+                            spill_ref: None,
+                        },
+                        preview_lines,
+                        preview_chars,
+                    );
                 }
             }
             MessageContent::ImageUrl { image_url } => {
@@ -563,7 +689,6 @@ fn rich_role_lines(message: &Message) -> Vec<HistoryLine> {
             MessageContent::ToolUse { .. } => {}
         }
     }
-    lines
 }
 
 /// Tool names carried only as content parts (no `tool_calls` field).
@@ -619,6 +744,98 @@ fn replay_preview_budgets() -> (usize, usize) {
     (config.preview_max_lines, config.preview_max_chars)
 }
 
+/// Block payload handed to [`push_replay_tool_block`].
+struct ReplayToolBlockData<'a> {
+    tool_call_id: String,
+    name: &'a str,
+    success: bool,
+    text: &'a str,
+    spill_ref: Option<(u32, usize)>,
+}
+
+/// Emit one replayed tool block's rows (summary plus collapsed preview,
+/// retrieval bodies hidden) and register its descriptor. Empty results
+/// keep the bare summary row only, matching the live empty-block shape;
+/// retrieval outputs are copyable from the stored text even though no
+/// body rows show.
+fn push_replay_tool_block(
+    lines: &mut Vec<HistoryLine>,
+    blocks: &mut Vec<ReplayToolBlock>,
+    data: ReplayToolBlockData<'_>,
+    preview_lines: usize,
+    preview_chars: usize,
+) {
+    let ReplayToolBlockData {
+        tool_call_id,
+        name,
+        success,
+        text,
+        spill_ref,
+    } = data;
+    let prefix = if success { "✓" } else { "✗" };
+    let role = if success { Role::Add } else { Role::Error };
+    let line_index = lines.len();
+    if text.trim().is_empty() {
+        lines.push(
+            HistoryLine::new_role(format!("{prefix} {name}"), role)
+                .with_kind(EntryKind::ToolSummary),
+        );
+        return;
+    }
+    if success && infer_kind(name) == DisplayKind::Count {
+        // Retrieval bodies stay hidden like the live transcript: the
+        // count summary is the whole inline story.
+        let total = text.lines().count();
+        let summary = if total == 1 {
+            format!("{prefix} {name} · 1 line")
+        } else {
+            format!("{prefix} {name} · {total} lines")
+        };
+        lines.push(HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary));
+        blocks.push(ReplayToolBlock {
+            tool_call_id,
+            tool_name: name.to_string(),
+            success,
+            output: text.to_string(),
+            spill_ref,
+            line_index,
+            body_len: 0,
+        });
+        return;
+    }
+    let preview = if infer_kind(name) == DisplayKind::ShellTail {
+        collapse_shell_tail(text, preview_lines, preview_chars)
+    } else {
+        collapse_output(text, preview_lines, preview_chars)
+    };
+    let summary = if preview.overflow {
+        if preview.hidden_lines > 0 {
+            format!("{prefix} {name} · +{} lines", preview.hidden_lines)
+        } else {
+            format!("{prefix} {name} · +more")
+        }
+    } else {
+        format!("{prefix} {name}")
+    };
+    lines.push(HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary));
+    let mut body_len = 0usize;
+    for row in preview.text.lines() {
+        lines.push(
+            HistoryLine::new_role(row.to_string(), Role::Muted).with_kind(EntryKind::ToolBody),
+        );
+        body_len += 1;
+    }
+    blocks.push(ReplayToolBlock {
+        tool_call_id,
+        tool_name: name.to_string(),
+        success,
+        output: text.to_string(),
+        spill_ref,
+        line_index,
+        body_len,
+    });
+}
+
 /// Summary rows for tool calls declared on the message envelope. Returns
 /// the emitted names so bare content parts can skip duplicates.
 fn push_declared_tool_calls(lines: &mut Vec<HistoryLine>, message: &Message) -> Vec<String> {
@@ -653,13 +870,24 @@ fn push_rich_tool_uses(lines: &mut Vec<HistoryLine>, message: &Message, skip: &[
 /// the paged loader ([`replay_scrollack_page`]) so a paged replay stays
 /// visually identical to a full one.
 fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
+    records_to_lines_and_blocks(records).0
+}
+
+fn records_to_lines_and_blocks(records: &[Message]) -> (Vec<HistoryLine>, Vec<ReplayToolBlock>) {
     let mut lines: Vec<HistoryLine> = Vec::new();
+    let mut blocks: Vec<ReplayToolBlock> = Vec::new();
     let (preview_lines, preview_chars) = replay_preview_budgets();
     for message in records {
         if matches!(message.role, MessageRole::User | MessageRole::Assistant)
             && matches!(message.content, MessageContentValue::Rich(_))
         {
-            lines.extend(rich_role_lines(message));
+            rich_role_lines(
+                message,
+                &mut lines,
+                &mut blocks,
+                preview_lines,
+                preview_chars,
+            );
             let declared = push_declared_tool_calls(&mut lines, message);
             push_rich_tool_uses(&mut lines, message, &declared);
             continue;
@@ -691,57 +919,31 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
                     .clone()
                     .unwrap_or_else(|| "tool".to_string());
                 let success = tool_success_from_message(message, &text);
-                let prefix = if success { "✓" } else { "✗" };
-                let role = if success { Role::Add } else { Role::Error };
-                if text.trim().is_empty() {
-                    lines.push(
-                        HistoryLine::new_role(format!("{prefix} {name}"), role)
-                            .with_kind(EntryKind::ToolSummary),
-                    );
-                } else if success && infer_kind(&name) == DisplayKind::Count {
-                    // Retrieval bodies stay hidden like the live transcript:
-                    // the count summary is the whole inline story.
-                    let total = text.lines().count();
-                    let summary = if total == 1 {
-                        format!("{prefix} {name} · 1 line")
-                    } else {
-                        format!("{prefix} {name} · {total} lines")
-                    };
-                    lines.push(
-                        HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary),
-                    );
-                } else {
-                    let preview = if infer_kind(&name) == DisplayKind::ShellTail {
-                        collapse_shell_tail(&text, preview_lines, preview_chars)
-                    } else {
-                        collapse_output(&text, preview_lines, preview_chars)
-                    };
-                    let summary = if preview.overflow {
-                        if preview.hidden_lines > 0 {
-                            format!("{prefix} {name} · +{} lines", preview.hidden_lines)
-                        } else {
-                            format!("{prefix} {name} · +more")
-                        }
-                    } else {
-                        format!("{prefix} {name}")
-                    };
-                    lines.push(
-                        HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary),
-                    );
-                    for row in preview.text.lines() {
-                        lines.push(
-                            HistoryLine::new_role(row.to_string(), Role::Muted)
-                                .with_kind(EntryKind::ToolBody),
-                        );
-                    }
-                }
+                let tool_call_id = message
+                    .tool_call_id
+                    .clone()
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| format!("replay-msg-{}", message.id));
+                push_replay_tool_block(
+                    &mut lines,
+                    &mut blocks,
+                    ReplayToolBlockData {
+                        tool_call_id,
+                        name: &name,
+                        success,
+                        text: &text,
+                        spill_ref: None,
+                    },
+                    preview_lines,
+                    preview_chars,
+                );
             }
             MessageRole::System => {
                 lines.push(HistoryLine::new_role(text, Role::Muted));
             }
         }
     }
-    lines
+    (lines, blocks)
 }
 
 /// Closing summary line (▣ id · iterations · duration), shared by the full
@@ -950,6 +1152,82 @@ mod tests {
         assert!(lines[0].source_text().starts_with("💭 deep thought"));
         assert_eq!(lines[1].kind(), EntryKind::Assistant);
         assert_eq!(lines[1].source_text(), "final answer");
+    }
+
+    #[test]
+    fn replay_tool_messages_emit_block_descriptors() {
+        let message = Message {
+            id: "t1".into(),
+            role: MessageRole::Tool,
+            content: MessageContentValue::Text("alpha\nbeta".to_string()),
+            timestamp: 1003,
+            tool_call_id: Some("call-1".to_string()),
+            tool_name: Some("execute_command".to_string()),
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        };
+        let (lines, blocks) = records_to_lines_and_blocks(std::slice::from_ref(&message));
+        assert_eq!(blocks.len(), 1, "{lines:?}");
+        let block = &blocks[0];
+        assert_eq!(block.tool_call_id, "call-1");
+        assert_eq!(block.output, "alpha\nbeta");
+        assert_eq!(block.spill_ref, None);
+        assert_eq!(lines[block.line_index].kind(), EntryKind::ToolSummary);
+        assert_eq!(block.body_len, 2);
+        assert_eq!(lines.len(), block.line_index + 1 + block.body_len);
+    }
+
+    #[test]
+    fn replay_rich_tool_result_parts_build_blocks() {
+        use wf_types::message::{MessageContent, ToolResultContent};
+        let message = Message {
+            id: "u1".into(),
+            role: MessageRole::User,
+            content: MessageContentValue::Rich(vec![MessageContent::ToolResult {
+                tool_result: ToolResultContent {
+                    tool_use_id: "call-9".to_string(),
+                    content: "part output".to_string(),
+                    blocks: None,
+                    is_error: Some(false),
+                },
+            }]),
+            timestamp: 1010,
+            tool_call_id: None,
+            tool_name: Some("grep_search".to_string()),
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        };
+        let (lines, blocks) = records_to_lines_and_blocks(std::slice::from_ref(&message));
+        assert_eq!(blocks.len(), 1, "{lines:?}");
+        assert_eq!(blocks[0].tool_call_id, "call-9");
+        assert_eq!(blocks[0].output, "part output");
+        assert_eq!(lines[blocks[0].line_index].kind(), EntryKind::ToolSummary);
+    }
+
+    #[test]
+    fn replay_iteration_calls_carry_spill_coordinates_when_retained() {
+        let detail = serde_json::json!({
+            "iteration": 4,
+            "tool_calls": [
+                {"name": "execute_command", "success": true, "result": "plain"},
+                {"name": "execute_command", "success": true, "result": "spilled text", "output_path": "/tmp/wf-tool-output/tool_1.txt"},
+            ],
+        });
+        let mut lines = Vec::new();
+        let mut blocks = Vec::new();
+        push_iteration_tool_calls(&mut lines, &mut blocks, &detail);
+        assert_eq!(blocks.len(), 2, "{lines:?}");
+        assert_eq!(blocks[0].spill_ref, None);
+        assert_eq!(blocks[1].spill_ref, Some((4, 1)));
+        assert_eq!(blocks[1].output, "spilled text");
+        // Each block summary is preceded by its start row and followed by
+        // its preview body row.
+        assert_eq!(lines[blocks[1].line_index].kind(), EntryKind::ToolSummary);
+        assert_eq!(blocks[1].body_len, 1);
     }
 
     #[test]

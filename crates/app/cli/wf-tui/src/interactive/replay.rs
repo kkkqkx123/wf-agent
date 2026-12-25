@@ -25,6 +25,11 @@ impl InteractiveController {
         let generation = self.bump_generation();
         self.pager.begin();
         self.scrollback.clear();
+        // Tool blocks belong to the previous session's scrollback; a
+        // replay must never copy from stale registrations.
+        self.tool_blocks.clear();
+        self.tool_order.clear();
+        self.execution_id = session_id.to_string();
         self.view_scroll = 0;
         self.tail_lag = 0;
         self.scroll_at_top = false;
@@ -52,7 +57,7 @@ impl InteractiveController {
         let rules = self.markdown_rules_snapshot();
         tokio::spawn(async move {
             let conversation = crate::replay::conversation_records(&client, &session_id).await;
-            let (lines, has_more, next_before, failed) =
+            let (lines, tool_blocks, has_more, next_before, failed) =
                 match crate::replay::replay_scrollack_page_with_rules(
                     &client,
                     &session_id,
@@ -62,12 +67,19 @@ impl InteractiveController {
                 )
                 .await
                 {
-                    Ok(page) => (page.lines, page.has_more, page.next_before, false),
+                    Ok(page) => (
+                        page.lines,
+                        page.tool_blocks,
+                        page.has_more,
+                        page.next_before,
+                        false,
+                    ),
                     Err(err) => (
                         vec![HistoryLine::new_role(
                             format!("✗ replay failed: {err}"),
                             Role::Error,
                         )],
+                        Vec::new(),
                         false,
                         None,
                         true,
@@ -77,6 +89,7 @@ impl InteractiveController {
                 generation,
                 session_id: session_id.clone(),
                 lines,
+                tool_blocks,
                 conversation,
                 has_more,
                 next_before,
@@ -101,7 +114,7 @@ impl InteractiveController {
         let generation = self.generation;
         let rules = self.markdown_rules_snapshot();
         tokio::spawn(async move {
-            let (lines, has_more, next_before, failed) =
+            let (lines, tool_blocks, has_more, next_before, failed) =
                 match crate::replay::replay_scrollack_page_with_rules(
                     &client,
                     &session_id,
@@ -111,12 +124,19 @@ impl InteractiveController {
                 )
                 .await
                 {
-                    Ok(page) => (page.lines, page.has_more, page.next_before, false),
+                    Ok(page) => (
+                        page.lines,
+                        page.tool_blocks,
+                        page.has_more,
+                        page.next_before,
+                        false,
+                    ),
                     Err(err) => (
                         vec![HistoryLine::new_role(
                             format!("✗ earlier history failed: {err}"),
                             Role::Error,
                         )],
+                        Vec::new(),
                         false,
                         None,
                         true,
@@ -126,6 +146,7 @@ impl InteractiveController {
                 generation,
                 session_id,
                 lines,
+                tool_blocks,
                 has_more,
                 next_before,
                 failed,

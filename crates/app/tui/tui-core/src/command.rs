@@ -321,7 +321,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: "session.copy",
         title: "Copy",
         group: "Session",
-        description: "Copy a message, code block, tool output, prompt or reasoning",
+        description: "Copy a message (per turn), code block, tool output, prompt or reasoning; all = every code block in the transcript",
         action: None,
         scopes: &[],
         leader: &[key(CKey::Char('y'))],

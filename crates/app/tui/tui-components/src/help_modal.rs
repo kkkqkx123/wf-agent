@@ -80,6 +80,15 @@ impl HelpModal {
                 lines.push(format!("  {} - {}", row.keys, row.title));
             }
         }
+        // Selection notes: facts no single command row can carry, kept
+        // short enough to survive the modal width unclipped.
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push("Selection notes:".to_string());
+        lines.push("  With mouse capture off, drag selection copies the terminal's".to_string());
+        lines.push("  own screen text (borders, scrollbars, soft wraps included).".to_string());
+        lines.push("  Keyboard selection and semantic copy are unaffected.".to_string());
         lines
     }
 

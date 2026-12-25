@@ -388,6 +388,9 @@ impl AgentIterationCoordinator {
                                     Some(tc.function.name.as_str()),
                                     &result_text,
                                 ),
+                                // Approval rejections never reach the audit
+                                // trail, so no spill coordinates exist.
+                                spill_ref: None,
                             },
                         )
                         .await?;
@@ -455,6 +458,8 @@ impl AgentIterationCoordinator {
                                 Some(effective_tc.function.name.as_str()),
                                 &result_text,
                             ),
+                            // Hook vetoes never reach the audit trail.
+                            spill_ref: None,
                         },
                     )
                     .await?;
@@ -481,6 +486,7 @@ impl AgentIterationCoordinator {
                 .map(|failure| failure.code.as_str().to_string());
             let failure = error.map(|failure| failure.message.clone());
             let result_text = text_of(&msg.content);
+            let spill_ref = spill_ref_for(entity, &effective_tc.id).await;
 
             if let Some(ref sink) = self.event_sink {
                 sink.emit(
@@ -501,6 +507,7 @@ impl AgentIterationCoordinator {
                             Some(effective_tc.function.name.as_str()),
                             &result_text,
                         ),
+                        spill_ref,
                     },
                 )
                 .await?;
@@ -526,6 +533,59 @@ fn compact_background_history_message(tool_name: &str, mut msg: Message) -> Mess
         msg.content = wf_types::message::MessageContentValue::Text(compact);
     }
     msg
+}
+
+/// Authoritative spill coordinates for one executed call, resolved from
+/// the audit trail the runner appended during execution. The position
+/// inside the iteration record is exactly the index the spill endpoint
+/// reads back, so stream order can never shift the address. Calls that
+/// never reached the audit append (gate rejections inside the runner)
+/// and calls whose overflow was not retained resolve to `None`.
+async fn spill_ref_for(
+    entity: &AgentLoopEntity,
+    tool_call_id: &str,
+) -> Option<wf_types::tool::ToolSpillRef> {
+    let state = entity.state.read().await;
+    for record in state.iteration_history().iter().rev() {
+        let Some(index) = record
+            .tool_calls
+            .iter()
+            .position(|call| call.tool_call_id.as_deref() == Some(tool_call_id))
+        else {
+            continue;
+        };
+        let call = &record.tool_calls[index];
+        return spill_retained(call).then_some(wf_types::tool::ToolSpillRef {
+            iteration: record.iteration,
+            index,
+        });
+    }
+    None
+}
+
+/// Whether one audit record's overflow can be fetched through the spill
+/// endpoint: a retained local spill path, or a remote pointer kept in
+/// the result payload. Mirrors the endpoint's own resolution criteria.
+fn spill_retained(call: &crate::state::ToolCallRecord) -> bool {
+    if call
+        .spill
+        .output_path
+        .as_deref()
+        .is_some_and(|path| !path.is_empty())
+    {
+        return true;
+    }
+    let Some(object) = call.result.as_ref().and_then(|value| value.as_object()) else {
+        return false;
+    };
+    object.get("remote").and_then(|value| value.as_bool()) == Some(true)
+        && object.get("truncated").and_then(|value| value.as_bool()) == Some(true)
+        && ["output_path", "outputPath"].iter().any(|key| {
+            object
+                .get(*key)
+                .and_then(|value| value.as_str())
+                .is_some_and(|path| !path.is_empty())
+        })
 }
 
 /// Hook payload for one streaming tool call. Mirrors the sequential tool

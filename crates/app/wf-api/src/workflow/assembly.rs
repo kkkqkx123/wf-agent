@@ -20,8 +20,9 @@ pub enum AssemblyFlavor {
     Standard,
     /// Standard assembly followed by an explicit human interaction node.
     Review,
-    /// Design agent loop, human confirmation gate, execute agent loop and
-    /// a script acceptance node, with rework/redesign conditional edges.
+    /// Design agent loop, human confirmation gate, execute agent loop, a
+    /// deterministic gates script and a read-only review agent loop, with
+    /// fail-closed conditional loop-backs.
     DevWorkflow,
 }
 
@@ -59,8 +60,8 @@ impl AssemblyFlavor {
             Self::Review => "START -> AGENT_LOOP -> USER_INTERACTION -> END",
             Self::DevWorkflow => {
                 "START -> AGENT_LOOP(design) -> USER_INTERACTION -> \
-                 AGENT_LOOP(execute) -> SCRIPT(accept) -> END \
-                 with rework/redesign loop-backs"
+                 AGENT_LOOP(execute) -> SCRIPT(gates) -> AGENT_LOOP(review) -> END \
+                 with fail-closed loop-backs"
             }
         }
     }
@@ -125,15 +126,16 @@ pub async fn expand_assembly(
                 let role = match node.id.as_str() {
                     "design" => Some("design"),
                     "execute" => Some("execute"),
+                    "accept" => Some("review"),
                     _ => None,
                 };
                 node.inner = match role {
-                    Some(role) => dev_agent_node_payload(&profile_id, role),
+                    Some(role) => dev_role_node_payload(&profile_id, role),
                     None => agent_node_payload(&profile_id),
                 };
             }
-            "SCRIPT" if node.id == "accept" => {
-                node.inner = acceptance_node_payload();
+            "SCRIPT" if node.id == "gates" => {
+                node.inner = crate::workflow::acceptance::gates_node_payload();
             }
             _ => {}
         }
@@ -152,12 +154,91 @@ pub async fn expand_assembly(
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(wf_common::generate_id);
-    crate::workflow::workflow_execution::definition_from_graph(
+    let mut definition = crate::workflow::workflow_execution::definition_from_graph(
         &graph,
         &id,
         &display_name,
         Some(format!("Assembled from the {} flavour", flavor.as_str())),
-    )
+    )?;
+    if flavor == AssemblyFlavor::DevWorkflow {
+        definition.variables = Some(dev_workflow_variables());
+    }
+    Ok(definition)
+}
+
+/// Shared conversation context id carrying the design and execute rounds
+/// into every later loop of the dev workflow.
+const DEV_HISTORY_CONTEXT: &str = "dev-workflow-history";
+
+/// Declared workflow variables for the dev workflow, seeded with the
+/// fail-closed defaults routing expects: no verdict, gates not passed,
+/// no approved design. The design loop writes `plan_path`, the gates
+/// script writes `gates_passed` and the output tail, the reviewer
+/// writes `verdict` and `rework_instructions`, and the confirmation
+/// gate writes `design_approved`.
+fn dev_workflow_variables() -> Vec<wf_types::workflow_execution::VariableDefinition> {
+    use crate::workflow::acceptance as acc;
+    use std::collections::HashMap;
+    use wf_types::workflow_execution::{VariableDefinition, VariableValueType};
+    let declared = |name: &str,
+                    value: serde_json::Value,
+                    r#type: VariableValueType,
+                    description: &str|
+     -> VariableDefinition {
+        VariableDefinition {
+            merge_strategy: None,
+            name: name.to_string(),
+            value,
+            r#type: Some(r#type),
+            properties: None,
+            element_type: None,
+            scope: None,
+            readonly: None,
+            required: None,
+            metadata: Some(HashMap::from([(
+                "description".to_string(),
+                serde_json::Value::String(description.to_string()),
+            )])),
+        }
+    };
+    vec![
+        declared(
+            acc::VERDICT_VAR,
+            serde_json::Value::String(String::new()),
+            VariableValueType::String,
+            "Acceptance verdict written by the reviewer through the completion signal",
+        ),
+        declared(
+            acc::REWORK_INSTRUCTIONS_VAR,
+            serde_json::Value::String(String::new()),
+            VariableValueType::String,
+            "Actionable instructions for the next execution or design revision round",
+        ),
+        declared(
+            acc::GATES_PASSED_VAR,
+            serde_json::Value::Bool(false),
+            VariableValueType::Boolean,
+            "Mechanical gate outcome written by the gates script from its exit codes",
+        ),
+        declared(
+            acc::GATES_OUTPUT_TAIL_VAR,
+            serde_json::Value::String(String::new()),
+            VariableValueType::String,
+            "Truncated mechanical gate output for the execution feedback round",
+        ),
+        declared(
+            acc::PLAN_PATH_VAR,
+            serde_json::Value::String(String::new()),
+            VariableValueType::String,
+            "Design plan file path written by the design loop",
+        ),
+        declared(
+            acc::DESIGN_APPROVED_VAR,
+            serde_json::Value::String(String::new()),
+            VariableValueType::String,
+            "Raw user reply at the confirmation gate; only an exact approve proceeds",
+        ),
+    ]
 }
 
 /// Preview an assembly: expand and validate, never store.
@@ -229,40 +310,72 @@ fn agent_node_payload(profile_id: &str) -> serde_json::Value {
     })
 }
 
-/// Agent node payload for the dev workflow assembly. The design and
-/// execute loops share the default loop settings but carry distinct
-/// inline ids so a stored definition can target either one by name.
-fn dev_agent_node_payload(profile_id: &str, role: &str) -> serde_json::Value {
-    let mut payload = agent_node_payload(profile_id);
-    let definition = payload
-        .get_mut("inline_definition")
-        .and_then(|value| value.as_object_mut())
-        .expect("agent payload keeps an inline object");
-    definition.insert(
-        "id".to_string(),
-        serde_json::Value::String(format!("prebuilt-dev-{role}")),
-    );
-    definition.insert(
-        "name".to_string(),
-        serde_json::Value::String(format!("prebuilt-dev-{role}")),
-    );
-    definition.insert(
-        "description".to_string(),
-        serde_json::Value::String(match role {
-            "design" => "Design loop of the dev workflow assembly".to_string(),
-            _ => "Execute loop of the dev workflow assembly".to_string(),
-        }),
-    );
+/// Agent node payload for one dev workflow role. Each role carries its
+/// own system prompt and a closed tool whitelist matching its job: the
+/// design loop writes the plan only, the execute loop edits and runs
+/// commands, and the reviewer stays read-only because the mechanical
+/// gates already ran deterministically before it. Design and execute
+/// export their conversations into the shared history context and the
+/// later loops read it back, which is how the plan and the review
+/// feedback reach a loop whose predecessor output is a gate or verdict
+/// payload instead of prose.
+fn dev_role_node_payload(profile_id: &str, role: &str) -> serde_json::Value {
+    let (description, system_prompt, tools): (&str, &str, &[&str]) = match role {
+        "design" => (
+            "Design loop of the dev workflow assembly",
+            "You are the design agent of a design-execute-accept workflow. Read the request and the relevant code, then write the design plan to docs/plan/<slug>.md. The plan states background and goals, overall structure, numbered acceptance criteria (AC-1, AC-2, ...), and non-goals, in natural language without complete code snippets. When revising after review feedback, update the same plan file. Finish with attempt_completion whose result summarizes the plan and whose variables set plan_path to the plan file path.",
+            &["read_file", "write_file", "edit_file", "glob_search", "grep_search", "attempt_completion"],
+        ),
+        "review" => (
+            "Acceptance review loop of the dev workflow assembly",
+            "You are the independent acceptance reviewer of a design-execute-accept workflow. You are read-only: never edit files and never run commands; the mechanical gates already ran before you and their outcome is in your input and the gates_passed variable. Read the design plan from the shared history, check every acceptance criterion against the actual diff and code, and judge whether the change drifts from the plan scope and non-goals, citing file locations as evidence. Finish with attempt_completion whose variables set verdict to pass, rework, or redesign and rework_instructions to actionable next steps; use pass only when gates_passed is true and every criterion is implemented.",
+            &["read_file", "glob_search", "grep_search", "attempt_completion"],
+        ),
+        _ => (
+            "Execute loop of the dev workflow assembly",
+            "You are the execution agent of a design-execute-accept workflow. Implement the approved design plan exactly within its scope; the shared conversation history carries the design rounds and their acceptance criteria. When your input carries mechanical gate output with gates_passed=false, fix those gate failures first without unrelated changes. Do not redesign. Finish with attempt_completion summarizing the change.",
+            &["read_file", "write_file", "edit_file", "glob_search", "grep_search", "execute_command", "attempt_completion"],
+        ),
+    };
+    let mut payload = serde_json::json!({
+        "inline_definition": {
+            "id": format!("prebuilt-dev-{role}"),
+            "name": format!("prebuilt-dev-{role}"),
+            "description": description,
+            "config": {
+                "profile_id": profile_id,
+                "max_iterations": wf_agent::constants::DEFAULT_MAX_ITERATIONS,
+                "system_prompt": system_prompt,
+                "available_tools": {"available": tools},
+            },
+        },
+    });
+    let history_in = serde_json::json!([{
+        "source_context_id": DEV_HISTORY_CONTEXT,
+        "include_history": true,
+    }]);
+    let history_out = serde_json::json!([{
+        "target_context_id": DEV_HISTORY_CONTEXT,
+        "output_mode": "append",
+    }]);
+    let object = payload
+        .as_object_mut()
+        .expect("dev role payload keeps an object");
+    // The reviewer reads the shared history but does not write its own
+    // session into it; its verdict travels through completion variables.
+    match role {
+        "design" => {
+            object.insert("message_outputs".to_string(), history_out);
+        }
+        "execute" => {
+            object.insert("message_inputs".to_string(), history_in);
+            object.insert("message_outputs".to_string(), history_out);
+        }
+        _ => {
+            object.insert("message_inputs".to_string(), history_in);
+        }
+    }
     payload
-}
-
-/// Acceptance script node payload for the dev workflow assembly: the
-/// node id binds it to the acceptance gate runner; gates and review
-/// semantics stay in the application layer (acceptance module).
-fn acceptance_node_payload() -> serde_json::Value {
-    serde_json::json!({
-        "script_id": "prebuilt-dev-acceptance",
-    })
 }
 
 /// Formal validation of an expansion, projected to readable warnings.
@@ -379,30 +492,137 @@ mod tests {
         let definition = expand_assembly(&ctx, AssemblyFlavor::DevWorkflow, None, Some("wf-dev"))
             .await
             .expect("dev expansion succeeds");
-        assert_eq!(definition.nodes.len(), 6);
+        assert_eq!(definition.nodes.len(), 7);
         let agent_ids = definition
             .nodes
             .iter()
             .filter(|node| node.node_type == wf_types::node::StaticNodeType::AgentLoop)
             .map(|node| node.id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(agent_ids, vec!["design".to_string(), "execute".to_string()]);
-        let design = definition
+        assert_eq!(
+            agent_ids,
+            vec![
+                "design".to_string(),
+                "execute".to_string(),
+                "accept".to_string()
+            ]
+        );
+        let accept = definition
             .nodes
             .iter()
-            .find(|node| node.id == "design")
-            .expect("design node present");
-        let payload = design
+            .find(|node| node.id == "accept")
+            .expect("accept node present");
+        let payload = accept
             .config
             .as_ref()
             .and_then(|config| config["inline_definition"]["id"].as_str());
-        assert_eq!(payload, Some("prebuilt-dev-design"));
+        assert_eq!(payload, Some("prebuilt-dev-review"));
         let loop_backs = definition
             .edges
             .iter()
             .filter(|edge| edge.r#type == wf_types::workflow::EdgeType::Conditional)
             .count();
-        assert_eq!(loop_backs, 2);
+        assert_eq!(loop_backs, 4);
+        // The gates node carries the deterministic gate template and the
+        // mappings that publish its outcome as workflow variables.
+        let gates = definition
+            .nodes
+            .iter()
+            .find(|node| node.id == "gates")
+            .expect("gates node present");
+        let gates_config = gates.config.as_ref().expect("gates config present");
+        let template = gates_config["template"]
+            .as_str()
+            .expect("gates template present");
+        for (_, command) in crate::workflow::acceptance::GATE_COMMANDS {
+            assert!(
+                template.contains(command),
+                "gate command missing: {command}"
+            );
+        }
+        assert_eq!(
+            gates_config["output_mappings"][0]["key"],
+            serde_json::json!(crate::workflow::acceptance::GATES_PASSED_VAR)
+        );
+        // Declared variables carry the fail-closed routing defaults.
+        let variables = definition
+            .variables
+            .as_ref()
+            .expect("dev workflow variables declared");
+        let verdict = variables
+            .iter()
+            .find(|v| v.name == crate::workflow::acceptance::VERDICT_VAR)
+            .expect("verdict variable declared");
+        assert_eq!(verdict.value, serde_json::Value::String(String::new()));
+        let gates_passed = variables
+            .iter()
+            .find(|v| v.name == crate::workflow::acceptance::GATES_PASSED_VAR)
+            .expect("gates variable declared");
+        assert_eq!(gates_passed.value, serde_json::Value::Bool(false));
+        // Roles differ: distinct prompts, execute may run commands, the
+        // reviewer whitelist stays read-only.
+        let role_tools = |id: &str| -> Vec<String> {
+            let node = definition
+                .nodes
+                .iter()
+                .find(|node| node.id == id)
+                .expect("role node present");
+            node.config.as_ref().expect("role config present")["inline_definition"]["config"]
+                ["available_tools"]["available"]
+                .as_array()
+                .expect("role tools present")
+                .iter()
+                .filter_map(|tool| tool.as_str().map(str::to_string))
+                .collect()
+        };
+        assert!(role_tools("execute").contains(&"execute_command".to_string()));
+        for mutating in ["execute_command", "write_file", "edit_file"] {
+            assert!(
+                !role_tools("accept").contains(&mutating.to_string()),
+                "reviewer must stay read-only, found {mutating}"
+            );
+        }
+        let prompt_of = |id: &str| -> String {
+            let node = definition
+                .nodes
+                .iter()
+                .find(|node| node.id == id)
+                .expect("role node present");
+            node.config.as_ref().expect("role config present")["inline_definition"]["config"]
+                ["system_prompt"]
+                .as_str()
+                .expect("role prompt present")
+                .to_string()
+        };
+        assert_ne!(prompt_of("design"), prompt_of("execute"));
+        assert_ne!(prompt_of("execute"), prompt_of("accept"));
+        // Acceptance routing in the schema mirrors the graph targets.
+        let report = |verdict: crate::workflow::acceptance::Verdict, gates: Vec<bool>| {
+            let gates: Vec<crate::workflow::acceptance::GateResult> = gates
+                .into_iter()
+                .map(|passed| crate::workflow::acceptance::GateResult {
+                    gate: "gate".to_string(),
+                    command: "true".to_string(),
+                    passed,
+                    output_tail: None,
+                })
+                .collect();
+            crate::workflow::acceptance::AcceptanceReport::new(1, gates, vec![], verdict, None)
+        };
+        use crate::workflow::acceptance::Verdict;
+        assert_eq!(report(Verdict::Pass, vec![true]).next_target(), None);
+        assert_eq!(
+            report(Verdict::Pass, vec![false]).next_target(),
+            Some("execute")
+        );
+        assert_eq!(
+            report(Verdict::Rework, vec![true]).next_target(),
+            Some("execute")
+        );
+        assert_eq!(
+            report(Verdict::Redesign, vec![true]).next_target(),
+            Some("design")
+        );
     }
 
     #[tokio::test]

@@ -104,11 +104,19 @@ pub fn prebuilt_agent_with_review_graph() -> WorkflowGraphStructure {
 }
 
 /// Build the design-execute-accept dev workflow assembly: a design agent
-/// loop, an optional human confirmation gate, an execute agent loop, and a
-/// script acceptance node, with conditional loop-back edges for rework
-/// (back to execute) and redesign (back to design). All node types already
-/// exist; the loop-backs are ordinary conditional edges, no new
-/// interruption machinery.
+/// loop, a human confirmation gate, an execute agent loop, a deterministic
+/// mechanical-gate script node, and a read-only reviewer agent loop for
+/// acceptance. All node types already exist; the loop-backs are ordinary
+/// conditional edges, no new interruption machinery.
+///
+/// Edge order is load-bearing: routing takes the first matching outgoing
+/// edge and an unconditional edge matches immediately, so every
+/// conditional edge from a node precedes that node's default edge.
+/// Defaults are fail-closed: a design the user did not explicitly
+/// approve returns to the design loop instead of reaching execution,
+/// failed gates return to execution without running the semantic
+/// review, and any verdict other than an explicit pass with passing
+/// gates returns to execution instead of ending the workflow.
 pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
     WorkflowGraphStructure {
         nodes: vec![
@@ -126,8 +134,11 @@ pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
                 "confirm",
                 "USER_INTERACTION",
                 json!({
-                    "prompt": "Review the design plan and approve implementation.",
+                    "prompt": "Review the design plan at ${plan_path} produced by the design loop. Reply with exactly 'approve' to start implementation; any other reply sends the plan back for revision.",
                     "operation_type": "update_variables",
+                    "variables": [
+                        {"variable_name": "design_approved", "expression": "{{input}}"},
+                    ],
                 }),
             ),
             node_with_name(
@@ -139,11 +150,22 @@ pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
                 }),
             ),
             node_with_name(
-                "accept",
-                "accept",
+                "gates",
+                "gates",
                 "SCRIPT",
                 json!({
-                    "script_id": "prebuilt-dev-acceptance",
+                    "script_name": "dev-workflow-gates",
+                    "risk": "medium",
+                    "executor": "shell",
+                    "template": "true",
+                }),
+            ),
+            node_with_name(
+                "accept",
+                "accept",
+                "AGENT_LOOP",
+                json!({
+                    "agent_loop_id": "prebuilt-dev-review",
                 }),
             ),
             node_with_name("end", "end", "END", json!({})),
@@ -151,19 +173,29 @@ pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
         edges: vec![
             edge("e-start-design", "start", "design"),
             edge("e-design-confirm", "design", "confirm"),
-            edge("e-confirm-execute", "confirm", "execute"),
-            edge("e-execute-accept", "execute", "accept"),
-            edge("e-accept-end", "accept", "end"),
             WorkflowEdge {
-                id: "e-accept-rework".to_string(),
-                source_node_id: "accept".to_string(),
+                id: "e-confirm-execute".to_string(),
+                source_node_id: "confirm".to_string(),
                 target_node_id: "execute".to_string(),
                 r#type: EdgeType::Conditional,
-                condition: Some("eq(verdict,'rework')".to_string()),
+                condition: Some("eq(design_approved,'approve')".to_string()),
                 label: None,
-                description: Some("Acceptance found gaps; retry execution".to_string()),
+                description: Some("User approved the design plan".to_string()),
                 error_route: None,
             },
+            edge("e-confirm-design", "confirm", "design"),
+            edge("e-execute-gates", "execute", "gates"),
+            WorkflowEdge {
+                id: "e-gates-execute".to_string(),
+                source_node_id: "gates".to_string(),
+                target_node_id: "execute".to_string(),
+                r#type: EdgeType::Conditional,
+                condition: Some("eq(gates_passed,false)".to_string()),
+                label: None,
+                description: Some("Mechanical gate failed; return to execution".to_string()),
+                error_route: None,
+            },
+            edge("e-gates-accept", "gates", "accept"),
             WorkflowEdge {
                 id: "e-accept-redesign".to_string(),
                 source_node_id: "accept".to_string(),
@@ -174,6 +206,17 @@ pub fn prebuilt_dev_workflow_graph() -> WorkflowGraphStructure {
                 description: Some("Direction drifted; redo the design".to_string()),
                 error_route: None,
             },
+            WorkflowEdge {
+                id: "e-accept-end".to_string(),
+                source_node_id: "accept".to_string(),
+                target_node_id: "end".to_string(),
+                r#type: EdgeType::Conditional,
+                condition: Some("and(eq(verdict,'pass'),eq(gates_passed,true))".to_string()),
+                label: None,
+                description: Some("Acceptance passed with all gates green".to_string()),
+                error_route: None,
+            },
+            edge("e-accept-execute", "accept", "execute"),
         ],
         start_node_id: Some("start".to_string()),
         end_node_ids: vec!["end".to_string()],
@@ -202,16 +245,56 @@ mod tests {
     fn dev_workflow_graph_validates_with_loop_backs() {
         let graph = prebuilt_dev_workflow_graph();
         assert!(crate::validation::GraphValidator::validate(graph.clone()).is_ok());
-        assert_eq!(graph.nodes.len(), 6);
-        let loop_backs = graph
+        assert_eq!(graph.nodes.len(), 7);
+        let conditionals = graph
             .edges
             .iter()
             .filter(|e| e.r#type == EdgeType::Conditional)
             .count();
-        assert_eq!(loop_backs, 2);
-        assert!(graph
+        assert_eq!(conditionals, 4);
+        let accept = graph
             .nodes
             .iter()
-            .any(|n| n.node_type == "SCRIPT" && n.id == "accept"));
+            .find(|n| n.id == "accept")
+            .expect("accept node present");
+        assert_eq!(accept.node_type, "AGENT_LOOP");
+        let gates = graph
+            .nodes
+            .iter()
+            .find(|n| n.id == "gates")
+            .expect("gates node present");
+        assert_eq!(gates.node_type, "SCRIPT");
+        // Routing is first-match in edge order with an unconditional edge
+        // matching immediately, so from every branching node the
+        // conditional edges must precede the default edge.
+        for source in ["confirm", "gates", "accept"] {
+            let targets: Vec<&str> = graph
+                .edges
+                .iter()
+                .filter(|e| e.source_node_id == source)
+                .map(|e| e.target_node_id.as_str())
+                .collect();
+            let default_at = graph
+                .edges
+                .iter()
+                .position(|e| e.source_node_id == source && e.r#type == EdgeType::Default)
+                .expect("branching node keeps a default edge");
+            let conditional_at = graph
+                .edges
+                .iter()
+                .position(|e| e.source_node_id == source && e.r#type == EdgeType::Conditional)
+                .expect("branching node keeps a conditional edge");
+            assert!(
+                conditional_at < default_at,
+                "{source}: conditional edges precede the default edge, got {targets:?}"
+            );
+        }
+        let accept_targets: Vec<&str> = graph
+            .edges
+            .iter()
+            .filter(|e| e.source_node_id == "accept")
+            .map(|e| e.target_node_id.as_str())
+            .collect();
+        assert_eq!(accept_targets, vec!["design", "end", "execute"]);
     }
 }

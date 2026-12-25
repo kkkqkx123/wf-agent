@@ -8,8 +8,9 @@ import type { LoopMessage } from '#lib/types/models';
  * chrome leaks into the result. Each message becomes one block: a header
  * line with the role (plus the tool name for tool messages) and the stored
  * timestamp, followed by the stored body verbatim. Image payloads stay out
- * of the text — each one contributes a marker line instead of its data
- * address.
+ * of the text: producers already list image parts in the flattened body as
+ * placeholder lines, so only images the body does not list yet gain a
+ * marker line, and the addresses carried by the images field never appear.
  */
 export function transcriptCopyText(messages: readonly LoopMessage[]): string {
 	return messages
@@ -19,7 +20,10 @@ export function transcriptCopyText(messages: readonly LoopMessage[]): string {
 			const lines = [`[${role}] ${message.createdAt}`];
 			const body = message.content.trimEnd();
 			if (body) lines.push(body);
-			for (const _image of message.images ?? []) lines.push('[image]');
+			const listed = [...body.matchAll(/\[image(?::[^\]]*)?\]/g)].length;
+			for (let index = listed; index < (message.images?.length ?? 0); index++) {
+				lines.push('[image]');
+			}
 			return lines.join('\n');
 		})
 		.join('\n\n');

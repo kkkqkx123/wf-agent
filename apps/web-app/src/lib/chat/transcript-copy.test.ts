@@ -54,6 +54,28 @@ describe('transcriptCopyText', () => {
 		expect(text).not.toContain('base64');
 	});
 
+	it('does not duplicate images the body already lists', () => {
+		const text = transcriptCopyText([
+			message({
+				content: 'shot\n[image: png inline]\n[image: https://x/y.png]',
+				images: ['data:image/png;base64,AAAA', 'https://x/y.png'],
+			}),
+		]);
+		expect(text).toBe(
+			'[user] 2024-01-01T00:00:00.000Z\nshot\n[image: png inline]\n[image: https://x/y.png]',
+		);
+	});
+
+	it('marks only the images the body does not list yet', () => {
+		const text = transcriptCopyText([
+			message({
+				content: '[image]',
+				images: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'],
+			}),
+		]);
+		expect(text).toBe('[user] 2024-01-01T00:00:00.000Z\n[image]\n[image]');
+	});
+
 	it('serializes an empty transcript to an empty string', () => {
 		expect(transcriptCopyText([])).toBe('');
 	});

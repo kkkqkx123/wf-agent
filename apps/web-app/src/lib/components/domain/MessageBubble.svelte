@@ -277,9 +277,9 @@
 									<Icon
 										name={receiptIcon(outcome)}
 										size="xs"
-									class={outcome === 'attached' || outcome === 'resolved'
-										? 'text-success'
-										: 'text-warning'}
+										class={outcome === 'attached' || outcome === 'resolved'
+											? 'text-success'
+											: 'text-warning'}
 									/>
 									<span class="sr-only">{receiptTitle(outcome)}</span>
 								{/if}
@@ -333,17 +333,19 @@
 				{/each}
 			</div>
 			{#if expanded}
-				<div class="mt-1 flex justify-end">
-					<button
-						type="button"
-						onclick={() => void copyAttachment()}
-						aria-label={t('domain.messageBubble.copyAttachment')}
-						class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
-					>
-						<Icon name={attachmentCopied ? 'check' : 'copy'} size="xs" />
-						{attachmentCopied ? t('common.copied') : t('domain.messageBubble.copyAttachment')}
-					</button>
-				</div>
+				{#if expanded.content}
+					<div class="mt-1 flex justify-end">
+						<button
+							type="button"
+							onclick={() => void copyAttachment()}
+							aria-label={t('domain.messageBubble.copyAttachment')}
+							class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-[hsl(var(--state-hover))] hover:text-foreground"
+						>
+							<Icon name={attachmentCopied ? 'check' : 'copy'} size="xs" />
+							{attachmentCopied ? t('common.copied') : t('domain.messageBubble.copyAttachment')}
+						</button>
+					</div>
+				{/if}
 				<pre
 					data-scrollable="true"
 					class="mt-1 max-h-56 overflow-auto rounded-md border border-border bg-muted px-2 py-1.5 text-left font-mono text-micro text-foreground">{expanded.content}</pre>

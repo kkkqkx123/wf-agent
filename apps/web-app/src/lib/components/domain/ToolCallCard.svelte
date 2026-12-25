@@ -66,9 +66,19 @@
 			spillState = 'loaded';
 			return text;
 		} catch {
-			toasts.error(t('domain.toolCall.spillGone'));
+			// Callers own the failure feedback so a copy attempt surfaces one
+			// toast, not one per layer. The spill is marked gone so repeated
+			// attempts do not hammer the endpoint; switching entries resets it.
 			spillState = 'gone';
 			return null;
+		}
+	}
+
+	/** Display-side load: the gone state already renders an explanation
+	 * inline, and this toast covers the fetch that never got an answer. */
+	async function loadSpillForDisplay(): Promise<void> {
+		if ((await loadSpill()) === null && spillState === 'gone') {
+			toasts.error(t('domain.toolCall.spillGone'));
 		}
 	}
 
@@ -94,6 +104,12 @@
 	async function copyOutput(): Promise<void> {
 		if (spillState === 'loading') return;
 		let text = entry.output;
+		if (entry.truncated && !entry.spillRef) {
+			// No spill coordinate to fetch the full text from: copying the
+			// stored payload would silently hand over a truncated text.
+			toasts.error(t('domain.toolCall.spillGone'));
+			return;
+		}
 		if (entry.truncated && entry.spillRef) {
 			const full = spillState === 'loaded' ? spillText : await loadSpill();
 			if (full === null) {
@@ -457,7 +473,7 @@
 					{:else}
 						<button
 							type="button"
-							onclick={loadSpill}
+							onclick={() => void loadSpillForDisplay()}
 							disabled={spillState === 'loading'}
 							class="mb-1 flex items-center gap-1 text-micro text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
 						>

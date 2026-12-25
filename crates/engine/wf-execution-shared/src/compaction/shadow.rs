@@ -154,18 +154,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use crate::compaction::budget::resolve_compaction_thresholds;
+    use tokio_util::sync::CancellationToken;
+    use wf_llm::TokenEstimator;
     use wf_types::config::limits::CompactionLimits;
     use wf_types::message::{
         BlockState, CompactionState, Message, MessageContentValue, MessageRole, MessageView,
         SeqRange,
     };
-    use tokio_util::sync::CancellationToken;
-    use wf_llm::TokenEstimator;
 
     use super::*;
     use crate::compaction::builtin::BuiltinEngine;
-    use crate::compaction::engine::NoopProgressSink;
     use crate::compaction::economic::{EconomicEngine, EconomicPolicy};
+    use crate::compaction::engine::NoopProgressSink;
 
     fn limits() -> CompactionLimits {
         CompactionLimits {
@@ -207,9 +207,7 @@ mod tests {
     fn fixture() -> (Vec<Message>, Vec<u64>, CompactionState, CompactionLimits) {
         let limits = limits();
         let window = 240_000u64;
-        let messages: Vec<Message> = (0..20)
-            .map(|i| msg(&format!("m{i}"), 10_000))
-            .collect();
+        let messages: Vec<Message> = (0..20).map(|i| msg(&format!("m{i}"), 10_000)).collect();
         let seqs: Vec<u64> = (0..20).collect();
         let blocks: Vec<wf_types::message::CompressionBlock> = (0..10u64)
             .map(|i| wf_types::message::CompressionBlock {
@@ -293,11 +291,7 @@ mod tests {
         let recorder: ShadowRecorder = Arc::new(move |record| {
             sink.lock().expect("records lock").push(record.clone());
         });
-        let engine = ShadowEngine::new(
-            Arc::new(BuiltinEngine),
-            deepseek_economic(),
-            recorder,
-        );
+        let engine = ShadowEngine::new(Arc::new(BuiltinEngine), deepseek_economic(), recorder);
         assert_eq!(engine.name(), "builtin");
         assert_eq!(engine.shadow_name(), "economic");
 

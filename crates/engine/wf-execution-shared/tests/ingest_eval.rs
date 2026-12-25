@@ -74,10 +74,13 @@ fn threshold_monotonic_in_reread_probability_and_preview() {
         min_tokens: 0,
         ..IngestEconomics::default()
     };
-    assert!(boundary(&eager_carry) < boundary(&IngestEconomics {
-        min_tokens: 0,
-        ..IngestEconomics::default()
-    }));
+    assert!(
+        boundary(&eager_carry)
+            < boundary(&IngestEconomics {
+                min_tokens: 0,
+                ..IngestEconomics::default()
+            })
+    );
 }
 
 #[test]
@@ -119,10 +122,7 @@ struct Lcg(u64);
 
 impl Lcg {
     fn below(&mut self, bound: u64) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.0 >> 16) % bound
     }
 }
@@ -147,7 +147,11 @@ fn workload() -> Vec<(u64, bool)> {
         .collect()
 }
 
-fn realized_cost(outputs: &[(u64, bool)], decide: impl Fn(u64) -> bool, econ: &IngestEconomics) -> f64 {
+fn realized_cost(
+    outputs: &[(u64, bool)],
+    decide: impl Fn(u64) -> bool,
+    econ: &IngestEconomics,
+) -> f64 {
     let horizon = econ.carry_factor;
     outputs
         .iter()
@@ -173,9 +177,7 @@ fn simulated_costs_rank_the_policy_between_the_baselines() {
     let policy_cost = realized_cost(&outputs, |s| econ.should_offload(s), &econ);
     let never_cost = realized_cost(&outputs, |_| false, &econ);
     let always_cost = realized_cost(&outputs, |_| true, &econ);
-    eprintln!(
-        "ingest sim policy={policy_cost:.0} never={never_cost:.0} always={always_cost:.0}"
-    );
+    eprintln!("ingest sim policy={policy_cost:.0} never={never_cost:.0} always={always_cost:.0}");
     // Measured ranking under this workload: never >> policy > always.
     // The policy trails always-offload because its 2000-token size
     // floor keeps the 650..2000 band inline, where offloading is

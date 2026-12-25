@@ -152,11 +152,9 @@ impl EconomicPolicy {
         };
         if let Some(rates) = obj.get("price_rates").and_then(|v| v.as_array()) {
             if rates.len() == 3 {
-                if let (Some(a), Some(b), Some(c)) = (
-                    rates[0].as_f64(),
-                    rates[1].as_f64(),
-                    rates[2].as_f64(),
-                ) {
+                if let (Some(a), Some(b), Some(c)) =
+                    (rates[0].as_f64(), rates[1].as_f64(), rates[2].as_f64())
+                {
                     if a >= 0.0 && b > 0.0 && c >= 0.0 {
                         policy.price_rates = [a, b, c];
                     }
@@ -228,7 +226,12 @@ impl EconomicPolicy {
 
     /// Cache-equivalent cost of one compaction turn plus the suffix rewrite that
     /// invalidating an early prefix forces on every kept message after it.
-    pub fn fixed_compaction_cost(&self, input_after: f64, compact_out: f64, suffix_rewrite: f64) -> f64 {
+    pub fn fixed_compaction_cost(
+        &self,
+        input_after: f64,
+        compact_out: f64,
+        suffix_rewrite: f64,
+    ) -> f64 {
         let [r_in, r_cached, r_out] = self.price_rates;
         let r_c = r_cached.max(1e-9);
         let k_out = r_out / r_c;
@@ -254,7 +257,12 @@ impl EconomicPolicy {
 
     /// Assess whether compacting `freable_tokens` out of `hot_tokens` pays off
     /// using the policy's static priors and full hysteresis.
-    pub fn assess(&self, hot_tokens: u64, freable_tokens: u64, suffix_tokens: u64) -> EconomicAssessment {
+    pub fn assess(
+        &self,
+        hot_tokens: u64,
+        freable_tokens: u64,
+        suffix_tokens: u64,
+    ) -> EconomicAssessment {
         self.assess_inner(
             hot_tokens,
             freable_tokens,
@@ -457,14 +465,20 @@ impl EconomicEngine {
     /// engine has gated a call. Hosts and evaluation harnesses read it to
     /// attribute holds without widening the engine trait contract.
     pub fn last_assessment(&self) -> Option<EconomicAssessment> {
-        self.last_assessment.lock().ok().and_then(|slot| slot.clone())
+        self.last_assessment
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     /// Take the most recent gate assessment, clearing the slot. Replay
     /// and shadow consumers use this so a verdict from an earlier
     /// settlement is never attributed to a later one.
     pub fn take_last_assessment(&self) -> Option<EconomicAssessment> {
-        self.last_assessment.lock().ok().and_then(|mut slot| slot.take())
+        self.last_assessment
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     /// Build the plan-shaped outcome for a compaction decision. Returns `None`
@@ -509,11 +523,7 @@ impl EconomicEngine {
     /// Pricing the plan as built — instead of trusting the planner's
     /// gross freed figure — keeps a single merged raw block from
     /// presenting its whole size as net saving at face value.
-    fn gate_inputs(
-        &self,
-        call: &CompactionCall<'_>,
-        plan: &CompactionPlan,
-    ) -> (u64, u64, f64) {
+    fn gate_inputs(&self, call: &CompactionCall<'_>, plan: &CompactionPlan) -> (u64, u64, f64) {
         let costs: Vec<u64> = call
             .messages
             .iter()
@@ -545,7 +555,12 @@ impl EconomicEngine {
         }
         let mut dropped_tokens = 0u64;
         for block_id in &plan.drops {
-            let Some(block) = call.state.blocks.iter().find(|b| b.active && &b.block_id == block_id) else {
+            let Some(block) = call
+                .state
+                .blocks
+                .iter()
+                .find(|b| b.active && &b.block_id == block_id)
+            else {
                 continue;
             };
             dropped_tokens += block.size_tokens;
@@ -931,7 +946,7 @@ mod tests {
         let mut p = EconomicPolicy::default();
         p.pricing_cliff_tokens = Some(200_000);
         p.cliff_headroom_ratio = 0.1; // trigger below 180k already
-        // hot 185k is within headroom of the 200k cliff; reclaim lands at 165k.
+                                      // hot 185k is within headroom of the 200k cliff; reclaim lands at 165k.
         let a = p.assess(185_000, 20_000, 165_000);
         assert!(a.cliff_triggered, "{a:?}");
         assert!(a.should_compact);
@@ -996,7 +1011,10 @@ mod tests {
                 "margin shrank at freable={freable}: {margin} < {previous_margin}"
             );
             if was_compact {
-                assert!(a.should_compact, "verdict flipped back at freable={freable}");
+                assert!(
+                    a.should_compact,
+                    "verdict flipped back at freable={freable}"
+                );
             }
             if a.should_compact && !was_compact && freable > 10_000 {
                 flipped = true;
@@ -1004,7 +1022,10 @@ mod tests {
             was_compact = a.should_compact;
             previous_margin = margin;
         }
-        assert!(flipped, "case should cross the verdict boundary inside the range");
+        assert!(
+            flipped,
+            "case should cross the verdict boundary inside the range"
+        );
     }
 
     #[test]

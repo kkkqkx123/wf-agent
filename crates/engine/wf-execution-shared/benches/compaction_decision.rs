@@ -6,8 +6,8 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use wf_execution_shared::compaction::plan::build_plan;
 use wf_execution_shared::compaction::budget::resolve_compaction_thresholds;
+use wf_execution_shared::compaction::plan::build_plan;
 use wf_llm::TokenEstimator;
 use wf_types::config::limits::CompactionLimits;
 use wf_types::message::{
@@ -59,10 +59,7 @@ fn bench_settlement(c: &mut Criterion) {
             state: BlockState::Raw,
             topic: String::new(),
             summary_message_id: String::new(),
-            spans: vec![SeqRange {
-                start: i,
-                end: i,
-            }],
+            spans: vec![SeqRange { start: i, end: i }],
             merged_blocks: Vec::new(),
             size_tokens: 600,
             source_tokens: 600,
@@ -78,9 +75,7 @@ fn bench_settlement(c: &mut Criterion) {
         blocks,
         ..Default::default()
     };
-    let messages: Vec<Message> = (0..300)
-        .map(|i| message(&format!("m{i}"), 600))
-        .collect();
+    let messages: Vec<Message> = (0..300).map(|i| message(&format!("m{i}"), 600)).collect();
     let seqs: Vec<u64> = (0..300).collect();
     let estimator = TokenEstimator::default();
     let hot = 180_000u64;

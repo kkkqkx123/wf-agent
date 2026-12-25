@@ -1,10 +1,10 @@
 //! Workflow domain APIs: definitions, builders, composition, execution,
 //! iteration, execution graph/state analysis, approvals and checkpointing.
 
+pub mod acceptance;
 pub mod agent_loops;
 pub mod approval;
 pub mod assembly;
-pub mod acceptance;
 pub mod builder;
 pub mod composition;
 pub mod definition;

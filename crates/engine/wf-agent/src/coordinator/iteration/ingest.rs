@@ -7,8 +7,8 @@ use wf_types::Metadata;
 use wf_checkpoint::CheckpointSession;
 use wf_execution_shared::conversation_session::ConversationSession;
 use wf_execution_shared::ingest_preprocess::{
-    blake3_hex, classify_tool, distill_tool_output, distill_tool_output_economic, file_pointer_text,
-    IngestEconomics, ToolOutputKind, ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
+    blake3_hex, classify_tool, distill_tool_output, distill_tool_output_economic,
+    file_pointer_text, IngestEconomics, ToolOutputKind, ARCHIVE_REF_KEY, ARCHIVE_REF_PREFIX,
 };
 
 /// Prepare tool result messages for history: distill oversized outputs and

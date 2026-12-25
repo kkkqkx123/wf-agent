@@ -42,11 +42,11 @@ pub use plan::{
     sanitize_directive, stateless_plan_for_estimate, CompactionPlan, DirectiveTooLong,
     DIRECTIVE_MAX_CHARS, DIRECTIVE_MAX_EST_TOKENS,
 };
-pub use shadow::{ShadowEngine, ShadowRecord, ShadowRecorder};
 pub use registry::{
     build_compaction_engine, build_compaction_engine_with_config, has_compaction_engine,
     register_compaction_engine, registered_compaction_engines, unregister_compaction_engine,
 };
+pub use shadow::{ShadowEngine, ShadowRecord, ShadowRecorder};
 pub use strategy::{
     compaction_strategy_name, is_builtin_strategy, is_single_summary_strategy,
     process_compaction_limits, resolve_effective_compaction_limits, set_process_compaction_limits,

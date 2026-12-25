@@ -133,7 +133,13 @@ mod tests {
 
     #[test]
     fn failed_gates_flip_gates_passed_even_with_pass_verdict() {
-        let report = AcceptanceReport::new(1, vec![gate(true), gate(false)], vec![], Verdict::Pass, None);
+        let report = AcceptanceReport::new(
+            1,
+            vec![gate(true), gate(false)],
+            vec![],
+            Verdict::Pass,
+            None,
+        );
         assert!(!report.gates_passed);
         assert_eq!(report.next_target(), None);
     }
@@ -149,7 +155,8 @@ mod tests {
 
     #[test]
     fn budget_closes_after_max_rounds() {
-        let report = AcceptanceReport::new(MAX_REWORK_ROUNDS, vec![], vec![], Verdict::Rework, None);
+        let report =
+            AcceptanceReport::new(MAX_REWORK_ROUNDS, vec![], vec![], Verdict::Rework, None);
         assert!(!report.within_rework_budget());
     }
 

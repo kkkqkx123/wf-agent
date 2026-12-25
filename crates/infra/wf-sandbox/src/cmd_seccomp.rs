@@ -266,15 +266,44 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy, landlock_active: bo
         // aarch64/arm only expose the *at variants.
         #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         denied.extend_from_slice(&[
-            SYS_mkdir, SYS_mkdirat, SYS_symlink, SYS_symlinkat, SYS_link, SYS_linkat, SYS_mknod,
-            SYS_mknodat, SYS_chmod, SYS_fchmod, SYS_fchmodat, SYS_chown, SYS_fchown, SYS_fchownat,
-            SYS_lchown, SYS_truncate, SYS_ftruncate, SYS_utime, SYS_utimes, SYS_utimensat,
-            SYS_futimesat, SYS_fallocate, SYS_copy_file_range,
+            SYS_mkdir,
+            SYS_mkdirat,
+            SYS_symlink,
+            SYS_symlinkat,
+            SYS_link,
+            SYS_linkat,
+            SYS_mknod,
+            SYS_mknodat,
+            SYS_chmod,
+            SYS_fchmod,
+            SYS_fchmodat,
+            SYS_chown,
+            SYS_fchown,
+            SYS_fchownat,
+            SYS_lchown,
+            SYS_truncate,
+            SYS_ftruncate,
+            SYS_utime,
+            SYS_utimes,
+            SYS_utimensat,
+            SYS_futimesat,
+            SYS_fallocate,
+            SYS_copy_file_range,
         ]);
         #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         denied.extend_from_slice(&[
-            SYS_mkdirat, SYS_symlinkat, SYS_linkat, SYS_mknodat, SYS_fchmod, SYS_fchmodat,
-            SYS_fchown, SYS_fchownat, SYS_truncate, SYS_ftruncate, SYS_utimensat, SYS_fallocate,
+            SYS_mkdirat,
+            SYS_symlinkat,
+            SYS_linkat,
+            SYS_mknodat,
+            SYS_fchmod,
+            SYS_fchmodat,
+            SYS_fchown,
+            SYS_fchownat,
+            SYS_truncate,
+            SYS_ftruncate,
+            SYS_utimensat,
+            SYS_fallocate,
             SYS_copy_file_range,
         ]);
     }
@@ -283,7 +312,12 @@ pub(crate) fn policy_denied_syscalls(policy: &SandboxPolicy, landlock_active: bo
         // the *at variants only.
         #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         denied.extend_from_slice(&[
-            SYS_rmdir, SYS_unlink, SYS_unlinkat, SYS_rename, SYS_renameat, SYS_renameat2,
+            SYS_rmdir,
+            SYS_unlink,
+            SYS_unlinkat,
+            SYS_rename,
+            SYS_renameat,
+            SYS_renameat2,
         ]);
         #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         denied.extend_from_slice(&[SYS_unlinkat, SYS_renameat, SYS_renameat2]);

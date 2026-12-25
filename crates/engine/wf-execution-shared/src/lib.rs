@@ -74,7 +74,6 @@ pub use compaction::{
     EngineCapabilities, ManualRequest, NoopProgressSink, ProgressSink, Replacement, ShrinkProof,
     TracingProgressSink, ViewPlan, BUILTIN_ENGINE_NAME, ECONOMIC_ENGINE_NAME, ENGINE_API_VERSION,
 };
-pub use compaction::{EconomicAssessment, EconomicEngine, EconomicPolicy};
 pub use compaction::{
     build_plan, builtin_compaction_limits, compaction_ratios_valid, compaction_strategy_name,
     context_budget_from_profile, context_budget_from_window,
@@ -91,6 +90,7 @@ pub use compaction::{
     R_MIN_RANGE_DEFAULT, R_REPRESS_DEFAULT, SINGLE_SUMMARY_STRATEGY_NAME, T_COMPACT_RATIO_DEFAULT,
     T_HANDOFF_RATIO_DEFAULT, T_HARD_RATIO_DEFAULT,
 };
+pub use compaction::{EconomicAssessment, EconomicEngine, EconomicPolicy};
 pub use context_store::{
     annotate_compression_audit, apply_calibration_bias, array_mark_emitted, array_should_emit,
     array_version_of, build_preflight_warning_event, build_stale_discarded_event, check_anchor,

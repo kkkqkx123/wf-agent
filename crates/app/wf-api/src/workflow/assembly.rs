@@ -392,9 +392,10 @@ mod tests {
             .iter()
             .find(|node| node.id == "design")
             .expect("design node present");
-        let payload = design.config.as_ref().and_then(|config| {
-            config["inline_definition"]["id"].as_str()
-        });
+        let payload = design
+            .config
+            .as_ref()
+            .and_then(|config| config["inline_definition"]["id"].as_str());
         assert_eq!(payload, Some("prebuilt-dev-design"));
         let loop_backs = definition
             .edges

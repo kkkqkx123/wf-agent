@@ -38,8 +38,7 @@ use wf_execution_shared::compaction::engine::{
 use wf_llm::TokenEstimator;
 use wf_types::config::limits::CompactionLimits;
 use wf_types::message::{
-    BlockState, CompactionState, Message, MessageContentValue, MessageRole, MessageView,
-    SeqRange,
+    BlockState, CompactionState, Message, MessageContentValue, MessageRole, MessageView, SeqRange,
 };
 
 // ---------------------------------------------------------------- fixtures
@@ -110,13 +109,7 @@ const FLAT: RateCard = RateCard {
 /// One provider step bill in USD. The cliff multiplier, when the input
 /// crosses the cliff, doubles the whole bill; `cw` scales only the
 /// uncached input part (cache writes).
-fn step_bill_usd(
-    input: u64,
-    cached: u64,
-    output: u64,
-    card: &RateCard,
-    cliff: Option<u64>,
-) -> f64 {
+fn step_bill_usd(input: u64, cached: u64, output: u64, card: &RateCard, cliff: Option<u64>) -> f64 {
     let mult = if cliff.is_some_and(|c| input > c) {
         2.0
     } else {
@@ -157,7 +150,13 @@ struct EvalReport {
 }
 
 impl EvalReport {
-    fn blank(fixture: &str, engine: &str, window: u64, card: &RateCard, cliff: Option<u64>) -> Self {
+    fn blank(
+        fixture: &str,
+        engine: &str,
+        window: u64,
+        card: &RateCard,
+        cliff: Option<u64>,
+    ) -> Self {
         Self {
             fixture: fixture.to_string(),
             engine: engine.to_string(),
@@ -258,8 +257,7 @@ fn synthetic_text_estimate_matches_fixture_tokens() {
     let estimator = eval_estimator();
     for tokens in [0u64, 1, 27, 350, 2_500, 5_999] {
         let message = synthetic_message("x", MessageRole::User, tokens);
-        let measured =
-            wf_llm::count::estimate_message_tokens_with(&message, &estimator) as u64;
+        let measured = wf_llm::count::estimate_message_tokens_with(&message, &estimator) as u64;
         assert_eq!(measured, tokens, "synthetic estimate drifted at {tokens}");
     }
 }
@@ -440,7 +438,9 @@ fn apply_plan(
             }
         }
     }
-    traj.state.blocks.retain(|b| b.active && !leaving.contains(&b.block_id));
+    traj.state
+        .blocks
+        .retain(|b| b.active && !leaving.contains(&b.block_id));
 
     // Rebuild the snapshot: kept messages in order, each summary inserted
     // at the position of the first message its block covered.
@@ -492,11 +492,7 @@ fn native_fallback(traj: &mut Trajectory, base_tokens: u64, report: &mut EvalRep
     traj.next_id += 1;
     let seq = traj.next_seq;
     traj.next_seq += 1;
-    let mut messages = vec![synthetic_message(
-        &summary_id,
-        MessageRole::Assistant,
-        2000,
-    )];
+    let mut messages = vec![synthetic_message(&summary_id, MessageRole::Assistant, 2000)];
     let mut seqs = vec![seq];
     let mut tokens = vec![2000];
     messages.extend(traj.messages[keep_from..].iter().cloned());
@@ -724,17 +720,13 @@ async fn replay(
     }
 }
 
-
 // ---------------------------------------------------------------- generated patterns
 
 struct Lcg(u64);
 
 impl Lcg {
     fn below(&mut self, bound: u64) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.0 >> 16) % bound
     }
 }
@@ -846,8 +838,14 @@ async fn fixture_replay_builtin_matches_frozen_baseline() {
         )
         .await;
         report.assert_structurally_sound();
-        assert_eq!(report.native, 0, "{name}: builtin needed the native fallback");
-        assert!(report.compactions > 0, "{name}: fixture exercised no compaction");
+        assert_eq!(
+            report.native, 0,
+            "{name}: builtin needed the native fallback"
+        );
+        assert!(
+            report.compactions > 0,
+            "{name}: fixture exercised no compaction"
+        );
         let rendered = serde_json::to_string_pretty(&report).expect("report serializes");
         insta::assert_snapshot!(format!("builtin_{name}"), rendered);
     }
@@ -897,7 +895,10 @@ async fn fixture_replay_economic_ab() {
         assert_eq!(economic.calls, builtin.calls, "{name}: call counts diverge");
         builtin.assert_structurally_sound();
         economic.assert_structurally_sound();
-        assert_eq!(economic.native, 0, "{name}: economic needed the native fallback");
+        assert_eq!(
+            economic.native, 0,
+            "{name}: economic needed the native fallback"
+        );
         // Veto-only semantics: the economic engine can never compact more
         // often than the builtin engine on the same trace, and its first
         // trigger cannot precede the builtin one.
@@ -1025,7 +1026,9 @@ async fn economic_vetoes_unprofitable_plan_on_deepseek_card() {
     let builtin = BuiltinEngine;
     let builtin_outcome = builtin
         .compact_if_needed(
-            &make_call(&state, &messages, &seqs, &limits, &estimator, &cancel, hot, window),
+            &make_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, hot, window,
+            ),
             &NoopProgressSink,
         )
         .await
@@ -1038,7 +1041,9 @@ async fn economic_vetoes_unprofitable_plan_on_deepseek_card() {
     let economic = EconomicEngine::new(economic_policy_for(&DEEPSEEK, None));
     let economic_outcome = economic
         .compact_if_needed(
-            &make_call(&state, &messages, &seqs, &limits, &estimator, &cancel, hot, window),
+            &make_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, hot, window,
+            ),
             &NoopProgressSink,
         )
         .await
@@ -1144,7 +1149,10 @@ async fn economic_cliff_path_fires_when_straddling() {
 fn cliff_billing_doubles_past_cliff_and_cw_scales_uncached_only() {
     let below = step_bill_usd(200_000, 150_000, 1_000, &STANDARD, Some(200_000));
     let above = step_bill_usd(200_001, 150_000, 1_000, &STANDARD, Some(200_000));
-    assert!((above / below - 2.0).abs() < 0.01, "below={below} above={above}");
+    assert!(
+        (above / below - 2.0).abs() < 0.01,
+        "below={below} above={above}"
+    );
     let no_cliff = step_bill_usd(200_001, 150_000, 1_000, &STANDARD, None);
     assert!((above / no_cliff - 2.0).abs() < 1e-9);
     // Anthropic cache-write multiplier 1.25 scales only the uncached part:
@@ -1188,11 +1196,15 @@ async fn invariant_sweep_generated_patterns() {
     ];
     let mut runs = 0u64;
     for pattern in patterns {
-        for (window, cards) in [(128_000u64, vec![STANDARD.clone(), FLAT.clone()]), (64_000, vec![STANDARD.clone()])] {
+        for (window, cards) in [
+            (128_000u64, vec![STANDARD.clone(), FLAT.clone()]),
+            (64_000, vec![STANDARD.clone()]),
+        ] {
             for card in cards {
                 for engine in ["builtin", "economic"] {
                     let (base, steps) = pattern_steps(pattern);
-                    let report = replay(engine, pattern, base, window, card.clone(), None, steps).await;
+                    let report =
+                        replay(engine, pattern, base, window, card.clone(), None, steps).await;
                     runs += 1;
                     report.assert_structurally_sound();
                     drop(report);
@@ -1207,7 +1219,16 @@ async fn invariant_sweep_generated_patterns() {
 async fn short_pattern_never_compacts() {
     let (base, steps) = pattern_steps("short_no_compact");
     for engine in ["builtin", "economic"] {
-        let report = replay(engine, "short_no_compact", base, 128_000, STANDARD.clone(), None, steps.clone()).await;
+        let report = replay(
+            engine,
+            "short_no_compact",
+            base,
+            128_000,
+            STANDARD.clone(),
+            None,
+            steps.clone(),
+        )
+        .await;
         assert_eq!(report.compactions, 0, "{engine} compacted a short trace");
         assert_eq!(report.native, 0);
     }

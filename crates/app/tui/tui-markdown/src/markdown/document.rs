@@ -51,6 +51,9 @@ pub struct StyledSpan {
     pub role: StyleRole,
     pub fill: FillRole,
     pub attrs: TextAttrs,
+    /// Link or image destination when this span belongs to a link,
+    /// recorded so plain-text projections can retain the target.
+    pub link: Option<String>,
 }
 
 impl StyledSpan {
@@ -61,6 +64,7 @@ impl StyledSpan {
             role,
             fill: FillRole::None,
             attrs: TextAttrs::default(),
+            link: None,
         }
     }
 
@@ -71,6 +75,7 @@ impl StyledSpan {
             role: StyleRole::Math,
             fill: FillRole::None,
             attrs: TextAttrs::default(),
+            link: None,
         }
     }
 }
@@ -113,6 +118,10 @@ pub enum DocBlock {
     Code {
         language: Option<String>,
         lines: Vec<String>,
+        /// Source line of the opening fence (or first indented-code line).
+        start_line: usize,
+        /// Source line of the closing fence (or last indented-code line).
+        end_line: usize,
     },
     /// A block quote wrapping the blocks it contains, so quoted headings,
     /// code, lists and nested quotes keep their own block kind.
@@ -120,11 +129,21 @@ pub enum DocBlock {
     Rule,
     /// A standalone display-math block rendered as a framed expression.
     Math(Vec<StyledLine>),
-    List(Vec<Vec<StyledLine>>),
+    List(Vec<ListItem>),
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
     },
+}
+
+/// One list item: its lines plus the marker the item carries in plain
+/// projections (bullet, ordinal, or task-adjacent prefix including
+/// nesting indentation). Styled rendering keeps its legacy layout and
+/// ignores the marker except where the parse already produced one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    pub marker: Option<String>,
+    pub lines: Vec<StyledLine>,
 }
 
 /// Backend-neutral parsed document.
@@ -184,6 +203,7 @@ pub fn wrap_line(
                         role: span.role,
                         fill: span.fill,
                         attrs: span.attrs,
+                        link: span.link.clone(),
                     });
                     text_width = 0;
                 }
@@ -196,6 +216,7 @@ pub fn wrap_line(
                         role: span.role,
                         fill: span.fill,
                         attrs: span.attrs,
+                        link: span.link.clone(),
                     });
                     rows.push(std::mem::take(&mut current));
                     continue;
@@ -212,6 +233,7 @@ pub fn wrap_line(
                 role: span.role,
                 fill: span.fill,
                 attrs: span.attrs,
+                link: span.link.clone(),
             });
         }
     }
@@ -269,6 +291,7 @@ fn wrap_blocks(
                             role: StyleRole::Code,
                             fill: FillRole::Code,
                             attrs: TextAttrs::default(),
+                            link: None,
                         }],
                     };
                     rows.extend(wrap_line(&line, width, cell_width));
@@ -277,7 +300,7 @@ fn wrap_blocks(
             DocBlock::Rule => rows.push(StyledLine::default()),
             DocBlock::List(items) => {
                 for item in items {
-                    for line in item {
+                    for line in &item.lines {
                         rows.extend(wrap_line(line, width, cell_width));
                     }
                 }
@@ -431,13 +454,19 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
     let mut code_lines: Vec<String> = Vec::new();
     let mut code_language: Option<String> = None;
     let mut in_code = false;
-    let mut list_items: Vec<Vec<StyledLine>> = Vec::new();
+    let mut list_items: Vec<ListItem> = Vec::new();
     let mut in_item = false;
     let mut item_lines: Vec<StyledLine> = Vec::new();
+    // Open list contexts, outermost first: `Some(n)` is the next ordinal
+    // of an ordered list, `None` an unordered one. The stack depth gives
+    // the nesting indent recorded on each item marker.
+    let mut list_stack: Vec<Option<u64>> = Vec::new();
+    let mut pending_item_marker: Option<String> = None;
+    let mut pending_code_start_line = 0usize;
     // Dedicated buffers for definition lists so they never clobber an open
     // bullet list: titles render as their own rows, definitions as indented
     // rows, all folded into a plain list block.
-    let mut def_items: Vec<Vec<StyledLine>> = Vec::new();
+    let mut def_items: Vec<ListItem> = Vec::new();
     let mut in_def_item = false;
     let mut def_lines: Vec<StyledLine> = Vec::new();
     let mut def_indent = false;
@@ -464,7 +493,22 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
     };
 
     let normalized = normalize_math_source(src);
-    for event in Parser::new_ext(&normalized, parser_options()) {
+    // Byte offset of each line start, for mapping event ranges to source
+    // lines. Normalization preserves line count, so these lines align
+    // with the stored source text lines.
+    let mut line_starts: Vec<usize> = vec![0];
+    for (offset, byte) in normalized.bytes().enumerate() {
+        if byte == b'\n' {
+            line_starts.push(offset + 1);
+        }
+    }
+    let line_of = |offset: usize| -> usize {
+        match line_starts.binary_search(&offset) {
+            Ok(line) => line,
+            Err(next) => next.saturating_sub(1),
+        }
+    };
+    for (event, range) in Parser::new_ext(&normalized, parser_options()).into_offset_iter() {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {}
@@ -476,6 +520,7 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                 }
                 Tag::CodeBlock(kind) => {
                     in_code = true;
+                    pending_code_start_line = line_of(range.start);
                     code_language = match kind {
                         pulldown_cmark::CodeBlockKind::Fenced(lang) => {
                             let lang = lang.trim().to_string();
@@ -488,12 +533,25 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                         pulldown_cmark::CodeBlockKind::Indented => None,
                     };
                 }
-                Tag::List(_) => {
-                    list_items.clear();
+                Tag::List(first) => {
+                    if list_stack.is_empty() {
+                        list_items.clear();
+                    }
+                    list_stack.push(first);
                 }
                 Tag::Item => {
                     in_item = true;
                     item_lines.clear();
+                    let depth = list_stack.len().saturating_sub(1);
+                    let indent = "  ".repeat(depth);
+                    pending_item_marker = Some(match list_stack.last_mut() {
+                        Some(Some(next)) => {
+                            let marker = format!("{indent}{next}. ");
+                            *next += 1;
+                            marker
+                        }
+                        _ => format!("{indent}- "),
+                    });
                 }
                 Tag::DefinitionList => {
                     def_items.clear();
@@ -515,6 +573,9 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                 Tag::Strong => bold_depth += 1,
                 Tag::Strikethrough => strike_depth += 1,
                 Tag::Link { dest_url, .. } => {
+                    link_stack.push(dest_url.to_string());
+                }
+                Tag::Image { dest_url, .. } => {
                     link_stack.push(dest_url.to_string());
                 }
                 Tag::Table(_) => {
@@ -562,16 +623,24 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                     blocks.push(DocBlock::Code {
                         language: code_language.take(),
                         lines: std::mem::take(&mut code_lines),
+                        start_line: pending_code_start_line,
+                        end_line: line_of(range.end.saturating_sub(1)),
                     });
                 }
                 TagEnd::Item => {
                     flush_line(&mut current, &mut item_lines);
                     if !item_lines.is_empty() {
-                        list_items.push(std::mem::take(&mut item_lines));
+                        list_items.push(ListItem {
+                            marker: pending_item_marker.take(),
+                            lines: std::mem::take(&mut item_lines),
+                        });
+                    } else {
+                        pending_item_marker = None;
                     }
                     in_item = false;
                 }
                 TagEnd::List(_) => {
+                    list_stack.pop();
                     if !list_items.is_empty() {
                         blocks.push(DocBlock::List(std::mem::take(&mut list_items)));
                     }
@@ -585,7 +654,10 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                         }
                     }
                     if !def_lines.is_empty() {
-                        def_items.push(std::mem::take(&mut def_lines));
+                        def_items.push(ListItem {
+                            marker: None,
+                            lines: std::mem::take(&mut def_lines),
+                        });
                     }
                     in_def_item = false;
                 }
@@ -603,10 +675,17 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                 TagEnd::Strikethrough => {
                     strike_depth = strike_depth.saturating_sub(1);
                 }
-                TagEnd::Link => {
+                TagEnd::Link | TagEnd::Image => {
                     link_stack.pop();
                 }
                 TagEnd::TableHead => {
+                    // The head row arrives as bare cells under the head
+                    // wrapper (no row wrapper), so claim the accumulated
+                    // cells here; with a row wrapper they were already
+                    // taken and this is a no-op.
+                    if in_table_head && !table_row.is_empty() {
+                        table_headers = std::mem::take(&mut table_row);
+                    }
                     in_table_head = false;
                 }
                 TagEnd::TableRow => {
@@ -634,7 +713,14 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
             },
             Event::Text(text) => {
                 if in_code {
-                    for part in text.split('\n') {
+                    // A chunk ending in a newline yields a trailing empty
+                    // part that is the line terminator, not a blank line:
+                    // interior empty parts are real blank code lines.
+                    let mut parts: Vec<&str> = text.split('\n').collect();
+                    if text.ends_with('\n') {
+                        parts.pop();
+                    }
+                    for part in parts {
                         code_lines.push(part.to_string());
                     }
                     continue;
@@ -660,6 +746,7 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                     role,
                     fill: FillRole::None,
                     attrs,
+                    link: link_stack.last().cloned(),
                 };
                 current.push(span);
             }
@@ -678,6 +765,7 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
                     role: StyleRole::Code,
                     fill: FillRole::Code,
                     attrs: TextAttrs::default(),
+                    link: link_stack.last().cloned(),
                 });
             }
             Event::Html(html) | Event::InlineHtml(html) => {
@@ -724,13 +812,19 @@ pub fn parse_document_with_options(src: &str, options: &RenderOptions) -> Docume
         blocks.push(DocBlock::Paragraph(lines));
     }
     if !item_lines.is_empty() {
-        list_items.push(item_lines);
+        list_items.push(ListItem {
+            marker: pending_item_marker.take(),
+            lines: item_lines,
+        });
     }
     if !list_items.is_empty() {
         blocks.push(DocBlock::List(list_items));
     }
     if !def_lines.is_empty() {
-        def_items.push(def_lines);
+        def_items.push(ListItem {
+            marker: None,
+            lines: def_lines,
+        });
     }
     if !def_items.is_empty() {
         blocks.push(DocBlock::List(def_items));
@@ -773,9 +867,6 @@ fn plain_blocks(blocks: &[DocBlock], out: &mut String) {
             }
             DocBlock::Code { lines, .. } => {
                 for raw in lines {
-                    if raw.is_empty() {
-                        continue;
-                    }
                     push_plain_line(out, raw);
                 }
             }
@@ -786,7 +877,7 @@ fn plain_blocks(blocks: &[DocBlock], out: &mut String) {
             }
             DocBlock::List(items) => {
                 for item in items {
-                    for line in item {
+                    for line in &item.lines {
                         push_plain_line(out, &line.plain_text());
                     }
                 }
@@ -801,6 +892,146 @@ fn plain_blocks(blocks: &[DocBlock], out: &mut String) {
             }
         }
     }
+}
+
+/// Structured plain-text view of a document, used for copy payloads:
+/// block structure is retained as a readable markdown subset, inline
+/// markup is stripped, and layout decoration (math frames, thematic
+/// widths, table padding) never enters the output. The result is
+/// width-independent: the same document always yields the same lines.
+pub fn document_copy_lines(doc: &Document) -> Vec<String> {
+    copy_block_lines(&doc.blocks)
+}
+
+/// The copy projection joined into one payload string.
+pub fn document_copy_text(doc: &Document) -> String {
+    document_copy_lines(doc).join("\n")
+}
+
+/// Copy lines for a block sequence; sibling blocks are separated by
+/// exactly one blank line.
+fn copy_block_lines(blocks: &[DocBlock]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for block in blocks {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        copy_one_block(block, &mut out);
+    }
+    out
+}
+
+fn copy_one_block(block: &DocBlock, out: &mut Vec<String>) {
+    match block {
+        DocBlock::Paragraph(lines) => {
+            for line in lines {
+                out.push(copy_line_text(line));
+            }
+        }
+        DocBlock::Heading { level, lines } => {
+            for (index, line) in lines.iter().enumerate() {
+                let text = copy_line_text(line);
+                if index == 0 {
+                    out.push(format!("{} {text}", "#".repeat(*level as usize)));
+                } else {
+                    out.push(text);
+                }
+            }
+        }
+        DocBlock::Quote(inner) => {
+            for line in copy_block_lines(inner) {
+                if line.is_empty() {
+                    out.push(">".to_string());
+                } else {
+                    out.push(format!("> {line}"));
+                }
+            }
+        }
+        DocBlock::Math(lines) => {
+            for line in lines {
+                out.push(copy_line_text(line));
+            }
+        }
+        DocBlock::Code {
+            language, lines, ..
+        } => {
+            out.push(format!("```{}", language.as_deref().unwrap_or("")));
+            for raw in lines {
+                out.push(raw.clone());
+            }
+            out.push("```".to_string());
+        }
+        DocBlock::Rule => out.push("---".to_string()),
+        DocBlock::List(items) => {
+            for item in items {
+                let marker = item.marker.as_deref().unwrap_or("");
+                let continuation = " ".repeat(display_width(marker));
+                for (index, line) in item.lines.iter().enumerate() {
+                    let text = copy_line_text(line);
+                    if index == 0 {
+                        out.push(format!("{marker}{text}"));
+                    } else {
+                        out.push(format!("{continuation}{text}"));
+                    }
+                }
+            }
+        }
+        DocBlock::Table { headers, rows } => {
+            let cols = if headers.is_empty() {
+                rows.iter().map(|row| row.len()).max().unwrap_or(0)
+            } else {
+                headers.len()
+            };
+            if cols == 0 {
+                return;
+            }
+            if !headers.is_empty() {
+                out.push(pipe_row(headers, cols));
+                out.push(format!("|{}", " --- |".repeat(cols)));
+            }
+            for row in rows {
+                out.push(pipe_row(row, cols));
+            }
+        }
+    }
+}
+
+/// One table row in pipe form with the column count fixed by the header.
+fn pipe_row(cells: &[String], cols: usize) -> String {
+    let mut padded: Vec<String> = cells.to_vec();
+    padded.resize(cols, String::new());
+    padded.truncate(cols);
+    let body: Vec<String> = padded.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", body.join(" | "))
+}
+
+/// Plain text of one logical line with link targets retained: a run of
+/// spans sharing one destination gains a ` (destination)` suffix unless
+/// the destination merely repeats the text or is a page anchor.
+fn copy_line_text(line: &StyledLine) -> String {
+    let mut out = String::new();
+    let mut index = 0usize;
+    while index < line.spans.len() {
+        let span = &line.spans[index];
+        match &span.link {
+            None => {
+                out.push_str(&span.text);
+                index += 1;
+            }
+            Some(dest) => {
+                let mut run = String::new();
+                while index < line.spans.len() && line.spans[index].link.as_ref() == Some(dest) {
+                    run.push_str(&line.spans[index].text);
+                    index += 1;
+                }
+                out.push_str(&run);
+                if !dest.is_empty() && dest != &run && !dest.starts_with('#') {
+                    out.push_str(&format!(" ({dest})"));
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -924,7 +1155,9 @@ mod tests {
         let src = "```mermaid\ngraph TD; A-->B;\n```\n";
         let doc = parse_document(src);
         let found = doc.blocks.iter().any(|block| match block {
-            DocBlock::Code { language, lines } => {
+            DocBlock::Code {
+                language, lines, ..
+            } => {
                 language.as_deref() == Some("mermaid")
                     && lines.iter().any(|line| line.contains("A-->B"))
             }
@@ -998,5 +1231,75 @@ mod tests {
             plain.contains("x"),
             "tex-image fallback stays readable: {plain:?}"
         );
+    }
+
+    #[test]
+    fn copy_projection_keeps_block_structure_and_blank_lines() {
+        let src = "# Title\n\nA **bold** [link](https://example.com) line\n\n- one\n- two\n\n```rust\nfn main() {\n\n    x();\n}\n```\n\n---\n";
+        let doc = parse_document(src);
+        assert_eq!(
+            document_copy_lines(&doc),
+            vec![
+                "# Title",
+                "",
+                "A bold link (https://example.com) line",
+                "",
+                "- one",
+                "- two",
+                "",
+                "```rust",
+                "fn main() {",
+                "",
+                "    x();",
+                "}",
+                "```",
+                "",
+                "---",
+            ]
+        );
+    }
+
+    #[test]
+    fn copy_projection_numbers_ordered_and_task_lists() {
+        let src = "3. a\n4. b\n\n- [ ] todo\n- [x] done\n";
+        let doc = parse_document(src);
+        assert_eq!(
+            document_copy_lines(&doc),
+            vec!["3. a", "4. b", "", "- [ ] todo", "- [x] done"]
+        );
+    }
+
+    #[test]
+    fn copy_projection_renders_tables_as_pipes() {
+        let src = "| A | B |\n|---|---|\n| 1 | 2 |\n";
+        let doc = parse_document(src);
+        assert_eq!(
+            document_copy_lines(&doc),
+            vec!["| A | B |", "| --- | --- |", "| 1 | 2 |"]
+        );
+    }
+
+    #[test]
+    fn copy_projection_prefixes_quote_blank_lines() {
+        let doc = parse_document("> a\n>\n> b\n");
+        assert_eq!(document_copy_lines(&doc), vec!["> a", ">", "> b"]);
+    }
+
+    #[test]
+    fn code_block_lines_carry_source_spans() {
+        let doc = parse_document("intro\n```rust\nlet a = 1;\n```\n");
+        let spans: Vec<(usize, usize)> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                DocBlock::Code {
+                    start_line,
+                    end_line,
+                    ..
+                } => Some((*start_line, *end_line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(spans, vec![(1, 3)]);
     }
 }

@@ -3,7 +3,7 @@ use wf_types::message::{Message, MessageContent, MessageContentValue, MessageRol
 
 use crate::error::{CliError, CliResult};
 use crate::tool_output::{collapse_output, collapse_shell_tail, infer_kind, ToolOutputConfig};
-use crate::transcript::{HistoryLine, Role};
+use crate::transcript::{EntryKind, HistoryLine, Role};
 use wf_types::tool::DisplayKind;
 
 /// Rebuild scrollback lines for a session id (execution or agent loop id).
@@ -411,7 +411,10 @@ fn push_iteration_tool_calls(lines: &mut Vec<HistoryLine>, detail: &serde_json::
         .unwrap_or_default();
     for call in &calls {
         let name = call.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
-        lines.push(HistoryLine::new_role(format!("▲ {name}"), Role::Muted));
+        lines.push(
+            HistoryLine::new_role(format!("▲ {name}"), Role::Muted)
+                .with_kind(EntryKind::ToolSummary),
+        );
         let success = call
             .get("success")
             .and_then(|v| v.as_bool())
@@ -422,7 +425,7 @@ fn push_iteration_tool_calls(lines: &mut Vec<HistoryLine>, detail: &serde_json::
             format!("✗ {name}")
         };
         let role = if success { Role::Add } else { Role::Error };
-        lines.push(HistoryLine::new_role(result, role));
+        lines.push(HistoryLine::new_role(result, role).with_kind(EntryKind::ToolSummary));
     }
 }
 
@@ -469,6 +472,98 @@ fn message_text(message: &Message) -> String {
             .collect::<Vec<_>>()
             .join(" "),
     }
+}
+
+/// One text-bearing rich part as a history entry in the message role's
+/// own presentation: user parts carry the prompt mark, assistant parts
+/// render as markdown.
+fn role_text_entry(role: &MessageRole, text: String) -> HistoryLine {
+    match role {
+        MessageRole::User => {
+            HistoryLine::new_role(format!("> {text}"), Role::Accent).with_kind(EntryKind::User)
+        }
+        _ => HistoryLine::markdown(text),
+    }
+}
+
+/// Rich user/assistant messages become one entry per content part, in
+/// part order: thinking parts become reasoning entries instead of being
+/// glued into the surrounding text, tool-use parts are handled by the
+/// declared/rich tool rows the caller appends afterwards.
+fn rich_role_lines(message: &Message) -> Vec<HistoryLine> {
+    let MessageContentValue::Rich(parts) = &message.content else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for part in parts {
+        match part {
+            MessageContent::Text { text } => {
+                if !text.trim().is_empty() {
+                    lines.push(role_text_entry(&message.role, text.clone()));
+                }
+            }
+            MessageContent::Thinking { thinking, .. } => {
+                if !thinking.trim().is_empty() {
+                    lines.push(
+                        HistoryLine::new_role(format!("💭 {thinking}"), Role::Muted)
+                            .with_kind(EntryKind::Reasoning),
+                    );
+                }
+            }
+            MessageContent::RedactedThinking { .. } => {
+                lines.push(
+                    HistoryLine::new_role("💭 [redacted thinking]", Role::Muted)
+                        .with_kind(EntryKind::Reasoning),
+                );
+            }
+            MessageContent::ToolResult { tool_result } => {
+                if !tool_result.content.trim().is_empty() {
+                    lines.push(role_text_entry(&message.role, tool_result.content.clone()));
+                }
+            }
+            MessageContent::ImageUrl { image_url } => {
+                lines.push(role_text_entry(
+                    &message.role,
+                    wf_types::message::image_block_label(image_url),
+                ));
+            }
+            MessageContent::InputAudio { .. } => {
+                lines.push(role_text_entry(&message.role, "[audio]".to_string()));
+            }
+            MessageContent::OutputAudio { audio } => {
+                lines.push(role_text_entry(
+                    &message.role,
+                    audio
+                        .transcript
+                        .clone()
+                        .unwrap_or_else(|| "[output audio]".to_string()),
+                ));
+            }
+            MessageContent::FileInput { file } => {
+                let label = file
+                    .filename
+                    .as_deref()
+                    .map(|name| format!("[file: {name}]"))
+                    .unwrap_or_else(|| "[file]".to_string());
+                lines.push(role_text_entry(&message.role, label));
+            }
+            MessageContent::Native { provider, kind, .. } => {
+                let label = [provider.as_str(), kind.as_str()]
+                    .into_iter()
+                    .filter(|segment| !segment.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let label = if label.is_empty() {
+                    "[native block]".to_string()
+                } else {
+                    format!("[native block: {label}]")
+                };
+                lines.push(role_text_entry(&message.role, label));
+            }
+            MessageContent::ToolUse { .. } => {}
+        }
+    }
+    lines
 }
 
 /// Tool names carried only as content parts (no `tool_calls` field).
@@ -530,10 +625,10 @@ fn push_declared_tool_calls(lines: &mut Vec<HistoryLine>, message: &Message) -> 
     let mut names = Vec::new();
     if let Some(calls) = &message.tool_calls {
         for call in calls {
-            lines.push(HistoryLine::new_role(
-                format!("▲ {}", call.function.name),
-                Role::Muted,
-            ));
+            lines.push(
+                HistoryLine::new_role(format!("▲ {}", call.function.name), Role::Muted)
+                    .with_kind(EntryKind::ToolSummary),
+            );
             names.push(call.function.name.clone());
         }
     }
@@ -546,7 +641,10 @@ fn push_rich_tool_uses(lines: &mut Vec<HistoryLine>, message: &Message, skip: &[
         if skip.iter().any(|known| known == &name) {
             continue;
         }
-        lines.push(HistoryLine::new_role(format!("▲ {name}"), Role::Muted));
+        lines.push(
+            HistoryLine::new_role(format!("▲ {name}"), Role::Muted)
+                .with_kind(EntryKind::ToolSummary),
+        );
     }
 }
 
@@ -558,6 +656,14 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
     let mut lines: Vec<HistoryLine> = Vec::new();
     let (preview_lines, preview_chars) = replay_preview_budgets();
     for message in records {
+        if matches!(message.role, MessageRole::User | MessageRole::Assistant)
+            && matches!(message.content, MessageContentValue::Rich(_))
+        {
+            lines.extend(rich_role_lines(message));
+            let declared = push_declared_tool_calls(&mut lines, message);
+            push_rich_tool_uses(&mut lines, message, &declared);
+            continue;
+        }
         let text = message_text(message);
         if text.trim().is_empty() {
             // Still handle tool calls carried on the message.
@@ -567,7 +673,10 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
         }
         match &message.role {
             MessageRole::User => {
-                lines.push(HistoryLine::new_role(format!("> {text}"), Role::Accent));
+                lines.push(
+                    HistoryLine::new_role(format!("> {text}"), Role::Accent)
+                        .with_kind(EntryKind::User),
+                );
                 let declared = push_declared_tool_calls(&mut lines, message);
                 push_rich_tool_uses(&mut lines, message, &declared);
             }
@@ -585,7 +694,10 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
                 let prefix = if success { "✓" } else { "✗" };
                 let role = if success { Role::Add } else { Role::Error };
                 if text.trim().is_empty() {
-                    lines.push(HistoryLine::new_role(format!("{prefix} {name}"), role));
+                    lines.push(
+                        HistoryLine::new_role(format!("{prefix} {name}"), role)
+                            .with_kind(EntryKind::ToolSummary),
+                    );
                 } else if success && infer_kind(&name) == DisplayKind::Count {
                     // Retrieval bodies stay hidden like the live transcript:
                     // the count summary is the whole inline story.
@@ -595,7 +707,9 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
                     } else {
                         format!("{prefix} {name} · {total} lines")
                     };
-                    lines.push(HistoryLine::new_role(summary, role));
+                    lines.push(
+                        HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary),
+                    );
                 } else {
                     let preview = if infer_kind(&name) == DisplayKind::ShellTail {
                         collapse_shell_tail(&text, preview_lines, preview_chars)
@@ -611,9 +725,14 @@ fn records_to_lines(records: &[Message]) -> Vec<HistoryLine> {
                     } else {
                         format!("{prefix} {name}")
                     };
-                    lines.push(HistoryLine::new_role(summary, role));
+                    lines.push(
+                        HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary),
+                    );
                     for row in preview.text.lines() {
-                        lines.push(HistoryLine::new_role(row.to_string(), Role::Muted));
+                        lines.push(
+                            HistoryLine::new_role(row.to_string(), Role::Muted)
+                                .with_kind(EntryKind::ToolBody),
+                        );
                     }
                 }
             }
@@ -800,6 +919,37 @@ mod tests {
         let lines = records_to_lines(std::slice::from_ref(&message));
         let texts: Vec<String> = lines.iter().flat_map(|l| l.raw_lines(80)).collect();
         assert!(texts.iter().any(|t| t.starts_with("✓")), "{texts:?}");
+    }
+
+    #[test]
+    fn rich_thinking_parts_become_reasoning_entries() {
+        use crate::transcript::EntryKind;
+        let message = Message {
+            id: "m9".into(),
+            role: MessageRole::Assistant,
+            content: MessageContentValue::Rich(vec![
+                MessageContent::Thinking {
+                    thinking: "deep thought".to_string(),
+                    signature: None,
+                },
+                MessageContent::Text {
+                    text: "final answer".to_string(),
+                },
+            ]),
+            timestamp: 1009,
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: None,
+            thinking: None,
+            thinking_signature: None,
+            metadata: None,
+        };
+        let lines = records_to_lines(std::slice::from_ref(&message));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0].kind(), EntryKind::Reasoning);
+        assert!(lines[0].source_text().starts_with("💭 deep thought"));
+        assert_eq!(lines[1].kind(), EntryKind::Assistant);
+        assert_eq!(lines[1].source_text(), "final answer");
     }
 
     #[test]

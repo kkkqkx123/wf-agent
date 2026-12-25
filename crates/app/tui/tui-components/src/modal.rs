@@ -442,7 +442,9 @@ pub(crate) fn scroll_key(scroll: &mut Scroll, key: Key, total: usize, view: usiz
 /// Render a windowed list of styled rows inside a bordered block. `header`
 /// carries the title and the hint line. Returns the content rectangle so
 /// callers can hit-test the same cells they painted. When `panel` holds a
-/// selection, its styled content is refreshed at the painted width and its
+/// selection, its content is refreshed from the caller's logical-line
+/// text (`panel_text`) at the painted width — selection geometry runs
+/// over logical lines, never over the pre-wrapped display rows — and its
 /// selection is restyled after the rows land.
 pub(crate) fn render_viewer(
     frame: &mut Frame,
@@ -451,6 +453,7 @@ pub(crate) fn render_viewer(
     rows: &[Line<'static>],
     scroll: &Scroll,
     panel: Option<&mut SelectablePanel>,
+    panel_text: Option<std::sync::Arc<str>>,
     theme: &Theme,
 ) -> Rect {
     let (title, hint) = header;
@@ -481,7 +484,9 @@ pub(crate) fn render_viewer(
     };
 
     if let Some(panel) = panel {
-        panel.set_styled(rows, usize::from(content.width));
+        if let Some(text) = panel_text {
+            panel.set_plain(text, usize::from(content.width));
+        }
         let style = Style::default().add_modifier(ratatui::style::Modifier::REVERSED);
         let buf = frame.buffer_mut();
         for (row, from, to) in panel.highlight_cells(content, top as u16) {

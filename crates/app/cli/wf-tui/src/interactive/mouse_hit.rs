@@ -5,6 +5,7 @@
 //! into a hit rectangle so paint and hit stay on one formula.
 
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthStr;
 
 /// Text area for the badge: when the gutter shows the badge anchors to the
 /// text area so it never covers the bar.
@@ -207,8 +208,24 @@ pub(crate) fn word_at_col(text: &str, col: usize) -> Option<String> {
     None
 }
 
+/// Char index of the grapheme under a display column: widths are
+/// accumulated per grapheme so wide glyphs map to their first char.
+pub(crate) fn char_index_for_display_col(text: &str, col: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut width = 0usize;
+    for (index, grapheme) in text.graphemes(true).enumerate() {
+        if width + grapheme.width().max(1) > col {
+            return index;
+        }
+        width += grapheme.width().max(1);
+    }
+    text.chars().count()
+}
+
 use super::anchors::AnchorKind;
 use super::InteractiveController;
+use tui_core::panel_select::TextPos;
 
 impl InteractiveController {
     /// Sequence number and scrollback position for a viewport-relative row.
@@ -356,10 +373,12 @@ impl InteractiveController {
         }
     }
 
-    /// Plain text of one visible display row for word selection. Reads the
-    /// prepared scrollback rows directly. Returns `None` for streaming rows
-    /// and outside rows.
-    pub(crate) fn plain_text_for_display_row(&self, display_row: usize) -> Option<String> {
+    /// Structured plain text of the logical line behind one visible
+    /// display row, extracted through the same pipeline (and actor-mark
+    /// stripping) as a whole-line drag selection. Returns `None` for
+    /// streaming rows, outside rows, and logical lines whose extracted
+    /// text is only whitespace or an actor mark.
+    pub(crate) fn logical_line_text_for_display_row(&self, display_row: usize) -> Option<String> {
         let capacity = usize::from(self.last_layout_height.max(1));
         if display_row >= capacity {
             return None;
@@ -368,29 +387,46 @@ impl InteractiveController {
         if target >= self.prep.total_rows() {
             return None;
         }
-        let row = self.prep.rows().get(target)?;
-        Some(
-            row.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>(),
-        )
+        let (message, row_in_message) = self.message_at_display_row(target)?;
+        let (_, rows) = self.logical_rows.get(message)?;
+        let geometry = self.message_geometry(message)?;
+        let last_row = geometry.total_rows().saturating_sub(1);
+        let local = geometry.row_col_to_textpos(row_in_message.min(last_row), 0);
+        let line_text = rows.get(local.line)?;
+        let width = line_text.as_str().width();
+        let text = geometry.extract_text(
+            TextPos::new(local.line, 0),
+            TextPos::new(local.line, width),
+            rows,
+            None,
+        )?;
+        let kind = self.scrollback.get(message)?.kind();
+        let stripped =
+            super::selection::strip_actor_prefix(&text, kind, TextPos::new(local.line, 0));
+        (!stripped.trim().is_empty()).then_some(stripped)
     }
 
-    /// Full logical source text behind one visible display row for line
-    /// selection. Returns `None` for streaming rows and outside rows.
-    pub(crate) fn source_text_for_display_row(&self, display_row: usize) -> Option<String> {
-        let capacity = usize::from(self.last_layout_height.max(1));
-        if display_row >= capacity {
+    /// Word at a viewport-relative display row and display column,
+    /// located on the logical line behind the row so the result is a
+    /// substring of the same plain projection a drag selection reads.
+    pub(crate) fn logical_word_for_display_position(
+        &self,
+        display_row: usize,
+        display_col: usize,
+    ) -> Option<String> {
+        let pos = self.transcript_pos_at_display_row(display_row, display_col)?;
+        let upper = self
+            .logical_offsets
+            .partition_point(|base| *base <= pos.line);
+        if upper == 0 {
             return None;
         }
-        let target = self.viewport_top_row().saturating_add(display_row);
-        if target >= self.prep.total_rows() {
-            return None;
-        }
-        let (index, _) = self.message_at_display_row(target)?;
-        let text = self.scrollback.get(index)?.source_text();
-        (!text.trim().is_empty()).then_some(text)
+        let message = upper - 1;
+        let base = *self.logical_offsets.get(message)?;
+        let (_, rows) = self.logical_rows.get(message)?;
+        let text = rows.get(pos.line.saturating_sub(base))?;
+        let char_col = char_index_for_display_col(text, pos.col);
+        word_at_col(text, char_col)
     }
 }
 
@@ -542,6 +578,9 @@ mod tests {
         let mut lines: Vec<crate::transcript::HistoryLine> = (0..rows)
             .map(|index| crate::transcript::HistoryLine::new(format!("row {index:03}")))
             .collect();
+        for line in &mut lines {
+            line.set_kind(crate::transcript::EntryKind::Assistant);
+        }
         ctl.assign_seq(&mut lines);
         ctl.scrollback = lines;
         ctl.content_version = ctl.content_version.wrapping_add(1);
@@ -609,17 +648,18 @@ mod tests {
     #[tokio::test]
     pub(crate) async fn hover_copy_targets_follow_row_kinds() {
         use crate::interactive::copy::CopyTargetKind;
-        use crate::transcript::{HistoryLine, Role};
+        use crate::transcript::{EntryKind, HistoryLine, Role};
         let mut ctl = hover_controller(0).await;
         ctl.pending_scroll
-            .push(HistoryLine::new_role("❯ ask", Role::Accent));
+            .push(HistoryLine::new_role("❯ ask", Role::Accent).with_kind(EntryKind::User));
         ctl.pending_scroll.push(HistoryLine::markdown("intro"));
         ctl.pending_scroll.push(HistoryLine::markdown("```rust"));
         ctl.pending_scroll.push(HistoryLine::markdown("let a = 1;"));
         ctl.pending_scroll.push(HistoryLine::markdown("```"));
         ctl.pending_scroll.push(HistoryLine::markdown("tail"));
-        ctl.pending_scroll
-            .push(HistoryLine::new_role("💭 thinking", Role::Muted));
+        ctl.pending_scroll.push(
+            HistoryLine::new_role("💭 thinking", Role::Muted).with_kind(EntryKind::Reasoning),
+        );
         ctl.settle_scrollback();
         ctl.content_version = ctl.content_version.wrapping_add(1);
         let scrollback = std::mem::take(&mut ctl.scrollback);

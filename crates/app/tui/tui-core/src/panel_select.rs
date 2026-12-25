@@ -279,8 +279,12 @@ impl PanelGeometry {
         self.row_col_to_textpos(target, col)
     }
 
-    /// Extract the selected text with stream semantics. Returns `None` when
-    /// the range covers no readable characters (empty or whitespace-only).
+    /// Extract the selected text with stream semantics: endpoint lines
+    /// contribute their sliced span, interior lines contribute whole,
+    /// including blank lines (an empty interior line contributes an
+    /// empty segment so consecutive newlines survive). Returns `None`
+    /// when the range covers no readable characters (empty or
+    /// whitespace-only).
     pub fn extract_text(
         &self,
         anchor: TextPos,
@@ -299,7 +303,8 @@ impl PanelGeometry {
             };
             let len = self.line_widths.get(line).copied().unwrap_or(0);
             let (from, to) = self.range_for_line(line, start, end, len);
-            if from >= to {
+            let interior = line > start.line && line < end.line;
+            if from >= to && !interior {
                 continue;
             }
             let mut sliced = crate::wrap_map::WrappedColumnMap::slice_columns(text, from, to);
@@ -726,6 +731,16 @@ mod tests {
             geometry.move_pos(TextPos::new(0, 0), Motion::LineEnd),
             TextPos::new(0, 11)
         );
+    }
+
+    #[test]
+    fn interior_blank_lines_survive_extraction() {
+        let source = lines(&["a", "", "b"]);
+        let geometry = geometry_for(&source, 40);
+        let text = geometry
+            .extract_text(TextPos::new(0, 0), TextPos::new(2, 0), &source, None)
+            .expect("readable selection");
+        assert_eq!(text, "a\n\nb");
     }
 
     #[test]

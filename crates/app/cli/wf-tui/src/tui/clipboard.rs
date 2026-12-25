@@ -130,28 +130,26 @@ impl TuiApp {
         }
     }
 
-    /// Copy the word at a visible display row and terminal column.
+    /// Copy the word at a visible display row and terminal column,
+    /// located on the logical line behind the row.
     pub(crate) fn copy_word_at(&mut self, display_row: usize, col: u16) -> bool {
-        let (text, display_col) = match self.sessions.active().and_then(|session| {
+        let Some(word) = self.sessions.active().and_then(|session| {
             let area = session.last_scroll_area()?;
-            let text = session.plain_text_for_display_row(display_row)?;
-            Some((text, col.saturating_sub(area.x) as usize))
-        }) {
-            Some(pair) => pair,
-            None => return false,
-        };
-        let Some(word) = crate::interactive::mouse_hit::word_at_col(&text, display_col) else {
+            session
+                .logical_word_for_display_position(display_row, col.saturating_sub(area.x) as usize)
+        }) else {
             return false;
         };
         self.queue_selection_copy(word)
     }
 
-    /// Copy the full logical line behind a visible display row.
+    /// Copy the logical line behind a visible display row, extracted
+    /// exactly like a whole-line drag selection.
     pub(crate) fn copy_line_at(&mut self, display_row: usize) -> bool {
         let Some(text) = self
             .sessions
             .active()
-            .and_then(|session| session.source_text_for_display_row(display_row))
+            .and_then(|session| session.logical_line_text_for_display_row(display_row))
         else {
             return false;
         };

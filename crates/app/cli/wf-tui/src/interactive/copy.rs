@@ -17,7 +17,7 @@ use tui_core::copy::{
     CopyResolution, CopySources, PendingCopy,
 };
 
-use crate::transcript::{HistoryLine, Role};
+use crate::transcript::{EntryKind, HistoryLine, Role};
 
 use super::{InteractiveController, InteractiveEvent};
 
@@ -72,22 +72,17 @@ fn strip_reasoning_mark(text: &str) -> &str {
     text
 }
 
-/// Segment class of one scrollback line, when copyable as a segment.
-/// Tool body rows never classify here: diff hunk rows share the accent
-/// role with prompts but lack the prompt mark, and tool coverage is
-/// resolved before segment classification.
+/// Segment class of one scrollback line, when copyable as a segment,
+/// read from the entry category recorded at creation. Tool rows never
+/// classify here: tool coverage is resolved before segment
+/// classification, and replay tool rows carry no block to fetch.
 fn segment_kind_of(line: &HistoryLine) -> Option<CopySegmentKind> {
-    let source = line.source_text();
-    if line.role == Role::Accent && (source.starts_with("❯") || source.starts_with("> ")) {
-        return Some(CopySegmentKind::User);
+    match line.kind() {
+        EntryKind::Assistant => Some(CopySegmentKind::Assistant),
+        EntryKind::User => Some(CopySegmentKind::User),
+        EntryKind::Reasoning => Some(CopySegmentKind::Reasoning),
+        EntryKind::ToolSummary | EntryKind::ToolBody | EntryKind::Other => None,
     }
-    if source.starts_with("💭") {
-        return Some(CopySegmentKind::Reasoning);
-    }
-    if line.role == Role::Default {
-        return Some(CopySegmentKind::Assistant);
-    }
-    None
 }
 
 fn segment_text(lines: &[HistoryLine], segment: &CopySegment) -> String {

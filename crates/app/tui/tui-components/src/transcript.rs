@@ -85,6 +85,26 @@ pub enum LineRender {
     Markdown,
 }
 
+/// What a history entry is, recorded at creation so copy
+/// classification never has to guess from role or text prefixes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EntryKind {
+    /// Assistant message content (committed markdown chunks).
+    Assistant,
+    /// A user prompt, including its baked-in prompt mark.
+    User,
+    /// One slice of a reasoning stream, including its baked-in mark.
+    Reasoning,
+    /// A tool summary row (call summary, overflow counts, lifecycle).
+    ToolSummary,
+    /// A tool body row (output preview, expanded output, error rows).
+    ToolBody,
+    /// Everything else: system notices, activity groups, session
+    /// summaries, sub-agent markers, and unclassified rows.
+    #[default]
+    Other,
+}
+
 /// A scrollback entry holding reflowable source text.
 ///
 /// Supports optional animation via [`MotionMode`]. When in animated mode,
@@ -93,6 +113,7 @@ pub enum LineRender {
 pub struct HistoryLine {
     pub state: LineState,
     pub role: Role,
+    kind: EntryKind,
     render: LineRender,
     text: Text<'static>,
     motion_mode: MotionMode,
@@ -121,6 +142,7 @@ impl HistoryLine {
         Self {
             state,
             role,
+            kind: EntryKind::Other,
             render: LineRender::Plain,
             text: Text::from(content.into()),
             motion_mode: MotionMode::default(),
@@ -138,6 +160,7 @@ impl HistoryLine {
     pub fn markdown_with(content: impl Into<String>, state: LineState, role: Role) -> Self {
         let mut line = Self::new_with_role(content, state, role);
         line.render = LineRender::Markdown;
+        line.kind = EntryKind::Assistant;
         line
     }
 
@@ -151,6 +174,7 @@ impl HistoryLine {
         Self {
             state,
             role,
+            kind: EntryKind::Other,
             render: LineRender::Plain,
             text: Text::from(content.into()),
             motion_mode,
@@ -161,6 +185,22 @@ impl HistoryLine {
             },
             seq_no: 0,
         }
+    }
+
+    /// Entry category recorded at creation.
+    pub fn kind(&self) -> EntryKind {
+        self.kind
+    }
+
+    /// Assign the entry category, returning the line for chaining.
+    pub fn with_kind(mut self, kind: EntryKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Set the entry category in place.
+    pub fn set_kind(&mut self, kind: EntryKind) {
+        self.kind = kind;
     }
 
     /// Absolute sequence number (0 when unsequenced).
@@ -271,6 +311,7 @@ impl HistoryLine {
         let mut hasher = DefaultHasher::new();
         std::mem::discriminant(&self.role).hash(&mut hasher);
         std::mem::discriminant(&self.render).hash(&mut hasher);
+        std::mem::discriminant(&self.kind).hash(&mut hasher);
         for line in &self.text.lines {
             for span in &line.spans {
                 span.content.as_ref().hash(&mut hasher);
@@ -486,14 +527,32 @@ impl HistoryLine {
             .collect()
     }
 
-    /// Width-independent plain rendered rows: hard line breaks only.
-    ///
-    /// The renderer runs at the widest supported width, so soft wrapping is
-    /// absent and a logical position stays on the same characters across a
-    /// resize. Plain lines map to their source lines; Markdown lines map to
-    /// their rendered block rows, which is the plain projection selection
-    /// geometry needs (the stored source text keeps its markup).
+    /// Width-independent plain rows for selection: hard line breaks only,
+    /// so a logical position stays on the same characters across a
+    /// resize. Plain lines map to their source lines; Markdown lines map
+    /// to the structured copy projection generated from the document
+    /// model (block structure retained, layout decoration absent), which
+    /// is the line space selection geometry and extraction share. The
+    /// stored source text keeps its markup for semantic copy paths.
     pub fn logical_plain_lines(&self) -> Vec<String> {
+        if self.render == LineRender::Markdown {
+            let source = self.source_text();
+            if source.len() > tui_markdown::markdown::styled::MAX_STYLED_SOURCE_BYTES {
+                // Oversized sources degrade to verbatim lines, matching
+                // the styled renderer's bound on per-frame parse work.
+                let mut lines: Vec<String> = source.split('\n').map(str::to_string).collect();
+                if lines.is_empty() {
+                    lines.push(String::new());
+                }
+                return lines;
+            }
+            let doc = tui_markdown::markdown::document::parse_document(&source);
+            let mut lines = tui_markdown::markdown::document::document_copy_lines(&doc);
+            if lines.is_empty() {
+                lines.push(String::new());
+            }
+            return lines;
+        }
         self.display_lines(u16::MAX)
             .iter()
             .map(|line| {
@@ -709,6 +768,7 @@ mod tests {
         let h = HistoryLine {
             state: LineState::Committed,
             role: Role::Default,
+            kind: EntryKind::Other,
             render: LineRender::Plain,
             text,
             motion_mode: MotionMode::default(),
@@ -867,6 +927,17 @@ mod tests {
             .render(Rect::new(0, 0, 8, 1), &mut buf2);
         assert_eq!(buf2[(0, 0)].symbol(), "r", "scrolled past row-a");
         assert_eq!(buf2[(4, 0)].symbol(), "b");
+    }
+
+    #[test]
+    fn markdown_logical_lines_use_copy_projection() {
+        let h = HistoryLine::markdown("---\n\n| A | B |\n|---|---|\n| 1 | 2 |\n");
+        assert_eq!(
+            h.logical_plain_lines(),
+            vec!["---", "", "| A | B |", "| --- | --- |", "| 1 | 2 |"]
+        );
+        // The stored source keeps its markup for semantic copy paths.
+        assert_eq!(h.source_text(), "---\n\n| A | B |\n|---|---|\n| 1 | 2 |");
     }
 
     #[test]

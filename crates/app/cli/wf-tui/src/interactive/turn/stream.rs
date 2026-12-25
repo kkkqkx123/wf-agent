@@ -5,7 +5,7 @@ use wf_types::events::ExecutionStreamEvent;
 use crate::interactive::InteractiveController;
 use crate::stream_pacer::PacerOp;
 use crate::tool_output::DetailLevel;
-use crate::transcript::{HistoryLine, LineState, Role};
+use crate::transcript::{EntryKind, HistoryLine, LineState, Role};
 
 use super::*;
 
@@ -136,8 +136,10 @@ impl InteractiveController {
                 // Low level shows no per-tool start rows; the activity group
                 // summary covers them.
                 if self.tool_config.level != DetailLevel::Low {
-                    self.pending_scroll
-                        .push(HistoryLine::new_role(format!("▲ {tool_name}"), Role::Muted));
+                    self.pending_scroll.push(
+                        HistoryLine::new_role(format!("▲ {tool_name}"), Role::Muted)
+                            .with_kind(EntryKind::ToolSummary),
+                    );
                 }
             }
             ExecutionStreamEvent::ToolEnd {
@@ -267,8 +269,10 @@ impl InteractiveController {
                 }
                 PacerOp::Reasoning(delta) => {
                     if !delta.is_empty() {
-                        self.pending_scroll
-                            .push(HistoryLine::new_role(format!("💭 {delta}"), Role::Muted));
+                        self.pending_scroll.push(
+                            HistoryLine::new_role(format!("💭 {delta}"), Role::Muted)
+                                .with_kind(EntryKind::Reasoning),
+                        );
                     }
                 }
                 PacerOp::CloseReasoning => {}

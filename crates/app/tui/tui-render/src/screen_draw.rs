@@ -1588,6 +1588,7 @@ pub struct HistoryOverlayView<'a> {
 pub struct HistoryReflowCache {
     fingerprint: u64,
     by_width: std::collections::HashMap<u16, Vec<Line<'static>>>,
+    logical: Option<(u64, std::sync::Arc<str>)>,
 }
 
 impl HistoryReflowCache {
@@ -1602,6 +1603,21 @@ impl HistoryReflowCache {
             self.by_width.clear();
         }
         self.by_width.entry(width).or_insert_with(make)
+    }
+
+    fn logical_for(
+        &mut self,
+        fingerprint: u64,
+        make: impl FnOnce() -> std::sync::Arc<str>,
+    ) -> std::sync::Arc<str> {
+        match &self.logical {
+            Some((cached, text)) if *cached == fingerprint => text.clone(),
+            _ => {
+                let text = make();
+                self.logical = Some((fingerprint, text.clone()));
+                text
+            }
+        }
     }
 }
 
@@ -1697,7 +1713,26 @@ pub fn draw_transcript_overlay(
         scrollbar::render(frame, gutter, rows.len(), capacity, top, theme);
     }
     if let Some(panel) = panel {
-        panel.set_styled(&rows, usize::from(content.width));
+        let overlay_lines = view.lines;
+        let logical_text: std::sync::Arc<str> = match cache.as_deref_mut() {
+            Some(cache) => cache.logical_for(fingerprint, || {
+                let joined = overlay_lines
+                    .iter()
+                    .flat_map(|line| line.logical_plain_lines())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                std::sync::Arc::from(joined.as_str())
+            }),
+            None => {
+                let joined = overlay_lines
+                    .iter()
+                    .flat_map(|line| line.logical_plain_lines())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                std::sync::Arc::from(joined.as_str())
+            }
+        };
+        panel.set_plain(logical_text, usize::from(content.width));
         let style = Style::default().add_modifier(Modifier::REVERSED);
         let buf = frame.buffer_mut();
         let right = content.x.saturating_add(content.width);

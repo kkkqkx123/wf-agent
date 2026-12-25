@@ -18,7 +18,7 @@ use tui_core::tool_output::{
 };
 use wf_types::tool::{DisplayKind, DisplayPayload};
 
-use crate::transcript::{HistoryLine, Role};
+use crate::transcript::{EntryKind, HistoryLine, Role};
 
 use super::anchors::{first_line_label, AnchorKind};
 use super::InteractiveController;
@@ -182,23 +182,29 @@ fn block_rows(block: &ToolBlock, expanded: bool, config: &ToolOutputConfig) -> V
     if expanded {
         let mut rows = Vec::new();
         if block.output_capped {
-            rows.push(HistoryLine::new_role(
-                "[earlier output omitted]",
-                Role::Warning,
-            ));
+            rows.push(
+                HistoryLine::new_role("[earlier output omitted]", Role::Warning)
+                    .with_kind(EntryKind::ToolBody),
+            );
         }
         if !block.success {
             if let Some(error) = block.error.as_deref() {
                 for line in error.lines() {
-                    rows.push(HistoryLine::new_role(line.to_string(), Role::Error));
+                    rows.push(
+                        HistoryLine::new_role(line.to_string(), Role::Error)
+                            .with_kind(EntryKind::ToolBody),
+                    );
                 }
             }
         }
         for line in block.output.lines() {
-            rows.push(HistoryLine::new_role(
-                body_row_text(block.kind, line),
-                body_row_role(block.kind, line),
-            ));
+            rows.push(
+                HistoryLine::new_role(
+                    body_row_text(block.kind, line),
+                    body_row_role(block.kind, line),
+                )
+                .with_kind(EntryKind::ToolBody),
+            );
         }
         rows
     } else if block.hides_body() {
@@ -213,6 +219,7 @@ fn block_rows(block: &ToolBlock, expanded: bool, config: &ToolOutputConfig) -> V
                     body_row_text(block.kind, line),
                     body_row_role(block.kind, line),
                 )
+                .with_kind(EntryKind::ToolBody)
             })
             .collect()
     }
@@ -374,7 +381,7 @@ impl InteractiveController {
         );
         if !self.tool_config.enabled {
             self.pending_scroll
-                .push(HistoryLine::new_role(summary, role));
+                .push(HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary));
             return;
         }
         let (output, output_capped) = cap_block_bytes(result, self.tool_config.block_max_bytes);
@@ -456,7 +463,7 @@ impl InteractiveController {
         } else {
             summary
         };
-        let mut rows = vec![HistoryLine::new_role(summary, role)];
+        let mut rows = vec![HistoryLine::new_role(summary, role).with_kind(EntryKind::ToolSummary)];
         if !block.hides_body() || block.expanded {
             rows.extend(block_rows(&block, block.expanded, &self.tool_config));
         }

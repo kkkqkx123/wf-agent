@@ -152,6 +152,33 @@ async fn markdown_selection_uses_the_rendered_projection() {
 }
 
 #[tokio::test]
+async fn selection_seams_and_actor_marks_follow_entry_kinds() {
+    use crate::transcript::{EntryKind, Role};
+    let mut ctl = started_controller().await;
+    ctl.last_layout_width = 40;
+    ctl.last_layout_height = 8;
+    ctl.last_scroll_area = Some(ratatui::layout::Rect::new(0, 0, 40, 8));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("❯ ask me", Role::Accent).with_kind(EntryKind::User));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("💭 think ", Role::Muted).with_kind(EntryKind::Reasoning));
+    ctl.pending_scroll
+        .push(HistoryLine::new_role("💭more", Role::Muted).with_kind(EntryKind::Reasoning));
+    ctl.pending_scroll.push(HistoryLine::markdown("para one"));
+    ctl.pending_scroll.push(HistoryLine::markdown("para two"));
+    ctl.settle_scrollback();
+    ctl.tail_lag = 0;
+    ctl.view_scroll = 0;
+    ctl.sync_transcript_layout();
+    assert!(ctl.select_all_transcript());
+    let selection = ctl.transcript_selection().expect("selection exists");
+    assert_eq!(
+        ctl.selected_transcript_text(selection),
+        Some("ask me\nthink more\npara one\n\npara two".into())
+    );
+}
+
+#[tokio::test]
 async fn additive_regions_copy_together() {
     let mut ctl = seeded_controller(20, 4, &["alpha", "beta", "gamma", "delta"]).await;
     let first = selection_at(&ctl, (0, 0), (0, 5));
@@ -517,17 +544,17 @@ fn allow_copy(ctl: &mut InteractiveController) {
 #[tokio::test]
 async fn copy_payloads_read_source_segments() {
     use crate::interactive::copy::CopyPayload;
-    use crate::transcript::Role;
+    use crate::transcript::{EntryKind, Role};
     let mut ctl = started_controller().await;
     ctl.last_layout_width = 40;
     ctl.last_layout_height = 8;
     ctl.last_scroll_area = Some(ratatui::layout::Rect::new(0, 0, 40, 8));
     ctl.pending_scroll
-        .push(HistoryLine::new_role("❯ first question", Role::Accent));
+        .push(HistoryLine::new_role("❯ first question", Role::Accent).with_kind(EntryKind::User));
     ctl.pending_scroll
-        .push(HistoryLine::new_role("💭 think ", Role::Muted));
+        .push(HistoryLine::new_role("💭 think ", Role::Muted).with_kind(EntryKind::Reasoning));
     ctl.pending_scroll
-        .push(HistoryLine::new_role("💭more", Role::Muted));
+        .push(HistoryLine::new_role("💭more", Role::Muted).with_kind(EntryKind::Reasoning));
     ctl.pending_scroll
         .push(HistoryLine::markdown("intro\n```rust\nlet a = 1;\n```"));
     ctl.pending_scroll

@@ -16,7 +16,7 @@ use crate::keymap::{CKey, Key, KeyAction, KeymapContext};
 use crate::prompt_update_overlay::{outcome_for_action, PromptUpdateOutcome, PromptUpdateView};
 use crate::question_overlay::QuestionOutcome;
 use crate::terminal::PressOutcome;
-use crate::transcript::{HistoryLine, Role};
+use crate::transcript::{EntryKind, HistoryLine, Role};
 
 impl InteractiveController {
     /// Handle one key while the session screen is active.
@@ -898,7 +898,8 @@ impl InteractiveController {
                 }
                 if !text.trim().is_empty() {
                     self.flush_activity();
-                    let mut rows = vec![HistoryLine::new_role(format!("❯ {text}"), Role::Accent)];
+                    let mut rows = vec![HistoryLine::new_role(format!("❯ {text}"), Role::Accent)
+                        .with_kind(EntryKind::User)];
                     self.assign_seq(&mut rows);
                     let seq = rows.first().map(|row| row.seq_no()).unwrap_or(0);
                     self.record_anchor(

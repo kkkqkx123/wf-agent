@@ -7,6 +7,7 @@
 //! [`resolve_copy_text`]) is a pure function over source text, so every
 //! branch is unit-testable without a terminal.
 
+use tui_markdown::markdown::document::{parse_document, DocBlock};
 use tui_terminal::capabilities::{osc52_override, TerminalCapabilities};
 
 /// Default copy target from configuration.
@@ -312,37 +313,34 @@ pub struct CodeBlockSpan {
     pub end_line: usize,
 }
 
-/// Extract fenced code blocks with their source-line spans: an opening
-/// fence starts a block, its closing fence ends it, and a trailing
+/// Extract code blocks with their source-line spans from the shared
+/// document parse, so extraction agrees with rendering on fence style
+/// (backtick, tilde, indented), nesting, and blank lines. A trailing
 /// unclosed fence still counts so partial streams stay copyable.
 pub fn extract_code_blocks_with_lines(markdown: &str) -> Vec<CodeBlockSpan> {
+    let doc = parse_document(markdown);
     let mut blocks = Vec::new();
-    let mut current: Option<(usize, Vec<&str>)> = None;
-    let mut last_line = 0usize;
-    for (index, line) in markdown.lines().enumerate() {
-        last_line = index;
-        if line.trim_start().starts_with("```") {
-            if let Some((start_line, body)) = current.take() {
-                blocks.push(CodeBlockSpan {
-                    text: body.join("\n"),
-                    start_line,
-                    end_line: index,
-                });
-            } else {
-                current = Some((index, Vec::new()));
-            }
-        } else if let Some((_, body)) = current.as_mut() {
-            body.push(line);
+    collect_code_blocks(&doc.blocks, &mut blocks);
+    blocks
+}
+
+fn collect_code_blocks(blocks: &[DocBlock], out: &mut Vec<CodeBlockSpan>) {
+    for block in blocks {
+        match block {
+            DocBlock::Code {
+                lines,
+                start_line,
+                end_line,
+                ..
+            } => out.push(CodeBlockSpan {
+                text: lines.join("\n"),
+                start_line: *start_line,
+                end_line: *end_line,
+            }),
+            DocBlock::Quote(inner) => collect_code_blocks(inner, out),
+            _ => {}
         }
     }
-    if let Some((start_line, body)) = current.take() {
-        blocks.push(CodeBlockSpan {
-            text: body.join("\n"),
-            start_line,
-            end_line: last_line,
-        });
-    }
-    blocks
 }
 
 /// Extract fenced code blocks from markdown (texts only).
@@ -677,6 +675,15 @@ mod tests {
         let unclosed = "hi\n```py\nprint(1)\n";
         assert_eq!(extract_code_blocks(unclosed), vec!["print(1)".to_string()]);
         assert!(extract_code_blocks("no fences").is_empty());
+    }
+
+    #[test]
+    fn code_extraction_covers_tilde_and_indented_blocks() {
+        let text = "intro\n~~~rust\nlet a = 1;\n~~~\n\n    indented();\n    more();\n";
+        assert_eq!(
+            extract_code_blocks(text),
+            vec!["let a = 1;".to_string(), "indented();\nmore();".to_string()]
+        );
     }
 
     fn ready(resolution: CopyResolution) -> (String, String) {

@@ -9,9 +9,10 @@ use crate::modal::{
     area_rows, render_viewer, scroll_key, Modal, ModalAction, ModalMouse, ModalMouseKind,
     ModalResult, Scroll,
 };
+use std::sync::Arc;
+
 use crate::scrollbar;
 use tui_core::keymap::{CKey, Key};
-use tui_core::panel_select::PanelWrapMode;
 use tui_core::selectable_panel::SelectablePanel;
 use tui_style::theme::Theme;
 
@@ -104,6 +105,9 @@ fn viewer_mouse(
 pub struct FileViewer {
     title: String,
     source: Vec<crate::transcript::HistoryLine>,
+    /// Logical-line text selection geometry and whole-content copy run
+    /// over, computed once from the source entries.
+    logical_text: Arc<str>,
     laid_rows: Vec<Line<'static>>,
     laid_width: u16,
     scroll: Scroll,
@@ -116,13 +120,15 @@ pub struct FileViewer {
 
 impl FileViewer {
     pub fn new(title: impl Into<String>, content: &str) -> Self {
-        let source = content
+        let source: Vec<crate::transcript::HistoryLine> = content
             .lines()
             .map(|line| crate::transcript::HistoryLine::new(line.to_string()))
             .collect();
+        let logical_text = logical_text_of(&source);
         Self {
             title: title.into(),
             source,
+            logical_text,
             laid_rows: Vec::new(),
             laid_width: 0,
             scroll: Scroll::default(),
@@ -149,9 +155,11 @@ impl FileViewer {
         } else {
             (Vec::new(), 0)
         };
+        let logical_text = logical_text_of(&source);
         Self {
             title: title.into(),
             source,
+            logical_text,
             laid_rows,
             laid_width,
             scroll: Scroll::default(),
@@ -162,7 +170,8 @@ impl FileViewer {
     }
 
     /// Rebuild display rows when the painted width changed. Selection
-    /// geometry is width-bound, so a reflow drops the selection.
+    /// geometry runs over logical lines, so a reflow keeps the same
+    /// characters selected.
     fn ensure_layout(&mut self, width: u16) {
         if width == 0 || width == self.laid_width {
             return;
@@ -173,7 +182,6 @@ impl FileViewer {
             .flat_map(|line| line.display_lines(width))
             .collect();
         self.laid_width = width;
-        self.panel.clear_selection();
     }
 
     pub fn row_count(&self) -> usize {
@@ -184,25 +192,28 @@ impl FileViewer {
         }
     }
 
-    /// Plain-text content for the viewer copy key.
+    /// Plain-text content for the viewer copy key: the logical lines,
+    /// independent of layout state.
     pub fn copy_text(&self) -> String {
-        if self.laid_width > 0 {
-            crate::transcript::lines_to_string(&self.laid_rows)
-        } else {
-            self.source
-                .iter()
-                .map(|line| line.source_text())
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        self.logical_text.to_string()
     }
 }
 
-/// Selection panel for pre-wrapped rows: one row per display line.
+/// Logical-line text of a viewer source: each entry contributes its
+/// structured plain lines, soft wraps never enter the text.
+fn logical_text_of(source: &[crate::transcript::HistoryLine]) -> Arc<str> {
+    let joined = source
+        .iter()
+        .flat_map(|line| line.logical_plain_lines())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Arc::from(joined.as_str())
+}
+
+/// Selection panel over logical lines: soft wraps are geometry only,
+/// so a resize keeps the selected characters stable.
 fn clip_panel() -> SelectablePanel {
-    let mut panel = SelectablePanel::new();
-    panel.set_mode(PanelWrapMode::Clip);
-    panel
+    SelectablePanel::new()
 }
 
 impl Modal for FileViewer {
@@ -219,6 +230,7 @@ impl Modal for FileViewer {
             &self.laid_rows,
             &self.scroll,
             Some(&mut self.panel),
+            Some(self.logical_text.clone()),
             theme,
         );
     }
@@ -297,6 +309,9 @@ pub struct DiffRow {
 pub struct DiffViewer {
     title: String,
     rows: Vec<DiffRow>,
+    /// Logical-line text selection geometry and whole-content copy run
+    /// over: one logical line per diff row.
+    logical_text: Arc<str>,
     laid_rows: Vec<Line<'static>>,
     laid_width: u16,
     scroll: Scroll,
@@ -309,9 +324,17 @@ pub struct DiffViewer {
 
 impl DiffViewer {
     pub fn new(title: impl Into<String>, rows: Vec<DiffRow>) -> Self {
+        let logical_text: Arc<str> = Arc::from(
+            rows.iter()
+                .map(|row| row.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .as_str(),
+        );
         Self {
             title: title.into(),
             rows,
+            logical_text,
             laid_rows: Vec::new(),
             laid_width: 0,
             scroll: Scroll::default(),
@@ -349,13 +372,9 @@ impl DiffViewer {
         }
     }
 
-    /// Plain-text content for the viewer copy key.
+    /// Plain-text content for the viewer copy key: the logical rows.
     pub fn copy_text(&self) -> String {
-        self.rows
-            .iter()
-            .map(|row| row.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
+        self.logical_text.to_string()
     }
 
     /// Theme-coloured display lines for the current diff at `width`:
@@ -372,14 +391,14 @@ impl DiffViewer {
         lines
     }
 
-    /// Rebuild display rows when the painted width changed.
+    /// Rebuild display rows when the painted width changed. Selection
+    /// geometry runs over logical rows, so it survives the reflow.
     fn ensure_layout(&mut self, width: u16, theme: &Theme) {
         if width == 0 || width == self.laid_width {
             return;
         }
         self.laid_rows = self.display_lines_at(theme, usize::from(width));
         self.laid_width = width;
-        self.panel.clear_selection();
     }
 }
 
@@ -397,6 +416,7 @@ impl Modal for DiffViewer {
             &self.laid_rows,
             &self.scroll,
             Some(&mut self.panel),
+            Some(self.logical_text.clone()),
             theme,
         );
     }

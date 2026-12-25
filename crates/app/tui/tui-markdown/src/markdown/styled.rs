@@ -323,7 +323,9 @@ fn blocks_to_lines_lazy_with_options(
                 )));
                 *row += 1;
             }
-            DocBlock::Code { language, lines } => {
+            DocBlock::Code {
+                language, lines, ..
+            } => {
                 let highlighted = code_block_lines_highlighted_with_options(
                     language.as_deref(),
                     lines,
@@ -351,7 +353,7 @@ fn blocks_to_lines_lazy_with_options(
             }
             DocBlock::List(items) => {
                 for item in items {
-                    for line in item {
+                    for line in &item.lines {
                         out.push(document_line_to_line(line, motion_mode));
                         *row += 1;
                     }
@@ -425,9 +427,6 @@ fn code_block_lines_plain_inner(
         theme::tool_call_style(),
     )]));
     for raw in lines {
-        if raw.is_empty() {
-            continue;
-        }
         out.push(Line::from(vec![Span::styled(
             raw.clone(),
             theme::tool_call_style(),
@@ -482,10 +481,7 @@ fn code_block_lines_highlighted_with_options(
         theme::tool_call_style(),
     )]));
     let highlighted = cache.highlight_block(language, lines);
-    for (raw, spans) in lines.iter().zip(highlighted) {
-        if raw.is_empty() {
-            continue;
-        }
+    for (_raw, spans) in lines.iter().zip(highlighted) {
         let spans: Vec<Span<'static>> = spans
             .into_iter()
             .map(|token| Span::styled(token.text, style_for_token(token.kind)))

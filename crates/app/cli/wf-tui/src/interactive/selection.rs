@@ -16,6 +16,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 use tui_components::scrollbar;
+use tui_components::transcript::EntryKind;
 use tui_core::panel_select::{ordered, Motion, PanelGeometry, PanelWrapMode, TextPos};
 
 use super::{InteractiveController, TranscriptSelection};
@@ -248,15 +249,16 @@ impl InteractiveController {
         }
     }
 
-    /// Extracted text of the selection over the rendered plain projection.
-    /// Entries are joined in document order; whitespace-only results yield
-    /// nothing.
+    /// Extracted text of the selection over the structured plain
+    /// projection. Per-entry parts are joined in document order with
+    /// kind seams (see [`entry_seam`]); actor marks covered at a line
+    /// start are stripped; whitespace-only results yield nothing.
     pub(crate) fn selected_transcript_text(
         &self,
         selection: TranscriptSelection,
     ) -> Option<String> {
         let (start, end) = ordered(selection.anchor, selection.head);
-        let mut parts = Vec::new();
+        let mut parts: Vec<(EntryKind, String)> = Vec::new();
         for message in 0..self.logical_rows.len() {
             let Some(base) = self.logical_offsets.get(message).copied() else {
                 break;
@@ -285,10 +287,24 @@ impl InteractiveController {
                 continue;
             };
             if let Some(text) = geometry.extract_text(local_start, local_end, rows, None) {
-                parts.push(text);
+                let kind = self
+                    .scrollback
+                    .get(message)
+                    .map(|line| line.kind())
+                    .unwrap_or_default();
+                let stripped = strip_actor_prefix(&text, kind, local_start);
+                if !stripped.trim().is_empty() {
+                    parts.push((kind, stripped));
+                }
             }
         }
-        let joined = parts.join("\n");
+        let mut joined = String::new();
+        for (index, (kind, part)) in parts.iter().enumerate() {
+            if index > 0 {
+                joined.push_str(entry_seam(parts[index - 1].0, *kind));
+            }
+            joined.push_str(part);
+        }
         (!joined.trim().is_empty()).then_some(joined)
     }
 
@@ -364,4 +380,54 @@ impl InteractiveController {
             cells.extend(geometry.highlight_cells(local_start, local_end, local_area, scroll));
         }
     }
+}
+
+/// Separator between two adjacent emitted entry parts of one selection:
+/// neighbouring assistant or user entries are separate blocks (blank
+/// line), neighbouring reasoning entries are slices of one stream (no
+/// separator), everything else takes a single newline.
+pub(crate) fn entry_seam(prev: EntryKind, next: EntryKind) -> &'static str {
+    match (prev, next) {
+        (EntryKind::Assistant, EntryKind::Assistant) | (EntryKind::User, EntryKind::User) => "\n\n",
+        (EntryKind::Reasoning, EntryKind::Reasoning) => "",
+        _ => "\n",
+    }
+}
+
+/// Strip the actor mark (user prompt or reasoning glyph) from the head
+/// of an extracted part when the selection covered the entry's first
+/// line start. A selection beginning inside the mark strips the mark
+/// grapheme (and its following space) as well.
+pub(crate) fn strip_actor_prefix(part: &str, kind: EntryKind, local_start: TextPos) -> String {
+    let prefixes: &[&str] = match kind {
+        EntryKind::User => &["❯ ", "❯", "> ", ">"],
+        EntryKind::Reasoning => &["💭 ", "💭"],
+        _ => return part.to_string(),
+    };
+    if local_start.line != 0 {
+        return part.to_string();
+    }
+    if local_start.col == 0 {
+        for prefix in prefixes {
+            if let Some(rest) = part.strip_prefix(prefix) {
+                return rest.to_string();
+            }
+        }
+        return part.to_string();
+    }
+    // Selection began inside the mark: drop the leading mark grapheme
+    // (and one following space) when the start column lands within it.
+    let markers: &[&str] = match kind {
+        EntryKind::User => &["❯", ">"],
+        _ => &["💭"],
+    };
+    for marker in markers {
+        if let Some(rest) = part.strip_prefix(marker) {
+            if local_start.col <= marker.width() {
+                return rest.strip_prefix(' ').unwrap_or(rest).to_string();
+            }
+            return part.to_string();
+        }
+    }
+    part.to_string()
 }

@@ -278,6 +278,11 @@ pub async fn create_session_with_workspace(
     let mut effective_directory = directory;
     let mut binding = None;
     if workspace_mode == wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree {
+        if !ctx.workspace_collaboration_config().enabled {
+            return Err(ApiError::Validation(
+                "worktree sessions require workspace collaboration to be enabled".to_string(),
+            ));
+        }
         let source = effective_directory
             .clone()
             .or_else(|| {

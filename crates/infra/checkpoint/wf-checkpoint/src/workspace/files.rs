@@ -1,5 +1,5 @@
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use wf_common::lock::lock_ok;
 use wf_types::workspace_collaboration::{
@@ -115,7 +115,7 @@ impl WorkspaceCoordinator {
             mtime,
             None,
         );
-        self.inner.last_writers.insert(
+        self.insert_last_writer(
             normalized.clone(),
             LastWriter {
                 execution_id: execution_id.to_string(),
@@ -149,7 +149,7 @@ impl WorkspaceCoordinator {
     ) -> u64 {
         let normalized = self.normalize_path(path);
         let now = now_ms();
-        self.inner.last_writers.insert(
+        self.insert_last_writer(
             normalized.clone(),
             LastWriter {
                 execution_id: source.to_string(),
@@ -207,6 +207,18 @@ impl WorkspaceCoordinator {
         }
     }
 
+    /// Snapshot the observation hashes of one execution for call-level
+    /// baseline tracking. Parallel tool calls receive their own snapshot so
+    /// two writes in one batch still detect each other's effect.
+    pub fn observation_hashes(&self, execution_id: &str) -> HashMap<PathBuf, String> {
+        let Some(map) = self.inner.observations.get(execution_id) else {
+            return HashMap::new();
+        };
+        map.iter()
+            .map(|entry| (entry.key().clone(), entry.value().hash.clone()))
+            .collect()
+    }
+
     /// Read-only pre-write conflict check. Produces notices according to the
     /// effective conflict mode. `current_hash` may be passed when the caller
     /// already read the current bytes; otherwise the file is hashed here.
@@ -215,9 +227,32 @@ impl WorkspaceCoordinator {
         execution_id: &str,
         path: &Path,
         current_hash: Option<&str>,
+        tool: &str,
+        mode_override: Option<FileConflictMode>,
+        force: bool,
+    ) -> PreflightOutcome {
+        self.preflight_write_with_baseline(
+            execution_id,
+            path,
+            current_hash,
+            tool,
+            mode_override,
+            force,
+            None,
+        )
+    }
+
+    /// Pre-write conflict check using an explicit call-level baseline snapshot
+    /// instead of the live execution ledger.
+    pub fn preflight_write_with_baseline(
+        &self,
+        execution_id: &str,
+        path: &Path,
+        current_hash: Option<&str>,
         _tool: &str,
         mode_override: Option<FileConflictMode>,
         force: bool,
+        baseline: Option<&HashMap<PathBuf, String>>,
     ) -> PreflightOutcome {
         let config = self.config();
         let mode = mode_override.unwrap_or(config.file_conflict_mode);
@@ -249,11 +284,29 @@ impl WorkspaceCoordinator {
                 ..Default::default()
             };
         };
-        let observation = self
+        let mut observation = self
             .inner
             .observations
             .get(execution_id)
             .and_then(|map| map.get(&normalized).map(|entry| entry.clone()));
+        if let Some(baseline) = baseline {
+            match baseline.get(&normalized) {
+                Some(hash) => {
+                    if let Some(entry) = observation.as_mut() {
+                        entry.hash = hash.clone();
+                    } else {
+                        observation = Some(FileObservation {
+                            hash: hash.clone(),
+                            size: 0,
+                            mtime_ms: None,
+                            recorded_at: 0,
+                            snapshot_id: None,
+                        });
+                    }
+                }
+                None => observation = None,
+            }
+        }
         let current_hash = match current_hash {
             Some(hash) => Some(hash.to_string()),
             None => match std::fs::read(&normalized) {
@@ -386,14 +439,11 @@ impl WorkspaceCoordinator {
                     }
                     Some(_) => {
                         // Same scheduling domain (session + its sub-agents):
-                        // no cross-session warning. Only flag a file that
-                        // changed after our own observation with no newer
-                        // same-domain writer attribution.
-                        if hash_changed
-                            && observation
-                                .as_ref()
-                                .is_some_and(|obs| writer.timestamp < obs.recorded_at)
-                        {
+                        // suppress cross-session attribution, but still warn
+                        // whenever this call's observed baseline is stale so
+                        // a parent or parallel call cannot silently overwrite
+                        // same-domain edits.
+                        if hash_changed {
                             notices.push(self.baseline_notice(
                                 &rel_path,
                                 observation.as_ref(),

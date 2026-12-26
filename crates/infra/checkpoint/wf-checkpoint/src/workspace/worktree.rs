@@ -53,7 +53,11 @@ pub struct WorktreeDiffSummary {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum WorktreePromoteOutcome {
-    Applied { files: usize, patch_bytes: usize },
+    Applied {
+        files: usize,
+        patch_bytes: usize,
+        promoted_tree: String,
+    },
     NothingToApply,
 }
 
@@ -215,6 +219,7 @@ pub fn create_session_worktree(
         source_workspace: source.to_string_lossy().into_owned(),
         worktree_path: Some(canonical_target.to_string_lossy().into_owned()),
         baseline_commit: Some(baseline),
+        promoted_tree: None,
         created_at,
     })
 }
@@ -291,8 +296,9 @@ pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String, 
         )));
     }
     let baseline = binding
-        .baseline_commit
+        .promoted_tree
         .clone()
+        .or_else(|| binding.baseline_commit.clone())
         .unwrap_or_else(|| "HEAD".to_string());
     let temp_index =
         std::env::temp_dir().join(format!("wf-worktree-index-{}", wf_common::generate_id()));
@@ -405,9 +411,66 @@ pub fn promote_worktree_patch(
         patch.as_bytes(),
     )?;
     git_output_with_stdin(&target, &["apply", "--binary", "-"], patch.as_bytes())?;
+    let worktree = PathBuf::from(
+        binding
+            .worktree_path
+            .as_deref()
+            .ok_or_else(|| WorktreeError::InvalidPath("session has no worktree path".to_string()))?,
+    );
+    let tree_base = binding
+        .promoted_tree
+        .clone()
+        .or_else(|| binding.baseline_commit.clone())
+        .unwrap_or_else(|| "HEAD".to_string());
+    let promoted_tree = worktree_content_tree(&worktree, &tree_base)?;
 
     Ok(WorktreePromoteOutcome::Applied {
         files,
         patch_bytes: patch.len(),
+        promoted_tree,
     })
+}
+
+/// Write the current worktree content (working tree with ignore rules) into a
+/// temporary index on top of `base_tree` and return the resulting tree id.
+fn worktree_content_tree(worktree: &Path, base_tree: &str) -> Result<String, WorktreeError> {
+    let temp_index =
+        std::env::temp_dir().join(format!("wf-worktree-tree-{}", wf_common::generate_id()));
+    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
+        Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .env("GIT_INDEX_FILE", &temp_index)
+            .args(args)
+            .output()
+            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
+    };
+    let result = (|| -> Result<String, WorktreeError> {
+        let read_tree = run_git(&["read-tree", base_tree])?;
+        if !read_tree.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: format!("git read-tree {base_tree}"),
+                message: String::from_utf8_lossy(&read_tree.stderr)
+                    .trim()
+                    .to_string(),
+            });
+        }
+        let add = run_git(&["add", "-A"])?;
+        if !add.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git add -A".to_string(),
+                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
+            });
+        }
+        let write = run_git(&["write-tree"])?;
+        if !write.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git write-tree".to_string(),
+                message: String::from_utf8_lossy(&write.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&write.stdout).trim().to_string())
+    })();
+    let _ = std::fs::remove_file(&temp_index);
+    result
 }

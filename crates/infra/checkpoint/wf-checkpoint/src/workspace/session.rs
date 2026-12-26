@@ -8,6 +8,9 @@ use super::{
     atomic_write_private, ensure_private_dir, mtime_ms, now_ms, SessionEntry, WorkspaceCoordinator,
 };
 
+const MAX_LOCAL_SESSIONS: usize = 256;
+const INACTIVE_SESSION_RETENTION_MS: i64 = 3_600_000;
+
 impl WorkspaceCoordinator {
     /// Register or refresh a session in this workspace.
     pub fn register_session(
@@ -22,22 +25,36 @@ impl WorkspaceCoordinator {
         let root = workspace_root
             .map(super::normalize_workspace_root)
             .unwrap_or_else(|| self.inner.root.clone());
+        let (existing_title, existing_executions, existing_binding, registered_at) =
+            self.inner
+                .sessions
+                .get(session_id)
+                .map(|entry| {
+                    (
+                        entry.info.title.clone(),
+                        entry.info.executions.clone(),
+                        entry.info.binding.clone(),
+                        entry.registered_at,
+                    )
+                })
+                .unwrap_or((None, Vec::new(), None, now));
         let info = WorkspaceSessionInfo {
             session_id: session_id.to_string(),
-            title,
+            title: title.or(existing_title),
             workspace_root: root.to_string_lossy().into_owned(),
             mode,
             active: true,
             last_seen_at: now,
-            executions: Vec::new(),
-            binding,
+            executions: existing_executions,
+            binding: binding.or(existing_binding),
         };
         self.inner.sessions.insert(
             session_id.to_string(),
             SessionEntry {
                 info: info.clone(),
-                registered_at: now,
+                registered_at,
                 active: true,
+                implicit: false,
             },
         );
         self.inner
@@ -46,11 +63,54 @@ impl WorkspaceCoordinator {
             .or_insert_with(|| session_id.to_string());
         self.write_session_lease(&info);
         self.ensure_heartbeat_thread();
+        self.prune_inactive_sessions();
         self.emit(WorkspaceCoordinatorEvent::SessionChanged {
             workspace_root: self.inner.root.to_string_lossy().into_owned(),
             session: info.clone(),
         });
         info
+    }
+
+    fn prune_inactive_sessions(&self) {
+        let now = now_ms();
+        let inactive: Vec<(String, i64)> = self
+            .inner
+            .sessions
+            .iter()
+            .filter(|entry| !entry.active)
+            .map(|entry| (entry.key().clone(), entry.info.last_seen_at))
+            .collect();
+        let mut expired = Vec::new();
+        for (session_id, last_seen) in inactive {
+            if now.saturating_sub(last_seen) > INACTIVE_SESSION_RETENTION_MS {
+                expired.push(session_id);
+            }
+        }
+        for session_id in expired {
+            self.inner.sessions.remove(&session_id);
+        }
+        if self.inner.sessions.len() <= MAX_LOCAL_SESSIONS {
+            return;
+        }
+        let mut inactive: Vec<(String, i64)> = self
+            .inner
+            .sessions
+            .iter()
+            .filter(|entry| !entry.active)
+            .map(|entry| (entry.key().clone(), entry.info.last_seen_at))
+            .collect();
+        inactive.sort_by_key(|(_, last_seen)| *last_seen);
+        let active_count = self
+            .inner
+            .sessions
+            .iter()
+            .filter(|entry| entry.active)
+            .count();
+        let budget = MAX_LOCAL_SESSIONS.saturating_sub(active_count);
+        let excess = inactive.len().saturating_sub(budget);
+        for (session_id, _) in inactive.into_iter().take(excess) {
+            self.inner.sessions.remove(&session_id);
+        }
     }
 
     /// Start the coordinator heartbeat thread once per coordinator. It keeps
@@ -128,6 +188,9 @@ impl WorkspaceCoordinator {
             SessionWorkspaceMode::Shared,
             None,
         );
+        if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
+            entry.implicit = true;
+        }
     }
 
     pub fn update_session_title(&self, session_id: &str, title: impl Into<String>) {
@@ -135,7 +198,6 @@ impl WorkspaceCoordinator {
         let updated = if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
             entry.info.title = Some(title);
             entry.info.last_seen_at = now_ms();
-            entry.active = true;
             Some(entry.info.clone())
         } else {
             None
@@ -162,11 +224,14 @@ impl WorkspaceCoordinator {
         }
     }
 
-    /// Refresh the presence heartbeat for one session.
+    /// Refresh the presence heartbeat for one active session. A late
+    /// heartbeat never revives a session that was explicitly unregistered.
     pub fn heartbeat_session(&self, session_id: &str) {
         let info = if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
+            if !entry.active {
+                return;
+            }
             entry.info.last_seen_at = now_ms();
-            entry.active = true;
             Some(entry.info.clone())
         } else {
             None
@@ -206,7 +271,11 @@ impl WorkspaceCoordinator {
         execution_id: &str,
         parent_execution_id: Option<&str>,
     ) {
-        if !self.inner.sessions.contains_key(session_id) {
+        if let Some(entry) = self.inner.sessions.get(session_id) {
+            if !entry.active {
+                return;
+            }
+        } else {
             let root = self.inner.root.clone();
             self.ensure_session(session_id, None, Some(&root));
         }
@@ -241,19 +310,37 @@ impl WorkspaceCoordinator {
             return Some(owner.clone());
         }
         if let Some(parent) = parent_execution_id {
-            if let Some(owner) = self.inner.execution_owner.get(parent) {
-                let session_id = owner.clone();
-                drop(owner);
-                self.register_execution(&session_id, execution_id, Some(parent));
-                return Some(session_id);
-            }
-            if self.inner.sessions.contains_key(parent) {
-                let session_id = parent.to_string();
-                self.register_execution(&session_id, execution_id, Some(parent));
-                return Some(session_id);
+            if parent != execution_id {
+                if let Some(owner) = self.inner.execution_owner.get(parent) {
+                    let session_id = owner.clone();
+                    drop(owner);
+                    if self
+                        .inner
+                        .sessions
+                        .get(&session_id)
+                        .is_some_and(|entry| entry.active)
+                    {
+                        self.register_execution(&session_id, execution_id, Some(parent));
+                        return Some(session_id);
+                    }
+                }
+                if let Some(entry) = self.inner.sessions.get(parent) {
+                    let active = entry.active;
+                    drop(entry);
+                    if active {
+                        let session_id = parent.to_string();
+                        self.register_execution(&session_id, execution_id, Some(parent));
+                        return Some(session_id);
+                    }
+                }
             }
         }
-        if self.inner.sessions.contains_key(execution_id) {
+        if self
+            .inner
+            .sessions
+            .get(execution_id)
+            .is_some_and(|entry| entry.active)
+        {
             self.register_execution(execution_id, execution_id, None);
             return Some(execution_id.to_string());
         }
@@ -320,7 +407,7 @@ impl WorkspaceCoordinator {
     /// execution finishes or is cancelled.
     pub fn clear_execution(&self, execution_id: &str) {
         self.inner.observations.remove(execution_id);
-        self.inner.execution_owner.remove(execution_id);
+        let owner = self.inner.execution_owner.remove(execution_id);
         for mut entry in self.inner.sessions.iter_mut() {
             entry.info.executions.retain(|id| id != execution_id);
         }
@@ -329,6 +416,18 @@ impl WorkspaceCoordinator {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .retain(|key| !key.starts_with(&format!("{execution_id}|")));
+        if let Some((_, owner)) = owner {
+            let remove_implicit = self
+                .inner
+                .sessions
+                .get(&owner)
+                .is_some_and(|entry| entry.implicit && entry.info.executions.is_empty());
+            if remove_implicit {
+                self.inner.sessions.remove(&owner);
+                self.inner.execution_owner.remove(&owner);
+                self.remove_session_lease(&owner);
+            }
+        }
     }
 
     /// Active and recently known sessions, including sessions announced by

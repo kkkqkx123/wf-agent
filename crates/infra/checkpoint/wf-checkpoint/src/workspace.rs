@@ -41,6 +41,8 @@ pub use worktree::{
 const EVENT_CAPACITY: usize = 256;
 const MAX_RECENT_CONFLICTS: usize = 256;
 const MAX_RECENT_CHANGES: usize = 512;
+const MAX_LAST_WRITERS: usize = 2048;
+const CHECKPOINT_WRITE_DEDUP_WINDOW_MS: i64 = 2_000;
 
 /// Shared process-wide coordinator registry keyed by canonical root.
 fn registry() -> &'static DashMap<PathBuf, WorkspaceCoordinator> {
@@ -99,6 +101,9 @@ pub(crate) struct SessionEntry {
     pub(crate) info: WorkspaceSessionInfo,
     pub(crate) registered_at: i64,
     pub(crate) active: bool,
+    /// Implicit sessions back ad-hoc executions without an owning session and
+    /// are removed as soon as their last execution finishes.
+    pub(crate) implicit: bool,
 }
 
 pub(crate) struct WorkspaceInner {
@@ -172,6 +177,29 @@ impl WorkspaceCoordinator {
     pub fn lookup(root: impl AsRef<Path>) -> Option<Self> {
         let root = normalize_workspace_root(root.as_ref());
         registry().get(&root).map(|entry| entry.clone())
+    }
+
+    /// Look up the coordinator owning `path`: exact root match first, otherwise
+    /// the longest registered workspace root that is an ancestor of `path`.
+    /// This keeps nested session directories attached to their workspace
+    /// coordinator when the checkpoint layer is disabled or unavailable.
+    pub fn lookup_for_path(path: impl AsRef<Path>) -> Option<Self> {
+        let normalized = normalize_workspace_root(path.as_ref());
+        if let Some(exact) = registry().get(&normalized) {
+            return Some(exact.clone());
+        }
+        let mut best: Option<(PathBuf, WorkspaceCoordinator)> = None;
+        for entry in registry().iter() {
+            let root = entry.key();
+            if normalized.starts_with(root)
+                && best.as_ref().is_none_or(|(current, _)| {
+                    root.as_os_str().len() > current.as_os_str().len()
+                })
+            {
+                best = Some((root.clone(), entry.value().clone()));
+            }
+        }
+        best.map(|(_, coordinator)| coordinator)
     }
 
     /// Every workspace root with a live coordinator in this process.
@@ -282,13 +310,26 @@ impl WorkspaceCoordinator {
                 let snapshot_id = summary.as_ref().map(|summary| summary.snapshot_id.clone());
                 let session_id = self.session_from_source(&source);
                 let is_external = is_external_source(&source);
-                // Tool writes already recorded their in-memory writer; only
-                // record checkpoint provenance when it adds information
-                // (external edits or a missing writer).
-                let should_record =
-                    is_external || !self.inner.last_writers.contains_key(&normalized);
+                let duplicate_local_tool_write = self
+                    .inner
+                    .last_writers
+                    .get(&normalized)
+                    .map(|writer| {
+                        writer.tool.is_some()
+                            && writer.hash.as_deref().is_some()
+                            && writer.hash.as_deref() == hash.as_deref()
+                            && (writer.timestamp - timestamp).abs() <= CHECKPOINT_WRITE_DEDUP_WINDOW_MS
+                    })
+                    .unwrap_or(false);
+                // Tool writes already recorded their in-memory writer and
+                // change epoch; the checkpoint event only adds provenance for
+                // external edits or a missing writer. Same-path same-hash
+                // checkpoint echoes of a local tool write must not duplicate
+                // the change record or break freshness attribution.
+                let should_record = !duplicate_local_tool_write
+                    && (is_external || !self.inner.last_writers.contains_key(&normalized));
                 if should_record {
-                    self.inner.last_writers.insert(
+                    self.insert_last_writer(
                         normalized.clone(),
                         LastWriter {
                             execution_id: source.clone(),
@@ -301,7 +342,17 @@ impl WorkspaceCoordinator {
                         },
                     );
                 }
-                self.record_change(&normalized, &source, session_id, None, timestamp, true);
+                if !duplicate_local_tool_write {
+                    let execution_id = self.execution_from_source(&source);
+                    self.record_change(
+                        &normalized,
+                        &source,
+                        session_id,
+                        execution_id,
+                        timestamp,
+                        true,
+                    );
+                }
             }
             CheckpointEvent::MergeConflicted { paths, .. } => {
                 if !self.config().enabled {
@@ -314,6 +365,36 @@ impl WorkspaceCoordinator {
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn insert_last_writer(&self, path: PathBuf, writer: LastWriter) {
+        self.inner.last_writers.insert(path, writer);
+        if self.inner.last_writers.len() <= MAX_LAST_WRITERS {
+            return;
+        }
+        let mut entries: Vec<(PathBuf, i64)> = self
+            .inner
+            .last_writers
+            .iter()
+            .map(|entry| (entry.key().clone(), entry.value().timestamp))
+            .collect();
+        entries.sort_by_key(|(_, timestamp)| *timestamp);
+        let excess = entries.len().saturating_sub(MAX_LAST_WRITERS);
+        for (candidate, _) in entries.into_iter().take(excess) {
+            self.inner.last_writers.remove(&candidate);
+        }
+    }
+
+    pub(crate) fn execution_from_source(&self, source: &str) -> Option<String> {
+        let (_, hierarchy) = source.split_once(':')?;
+        let root = hierarchy.split("/child:").next().unwrap_or(hierarchy);
+        if self.inner.execution_owner.contains_key(root) {
+            return Some(root.to_string());
+        }
+        if self.inner.sessions.contains_key(root) {
+            return Some(root.to_string());
+        }
+        None
     }
 
     pub(crate) fn normalize_path(&self, path: &Path) -> PathBuf {
@@ -496,27 +577,18 @@ fn is_external_source(source: &str) -> bool {
     !source.starts_with("agent:") && !source.starts_with("wf:") && !source.starts_with("sub:")
 }
 
-/// Shorten command text for lock metadata/events: no secrets or long
-/// arguments cross into coordination files.
+/// Command display label for lock metadata and events. Only the executable
+/// basename is kept so arguments, headers and environment assignments never
+/// reach coordination files or client-visible events.
 pub(crate) fn command_summary(command: &str) -> String {
-    let clipped: String = command.chars().take(120).collect();
-    let redacted: Vec<&str> = clipped
-        .split_whitespace()
-        .map(|token| {
-            let lower = token.to_ascii_lowercase();
-            if lower.contains("token")
-                || lower.contains("secret")
-                || lower.contains("password")
-                || lower.contains("key=")
-                || lower.starts_with("--token")
-            {
-                "***"
-            } else {
-                token
-            }
-        })
-        .collect();
-    redacted.join(" ")
+    let first = command.split_whitespace().next().unwrap_or_default();
+    let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    let clipped: String = base.chars().take(64).collect();
+    if clipped.is_empty() {
+        "command".to_string()
+    } else {
+        clipped
+    }
 }
 
 /// Poll interval for wait loops.

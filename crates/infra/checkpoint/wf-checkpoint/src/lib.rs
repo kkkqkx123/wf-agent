@@ -1,5 +1,9 @@
 pub mod coordinator;
 pub mod workspace;
+mod workspace_manager;
+pub use workspace_manager::{
+    lookup_workspace_checkpoint_manager, register_workspace_checkpoint_manager,
+};
 
 pub use workspace::{
     cleanup_worktree, coordination_dir_for_workspace, create_session_worktree,

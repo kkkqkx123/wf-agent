@@ -576,7 +576,10 @@ pub async fn acp_run_direct_turn(
     if let Some(coordinator) = ctx.workspace_coordinator() {
         coordinator.ensure_session(session_id, None, Some(std::path::Path::new(&record.cwd)));
         coordinator.register_execution(session_id, &execution_id, None);
-        tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
+        let baseline = coordinator.observation_hashes(&execution_id);
+        tool_ctx = tool_ctx
+            .with_workspace_baseline(Some(baseline))
+            .with_workspace_coordinator(Some(coordinator.clone()));
     }
 
     let host = wf_tools::acp::host_for_context(

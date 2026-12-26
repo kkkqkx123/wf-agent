@@ -147,7 +147,8 @@ pub fn publish_coordinator_event(
                 targets.push(session_id.clone());
             }
             if targets.is_empty() {
-                return;
+                metadata.insert("workspace_target".to_string(), serde_json::json!(true));
+                targets.push(workspace_root.clone());
             }
             (EventType::WorkspaceChangeRecorded, "workspace.change")
         }
@@ -353,7 +354,18 @@ pub async fn promote_session_worktree(
     if let Some(guard) = lock_guard {
         let _ = guard.finish();
     }
-    if matches!(outcome, WorktreePromoteOutcome::Applied { .. }) {
+    if let WorktreePromoteOutcome::Applied { promoted_tree, .. } = &outcome {
+        let mut updated_binding = binding.clone();
+        updated_binding.promoted_tree = Some(promoted_tree.clone());
+        crate::conversation::store::record_session_with_binding(
+            ctx,
+            session_id,
+            None,
+            None,
+            None,
+            Some(updated_binding),
+        )
+        .await?;
         if let Some(coordinator) = coordinator {
             for line in patch.lines() {
                 let Some(rest) = line.strip_prefix("diff --git ") else {

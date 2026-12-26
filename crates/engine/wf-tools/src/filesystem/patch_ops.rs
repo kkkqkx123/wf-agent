@@ -50,7 +50,7 @@ impl FsToolHandlers {
                     continue;
                 }
             };
-            if let Some(move_path) = hunk.move_path.as_ref() {
+            let dest_resolved = if let Some(move_path) = hunk.move_path.as_ref() {
                 let dest_resolved = self.resolve_scoped(move_path, ctx);
                 if let Err(err) = self.ensure_in_scope("apply_patch", &dest_resolved, ctx, true) {
                     tracing::warn!(
@@ -67,11 +67,30 @@ impl FsToolHandlers {
                     }));
                     continue;
                 }
+                Some(dest_resolved)
+            } else {
+                None
+            };
+            let mut lock_paths = vec![path.clone()];
+            if let Some(dest) = &dest_resolved {
+                lock_paths.push(dest.clone());
             }
+            lock_paths.sort();
+            lock_paths.dedup();
+            let lock_mutexes: Vec<_> = lock_paths.iter().map(|p| lock_for_file(p)).collect();
+            let _lock_guards: Vec<_> = lock_mutexes
+                .iter()
+                .map(|mutex| {
+                    mutex
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                })
+                .collect();
+            super::check_cancelled(ctx, "apply_patch")?;
             let current_hash = std::fs::read(&path)
                 .ok()
                 .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
-            let preflight = match crate::workspace::preflight_write(
+            let mut preflight = match crate::workspace::preflight_write(
                 ctx,
                 &path,
                 current_hash.as_deref(),
@@ -89,30 +108,34 @@ impl FsToolHandlers {
                     continue;
                 }
             };
+            if let Some(dest) = &dest_resolved {
+                let dest_hash = std::fs::read(dest)
+                    .ok()
+                    .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
+                match crate::workspace::preflight_write(
+                    ctx,
+                    dest,
+                    dest_hash.as_deref(),
+                    "apply_patch",
+                    force,
+                ) {
+                    Ok(dest_outcome) => preflight.notices.extend(dest_outcome.notices),
+                    Err(err) => {
+                        results.push(serde_json::json!({
+                            "path": hunk.move_path,
+                            "operation": "preflight",
+                            "success": false,
+                            "error": err.to_string(),
+                        }));
+                        continue;
+                    }
+                }
+            }
             let warning = crate::workspace::warning_text(&preflight);
             let mut result = match hunk.op {
-                crate::patch::PatchOp::AddFile => {
-                    let file_lock = lock_for_file(&path);
-                    let _guard = file_lock
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    super::check_cancelled(ctx, "apply_patch")?;
-                    self.apply_patch_add(&hunk, &path)
-                }
-                crate::patch::PatchOp::DeleteFile => {
-                    let file_lock = lock_for_file(&path);
-                    let _guard = file_lock
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    super::check_cancelled(ctx, "apply_patch")?;
-                    self.apply_patch_delete(&hunk, &path)
-                }
+                crate::patch::PatchOp::AddFile => self.apply_patch_add(&hunk, &path),
+                crate::patch::PatchOp::DeleteFile => self.apply_patch_delete(&hunk, &path),
                 crate::patch::PatchOp::UpdateFile => {
-                    let file_lock = lock_for_file(&path);
-                    let _guard = file_lock
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    super::check_cancelled(ctx, "apply_patch")?;
                     self.apply_patch_update_scoped(&hunk, &path, ctx)
                 }
             };

@@ -116,6 +116,7 @@ pub(crate) struct WorkspaceInner {
     pub(crate) epoch: AtomicU64,
     pub(crate) changes: Mutex<VecDeque<(u64, WorkspaceChangeSummary)>>,
     pub(crate) events: broadcast::Sender<WorkspaceCoordinatorEvent>,
+    pub(crate) heartbeat_started: std::sync::atomic::AtomicBool,
 }
 
 /// Cloneable workspace coordinator handle.
@@ -205,6 +206,7 @@ impl WorkspaceCoordinator {
                 epoch: AtomicU64::new(1),
                 changes: Mutex::new(VecDeque::new()),
                 events,
+                heartbeat_started: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -299,7 +301,7 @@ impl WorkspaceCoordinator {
                         },
                     );
                 }
-                self.record_change(&normalized, &source, session_id, timestamp, true);
+                self.record_change(&normalized, &source, session_id, None, timestamp, true);
             }
             CheckpointEvent::MergeConflicted { paths, .. } => {
                 if !self.config().enabled {
@@ -307,7 +309,7 @@ impl WorkspaceCoordinator {
                 }
                 for path in paths {
                     let normalized = self.normalize_path(Path::new(&path));
-                    self.record_change(&normalized, "merge", None, wf_common::now(), true);
+                    self.record_change(&normalized, "merge", None, None, wf_common::now(), true);
                 }
             }
             _ => {}
@@ -355,6 +357,7 @@ impl WorkspaceCoordinator {
         path: &Path,
         source: &str,
         session_id: Option<String>,
+        execution_id: Option<String>,
         timestamp: i64,
         bump_epoch: bool,
     ) -> u64 {
@@ -371,6 +374,7 @@ impl WorkspaceCoordinator {
             source: source.to_string(),
             timestamp,
             session_id: session_id.clone(),
+            execution_id: execution_id.clone(),
         };
         {
             let mut changes = lock_ok(self.inner.changes.lock());
@@ -444,22 +448,21 @@ fn lexical_clean(path: &Path) -> PathBuf {
     out
 }
 
+/// Coordination state directory for a normalized workspace root. State lives
+/// in the per-user data directory so coordination files never appear inside
+/// the workspace tree or enter git status, search, checkpoints or watchers.
+pub fn coordination_dir_for_workspace(root: &Path) -> PathBuf {
+    resolve_coordination_dir(&normalize_workspace_root(root))
+}
+
 fn resolve_coordination_dir(root: &Path) -> PathBuf {
-    // A linked worktree has a `.git` file instead of a directory. Keep its
-    // coordination state in the per-user fallback so registering the session
-    // does not add untracked `.wf/coordination` files to the worktree.
-    let linked_worktree = root.join(".git").is_file();
-    let workspace_dir = root.join(".wf").join("coordination");
-    if !linked_worktree && ensure_private_dir(&workspace_dir).is_ok() {
-        return workspace_dir;
-    }
     let digest = crate::sha256_hex(root.to_string_lossy().as_bytes());
-    let fallback = checkpoint_file::store_path::default_data_dir()
+    let dir = checkpoint_file::store_path::default_data_dir()
         .join("wf")
         .join("coordination")
         .join(&digest[..16]);
-    let _ = ensure_private_dir(&fallback);
-    fallback
+    let _ = ensure_private_dir(&dir);
+    dir
 }
 
 pub(crate) fn ensure_private_dir(path: &Path) -> std::io::Result<()> {

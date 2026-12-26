@@ -45,11 +45,69 @@ impl WorkspaceCoordinator {
             .entry(session_id.to_string())
             .or_insert_with(|| session_id.to_string());
         self.write_session_lease(&info);
+        self.ensure_heartbeat_thread();
         self.emit(WorkspaceCoordinatorEvent::SessionChanged {
             workspace_root: self.inner.root.to_string_lossy().into_owned(),
             session: info.clone(),
         });
         info
+    }
+
+    /// Start the coordinator heartbeat thread once per coordinator. It keeps
+    /// cross-process presence leases fresh while local sessions are active.
+    fn ensure_heartbeat_thread(&self) {
+        if self
+            .inner
+            .heartbeat_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let weak = std::sync::Arc::downgrade(&self.inner);
+        let _ = std::thread::Builder::new()
+            .name("wf-workspace-presence".to_string())
+            .spawn(move || loop {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                let coordinator = WorkspaceCoordinator { inner };
+                coordinator.refresh_local_leases();
+                let ttl = coordinator.config().presence_ttl_ms;
+                let interval = (ttl / 3).clamp(250, 5_000);
+                drop(coordinator);
+                std::thread::sleep(std::time::Duration::from_millis(interval));
+            });
+    }
+
+    fn refresh_local_leases(&self) {
+        if !self.config().enabled {
+            return;
+        }
+        let now = now_ms();
+        let active: Vec<String> = self
+            .inner
+            .sessions
+            .iter()
+            .filter(|entry| entry.active)
+            .map(|entry| entry.key().clone())
+            .collect();
+        for session_id in active {
+            let info = self
+                .inner
+                .sessions
+                .get_mut(&session_id)
+                .and_then(|mut entry| {
+                    if entry.active {
+                        entry.info.last_seen_at = now;
+                        Some(entry.info.clone())
+                    } else {
+                        None
+                    }
+                });
+            if let Some(info) = info {
+                self.write_session_lease(&info);
+            }
+        }
     }
 
     /// Ensure a session entry exists without overwriting its title or binding.
@@ -240,11 +298,13 @@ impl WorkspaceCoordinator {
     }
 
     pub fn session_is_active(&self, session_id: &str) -> bool {
-        let ttl = self.config().presence_ttl_ms as i64;
+        // Local sessions are owned by this process: liveness is explicit
+        // registration/unregistration, not a timeout. The TTL only reclaims
+        // leases left by crashed processes.
         if let Some(entry) = self.inner.sessions.get(session_id) {
-            let now = now_ms();
-            return entry.active && now.saturating_sub(entry.info.last_seen_at) <= ttl;
+            return entry.active;
         }
+        let ttl = self.config().presence_ttl_ms as i64;
         if let Some(external) = self
             .read_session_leases()
             .into_iter()
@@ -260,6 +320,10 @@ impl WorkspaceCoordinator {
     /// execution finishes or is cancelled.
     pub fn clear_execution(&self, execution_id: &str) {
         self.inner.observations.remove(execution_id);
+        self.inner.execution_owner.remove(execution_id);
+        for mut entry in self.inner.sessions.iter_mut() {
+            entry.info.executions.retain(|id| id != execution_id);
+        }
         self.inner
             .reported_conflicts
             .lock()
@@ -278,7 +342,7 @@ impl WorkspaceCoordinator {
             .iter()
             .map(|entry| {
                 let mut info = entry.info.clone();
-                info.active = entry.active && now.saturating_sub(info.last_seen_at) <= ttl;
+                info.active = entry.active;
                 info
             })
             .collect();
@@ -358,20 +422,29 @@ impl WorkspaceCoordinator {
         sessions
     }
 
-    /// Expire presence leases for crashed processes and drop stale files.
+    /// Drop stale cross-process lease files left by crashed processes. Local
+    /// sessions keep their explicit lifetime and are never reaped here.
     pub fn reclaim_stale_presence(&self) -> usize {
         let now = now_ms();
         let ttl = self.config().presence_ttl_ms as i64;
+        let dir = self.inner.coordination_dir.join("sessions");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return 0;
+        };
         let mut reclaimed = 0usize;
-        let mut inactive = Vec::new();
-        for entry in self.inner.sessions.iter() {
-            if entry.active && now.saturating_sub(entry.info.last_seen_at) > ttl {
-                inactive.push(entry.key().clone());
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
             }
-        }
-        for session_id in inactive {
-            self.unregister_session(&session_id);
-            reclaimed += 1;
+            let file_age_ms = std::fs::metadata(&path)
+                .ok()
+                .and_then(|meta| mtime_ms(&meta))
+                .map(|mtime| now.saturating_sub(mtime))
+                .unwrap_or(i64::MAX);
+            if file_age_ms > ttl.saturating_mul(4) && std::fs::remove_file(&path).is_ok() {
+                reclaimed += 1;
+            }
         }
         reclaimed
     }

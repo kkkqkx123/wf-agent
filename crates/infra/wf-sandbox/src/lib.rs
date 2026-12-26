@@ -26,4 +26,4 @@ pub use resolver::{
 pub use runtime::{
     sandbox_escape_hatches, warn_sandbox_escape_hatches, SandboxRuntime, VfsExecutionOutcome,
 };
-pub use strategy::shell::vfs_paths::{extract_file_paths, parse_command_chain};
+pub use strategy::shell::vfs_paths::{extract_file_paths, parse_command_chain, tokenize_command};

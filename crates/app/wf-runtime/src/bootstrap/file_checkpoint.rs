@@ -56,24 +56,60 @@ pub fn init_file_checkpoint_manager(
     }
 }
 
+fn acquire_manual_watcher_lease(root: &str) -> RuntimeResult<Option<std::fs::File>> {
+    let dir = wf_checkpoint::coordination_dir_for_workspace(std::path::Path::new(root));
+    let path = dir.join("manual-watch.lock");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|error| {
+            crate::error::RuntimeError::Config(format!(
+                "Failed to open manual watcher lease {}: {error}",
+                path.display()
+            ))
+        })?;
+    use fs4::fs_std::FileExt;
+    match file.try_lock_exclusive() {
+        Ok(true) => Ok(Some(file)),
+        Ok(false) => Ok(None),
+        Err(error) => Err(crate::error::RuntimeError::Config(format!(
+            "Failed to acquire manual watcher lease {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
 pub fn init_manual_change_service(
     config: &FileCheckpointConfig,
     manager: Option<&wf_checkpoint::FileCheckpointManager>,
-) -> RuntimeResult<Option<wf_checkpoint::watcher::ManualChangeService>> {
+) -> RuntimeResult<(
+    Option<wf_checkpoint::watcher::ManualChangeService>,
+    Option<std::fs::File>,
+)> {
     let Some(manager) = manager else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let Some(root) = config.workspace_root.as_deref() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !config.enabled || !config.manual_watch {
-        return Ok(None);
+        return Ok((None, None));
     }
+    let Some(lease) = acquire_manual_watcher_lease(root)? else {
+        info!(
+            root = %root,
+            "Manual file watcher skipped: another process holds the workspace watcher lease"
+        );
+        return Ok((None, None));
+    };
     let poll_ms = config.manual_poll_ms.unwrap_or(2000);
     match wf_checkpoint::watcher::ManualChangeService::start(manager.clone(), root, poll_ms) {
         Ok(service) => {
             info!(root = %root, "Manual file watcher started");
-            Ok(Some(service))
+            Ok((Some(service), Some(lease)))
         }
         Err(err) => Err(crate::error::RuntimeError::Config(format!(
             "Failed to start the manual file watcher: {err}"
@@ -128,6 +164,9 @@ pub struct FileCheckpointStack {
     pub manager: Option<wf_checkpoint::FileCheckpointManager>,
     pub event_bridge_handle: Option<tokio::task::JoinHandle<()>>,
     pub manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
+    /// Held for the runtime lifetime to keep the per-workspace watcher
+    /// single-instance lease locked.
+    pub manual_watch_lease: Option<std::fs::File>,
     pub gc_timer_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -142,12 +181,14 @@ pub fn init_file_checkpoint_stack(
     event_bus: Arc<wf_core::event::EventBus>,
 ) -> RuntimeResult<FileCheckpointStack> {
     let (manager, event_bridge_handle) = init_file_checkpoint_manager(config, event_bus)?;
-    let manual_change_service = init_manual_change_service(config, manager.as_ref())?;
+    let (manual_change_service, manual_watch_lease) =
+        init_manual_change_service(config, manager.as_ref())?;
     let gc_timer_handle = init_gc_timer(config, manager.as_ref());
     Ok(FileCheckpointStack {
         manager,
         event_bridge_handle,
         manual_change_service,
+        manual_watch_lease,
         gc_timer_handle,
     })
 }

@@ -101,6 +101,13 @@ pub struct Runtime {
     /// are created/restored through it and script handlers capture workspace
     /// changes when it is attached. `None` keeps file checkpointing disabled.
     pub(super) file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
+    /// File-checkpoint config retained for opening independent checkpoint
+    /// managers for worktree-isolated session workspaces.
+    pub(super) file_checkpoint_config:
+        Option<wf_types::config::file_checkpoint::FileCheckpointConfig>,
+    /// Primary workspace root resolved at bootstrap, independent of whether
+    /// file checkpointing is enabled.
+    pub(super) workspace_root: Option<std::path::PathBuf>,
     /// Workspace collaboration configuration resolved from the file checkpoint
     /// config; shared with the API context and workspace coordinator.
     pub(super) workspace_collaboration:
@@ -126,6 +133,9 @@ pub struct Runtime {
     /// human/external file edits into the manual partition. Started when
     /// file checkpointing is enabled with a workspace root and `manual_watch`.
     pub(super) manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
+    /// Process-lifetime lease file for the manual watcher; held here so the
+    /// OS lock is not released while the runtime is alive.
+    pub(super) _manual_watch_lease: Option<std::fs::File>,
     /// Forwarder task from the file-checkpoint event bus onto the shared
     /// event bus (CheckpointFileChanged / CheckpointMergeConflicted with the
     /// `DeltaSummary` payload). Kept alive for the runtime lifetime.

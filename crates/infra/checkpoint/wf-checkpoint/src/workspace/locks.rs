@@ -144,7 +144,15 @@ impl ResourceLockGuard {
         let stale_changes = self
             .coordinator
             .as_ref()
-            .map(|coordinator| coordinator.recent_changes_since(self.epoch_at_acquire))
+            .map(|coordinator| {
+                coordinator
+                    .recent_changes_since(self.epoch_at_acquire)
+                    .into_iter()
+                    .filter(|change| {
+                        change.execution_id.as_deref() != Some(self.execution_id.as_str())
+                    })
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
         self.release_now();
         LockFinish {
@@ -738,6 +746,26 @@ impl WorkspaceCoordinator {
         let mut holders = Vec::new();
         for resource in resources {
             let path = self.lock_file_path(resource);
+            let Ok(file) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+            else {
+                continue;
+            };
+            // The OS file lock is the source of truth. If we can take the
+            // exclusive lock here, the file content is stale metadata left by
+            // a crashed process: clear it and do not report a phantom holder.
+            use fs4::fs_std::FileExt;
+            match file.try_lock_exclusive() {
+                Ok(true) => {
+                    let _ = file.set_len(0);
+                    let _ = FileExt::unlock(&file);
+                    continue;
+                }
+                Ok(false) => {}
+                Err(_) => {}
+            }
             let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };

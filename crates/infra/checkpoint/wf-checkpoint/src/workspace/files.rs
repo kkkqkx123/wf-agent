@@ -130,7 +130,14 @@ impl WorkspaceCoordinator {
         if let Some(session_id) = session_id.as_deref() {
             self.heartbeat_session(session_id);
         }
-        self.record_change(&normalized, &format!("tool:{tool}"), session_id, now, true)
+        self.record_change(
+            &normalized,
+            &format!("tool:{tool}"),
+            session_id,
+            Some(execution_id.to_string()),
+            now,
+            true,
+        )
     }
 
     /// Record an external modification observed by an API/watcher path.
@@ -154,24 +161,37 @@ impl WorkspaceCoordinator {
                 snapshot_id: None,
             },
         );
-        self.record_change(&normalized, source, None, now, true)
+        self.record_change(&normalized, source, None, None, now, true)
     }
 
     /// Query the checkpoint provenance for the newest recorded change of a
-    /// workspace-relative path.
-    fn checkpoint_latest(&self, normalized: &Path) -> Option<CheckpointTouch> {
-        let manager = self.inner.checkpoint.read().ok()?.clone()?;
-        let rel = self.relative_to_workspace(normalized)?;
-        let changes = manager.list_changes_by_path(&rel, None).ok()?;
-        let latest = changes
-            .into_iter()
-            .max_by_key(|summary| summary.timestamp)?;
-        Some(CheckpointTouch {
+    /// workspace-relative path. A missing checkpoint manager is not an error;
+    /// a failing provenance query is returned so strict mode can fail closed.
+    fn checkpoint_latest(&self, normalized: &Path) -> Result<Option<CheckpointTouch>, String> {
+        let manager = self
+            .inner
+            .checkpoint
+            .read()
+            .map_err(|_| "checkpoint manager lock poisoned".to_string())?
+            .clone();
+        let Some(manager) = manager else {
+            return Ok(None);
+        };
+        let Some(rel) = self.relative_to_workspace(normalized) else {
+            return Ok(None);
+        };
+        let changes = manager
+            .list_changes_by_path(&rel, None)
+            .map_err(|err| err.to_string())?;
+        let Some(latest) = changes.into_iter().max_by_key(|summary| summary.timestamp) else {
+            return Ok(None);
+        };
+        Ok(Some(CheckpointTouch {
             source: latest.source,
             timestamp: latest.timestamp,
             hash: (!latest.hash.is_empty()).then_some(latest.hash),
             snapshot_id: Some(latest.snapshot_id),
-        })
+        }))
     }
 
     fn touch_to_writer(&self, touch: CheckpointTouch) -> LastWriter {
@@ -208,9 +228,18 @@ impl WorkspaceCoordinator {
             };
         }
         let Some(session_id) = self.resolve_session(execution_id) else {
+            let blocking = mode == FileConflictMode::RequireAck && !force;
+            if blocking {
+                tracing::warn!(
+                    execution = %execution_id,
+                    "workspace conflict preflight could not resolve session ownership; refusing in require_ack mode"
+                );
+            }
             return PreflightOutcome {
+                notices: Vec::new(),
                 mode,
-                ..Default::default()
+                requires_ack: blocking,
+                verification_failed: true,
             };
         };
         let normalized = self.normalize_path(path);
@@ -256,7 +285,26 @@ impl WorkspaceCoordinator {
             .last_writers
             .get(&normalized)
             .map(|entry| entry.clone());
-        let checkpoint = self.checkpoint_latest(&normalized);
+        let checkpoint = match self.checkpoint_latest(&normalized) {
+            Ok(checkpoint) => checkpoint,
+            Err(err) => {
+                tracing::warn!(
+                    execution = %execution_id,
+                    path = %normalized.display(),
+                    error = %err,
+                    "workspace conflict preflight could not query checkpoint provenance"
+                );
+                if mode == FileConflictMode::RequireAck && !force {
+                    return PreflightOutcome {
+                        notices: Vec::new(),
+                        mode,
+                        requires_ack: true,
+                        verification_failed: true,
+                    };
+                }
+                None
+            }
+        };
         let checkpoint_session = checkpoint
             .as_ref()
             .and_then(|touch| self.session_from_source(&touch.source));
@@ -464,7 +512,7 @@ impl WorkspaceCoordinator {
             snapshot_id: snapshot_id
                 .or_else(|| observation.and_then(|obs| obs.snapshot_id.clone())),
             other_active: false,
-            external: true,
+            external: false,
         }
     }
 

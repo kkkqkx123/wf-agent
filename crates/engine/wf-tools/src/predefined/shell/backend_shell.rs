@@ -30,6 +30,8 @@ pub static BACKEND_SHELL: ToolDefinition = ToolDefinition {
         ToolParameter { name: "rows", r#type: "integer", required: false, description: "PTY terminal rows (default 24)", default_json: Some("24"), constraints: None },
         ToolParameter { name: "cols", r#type: "integer", required: false, description: "PTY terminal columns (default 80)", default_json: Some("80"), constraints: None },
         ToolParameter { name: "input", r#type: "string", required: false, description: "Input written once to stdin right after start (a trailing newline is appended)", default_json: None, constraints: None },
+        ToolParameter { name: "lock_resources", r#type: "array", required: false, description: "Explicit workspace lock resource names held until the background command exits or is killed (overrides automatic mapping)", default_json: None, constraints: None },
+        ToolParameter { name: "lock_wait_timeout_ms", r#type: "integer", required: false, description: "Maximum time in milliseconds to wait for requested workspace locks before failing with resource busy", default_json: None, constraints: None },
     ],
     tips: Some(&["Use for long-running processes like dev servers"]),
     examples: Some(&[
@@ -62,7 +64,15 @@ impl StatefulInstance for BackendShellInstance {
         let command = params.get("command").and_then(|v| v.as_str());
         crate::shell::gate_session_shell("backend_shell", cwd, command, ctx)?;
         self.checkpoint.attach_ctx(ctx);
-        self.execute(params)
+        let guard =
+            crate::workspace::acquire_command_locks_blocking(ctx, params, command.unwrap_or(""))?;
+        let value = self.execute(params)?;
+        if let Some(guard) = guard {
+            if let Some(session_id) = value.get("session_id").and_then(|v| v.as_str()) {
+                crate::workspace::transfer_background_lock(session_id, guard);
+            }
+        }
+        Ok(value)
     }
 
     fn execute(&self, params: &Value) -> ToolResult<Value> {

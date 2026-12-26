@@ -63,3 +63,18 @@ manual_watch = false
 # [scope_serialization]
 # enabled = true              # false restores fully parallel sampling
 # lock_timeout_ms = 300000    # wait budget; expiry proceeds degraded
+
+# Multi-session workspace collaboration (optional section, all fields optional).
+# Controls pre-write file conflict notices, command resource locks and the
+# management root for optional session worktrees.
+# [collaboration]
+# enabled = true
+# file_conflict_mode = "notify"      # "off" | "notify" | "require_ack"
+# presence_ttl_ms = 30000            # session presence lease in milliseconds
+# lock_default_timeout_ms = 60000    # default lock wait budget in milliseconds
+# auto_lock_commands = true          # map build/check/test commands automatically
+# worktree_root = ""                 # management root outside the repository
+# [[collaboration.command_lock_rules]]
+# resource = "cpp.build"
+# executables = ["cmake", "make", "ninja"]
+# args_prefix = ["--build"]          # optional leading argument token prefix

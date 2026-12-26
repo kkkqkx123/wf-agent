@@ -213,6 +213,7 @@ pub fn transform_to_agent_loop_config(definition: &AgentDefinition) -> AgentRunt
         }),
         // An agent loop is not a chat session, so no chat shape is pinned.
         session_shape: None,
+        workspace_binding: None,
     }
 }
 

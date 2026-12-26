@@ -32,6 +32,7 @@ pub mod tool_failure;
 pub mod tool_output;
 pub mod tool_schema_formatter;
 pub mod web_text;
+pub mod workspace;
 
 pub use error::{ToolError, ToolResult};
 pub use filesystem::{FsToolConfig, FsToolHandlers};

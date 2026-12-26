@@ -127,6 +127,8 @@ export class TreeSessionStore {
 	/** Failure text of the settled turn; survives the path refresh that
 	 * clears `error` right after the turn ends. */
 	lastError = $state('');
+	/** Most recent workspace collaboration notice (file conflict or lock wait/block). */
+	workspaceNotice = $state('');
 	loading = $state(false);
 	step = $state<TreeStepState | null>(null);
 	streamState = $state<'closed' | 'connecting' | 'open' | 'reconnecting'>('closed');
@@ -188,6 +190,7 @@ export class TreeSessionStore {
 		this.sessionId = sessionId;
 		this.sessionDirectory = directory;
 		this.error = '';
+		this.workspaceNotice = '';
 		this.inflight = null;
 		this.tools = [];
 		this.step = null;
@@ -226,6 +229,7 @@ export class TreeSessionStore {
 		this.tools = [];
 		this.step = null;
 		this.error = '';
+		this.workspaceNotice = '';
 		this.lastOutcome = null;
 		this.lastError = '';
 		this.loading = false;
@@ -384,6 +388,7 @@ export class TreeSessionStore {
 				this.tools = [];
 				this.lastOutcome = null;
 				this.lastError = '';
+				this.workspaceNotice = '';
 				break;
 			case 'turn.delta':
 				if (this.inflight?.turnId === event.turnId) {
@@ -459,6 +464,14 @@ export class TreeSessionStore {
 			case 'step.completed':
 				this.step = null;
 				this.scheduleRefresh();
+				break;
+			case 'workspace.conflict':
+				this.workspaceNotice = event.notice;
+				break;
+			case 'workspace.lock':
+				if (event.action === 'waiting' || event.action === 'timed_out') {
+					this.workspaceNotice = `Workspace lock ${event.action}: ${event.resources.join(', ')}`;
+				}
 				break;
 			case 'error':
 				this.error = event.message;

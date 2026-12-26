@@ -65,6 +65,7 @@
 - `scope_serialization`：shell 采样窗口串行化（`enabled`、`lock_timeout_ms`）
 - `baseline`：基线选择（`mode`、`branch`、`commit_prefix`、`behind`、`tag`、`failure_behavior`）
 - `sync`：Git 同步（`auto_commit`、`auto_import`）
+- `collaboration`：多会话共用工作区协作（`enabled`、`file_conflict_mode` 取 `off` / `notify` / `require_ack`、`presence_ttl_ms`、`lock_default_timeout_ms`、`auto_lock_commands`、`command_lock_rules` 数组（`resource`、`executables`、可选 `args_prefix`）、`worktree_root`）；零预算或非法资源名在启动期失败；协作目录优先 `.wf/coordination`，不可写时回退到按规范工作区路径派生的用户数据目录，命令锁使用操作系统文件锁保证跨进程互斥
 - 环境覆盖：`WF_FILE_CHECKPOINT_*`（enabled、workspace_root、manual_watch、manual_poll_ms、gc_interval_secs）
 
 ## tool-approval.toml

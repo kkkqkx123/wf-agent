@@ -589,6 +589,8 @@ export type TreeEvent =
 	| { kind: 'step.started'; jobId: string; mode: string; plan: string[] }
 	| { kind: 'step.progress'; jobId: string; done: number; total: number; nodeId?: string }
 	| { kind: 'step.completed'; jobId: string; reason: string }
+	| { kind: 'workspace.conflict'; path: string; notice: string }
+	| { kind: 'workspace.lock'; action: string; resources: string[] }
 	| {
 			kind: 'error';
 			message: string;
@@ -722,6 +724,35 @@ export function decodeTreeEvent(event: string, raw: unknown): TreeEvent | null {
 						...(text(data.node_id) ? { nodeId: text(data.node_id) } : {}),
 					}
 				: null;
+		case 'workspace.conflict': {
+			const conflict =
+				data && typeof data.conflict === 'object' && data.conflict !== null
+					? (data.conflict as Record<string, unknown>)
+					: null;
+			const path = text(data?.path) || text(conflict?.path);
+			if (!path) return null;
+			const other =
+				text(conflict?.other_session_title) ||
+				text(conflict?.other_session_id) ||
+				(conflict?.external === true ? 'external editor' : 'another session');
+			const kind = text(conflict?.kind);
+			return {
+				kind: 'workspace.conflict',
+				path,
+				notice: kind
+					? `Workspace notice: '${path}' modified by ${other} (${kind})`
+					: `Workspace notice: '${path}' modified by ${other}`,
+			};
+		}
+		case 'workspace.lock': {
+			if (!data) return null;
+			const action = text(data.action);
+			if (!action) return null;
+			const resources = Array.isArray(data.resources)
+				? data.resources.filter((item): item is string => typeof item === 'string')
+				: [];
+			return { kind: 'workspace.lock', action, resources };
+		}
 		case 'step.completed':
 		case 'step.stopped':
 			return data && text(data.job_id)

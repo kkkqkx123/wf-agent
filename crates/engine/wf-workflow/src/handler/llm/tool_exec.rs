@@ -295,6 +295,16 @@ pub async fn execute_tool_call(
             }
         }
     }
+    if let Some(manager) = file_checkpoint.as_ref() {
+        if let Some(root) = manager.workspace_root() {
+            if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
+                let execution_id = ctx.execution_id.to_string();
+                let parent = ctx.parent_id().map(|id| id.to_string());
+                coordinator.register_execution_fallback(&execution_id, parent.as_deref());
+                tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
+            }
+        }
+    }
 
     // Tool-level approval gate (pre-execution side-effect guard, mirroring
     // the agent gate): the policy engine decides first; denials are final

@@ -26,6 +26,8 @@ pub static EXECUTE_IN_SESSION: ToolDefinition = ToolDefinition {
         ToolParameter { name: "session_id", r#type: "string", required: true, description: "The session ID returned by get_or_create_shell or backend_shell", default_json: None, constraints: None },
         ToolParameter { name: "command", r#type: "string", required: true, description: "The command to execute inside the session", default_json: None, constraints: None },
         ToolParameter { name: "timeout", r#type: "number", required: false, description: "Timeout in seconds (default 300); on timeout the command is terminated gracefully", default_json: Some("300"), constraints: None },
+        ToolParameter { name: "lock_resources", r#type: "array", required: false, description: "Explicit workspace lock resource names to acquire while the command runs (overrides automatic mapping)", default_json: None, constraints: None },
+        ToolParameter { name: "lock_wait_timeout_ms", r#type: "integer", required: false, description: "Maximum time in milliseconds to wait for requested workspace locks before failing with resource busy", default_json: None, constraints: None },
     ],
     tips: Some(&["Reuse one session for a sequence of related commands"]),
     examples: Some(&[
@@ -67,7 +69,26 @@ impl StatefulInstance for ExecuteInSessionInstance {
             ctx,
         )?;
         self.checkpoint.attach_ctx(ctx);
-        self.execute(params)
+        let guard =
+            crate::workspace::acquire_command_locks_blocking(ctx, params, command.unwrap_or(""))?;
+        let mut value = self.execute(params)?;
+        if let Some(guard) = guard {
+            let finish = guard.finish();
+            let notice = crate::workspace::lock_finish_notice(&finish);
+            if !notice.is_empty() {
+                value["workspace_notice"] = Value::String(notice.clone());
+                value["stale_changes"] =
+                    crate::workspace::stale_changes_json(&finish.stale_changes);
+                let updated_content = value
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(|content| format!("{content}\n{notice}"));
+                if let Some(updated) = updated_content {
+                    value["content"] = Value::String(updated);
+                }
+            }
+        }
+        Ok(value)
     }
 
     fn execute(&self, params: &Value) -> ToolResult<Value> {

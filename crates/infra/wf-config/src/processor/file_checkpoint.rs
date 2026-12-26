@@ -37,6 +37,7 @@ pub fn merge_file_checkpoint_with_defaults(user: &FileCheckpointConfig) -> FileC
         scope_serialization: user.scope_serialization,
         baseline: user.baseline.clone(),
         sync: user.sync.clone(),
+        collaboration: user.collaboration.clone(),
     }
 }
 
@@ -127,6 +128,11 @@ pub fn validate_file_checkpoint_config(config: &FileCheckpointConfig) -> ConfigR
     }
     if let Some(baseline) = config.baseline.as_ref() {
         validate_baseline_config(baseline)?;
+    }
+    if let Some(collaboration) = config.collaboration.as_ref() {
+        collaboration.validate().map_err(|reason| {
+            ConfigError::Validation(format!("file_checkpoint.collaboration: {reason}"))
+        })?;
     }
     if let Some(scope) = config.default_scope.as_ref() {
         validate_file_scope(scope)?;
@@ -247,6 +253,7 @@ mod tests {
             scope_serialization: None,
             baseline: None,
             sync: None,
+            collaboration: None,
         }
     }
 
@@ -319,6 +326,7 @@ mod tests {
             scope_serialization: None,
             baseline: None,
             sync: None,
+            collaboration: None,
         };
         assert!(validate_file_checkpoint_config(&config).is_ok());
     }
@@ -342,6 +350,7 @@ mod tests {
             scope_serialization: None,
             baseline: None,
             sync: None,
+            collaboration: None,
         }
     }
 

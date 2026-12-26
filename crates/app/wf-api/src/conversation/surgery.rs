@@ -751,6 +751,12 @@ pub async fn delete_session(ctx: &ApiContext, session_id: &str) -> ApiResult<()>
         }
     }
 
+    let workspace_binding = crate::workspace::prepare_session_delete(ctx, session_id).await?;
+    let session_directory = super::session_directory(ctx, session_id)
+        .await
+        .ok()
+        .flatten();
+
     let _guard = runtime.write().await;
     store::delete_documents(ctx, session_id).await?;
     let messages = ctx
@@ -768,5 +774,11 @@ pub async fn delete_session(ctx: &ApiContext, session_id: &str) -> ApiResult<()>
     }
     let _ = ctx.storage.agent_execution.delete(session_id).await;
     runtime::forget(session_id);
+    crate::workspace::unregister_chat_session(
+        ctx,
+        session_id,
+        session_directory.as_deref(),
+        workspace_binding.as_ref(),
+    );
     Ok(())
 }

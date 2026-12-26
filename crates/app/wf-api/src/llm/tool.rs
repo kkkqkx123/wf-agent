@@ -67,6 +67,9 @@ pub async fn execute_with_checkpoint_session(
     if let Some(sess) = checkpoint_session {
         context = context.with_checkpoint_session(Some(sess));
     }
+    if let Some(coordinator) = ctx.workspace_coordinator() {
+        context = context.with_workspace_coordinator(Some(coordinator.clone()));
+    }
     ctx.tool_registry
         .execute_tool(tool_id, parameters, &options, &context)
         .await

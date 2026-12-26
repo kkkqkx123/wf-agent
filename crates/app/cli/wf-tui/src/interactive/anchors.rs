@@ -438,6 +438,65 @@ impl InteractiveController {
                     Role::Error,
                 ));
             }
+            EventType::WorkspaceFileConflict => {
+                let metadata = event.metadata.as_ref();
+                let conflict = metadata.and_then(|value| value.get("conflict"));
+                let path = metadata
+                    .and_then(|value| value.get("path"))
+                    .and_then(|value| value.as_str())
+                    .or_else(|| {
+                        conflict
+                            .and_then(|value| value.get("path"))
+                            .and_then(|value| value.as_str())
+                    })
+                    .unwrap_or("file");
+                let other = conflict
+                    .and_then(|value| value.get("other_session_title"))
+                    .and_then(|value| value.as_str())
+                    .map(|title| format!("session '{title}'"))
+                    .or_else(|| {
+                        conflict
+                            .and_then(|value| value.get("other_session_id"))
+                            .and_then(|value| value.as_str())
+                            .map(|id| format!("session {id}"))
+                    })
+                    .or_else(|| {
+                        conflict
+                            .and_then(|value| value.get("external"))
+                            .and_then(|value| value.as_bool())
+                            .is_some_and(|external| external)
+                            .then(|| "external editor".to_string())
+                    })
+                    .unwrap_or_else(|| "another session".to_string());
+                self.pending_scroll.push(HistoryLine::new_role(
+                    format!("⚠ workspace conflict: '{path}' modified by {other}"),
+                    Role::Warning,
+                ));
+            }
+            EventType::WorkspaceLockChanged => {
+                let metadata = event.metadata.as_ref();
+                let action = metadata
+                    .and_then(|value| value.get("action"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                if action == "timed_out" {
+                    let resources = metadata
+                        .and_then(|value| value.get("resources"))
+                        .and_then(|value| value.as_array())
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|item| item.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default();
+                    self.pending_scroll.push(HistoryLine::new_role(
+                        format!("⚠ workspace lock busy: {resources}"),
+                        Role::Warning,
+                    ));
+                }
+            }
             _ => {}
         }
     }

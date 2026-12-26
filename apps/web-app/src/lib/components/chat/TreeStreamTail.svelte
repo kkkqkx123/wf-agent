@@ -81,6 +81,11 @@
 		{t('chat.chatTranscript.runCompleted')}
 	</p>
 {/if}
+{#if tree.workspaceNotice}
+	<p role="status" class="px-1 py-2 text-caption text-muted-foreground">
+		{tree.workspaceNotice}
+	</p>
+{/if}
 {#if tree.tools.length > 0}
 	<div class="mt-2 flex flex-col gap-1">
 		{#each tree.tools as tool (tool.callId)}

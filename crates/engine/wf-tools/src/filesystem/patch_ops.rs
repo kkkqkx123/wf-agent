@@ -27,6 +27,7 @@ impl FsToolHandlers {
 
         let mut results: Vec<Value> = Vec::new();
         let mut succeeded = 0usize;
+        let force = crate::workspace::force_requested(parameters);
 
         for hunk in hunks {
             let resolved = self.resolve_scoped(&hunk.path, ctx);
@@ -67,7 +68,29 @@ impl FsToolHandlers {
                     continue;
                 }
             }
-            let result = match hunk.op {
+            let current_hash = std::fs::read(&path)
+                .ok()
+                .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
+            let preflight = match crate::workspace::preflight_write(
+                ctx,
+                &path,
+                current_hash.as_deref(),
+                "apply_patch",
+                force,
+            ) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    results.push(serde_json::json!({
+                        "path": hunk.path,
+                        "operation": "preflight",
+                        "success": false,
+                        "error": err.to_string(),
+                    }));
+                    continue;
+                }
+            };
+            let warning = crate::workspace::warning_text(&preflight);
+            let mut result = match hunk.op {
                 crate::patch::PatchOp::AddFile => {
                     let file_lock = lock_for_file(&path);
                     let _guard = file_lock
@@ -99,12 +122,23 @@ impl FsToolHandlers {
                 // association (adapter expands it to delete + edit + move).
                 let operation = result["operation"].as_str().unwrap_or("");
                 match operation {
-                    "add" => notify_precise(ctx, &path, wf_types::effect::FileOperation::Created),
+                    "add" => {
+                        notify_precise(ctx, &path, wf_types::effect::FileOperation::Created);
+                        let hash = std::fs::read(&path)
+                            .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
+                            .unwrap_or_default();
+                        crate::workspace::record_write(ctx, &path, &hash, "apply_patch");
+                    }
                     "delete" => {
-                        notify_precise(ctx, &path, wf_types::effect::FileOperation::Deleted)
+                        notify_precise(ctx, &path, wf_types::effect::FileOperation::Deleted);
+                        crate::workspace::record_write(ctx, &path, "", "apply_patch");
                     }
                     "update" => {
-                        notify_precise(ctx, &path, wf_types::effect::FileOperation::Modified)
+                        notify_precise(ctx, &path, wf_types::effect::FileOperation::Modified);
+                        let hash = std::fs::read(&path)
+                            .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
+                            .unwrap_or_default();
+                        crate::workspace::record_write(ctx, &path, &hash, "apply_patch");
                     }
                     "rename" => {
                         let new_path = result["new_path"]
@@ -118,8 +152,18 @@ impl FsToolHandlers {
                                 from: wf_types::effect::normalize_effect_path(&path),
                             },
                         );
+                        crate::workspace::record_write(ctx, &path, "", "apply_patch");
+                        let hash = std::fs::read(&new_path)
+                            .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
+                            .unwrap_or_default();
+                        crate::workspace::record_write(ctx, &new_path, &hash, "apply_patch");
                     }
                     _ => {}
+                }
+                if !preflight.notices.is_empty() {
+                    result["workspace_notice"] = Value::String(warning.clone());
+                    result["conflicts"] = serde_json::to_value(&preflight.notices)
+                        .unwrap_or_else(|_| Value::Array(Vec::new()));
                 }
             }
             results.push(result);
@@ -394,6 +438,15 @@ impl FsToolHandlers {
                 ToolError::ExecutionError(format!("Cannot access '{}': {}", path.display(), e))
             }
         })?;
+        let current_hash = wf_checkpoint::sha256_hex(raw_content.as_bytes());
+        let preflight = crate::workspace::preflight_write(
+            ctx,
+            &path,
+            Some(&current_hash),
+            "apply_diff",
+            crate::workspace::force_requested(parameters),
+        )?;
+        let warning = crate::workspace::warning_text(&preflight);
 
         crate::patch::validate_marker_sequencing(diff).map_err(ToolError::ValidationFailed)?;
         let blocks =
@@ -444,6 +497,12 @@ impl FsToolHandlers {
         std::fs::write(&path, &final_content).map_err(|e| {
             ToolError::ExecutionError(format!("Failed to write '{}': {}", path.display(), e))
         })?;
+        crate::workspace::record_write(
+            ctx,
+            &path,
+            &wf_checkpoint::sha256_hex(final_content.as_bytes()),
+            "apply_diff",
+        );
 
         notify_precise(ctx, &path, wf_types::effect::FileOperation::Modified);
 
@@ -458,12 +517,17 @@ impl FsToolHandlers {
             )
         };
         let display = format!(
-            "Diff applied to {}: {} of {} block(s) processed{}{}",
+            "Diff applied to {}: {} of {} block(s) processed{}{}{}",
             path.display(),
             applied,
             total,
             partial_hint,
-            self.unrestorable_note(ctx, &path).unwrap_or("")
+            self.unrestorable_note(ctx, &path).unwrap_or(""),
+            if warning.is_empty() {
+                String::new()
+            } else {
+                format!("\n{warning}")
+            }
         );
         let edit_diff = compute_edit_diff(&content, &joined);
 
@@ -478,6 +542,11 @@ impl FsToolHandlers {
             "first_changed_line": edit_diff.first_changed_line,
             "binary": edit_diff.binary,
         });
+        if !preflight.notices.is_empty() {
+            payload["workspace_notice"] = Value::String(warning);
+            payload["conflicts"] = serde_json::to_value(&preflight.notices)
+                .unwrap_or_else(|_| Value::Array(Vec::new()));
+        }
         if !failures.is_empty() {
             payload["error_code"] = Value::String("partial_failure".to_string());
             payload["error"] = Value::String(format!(

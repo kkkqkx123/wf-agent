@@ -28,3 +28,4 @@ pub mod title;
 pub mod trigger;
 pub mod web;
 pub mod workflow;
+pub mod workspace;

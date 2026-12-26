@@ -101,6 +101,17 @@ impl FsToolHandlers {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let existed = path.exists();
+        let current_hash = std::fs::read(&path)
+            .ok()
+            .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
+        let preflight = crate::workspace::preflight_write(
+            ctx,
+            &path,
+            current_hash.as_deref(),
+            "write_file",
+            crate::workspace::force_requested(parameters),
+        )?;
+        let warning = crate::workspace::warning_text(&preflight);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 ToolError::ExecutionError(format!(
@@ -114,6 +125,12 @@ impl FsToolHandlers {
         std::fs::write(&path, content).map_err(|e| {
             ToolError::ExecutionError(format!("Failed to write '{}': {}", path.display(), e))
         })?;
+        crate::workspace::record_write(
+            ctx,
+            &path,
+            &wf_checkpoint::sha256_hex(content.as_bytes()),
+            "write_file",
+        );
 
         let op = if existed {
             wf_types::effect::FileOperation::Modified
@@ -122,10 +139,16 @@ impl FsToolHandlers {
         };
         notify_precise(ctx, &path, op);
 
+        let warning_suffix = if warning.is_empty() {
+            String::new()
+        } else {
+            format!("\n{warning}")
+        };
         Ok(Value::String(format!(
-            "Successfully wrote to {}{}",
+            "Successfully wrote to {}{}{}",
             path.display(),
-            self.unrestorable_note(ctx, &path).unwrap_or("")
+            self.unrestorable_note(ctx, &path).unwrap_or(""),
+            warning_suffix
         )))
     }
 
@@ -268,6 +291,15 @@ impl FsToolHandlers {
                 ToolError::ExecutionError(format!("Failed to read '{}': {}", path.display(), e))
             }
         })?;
+        let current_hash = wf_checkpoint::sha256_hex(raw_content.as_bytes());
+        let preflight = crate::workspace::preflight_write(
+            ctx,
+            &path,
+            Some(&current_hash),
+            "edit_file",
+            crate::workspace::force_requested(parameters),
+        )?;
+        let warning = crate::workspace::warning_text(&preflight);
         super::check_cancelled(ctx, "edit_file")?;
 
         // Models never include the invisible BOM in edit text, and may use
@@ -346,27 +378,40 @@ impl FsToolHandlers {
         std::fs::write(&path, &final_content).map_err(|e| {
             ToolError::ExecutionError(format!("Failed to write '{}': {}", path.display(), e))
         })?;
+        crate::workspace::record_write(
+            ctx,
+            &path,
+            &wf_checkpoint::sha256_hex(final_content.as_bytes()),
+            "edit_file",
+        );
 
         notify_precise(ctx, &path, wf_types::effect::FileOperation::Modified);
 
         let edit_diff = compute_edit_diff(&normalized_content, &new_normalized_content);
         let replaced = pending.len();
-        Ok(serde_json::json!({
+        let mut payload = serde_json::json!({
             "success": true,
             "path": path.display().to_string(),
             "replaced": replaced,
             "display": format!(
-                "Edited {}: replaced {} occurrence(s){}",
+                "Edited {}: replaced {} occurrence(s){}{}",
                 path.display(),
                 replaced,
-                self.unrestorable_note(ctx, &path).unwrap_or("")
+                self.unrestorable_note(ctx, &path).unwrap_or(""),
+                if warning.is_empty() { String::new() } else { format!("\n{warning}") }
             ),
             "diff": edit_diff.diff,
             "additions": edit_diff.additions,
             "deletions": edit_diff.deletions,
             "first_changed_line": edit_diff.first_changed_line,
             "binary": edit_diff.binary,
-        }))
+        });
+        if !preflight.notices.is_empty() {
+            payload["workspace_notice"] = Value::String(warning);
+            payload["conflicts"] = serde_json::to_value(&preflight.notices)
+                .unwrap_or_else(|_| Value::Array(Vec::new()));
+        }
+        Ok(payload)
     }
 }
 

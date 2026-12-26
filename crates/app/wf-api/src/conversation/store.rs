@@ -253,8 +253,66 @@ pub async fn create_session(
     directory: Option<String>,
     allowed_tools: Option<Vec<String>>,
 ) -> ApiResult<ConversationTree> {
+    create_session_with_workspace(
+        ctx,
+        profile_id,
+        directory,
+        allowed_tools,
+        wf_types::workspace_collaboration::SessionWorkspaceMode::Shared,
+    )
+    .await
+}
+
+/// Create a session with an explicit workspace policy. `Worktree` creates a
+/// detached Git worktree outside the source workspace and binds the session to
+/// it; failure returns a conflict/validation error without saving records.
+pub async fn create_session_with_workspace(
+    ctx: &ApiContext,
+    profile_id: Option<String>,
+    directory: Option<String>,
+    allowed_tools: Option<Vec<String>>,
+    workspace_mode: wf_types::workspace_collaboration::SessionWorkspaceMode,
+) -> ApiResult<ConversationTree> {
     let session_id = wf_common::generate_id();
     let now = wf_common::now();
+    let mut effective_directory = directory;
+    let mut binding = None;
+    if workspace_mode == wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree {
+        let source = effective_directory
+            .clone()
+            .or_else(|| {
+                ctx.file_checkpoint_manager()
+                    .and_then(|manager| manager.workspace_root())
+                    .map(|root| root.to_string_lossy().into_owned())
+            })
+            .ok_or_else(|| {
+                ApiError::Validation(
+                    "worktree isolation requires a workspace directory; none was resolved"
+                        .to_string(),
+                )
+            })?;
+        let management_root = ctx
+            .workspace_collaboration_config()
+            .worktree_root
+            .map(std::path::PathBuf::from);
+        let source_clone = source.clone();
+        let session_clone = session_id.clone();
+        let created = tokio::task::spawn_blocking(move || {
+            wf_checkpoint::create_session_worktree(
+                std::path::Path::new(&source_clone),
+                management_root.as_deref(),
+                &session_clone,
+                now,
+            )
+        })
+        .await
+        .map_err(|error| ApiError::Conflict(format!("worktree creation task failed: {error}")))?
+        .map_err(|error| {
+            ApiError::Conflict(format!("failed to create session worktree: {error}"))
+        })?;
+        effective_directory = created.worktree_path.clone();
+        binding = Some(created);
+    }
     let tree = ConversationTree::new_session(
         wf_common::generate_id(),
         session_id.clone(),
@@ -262,14 +320,24 @@ pub async fn create_session(
         now,
     );
     save_tree(ctx, &tree).await?;
-    record_session(
+    if let Err(error) = record_session_with_binding(
         ctx,
         &session_id,
         profile_id.as_deref(),
-        directory,
+        effective_directory.clone(),
         allowed_tools,
+        binding.clone(),
     )
-    .await?;
+    .await
+    {
+        if let Some(binding) = binding.clone() {
+            let _ = tokio::task::spawn_blocking(move || {
+                wf_checkpoint::cleanup_worktree(&binding, true)
+            })
+            .await;
+        }
+        return Err(error);
+    }
     pin_session_shape(ctx, &session_id, SessionShape::Tree).await?;
     Ok(tree)
 }
@@ -283,8 +351,20 @@ pub async fn record_session(
     directory: Option<String>,
     allowed_tools: Option<Vec<String>>,
 ) -> ApiResult<()> {
+    record_session_with_binding(ctx, session_id, profile_id, directory, allowed_tools, None).await
+}
+
+pub async fn record_session_with_binding(
+    ctx: &ApiContext,
+    session_id: &str,
+    profile_id: Option<&str>,
+    directory: Option<String>,
+    allowed_tools: Option<Vec<String>>,
+    binding: Option<wf_types::workspace_collaboration::SessionWorkspaceBinding>,
+) -> ApiResult<()> {
     use wf_storage::adapter::base::BaseStorageAdapter;
     use wf_types::agent_execution::AgentRuntimeConfig;
+    use wf_types::workspace_collaboration::SessionWorkspaceMode;
     use wf_types::{AgentExecution, ExecutionStatus, Id};
 
     let existing = ctx
@@ -294,6 +374,43 @@ pub async fn record_session(
         .await
         .ok()
         .flatten();
+    let existing_binding = existing
+        .as_ref()
+        .and_then(|record| record.context.as_ref())
+        .and_then(|context| context.workspace_binding.clone());
+    if let (Some(existing_binding), Some(incoming)) =
+        (existing_binding.as_ref(), directory.as_deref())
+    {
+        if existing_binding.mode == SessionWorkspaceMode::Worktree && binding.is_none() {
+            if let Some(worktree_path) = existing_binding.worktree_path.as_deref() {
+                if wf_checkpoint::normalize_workspace_root(std::path::Path::new(incoming))
+                    != wf_checkpoint::normalize_workspace_root(std::path::Path::new(worktree_path))
+                {
+                    return Err(ApiError::Conflict(format!(
+                        "session '{session_id}' is worktree-isolated at {worktree_path}; its directory cannot be changed without explicitly detaching the worktree"
+                    )));
+                }
+            }
+        }
+    }
+    let effective_binding = binding.or(existing_binding);
+    if let Some(effective_binding) = effective_binding.as_ref() {
+        if effective_binding.mode == SessionWorkspaceMode::Worktree {
+            if let Some(worktree_path) = effective_binding.worktree_path.as_deref() {
+                if let Some(incoming) = directory.as_deref() {
+                    if wf_checkpoint::normalize_workspace_root(std::path::Path::new(incoming))
+                        != wf_checkpoint::normalize_workspace_root(std::path::Path::new(
+                            worktree_path,
+                        ))
+                    {
+                        return Err(ApiError::Conflict(format!(
+                            "session '{session_id}' is worktree-isolated; directory changes must go through an explicit worktree detach"
+                        )));
+                    }
+                }
+            }
+        }
+    }
     // A later turn may omit the profile (the tree keeps it), so the record
     // keeps the profile it already had instead of losing it.
     let profile_id = profile_id.map(str::to_string).or_else(|| {
@@ -310,6 +427,9 @@ pub async fn record_session(
         .unwrap_or_default();
     if let Some(tools) = allowed_tools {
         base_context.available_tools = Some(tools);
+    }
+    if let Some(binding) = effective_binding.clone() {
+        base_context.workspace_binding = Some(binding);
     }
     let record = AgentExecution {
         id: Id::from(session_id.to_string()),
@@ -345,7 +465,15 @@ pub async fn record_session(
         .agent_execution
         .save(&record)
         .await
-        .map_err(ApiError::from)
+        .map_err(ApiError::from)?;
+    let session_directory = record.directory.clone();
+    crate::workspace::register_chat_session(
+        ctx,
+        session_id,
+        session_directory.as_deref(),
+        effective_binding.as_ref(),
+    );
+    Ok(())
 }
 
 /// Update only the status of the session record, leaving its profile and

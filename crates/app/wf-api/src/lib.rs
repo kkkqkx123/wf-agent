@@ -34,6 +34,7 @@ pub mod title;
 pub mod trigger;
 pub mod web;
 pub mod workflow;
+pub mod workspace;
 
 // Managed-backend lifecycle surface, re-exported so transport-layer
 // consumers (health view, release delegation callers) do not need a

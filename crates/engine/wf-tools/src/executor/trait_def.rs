@@ -50,6 +50,10 @@ pub struct ToolExecutionContext {
     /// tracker so plain contexts stay untainted. Sensitive reads record
     /// labels (and canary content) here after execution.
     pub taint: std::sync::Arc<crate::approval::TaintTracker>,
+    /// Workspace collaboration coordinator injected by a host that enables
+    /// multi-session conflict notices and command resource locks. `None`
+    /// keeps plain single-session tool behavior.
+    pub workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
 }
 
 impl std::fmt::Debug for ToolExecutionContext {
@@ -68,6 +72,10 @@ impl std::fmt::Debug for ToolExecutionContext {
                 &self.acp_permission_decider.is_some(),
             )
             .field("taint_labels", &self.taint.label_count())
+            .field(
+                "workspace_coordinator",
+                &self.workspace_coordinator.is_some(),
+            )
             .finish()
     }
 }
@@ -85,7 +93,18 @@ impl ToolExecutionContext {
             cancellation: None,
             acp_permission_decider: None,
             taint: std::sync::Arc::new(crate::approval::TaintTracker::new()),
+            workspace_coordinator: None,
         }
+    }
+
+    /// Attach the workspace collaboration coordinator. `None` keeps plain
+    /// single-session behavior.
+    pub fn with_workspace_coordinator(
+        mut self,
+        coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
+    ) -> Self {
+        self.workspace_coordinator = coordinator;
+        self
     }
 
     /// Inject the execution's shared taint tracker. Plain `new` contexts

@@ -667,7 +667,15 @@ async fn generate_readonly_answer(
         wf_tools::executor::trait_def::ToolExecutionContext::new(turn_id.to_string())
             .with_cancellation(Some(cancel.clone()))
             .with_acp_permission_decider(decider);
+    let mut workspace_coordinator = None;
     if let Ok(Some(directory)) = store::session_directory(ctx, session_id).await {
+        let directory_path = std::path::PathBuf::from(&directory);
+        if let Some(coordinator) = ctx.coordinator_for_directory(&directory_path) {
+            coordinator.ensure_session(session_id, None, Some(&directory_path));
+            coordinator.register_execution(session_id, turn_id, None);
+            tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
+            workspace_coordinator = Some(coordinator);
+        }
         let scope = wf_types::config::file_scope::ResolvedFileScope {
             enabled: true,
             read_prefixes: vec![directory.clone()],
@@ -687,6 +695,10 @@ async fn generate_readonly_answer(
                 tool_ctx = tool_ctx.with_checkpoint_session(Some(session));
             }
         }
+    } else if let Some(coordinator) = ctx.workspace_coordinator() {
+        coordinator.register_execution(session_id, turn_id, None);
+        tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
+        workspace_coordinator = Some(coordinator.clone());
     }
 
     let outcome = match wf_chat::generate_readonly_turn(
@@ -702,8 +714,16 @@ async fn generate_readonly_answer(
     .await
     {
         Ok(outcome) => outcome,
-        Err(error) => return GeneratedAnswer::failed(error.to_string()),
+        Err(error) => {
+            if let Some(coordinator) = &workspace_coordinator {
+                coordinator.clear_execution(turn_id);
+            }
+            return GeneratedAnswer::failed(error.to_string());
+        }
     };
+    if let Some(coordinator) = &workspace_coordinator {
+        coordinator.clear_execution(turn_id);
+    }
 
     if cancel.is_cancelled() {
         let mut interrupted = GeneratedAnswer::interrupted();

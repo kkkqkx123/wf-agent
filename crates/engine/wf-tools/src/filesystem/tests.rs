@@ -1099,3 +1099,115 @@ fn untracked_write_prefix_allows_write_with_unrestorable_note() {
     assert!(target.exists());
     assert!(output.as_str().unwrap().contains("cannot be restored"));
 }
+
+fn collab_ctx(
+    coord: &wf_checkpoint::WorkspaceCoordinator,
+    execution: &str,
+    session: &str,
+) -> ToolExecutionContext {
+    coord.register_session(
+        session,
+        Some(format!("session-{session}")),
+        Some(coord.workspace_root()),
+        wf_types::workspace_collaboration::SessionWorkspaceMode::Shared,
+        None,
+    );
+    coord.register_execution(session, execution, None);
+    ToolExecutionContext::new(execution.to_string()).with_workspace_coordinator(Some(coord.clone()))
+}
+
+#[test]
+fn write_file_notifies_when_another_session_changed_the_file() {
+    let workspace = tempfile::tempdir().unwrap();
+    let coord = wf_checkpoint::WorkspaceCoordinator::isolated(
+        workspace.path(),
+        wf_types::workspace_collaboration::WorkspaceCollaborationConfig {
+            file_conflict_mode: wf_types::workspace_collaboration::FileConflictMode::Notify,
+            ..Default::default()
+        },
+    );
+    let handlers = FsToolHandlers::new(FsToolConfig {
+        workspace_dir: Some(workspace.path().to_path_buf()),
+        enable_ignore: false,
+        ..Default::default()
+    });
+    let ctx1 = collab_ctx(&coord, "exec-a", "session-a");
+    let ctx2 = collab_ctx(&coord, "exec-b", "session-b");
+    let target = workspace.path().join("shared.txt");
+    std::fs::write(&target, "base\n").unwrap();
+
+    handlers
+        .read_file(&serde_json::json!({ "path": "shared.txt" }), &ctx1)
+        .unwrap();
+    handlers
+        .write_file(
+            &serde_json::json!({ "path": "shared.txt", "content": "beta\n" }),
+            &ctx2,
+        )
+        .unwrap();
+
+    let output = handlers
+        .write_file(
+            &serde_json::json!({ "path": "shared.txt", "content": "alpha\n" }),
+            &ctx1,
+        )
+        .unwrap();
+    let text = output.as_str().unwrap();
+    assert!(text.contains("Successfully wrote"), "{text}");
+    assert!(text.contains("Workspace notice"), "{text}");
+    assert!(text.contains("session-b"), "{text}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "alpha\n");
+}
+
+#[test]
+fn require_ack_blocks_write_until_force_is_passed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let coord = wf_checkpoint::WorkspaceCoordinator::isolated(
+        workspace.path(),
+        wf_types::workspace_collaboration::WorkspaceCollaborationConfig {
+            file_conflict_mode: wf_types::workspace_collaboration::FileConflictMode::RequireAck,
+            ..Default::default()
+        },
+    );
+    let handlers = FsToolHandlers::new(FsToolConfig {
+        workspace_dir: Some(workspace.path().to_path_buf()),
+        enable_ignore: false,
+        ..Default::default()
+    });
+    let ctx1 = collab_ctx(&coord, "exec-a", "session-a");
+    let ctx2 = collab_ctx(&coord, "exec-b", "session-b");
+    let target = workspace.path().join("shared.txt");
+    std::fs::write(&target, "base\n").unwrap();
+
+    handlers
+        .read_file(&serde_json::json!({ "path": "shared.txt" }), &ctx1)
+        .unwrap();
+    handlers
+        .write_file(
+            &serde_json::json!({ "path": "shared.txt", "content": "beta\n" }),
+            &ctx2,
+        )
+        .unwrap();
+
+    let blocked = handlers
+        .write_file(
+            &serde_json::json!({ "path": "shared.txt", "content": "alpha\n" }),
+            &ctx1,
+        )
+        .expect_err("require_ack must reject conflicting write");
+    assert!(blocked.to_string().contains("write blocked"), "{blocked}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "beta\n");
+
+    handlers
+        .write_file(
+            &serde_json::json!({
+                "path": "shared.txt",
+                "content": "alpha\n",
+                "force": true
+            }),
+            &ctx1,
+        )
+        .expect("explicit force acknowledges the conflict");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "alpha\n");
+    assert!(!coord.recent_conflicts(10).is_empty());
+}

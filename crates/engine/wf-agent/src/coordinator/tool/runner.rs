@@ -212,6 +212,19 @@ pub(crate) async fn run_tool(
                 ctx.approval_options.clone(),
                 ctx.approval_handler.clone(),
             ));
+        if let Some(cp_sess) = &ctx.checkpoint_session {
+            if let Some(root) = cp_sess.workspace_root() {
+                if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
+                    let execution_id = entity_id.to_string();
+                    let parent = ctx
+                        .parent_link
+                        .as_ref()
+                        .map(|link| link.execution_id.to_string());
+                    coordinator.register_execution_fallback(&execution_id, parent.as_deref());
+                    tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
+                }
+            }
+        }
         tool_ctx
     };
     let options = ToolExecutionOptions {

@@ -57,6 +57,7 @@ notify.workspace = true
 
 [dev-dependencies]
 wf-llm = { version = "0.1.0", path = "../../infra/wf-llm", features = ["mock"] }
+tempfile.workspace = true
 
 [features]
 default = []

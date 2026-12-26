@@ -255,6 +255,20 @@ pub enum EventType {
     /// `count`. Observable only: the Problems panel reads the snapshot
     /// over REST on first paint and after a dropped push.
     LspDiagnosticsChanged,
+    /// A file write observed that another session, human editor or external
+    /// process changed the target after this execution's observation. Metadata
+    /// carries the structured conflict notice (never file content).
+    WorkspaceFileConflict,
+    /// A command resource lock changed state (waiting/acquired/released/
+    /// timed_out/cancelled). Metadata carries workspace, action, resources,
+    /// holder session/execution and wait duration.
+    WorkspaceLockChanged,
+    /// A workspace session registered, updated or left. Metadata carries the
+    /// session info (id, title, mode, active state, workspace root).
+    WorkspaceSessionChanged,
+    /// A tracked file change advanced the workspace change epoch. Metadata
+    /// carries workspace root, epoch and the change summary.
+    WorkspaceChangeRecorded,
 }
 
 impl EventType {
@@ -422,6 +436,10 @@ impl EventType {
             EventType::LspServerStarted => "LSP_SERVER_STARTED",
             EventType::LspServerExited => "LSP_SERVER_EXITED",
             EventType::LspDiagnosticsChanged => "LSP_DIAGNOSTICS_CHANGED",
+            EventType::WorkspaceFileConflict => "WORKSPACE_FILE_CONFLICT",
+            EventType::WorkspaceLockChanged => "WORKSPACE_LOCK_CHANGED",
+            EventType::WorkspaceSessionChanged => "WORKSPACE_SESSION_CHANGED",
+            EventType::WorkspaceChangeRecorded => "WORKSPACE_CHANGE_RECORDED",
         }
     }
 }
@@ -493,6 +511,9 @@ impl EventType {
             | EventType::CheckpointReviewSubmitted
             | EventType::CheckpointApprovalResolved
             | EventType::CheckpointMergeConflicted
+            | EventType::WorkspaceFileConflict
+            | EventType::WorkspaceLockChanged
+            | EventType::WorkspaceSessionChanged
             | EventType::TriggeredSubgraphStarted
             | EventType::TriggeredSubgraphCompleted
             | EventType::TriggeredSubgraphFailed

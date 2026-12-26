@@ -74,6 +74,7 @@ impl StatefulInstance for ShellKillInstance {
         let _suspended = self.checkpoint.suspend_forwarder();
         let killed = self.store.kill_with(session_id, graceful)?;
         if killed {
+            crate::workspace::release_background_lock(session_id);
             wf_shell::engine::background_task_registry().cancel(session_id);
             if degraded {
                 tracing::warn!(

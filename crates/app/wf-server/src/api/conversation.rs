@@ -32,6 +32,15 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/chat/sessions/{id}/path", get(handle_path))
         .route("/chat/sessions/{id}/dirty", get(handle_dirty))
         .route("/chat/sessions/{id}/stream", get(handle_stream))
+        .route("/chat/sessions/{id}/worktree", get(handle_session_worktree))
+        .route(
+            "/chat/sessions/{id}/worktree/cleanup",
+            post(handle_cleanup_worktree),
+        )
+        .route(
+            "/chat/sessions/{id}/worktree/promote",
+            post(handle_promote_worktree),
+        )
         .route("/chat/sessions/{id}/grafts", get(handle_grafts))
         .route("/chat/sessions/{id}/turns", post(handle_submit_turn))
         .route(
@@ -132,6 +141,19 @@ pub(crate) struct CreateBody {
     /// the plain streaming path.
     #[serde(default)]
     allowed_tools: Option<Vec<String>>,
+    /// Workspace policy for the new session: `shared` (default) or `worktree`
+    /// (detached Git worktree outside the source workspace).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    workspace_mode: Option<wf_types::workspace_collaboration::SessionWorkspaceMode>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct WorktreeCleanupBody {
+    /// Force removal even when the worktree has uncommitted or unpromoted
+    /// changes. Defaults to false, which reports the retained path.
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -297,11 +319,12 @@ async fn handle_create_session(
     Extension(scope): Extension<Option<DirectoryScope>>,
     Json(body): Json<CreateBody>,
 ) -> Response {
-    match wf_api::conversation::create_session(
+    match wf_api::conversation::create_session_with_workspace(
         &state.ctx,
         body.profile_id,
         scope_dir(&scope).map(|dir| dir.to_string_lossy().into_owned()),
         body.allowed_tools,
+        body.workspace_mode.unwrap_or_default(),
     )
     .await
     {
@@ -311,6 +334,86 @@ async fn handle_create_session(
             "version": tree.version,
         }))
         .into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/chat/sessions/{id}/worktree",
+    tag = "chat",
+    params(SessionPath),
+    responses(
+        (status = 200, description = "Worktree binding and live diff summary", body = serde_json::Value),
+        (status = 400, description = "Session is not worktree-isolated", body = crate::envelope::ErrorResponse),
+        (status = 404, description = "Session not found", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+async fn handle_session_worktree(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<SessionPath>,
+) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
+    match wf_api::workspace::worktree_info(&state.ctx, &path.id).await {
+        Ok(info) => ok(info).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat/sessions/{id}/worktree/cleanup",
+    tag = "chat",
+    params(SessionPath),
+    request_body = WorktreeCleanupBody,
+    responses(
+        (status = 200, description = "Worktree cleanup outcome", body = serde_json::Value),
+        (status = 400, description = "Session is not worktree-isolated", body = crate::envelope::ErrorResponse),
+        (status = 409, description = "Worktree operation failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+async fn handle_cleanup_worktree(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<SessionPath>,
+    Json(body): Json<WorktreeCleanupBody>,
+) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
+    match wf_api::workspace::cleanup_session_worktree(&state.ctx, &path.id, body.force).await {
+        Ok(outcome) => ok(outcome).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat/sessions/{id}/worktree/promote",
+    tag = "chat",
+    params(SessionPath),
+    responses(
+        (status = 200, description = "Worktree patch promotion outcome", body = serde_json::Value),
+        (status = 400, description = "Session is not worktree-isolated", body = crate::envelope::ErrorResponse),
+        (status = 409, description = "Patch conflicts or promotion failed", body = crate::envelope::ErrorResponse),
+    ),
+    security(("api_key" = []))
+)]
+async fn handle_promote_worktree(
+    State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    Path(path): Path<SessionPath>,
+) -> Response {
+    if let Some(response) = guard_session(&state, &scope, &path.id).await {
+        return response;
+    }
+    match wf_api::workspace::promote_session_worktree(&state.ctx, &path.id).await {
+        Ok(outcome) => ok(outcome).into_response(),
         Err(error) => error_response(error),
     }
 }
@@ -1088,6 +1191,10 @@ fn frame_of(event: &BaseEvent) -> (&'static str, String) {
             "completed" | "done" => "step.completed",
             _ => "step.stopped",
         },
+        EventType::WorkspaceFileConflict => "workspace.conflict",
+        EventType::WorkspaceLockChanged => "workspace.lock",
+        EventType::WorkspaceSessionChanged => "workspace.session",
+        EventType::WorkspaceChangeRecorded => "workspace.change",
         _ => "session.event",
     };
     let payload = serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string());

@@ -18,6 +18,7 @@ pub mod todo;
 pub mod tool_description;
 pub mod user_config;
 pub mod validation;
+pub mod workspace_collaboration;
 
 pub mod agent;
 pub mod agent_execution;

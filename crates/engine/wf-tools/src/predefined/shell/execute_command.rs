@@ -21,6 +21,8 @@ pub static EXECUTE_COMMAND: ToolDefinition = ToolDefinition {
         ToolParameter { name: "timeout", r#type: "number", required: false, description: "Timeout in seconds (default 300)", default_json: Some("300"), constraints: None },
         ToolParameter { name: "cwd", r#type: "string", required: false, description: "Working directory for the command", default_json: None, constraints: None },
         ToolParameter { name: "input", r#type: "string", required: false, description: "Input written once to stdin after start (a trailing newline is appended, then stdin is closed)", default_json: None, constraints: None },
+        ToolParameter { name: "lock_resources", r#type: "array", required: false, description: "Explicit workspace lock resource names to acquire for the command (overrides automatic build/check resource mapping); omit to use configured mapping", default_json: None, constraints: None },
+        ToolParameter { name: "lock_wait_timeout_ms", r#type: "integer", required: false, description: "Maximum time in milliseconds to wait for requested workspace locks before failing with resource busy (default from workspace configuration)", default_json: None, constraints: None },
     ],
     tips: Some(&["Prefer relative paths anchored at the working directory", "Avoid interactive commands"]),
     examples: Some(&[

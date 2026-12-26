@@ -204,6 +204,10 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
         T::DefinitionLockChanged => FeedImpact::of(vec![ScreenKind::EditSessions], false),
+        T::WorkspaceFileConflict => {
+            FeedImpact::of(vec![ScreenKind::Conflicts, ScreenKind::Dashboard], false)
+        }
+        T::WorkspaceLockChanged => FeedImpact::of(vec![ScreenKind::Dashboard], false),
         _ => FeedImpact::empty(),
     }
 }

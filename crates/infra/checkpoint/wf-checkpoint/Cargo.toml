@@ -12,7 +12,9 @@ serde_json.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
+fs4.workspace = true
 async-trait.workspace = true
 
 dashmap = { workspace = true }

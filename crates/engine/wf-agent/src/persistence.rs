@@ -119,6 +119,7 @@ pub async fn build_agent_execution(entity: &AgentLoopEntity) -> AgentExecution {
             }),
             // An agent loop is not a chat session, so no chat shape is pinned.
             session_shape: None,
+            workspace_binding: None,
         }),
 
         rerun_of: None,

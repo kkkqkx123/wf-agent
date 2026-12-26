@@ -573,3 +573,131 @@ async fn before_chat_turn_veto_rejects_the_turn_before_any_write() {
         .expect("tree exists");
     assert!(tree.nodes.is_empty(), "no turn node was written");
 }
+
+fn init_git_repo() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .expect("git is available");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "test@example.com"]);
+    run(&["config", "user.name", "Test User"]);
+    std::fs::write(repo.path().join("file.txt"), "base\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-q", "-m", "init"]);
+    repo
+}
+
+#[tokio::test]
+async fn worktree_session_binds_effective_directory_and_guards_changes() {
+    let repo = init_git_repo();
+    let ctx = make_ctx(&[]);
+    let tree = create_session_with_workspace(
+        &ctx,
+        Some("mock".to_string()),
+        Some(repo.path().to_string_lossy().into_owned()),
+        None,
+        wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree,
+    )
+    .await
+    .expect("worktree session created");
+    let session_id = tree.session_id;
+    let binding = crate::workspace::session_workspace_binding(&ctx, &session_id)
+        .await
+        .unwrap()
+        .expect("binding persisted");
+    assert_eq!(
+        binding.mode,
+        wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree
+    );
+    let worktree = binding.worktree_path.clone().expect("worktree path");
+    assert_ne!(worktree, repo.path().to_string_lossy());
+    assert!(std::path::Path::new(&worktree).join("file.txt").exists());
+    let record = {
+        use wf_storage::adapter::base::BaseStorageAdapter;
+        ctx.storage
+            .agent_execution
+            .load(&session_id)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(record.directory.as_deref(), Some(worktree.as_str()));
+
+    let info = crate::workspace::worktree_info(&ctx, &session_id)
+        .await
+        .expect("worktree status available");
+    assert_eq!(info.summary.files.len(), 0);
+
+    // A plain directory switch on an isolated session is rejected.
+    let switch = store::record_session_with_binding(
+        &ctx,
+        &session_id,
+        Some("mock"),
+        Some(repo.path().to_string_lossy().into_owned()),
+        None,
+        None,
+    )
+    .await;
+    assert!(matches!(switch, Err(ApiError::Conflict(_))));
+
+    // Explicit cleanup removes a clean worktree; deletion then succeeds.
+    let outcome = crate::workspace::cleanup_session_worktree(&ctx, &session_id, false)
+        .await
+        .expect("cleanup runs");
+    assert!(matches!(
+        outcome,
+        wf_checkpoint::WorktreeCleanupOutcome::Removed { .. }
+    ));
+    delete_session(&ctx, &session_id)
+        .await
+        .expect("session deletion after cleanup");
+}
+
+#[tokio::test]
+async fn worktree_session_delete_retains_dirty_worktree_until_explicit_cleanup() {
+    let repo = init_git_repo();
+    let ctx = make_ctx(&[]);
+    let tree = create_session_with_workspace(
+        &ctx,
+        Some("mock".to_string()),
+        Some(repo.path().to_string_lossy().into_owned()),
+        None,
+        wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree,
+    )
+    .await
+    .expect("worktree session created");
+    let session_id = tree.session_id;
+    let binding = crate::workspace::session_workspace_binding(&ctx, &session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = std::path::PathBuf::from(binding.worktree_path.clone().unwrap());
+    std::fs::write(worktree.join("file.txt"), "dirty\n").unwrap();
+
+    let delete = delete_session(&ctx, &session_id).await;
+    assert!(matches!(delete, Err(ApiError::Conflict(_))));
+    assert!(worktree.exists(), "dirty worktree must be retained");
+
+    let forced = crate::workspace::cleanup_session_worktree(&ctx, &session_id, true)
+        .await
+        .expect("forced cleanup");
+    assert!(matches!(
+        forced,
+        wf_checkpoint::WorktreeCleanupOutcome::Removed { .. }
+    ));
+    delete_session(&ctx, &session_id)
+        .await
+        .expect("deletion succeeds after cleanup");
+}

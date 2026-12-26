@@ -127,6 +127,8 @@ pub fn api_router_with_dirs_and_backends(
         .merge(api::chat::routes())
         // conversation branch tree (sessions that can be re-aimed)
         .merge(api::conversation::routes())
+        // workspace collaboration queries (sessions, locks, conflicts)
+        .merge(api::workspace::routes())
         // cli snapshot (data-only plugin CLI projection for shells)
         .merge(api::cli::routes())
         // screen-only recap reads (chat sessions + agent loops share the face)

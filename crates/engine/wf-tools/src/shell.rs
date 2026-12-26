@@ -382,6 +382,8 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
                 scope_mode,
             )?;
 
+            let lock_guard =
+                crate::workspace::acquire_command_locks(&ctx, &parameters, &command).await?;
             let input = parameters.get("input").and_then(|v| v.as_str());
 
             let execution_id = ctx.execution_id.to_string();
@@ -542,6 +544,17 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
                 }
             }
 
+            if let Some(guard) = lock_guard {
+                let finish = guard.finish();
+                let notice = crate::workspace::lock_finish_notice(&finish);
+                if !notice.is_empty() {
+                    content.push_str(&format!("\n{notice}"));
+                    result["workspace_notice"] = Value::String(notice);
+                    result["stale_changes"] =
+                        crate::workspace::stale_changes_json(&finish.stale_changes);
+                }
+            }
+
             Ok(serde_json::json!({
                 "content": content,
                 "details": result,
@@ -612,6 +625,168 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("rejected by shell policy"));
+    }
+
+    fn workspace_ctx(
+        coord: &wf_checkpoint::WorkspaceCoordinator,
+        execution: &str,
+        session: &str,
+    ) -> ToolExecutionContext {
+        coord.register_session(
+            session,
+            Some(format!("title-{session}")),
+            Some(coord.workspace_root()),
+            wf_types::workspace_collaboration::SessionWorkspaceMode::Shared,
+            None,
+        );
+        coord.register_execution(session, execution, None);
+        ToolExecutionContext::new(execution.to_string())
+            .with_workspace_coordinator(Some(coord.clone()))
+    }
+
+    #[tokio::test]
+    async fn shell_command_lock_reports_busy_holder_and_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = wf_checkpoint::WorkspaceCoordinator::isolated(
+            dir.path(),
+            wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
+        );
+        let holder = coord
+            .acquire_resources_blocking(wf_checkpoint::ResourceLockRequest::new(
+                "exec-holder",
+                "session-holder",
+                vec!["test".to_string()],
+                "cargo test",
+                200,
+            ))
+            .unwrap();
+        let config = ShellToolConfig {
+            workspace_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let handler = execute_command_handler(config);
+        let ctx = workspace_ctx(&coord, "exec-waiter", "session-waiter");
+        let error = handler(
+            serde_json::json!({
+                "command": "echo should-not-run",
+                "lock_resources": ["test"],
+                "lock_wait_timeout_ms": 30
+            }),
+            ctx,
+        )
+        .await
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("resource busy"),
+            "unexpected error: {message}"
+        );
+        assert!(message.contains("session-holder"));
+        drop(holder);
+    }
+
+    #[tokio::test]
+    async fn shell_command_lock_serializes_parallel_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = wf_checkpoint::WorkspaceCoordinator::isolated(
+            dir.path(),
+            wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
+        );
+        let holder = coord
+            .acquire_resources_blocking(wf_checkpoint::ResourceLockRequest::new(
+                "exec-holder",
+                "session-holder",
+                vec!["node.build".to_string()],
+                "npm run build",
+                200,
+            ))
+            .unwrap();
+        let config = ShellToolConfig {
+            workspace_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let handler = execute_command_handler(config);
+        let ctx = workspace_ctx(&coord, "exec-waiter", "session-waiter");
+        let mut task = tokio::spawn(async move {
+            handler(
+                serde_json::json!({
+                    "command": "echo locked-echo",
+                    "lock_resources": ["node.build"],
+                    "lock_wait_timeout_ms": 2000
+                }),
+                ctx,
+            )
+            .await
+        });
+        // While the resource is held the waiting command must not finish.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(60), &mut task)
+                .await
+                .is_err()
+        );
+        drop(holder);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), task)
+            .await
+            .expect("waiter should acquire after release")
+            .unwrap()
+            .unwrap();
+        assert!(result["content"].as_str().unwrap().contains("locked-echo"));
+    }
+
+    #[tokio::test]
+    async fn shell_command_lock_reports_stale_inputs_changed_during_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = wf_checkpoint::WorkspaceCoordinator::isolated(
+            dir.path(),
+            wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
+        );
+        coord.register_session(
+            "other-session",
+            None,
+            Some(dir.path()),
+            wf_types::workspace_collaboration::SessionWorkspaceMode::Shared,
+            None,
+        );
+        coord.register_execution("other-session", "other-exec", None);
+        let config = ShellToolConfig {
+            workspace_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let handler = execute_command_handler(config);
+        let ctx = workspace_ctx(&coord, "exec-build", "session-build");
+        let writer_coord = coord.clone();
+        let root = dir.path().to_path_buf();
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let file = root.join("input.cpp");
+            std::fs::write(&file, "updated\n").unwrap();
+            writer_coord.record_write(
+                "other-exec",
+                &file,
+                &wf_checkpoint::sha256_hex(b"updated\n"),
+                "write_file",
+            );
+        });
+        let result = handler(
+            serde_json::json!({
+                "command": "sleep 0.08",
+                "lock_resources": ["cpp.build"],
+                "lock_wait_timeout_ms": 2000
+            }),
+            ctx,
+        )
+        .await
+        .unwrap();
+        writer.await.unwrap();
+        let content = result["content"].as_str().unwrap();
+        assert!(
+            content.contains("may be stale"),
+            "missing stale notice: {content}"
+        );
+        assert!(result["details"]["workspace_notice"].is_string());
+        assert!(result["details"]["stale_changes"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()));
     }
 
     #[test]

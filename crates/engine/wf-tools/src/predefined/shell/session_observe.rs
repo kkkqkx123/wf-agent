@@ -185,8 +185,12 @@ impl SessionLifecycleSink for SessionLifecycleForwarder {
             }
             SessionLifecycleKind::Terminated => {
                 wf_shell::engine::background_task_registry().cancel(&event.session_id);
+                crate::workspace::release_background_lock(&event.session_id);
             }
             SessionLifecycleKind::Started { .. } => {}
+        }
+        if matches!(event.kind, SessionLifecycleKind::CommandCompleted { .. }) {
+            crate::workspace::release_background_lock(&event.session_id);
         }
         match &event.kind {
             // Session-creation baselines are owned by the tool-level

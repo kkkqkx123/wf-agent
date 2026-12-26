@@ -128,6 +128,12 @@ pub struct ApiContext {
     /// capture workspace changes when it is attached. `None` keeps file
     /// checkpointing disabled.
     file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
+    /// Workspace collaboration coordinator shared with tools and session APIs.
+    /// `None` keeps plain single-session behavior.
+    workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
+    /// Workspace collaboration configuration (conflict mode, lock budgets,
+    /// command resource rules, worktree management root).
+    workspace_collaboration: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
     /// Host-default tool approval configuration (infrastructure config).
     /// When enabled with no caller-supplied handler, executions launched
     /// through this context route every tool call through the persisted
@@ -357,6 +363,9 @@ impl ApiContext {
             hook_handler_registry: None,
             signal_bus: None,
             file_checkpoint_manager: None,
+            workspace_coordinator: None,
+            workspace_collaboration:
+                wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
             tool_approval: None,
             prompt_update: None,
             prompt_update_deferrals: Arc::new(PromptUpdateDeferrals::default()),
@@ -581,6 +590,7 @@ impl ApiContext {
             });
         }));
         self.file_checkpoint_manager = Some(manager);
+        self.ensure_workspace_coordinator();
         self.handlers = self.build_default_handlers();
         self
     }
@@ -588,6 +598,127 @@ impl ApiContext {
     /// The attached file checkpoint manager, if any.
     pub fn file_checkpoint_manager(&self) -> Option<&wf_checkpoint::FileCheckpointManager> {
         self.file_checkpoint_manager.as_ref()
+    }
+
+    /// Inject workspace collaboration configuration. When a file checkpoint
+    /// manager is attached the workspace coordinator is created or updated
+    /// immediately.
+    pub fn with_workspace_collaboration(
+        mut self,
+        config: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
+    ) -> Self {
+        self.workspace_collaboration = config;
+        self.ensure_workspace_coordinator();
+        self
+    }
+
+    /// Attach an explicit workspace coordinator (used by the runtime and
+    /// tests). The coordinator's events are bridged onto the shared event bus
+    /// when a Tokio runtime is available.
+    pub fn with_workspace_coordinator(
+        mut self,
+        coordinator: wf_checkpoint::WorkspaceCoordinator,
+    ) -> Self {
+        if self.workspace_coordinator.as_ref() == Some(&coordinator) {
+            return self;
+        }
+        if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+            coordinator.attach_checkpoint_manager(manager.clone());
+        }
+        self.install_workspace_coordinator(coordinator);
+        self
+    }
+
+    /// The workspace coordinator attached to this context, if any.
+    pub fn workspace_coordinator(&self) -> Option<&wf_checkpoint::WorkspaceCoordinator> {
+        self.workspace_coordinator.as_ref()
+    }
+
+    /// Effective workspace collaboration configuration.
+    pub fn workspace_collaboration_config(
+        &self,
+    ) -> wf_types::workspace_collaboration::WorkspaceCollaborationConfig {
+        self.workspace_collaboration.clone()
+    }
+
+    /// Resolve the coordinator for an effective session workspace directory.
+    /// The primary coordinator covers the host workspace; worktree sessions
+    /// get their own coordinator rooted at the worktree so isolation holds.
+    pub fn coordinator_for_directory(
+        &self,
+        directory: &std::path::Path,
+    ) -> Option<wf_checkpoint::WorkspaceCoordinator> {
+        let normalized = wf_checkpoint::normalize_workspace_root(directory);
+        if let Some(primary) = self.workspace_coordinator.as_ref() {
+            let primary_root = wf_checkpoint::normalize_workspace_root(primary.workspace_root());
+            if normalized == primary_root || normalized.starts_with(&primary_root) {
+                return Some(primary.clone());
+            }
+            return Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
+                &normalized,
+                self.workspace_collaboration.clone(),
+            ));
+        }
+        if !self.workspace_collaboration.enabled {
+            return None;
+        }
+        Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
+            &normalized,
+            self.workspace_collaboration.clone(),
+        ))
+    }
+
+    fn ensure_workspace_coordinator(&mut self) {
+        let Some(root) = self
+            .file_checkpoint_manager
+            .as_ref()
+            .and_then(|manager| manager.workspace_root().map(|root| root.to_path_buf()))
+        else {
+            return;
+        };
+        if let Some(existing) = self.workspace_coordinator.as_ref() {
+            if wf_checkpoint::normalize_workspace_root(existing.workspace_root())
+                == wf_checkpoint::normalize_workspace_root(&root)
+            {
+                if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+                    existing.attach_checkpoint_manager(manager.clone());
+                }
+                existing.set_config(self.workspace_collaboration.clone());
+                return;
+            }
+        }
+        let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+            &root,
+            self.workspace_collaboration.clone(),
+        );
+        if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+            coordinator.attach_checkpoint_manager(manager.clone());
+        }
+        self.install_workspace_coordinator(coordinator);
+    }
+
+    fn install_workspace_coordinator(&mut self, coordinator: wf_checkpoint::WorkspaceCoordinator) {
+        self.workspace_coordinator = Some(coordinator.clone());
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut receiver = coordinator.subscribe();
+        let event_bus = self.event_bus.clone();
+        handle.spawn(async move {
+            loop {
+                match receiver.recv().await {
+                    Ok(event) => {
+                        crate::workspace::publish_coordinator_event(
+                            &event_bus,
+                            Some(&coordinator),
+                            &event,
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
     }
 
     /// Attach the user git configuration. `None` keeps the domain disabled.

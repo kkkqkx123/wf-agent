@@ -113,6 +113,12 @@ impl FsToolHandlers {
             text.push_str("\n[This file is write-protected]");
         }
 
+        // Only a complete read establishes a conflict-detection baseline;
+        // truncated or partial reads deliberately stay non-authoritative.
+        if start == 0 && shown == total && char_count < self.config.max_chars {
+            crate::workspace::record_read(ctx, &path, content.as_bytes());
+        }
+
         Ok(Value::String(text.trim_end().to_string()))
     }
 

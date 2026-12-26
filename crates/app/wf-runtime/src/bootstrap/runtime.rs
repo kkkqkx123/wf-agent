@@ -101,6 +101,10 @@ pub struct Runtime {
     /// are created/restored through it and script handlers capture workspace
     /// changes when it is attached. `None` keeps file checkpointing disabled.
     pub(super) file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
+    /// Workspace collaboration configuration resolved from the file checkpoint
+    /// config; shared with the API context and workspace coordinator.
+    pub(super) workspace_collaboration:
+        wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
     /// Host default tool approval configuration, applied to the API context
     /// so executions launched through it route tool calls through the
     /// persisted interaction flow when enabled.

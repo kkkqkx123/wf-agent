@@ -15,6 +15,7 @@ pub static WRITE_FILE: ToolDefinition = ToolDefinition {
     parameters: &[
         ToolParameter { name: "path", r#type: "string", required: true, description: "Path to the file (relative paths resolve against the execution working directory)", default_json: None, constraints: None },
         ToolParameter { name: "content", r#type: "string", required: true, description: "Content to write to the file", default_json: None, constraints: None },
+        ToolParameter { name: "force", r#type: "boolean", required: false, description: "Acknowledge and overwrite even when another session or external editor modified the file after your last read (required in require_ack mode)", default_json: Some("false"), constraints: None },
     ],
     tips: Some(&["Always read the file first before overwriting"]),
     examples: None,

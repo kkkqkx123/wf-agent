@@ -59,4 +59,7 @@ pub struct AgentRuntimeConfig {
     /// the shape; once set it never flips.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_shape: Option<crate::conversation::SessionShape>,
+    /// Session workspace binding when the session runs in an isolated worktree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_binding: Option<crate::workspace_collaboration::SessionWorkspaceBinding>,
 }

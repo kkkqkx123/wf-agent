@@ -257,4 +257,9 @@ pub struct FileCheckpointConfig {
     /// explicit import.
     #[serde(default)]
     pub sync: Option<SyncConfig>,
+    /// Multi-session workspace collaboration settings (file conflict notices,
+    /// command resource locks, optional worktree isolation). `None` keeps the
+    /// built-in defaults.
+    #[serde(default)]
+    pub collaboration: Option<super::super::workspace_collaboration::WorkspaceCollaborationConfig>,
 }

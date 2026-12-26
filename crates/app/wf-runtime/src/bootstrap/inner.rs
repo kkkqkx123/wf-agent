@@ -857,6 +857,24 @@ impl Runtime {
         ) = (None, None, None, None);
 
         let retention = config.retention.clone().unwrap_or_default();
+        let workspace_collaboration = config
+            .file_checkpoint
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.collaboration.clone())
+            .unwrap_or_default();
+        workspace_collaboration
+            .validate()
+            .map_err(crate::error::RuntimeError::Config)?;
+        #[cfg(feature = "file-checkpoint")]
+        if let Some(manager) = file_checkpoint_manager.as_ref() {
+            if let Some(root) = manager.workspace_root() {
+                let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+                    root,
+                    workspace_collaboration.clone(),
+                );
+                coordinator.attach_checkpoint_manager(manager.clone());
+            }
+        }
         let mut runtime = Self {
             storage_manager,
             mode_info,
@@ -894,6 +912,7 @@ impl Runtime {
             web_fetch_backend,
             api_ctx: std::sync::OnceLock::new(),
             file_checkpoint_manager,
+            workspace_collaboration,
             tool_approval: config.tool_approval.clone(),
             prompt_update: config.prompt_update.clone(),
             manual_change_service,

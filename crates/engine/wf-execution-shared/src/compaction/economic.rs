@@ -68,7 +68,11 @@ pub struct EconomicPolicy {
     pub summary_ratio: f64,
     /// Expected summary output size in tokens.
     pub compact_out_tokens: f64,
-    /// Expected probability that a reclaimed block is read back later.
+    /// Ingest offload re-read prior, shared with tool-output distillation.
+    /// The compaction gate no longer prices its expected rework cost with this
+    /// value; it derives the probability from `reuse_tau_steps` instead (see
+    /// `rework_probability`). Retained so one `engine_config.offload_q` still
+    /// tunes ingest offloading.
     pub offload_q: f64,
     /// Minimum number of future calls a saving is amortised over.
     pub min_payback_calls: u64,
@@ -116,6 +120,10 @@ pub struct EconomicAssessment {
     pub fixed_cost: f64,
     /// Expected re-read cost weighted by the re-read probability.
     pub expected_rework_cost: f64,
+    /// Re-read probability used for the expected rework cost. Derived from the
+    /// reuse horizon, not the ingest offload prior, so the gate reflects how
+    /// soon reclaimed content is expected to be needed again.
+    pub rework_prob_used: f64,
     /// Payback calls the saving is amortised over.
     pub payback_calls: u64,
     /// Amortised benefit (`net_saved_tokens * payback_calls`).
@@ -357,7 +365,8 @@ impl EconomicPolicy {
         let fixed_cost =
             self.fixed_compaction_cost(hot_tokens as f64, compact_out_tokens, suffix_tokens as f64);
         let rework = self.rework_cost(hot_tokens as f64, DEFAULT_RELOAD_SLICE_TOKENS);
-        let expected_rework_cost = self.offload_q * rework;
+        let rework_prob = self.rework_probability();
+        let expected_rework_cost = rework_prob * rework;
         let payback_calls = self
             .min_payback_calls
             .max((self.payback_tau_mult * self.reuse_tau_steps).round() as u64);
@@ -381,6 +390,7 @@ impl EconomicPolicy {
             net_saved_tokens,
             fixed_cost,
             expected_rework_cost,
+            rework_prob_used: rework_prob,
             payback_calls,
             benefit,
             cost,
@@ -389,6 +399,18 @@ impl EconomicPolicy {
             compact_out_used: compact_out_tokens,
             hysteresis_used: hysteresis,
         }
+    }
+
+    /// Probability that a reclaimed token is needed again on the next turn,
+    /// derived from the reuse horizon as `1 - exp(-1 / tau)`. The compaction
+    /// gate prices its expected rework with this instead of the ingest
+    /// `offload_q`, which describes distilled tool output rather than archived
+    /// conversation blocks. A longer horizon means content is reused less
+    /// often, so the probability shrinks and stays consistent with the
+    /// `payback_calls = payback_tau_mult * tau` amortisation.
+    fn rework_probability(&self) -> f64 {
+        let tau = self.reuse_tau_steps.max(1.0);
+        (1.0 - (-1.0 / tau).exp()).clamp(0.0, 1.0)
     }
 
     /// Derive per-conversation estimates from the live compaction state. The
@@ -638,13 +660,12 @@ impl EconomicEngine {
         plan: &CompactionPlan,
     ) -> EconomicAssessment {
         let (net, suffix_rewrite, expected_summary) = self.gate_inputs(call, plan);
-        // Price the plan against the online-adapted priors: the reuse horizon and
-        // re-read probability evolve from observed events instead of staying at
-        // their cold-start defaults.
-        let (tau, offload_q) = self.current_estimates();
+        // Price the plan against the online-adapted reuse horizon: the horizon
+        // evolves from observed reuse events and now drives the expected rework
+        // probability directly, instead of the static ingest offload prior.
+        let (tau, _offload_q) = self.current_estimates();
         let tuned = EconomicPolicy {
             reuse_tau_steps: tau,
-            offload_q,
             ..self.policy.clone()
         };
         let assessment = tuned.assess_net_with_state(
@@ -1157,5 +1178,26 @@ mod tests {
         let b = deep_discount.assess_net_with_state(&state, hot, net, suffix, Some(9_600.0));
         assert!(!b.should_compact, "{b:?}");
         assert!(b.benefit < b.cost);
+    }
+
+    #[test]
+    fn rework_probability_shrinks_with_longer_reuse_horizon() {
+        // A shorter horizon means reclaimed content is needed again sooner, so
+        // the expected rework cost (probability times one round trip) is higher.
+        let mut short = EconomicPolicy::default();
+        short.reuse_tau_steps = 4.0;
+        let mut long = EconomicPolicy::default();
+        long.reuse_tau_steps = 40.0;
+        let state = CompactionState::default();
+        let (hot, net, suffix) = (200_000u64, 60_000u64, 140_000u64);
+        let a = short.assess_net_with_state(&state, hot, net, suffix, Some(1_000.0));
+        let b = long.assess_net_with_state(&state, hot, net, suffix, Some(1_000.0));
+        assert!(
+            a.expected_rework_cost > b.expected_rework_cost,
+            "shorter tau must raise expected rework cost: {} vs {}",
+            a.expected_rework_cost,
+            b.expected_rework_cost
+        );
+        assert!(a.rework_prob_used > b.rework_prob_used);
     }
 }

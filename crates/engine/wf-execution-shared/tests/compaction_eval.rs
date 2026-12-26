@@ -1348,13 +1348,15 @@ async fn economic_engine_consumes_reuse_trace() {
         "offload q did not adapt: {q0} -> {q1}"
     );
 
-    // Two engines fed opposite offload evidence must price the same plan
-    // differently through expected_rework_cost, proving the gate consumes q.
-    let reread_engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
-    let miss_engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    // The gate now prices the expected rework from the online reuse horizon,
+    // not the ingest offload prior. Two engines that observe short vs long
+    // reuse distances end up with different horizons and must price the same
+    // plan differently through expected_rework_cost.
+    let short_reuse = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let long_reuse = EconomicEngine::new(economic_policy_for(&STANDARD, None));
     for _ in 0..30 {
-        reread_engine.feed_offload(true);
-        miss_engine.feed_offload(false);
+        short_reuse.feed_reuse(1.0);
+        long_reuse.feed_reuse(40.0);
     }
     let limits = eval_limits();
     let (messages, seqs, state) = hand_built_state(240_000, &limits, 20_000, 10);
@@ -1376,21 +1378,23 @@ async fn economic_engine_consumes_reuse_trace() {
         version: 1,
         cancel: &cancel,
     };
-    let _ = reread_engine
+    let _ = short_reuse
         .compact_if_needed(&call, &NoopProgressSink)
         .await
-        .expect("reread call");
-    let _ = miss_engine
+        .expect("short-reuse call");
+    let _ = long_reuse
         .compact_if_needed(&call, &NoopProgressSink)
         .await
-        .expect("miss call");
-    let high = reread_engine
+        .expect("long-reuse call");
+    let high = short_reuse
         .take_last_assessment()
-        .expect("reread assessment");
-    let low = miss_engine.take_last_assessment().expect("miss assessment");
+        .expect("short-reuse assessment");
+    let low = long_reuse
+        .take_last_assessment()
+        .expect("long-reuse assessment");
     assert!(
         high.expected_rework_cost > low.expected_rework_cost,
-        "higher learned q must raise expected rework cost: {} vs {}",
+        "a shorter reuse horizon must raise expected rework cost: {} vs {}",
         high.expected_rework_cost,
         low.expected_rework_cost
     );

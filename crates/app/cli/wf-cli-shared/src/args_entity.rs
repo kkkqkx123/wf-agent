@@ -116,6 +116,18 @@ pub enum MessageSub {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
     },
+    /// Export an execution's transcript as HTML or Markdown.
+    Export {
+        /// Execution id.
+        #[arg(long, value_name = "ID")]
+        execution: String,
+        /// Output format: html or markdown.
+        #[arg(long, value_name = "FORMAT", default_value = "markdown")]
+        format: String,
+        /// Output file path; prints to stdout when omitted.
+        #[arg(long, value_name = "PATH")]
+        out: Option<String>,
+    },
 }
 
 /// Task subcommands.

@@ -40,6 +40,7 @@ pub mod run_render;
 pub mod run_stream;
 pub mod run_summary;
 pub mod stdio_prompt;
+pub mod transcript;
 pub mod turn;
 pub mod workspace;
 

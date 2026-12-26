@@ -1,0 +1,1698 @@
+diff --git a/crates/app/wf-api/src/conversation/turn.rs b/crates/app/wf-api/src/conversation/turn.rs
+index 047c3ad..c88f95b 100644
+--- a/crates/app/wf-api/src/conversation/turn.rs
++++ b/crates/app/wf-api/src/conversation/turn.rs
+@@ -685,7 +685,8 @@ async fn generate_readonly_answer(
+             workdir: Some(directory),
+         };
+         tool_ctx = tool_ctx.with_file_scope(Some(scope.clone()));
+-        if let Some(checkpoint_manager) = ctx.file_checkpoint_manager() {
++        if let Some(checkpoint_manager) = ctx.file_checkpoint_manager_for_directory(&directory_path)
++        {
+             if let Ok(session) = wf_checkpoint::CheckpointSession::new_with_scope(
+                 checkpoint_manager.clone(),
+                 turn_id,
+diff --git a/crates/app/wf-api/src/infra/context.rs b/crates/app/wf-api/src/infra/context.rs
+index 335eeae..9f1d807 100644
+--- a/crates/app/wf-api/src/infra/context.rs
++++ b/crates/app/wf-api/src/infra/context.rs
+@@ -128,6 +128,16 @@ pub struct ApiContext {
+     /// capture workspace changes when it is attached. `None` keeps file
+     /// checkpointing disabled.
+     file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
++    /// Primary workspace root resolved at bootstrap. Kept even when file
++    /// checkpointing is disabled so workspace collaboration still has a root.
++    primary_workspace: Option<std::path::PathBuf>,
++    /// Base file-checkpoint config used to open independent managers for
++    /// worktree-isolated session roots.
++    file_checkpoint_config: Option<wf_types::config::file_checkpoint::FileCheckpointConfig>,
++    /// Per-root checkpoint managers for worktree sessions, keyed by canonical
++    /// effective workspace root.
++    worktree_checkpoint_managers:
++        Arc<dashmap::DashMap<std::path::PathBuf, wf_checkpoint::FileCheckpointManager>>,
+     /// Workspace collaboration coordinator shared with tools and session APIs.
+     /// `None` keeps plain single-session behavior.
+     workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
+@@ -363,6 +373,9 @@ impl ApiContext {
+             hook_handler_registry: None,
+             signal_bus: None,
+             file_checkpoint_manager: None,
++            primary_workspace: None,
++            file_checkpoint_config: None,
++            worktree_checkpoint_managers: Arc::new(dashmap::DashMap::new()),
+             workspace_coordinator: None,
+             workspace_collaboration:
+                 wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
+@@ -600,9 +613,76 @@ impl ApiContext {
+         self.file_checkpoint_manager.as_ref()
+     }
+ 
+-    /// Inject workspace collaboration configuration. When a file checkpoint
+-    /// manager is attached the workspace coordinator is created or updated
+-    /// immediately.
++    /// Set the primary workspace root. Collaboration works even when the
++    /// file checkpoint manager is absent.
++    pub fn with_primary_workspace(mut self, root: std::path::PathBuf) -> Self {
++        self.primary_workspace = Some(wf_checkpoint::normalize_workspace_root(&root));
++        self.ensure_workspace_coordinator();
++        self
++    }
++
++    /// Retain the base file-checkpoint config so worktree-isolated sessions can
++    /// open independent managers rooted at their own worktree.
++    pub fn with_file_checkpoint_config(
++        mut self,
++        config: wf_types::config::file_checkpoint::FileCheckpointConfig,
++    ) -> Self {
++        self.file_checkpoint_config = Some(config);
++        self
++    }
++
++    /// Effective file checkpoint manager for an effective session directory.
++    /// Paths inside the primary workspace reuse the primary manager; worktree
++    /// roots outside it open and cache an independent manager rooted at the
++    /// worktree path.
++    pub fn file_checkpoint_manager_for_directory(
++        &self,
++        directory: &std::path::Path,
++    ) -> Option<wf_checkpoint::FileCheckpointManager> {
++        let normalized = wf_checkpoint::normalize_workspace_root(directory);
++        if let Some(manager) = self.file_checkpoint_manager.as_ref() {
++            let managed = manager
++                .workspace_root()
++                .map(wf_checkpoint::normalize_workspace_root);
++            if managed
++                .as_ref()
++                .is_some_and(|root| normalized == *root || normalized.starts_with(root))
++            {
++                return Some(manager.clone());
++            }
++        }
++        let config = self.file_checkpoint_config.as_ref()?;
++        if !config.enabled {
++            return None;
++        }
++        if let Some(existing) = self.worktree_checkpoint_managers.get(&normalized) {
++            return Some(existing.clone());
++        }
++        let mut root_config = config.clone();
++        root_config.workspace_root = Some(normalized.to_string_lossy().into_owned());
++        // Storage binds to its workspace root, so a worktree opens its own
++        // per-root store instead of reusing the primary database.
++        root_config.storage = None;
++        root_config.manual_watch = false;
++        match wf_checkpoint::FileCheckpointManager::open_from_config(&root_config) {
++            Ok(manager) => {
++                self.worktree_checkpoint_managers
++                    .insert(normalized, manager.clone());
++                Some(manager)
++            }
++            Err(error) => {
++                tracing::warn!(
++                    workspace = %normalized.display(),
++                    error = %error,
++                    "failed to open independent file checkpoint manager for session workspace"
++                );
++                None
++            }
++        }
++    }
++
++    /// Inject workspace collaboration configuration. The coordinator is
++    /// created or updated immediately when a workspace root is known.
+     pub fn with_workspace_collaboration(
+         mut self,
+         config: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
+@@ -654,34 +734,47 @@ impl ApiContext {
+             if normalized == primary_root || normalized.starts_with(&primary_root) {
+                 return Some(primary.clone());
+             }
+-            return Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
++            let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+                 &normalized,
+                 self.workspace_collaboration.clone(),
+-            ));
++            );
++            if let Some(manager) = self.file_checkpoint_manager_for_directory(&normalized) {
++                coordinator.attach_checkpoint_manager(manager);
++            }
++            return Some(coordinator);
+         }
+         if !self.workspace_collaboration.enabled {
+             return None;
+         }
+-        Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
++        let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+             &normalized,
+             self.workspace_collaboration.clone(),
+-        ))
++        );
++        if let Some(manager) = self.file_checkpoint_manager_for_directory(&normalized) {
++            coordinator.attach_checkpoint_manager(manager);
++        }
++        Some(coordinator)
+     }
+ 
+     fn ensure_workspace_coordinator(&mut self) {
+-        let Some(root) = self
++        let root = self
+             .file_checkpoint_manager
+             .as_ref()
+             .and_then(|manager| manager.workspace_root().map(|root| root.to_path_buf()))
+-        else {
++            .or_else(|| self.primary_workspace.clone());
++        let Some(root) = root else {
+             return;
+         };
++        let root = wf_checkpoint::normalize_workspace_root(&root);
+         if let Some(existing) = self.workspace_coordinator.as_ref() {
+-            if wf_checkpoint::normalize_workspace_root(existing.workspace_root())
+-                == wf_checkpoint::normalize_workspace_root(&root)
+-            {
++            if wf_checkpoint::normalize_workspace_root(existing.workspace_root()) == root {
+                 if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+-                    existing.attach_checkpoint_manager(manager.clone());
++                    let managed = manager
++                        .workspace_root()
++                        .map(wf_checkpoint::normalize_workspace_root);
++                    if managed.as_ref() == Some(&root) {
++                        existing.attach_checkpoint_manager(manager.clone());
++                    }
+                 }
+                 existing.set_config(self.workspace_collaboration.clone());
+                 return;
+@@ -692,7 +785,12 @@ impl ApiContext {
+             self.workspace_collaboration.clone(),
+         );
+         if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+-            coordinator.attach_checkpoint_manager(manager.clone());
++            let managed = manager
++                .workspace_root()
++                .map(wf_checkpoint::normalize_workspace_root);
++            if managed.as_ref() == Some(&root) {
++                coordinator.attach_checkpoint_manager(manager.clone());
++            }
+         }
+         self.install_workspace_coordinator(coordinator);
+     }
+diff --git a/crates/app/wf-api/src/workspace.rs b/crates/app/wf-api/src/workspace.rs
+index 262ca9b..f103ee1 100644
+--- a/crates/app/wf-api/src/workspace.rs
++++ b/crates/app/wf-api/src/workspace.rs
+@@ -7,8 +7,8 @@ use std::sync::Arc;
+ use serde::{Deserialize, Serialize};
+ use wf_checkpoint::{
+     cleanup_worktree, promote_worktree_patch, worktree_diff_patch, worktree_status,
+-    WorkspaceConflictRecord, WorkspaceCoordinator, WorktreeCleanupOutcome, WorktreeDiffSummary,
+-    WorktreePromoteOutcome,
++    ResourceLockRequest, WorkspaceConflictRecord, WorkspaceCoordinator, WorktreeCleanupOutcome,
++    WorktreeDiffSummary, WorktreePromoteOutcome,
+ };
+ use wf_core::EventBus;
+ use wf_storage::adapter::base::BaseStorageAdapter;
+@@ -37,9 +37,9 @@ pub struct WorktreeInfo {
+     pub summary: WorktreeDiffSummary,
+ }
+ 
+-/// Project one coordinator event onto the shared event bus. Conflicts reach
+-/// every active session in the workspace so the other side sees the notice;
+-/// lock/session events target the originating session.
++/// Project one coordinator event onto the shared event bus. Workspace-level
++/// events reach every active session in the workspace; clients filter by
++/// origin session and event type.
+ pub fn publish_coordinator_event(
+     event_bus: &Arc<EventBus>,
+     coordinator: Option<&WorkspaceCoordinator>,
+@@ -50,7 +50,19 @@ pub fn publish_coordinator_event(
+         "workspace_event".to_string(),
+         serde_json::to_value(event).unwrap_or(serde_json::Value::Null),
+     );
+-    let mut targets: Vec<String> = Vec::new();
++    let workspace_targets = || -> Vec<String> {
++        coordinator
++            .map(|coordinator| {
++                coordinator
++                    .list_sessions()
++                    .into_iter()
++                    .filter(|session| session.active)
++                    .map(|session| session.session_id)
++                    .collect()
++            })
++            .unwrap_or_default()
++    };
++    let mut targets: Vec<String> = workspace_targets();
+     let (event_type, event_name) = match event {
+         WorkspaceCoordinatorEvent::FileConflict {
+             workspace_root,
+@@ -71,22 +83,9 @@ pub fn publish_coordinator_event(
+             metadata.insert("detected_at".to_string(), serde_json::json!(detected_at));
+             if let Some(origin) = session_id {
+                 metadata.insert("origin_session_id".to_string(), serde_json::json!(origin));
+-            }
+-            if let Some(coordinator) = coordinator {
+-                targets.extend(
+-                    coordinator
+-                        .list_sessions()
+-                        .into_iter()
+-                        .filter(|session| session.active)
+-                        .map(|session| session.session_id),
+-                );
+-            }
+-            if targets.is_empty() {
+-                if let Some(origin) = session_id {
+-                    targets.push(origin.clone());
+-                } else {
+-                    targets.push(execution_id.clone());
+-                }
++                targets.push(origin.clone());
++            } else {
++                targets.push(execution_id.clone());
+             }
+             (EventType::WorkspaceFileConflict, "workspace.conflict")
+         }
+@@ -146,7 +145,8 @@ pub fn publish_coordinator_event(
+             );
+             if let Some(session_id) = &change.session_id {
+                 targets.push(session_id.clone());
+-            } else {
++            }
++            if targets.is_empty() {
+                 return;
+             }
+             (EventType::WorkspaceChangeRecorded, "workspace.change")
+@@ -317,6 +317,26 @@ pub async fn promote_session_worktree(
+         )));
+     }
+     let source = binding.source_workspace.clone();
++    let coordinator = ctx.coordinator_for_directory(Path::new(&source));
++    let lock_guard = if let Some(coordinator) = coordinator.as_ref() {
++        let request = ResourceLockRequest::new(
++            format!("worktree-promote:{session_id}"),
++            session_id.to_string(),
++            vec!["git".to_string()],
++            "worktree promote".to_string(),
++            coordinator.config().lock_default_timeout_ms,
++        );
++        Some(
++            coordinator
++                .acquire_resources(request)
++                .await
++                .map_err(|error| {
++                    ApiError::Conflict(format!("worktree promote lock unavailable: {error}"))
++                })?,
++        )
++    } else {
++        None
++    };
+     let binding_for_patch = binding.clone();
+     let patch = tokio::task::spawn_blocking(move || worktree_diff_patch(&binding_for_patch))
+         .await
+@@ -330,8 +350,11 @@ pub async fn promote_session_worktree(
+     .await
+     .map_err(|error| ApiError::Conflict(format!("worktree promote task failed: {error}")))?
+     .map_err(|error| ApiError::Conflict(format!("worktree promote failed: {error}")))?;
++    if let Some(guard) = lock_guard {
++        let _ = guard.finish();
++    }
+     if matches!(outcome, WorktreePromoteOutcome::Applied { .. }) {
+-        if let Some(coordinator) = ctx.workspace_coordinator() {
++        if let Some(coordinator) = coordinator {
+             for line in patch.lines() {
+                 let Some(rest) = line.strip_prefix("diff --git ") else {
+                     continue;
+diff --git a/crates/app/wf-runtime/src/bootstrap/api_context.rs b/crates/app/wf-runtime/src/bootstrap/api_context.rs
+index d3dd419..36a33c1 100644
+--- a/crates/app/wf-runtime/src/bootstrap/api_context.rs
++++ b/crates/app/wf-runtime/src/bootstrap/api_context.rs
+@@ -59,10 +59,15 @@ impl Runtime {
+             // Share the typed signal bus so host-launched executions share
+             // the trigger control plane instead of running signal-free.
+             ctx = ctx.with_signal_bus(self.signal_bus.clone());
+-            // Attach the file checkpoint manager (file snapshots + script
+-            // change capture) when file checkpointing is enabled. Workspace
+-            // collaboration config is applied first so the coordinator created
+-            // from the manager carries the configured conflict/lock policy.
++            // Workspace collaboration is independent from file checkpointing:
++            // resolve the workspace root and policy first, then attach the
++            // optional checkpoint manager.
++            if let Some(root) = &self.workspace_root {
++                ctx = ctx.with_primary_workspace(root.clone());
++            }
++            if let Some(config) = &self.file_checkpoint_config {
++                ctx = ctx.with_file_checkpoint_config(config.clone());
++            }
+             ctx = ctx.with_workspace_collaboration(self.workspace_collaboration.clone());
+             if let Some(manager) = &self.file_checkpoint_manager {
+                 ctx = ctx.with_file_checkpoint_manager(manager.clone());
+diff --git a/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs b/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
+index 5b283af..d1dd1db 100644
+--- a/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
++++ b/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
+@@ -56,24 +56,60 @@ pub fn init_file_checkpoint_manager(
+     }
+ }
+ 
++fn acquire_manual_watcher_lease(root: &str) -> RuntimeResult<Option<std::fs::File>> {
++    let dir = wf_checkpoint::coordination_dir_for_workspace(std::path::Path::new(root));
++    let path = dir.join("manual-watch.lock");
++    let file = std::fs::OpenOptions::new()
++        .read(true)
++        .write(true)
++        .create(true)
++        .truncate(false)
++        .open(&path)
++        .map_err(|error| {
++            crate::error::RuntimeError::Config(format!(
++                "Failed to open manual watcher lease {}: {error}",
++                path.display()
++            ))
++        })?;
++    use fs4::fs_std::FileExt;
++    match file.try_lock_exclusive() {
++        Ok(true) => Ok(Some(file)),
++        Ok(false) => Ok(None),
++        Err(error) => Err(crate::error::RuntimeError::Config(format!(
++            "Failed to acquire manual watcher lease {}: {error}",
++            path.display()
++        ))),
++    }
++}
++
+ pub fn init_manual_change_service(
+     config: &FileCheckpointConfig,
+     manager: Option<&wf_checkpoint::FileCheckpointManager>,
+-) -> RuntimeResult<Option<wf_checkpoint::watcher::ManualChangeService>> {
++) -> RuntimeResult<(
++    Option<wf_checkpoint::watcher::ManualChangeService>,
++    Option<std::fs::File>,
++)> {
+     let Some(manager) = manager else {
+-        return Ok(None);
++        return Ok((None, None));
+     };
+     let Some(root) = config.workspace_root.as_deref() else {
+-        return Ok(None);
++        return Ok((None, None));
+     };
+     if !config.enabled || !config.manual_watch {
+-        return Ok(None);
++        return Ok((None, None));
+     }
++    let Some(lease) = acquire_manual_watcher_lease(root)? else {
++        info!(
++            root = %root,
++            "Manual file watcher skipped: another process holds the workspace watcher lease"
++        );
++        return Ok((None, None));
++    };
+     let poll_ms = config.manual_poll_ms.unwrap_or(2000);
+     match wf_checkpoint::watcher::ManualChangeService::start(manager.clone(), root, poll_ms) {
+         Ok(service) => {
+             info!(root = %root, "Manual file watcher started");
+-            Ok(Some(service))
++            Ok((Some(service), Some(lease)))
+         }
+         Err(err) => Err(crate::error::RuntimeError::Config(format!(
+             "Failed to start the manual file watcher: {err}"
+@@ -128,6 +164,9 @@ pub struct FileCheckpointStack {
+     pub manager: Option<wf_checkpoint::FileCheckpointManager>,
+     pub event_bridge_handle: Option<tokio::task::JoinHandle<()>>,
+     pub manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
++    /// Held for the runtime lifetime to keep the per-workspace watcher
++    /// single-instance lease locked.
++    pub manual_watch_lease: Option<std::fs::File>,
+     pub gc_timer_handle: Option<tokio::task::JoinHandle<()>>,
+ }
+ 
+@@ -142,12 +181,14 @@ pub fn init_file_checkpoint_stack(
+     event_bus: Arc<wf_core::event::EventBus>,
+ ) -> RuntimeResult<FileCheckpointStack> {
+     let (manager, event_bridge_handle) = init_file_checkpoint_manager(config, event_bus)?;
+-    let manual_change_service = init_manual_change_service(config, manager.as_ref())?;
++    let (manual_change_service, manual_watch_lease) =
++        init_manual_change_service(config, manager.as_ref())?;
+     let gc_timer_handle = init_gc_timer(config, manager.as_ref());
+     Ok(FileCheckpointStack {
+         manager,
+         event_bridge_handle,
+         manual_change_service,
++        manual_watch_lease,
+         gc_timer_handle,
+     })
+ }
+diff --git a/crates/app/wf-runtime/src/bootstrap/inner.rs b/crates/app/wf-runtime/src/bootstrap/inner.rs
+index 948050c..74a6cbd 100644
+--- a/crates/app/wf-runtime/src/bootstrap/inner.rs
++++ b/crates/app/wf-runtime/src/bootstrap/inner.rs
+@@ -835,6 +835,8 @@ impl Runtime {
+         #[cfg(feature = "file-checkpoint")]
+         let manual_change_service = checkpoint_stack.manual_change_service;
+         #[cfg(feature = "file-checkpoint")]
++        let manual_watch_lease = checkpoint_stack.manual_watch_lease;
++        #[cfg(feature = "file-checkpoint")]
+         let gc_timer_handle = checkpoint_stack.gc_timer_handle;
+         #[cfg(feature = "file-checkpoint")]
+         if let (Some(manager), Some(metrics)) = (file_checkpoint_manager.as_ref(), metrics.as_ref())
+@@ -853,10 +855,12 @@ impl Runtime {
+             file_checkpoint_manager,
+             checkpoint_event_bridge_handle,
+             manual_change_service,
++            manual_watch_lease,
+             gc_timer_handle,
+-        ) = (None, None, None, None);
++        ) = (None, None, None, None, None);
+ 
+         let retention = config.retention.clone().unwrap_or_default();
++        let file_checkpoint_config = config.file_checkpoint.clone();
+         let workspace_collaboration = config
+             .file_checkpoint
+             .as_ref()
+@@ -865,15 +869,35 @@ impl Runtime {
+         workspace_collaboration
+             .validate()
+             .map_err(crate::error::RuntimeError::Config)?;
+-        #[cfg(feature = "file-checkpoint")]
+-        if let Some(manager) = file_checkpoint_manager.as_ref() {
+-            if let Some(root) = manager.workspace_root() {
+-                let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+-                    root,
+-                    workspace_collaboration.clone(),
+-                );
++        let workspace_root = file_checkpoint_config
++            .as_ref()
++            .and_then(|checkpoint| checkpoint.workspace_root.as_deref())
++            .filter(|root| !root.trim().is_empty())
++            .map(std::path::PathBuf::from)
++            .map(|root| wf_checkpoint::normalize_workspace_root(&root))
++            .or_else(|| {
++                #[cfg(feature = "file-checkpoint")]
++                {
++                    file_checkpoint_manager
++                        .as_ref()
++                        .and_then(|manager| manager.workspace_root().map(|root| root.to_path_buf()))
++                }
++                #[cfg(not(feature = "file-checkpoint"))]
++                {
++                    None
++                }
++            });
++        if let Some(root) = workspace_root.as_ref() {
++            let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
++                root,
++                workspace_collaboration.clone(),
++            );
++            #[cfg(feature = "file-checkpoint")]
++            if let Some(manager) = file_checkpoint_manager.as_ref() {
+                 coordinator.attach_checkpoint_manager(manager.clone());
+             }
++            #[cfg(not(feature = "file-checkpoint"))]
++            let _ = coordinator;
+         }
+         let mut runtime = Self {
+             storage_manager,
+@@ -912,10 +936,13 @@ impl Runtime {
+             web_fetch_backend,
+             api_ctx: std::sync::OnceLock::new(),
+             file_checkpoint_manager,
++            file_checkpoint_config,
++            workspace_root,
+             workspace_collaboration,
+             tool_approval: config.tool_approval.clone(),
+             prompt_update: config.prompt_update.clone(),
+             manual_change_service,
++            _manual_watch_lease: manual_watch_lease,
+             checkpoint_event_bridge_handle,
+             gc_timer_handle,
+             retention_timer_handle: None,
+diff --git a/crates/app/wf-runtime/src/bootstrap/runtime.rs b/crates/app/wf-runtime/src/bootstrap/runtime.rs
+index df827a7..85ab5bf 100644
+--- a/crates/app/wf-runtime/src/bootstrap/runtime.rs
++++ b/crates/app/wf-runtime/src/bootstrap/runtime.rs
+@@ -101,6 +101,13 @@ pub struct Runtime {
+     /// are created/restored through it and script handlers capture workspace
+     /// changes when it is attached. `None` keeps file checkpointing disabled.
+     pub(super) file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
++    /// File-checkpoint config retained for opening independent checkpoint
++    /// managers for worktree-isolated session workspaces.
++    pub(super) file_checkpoint_config:
++        Option<wf_types::config::file_checkpoint::FileCheckpointConfig>,
++    /// Primary workspace root resolved at bootstrap, independent of whether
++    /// file checkpointing is enabled.
++    pub(super) workspace_root: Option<std::path::PathBuf>,
+     /// Workspace collaboration configuration resolved from the file checkpoint
+     /// config; shared with the API context and workspace coordinator.
+     pub(super) workspace_collaboration:
+@@ -126,6 +133,9 @@ pub struct Runtime {
+     /// human/external file edits into the manual partition. Started when
+     /// file checkpointing is enabled with a workspace root and `manual_watch`.
+     pub(super) manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
++    /// Process-lifetime lease file for the manual watcher; held here so the
++    /// OS lock is not released while the runtime is alive.
++    pub(super) _manual_watch_lease: Option<std::fs::File>,
+     /// Forwarder task from the file-checkpoint event bus onto the shared
+     /// event bus (CheckpointFileChanged / CheckpointMergeConflicted with the
+     /// `DeltaSummary` payload). Kept alive for the runtime lifetime.
+diff --git a/crates/engine/wf-tools/src/workspace.rs b/crates/engine/wf-tools/src/workspace.rs
+index 74379c9..04ee105 100644
+--- a/crates/engine/wf-tools/src/workspace.rs
++++ b/crates/engine/wf-tools/src/workspace.rs
+@@ -27,8 +27,20 @@ pub(crate) fn resolve_coordinator(ctx: &ToolExecutionContext) -> Option<Workspac
+     if let Some(coordinator) = ctx.workspace_coordinator.as_ref() {
+         return Some(coordinator.clone());
+     }
+-    let root = ctx.checkpoint_session.as_ref()?.workspace_root()?;
+-    WorkspaceCoordinator::lookup(root)
++    if let Some(root) = ctx
++        .checkpoint_session
++        .as_ref()
++        .and_then(|session| session.workspace_root())
++    {
++        if let Some(coordinator) = WorkspaceCoordinator::lookup(root) {
++            return Some(coordinator);
++        }
++    }
++    let workdir = ctx
++        .file_scope
++        .as_ref()
++        .and_then(|scope| scope.workdir.as_deref())?;
++    WorkspaceCoordinator::lookup(workdir)
+ }
+ 
+ /// Resolve or register the owning workspace session for this execution.
+@@ -132,6 +144,53 @@ pub(crate) fn warning_text(outcome: &PreflightOutcome) -> String {
+     outcome.warning_text()
+ }
+ 
++/// Map a shell command to configured resource names using the shared shell
++/// chain parser. Dynamic-expansion segments are skipped because their
++/// executable cannot be determined statically.
++fn resources_for_command(
++    config: &wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
++    command: &str,
++) -> Vec<String> {
++    if !config.auto_lock_commands {
++        return Vec::new();
++    }
++    let mut resources = Vec::new();
++    for line in command.lines() {
++        for segment in wf_sandbox::parse_command_chain(line) {
++            if segment_has_dynamic_expansion(&segment) {
++                continue;
++            }
++            let tokens = wf_sandbox::tokenize_command(&segment);
++            let first_command = tokens
++                .iter()
++                .position(|token| !token.contains('=') || token.starts_with('-'))
++                .unwrap_or(tokens.len());
++            let tokens: Vec<String> = tokens.into_iter().skip(first_command).collect();
++            let Some((executable, args)) = tokens.split_first() else {
++                continue;
++            };
++            for resource in config.resources_for_segment(executable, args) {
++                if !resources.contains(&resource) {
++                    resources.push(resource);
++                }
++            }
++        }
++    }
++    resources
++}
++
++fn segment_has_dynamic_expansion(segment: &str) -> bool {
++    segment.contains("$(")
++        || segment.contains('`')
++        || segment.contains("${")
++        || segment.contains("<(")
++        || segment.contains(">(")
++        || (!segment.contains('\'')
++            && segment
++                .split_whitespace()
++                .any(|token| token.starts_with('$') || token.starts_with('~')))
++}
++
+ /// Explicit resources and wait options supplied to a shell tool.
+ struct ShellLockParams {
+     explicit: Option<Vec<String>>,
+@@ -168,7 +227,7 @@ fn resolve_resources(
+     let config = coordinator.config();
+     let mut resources = match parsed.explicit {
+         Some(explicit) => explicit,
+-        None => config.resources_for_command(command),
++        None => resources_for_command(&config, command),
+     };
+     resources.sort();
+     resources.dedup();
+@@ -245,6 +304,13 @@ fn missing_coordinator_error() -> ToolError {
+     ))
+ }
+ 
++fn disabled_coordinator_error() -> ToolError {
++    ToolError::ExecutionError(tag_detail(
++        RESOURCE_UNAVAILABLE_TAG,
++        "workspace collaboration is disabled; refusing to run a command with explicit lock_resources".to_string(),
++    ))
++}
++
+ /// Acquire resource locks for a foreground async command. Returns `None` when
+ /// no resource applies.
+ pub(crate) async fn acquire_command_locks(
+@@ -259,6 +325,9 @@ pub(crate) async fn acquire_command_locks(
+         return Ok(None);
+     };
+     if !coordinator.config().enabled {
++        if has_explicit_resources(parameters) {
++            return Err(disabled_coordinator_error());
++        }
+         return Ok(None);
+     }
+     let (resources, timeout_ms) = resolve_resources(&coordinator, command, parameters);
+@@ -294,6 +363,9 @@ pub(crate) fn acquire_command_locks_blocking(
+         return Ok(None);
+     };
+     if !coordinator.config().enabled {
++        if has_explicit_resources(parameters) {
++            return Err(disabled_coordinator_error());
++        }
+         return Ok(None);
+     }
+     let (resources, timeout_ms) = resolve_resources(&coordinator, command, parameters);
+@@ -307,7 +379,8 @@ pub(crate) fn acquire_command_locks_blocking(
+         resources,
+         command.to_string(),
+         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
+-    );
++    )
++    .with_cancellation(ctx.cancellation.clone());
+     coordinator
+         .acquire_resources_blocking(request)
+         .map(Some)
+@@ -381,6 +454,26 @@ mod tests {
+     use super::*;
+     use wf_types::workspace_collaboration::WorkspaceCollaborationConfig;
+ 
++    #[test]
++    fn command_resource_mapping_uses_shared_shell_parser() {
++        let config = WorkspaceCollaborationConfig::default();
++        assert_eq!(
++            resources_for_command(&config, "cargo build --release"),
++            vec!["rust.build".to_string()]
++        );
++        assert_eq!(
++            resources_for_command(&config, "cargo test && tsc --noEmit"),
++            vec!["test".to_string(), "node.typecheck".to_string()]
++        );
++        assert!(resources_for_command(&config, "echo hi").is_empty());
++        assert!(resources_for_command(&config, "$BUILD_TOOL build").is_empty());
++        let disabled = WorkspaceCollaborationConfig {
++            auto_lock_commands: false,
++            ..Default::default()
++        };
++        assert!(resources_for_command(&disabled, "cargo build").is_empty());
++    }
++
+     #[test]
+     fn background_lock_stays_held_until_release() {
+         let dir = tempfile::tempdir().unwrap();
+diff --git a/crates/foundation/wf-types/src/workspace_collaboration.rs b/crates/foundation/wf-types/src/workspace_collaboration.rs
+index bf5a7ec..10f7b1c 100644
+--- a/crates/foundation/wf-types/src/workspace_collaboration.rs
++++ b/crates/foundation/wf-types/src/workspace_collaboration.rs
+@@ -216,7 +216,7 @@ impl WorkspaceCollaborationConfig {
+         Ok(())
+     }
+ 
+-    /// Resolve matching resources for one parsed command segment.
++    /// Map one parsed command segment to matching resource names.
+     pub fn resources_for_segment(&self, executable: &str, args: &[String]) -> Vec<String> {
+         if !self.auto_lock_commands {
+             return Vec::new();
+@@ -229,30 +229,6 @@ impl WorkspaceCollaborationConfig {
+         }
+         resources
+     }
+-
+-    /// Map a full command string (shell segments) to the union of matched
+-    /// resources. Segments with dynamic expansion are skipped.
+-    pub fn resources_for_command(&self, command: &str) -> Vec<String> {
+-        if !self.auto_lock_commands {
+-            return Vec::new();
+-        }
+-        let mut resources = Vec::new();
+-        for segment in wf_sandbox_segments(command) {
+-            if segment_has_dynamic_expansion(&segment) {
+-                continue;
+-            }
+-            let tokens = split_segment_tokens(&segment);
+-            let Some((executable, args)) = tokens.split_first() else {
+-                continue;
+-            };
+-            for resource in self.resources_for_segment(executable, args) {
+-                if !resources.contains(&resource) {
+-                    resources.push(resource);
+-                }
+-            }
+-        }
+-        resources
+-    }
+ }
+ 
+ fn valid_resource_name(name: &str) -> bool {
+@@ -263,116 +239,6 @@ fn valid_resource_name(name: &str) -> bool {
+             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' || c == ':')
+ }
+ 
+-/// Split a shell command into segments using a quote-aware separator scan.
+-/// Mirrors the chain parser used by the execution policy.
+-fn wf_sandbox_segments(command: &str) -> Vec<String> {
+-    let mut segments = Vec::new();
+-    let mut current = String::new();
+-    let mut quote: Option<char> = None;
+-    let mut escaped = false;
+-    let mut chars = command.chars().peekable();
+-    while let Some(ch) = chars.next() {
+-        if escaped {
+-            current.push(ch);
+-            escaped = false;
+-            continue;
+-        }
+-        if ch == '\\' && quote != Some('\'') {
+-            current.push(ch);
+-            escaped = true;
+-            continue;
+-        }
+-        if let Some(active) = quote {
+-            current.push(ch);
+-            if ch == active {
+-                quote = None;
+-            }
+-            continue;
+-        }
+-        if ch == '\'' || ch == '"' {
+-            quote = Some(ch);
+-            current.push(ch);
+-            continue;
+-        }
+-        if matches!(ch, ';' | '|' | '&' | '\n') {
+-            if ch == '&' && chars.peek() == Some(&'&') {
+-                chars.next();
+-            }
+-            if ch == '|' && chars.peek() == Some(&'|') {
+-                chars.next();
+-            }
+-            if !current.trim().is_empty() {
+-                segments.push(current.trim().to_string());
+-            }
+-            current.clear();
+-            continue;
+-        }
+-        current.push(ch);
+-    }
+-    if !current.trim().is_empty() {
+-        segments.push(current.trim().to_string());
+-    }
+-    segments
+-}
+-
+-fn segment_has_dynamic_expansion(segment: &str) -> bool {
+-    segment.contains("$(")
+-        || segment.contains('`')
+-        || segment.contains("${")
+-        || segment.contains("<(")
+-        || segment.contains(">(")
+-        || (!segment.contains('\'')
+-            && segment
+-                .split_whitespace()
+-                .any(|token| token.starts_with('$') || token.starts_with('~')))
+-}
+-
+-fn split_segment_tokens(segment: &str) -> Vec<String> {
+-    let mut tokens = Vec::new();
+-    let mut current = String::new();
+-    let mut quote: Option<char> = None;
+-    let mut escaped = false;
+-    for ch in segment.chars() {
+-        if escaped {
+-            current.push(ch);
+-            escaped = false;
+-            continue;
+-        }
+-        if ch == '\\' && quote != Some('\'') {
+-            escaped = true;
+-            continue;
+-        }
+-        if let Some(active) = quote {
+-            if ch == active {
+-                quote = None;
+-            } else {
+-                current.push(ch);
+-            }
+-            continue;
+-        }
+-        if ch == '\'' || ch == '"' {
+-            quote = Some(ch);
+-            continue;
+-        }
+-        if ch.is_whitespace() {
+-            if !current.is_empty() {
+-                tokens.push(std::mem::take(&mut current));
+-            }
+-            continue;
+-        }
+-        current.push(ch);
+-    }
+-    if !current.is_empty() {
+-        tokens.push(current);
+-    }
+-    // Drop leading environment assignments from a segment.
+-    let first_command = tokens
+-        .iter()
+-        .position(|token| !token.contains('=') || token.starts_with('-'))
+-        .unwrap_or(tokens.len());
+-    tokens.into_iter().skip(first_command).collect()
+-}
+-
+ /// Kind of file conflict notice.
+ #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+ #[serde(rename_all = "snake_case")]
+@@ -415,34 +281,42 @@ pub struct FileConflictNotice {
+ impl FileConflictNotice {
+     /// Short model-visible warning line (no file content).
+     pub fn summary_line(&self) -> String {
+-        let source = match &self.other_session_title {
+-            Some(title) if !title.is_empty() => match &self.other_session_id {
+-                Some(id) => format!("session '{title}' ({id})"),
+-                None => format!("session '{title}'"),
+-            },
+-            _ => match &self.other_session_id {
+-                Some(id) => format!("session {id}"),
+-                None => "an external process".to_string(),
+-            },
+-        };
+-        let state = if self.external {
+-            "outside this session"
+-        } else if self.other_active {
+-            "another active session"
+-        } else {
+-            "an inactive session"
+-        };
+-        let actor = self
+-            .other_actor
+-            .as_deref()
+-            .map(|actor| format!(" by {actor}"))
+-            .unwrap_or_default();
+-        format!(
+-            "Workspace notice: '{}' was modified {}{} ({source}); another session or editor changed it after your last observation.",
+-            self.path,
+-            if self.external { "" } else { "by " },
+-            format_args!("{state}{actor}")
+-        )
++        match self.kind {
++            FileConflictKind::BaselineChanged => format!(
++                "Workspace notice: '{}' changed after your last observation and the change could not be attributed to another known session or external source.",
++                self.path
++            ),
++            _ => {
++                let source = match &self.other_session_title {
++                    Some(title) if !title.is_empty() => match &self.other_session_id {
++                        Some(id) => format!("session '{title}' ({id})"),
++                        None => format!("session '{title}'"),
++                    },
++                    _ => match &self.other_session_id {
++                        Some(id) => format!("session {id}"),
++                        None => "an external process".to_string(),
++                    },
++                };
++                let state = if self.external {
++                    "outside this session"
++                } else if self.other_active {
++                    "another active session"
++                } else {
++                    "an inactive session"
++                };
++                let actor = self
++                    .other_actor
++                    .as_deref()
++                    .map(|actor| format!(" by {actor}"))
++                    .unwrap_or_default();
++                format!(
++                    "Workspace notice: '{}' was modified {}{} ({source}); another session or editor changed it after your last observation.",
++                    self.path,
++                    if self.external { "" } else { "by " },
++                    format_args!("{state}{actor}")
++                )
++            }
++        }
+     }
+ }
+ 
+@@ -515,6 +389,9 @@ pub struct WorkspaceChangeSummary {
+     pub timestamp: i64,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub session_id: Option<String>,
++    /// Execution responsible for the change, when attribution is available.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub execution_id: Option<String>,
+ }
+ 
+ /// Lock lifecycle actions emitted by the coordinator.
+@@ -576,32 +453,26 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn default_rules_map_build_and_test_commands() {
++    fn default_rules_match_build_and_test_commands() {
+         let config = WorkspaceCollaborationConfig::default();
+         assert_eq!(
+-            config.resources_for_command("cargo build --release"),
++            config.resources_for_segment("cargo", &["build".to_string()]),
+             vec!["rust.build".to_string()]
+         );
+         assert_eq!(
+-            config.resources_for_command("cargo test && tsc --noEmit"),
+-            vec!["test".to_string(), "node.typecheck".to_string()]
++            config.resources_for_segment("tsc", &["--noEmit".to_string()]),
++            vec!["node.typecheck".to_string()]
+         );
+-        assert!(config.resources_for_command("echo hi").is_empty());
+-    }
+-
+-    #[test]
+-    fn dynamic_segments_are_not_auto_locked() {
+-        let config = WorkspaceCollaborationConfig::default();
+-        assert!(config.resources_for_command("$BUILD_TOOL build").is_empty());
+-    }
+-
+-    #[test]
+-    fn auto_lock_can_be_disabled() {
+-        let config = WorkspaceCollaborationConfig {
++        assert!(config
++            .resources_for_segment("echo", &["hi".to_string()])
++            .is_empty());
++        let disabled = WorkspaceCollaborationConfig {
+             auto_lock_commands: false,
+             ..Default::default()
+         };
+-        assert!(config.resources_for_command("cargo build").is_empty());
++        assert!(disabled
++            .resources_for_segment("cargo", &["build".to_string()])
++            .is_empty());
+     }
+ 
+     #[test]
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/lib.rs b/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
+index 5b75c1b..95c3be8 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
+@@ -2,11 +2,12 @@ pub mod coordinator;
+ pub mod workspace;
+ 
+ pub use workspace::{
+-    cleanup_worktree, create_session_worktree, default_worktree_root, normalize_workspace_root,
+-    promote_worktree_patch, worktree_diff_patch, worktree_status, LockFinish, PreflightOutcome,
+-    ResourceLockGuard, ResourceLockRequest, WorkspaceConflictRecord, WorkspaceCoordinator,
+-    WorkspaceFileObservation, WorkspaceLockError, WorktreeCleanupOutcome, WorktreeDiffSummary,
+-    WorktreeError, WorktreeFileStatus, WorktreePromoteOutcome,
++    cleanup_worktree, coordination_dir_for_workspace, create_session_worktree,
++    default_worktree_root, normalize_workspace_root, promote_worktree_patch, worktree_diff_patch,
++    worktree_status, LockFinish, PreflightOutcome, ResourceLockGuard, ResourceLockRequest,
++    WorkspaceConflictRecord, WorkspaceCoordinator, WorkspaceFileObservation, WorkspaceLockError,
++    WorktreeCleanupOutcome, WorktreeDiffSummary, WorktreeError, WorktreeFileStatus,
++    WorktreePromoteOutcome,
+ };
+ 
+ pub use checkpoint_base::error;
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
+index 8ad05bd..f22e551 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
+@@ -116,6 +116,7 @@ pub(crate) struct WorkspaceInner {
+     pub(crate) epoch: AtomicU64,
+     pub(crate) changes: Mutex<VecDeque<(u64, WorkspaceChangeSummary)>>,
+     pub(crate) events: broadcast::Sender<WorkspaceCoordinatorEvent>,
++    pub(crate) heartbeat_started: std::sync::atomic::AtomicBool,
+ }
+ 
+ /// Cloneable workspace coordinator handle.
+@@ -205,6 +206,7 @@ impl WorkspaceCoordinator {
+                 epoch: AtomicU64::new(1),
+                 changes: Mutex::new(VecDeque::new()),
+                 events,
++                heartbeat_started: std::sync::atomic::AtomicBool::new(false),
+             }),
+         }
+     }
+@@ -299,7 +301,7 @@ impl WorkspaceCoordinator {
+                         },
+                     );
+                 }
+-                self.record_change(&normalized, &source, session_id, timestamp, true);
++                self.record_change(&normalized, &source, session_id, None, timestamp, true);
+             }
+             CheckpointEvent::MergeConflicted { paths, .. } => {
+                 if !self.config().enabled {
+@@ -307,7 +309,7 @@ impl WorkspaceCoordinator {
+                 }
+                 for path in paths {
+                     let normalized = self.normalize_path(Path::new(&path));
+-                    self.record_change(&normalized, "merge", None, wf_common::now(), true);
++                    self.record_change(&normalized, "merge", None, None, wf_common::now(), true);
+                 }
+             }
+             _ => {}
+@@ -355,6 +357,7 @@ impl WorkspaceCoordinator {
+         path: &Path,
+         source: &str,
+         session_id: Option<String>,
++        execution_id: Option<String>,
+         timestamp: i64,
+         bump_epoch: bool,
+     ) -> u64 {
+@@ -371,6 +374,7 @@ impl WorkspaceCoordinator {
+             source: source.to_string(),
+             timestamp,
+             session_id: session_id.clone(),
++            execution_id: execution_id.clone(),
+         };
+         {
+             let mut changes = lock_ok(self.inner.changes.lock());
+@@ -444,22 +448,21 @@ fn lexical_clean(path: &Path) -> PathBuf {
+     out
+ }
+ 
++/// Coordination state directory for a normalized workspace root. State lives
++/// in the per-user data directory so coordination files never appear inside
++/// the workspace tree or enter git status, search, checkpoints or watchers.
++pub fn coordination_dir_for_workspace(root: &Path) -> PathBuf {
++    resolve_coordination_dir(&normalize_workspace_root(root))
++}
++
+ fn resolve_coordination_dir(root: &Path) -> PathBuf {
+-    // A linked worktree has a `.git` file instead of a directory. Keep its
+-    // coordination state in the per-user fallback so registering the session
+-    // does not add untracked `.wf/coordination` files to the worktree.
+-    let linked_worktree = root.join(".git").is_file();
+-    let workspace_dir = root.join(".wf").join("coordination");
+-    if !linked_worktree && ensure_private_dir(&workspace_dir).is_ok() {
+-        return workspace_dir;
+-    }
+     let digest = crate::sha256_hex(root.to_string_lossy().as_bytes());
+-    let fallback = checkpoint_file::store_path::default_data_dir()
++    let dir = checkpoint_file::store_path::default_data_dir()
+         .join("wf")
+         .join("coordination")
+         .join(&digest[..16]);
+-    let _ = ensure_private_dir(&fallback);
+-    fallback
++    let _ = ensure_private_dir(&dir);
++    dir
+ }
+ 
+ pub(crate) fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
+index aa735f9..703e4a9 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
+@@ -130,7 +130,14 @@ impl WorkspaceCoordinator {
+         if let Some(session_id) = session_id.as_deref() {
+             self.heartbeat_session(session_id);
+         }
+-        self.record_change(&normalized, &format!("tool:{tool}"), session_id, now, true)
++        self.record_change(
++            &normalized,
++            &format!("tool:{tool}"),
++            session_id,
++            Some(execution_id.to_string()),
++            now,
++            true,
++        )
+     }
+ 
+     /// Record an external modification observed by an API/watcher path.
+@@ -154,24 +161,37 @@ impl WorkspaceCoordinator {
+                 snapshot_id: None,
+             },
+         );
+-        self.record_change(&normalized, source, None, now, true)
++        self.record_change(&normalized, source, None, None, now, true)
+     }
+ 
+     /// Query the checkpoint provenance for the newest recorded change of a
+-    /// workspace-relative path.
+-    fn checkpoint_latest(&self, normalized: &Path) -> Option<CheckpointTouch> {
+-        let manager = self.inner.checkpoint.read().ok()?.clone()?;
+-        let rel = self.relative_to_workspace(normalized)?;
+-        let changes = manager.list_changes_by_path(&rel, None).ok()?;
+-        let latest = changes
+-            .into_iter()
+-            .max_by_key(|summary| summary.timestamp)?;
+-        Some(CheckpointTouch {
++    /// workspace-relative path. A missing checkpoint manager is not an error;
++    /// a failing provenance query is returned so strict mode can fail closed.
++    fn checkpoint_latest(&self, normalized: &Path) -> Result<Option<CheckpointTouch>, String> {
++        let manager = self
++            .inner
++            .checkpoint
++            .read()
++            .map_err(|_| "checkpoint manager lock poisoned".to_string())?
++            .clone();
++        let Some(manager) = manager else {
++            return Ok(None);
++        };
++        let Some(rel) = self.relative_to_workspace(normalized) else {
++            return Ok(None);
++        };
++        let changes = manager
++            .list_changes_by_path(&rel, None)
++            .map_err(|err| err.to_string())?;
++        let Some(latest) = changes.into_iter().max_by_key(|summary| summary.timestamp) else {
++            return Ok(None);
++        };
++        Ok(Some(CheckpointTouch {
+             source: latest.source,
+             timestamp: latest.timestamp,
+             hash: (!latest.hash.is_empty()).then_some(latest.hash),
+             snapshot_id: Some(latest.snapshot_id),
+-        })
++        }))
+     }
+ 
+     fn touch_to_writer(&self, touch: CheckpointTouch) -> LastWriter {
+@@ -208,9 +228,18 @@ impl WorkspaceCoordinator {
+             };
+         }
+         let Some(session_id) = self.resolve_session(execution_id) else {
++            let blocking = mode == FileConflictMode::RequireAck && !force;
++            if blocking {
++                tracing::warn!(
++                    execution = %execution_id,
++                    "workspace conflict preflight could not resolve session ownership; refusing in require_ack mode"
++                );
++            }
+             return PreflightOutcome {
++                notices: Vec::new(),
+                 mode,
+-                ..Default::default()
++                requires_ack: blocking,
++                verification_failed: true,
+             };
+         };
+         let normalized = self.normalize_path(path);
+@@ -256,7 +285,26 @@ impl WorkspaceCoordinator {
+             .last_writers
+             .get(&normalized)
+             .map(|entry| entry.clone());
+-        let checkpoint = self.checkpoint_latest(&normalized);
++        let checkpoint = match self.checkpoint_latest(&normalized) {
++            Ok(checkpoint) => checkpoint,
++            Err(err) => {
++                tracing::warn!(
++                    execution = %execution_id,
++                    path = %normalized.display(),
++                    error = %err,
++                    "workspace conflict preflight could not query checkpoint provenance"
++                );
++                if mode == FileConflictMode::RequireAck && !force {
++                    return PreflightOutcome {
++                        notices: Vec::new(),
++                        mode,
++                        requires_ack: true,
++                        verification_failed: true,
++                    };
++                }
++                None
++            }
++        };
+         let checkpoint_session = checkpoint
+             .as_ref()
+             .and_then(|touch| self.session_from_source(&touch.source));
+@@ -464,7 +512,7 @@ impl WorkspaceCoordinator {
+             snapshot_id: snapshot_id
+                 .or_else(|| observation.and_then(|obs| obs.snapshot_id.clone())),
+             other_active: false,
+-            external: true,
++            external: false,
+         }
+     }
+ 
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
+index 2e31b3c..c419193 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
+@@ -144,7 +144,15 @@ impl ResourceLockGuard {
+         let stale_changes = self
+             .coordinator
+             .as_ref()
+-            .map(|coordinator| coordinator.recent_changes_since(self.epoch_at_acquire))
++            .map(|coordinator| {
++                coordinator
++                    .recent_changes_since(self.epoch_at_acquire)
++                    .into_iter()
++                    .filter(|change| {
++                        change.execution_id.as_deref() != Some(self.execution_id.as_str())
++                    })
++                    .collect::<Vec<_>>()
++            })
+             .unwrap_or_default();
+         self.release_now();
+         LockFinish {
+@@ -738,6 +746,26 @@ impl WorkspaceCoordinator {
+         let mut holders = Vec::new();
+         for resource in resources {
+             let path = self.lock_file_path(resource);
++            let Ok(file) = std::fs::OpenOptions::new()
++                .read(true)
++                .write(true)
++                .open(&path)
++            else {
++                continue;
++            };
++            // The OS file lock is the source of truth. If we can take the
++            // exclusive lock here, the file content is stale metadata left by
++            // a crashed process: clear it and do not report a phantom holder.
++            use fs4::fs_std::FileExt;
++            match file.try_lock_exclusive() {
++                Ok(true) => {
++                    let _ = file.set_len(0);
++                    let _ = FileExt::unlock(&file);
++                    continue;
++                }
++                Ok(false) => {}
++                Err(_) => {}
++            }
+             let Ok(bytes) = std::fs::read(&path) else {
+                 continue;
+             };
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
+index eafc744..0d6848f 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
+@@ -45,6 +45,7 @@ impl WorkspaceCoordinator {
+             .entry(session_id.to_string())
+             .or_insert_with(|| session_id.to_string());
+         self.write_session_lease(&info);
++        self.ensure_heartbeat_thread();
+         self.emit(WorkspaceCoordinatorEvent::SessionChanged {
+             workspace_root: self.inner.root.to_string_lossy().into_owned(),
+             session: info.clone(),
+@@ -52,6 +53,63 @@ impl WorkspaceCoordinator {
+         info
+     }
+ 
++    /// Start the coordinator heartbeat thread once per coordinator. It keeps
++    /// cross-process presence leases fresh while local sessions are active.
++    fn ensure_heartbeat_thread(&self) {
++        if self
++            .inner
++            .heartbeat_started
++            .swap(true, std::sync::atomic::Ordering::SeqCst)
++        {
++            return;
++        }
++        let weak = std::sync::Arc::downgrade(&self.inner);
++        let _ = std::thread::Builder::new()
++            .name("wf-workspace-presence".to_string())
++            .spawn(move || loop {
++                let Some(inner) = weak.upgrade() else {
++                    return;
++                };
++                let coordinator = WorkspaceCoordinator { inner };
++                coordinator.refresh_local_leases();
++                let ttl = coordinator.config().presence_ttl_ms;
++                let interval = (ttl / 3).clamp(250, 5_000);
++                drop(coordinator);
++                std::thread::sleep(std::time::Duration::from_millis(interval));
++            });
++    }
++
++    fn refresh_local_leases(&self) {
++        if !self.config().enabled {
++            return;
++        }
++        let now = now_ms();
++        let active: Vec<String> = self
++            .inner
++            .sessions
++            .iter()
++            .filter(|entry| entry.active)
++            .map(|entry| entry.key().clone())
++            .collect();
++        for session_id in active {
++            let info = self
++                .inner
++                .sessions
++                .get_mut(&session_id)
++                .and_then(|mut entry| {
++                    if entry.active {
++                        entry.info.last_seen_at = now;
++                        Some(entry.info.clone())
++                    } else {
++                        None
++                    }
++                });
++            if let Some(info) = info {
++                self.write_session_lease(&info);
++            }
++        }
++    }
++
+     /// Ensure a session entry exists without overwriting its title or binding.
+     pub fn ensure_session(
+         &self,
+@@ -240,11 +298,13 @@ impl WorkspaceCoordinator {
+     }
+ 
+     pub fn session_is_active(&self, session_id: &str) -> bool {
+-        let ttl = self.config().presence_ttl_ms as i64;
++        // Local sessions are owned by this process: liveness is explicit
++        // registration/unregistration, not a timeout. The TTL only reclaims
++        // leases left by crashed processes.
+         if let Some(entry) = self.inner.sessions.get(session_id) {
+-            let now = now_ms();
+-            return entry.active && now.saturating_sub(entry.info.last_seen_at) <= ttl;
++            return entry.active;
+         }
++        let ttl = self.config().presence_ttl_ms as i64;
+         if let Some(external) = self
+             .read_session_leases()
+             .into_iter()
+@@ -260,6 +320,10 @@ impl WorkspaceCoordinator {
+     /// execution finishes or is cancelled.
+     pub fn clear_execution(&self, execution_id: &str) {
+         self.inner.observations.remove(execution_id);
++        self.inner.execution_owner.remove(execution_id);
++        for mut entry in self.inner.sessions.iter_mut() {
++            entry.info.executions.retain(|id| id != execution_id);
++        }
+         self.inner
+             .reported_conflicts
+             .lock()
+@@ -278,7 +342,7 @@ impl WorkspaceCoordinator {
+             .iter()
+             .map(|entry| {
+                 let mut info = entry.info.clone();
+-                info.active = entry.active && now.saturating_sub(info.last_seen_at) <= ttl;
++                info.active = entry.active;
+                 info
+             })
+             .collect();
+@@ -358,20 +422,29 @@ impl WorkspaceCoordinator {
+         sessions
+     }
+ 
+-    /// Expire presence leases for crashed processes and drop stale files.
++    /// Drop stale cross-process lease files left by crashed processes. Local
++    /// sessions keep their explicit lifetime and are never reaped here.
+     pub fn reclaim_stale_presence(&self) -> usize {
+         let now = now_ms();
+         let ttl = self.config().presence_ttl_ms as i64;
++        let dir = self.inner.coordination_dir.join("sessions");
++        let Ok(entries) = std::fs::read_dir(&dir) else {
++            return 0;
++        };
+         let mut reclaimed = 0usize;
+-        let mut inactive = Vec::new();
+-        for entry in self.inner.sessions.iter() {
+-            if entry.active && now.saturating_sub(entry.info.last_seen_at) > ttl {
+-                inactive.push(entry.key().clone());
++        for entry in entries.flatten() {
++            let path = entry.path();
++            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
++                continue;
++            }
++            let file_age_ms = std::fs::metadata(&path)
++                .ok()
++                .and_then(|meta| mtime_ms(&meta))
++                .map(|mtime| now.saturating_sub(mtime))
++                .unwrap_or(i64::MAX);
++            if file_age_ms > ttl.saturating_mul(4) && std::fs::remove_file(&path).is_ok() {
++                reclaimed += 1;
+             }
+-        }
+-        for session_id in inactive {
+-            self.unregister_session(&session_id);
+-            reclaimed += 1;
+         }
+         reclaimed
+     }
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
+index 104ecc5..816ec97 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
+@@ -274,7 +274,10 @@ pub fn cleanup_worktree(
+     })
+ }
+ 
+-/// Produce a patch of tracked changes in the worktree relative to baseline.
++/// Produce a patch of all worktree changes relative to baseline: tracked
++/// modifications/deletions, untracked files (respecting ignore rules) and
++/// binary content. Uses a temporary index so the worktree's real index is
++/// never touched.
+ pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String, WorktreeError> {
+     let Some(worktree_path) = binding.worktree_path.as_deref() else {
+         return Err(WorktreeError::InvalidPath(
+@@ -291,19 +294,54 @@ pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String,
+         .baseline_commit
+         .clone()
+         .unwrap_or_else(|| "HEAD".to_string());
+-    let output = Command::new("git")
+-        .arg("-C")
+-        .arg(&worktree)
+-        .args(["diff", "--no-color", baseline.as_str()])
+-        .output()
+-        .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))?;
+-    if !output.status.success() {
+-        return Err(WorktreeError::CommandFailed {
+-            command: "git diff".to_string(),
+-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+-        });
+-    }
+-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
++    let temp_index =
++        std::env::temp_dir().join(format!("wf-worktree-index-{}", wf_common::generate_id()));
++    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
++        Command::new("git")
++            .arg("-C")
++            .arg(&worktree)
++            .env("GIT_INDEX_FILE", &temp_index)
++            .arg("-c")
++            .arg("core.quotepath=false")
++            .args(args)
++            .output()
++            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
++    };
++    let result = (|| -> Result<String, WorktreeError> {
++        let read_tree = run_git(&["read-tree", baseline.as_str()])?;
++        if !read_tree.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: format!("git read-tree {baseline}"),
++                message: String::from_utf8_lossy(&read_tree.stderr)
++                    .trim()
++                    .to_string(),
++            });
++        }
++        let add = run_git(&["add", "-A"])?;
++        if !add.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git add -A".to_string(),
++                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
++            });
++        }
++        let diff = run_git(&[
++            "diff",
++            "--cached",
++            "--binary",
++            "--no-color",
++            "--no-ext-diff",
++            baseline.as_str(),
++        ])?;
++        if !diff.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git diff --cached".to_string(),
++                message: String::from_utf8_lossy(&diff.stderr).trim().to_string(),
++            });
++        }
++        Ok(String::from_utf8_lossy(&diff.stdout).into_owned())
++    })();
++    let _ = std::fs::remove_file(&temp_index);
++    result
+ }
+ 
+ /// Summarize changes in a worktree relative to its baseline.
+@@ -361,8 +399,13 @@ pub fn promote_worktree_patch(
+         .filter(|line| line.starts_with("diff --git "))
+         .count();
+     let target = super::normalize_workspace_root(target_workspace);
+-    git_output_with_stdin(&target, &["apply", "--check", "-"], patch.as_bytes())?;
+-    git_output_with_stdin(&target, &["apply", "-"], patch.as_bytes())?;
++    git_output_with_stdin(
++        &target,
++        &["apply", "--binary", "--check", "-"],
++        patch.as_bytes(),
++    )?;
++    git_output_with_stdin(&target, &["apply", "--binary", "-"], patch.as_bytes())?;
++
+     Ok(WorktreePromoteOutcome::Applied {
+         files,
+         patch_bytes: patch.len(),
+diff --git a/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs b/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
+index 52b650c..f084ee0 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
+@@ -401,9 +401,12 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
+         .is_some_and(|commit| commit.len() >= 40));
+ 
+     std::fs::write(worktree.join("main.txt"), "changed\n").unwrap();
++    std::fs::write(worktree.join("added.txt"), "new file\n").unwrap();
+     let summary = worktree_status(&binding).unwrap();
+-    assert_eq!(summary.files.len(), 1);
+-    assert!(worktree_diff_patch(&binding).unwrap().contains("changed"));
++    assert_eq!(summary.files.len(), 2);
++    let patch = worktree_diff_patch(&binding).unwrap();
++    assert!(patch.contains("changed"));
++    assert!(patch.contains("added.txt"));
+ 
+     let retained = cleanup_worktree(&binding, false).unwrap();
+     match retained {
+@@ -414,13 +417,17 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
+     }
+ 
+     match promote_worktree_patch(&binding, repo.path()).unwrap() {
+-        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 1),
++        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 2),
+         other => panic!("unexpected promote outcome: {other:?}"),
+     }
+     assert_eq!(
+         std::fs::read_to_string(repo.path().join("main.txt")).unwrap(),
+         "changed\n"
+     );
++    assert_eq!(
++        std::fs::read_to_string(repo.path().join("added.txt")).unwrap(),
++        "new file\n"
++    );
+ 
+     let removed = cleanup_worktree(&binding, true).unwrap();
+     assert!(matches!(removed, WorktreeCleanupOutcome::Removed { .. }));
+diff --git a/crates/infra/wf-sandbox/src/lib.rs b/crates/infra/wf-sandbox/src/lib.rs
+index c25ea9c..5861daa 100644
+--- a/crates/infra/wf-sandbox/src/lib.rs
++++ b/crates/infra/wf-sandbox/src/lib.rs
+@@ -26,4 +26,4 @@ pub use resolver::{
+ pub use runtime::{
+     sandbox_escape_hatches, warn_sandbox_escape_hatches, SandboxRuntime, VfsExecutionOutcome,
+ };
+-pub use strategy::shell::vfs_paths::{extract_file_paths, parse_command_chain};
++pub use strategy::shell::vfs_paths::{extract_file_paths, parse_command_chain, tokenize_command};
+diff --git a/docs/plan/shared-workspace-multi-session-collaboration.md b/docs/plan/shared-workspace-multi-session-collaboration.md
+index c72bd85..9e55709 100644
+--- a/docs/plan/shared-workspace-multi-session-collaboration.md
++++ b/docs/plan/shared-workspace-multi-session-collaboration.md
+@@ -1,5 +1,7 @@
+ # 共用工作区的多会话协作设计（编辑通知、命令锁与可选工作树隔离）
+ 
++> 修订提示：实现暴露的生命周期耦合、协调目录污染、事件定向与工作树隔离边界问题，以及据此调整后的设计，见 `workspace-collaboration-design-revision.md`；本文保留原始问题与总体目标说明。
++>
+ > 定位：解决相互独立的并行会话共享同一工作区时的文件互相覆盖、构建/类型检查并发运行与状态不一致问题，并提供可选的会话级工作树隔离。
+ > 边界更正：子 Agent 与 workflow 子执行天然由主 Agent 或工作流统一调度、取消与收尾，不创建 worktree，也不作为跨会话冲突处理对象；工作树隔离只面向彼此独立的并行会话（TUI 多标签、服务端多客户端、无头进程等）。共享工作区仍是默认协作形态。
+ 
+diff --git a/docs/plan/workspace-collaboration-design-revision.md b/docs/plan/workspace-collaboration-design-revision.md
+new file mode 100644
+index 0000000..a9cefb2
+--- /dev/null
++++ b/docs/plan/workspace-collaboration-design-revision.md
+@@ -0,0 +1,96 @@
++# 工作区协作设计修订（多会话编辑提示、资源锁与工作树隔离）
++
++> 定位：在 `shared-workspace-multi-session-collaboration.md` 的基础上修正实现暴露出的生命周期耦合、状态污染、事件定向与工作树隔离不完整问题。
++> 核心原则：默认共享；子 Agent 与 workflow 子执行始终属于所属会话调度域，不创建 worktree；协作机制与检查点、审批、沙箱各自独立，只共享有效工作区与事件通道。
++
++## 一、总体边界调整
++
++### 1.1 协作基础设施独立于文件检查点
++
++- `WorkspaceCollaborationConfig` 仍可从 file-checkpoint 配置段声明，但协调器、会话登记、文件冲突预检与命令资源锁不再依赖 `FileCheckpointManager` 存在。
++- 运行时与 API 上下文保存主工作区根；即使文件检查点被关闭，只要配置了工作区根或会话解析出有效目录，就必须能够创建并注入 `WorkspaceCoordinator`。
++- 文件检查点是冲突来源与历史查询的可选适配器：存在时提供来源查询、sha256 哈希、快照与事件；不存在时降级到协调器内存记录、磁盘哈希与修改时间，但不得因此关闭命令锁或会话存在登记。
++- 工具解析协调器的顺序改为：显式注入的协调器 → 执行上下文文件作用域的 `workdir` / checkpoint session 工作区根 → 规范化工作区注册表；不再以 checkpoint session 作为唯一入口。
++
++### 1.2 命令到资源的映射解析移出基础类型层
++
++- `wf-types` 只保留协作配置、规则结构、校验、冲突与锁状态等数据契约。
++- shell 分段、引号/转义处理与动态展开判定复用执行层/沙箱层的命令解析能力，由 `wf-tools` 在加锁前完成“命令 → 资源名”映射，避免在 foundation 层维护第二份 shell 解析器。
++
++### 1.3 协调状态移出工作区目录
++
++- 会话租约、锁文件与跨进程元数据默认存放在用户级运行数据目录（按规范化工作区根哈希分桶），不得写入工作区内。
++- 避免协调文件进入 `git status`、文件搜索、检查点采样与人工 watcher 观测，从根源上消除“协调写入被当作工作区变更”的反馈噪声。
++
++## 二、文件冲突感知
++
++### 2.1 观察基线与判定
++
++- 保持只记录完整读取内容哈希、按执行内存保存、随执行结束清理的模型；二进制或截断读取不建立可判定基线。
++- 同一会话调度域（父/子执行）不互相提示；不同会话、人工编辑与无来源外部进程修改均提示。
++- `BaselineChanged` 与 `ExternalModified` 分开表达：前者表示“相对本执行观察基线已变化但无法归因到已知会话/外部来源”，后者表示来源明确为人工或外部进程；两者不得通过同一个 `external` 标记混淆。
++- 预检中来源查询失败、会话归属无法解析等“无法确认”情况：
++  - `notify`：降级为不提示并记录告警；
++  - `require_ack`：按验证失败拒绝写入（fail-closed），除非调用方显式强制覆盖。
++- `require_ack` 的强制覆盖是调用方显式动作，不是安全边界；权限、路径作用域、审批与沙箱仍独立生效。
++
++### 2.2 会话存在与归属生命周期
++
++- 进程内会话的活跃状态由显式注册/注销决定，不因空闲而因 TTL 误判为非活跃。
++- 跨进程会话租约由协调器周期性续期，TTL 只用于回收崩溃进程留下的陈旧租约。
++- 执行结束时同时清理观察账本、冲突去重与 `execution_owner` 归属、会话的执行列表，避免长驻服务内存持续增长与错误归属。
++
++## 三、命令资源锁
++
++### 3.1 获取与取消
++
++- 资源锁仍按“工作区 + 资源名”互斥，按执行标识判断重入；同会话兄弟子 Agent 使用不同执行标识，必须串行。
++- 多资源按稳定顺序获取，失败回滚；等待超时返回结构化资源忙错误，不静默降级为无锁执行。
++- 同步阻塞式加锁同样响应取消令牌；等待期间可被取消且不执行命令。
++- 显式声明 `lock_resources` 时，协调器缺失或协作功能关闭都不得静默忽略，应返回明确错误。
++
++### 3.2 跨进程元数据与陈旧回收
++
++- 跨进程锁以操作系统文件锁作为互斥与崩溃释放的唯一事实来源。
++- 查询锁持有者或超时报错时，必须先探测锁文件当前是否真的被锁定；探测可取得锁说明元数据陈旧，应清理并忽略，不能仅凭文件内容展示幽灵持有者。
++- 释放锁时清空元数据；竞争失败回滚已获取的 OS 锁。
++
++### 3.3 结果新鲜度
++
++- 锁结束后的“期间文件发生变化”提示在可归属时排除持锁执行自身的写入（工具写入携带执行标识，检查点事件按可获得的来源归属），避免把命令自身产物误报为过期源。
++- 仅提示不自动重跑；变更摘要不包含文件正文与敏感参数。
++
++## 四、事件与查询模型
++
++- 工作区级事件（文件冲突、锁状态变化、会话存在变化、工作区变更）统一发布给该工作区内所有活跃会话，由客户端按 `session_id` 与事件类型过滤；不得通过只发给单个目标会话模拟工作区事件。
++- 无会话归属的外部变更（`session_id` 为空）同样以工作区广播事件发布，不能被直接丢弃。
++- 事件元数据保留工作区根、路径/资源、来源会话与执行标识、结构与摘要信息；不携带文件内容。
++- 查询接口继续提供活跃会话、锁持有/等待、最近冲突与变更查询；无头模式输出同一结构。
++
++## 五、可选会话工作树隔离
++
++### 5.1 有效工作区根切换
++
++- 隔离会话的 `directory`、文件作用域、路径授权、sandbox 路径与协调器根均指向工作树路径。
++- 文件检查点按工作树根创建或复用的独立管理器：数据库与对象存储按工作树根哈希分桶，不与主工作区共享元数据库；会话的检查点会话使用该工作树管理器，从而获得独立文件历史。
++- 项目身份（如 git origin、`project_id`）与有效工作区根分离：项目身份可共享主仓库，但运行期检查点、文件作用域与锁域必须以工作树根为准。
++
++### 5.2 差异、提升与清理
++
++- 工作树差异使用临时索引生成完整补丁：同时覆盖已跟踪修改、新增未跟踪文件、删除与二进制内容，不修改工作树真实索引。
++- 提升前获取工作区 `git` 资源锁并执行 `git apply --check`；失败直接回报冲突，不自动合并、不自动同步源分支。提升完成后把实际改动文件记录为工作区外部修改。
++- 清理仍遵循“脏工作树或未提升提交默认保留，显式强制才移除”；删除会话前必须先成功清理或明确确认。
++
++## 六、跨进程前提与 watcher 边界
++
++- 人工变更 watcher 必须持有按工作区根分桶的进程间单实例租约；未取得租约的进程跳过该工作区的 watcher 启动，避免多进程同时提交 human 检查点。
++- 进程退出或崩溃时操作系统释放租约文件锁，其他进程可接管。
++- 协调器锁与存在租约继续使用独立目录与严格权限；工作区只读不影响用户数据目录下的协调状态。
++
++## 七、失败语义与安全约束
++
++- `notify` 模式来源查询/哈希失败降级并告警；`require_ack` 校验失败拒绝。
++- 显式声明锁无法创建/获取协调状态时拒绝执行；未声明锁的普通命令不受影响。
++- 协作目录严格权限；路径规范化失败时严格模式拒绝。
++- 不自动合并、回滚或静默切换共享/隔离模式；所有强制覆盖与模式切换均需显式动作并留下事件。
++- 文件冲突提示与资源锁不替代审批、沙箱、路径授权与文件作用域，不是安全边界。

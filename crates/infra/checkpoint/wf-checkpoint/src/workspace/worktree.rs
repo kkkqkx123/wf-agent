@@ -274,7 +274,10 @@ pub fn cleanup_worktree(
     })
 }
 
-/// Produce a patch of tracked changes in the worktree relative to baseline.
+/// Produce a patch of all worktree changes relative to baseline: tracked
+/// modifications/deletions, untracked files (respecting ignore rules) and
+/// binary content. Uses a temporary index so the worktree's real index is
+/// never touched.
 pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String, WorktreeError> {
     let Some(worktree_path) = binding.worktree_path.as_deref() else {
         return Err(WorktreeError::InvalidPath(
@@ -291,19 +294,54 @@ pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String, 
         .baseline_commit
         .clone()
         .unwrap_or_else(|| "HEAD".to_string());
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&worktree)
-        .args(["diff", "--no-color", baseline.as_str()])
-        .output()
-        .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))?;
-    if !output.status.success() {
-        return Err(WorktreeError::CommandFailed {
-            command: "git diff".to_string(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let temp_index =
+        std::env::temp_dir().join(format!("wf-worktree-index-{}", wf_common::generate_id()));
+    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
+        Command::new("git")
+            .arg("-C")
+            .arg(&worktree)
+            .env("GIT_INDEX_FILE", &temp_index)
+            .arg("-c")
+            .arg("core.quotepath=false")
+            .args(args)
+            .output()
+            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
+    };
+    let result = (|| -> Result<String, WorktreeError> {
+        let read_tree = run_git(&["read-tree", baseline.as_str()])?;
+        if !read_tree.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: format!("git read-tree {baseline}"),
+                message: String::from_utf8_lossy(&read_tree.stderr)
+                    .trim()
+                    .to_string(),
+            });
+        }
+        let add = run_git(&["add", "-A"])?;
+        if !add.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git add -A".to_string(),
+                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
+            });
+        }
+        let diff = run_git(&[
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-color",
+            "--no-ext-diff",
+            baseline.as_str(),
+        ])?;
+        if !diff.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git diff --cached".to_string(),
+                message: String::from_utf8_lossy(&diff.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&diff.stdout).into_owned())
+    })();
+    let _ = std::fs::remove_file(&temp_index);
+    result
 }
 
 /// Summarize changes in a worktree relative to its baseline.
@@ -361,8 +399,13 @@ pub fn promote_worktree_patch(
         .filter(|line| line.starts_with("diff --git "))
         .count();
     let target = super::normalize_workspace_root(target_workspace);
-    git_output_with_stdin(&target, &["apply", "--check", "-"], patch.as_bytes())?;
-    git_output_with_stdin(&target, &["apply", "-"], patch.as_bytes())?;
+    git_output_with_stdin(
+        &target,
+        &["apply", "--binary", "--check", "-"],
+        patch.as_bytes(),
+    )?;
+    git_output_with_stdin(&target, &["apply", "--binary", "-"], patch.as_bytes())?;
+
     Ok(WorktreePromoteOutcome::Applied {
         files,
         patch_bytes: patch.len(),

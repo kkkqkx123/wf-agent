@@ -2,11 +2,12 @@ pub mod coordinator;
 pub mod workspace;
 
 pub use workspace::{
-    cleanup_worktree, create_session_worktree, default_worktree_root, normalize_workspace_root,
-    promote_worktree_patch, worktree_diff_patch, worktree_status, LockFinish, PreflightOutcome,
-    ResourceLockGuard, ResourceLockRequest, WorkspaceConflictRecord, WorkspaceCoordinator,
-    WorkspaceFileObservation, WorkspaceLockError, WorktreeCleanupOutcome, WorktreeDiffSummary,
-    WorktreeError, WorktreeFileStatus, WorktreePromoteOutcome,
+    cleanup_worktree, coordination_dir_for_workspace, create_session_worktree,
+    default_worktree_root, normalize_workspace_root, promote_worktree_patch, worktree_diff_patch,
+    worktree_status, LockFinish, PreflightOutcome, ResourceLockGuard, ResourceLockRequest,
+    WorkspaceConflictRecord, WorkspaceCoordinator, WorkspaceFileObservation, WorkspaceLockError,
+    WorktreeCleanupOutcome, WorktreeDiffSummary, WorktreeError, WorktreeFileStatus,
+    WorktreePromoteOutcome,
 };
 
 pub use checkpoint_base::error;

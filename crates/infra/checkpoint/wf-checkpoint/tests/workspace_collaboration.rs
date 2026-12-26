@@ -401,9 +401,12 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
         .is_some_and(|commit| commit.len() >= 40));
 
     std::fs::write(worktree.join("main.txt"), "changed\n").unwrap();
+    std::fs::write(worktree.join("added.txt"), "new file\n").unwrap();
     let summary = worktree_status(&binding).unwrap();
-    assert_eq!(summary.files.len(), 1);
-    assert!(worktree_diff_patch(&binding).unwrap().contains("changed"));
+    assert_eq!(summary.files.len(), 2);
+    let patch = worktree_diff_patch(&binding).unwrap();
+    assert!(patch.contains("changed"));
+    assert!(patch.contains("added.txt"));
 
     let retained = cleanup_worktree(&binding, false).unwrap();
     match retained {
@@ -414,12 +417,16 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
     }
 
     match promote_worktree_patch(&binding, repo.path()).unwrap() {
-        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 1),
+        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 2),
         other => panic!("unexpected promote outcome: {other:?}"),
     }
     assert_eq!(
         std::fs::read_to_string(repo.path().join("main.txt")).unwrap(),
         "changed\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("added.txt")).unwrap(),
+        "new file\n"
     );
 
     let removed = cleanup_worktree(&binding, true).unwrap();

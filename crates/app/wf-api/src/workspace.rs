@@ -7,8 +7,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use wf_checkpoint::{
     cleanup_worktree, promote_worktree_patch, worktree_diff_patch, worktree_status,
-    WorkspaceConflictRecord, WorkspaceCoordinator, WorktreeCleanupOutcome, WorktreeDiffSummary,
-    WorktreePromoteOutcome,
+    ResourceLockRequest, WorkspaceConflictRecord, WorkspaceCoordinator, WorktreeCleanupOutcome,
+    WorktreeDiffSummary, WorktreePromoteOutcome,
 };
 use wf_core::EventBus;
 use wf_storage::adapter::base::BaseStorageAdapter;
@@ -37,9 +37,9 @@ pub struct WorktreeInfo {
     pub summary: WorktreeDiffSummary,
 }
 
-/// Project one coordinator event onto the shared event bus. Conflicts reach
-/// every active session in the workspace so the other side sees the notice;
-/// lock/session events target the originating session.
+/// Project one coordinator event onto the shared event bus. Workspace-level
+/// events reach every active session in the workspace; clients filter by
+/// origin session and event type.
 pub fn publish_coordinator_event(
     event_bus: &Arc<EventBus>,
     coordinator: Option<&WorkspaceCoordinator>,
@@ -50,7 +50,19 @@ pub fn publish_coordinator_event(
         "workspace_event".to_string(),
         serde_json::to_value(event).unwrap_or(serde_json::Value::Null),
     );
-    let mut targets: Vec<String> = Vec::new();
+    let workspace_targets = || -> Vec<String> {
+        coordinator
+            .map(|coordinator| {
+                coordinator
+                    .list_sessions()
+                    .into_iter()
+                    .filter(|session| session.active)
+                    .map(|session| session.session_id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut targets: Vec<String> = workspace_targets();
     let (event_type, event_name) = match event {
         WorkspaceCoordinatorEvent::FileConflict {
             workspace_root,
@@ -71,22 +83,9 @@ pub fn publish_coordinator_event(
             metadata.insert("detected_at".to_string(), serde_json::json!(detected_at));
             if let Some(origin) = session_id {
                 metadata.insert("origin_session_id".to_string(), serde_json::json!(origin));
-            }
-            if let Some(coordinator) = coordinator {
-                targets.extend(
-                    coordinator
-                        .list_sessions()
-                        .into_iter()
-                        .filter(|session| session.active)
-                        .map(|session| session.session_id),
-                );
-            }
-            if targets.is_empty() {
-                if let Some(origin) = session_id {
-                    targets.push(origin.clone());
-                } else {
-                    targets.push(execution_id.clone());
-                }
+                targets.push(origin.clone());
+            } else {
+                targets.push(execution_id.clone());
             }
             (EventType::WorkspaceFileConflict, "workspace.conflict")
         }
@@ -146,7 +145,8 @@ pub fn publish_coordinator_event(
             );
             if let Some(session_id) = &change.session_id {
                 targets.push(session_id.clone());
-            } else {
+            }
+            if targets.is_empty() {
                 return;
             }
             (EventType::WorkspaceChangeRecorded, "workspace.change")
@@ -317,6 +317,26 @@ pub async fn promote_session_worktree(
         )));
     }
     let source = binding.source_workspace.clone();
+    let coordinator = ctx.coordinator_for_directory(Path::new(&source));
+    let lock_guard = if let Some(coordinator) = coordinator.as_ref() {
+        let request = ResourceLockRequest::new(
+            format!("worktree-promote:{session_id}"),
+            session_id.to_string(),
+            vec!["git".to_string()],
+            "worktree promote".to_string(),
+            coordinator.config().lock_default_timeout_ms,
+        );
+        Some(
+            coordinator
+                .acquire_resources(request)
+                .await
+                .map_err(|error| {
+                    ApiError::Conflict(format!("worktree promote lock unavailable: {error}"))
+                })?,
+        )
+    } else {
+        None
+    };
     let binding_for_patch = binding.clone();
     let patch = tokio::task::spawn_blocking(move || worktree_diff_patch(&binding_for_patch))
         .await
@@ -330,8 +350,11 @@ pub async fn promote_session_worktree(
     .await
     .map_err(|error| ApiError::Conflict(format!("worktree promote task failed: {error}")))?
     .map_err(|error| ApiError::Conflict(format!("worktree promote failed: {error}")))?;
+    if let Some(guard) = lock_guard {
+        let _ = guard.finish();
+    }
     if matches!(outcome, WorktreePromoteOutcome::Applied { .. }) {
-        if let Some(coordinator) = ctx.workspace_coordinator() {
+        if let Some(coordinator) = coordinator {
             for line in patch.lines() {
                 let Some(rest) = line.strip_prefix("diff --git ") else {
                     continue;

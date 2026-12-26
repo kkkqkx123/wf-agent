@@ -27,8 +27,20 @@ pub(crate) fn resolve_coordinator(ctx: &ToolExecutionContext) -> Option<Workspac
     if let Some(coordinator) = ctx.workspace_coordinator.as_ref() {
         return Some(coordinator.clone());
     }
-    let root = ctx.checkpoint_session.as_ref()?.workspace_root()?;
-    WorkspaceCoordinator::lookup(root)
+    if let Some(root) = ctx
+        .checkpoint_session
+        .as_ref()
+        .and_then(|session| session.workspace_root())
+    {
+        if let Some(coordinator) = WorkspaceCoordinator::lookup(root) {
+            return Some(coordinator);
+        }
+    }
+    let workdir = ctx
+        .file_scope
+        .as_ref()
+        .and_then(|scope| scope.workdir.as_deref())?;
+    WorkspaceCoordinator::lookup(workdir)
 }
 
 /// Resolve or register the owning workspace session for this execution.
@@ -132,6 +144,53 @@ pub(crate) fn warning_text(outcome: &PreflightOutcome) -> String {
     outcome.warning_text()
 }
 
+/// Map a shell command to configured resource names using the shared shell
+/// chain parser. Dynamic-expansion segments are skipped because their
+/// executable cannot be determined statically.
+fn resources_for_command(
+    config: &wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
+    command: &str,
+) -> Vec<String> {
+    if !config.auto_lock_commands {
+        return Vec::new();
+    }
+    let mut resources = Vec::new();
+    for line in command.lines() {
+        for segment in wf_sandbox::parse_command_chain(line) {
+            if segment_has_dynamic_expansion(&segment) {
+                continue;
+            }
+            let tokens = wf_sandbox::tokenize_command(&segment);
+            let first_command = tokens
+                .iter()
+                .position(|token| !token.contains('=') || token.starts_with('-'))
+                .unwrap_or(tokens.len());
+            let tokens: Vec<String> = tokens.into_iter().skip(first_command).collect();
+            let Some((executable, args)) = tokens.split_first() else {
+                continue;
+            };
+            for resource in config.resources_for_segment(executable, args) {
+                if !resources.contains(&resource) {
+                    resources.push(resource);
+                }
+            }
+        }
+    }
+    resources
+}
+
+fn segment_has_dynamic_expansion(segment: &str) -> bool {
+    segment.contains("$(")
+        || segment.contains('`')
+        || segment.contains("${")
+        || segment.contains("<(")
+        || segment.contains(">(")
+        || (!segment.contains('\'')
+            && segment
+                .split_whitespace()
+                .any(|token| token.starts_with('$') || token.starts_with('~')))
+}
+
 /// Explicit resources and wait options supplied to a shell tool.
 struct ShellLockParams {
     explicit: Option<Vec<String>>,
@@ -168,7 +227,7 @@ fn resolve_resources(
     let config = coordinator.config();
     let mut resources = match parsed.explicit {
         Some(explicit) => explicit,
-        None => config.resources_for_command(command),
+        None => resources_for_command(&config, command),
     };
     resources.sort();
     resources.dedup();
@@ -245,6 +304,13 @@ fn missing_coordinator_error() -> ToolError {
     ))
 }
 
+fn disabled_coordinator_error() -> ToolError {
+    ToolError::ExecutionError(tag_detail(
+        RESOURCE_UNAVAILABLE_TAG,
+        "workspace collaboration is disabled; refusing to run a command with explicit lock_resources".to_string(),
+    ))
+}
+
 /// Acquire resource locks for a foreground async command. Returns `None` when
 /// no resource applies.
 pub(crate) async fn acquire_command_locks(
@@ -259,6 +325,9 @@ pub(crate) async fn acquire_command_locks(
         return Ok(None);
     };
     if !coordinator.config().enabled {
+        if has_explicit_resources(parameters) {
+            return Err(disabled_coordinator_error());
+        }
         return Ok(None);
     }
     let (resources, timeout_ms) = resolve_resources(&coordinator, command, parameters);
@@ -294,6 +363,9 @@ pub(crate) fn acquire_command_locks_blocking(
         return Ok(None);
     };
     if !coordinator.config().enabled {
+        if has_explicit_resources(parameters) {
+            return Err(disabled_coordinator_error());
+        }
         return Ok(None);
     }
     let (resources, timeout_ms) = resolve_resources(&coordinator, command, parameters);
@@ -307,7 +379,8 @@ pub(crate) fn acquire_command_locks_blocking(
         resources,
         command.to_string(),
         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
-    );
+    )
+    .with_cancellation(ctx.cancellation.clone());
     coordinator
         .acquire_resources_blocking(request)
         .map(Some)
@@ -380,6 +453,26 @@ pub(crate) fn release_background_lock(session_id: &str) {
 mod tests {
     use super::*;
     use wf_types::workspace_collaboration::WorkspaceCollaborationConfig;
+
+    #[test]
+    fn command_resource_mapping_uses_shared_shell_parser() {
+        let config = WorkspaceCollaborationConfig::default();
+        assert_eq!(
+            resources_for_command(&config, "cargo build --release"),
+            vec!["rust.build".to_string()]
+        );
+        assert_eq!(
+            resources_for_command(&config, "cargo test && tsc --noEmit"),
+            vec!["test".to_string(), "node.typecheck".to_string()]
+        );
+        assert!(resources_for_command(&config, "echo hi").is_empty());
+        assert!(resources_for_command(&config, "$BUILD_TOOL build").is_empty());
+        let disabled = WorkspaceCollaborationConfig {
+            auto_lock_commands: false,
+            ..Default::default()
+        };
+        assert!(resources_for_command(&disabled, "cargo build").is_empty());
+    }
 
     #[test]
     fn background_lock_stays_held_until_release() {

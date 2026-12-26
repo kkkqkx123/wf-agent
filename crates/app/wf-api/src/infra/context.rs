@@ -128,6 +128,16 @@ pub struct ApiContext {
     /// capture workspace changes when it is attached. `None` keeps file
     /// checkpointing disabled.
     file_checkpoint_manager: Option<wf_checkpoint::FileCheckpointManager>,
+    /// Primary workspace root resolved at bootstrap. Kept even when file
+    /// checkpointing is disabled so workspace collaboration still has a root.
+    primary_workspace: Option<std::path::PathBuf>,
+    /// Base file-checkpoint config used to open independent managers for
+    /// worktree-isolated session roots.
+    file_checkpoint_config: Option<wf_types::config::file_checkpoint::FileCheckpointConfig>,
+    /// Per-root checkpoint managers for worktree sessions, keyed by canonical
+    /// effective workspace root.
+    worktree_checkpoint_managers:
+        Arc<dashmap::DashMap<std::path::PathBuf, wf_checkpoint::FileCheckpointManager>>,
     /// Workspace collaboration coordinator shared with tools and session APIs.
     /// `None` keeps plain single-session behavior.
     workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
@@ -363,6 +373,9 @@ impl ApiContext {
             hook_handler_registry: None,
             signal_bus: None,
             file_checkpoint_manager: None,
+            primary_workspace: None,
+            file_checkpoint_config: None,
+            worktree_checkpoint_managers: Arc::new(dashmap::DashMap::new()),
             workspace_coordinator: None,
             workspace_collaboration:
                 wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
@@ -600,9 +613,76 @@ impl ApiContext {
         self.file_checkpoint_manager.as_ref()
     }
 
-    /// Inject workspace collaboration configuration. When a file checkpoint
-    /// manager is attached the workspace coordinator is created or updated
-    /// immediately.
+    /// Set the primary workspace root. Collaboration works even when the
+    /// file checkpoint manager is absent.
+    pub fn with_primary_workspace(mut self, root: std::path::PathBuf) -> Self {
+        self.primary_workspace = Some(wf_checkpoint::normalize_workspace_root(&root));
+        self.ensure_workspace_coordinator();
+        self
+    }
+
+    /// Retain the base file-checkpoint config so worktree-isolated sessions can
+    /// open independent managers rooted at their own worktree.
+    pub fn with_file_checkpoint_config(
+        mut self,
+        config: wf_types::config::file_checkpoint::FileCheckpointConfig,
+    ) -> Self {
+        self.file_checkpoint_config = Some(config);
+        self
+    }
+
+    /// Effective file checkpoint manager for an effective session directory.
+    /// Paths inside the primary workspace reuse the primary manager; worktree
+    /// roots outside it open and cache an independent manager rooted at the
+    /// worktree path.
+    pub fn file_checkpoint_manager_for_directory(
+        &self,
+        directory: &std::path::Path,
+    ) -> Option<wf_checkpoint::FileCheckpointManager> {
+        let normalized = wf_checkpoint::normalize_workspace_root(directory);
+        if let Some(manager) = self.file_checkpoint_manager.as_ref() {
+            let managed = manager
+                .workspace_root()
+                .map(wf_checkpoint::normalize_workspace_root);
+            if managed
+                .as_ref()
+                .is_some_and(|root| normalized == *root || normalized.starts_with(root))
+            {
+                return Some(manager.clone());
+            }
+        }
+        let config = self.file_checkpoint_config.as_ref()?;
+        if !config.enabled {
+            return None;
+        }
+        if let Some(existing) = self.worktree_checkpoint_managers.get(&normalized) {
+            return Some(existing.clone());
+        }
+        let mut root_config = config.clone();
+        root_config.workspace_root = Some(normalized.to_string_lossy().into_owned());
+        // Storage binds to its workspace root, so a worktree opens its own
+        // per-root store instead of reusing the primary database.
+        root_config.storage = None;
+        root_config.manual_watch = false;
+        match wf_checkpoint::FileCheckpointManager::open_from_config(&root_config) {
+            Ok(manager) => {
+                self.worktree_checkpoint_managers
+                    .insert(normalized, manager.clone());
+                Some(manager)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    workspace = %normalized.display(),
+                    error = %error,
+                    "failed to open independent file checkpoint manager for session workspace"
+                );
+                None
+            }
+        }
+    }
+
+    /// Inject workspace collaboration configuration. The coordinator is
+    /// created or updated immediately when a workspace root is known.
     pub fn with_workspace_collaboration(
         mut self,
         config: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
@@ -654,34 +734,47 @@ impl ApiContext {
             if normalized == primary_root || normalized.starts_with(&primary_root) {
                 return Some(primary.clone());
             }
-            return Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
+            let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
                 &normalized,
                 self.workspace_collaboration.clone(),
-            ));
+            );
+            if let Some(manager) = self.file_checkpoint_manager_for_directory(&normalized) {
+                coordinator.attach_checkpoint_manager(manager);
+            }
+            return Some(coordinator);
         }
         if !self.workspace_collaboration.enabled {
             return None;
         }
-        Some(wf_checkpoint::WorkspaceCoordinator::for_workspace(
+        let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
             &normalized,
             self.workspace_collaboration.clone(),
-        ))
+        );
+        if let Some(manager) = self.file_checkpoint_manager_for_directory(&normalized) {
+            coordinator.attach_checkpoint_manager(manager);
+        }
+        Some(coordinator)
     }
 
     fn ensure_workspace_coordinator(&mut self) {
-        let Some(root) = self
+        let root = self
             .file_checkpoint_manager
             .as_ref()
             .and_then(|manager| manager.workspace_root().map(|root| root.to_path_buf()))
-        else {
+            .or_else(|| self.primary_workspace.clone());
+        let Some(root) = root else {
             return;
         };
+        let root = wf_checkpoint::normalize_workspace_root(&root);
         if let Some(existing) = self.workspace_coordinator.as_ref() {
-            if wf_checkpoint::normalize_workspace_root(existing.workspace_root())
-                == wf_checkpoint::normalize_workspace_root(&root)
-            {
+            if wf_checkpoint::normalize_workspace_root(existing.workspace_root()) == root {
                 if let Some(manager) = self.file_checkpoint_manager.as_ref() {
-                    existing.attach_checkpoint_manager(manager.clone());
+                    let managed = manager
+                        .workspace_root()
+                        .map(wf_checkpoint::normalize_workspace_root);
+                    if managed.as_ref() == Some(&root) {
+                        existing.attach_checkpoint_manager(manager.clone());
+                    }
                 }
                 existing.set_config(self.workspace_collaboration.clone());
                 return;
@@ -692,7 +785,12 @@ impl ApiContext {
             self.workspace_collaboration.clone(),
         );
         if let Some(manager) = self.file_checkpoint_manager.as_ref() {
-            coordinator.attach_checkpoint_manager(manager.clone());
+            let managed = manager
+                .workspace_root()
+                .map(wf_checkpoint::normalize_workspace_root);
+            if managed.as_ref() == Some(&root) {
+                coordinator.attach_checkpoint_manager(manager.clone());
+            }
         }
         self.install_workspace_coordinator(coordinator);
     }

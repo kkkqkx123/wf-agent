@@ -835,6 +835,8 @@ impl Runtime {
         #[cfg(feature = "file-checkpoint")]
         let manual_change_service = checkpoint_stack.manual_change_service;
         #[cfg(feature = "file-checkpoint")]
+        let manual_watch_lease = checkpoint_stack.manual_watch_lease;
+        #[cfg(feature = "file-checkpoint")]
         let gc_timer_handle = checkpoint_stack.gc_timer_handle;
         #[cfg(feature = "file-checkpoint")]
         if let (Some(manager), Some(metrics)) = (file_checkpoint_manager.as_ref(), metrics.as_ref())
@@ -853,10 +855,12 @@ impl Runtime {
             file_checkpoint_manager,
             checkpoint_event_bridge_handle,
             manual_change_service,
+            manual_watch_lease,
             gc_timer_handle,
-        ) = (None, None, None, None);
+        ) = (None, None, None, None, None);
 
         let retention = config.retention.clone().unwrap_or_default();
+        let file_checkpoint_config = config.file_checkpoint.clone();
         let workspace_collaboration = config
             .file_checkpoint
             .as_ref()
@@ -865,15 +869,35 @@ impl Runtime {
         workspace_collaboration
             .validate()
             .map_err(crate::error::RuntimeError::Config)?;
-        #[cfg(feature = "file-checkpoint")]
-        if let Some(manager) = file_checkpoint_manager.as_ref() {
-            if let Some(root) = manager.workspace_root() {
-                let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
-                    root,
-                    workspace_collaboration.clone(),
-                );
+        let workspace_root = file_checkpoint_config
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.workspace_root.as_deref())
+            .filter(|root| !root.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .map(|root| wf_checkpoint::normalize_workspace_root(&root))
+            .or_else(|| {
+                #[cfg(feature = "file-checkpoint")]
+                {
+                    file_checkpoint_manager
+                        .as_ref()
+                        .and_then(|manager| manager.workspace_root().map(|root| root.to_path_buf()))
+                }
+                #[cfg(not(feature = "file-checkpoint"))]
+                {
+                    None
+                }
+            });
+        if let Some(root) = workspace_root.as_ref() {
+            let coordinator = wf_checkpoint::WorkspaceCoordinator::for_workspace(
+                root,
+                workspace_collaboration.clone(),
+            );
+            #[cfg(feature = "file-checkpoint")]
+            if let Some(manager) = file_checkpoint_manager.as_ref() {
                 coordinator.attach_checkpoint_manager(manager.clone());
             }
+            #[cfg(not(feature = "file-checkpoint"))]
+            let _ = coordinator;
         }
         let mut runtime = Self {
             storage_manager,
@@ -912,10 +936,13 @@ impl Runtime {
             web_fetch_backend,
             api_ctx: std::sync::OnceLock::new(),
             file_checkpoint_manager,
+            file_checkpoint_config,
+            workspace_root,
             workspace_collaboration,
             tool_approval: config.tool_approval.clone(),
             prompt_update: config.prompt_update.clone(),
             manual_change_service,
+            _manual_watch_lease: manual_watch_lease,
             checkpoint_event_bridge_handle,
             gc_timer_handle,
             retention_timer_handle: None,

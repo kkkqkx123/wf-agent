@@ -59,10 +59,15 @@ impl Runtime {
             // Share the typed signal bus so host-launched executions share
             // the trigger control plane instead of running signal-free.
             ctx = ctx.with_signal_bus(self.signal_bus.clone());
-            // Attach the file checkpoint manager (file snapshots + script
-            // change capture) when file checkpointing is enabled. Workspace
-            // collaboration config is applied first so the coordinator created
-            // from the manager carries the configured conflict/lock policy.
+            // Workspace collaboration is independent from file checkpointing:
+            // resolve the workspace root and policy first, then attach the
+            // optional checkpoint manager.
+            if let Some(root) = &self.workspace_root {
+                ctx = ctx.with_primary_workspace(root.clone());
+            }
+            if let Some(config) = &self.file_checkpoint_config {
+                ctx = ctx.with_file_checkpoint_config(config.clone());
+            }
             ctx = ctx.with_workspace_collaboration(self.workspace_collaboration.clone());
             if let Some(manager) = &self.file_checkpoint_manager {
                 ctx = ctx.with_file_checkpoint_manager(manager.clone());

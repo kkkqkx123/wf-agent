@@ -685,7 +685,8 @@ async fn generate_readonly_answer(
             workdir: Some(directory),
         };
         tool_ctx = tool_ctx.with_file_scope(Some(scope.clone()));
-        if let Some(checkpoint_manager) = ctx.file_checkpoint_manager() {
+        if let Some(checkpoint_manager) = ctx.file_checkpoint_manager_for_directory(&directory_path)
+        {
             if let Ok(session) = wf_checkpoint::CheckpointSession::new_with_scope(
                 checkpoint_manager.clone(),
                 turn_id,

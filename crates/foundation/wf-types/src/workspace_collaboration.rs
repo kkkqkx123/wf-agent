@@ -216,7 +216,7 @@ impl WorkspaceCollaborationConfig {
         Ok(())
     }
 
-    /// Resolve matching resources for one parsed command segment.
+    /// Map one parsed command segment to matching resource names.
     pub fn resources_for_segment(&self, executable: &str, args: &[String]) -> Vec<String> {
         if !self.auto_lock_commands {
             return Vec::new();
@@ -229,30 +229,6 @@ impl WorkspaceCollaborationConfig {
         }
         resources
     }
-
-    /// Map a full command string (shell segments) to the union of matched
-    /// resources. Segments with dynamic expansion are skipped.
-    pub fn resources_for_command(&self, command: &str) -> Vec<String> {
-        if !self.auto_lock_commands {
-            return Vec::new();
-        }
-        let mut resources = Vec::new();
-        for segment in wf_sandbox_segments(command) {
-            if segment_has_dynamic_expansion(&segment) {
-                continue;
-            }
-            let tokens = split_segment_tokens(&segment);
-            let Some((executable, args)) = tokens.split_first() else {
-                continue;
-            };
-            for resource in self.resources_for_segment(executable, args) {
-                if !resources.contains(&resource) {
-                    resources.push(resource);
-                }
-            }
-        }
-        resources
-    }
 }
 
 fn valid_resource_name(name: &str) -> bool {
@@ -261,116 +237,6 @@ fn valid_resource_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' || c == ':')
-}
-
-/// Split a shell command into segments using a quote-aware separator scan.
-/// Mirrors the chain parser used by the execution policy.
-fn wf_sandbox_segments(command: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut chars = command.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' && quote != Some('\'') {
-            current.push(ch);
-            escaped = true;
-            continue;
-        }
-        if let Some(active) = quote {
-            current.push(ch);
-            if ch == active {
-                quote = None;
-            }
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            current.push(ch);
-            continue;
-        }
-        if matches!(ch, ';' | '|' | '&' | '\n') {
-            if ch == '&' && chars.peek() == Some(&'&') {
-                chars.next();
-            }
-            if ch == '|' && chars.peek() == Some(&'|') {
-                chars.next();
-            }
-            if !current.trim().is_empty() {
-                segments.push(current.trim().to_string());
-            }
-            current.clear();
-            continue;
-        }
-        current.push(ch);
-    }
-    if !current.trim().is_empty() {
-        segments.push(current.trim().to_string());
-    }
-    segments
-}
-
-fn segment_has_dynamic_expansion(segment: &str) -> bool {
-    segment.contains("$(")
-        || segment.contains('`')
-        || segment.contains("${")
-        || segment.contains("<(")
-        || segment.contains(">(")
-        || (!segment.contains('\'')
-            && segment
-                .split_whitespace()
-                .any(|token| token.starts_with('$') || token.starts_with('~')))
-}
-
-fn split_segment_tokens(segment: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for ch in segment.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' && quote != Some('\'') {
-            escaped = true;
-            continue;
-        }
-        if let Some(active) = quote {
-            if ch == active {
-                quote = None;
-            } else {
-                current.push(ch);
-            }
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            continue;
-        }
-        if ch.is_whitespace() {
-            if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
-            }
-            continue;
-        }
-        current.push(ch);
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    // Drop leading environment assignments from a segment.
-    let first_command = tokens
-        .iter()
-        .position(|token| !token.contains('=') || token.starts_with('-'))
-        .unwrap_or(tokens.len());
-    tokens.into_iter().skip(first_command).collect()
 }
 
 /// Kind of file conflict notice.
@@ -415,34 +281,42 @@ pub struct FileConflictNotice {
 impl FileConflictNotice {
     /// Short model-visible warning line (no file content).
     pub fn summary_line(&self) -> String {
-        let source = match &self.other_session_title {
-            Some(title) if !title.is_empty() => match &self.other_session_id {
-                Some(id) => format!("session '{title}' ({id})"),
-                None => format!("session '{title}'"),
-            },
-            _ => match &self.other_session_id {
-                Some(id) => format!("session {id}"),
-                None => "an external process".to_string(),
-            },
-        };
-        let state = if self.external {
-            "outside this session"
-        } else if self.other_active {
-            "another active session"
-        } else {
-            "an inactive session"
-        };
-        let actor = self
-            .other_actor
-            .as_deref()
-            .map(|actor| format!(" by {actor}"))
-            .unwrap_or_default();
-        format!(
-            "Workspace notice: '{}' was modified {}{} ({source}); another session or editor changed it after your last observation.",
-            self.path,
-            if self.external { "" } else { "by " },
-            format_args!("{state}{actor}")
-        )
+        match self.kind {
+            FileConflictKind::BaselineChanged => format!(
+                "Workspace notice: '{}' changed after your last observation and the change could not be attributed to another known session or external source.",
+                self.path
+            ),
+            _ => {
+                let source = match &self.other_session_title {
+                    Some(title) if !title.is_empty() => match &self.other_session_id {
+                        Some(id) => format!("session '{title}' ({id})"),
+                        None => format!("session '{title}'"),
+                    },
+                    _ => match &self.other_session_id {
+                        Some(id) => format!("session {id}"),
+                        None => "an external process".to_string(),
+                    },
+                };
+                let state = if self.external {
+                    "outside this session"
+                } else if self.other_active {
+                    "another active session"
+                } else {
+                    "an inactive session"
+                };
+                let actor = self
+                    .other_actor
+                    .as_deref()
+                    .map(|actor| format!(" by {actor}"))
+                    .unwrap_or_default();
+                format!(
+                    "Workspace notice: '{}' was modified {}{} ({source}); another session or editor changed it after your last observation.",
+                    self.path,
+                    if self.external { "" } else { "by " },
+                    format_args!("{state}{actor}")
+                )
+            }
+        }
     }
 }
 
@@ -515,6 +389,9 @@ pub struct WorkspaceChangeSummary {
     pub timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Execution responsible for the change, when attribution is available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
 }
 
 /// Lock lifecycle actions emitted by the coordinator.
@@ -576,32 +453,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_rules_map_build_and_test_commands() {
+    fn default_rules_match_build_and_test_commands() {
         let config = WorkspaceCollaborationConfig::default();
         assert_eq!(
-            config.resources_for_command("cargo build --release"),
+            config.resources_for_segment("cargo", &["build".to_string()]),
             vec!["rust.build".to_string()]
         );
         assert_eq!(
-            config.resources_for_command("cargo test && tsc --noEmit"),
-            vec!["test".to_string(), "node.typecheck".to_string()]
+            config.resources_for_segment("tsc", &["--noEmit".to_string()]),
+            vec!["node.typecheck".to_string()]
         );
-        assert!(config.resources_for_command("echo hi").is_empty());
-    }
-
-    #[test]
-    fn dynamic_segments_are_not_auto_locked() {
-        let config = WorkspaceCollaborationConfig::default();
-        assert!(config.resources_for_command("$BUILD_TOOL build").is_empty());
-    }
-
-    #[test]
-    fn auto_lock_can_be_disabled() {
-        let config = WorkspaceCollaborationConfig {
+        assert!(config
+            .resources_for_segment("echo", &["hi".to_string()])
+            .is_empty());
+        let disabled = WorkspaceCollaborationConfig {
             auto_lock_commands: false,
             ..Default::default()
         };
-        assert!(config.resources_for_command("cargo build").is_empty());
+        assert!(disabled
+            .resources_for_segment("cargo", &["build".to_string()])
+            .is_empty());
     }
 
     #[test]

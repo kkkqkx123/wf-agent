@@ -835,8 +835,6 @@ impl Runtime {
         #[cfg(feature = "file-checkpoint")]
         let manual_change_service = checkpoint_stack.manual_change_service;
         #[cfg(feature = "file-checkpoint")]
-        let manual_watch_lease = checkpoint_stack.manual_watch_lease;
-        #[cfg(feature = "file-checkpoint")]
         let gc_timer_handle = checkpoint_stack.gc_timer_handle;
         #[cfg(feature = "file-checkpoint")]
         if let (Some(manager), Some(metrics)) = (file_checkpoint_manager.as_ref(), metrics.as_ref())
@@ -855,9 +853,8 @@ impl Runtime {
             file_checkpoint_manager,
             checkpoint_event_bridge_handle,
             manual_change_service,
-            manual_watch_lease,
             gc_timer_handle,
-        ) = (None, None, None, None, None);
+        ) = (None, None, None, None);
 
         let retention = config.retention.clone().unwrap_or_default();
         let file_checkpoint_config = config.file_checkpoint.clone();
@@ -942,7 +939,6 @@ impl Runtime {
             tool_approval: config.tool_approval.clone(),
             prompt_update: config.prompt_update.clone(),
             manual_change_service,
-            _manual_watch_lease: manual_watch_lease,
             checkpoint_event_bridge_handle,
             gc_timer_handle,
             retention_timer_handle: None,

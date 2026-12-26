@@ -41,6 +41,10 @@ pub fn lock_for_file(path: &Path) -> Arc<Mutex<()>> {
         .or_insert_with(|| Arc::new(Mutex::new(())));
     let lock = entry.clone();
     drop(entry);
+    if locks().len() > 256 {
+        locks()
+            .retain(|_, mutex| Arc::strong_count(mutex) > 1 || mutex.try_lock().is_err());
+    }
     lock
 }
 

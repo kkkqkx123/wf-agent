@@ -673,7 +673,10 @@ async fn generate_readonly_answer(
         if let Some(coordinator) = ctx.coordinator_for_directory(&directory_path) {
             coordinator.ensure_session(session_id, None, Some(&directory_path));
             coordinator.register_execution(session_id, turn_id, None);
-            tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
+            let baseline = coordinator.observation_hashes(turn_id);
+            tool_ctx = tool_ctx
+                .with_workspace_baseline(Some(baseline))
+                .with_workspace_coordinator(Some(coordinator.clone()));
             workspace_coordinator = Some(coordinator);
         }
         let scope = wf_types::config::file_scope::ResolvedFileScope {
@@ -698,7 +701,10 @@ async fn generate_readonly_answer(
         }
     } else if let Some(coordinator) = ctx.workspace_coordinator() {
         coordinator.register_execution(session_id, turn_id, None);
-        tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
+        let baseline = coordinator.observation_hashes(turn_id);
+        tool_ctx = tool_ctx
+            .with_workspace_baseline(Some(baseline))
+            .with_workspace_coordinator(Some(coordinator.clone()));
         workspace_coordinator = Some(coordinator.clone());
     }
 

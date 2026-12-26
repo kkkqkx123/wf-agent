@@ -382,8 +382,6 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
                 scope_mode,
             )?;
 
-            let lock_guard =
-                crate::workspace::acquire_command_locks(&ctx, &parameters, &command).await?;
             let input = parameters.get("input").and_then(|v| v.as_str());
 
             let execution_id = ctx.execution_id.to_string();
@@ -416,6 +414,11 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
                 wf_checkpoint::ShellWindowOutcome::Disabled
                 | wf_checkpoint::ShellWindowOutcome::TimedOut => None,
             };
+            // Acquire the command resource lock after the sampling window is
+            // ready but before starting the process, so waiting for the lock
+            // never contends with other shell sampling.
+            let lock_guard =
+                crate::workspace::acquire_command_locks(&ctx, &parameters, &command).await?;
             if degraded {
                 tracing::warn!(
                     execution = %execution_id,

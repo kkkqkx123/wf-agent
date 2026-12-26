@@ -132,10 +132,7 @@ pub struct Runtime {
     /// Manual change service: watches the workspace root and routes
     /// human/external file edits into the manual partition. Started when
     /// file checkpointing is enabled with a workspace root and `manual_watch`.
-    pub(super) manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
-    /// Process-lifetime lease file for the manual watcher; held here so the
-    /// OS lock is not released while the runtime is alive.
-    pub(super) _manual_watch_lease: Option<std::fs::File>,
+    pub(super) manual_change_service: Option<crate::bootstrap::ManualWatcherHandle>,
     /// Forwarder task from the file-checkpoint event bus onto the shared
     /// event bus (CheckpointFileChanged / CheckpointMergeConflicted with the
     /// `DeltaSummary` payload). Kept alive for the runtime lifetime.

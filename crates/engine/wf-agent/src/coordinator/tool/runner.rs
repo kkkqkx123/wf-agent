@@ -179,7 +179,8 @@ pub(crate) async fn run_tool(
 
     let tool_ctx = {
         let mut tool_ctx =
-            wf_tools::executor::trait_def::ToolExecutionContext::new(entity_id.into());
+            wf_tools::executor::trait_def::ToolExecutionContext::new(entity_id.into())
+                .with_lock_owner_id(format!("{entity_id}:{}", tc.id));
         // Stamp the current tool call id so the `general` handler can derive
         // stable inner ids from its outer id (replay-safe idempotency keys).
         tool_ctx = tool_ctx.with_metadata(
@@ -214,14 +215,18 @@ pub(crate) async fn run_tool(
             ));
         if let Some(cp_sess) = &ctx.checkpoint_session {
             if let Some(root) = cp_sess.workspace_root() {
-                if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
+                if let Some(coordinator) =
+                    wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
+                {
                     let execution_id = entity_id.to_string();
-                    let parent = ctx
-                        .parent_link
-                        .as_ref()
-                        .map(|link| link.execution_id.to_string());
-                    coordinator.register_execution_fallback(&execution_id, parent.as_deref());
-                    tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
+                    coordinator.register_execution_fallback(
+                        &execution_id,
+                        ctx.owning_parent_execution_id.as_deref(),
+                    );
+                    let baseline = coordinator.observation_hashes(&execution_id);
+                    tool_ctx = tool_ctx
+                        .with_workspace_baseline(Some(baseline))
+                        .with_workspace_coordinator(Some(coordinator));
                 }
             }
         }

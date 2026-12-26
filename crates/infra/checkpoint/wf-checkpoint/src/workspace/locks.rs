@@ -33,6 +33,10 @@ pub enum WorkspaceLockError {
 pub struct ResourceLockRequest {
     pub execution_id: String,
     pub session_id: String,
+    /// Unique identity of the command invocation that owns the lock. Parallel
+    /// tool calls in the same execution receive distinct owner ids so they
+    /// serialize instead of being treated as reentrant.
+    pub lock_owner_id: String,
     pub resources: Vec<String>,
     pub command_summary: String,
     pub timeout_ms: u64,
@@ -47,14 +51,21 @@ impl ResourceLockRequest {
         command_summary: impl Into<String>,
         timeout_ms: u64,
     ) -> Self {
+        let execution_id = execution_id.into();
         Self {
-            execution_id: execution_id.into(),
+            lock_owner_id: execution_id.clone(),
+            execution_id,
             session_id: session_id.into(),
             resources,
             command_summary: command_summary.into(),
             timeout_ms,
             cancellation: None,
         }
+    }
+
+    pub fn with_lock_owner(mut self, lock_owner_id: impl Into<String>) -> Self {
+        self.lock_owner_id = lock_owner_id.into();
+        self
     }
 
     pub fn with_cancellation(mut self, cancellation: Option<CancellationToken>) -> Self {
@@ -74,6 +85,7 @@ pub struct LockFinish {
 
 #[derive(Debug)]
 struct HolderEntry {
+    lock_owner_id: String,
     execution_id: String,
     session_id: String,
     acquired_at: i64,
@@ -84,6 +96,7 @@ struct HolderEntry {
 #[derive(Debug, Clone)]
 struct WaiterEntry {
     seq: u64,
+    lock_owner_id: String,
     execution_id: String,
     session_id: String,
     resources: Vec<String>,
@@ -109,6 +122,7 @@ pub(crate) struct LockTable {
 /// the command ran.
 pub struct ResourceLockGuard {
     coordinator: Option<WorkspaceCoordinator>,
+    lock_owner_id: String,
     execution_id: String,
     session_id: String,
     resources: Vec<String>,
@@ -170,7 +184,12 @@ impl ResourceLockGuard {
         self.finished = true;
         if let Some(coordinator) = &self.coordinator {
             if !self.resources.is_empty() {
-                coordinator.release_locks(&self.execution_id, &self.session_id, &self.resources);
+                coordinator.release_locks(
+                    &self.lock_owner_id,
+                    &self.execution_id,
+                    &self.session_id,
+                    &self.resources,
+                );
             }
         }
     }
@@ -244,7 +263,7 @@ impl WorkspaceCoordinator {
         resources: &[String],
     ) -> bool {
         if table.waiters.iter().any(|waiter| {
-            waiter.execution_id == request.execution_id && waiter.resources == resources
+            waiter.lock_owner_id == request.lock_owner_id && waiter.resources == resources
         }) {
             return false;
         }
@@ -252,6 +271,7 @@ impl WorkspaceCoordinator {
         let seq = table.next_waiter_seq;
         table.waiters.push(WaiterEntry {
             seq,
+            lock_owner_id: request.lock_owner_id.clone(),
             execution_id: request.execution_id.clone(),
             session_id: request.session_id.clone(),
             resources: resources.to_vec(),
@@ -261,18 +281,19 @@ impl WorkspaceCoordinator {
         true
     }
 
-    fn remove_waiter_locked(&self, table: &mut LockTable, execution_id: &str) {
+    fn remove_waiter_locked(&self, table: &mut LockTable, lock_owner_id: &str) {
         table
             .waiters
-            .retain(|waiter| waiter.execution_id != execution_id);
+            .retain(|waiter| waiter.lock_owner_id != lock_owner_id);
     }
 
     /// Queue fairness: a waiter with an earlier sequence blocks later
-    /// requesters on any resource it waits for.
+    /// requesters on any resource it waits for. Reentrant owners bypass the
+    /// queue because they already hold the resource.
     fn blocked_by_waiter_locked(
         &self,
         table: &LockTable,
-        execution_id: &str,
+        lock_owner_id: &str,
         resources: &[String],
     ) -> bool {
         for resource in resources {
@@ -282,7 +303,7 @@ impl WorkspaceCoordinator {
                 .filter(|waiter| waiter.resources.iter().any(|item| item == resource))
                 .min_by_key(|waiter| waiter.seq)
             {
-                if first.execution_id != execution_id {
+                if first.lock_owner_id != lock_owner_id {
                     return true;
                 }
             }
@@ -303,14 +324,14 @@ impl WorkspaceCoordinator {
             if let Some(entries) = table.holders.get(resource) {
                 if entries
                     .iter()
-                    .any(|entry| entry.execution_id != request.execution_id)
+                    .any(|entry| entry.lock_owner_id != request.lock_owner_id)
                 {
                     busy = true;
                     break;
                 }
             }
         }
-        if !busy && self.blocked_by_waiter_locked(&table, &request.execution_id, resources) {
+        if !busy && self.blocked_by_waiter_locked(&table, &request.lock_owner_id, resources) {
             busy = true;
         }
         if busy {
@@ -341,14 +362,14 @@ impl WorkspaceCoordinator {
             }
             return Ok(None);
         }
-        // Resources already held by this execution are reentrant.
+        // Resources already held by this command invocation are reentrant.
         let new_resources: Vec<String> = resources
             .iter()
             .filter(|resource| {
                 !table.holders.get(*resource).is_some_and(|entries| {
                     entries
                         .iter()
-                        .any(|entry| entry.execution_id == request.execution_id)
+                        .any(|entry| entry.lock_owner_id == request.lock_owner_id)
                 })
             })
             .cloned()
@@ -393,7 +414,7 @@ impl WorkspaceCoordinator {
             if let Some(entries) = table.holders.get(resource) {
                 if entries
                     .iter()
-                    .any(|entry| entry.execution_id != request.execution_id)
+                    .any(|entry| entry.lock_owner_id != request.lock_owner_id)
                 {
                     for (_, handle) in acquired_files {
                         release_file_handle(&handle);
@@ -408,7 +429,7 @@ impl WorkspaceCoordinator {
                 table.holders.get(*resource).is_some_and(|entries| {
                     entries
                         .iter()
-                        .any(|entry| entry.execution_id == request.execution_id)
+                        .any(|entry| entry.lock_owner_id == request.lock_owner_id)
                 })
             })
             .count();
@@ -416,13 +437,14 @@ impl WorkspaceCoordinator {
             let entries = table.holders.entry(resource.clone()).or_default();
             if let Some(existing) = entries
                 .iter_mut()
-                .find(|entry| entry.execution_id == request.execution_id)
+                .find(|entry| entry.lock_owner_id == request.lock_owner_id)
             {
                 existing.count += 1;
                 existing.acquired_at = now;
                 existing.command_summary = request.command_summary.clone();
             } else {
                 entries.push(HolderEntry {
+                    lock_owner_id: request.lock_owner_id.clone(),
                     execution_id: request.execution_id.clone(),
                     session_id: request.session_id.clone(),
                     acquired_at: now,
@@ -434,14 +456,14 @@ impl WorkspaceCoordinator {
         for (resource, handle) in acquired_files {
             table
                 .file_handles
-                .insert((request.execution_id.clone(), resource), handle);
+                .insert((request.lock_owner_id.clone(), resource), handle);
         }
-        self.remove_waiter_locked(&mut table, &request.execution_id);
+        self.remove_waiter_locked(&mut table, &request.lock_owner_id);
         let first_holder = resources.first().and_then(|resource| {
             table.holders.get(resource).and_then(|entries| {
                 entries
                     .iter()
-                    .find(|entry| entry.execution_id == request.execution_id)
+                    .find(|entry| entry.lock_owner_id == request.lock_owner_id)
             })
         });
         let holder = first_holder.map(|entry| LockHolder {
@@ -465,6 +487,7 @@ impl WorkspaceCoordinator {
         }
         Ok(Some(ResourceLockGuard {
             coordinator: Some(self.clone()),
+            lock_owner_id: request.lock_owner_id.clone(),
             execution_id: request.execution_id.clone(),
             session_id: request.session_id.clone(),
             resources: resources.to_vec(),
@@ -531,7 +554,13 @@ impl WorkspaceCoordinator {
         Ok(Some(FileHandleEntry { file }))
     }
 
-    pub(crate) fn release_locks(&self, execution_id: &str, session_id: &str, resources: &[String]) {
+    pub(crate) fn release_locks(
+        &self,
+        lock_owner_id: &str,
+        execution_id: &str,
+        session_id: &str,
+        resources: &[String],
+    ) {
         let mut table = lock_ok(self.inner.lock_table.lock());
         let mut released = Vec::new();
         for resource in resources {
@@ -539,7 +568,7 @@ impl WorkspaceCoordinator {
             if let Some(entries) = table.holders.get_mut(resource) {
                 if let Some(index) = entries
                     .iter()
-                    .position(|entry| entry.execution_id == execution_id)
+                    .position(|entry| entry.lock_owner_id == lock_owner_id)
                 {
                     if entries[index].count > 1 {
                         entries[index].count -= 1;
@@ -555,7 +584,7 @@ impl WorkspaceCoordinator {
             if remove_handle {
                 if let Some(handle) = table
                     .file_handles
-                    .remove(&(execution_id.to_string(), resource.clone()))
+                    .remove(&(lock_owner_id.to_string(), resource.clone()))
                 {
                     release_file_handle(&handle);
                 }
@@ -585,9 +614,12 @@ impl WorkspaceCoordinator {
         if resources.is_empty() {
             return Err(WorkspaceLockError::EmptyRequest);
         }
+        let mut request = request;
+        request.command_summary = command_summary(&request.command_summary);
         if !self.config().enabled {
             return Ok(ResourceLockGuard {
                 coordinator: Some(self.clone()),
+                lock_owner_id: request.lock_owner_id,
                 execution_id: request.execution_id,
                 session_id: request.session_id,
                 resources: Vec::new(),
@@ -597,7 +629,6 @@ impl WorkspaceCoordinator {
                 finished: false,
             });
         }
-        let mut request = request;
         request.resources = resources.clone();
         let deadline = started + Duration::from_millis(request.timeout_ms);
         loop {
@@ -641,9 +672,12 @@ impl WorkspaceCoordinator {
         if resources.is_empty() {
             return Err(WorkspaceLockError::EmptyRequest);
         }
+        let mut request = request;
+        request.command_summary = command_summary(&request.command_summary);
         if !self.config().enabled {
             return Ok(ResourceLockGuard {
                 coordinator: Some(self.clone()),
+                lock_owner_id: request.lock_owner_id,
                 execution_id: request.execution_id,
                 session_id: request.session_id,
                 resources: Vec::new(),
@@ -653,7 +687,6 @@ impl WorkspaceCoordinator {
                 finished: false,
             });
         }
-        let mut request = request;
         request.resources = resources.clone();
         let deadline = started + Duration::from_millis(request.timeout_ms);
         loop {
@@ -679,7 +712,7 @@ impl WorkspaceCoordinator {
     fn cancel_wait(&self, request: &ResourceLockRequest, resources: &[String], started: Instant) {
         {
             let mut table = lock_ok(self.inner.lock_table.lock());
-            self.remove_waiter_locked(&mut table, &request.execution_id);
+            self.remove_waiter_locked(&mut table, &request.lock_owner_id);
         }
         self.emit_lock_event(
             LockAction::Cancelled,
@@ -700,7 +733,7 @@ impl WorkspaceCoordinator {
         let waited_ms = started.elapsed().as_millis() as u64;
         let holders = {
             let mut table = lock_ok(self.inner.lock_table.lock());
-            self.remove_waiter_locked(&mut table, &request.execution_id);
+            self.remove_waiter_locked(&mut table, &request.lock_owner_id);
             let mut holders = Vec::new();
             for resource in resources {
                 if let Some(entries) = table.holders.get(resource) {
@@ -872,6 +905,6 @@ impl WorkspaceCoordinator {
 
 fn release_file_handle(handle: &FileHandleEntry) {
     use fs4::fs_std::FileExt;
-    let _ = FileExt::unlock(&handle.file);
     let _ = handle.file.set_len(0);
+    let _ = FileExt::unlock(&handle.file);
 }

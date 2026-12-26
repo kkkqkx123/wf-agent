@@ -94,6 +94,7 @@ struct TerminalState {
     timeout_ms: u64,
     grace_ms: u64,
     exited: std::sync::atomic::AtomicBool,
+    lock_guard: TokioMutex<Option<wf_checkpoint::ResourceLockGuard>>,
 }
 
 /// Whether an agent-supplied terminal environment entry may be applied.
@@ -127,6 +128,7 @@ async fn observe_exit(state: &TerminalState) -> bool {
             state
                 .exited
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+            state.lock_guard.lock().await.take();
             true
         }
         None => false,
@@ -449,6 +451,9 @@ impl AcpHost for ToolAcpHost {
             .await
             .map_err(|e| format!("failed to read '{}': {e}", resolved.display()))?;
         check_cancelled(&cancel)?;
+        if line.is_none() && limit.is_none() {
+            crate::workspace::record_read(&self.context, &resolved, content.as_bytes());
+        }
         let start = line.map(|l| l.saturating_sub(1) as usize).unwrap_or(0);
         let take = limit
             .map(|l| (l as usize).min(MAX_ACP_READ_LINES))
@@ -469,14 +474,45 @@ impl AcpHost for ToolAcpHost {
             return Err(format!("path '{}' is a directory", resolved.display()));
         }
         let existed = resolved.exists();
+        let current_hash = tokio::fs::read(&resolved)
+            .await
+            .ok()
+            .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
+        crate::workspace::preflight_write(
+            &self.context,
+            &resolved,
+            current_hash.as_deref(),
+            "acp_write_text_file",
+            false,
+        )
+        .map_err(|error| error.to_string())?;
         if let Some(parent) = resolved.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
         }
-        tokio::fs::write(&resolved, content)
+        let path_for_write = resolved.clone();
+        let content_for_write = content.to_string();
+        let file_lock = crate::filesystem::mutation_queue::lock_for_file(&resolved);
+        tokio::task::spawn_blocking(move || {
+            let _guard = file_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::fs::write(&path_for_write, content_for_write.as_bytes())
+        })
+        .await
+        .map_err(|e| format!("failed to join write task: {e}"))?
+        .map_err(|e| format!("failed to write '{}': {e}", resolved.display()))?;
+        let hash = tokio::fs::read(&resolved)
             .await
-            .map_err(|e| format!("failed to write '{}': {e}", resolved.display()))?;
+            .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
+            .unwrap_or_default();
+        crate::workspace::record_write(
+            &self.context,
+            &resolved,
+            &hash,
+            "acp_write_text_file",
+        );
         self.record_write(&resolved, existed);
         Ok(())
     }
@@ -534,6 +570,19 @@ impl AcpHost for ToolAcpHost {
             .filter(|limit| *limit > 0)
             .unwrap_or(DEFAULT_TERMINAL_OUTPUT_BYTES);
 
+        let mut lock_context = self.context.clone();
+        lock_context.lock_owner_id = format!(
+            "{}:acp-terminal:{}",
+            lock_context.execution_id,
+            wf_common::generate_id()
+        );
+        let terminal_lock = crate::workspace::acquire_command_locks(
+            &lock_context,
+            &serde_json::json!({}),
+            &full_command,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
         let mut cmd = Command::new(&request.command);
         cmd.args(&request.args)
             .current_dir(&cwd)
@@ -640,6 +689,7 @@ impl AcpHost for ToolAcpHost {
             timeout_ms,
             grace_ms,
             exited: std::sync::atomic::AtomicBool::new(false),
+            lock_guard: TokioMutex::new(terminal_lock),
         });
         {
             let mut terminals = match self.terminals.lock() {

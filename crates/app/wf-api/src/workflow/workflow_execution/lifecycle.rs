@@ -491,11 +491,13 @@ pub async fn resume(
         .executor_context(&entity, options, retry_policy);
 
     let mut coordinator = ctx.workflow_host().coordinator(exec_ctx, graph, &entity)?;
+    let effective_manager = effective_checkpoint_manager(ctx, &entity);
     coordinator = attach_checkpoints(
         coordinator,
         ctx,
         checkpoints_enabled,
         entity.get_hierarchy_depth(),
+        effective_manager.as_ref(),
     );
     let snapshot = entity_resume_snapshot(ctx, &entity).await;
     coordinator.resume_from(&snapshot);
@@ -522,7 +524,9 @@ pub async fn resume(
         );
     }
 
-    match coordinator.execute().await {
+    let resumed_result = coordinator.execute().await;
+    cleanup_workspace_execution(ctx, &entity);
+    match resumed_result {
         Ok(result) => {
             let result = ctx.workflow_host().rewrite_output(&entity, &result).await;
             Ok(WorkflowOutput {
@@ -666,14 +670,17 @@ async fn run_workflow(
         .workflow_host()
         .coordinator(exec_ctx, graph, &entity)?
         .with_hooks(hooks);
+    let effective_manager = effective_checkpoint_manager(ctx, &entity);
     coordinator = attach_checkpoints(
         coordinator,
         ctx,
         checkpoints_enabled,
         entity.get_hierarchy_depth(),
+        effective_manager.as_ref(),
     );
 
     let result = coordinator.execute().await;
+    cleanup_workspace_execution(ctx, &entity);
     let result = match result {
         Ok(output) => Ok(ctx.workflow_host().rewrite_output(&entity, &output).await),
         Err(error) => Err(error),
@@ -719,6 +726,30 @@ pub(crate) fn default_options() -> WorkflowExecutionOptions {
         max_navigation_multiplier: None,
         loop_max_iterations_cap: None,
         cycle_max_revisits_per_node: None,
+    }
+}
+
+fn effective_checkpoint_manager(
+    ctx: &ApiContext,
+    entity: &WorkflowExecutionEntity,
+) -> Option<wf_checkpoint::FileCheckpointManager> {
+    entity
+        .directory()
+        .as_deref()
+        .and_then(|directory| {
+            ctx.file_checkpoint_manager_for_directory(std::path::Path::new(directory))
+        })
+        .or_else(|| ctx.file_checkpoint_manager().cloned())
+}
+
+fn cleanup_workspace_execution(ctx: &ApiContext, entity: &WorkflowExecutionEntity) {
+    let coordinator = entity
+        .directory()
+        .as_deref()
+        .and_then(|directory| ctx.coordinator_for_directory(std::path::Path::new(directory)))
+        .or_else(|| ctx.workspace_coordinator().cloned());
+    if let Some(coordinator) = coordinator {
+        coordinator.clear_execution(entity.id().as_str());
     }
 }
 

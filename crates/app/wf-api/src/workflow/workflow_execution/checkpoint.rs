@@ -776,13 +776,17 @@ fn checkpoint_coordinator(ctx: &ApiContext) -> WorkflowCheckpointCoordinator {
 /// execution that has checkpoints enabled. Roots snapshot after every
 /// completed node; sub-executions use a sparser cadence to bound write
 /// amplification. Start/end snapshots are unconditional (not strategy-gated).
-fn checkpoint_integration(ctx: &ApiContext, depth: u32) -> WorkflowCheckpointIntegration {
+fn checkpoint_integration(
+    ctx: &ApiContext,
+    depth: u32,
+    manager: Option<&wf_checkpoint::FileCheckpointManager>,
+) -> WorkflowCheckpointIntegration {
     let mut integration = WorkflowCheckpointIntegration::new(
         ctx.checkpoint_store.clone(),
         NodeCheckpointStrategy::for_depth(depth),
     )
     .with_core_event_bus(ctx.event_bus.clone());
-    if let Some(manager) = ctx.file_checkpoint_manager() {
+    if let Some(manager) = manager {
         integration = integration.with_file_checkpoint_manager(manager.clone());
     }
     integration
@@ -795,9 +799,10 @@ pub(crate) fn attach_checkpoints(
     ctx: &ApiContext,
     checkpoints_enabled: bool,
     depth: u32,
+    manager: Option<&wf_checkpoint::FileCheckpointManager>,
 ) -> WorkflowCoordinator {
     if checkpoints_enabled {
-        coordinator.with_checkpoint(checkpoint_integration(ctx, depth))
+        coordinator.with_checkpoint(checkpoint_integration(ctx, depth, manager))
     } else {
         coordinator
     }

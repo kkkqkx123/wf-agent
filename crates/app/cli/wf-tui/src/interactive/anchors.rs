@@ -450,6 +450,10 @@ impl InteractiveController {
                             .and_then(|value| value.as_str())
                     })
                     .unwrap_or("file");
+                let kind = conflict
+                    .and_then(|value| value.get("kind"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
                 let other = conflict
                     .and_then(|value| value.get("other_session_title"))
                     .and_then(|value| value.as_str())
@@ -466,6 +470,10 @@ impl InteractiveController {
                             .and_then(|value| value.as_bool())
                             .is_some_and(|external| external)
                             .then(|| "external editor".to_string())
+                    })
+                    .or_else(|| {
+                        (kind == "baseline_changed")
+                            .then(|| "changed since your observation".to_string())
                     })
                     .unwrap_or_else(|| "another session".to_string());
                 self.pending_scroll.push(HistoryLine::new_role(

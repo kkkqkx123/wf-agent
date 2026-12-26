@@ -135,10 +135,12 @@ fn same_session_child_writes_and_full_vs_partial_reads() {
     std::fs::write(&path, "v2").unwrap();
     coord.record_write("child-exec", &path, &sha256_hex(b"v2"), "edit_file");
     let outcome = coord.preflight_write("root-exec", &path, None, "edit_file", None, false);
-    assert!(
-        outcome.notices.is_empty(),
-        "same scheduling domain must not warn"
+    assert_eq!(
+        outcome.notices.len(),
+        1,
+        "same scheduling domain still warns when the caller's baseline is stale"
     );
+    assert_eq!(outcome.notices[0].kind, FileConflictKind::BaselineChanged);
 
     // External modification after the session observed the file.
     std::thread::sleep(Duration::from_millis(3));
@@ -155,6 +157,42 @@ fn same_session_child_writes_and_full_vs_partial_reads() {
     std::fs::write(&fresh, "x").unwrap();
     let none = coord.preflight_write("root-exec", &fresh, None, "write_file", None, false);
     assert!(none.notices.is_empty());
+}
+
+#[test]
+fn session_registration_is_idempotent_and_cleans_implicit_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let coord = coordinator(root, FileConflictMode::Notify);
+    coord.register_session(
+        "s1",
+        Some("Session One".to_string()),
+        Some(root),
+        SessionWorkspaceMode::Shared,
+        None,
+    );
+    coord.register_execution("s1", "exec-1", None);
+    coord.register_session("s1", None, Some(root), SessionWorkspaceMode::Shared, None);
+    let info = coord
+        .list_sessions()
+        .into_iter()
+        .find(|s| s.session_id == "s1")
+        .unwrap();
+    assert_eq!(info.title.as_deref(), Some("Session One"));
+    assert!(info.executions.contains(&"exec-1".to_string()));
+
+    let implicit = coord
+        .register_execution_fallback("adhoc-exec", None)
+        .unwrap();
+    assert!(coord
+        .list_sessions()
+        .iter()
+        .any(|session| session.session_id == implicit));
+    coord.clear_execution("adhoc-exec");
+    assert!(!coord
+        .list_sessions()
+        .iter()
+        .any(|session| session.session_id == implicit));
 }
 
 #[test]
@@ -313,6 +351,33 @@ async fn async_lock_wait_cancellation_removes_waiter() {
 }
 
 #[test]
+fn lock_owner_isolates_parallel_calls_in_same_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let coord = coordinator(root, FileConflictMode::Notify);
+    coord.register_session("s1", None, Some(root), SessionWorkspaceMode::Shared, None);
+    coord.register_execution("s1", "e1", None);
+    let held = coord
+        .acquire_resources_blocking(ResourceLockRequest::new(
+            "e1",
+            "s1",
+            vec!["build".into()],
+            "cargo build",
+            100,
+        ))
+        .unwrap();
+    let parallel = ResourceLockRequest::new("e1", "s1", vec!["build".into()], "cargo build", 30)
+        .with_lock_owner("e1:call-2");
+    let error = coord.acquire_resources_blocking(parallel).unwrap_err();
+    assert!(matches!(error, WorkspaceLockError::Busy { .. }));
+    let same_owner = ResourceLockRequest::new("e1", "s1", vec!["build".into()], "cargo test", 100)
+        .with_lock_owner("e1");
+    let reentrant = coord.acquire_resources_blocking(same_owner).unwrap();
+    reentrant.finish();
+    held.finish();
+}
+
+#[test]
 fn cross_process_file_locks_exclude_independent_coordinators() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -416,10 +481,17 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
         other => panic!("dirty worktree should be retained: {other:?}"),
     }
 
-    match promote_worktree_patch(&binding, repo.path()).unwrap() {
-        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 2),
+    let promoted_tree = match promote_worktree_patch(&binding, repo.path()).unwrap() {
+        WorktreePromoteOutcome::Applied {
+            files,
+            promoted_tree,
+            ..
+        } => {
+            assert_eq!(files, 2);
+            promoted_tree
+        }
         other => panic!("unexpected promote outcome: {other:?}"),
-    }
+    };
     assert_eq!(
         std::fs::read_to_string(repo.path().join("main.txt")).unwrap(),
         "changed\n"
@@ -428,6 +500,28 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
         std::fs::read_to_string(repo.path().join("added.txt")).unwrap(),
         "new file\n"
     );
+    let mut updated = binding.clone();
+    updated.promoted_tree = Some(promoted_tree);
+    assert!(worktree_status(&updated).unwrap().files.is_empty());
+    std::fs::write(worktree.join("main.txt"), "changed twice\n").unwrap();
+    let incremental = worktree_diff_patch(&updated).unwrap();
+    assert!(incremental.contains("changed twice"));
+    assert_eq!(worktree_status(&updated).unwrap().files.len(), 1);
+    match promote_worktree_patch(&updated, repo.path()).unwrap() {
+        WorktreePromoteOutcome::Applied {
+            files,
+            promoted_tree,
+            ..
+        } => {
+            assert_eq!(files, 1);
+            updated.promoted_tree = Some(promoted_tree);
+        }
+        other => panic!("unexpected incremental promote outcome: {other:?}"),
+    }
+    assert!(matches!(
+        promote_worktree_patch(&updated, repo.path()).unwrap(),
+        WorktreePromoteOutcome::NothingToApply
+    ));
 
     let removed = cleanup_worktree(&binding, true).unwrap();
     assert!(matches!(removed, WorktreeCleanupOutcome::Removed { .. }));

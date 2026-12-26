@@ -10,7 +10,7 @@ pub(crate) mod edit_diff;
 mod handlers_read;
 mod handlers_write;
 mod ignore;
-mod mutation_queue;
+pub(crate) mod mutation_queue;
 mod patch_ops;
 pub(crate) mod scope;
 

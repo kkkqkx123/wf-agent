@@ -54,6 +54,14 @@ pub struct ToolExecutionContext {
     /// multi-session conflict notices and command resource locks. `None`
     /// keeps plain single-session tool behavior.
     pub workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
+    /// Call-level snapshot of the execution observation baseline. Parallel
+    /// tool calls receive their own snapshot so two writes in one batch still
+    /// detect each other's effect.
+    pub workspace_baseline: Option<HashMap<std::path::PathBuf, String>>,
+    /// Unique identity of the current tool invocation for command resource
+    /// lock ownership and reentrancy. Defaults to the execution id for plain
+    /// contexts.
+    pub lock_owner_id: String,
 }
 
 impl std::fmt::Debug for ToolExecutionContext {
@@ -82,6 +90,7 @@ impl std::fmt::Debug for ToolExecutionContext {
 
 impl ToolExecutionContext {
     pub fn new(execution_id: Id) -> Self {
+        let lock_owner_id = execution_id.to_string();
         Self {
             execution_id,
             node_id: None,
@@ -94,7 +103,24 @@ impl ToolExecutionContext {
             acp_permission_decider: None,
             taint: std::sync::Arc::new(crate::approval::TaintTracker::new()),
             workspace_coordinator: None,
+            workspace_baseline: None,
+            lock_owner_id,
         }
+    }
+
+    /// Attach a call-level observation baseline snapshot.
+    pub fn with_workspace_baseline(
+        mut self,
+        baseline: Option<HashMap<std::path::PathBuf, String>>,
+    ) -> Self {
+        self.workspace_baseline = baseline;
+        self
+    }
+
+    /// Set the unique lock ownership identity for this tool invocation.
+    pub fn with_lock_owner_id(mut self, lock_owner_id: impl Into<String>) -> Self {
+        self.lock_owner_id = lock_owner_id.into();
+        self
     }
 
     /// Attach the workspace collaboration coordinator. `None` keeps plain

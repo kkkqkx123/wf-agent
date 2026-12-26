@@ -38,7 +38,7 @@ pub use config::{
 #[cfg(feature = "file-checkpoint")]
 pub use file_checkpoint::{
     init_file_checkpoint_manager, init_file_checkpoint_stack, init_gc_timer,
-    init_manual_change_service, FileCheckpointStack,
+    init_manual_change_service, FileCheckpointStack, ManualWatcherHandle,
 };
 pub use llm::{
     create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config,

@@ -602,6 +602,9 @@ impl ApiContext {
                 }
             });
         }));
+        if let Some(root) = manager.workspace_root() {
+            wf_checkpoint::register_workspace_checkpoint_manager(root, manager.clone());
+        }
         self.file_checkpoint_manager = Some(manager);
         self.ensure_workspace_coordinator();
         self.handlers = self.build_default_handlers();
@@ -666,6 +669,7 @@ impl ApiContext {
         root_config.manual_watch = false;
         match wf_checkpoint::FileCheckpointManager::open_from_config(&root_config) {
             Ok(manager) => {
+                wf_checkpoint::register_workspace_checkpoint_manager(&normalized, manager.clone());
                 self.worktree_checkpoint_managers
                     .insert(normalized, manager.clone());
                 Some(manager)
@@ -728,6 +732,9 @@ impl ApiContext {
         &self,
         directory: &std::path::Path,
     ) -> Option<wf_checkpoint::WorkspaceCoordinator> {
+        if !self.workspace_collaboration.enabled {
+            return None;
+        }
         let normalized = wf_checkpoint::normalize_workspace_root(directory);
         if let Some(primary) = self.workspace_coordinator.as_ref() {
             let primary_root = wf_checkpoint::normalize_workspace_root(primary.workspace_root());

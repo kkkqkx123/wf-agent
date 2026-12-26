@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use std::path::Path;
 use wf_agent::VariableBackedVisibilityStore;
 use wf_execution_shared::context::NodeExecutionContext;
 use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
@@ -242,6 +243,7 @@ pub async fn execute_tool_call(
     let mut tool_ctx =
         wf_tools::executor::trait_def::ToolExecutionContext::new(ctx.execution_id.clone())
             .with_node_id(ctx.node_id.clone())
+            .with_lock_owner_id(format!("{}:{}", ctx.execution_id, call.id))
             .with_cancellation(ctx.cancellation.clone());
     // Forward the owning workflow execution as the typed parent link so
     // dispatch tools (`call_agent` / `execute_workflow`) link their
@@ -266,7 +268,15 @@ pub async fn execute_tool_call(
         ctx.tool_approval_options.clone(),
         ctx.tool_approval_handler.clone(),
     ));
-    if let Some(manager) = file_checkpoint {
+    let scope_workdir = ctx
+        .file_scope
+        .as_ref()
+        .and_then(|scope| scope.workdir.clone());
+    let effective_checkpoint = scope_workdir
+        .as_deref()
+        .and_then(|dir| wf_checkpoint::lookup_workspace_checkpoint_manager(Path::new(dir)))
+        .or_else(|| file_checkpoint.cloned());
+    if let Some(manager) = effective_checkpoint.as_ref() {
         let closed = ctx.file_scope.as_ref().is_some_and(|s| !s.enabled);
         if !closed {
             let parent = ctx.parent_id().map(|id| id.to_string());
@@ -295,14 +305,23 @@ pub async fn execute_tool_call(
             }
         }
     }
-    if let Some(manager) = file_checkpoint.as_ref() {
-        if let Some(root) = manager.workspace_root() {
-            if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
-                let execution_id = ctx.execution_id.to_string();
-                let parent = ctx.parent_id().map(|id| id.to_string());
-                coordinator.register_execution_fallback(&execution_id, parent.as_deref());
-                tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
-            }
+    let coordinator_lookup_root = scope_workdir
+        .as_deref()
+        .or_else(|| {
+            effective_checkpoint
+                .as_ref()
+                .and_then(|manager| manager.workspace_root())
+                .and_then(|root| root.to_str())
+        });
+    if let Some(root) = coordinator_lookup_root {
+        if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root) {
+            let execution_id = ctx.execution_id.to_string();
+            let parent = ctx.parent_id().map(|id| id.to_string());
+            coordinator.register_execution_fallback(&execution_id, parent.as_deref());
+            let baseline = coordinator.observation_hashes(&execution_id);
+            tool_ctx = tool_ctx
+                .with_workspace_baseline(Some(baseline))
+                .with_workspace_coordinator(Some(coordinator));
         }
     }
 

@@ -31,6 +31,10 @@ impl<'a> AgentHost<'a> {
     /// Build the coordinator with every shared host facility already wired.
     /// Per-run options (directory, approval, parentage) stay with the caller.
     pub fn coordinator(&self) -> AgentLoopCoordinator {
+        self.coordinator_with_directory(None)
+    }
+
+    fn coordinator_with_directory(&self, directory: Option<&str>) -> AgentLoopCoordinator {
         let ctx = self.ctx;
         let mut coordinator = AgentLoopCoordinator::with_store(
             ctx.llm_gateway.clone(),
@@ -49,8 +53,12 @@ impl<'a> AgentHost<'a> {
         if let Some(bus) = &ctx.signal_bus {
             coordinator = coordinator.with_signal_bus(bus.clone());
         }
-        if let Some(manager) = ctx.file_checkpoint_manager() {
-            coordinator = coordinator.with_file_checkpoint_manager(manager.clone());
+        let manager = directory
+            .map(std::path::Path::new)
+            .and_then(|dir| ctx.file_checkpoint_manager_for_directory(dir))
+            .or_else(|| ctx.file_checkpoint_manager().cloned());
+        if let Some(manager) = manager {
+            coordinator = coordinator.with_file_checkpoint_manager(manager);
         }
         coordinator
     }
@@ -65,7 +73,9 @@ impl<'a> AgentHost<'a> {
         approval_handler: Option<Arc<dyn wf_agent::approval::ToolApprovalHandler>>,
         execution_id: Option<&str>,
     ) -> AgentLoopCoordinator {
-        let mut coordinator = self.coordinator().with_directory(directory);
+        let mut coordinator = self
+            .coordinator_with_directory(directory.as_deref())
+            .with_directory(directory);
         if let Some(options) = approval_options.clone() {
             coordinator = coordinator.with_approval_options(options);
         }

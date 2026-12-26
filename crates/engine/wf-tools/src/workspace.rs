@@ -40,7 +40,7 @@ pub(crate) fn resolve_coordinator(ctx: &ToolExecutionContext) -> Option<Workspac
         .file_scope
         .as_ref()
         .and_then(|scope| scope.workdir.as_deref())?;
-    WorkspaceCoordinator::lookup(workdir)
+    WorkspaceCoordinator::lookup_for_path(workdir)
 }
 
 /// Resolve or register the owning workspace session for this execution.
@@ -55,7 +55,8 @@ pub(crate) fn ensure_workspace_session(
     let parent = ctx
         .parent_link
         .as_ref()
-        .map(|link| link.execution_id.to_string());
+        .map(|link| link.execution_id.to_string())
+        .filter(|parent| parent != &execution_id);
     coordinator
         .register_execution_fallback(&execution_id, parent.as_deref())
         .unwrap_or(execution_id)
@@ -108,7 +109,15 @@ pub(crate) fn preflight_write(
     };
     let execution_id = ctx.execution_id.to_string();
     let _ = ensure_workspace_session(ctx, &coordinator);
-    let outcome = coordinator.preflight_write(&execution_id, path, current_hash, tool, None, force);
+    let outcome = coordinator.preflight_write_with_baseline(
+        &execution_id,
+        path,
+        current_hash,
+        tool,
+        None,
+        force,
+        ctx.workspace_baseline.as_ref(),
+    );
     if outcome.requires_ack {
         if outcome.verification_failed {
             return Err(ToolError::ExecutionError(tag_detail(
@@ -123,7 +132,7 @@ pub(crate) fn preflight_write(
         return Err(ToolError::ExecutionError(tag_detail(
             FILE_CONFLICT_TAG,
             format!(
-                "write blocked: another session or external editor modified '{}' after your last observation. Re-read the file and retry, or pass force=true to acknowledge and overwrite. Conflicts: {}",
+                "write blocked: '{}' changed after your observation. Re-read the file and retry, or pass force=true to acknowledge and overwrite. Conflicts: {}",
                 path.display(),
                 conflicts
             ),
@@ -342,6 +351,7 @@ pub(crate) async fn acquire_command_locks(
         command.to_string(),
         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
     )
+    .with_lock_owner(ctx.lock_owner_id.clone())
     .with_cancellation(ctx.cancellation.clone());
     coordinator
         .acquire_resources(request)
@@ -380,6 +390,7 @@ pub(crate) fn acquire_command_locks_blocking(
         command.to_string(),
         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
     )
+    .with_lock_owner(ctx.lock_owner_id.clone())
     .with_cancellation(ctx.cancellation.clone());
     coordinator
         .acquire_resources_blocking(request)

@@ -452,6 +452,17 @@ impl AgentLoopCoordinator {
                 .await;
 
                 let conversation = entity.conversation().read().await.messages().to_vec();
+                if let Some(root) = self
+                    .file_checkpoint_manager
+                    .as_ref()
+                    .and_then(|manager| manager.workspace_root())
+                {
+                    if let Some(coordinator) =
+                        wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
+                    {
+                        coordinator.clear_execution(&entity.id().to_string());
+                    }
+                }
                 Ok(AgentLoopOutput {
                     agent_loop_id: entity.id().clone(),
                     result: result.content,
@@ -545,6 +556,17 @@ impl AgentLoopCoordinator {
                     outcome_checkpoint.as_ref(),
                 )
                 .await;
+                if let Some(root) = self
+                    .file_checkpoint_manager
+                    .as_ref()
+                    .and_then(|manager| manager.workspace_root())
+                {
+                    if let Some(coordinator) =
+                        wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
+                    {
+                        coordinator.clear_execution(&entity.id().to_string());
+                    }
+                }
                 Err(e)
             }
         }

@@ -860,6 +860,7 @@ fn general_ctx(registry: Arc<ToolRegistry>, entity: Arc<AgentLoopEntity>) -> Gen
         parent_link: None,
         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
         cancellation: None,
+        owning_parent_execution_id: None,
     };
     GeneralToolContext::new(run_ctx, entity, None)
 }
@@ -1081,6 +1082,7 @@ async fn test_general_inner_call_faces_approval_like_direct() {
         parent_link: None,
         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
         cancellation: None,
+        owning_parent_execution_id: None,
     };
     let ctx = GeneralToolContext::new(run_ctx, entity, None);
 
@@ -1169,6 +1171,7 @@ async fn test_general_blocked_tool_rejected_by_pipeline() {
         parent_link: None,
         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
         cancellation: None,
+        owning_parent_execution_id: None,
     };
     let ctx = GeneralToolContext::new(run_ctx, entity, None);
 

@@ -167,6 +167,23 @@ pub fn default_command_lock_rules() -> Vec<CommandLockRule> {
         ),
         rule("cpp.build", &["cmake"], Some(&["--build"])),
         rule("cpp.build", &["make", "ninja", "msbuild"], None),
+        rule("git", &["git"], Some(&["add"])),
+        rule("git", &["git"], Some(&["commit"])),
+        rule("git", &["git"], Some(&["restore"])),
+        rule("git", &["git"], Some(&["rm"])),
+        rule("git", &["git"], Some(&["mv"])),
+        rule("git", &["git"], Some(&["checkout"])),
+        rule("git", &["git"], Some(&["switch"])),
+        rule("git", &["git"], Some(&["reset"])),
+        rule("git", &["git"], Some(&["merge"])),
+        rule("git", &["git"], Some(&["rebase"])),
+        rule("git", &["git"], Some(&["cherry-pick"])),
+        rule("git", &["git"], Some(&["revert"])),
+        rule("git", &["git"], Some(&["am"])),
+        rule("git", &["git"], Some(&["apply"])),
+        rule("git", &["git"], Some(&["worktree"])),
+        rule("git", &["git"], Some(&["gc"])),
+        rule("git", &["git"], Some(&["prune"])),
     ]
 }
 
@@ -329,6 +346,10 @@ pub struct SessionWorkspaceBinding {
     pub worktree_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_commit: Option<String>,
+    /// Tree snapshot of the worktree content last promoted to the source
+    /// workspace. Subsequent diffs and promotions are relative to this tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_tree: Option<String>,
     pub created_at: i64,
 }
 

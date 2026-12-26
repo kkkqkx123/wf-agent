@@ -366,6 +366,79 @@ fn applied_drops_leave_the_block_table() {
 }
 
 #[test]
+fn recompression_writeback_returns_fold_ratios_only_for_repressed_blocks() {
+    let mut session = ConversationSession::new();
+    for i in 0..4 {
+        session.add_message(user(&format!("message {i}")));
+    }
+    let mut previous = raw_block("b0000", 0, 1);
+    previous.state = BlockState::Compressed;
+    previous.summary_message_id = "old-summary".to_string();
+    previous.size_tokens = 1_000;
+    previous.repress_count = 1;
+    let fresh = raw_block("b0001", 2, 3);
+    session.state.compaction.blocks = vec![previous, fresh];
+    session.state.compaction.synced_through_seq = 3;
+    session.set_pending_compaction(
+        vec![
+            wf_types::message::CompactionPlanItem {
+                block_id: "b0000".to_string(),
+                start: 0,
+                end: 1,
+                depth: 1,
+                extra_block_ids: Vec::new(),
+            },
+            wf_types::message::CompactionPlanItem {
+                block_id: "b0001".to_string(),
+                start: 2,
+                end: 3,
+                depth: 0,
+                extra_block_ids: Vec::new(),
+            },
+        ],
+        Vec::new(),
+    );
+    let folded = system_text("folded summary ".repeat(20));
+    let fresh_summary = system_text("fresh summary ".repeat(20));
+    let outcomes = vec![
+        BlockOutcome {
+            block_id: "b0000".to_string(),
+            summary_message_id: folded.id.clone(),
+            archive_refs: Vec::new(),
+        },
+        BlockOutcome {
+            block_id: "b0001".to_string(),
+            summary_message_id: fresh_summary.id.clone(),
+            archive_refs: Vec::new(),
+        },
+    ];
+    let ratios = session.apply_compaction_result(
+        vec![folded, fresh_summary],
+        &outcomes,
+        &crate::compaction::builtin_compaction_limits(),
+    );
+    assert_eq!(
+        ratios.len(),
+        1,
+        "only the depth>0 block yields a fold sample"
+    );
+    let block = session
+        .state
+        .compaction
+        .blocks
+        .iter()
+        .find(|b| b.block_id == "b0000")
+        .expect("repressed block stays");
+    let expected = block.size_tokens as f64 / 1_000.0;
+    assert!(
+        (ratios[0] - expected).abs() < 1e-9,
+        "{:?} vs {expected}",
+        ratios
+    );
+    assert!(ratios[0] > 0.0 && ratios[0] < 1.0, "ratio={}", ratios[0]);
+}
+
+#[test]
 fn handoff_clears_inactive_blocks_but_keeps_index() {
     let mut session = ConversationSession::new();
     for i in 0..4 {

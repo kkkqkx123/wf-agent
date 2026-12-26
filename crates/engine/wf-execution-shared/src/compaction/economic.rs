@@ -25,13 +25,16 @@
 use async_trait::async_trait;
 use wf_types::message::{BlockState, CompactionState};
 
-use super::budget::RECENT_RAW_TURNS_DEFAULT;
+use super::budget::{resolve_compaction_thresholds, RECENT_RAW_TURNS_DEFAULT};
 use super::decision::{decide_compaction, CompactionDecision};
 use super::engine::{
     CompactionCall, CompactionEngine, CompactionEngineResult, CompactionOutcome,
     EngineCapabilities, ManualRequest, ProgressSink, ViewPlan,
 };
-use super::estimator::{ReuseEstimator, READ_HARD_CAP_TOKENS};
+use super::estimator::{
+    ReuseEstimator, INIT_COMPACT_OUT_TOKENS, INIT_OFFLOAD_ALPHA, INIT_OFFLOAD_BETA, INIT_REUSE_TAU,
+    INIT_STEP_TOKENS, INIT_SUMMARY_RATIO, READ_HARD_CAP_TOKENS,
+};
 use super::plan::{build_plan, stateless_plan_for_estimate, CompactionPlan};
 use super::strategy::{compaction_strategy_name, is_single_summary_strategy};
 
@@ -57,8 +60,8 @@ const SUMMARY_TOKENS_MIN: f64 = 300.0;
 const SUMMARY_TOKENS_MAX: f64 = 4_500.0;
 /// EWMA rate for per-conversation ratio calibration.
 const CALIBRATION_EWMA_ALPHA: f64 = 0.30;
-/// Default step size used when no online step sample exists.
-const DEFAULT_STEP_TOKENS: f64 = 2_000.0;
+/// Padding added to user-turn and step-size debounce thresholds, in tokens.
+const USER_TURN_PADDING_TOKENS: f64 = 400.0;
 
 /// One reclaimed block that contributes to the per-block rework estimate.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,6 +69,42 @@ struct RemovedBlock {
     tokens: u64,
     steps_ago: f64,
     active: bool,
+}
+
+/// Input sample passed to an installed rent-cost callback.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RentSample<'a> {
+    /// `done` for finished-work blocks, `active` for recent work.
+    pub pool: &'a str,
+    /// Hot-view token size at the decision point.
+    pub hot_tokens: u64,
+    /// Net reclaimed tokens attributed to the pool for this plan.
+    pub saved_tokens: f64,
+    /// Model context window in tokens.
+    pub window_tokens: u64,
+}
+
+type RentCostFn = std::sync::Arc<dyn for<'a> Fn(RentSample<'a>) -> f64 + Send + Sync>;
+
+struct RentCostHook(RentCostFn);
+
+impl std::fmt::Debug for RentCostHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RentCostHook(<callback>)")
+    }
+}
+
+impl Clone for RentCostHook {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+/// Urgent braking-valve verdict for one settlement.
+#[derive(Debug, Clone, Copy)]
+struct UrgentDecision {
+    margin: f64,
+    needed_relief: u64,
 }
 
 /// Tunable economic parameters. Every field has a conservative default so an
@@ -120,6 +159,10 @@ pub struct EconomicPolicy {
     /// Minimum compressed-block samples before calibrated ratios replace the
     /// priors.
     pub min_calibration_samples: u32,
+    /// Whether the braking-margin physical valve may trigger an urgent
+    /// compaction below the hard line. Defaults on; turn off for A/B runs
+    /// that need the pure economic gate.
+    pub braking_valve: bool,
 }
 
 impl Default for EconomicPolicy {
@@ -132,17 +175,18 @@ impl Default for EconomicPolicy {
             pricing_cliff_multiplier: DEFAULT_CLIFF_MULTIPLIER,
             lambda: 1.0,
             active_work_hysteresis: 2.0,
-            reuse_tau_steps: 10.0,
-            summary_ratio: 0.08,
-            compact_out_tokens: 1_000.0,
+            reuse_tau_steps: INIT_REUSE_TAU,
+            summary_ratio: INIT_SUMMARY_RATIO,
+            compact_out_tokens: INIT_COMPACT_OUT_TOKENS,
             repress_ratio: REPRESS_EXPECTED_RATIO,
-            expected_step_tokens: DEFAULT_STEP_TOKENS,
-            offload_q: 0.10,
+            expected_step_tokens: INIT_STEP_TOKENS,
+            offload_q: INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA),
             min_payback_calls: 20,
             max_payback_calls: DEFAULT_MAX_PAYBACK_CALLS,
             payback_tau_mult: 3.0,
             cliff_headroom_ratio: 0.0,
             min_calibration_samples: 2,
+            braking_valve: true,
         }
     }
 }
@@ -272,6 +316,13 @@ pub struct EconomicAssessment {
     pub hysteresis_used: f64,
     /// Number of summary-chain calls priced by the fixed cost.
     pub call_count: u32,
+    /// Whether the braking-margin physical valve triggered this assessment.
+    pub urgent_triggered: bool,
+    /// Whether the urgent plan had to relax the protected recent tail.
+    pub urgent_relaxed_tail: bool,
+    /// Braking margin in tokens considered by the urgent valve (zero when
+    /// the valve did not run).
+    pub braking_margin_used: f64,
 }
 
 /// Per-conversation estimates calibrated from the live compaction state.
@@ -320,6 +371,7 @@ struct EconomicRuntime {
     rent_active: f64,
     last_rent_version: Option<u64>,
     cooldown: bool,
+    last_urgent_headroom: Option<u64>,
 }
 
 /// Parameters shared by every pricing path.
@@ -450,6 +502,9 @@ impl EconomicPolicy {
             if v > 0 {
                 policy.min_calibration_samples = v as u32;
             }
+        }
+        if let Some(v) = obj.get("braking_valve").and_then(|v| v.as_bool()) {
+            policy.braking_valve = v;
         }
         policy
     }
@@ -765,6 +820,9 @@ impl EconomicPolicy {
             compact_out_used: inputs.compact_out_tokens,
             hysteresis_used: inputs.hysteresis,
             call_count: inputs.call_count.max(1),
+            urgent_triggered: false,
+            urgent_relaxed_tail: false,
+            braking_margin_used: 0.0,
         }
     }
 
@@ -829,6 +887,9 @@ pub struct EconomicEngine {
     last_assessment: std::sync::Arc<std::sync::Mutex<Option<EconomicAssessment>>>,
     /// Online runtime state: estimator bank, rent accruals and cooldown.
     runtime: std::sync::Arc<std::sync::Mutex<EconomicRuntime>>,
+    /// Optional host cost callback converting a pool's net reclaim into the
+    /// local-latency/memory equivalent rent accrued for the period.
+    rent_cost: Option<RentCostHook>,
 }
 
 impl Default for EconomicEngine {
@@ -849,7 +910,39 @@ impl EconomicEngine {
                 rent_active: 0.0,
                 last_rent_version: None,
                 cooldown: false,
+                last_urgent_headroom: None,
             })),
+            rent_cost: None,
+        }
+    }
+
+    /// Install a host callback that maps a pool's per-step net reclaim into
+    /// equivalent rent, for example discounting it by local latency or memory
+    /// cost. Non-finite or negative callback results fall back to the raw
+    /// net reclaim so an invalid callback cannot stall the gate.
+    pub fn with_rent_cost<F>(mut self, callback: F) -> Self
+    where
+        F: for<'a> Fn(RentSample<'a>) -> f64 + Send + Sync + 'static,
+    {
+        self.rent_cost = Some(RentCostHook(std::sync::Arc::new(callback)));
+        self
+    }
+
+    fn rent_for(&self, pool: &str, saved_tokens: f64, hot_tokens: u64, window_tokens: u64) -> f64 {
+        let saved = saved_tokens.max(0.0);
+        let Some(hook) = self.rent_cost.as_ref() else {
+            return saved;
+        };
+        let value = (hook.0)(RentSample {
+            pool,
+            hot_tokens,
+            saved_tokens: saved,
+            window_tokens,
+        });
+        if value.is_finite() && value >= 0.0 {
+            value
+        } else {
+            saved
         }
     }
 
@@ -963,6 +1056,9 @@ impl EconomicEngine {
             runtime.rent_done = 0.0;
             runtime.rent_active = 0.0;
             runtime.cooldown = true;
+            // Keep `last_urgent_headroom` armed: if the hot size stays inside
+            // the braking band before write-back lands, the debounce still
+            // suppresses a duplicate urgent plan until the headroom shrinks.
             runtime.estimator.observe_done_compaction();
         }
     }
@@ -970,7 +1066,13 @@ impl EconomicEngine {
     /// Snapshot runtime values for one gate evaluation, accrue the current
     /// plan's net savings into the pool rents once per conversation version,
     /// and consume the post-compaction cooldown.
-    fn runtime_snapshot(&self, version: u64, inputs: &GateInputs) -> RuntimeSnapshot {
+    fn runtime_snapshot(
+        &self,
+        version: u64,
+        inputs: &GateInputs,
+        hot_tokens: u64,
+        window_tokens: u64,
+    ) -> RuntimeSnapshot {
         let Ok(mut runtime) = self.runtime.lock() else {
             return RuntimeSnapshot {
                 tau: self.policy.reuse_tau_steps,
@@ -987,8 +1089,10 @@ impl EconomicEngine {
         runtime.cooldown = false;
         if runtime.last_rent_version != Some(version) {
             runtime.last_rent_version = Some(version);
-            runtime.rent_done += inputs.done_net.max(0.0);
-            runtime.rent_active += inputs.active_net.max(0.0);
+            let done_rent = self.rent_for("done", inputs.done_net, hot_tokens, window_tokens);
+            let active_rent = self.rent_for("active", inputs.active_net, hot_tokens, window_tokens);
+            runtime.rent_done += done_rent;
+            runtime.rent_active += active_rent;
         }
         RuntimeSnapshot {
             tau: runtime.estimator.tau(),
@@ -1190,14 +1294,18 @@ impl EconomicEngine {
         }
     }
 
-    /// Gate assessment for one concrete plan, recorded for audit.
-    fn gate_assessment(
+    /// Gate assessment for one concrete plan, recorded for audit. When
+    /// `urgent` is present the braking valve bypasses the gate and the
+    /// cooldown, recording the margin and whether the plan relaxed the tail.
+    fn assess_plan(
         &self,
         call: &CompactionCall<'_>,
         plan: &CompactionPlan,
+        urgent: Option<(f64, bool)>,
     ) -> EconomicAssessment {
         let inputs = self.gate_inputs(call, plan);
-        let snapshot = self.runtime_snapshot(call.version, &inputs);
+        let snapshot =
+            self.runtime_snapshot(call.version, &inputs, call.hot_tokens, call.window_tokens);
         let tuned = EconomicPolicy {
             reuse_tau_steps: snapshot.tau,
             repress_ratio: snapshot.fold_ratio,
@@ -1228,19 +1336,119 @@ impl EconomicEngine {
             step_mean: snapshot.step_mean,
         };
         let mut assessment = tuned.assess_core(&pricing);
-        if snapshot.cooldown {
-            // The settlement right after a compaction does not re-trigger the
-            // economic gate, so a queued plan is never duplicated before its
-            // write-back lands.
-            assessment.should_compact = false;
+        match urgent {
+            Some((margin, relaxed_tail)) => {
+                assessment.should_compact = true;
+                assessment.urgent_triggered = true;
+                assessment.urgent_relaxed_tail = relaxed_tail;
+                assessment.braking_margin_used = margin;
+            }
+            None => {
+                if snapshot.cooldown {
+                    // The settlement right after a compaction does not re-trigger
+                    // the economic gate, so a queued plan is never duplicated
+                    // before its write-back lands.
+                    assessment.should_compact = false;
+                }
+            }
         }
         self.record_assessment(&assessment);
         assessment
     }
 
+    /// Gate assessment for one concrete plan, recorded for audit.
+    fn gate_assessment(
+        &self,
+        call: &CompactionCall<'_>,
+        plan: &CompactionPlan,
+    ) -> EconomicAssessment {
+        self.assess_plan(call, plan, None)
+    }
+
     /// Economic gate for the non-urgent band. Returns whether compaction pays.
     fn deserves_compaction(&self, call: &CompactionCall<'_>, plan: &CompactionPlan) -> bool {
         self.gate_assessment(call, plan).should_compact
+    }
+
+    /// Evaluate the braking-margin physical valve for one settlement. Fires
+    /// when the headroom to the hard line is inside the braking margin and
+    /// the headroom debounce allows it; records the headroom when it fires so
+    /// the same hot size is not compacted twice in a row.
+    fn urgent_check(&self, call: &CompactionCall<'_>) -> Option<UrgentDecision> {
+        if !self.policy.braking_valve {
+            return None;
+        }
+        let thresholds = resolve_compaction_thresholds(call.state.window_tokens, call.limits);
+        let t_hard = thresholds.t_hard;
+        if call.hot_tokens >= t_hard {
+            return None;
+        }
+        let Ok(mut runtime) = self.runtime.lock() else {
+            return None;
+        };
+        let window = call.window_tokens.max(call.state.window_tokens);
+        let margin = runtime.estimator.braking_margin(window);
+        let headroom = t_hard.saturating_sub(call.hot_tokens);
+        if (headroom as f64) > margin {
+            runtime.last_urgent_headroom = None;
+            return None;
+        }
+        let step_p90 = runtime.estimator.step_p90();
+        let step_max = runtime.estimator.step_max();
+        let step_threshold = USER_TURN_PADDING_TOKENS.max(step_p90.round());
+        let fire = match runtime.last_urgent_headroom {
+            None => true,
+            Some(last) => {
+                (headroom as f64) <= (last as f64) - step_threshold
+                    || (headroom as f64) <= step_max + USER_TURN_PADDING_TOKENS
+            }
+        };
+        if !fire {
+            return None;
+        }
+        runtime.last_urgent_headroom = Some(headroom);
+        let needed = (step_p90.round() as u64).max(
+            (call.hot_tokens + margin.round() as u64 + USER_TURN_PADDING_TOKENS as u64)
+                .saturating_sub(t_hard),
+        );
+        Some(UrgentDecision {
+            margin,
+            needed_relief: needed,
+        })
+    }
+
+    /// Urgent grading: keep the protected recent tail whenever the normal
+    /// plan's net reclaim covers the relief needed for one large step; only
+    /// relax the tail with an aggressive plan when that is insufficient.
+    fn grade_urgent_plan(
+        &self,
+        call: &CompactionCall<'_>,
+        normal: CompactionPlan,
+        urgent: &UrgentDecision,
+    ) -> (CompactionPlan, bool) {
+        if !normal.is_empty() {
+            let inputs = self.gate_inputs(call, &normal);
+            let net = inputs.done_net + inputs.active_net;
+            if net >= urgent.needed_relief as f64 {
+                return (normal, false);
+            }
+        }
+        let relaxed = build_plan(
+            call.state,
+            call.view,
+            call.messages,
+            call.history,
+            call.seqs,
+            call.hot_tokens,
+            call.limits,
+            true,
+            call.estimator,
+        );
+        if !relaxed.is_empty() {
+            (relaxed, true)
+        } else {
+            (normal, false)
+        }
     }
 
     /// Pre-threshold cliff evaluation. When the hot view approaches a
@@ -1337,6 +1545,10 @@ impl CompactionEngine for EconomicEngine {
         self.feed_step(tokens);
     }
 
+    fn observe_fold(&self, ratio: f64) {
+        self.feed_fold_ratio(ratio);
+    }
+
     fn reuse_prior(&self) -> Option<(f64, f64)> {
         Some(self.estimate_snapshot())
     }
@@ -1375,13 +1587,38 @@ impl CompactionEngine for EconomicEngine {
             aggressive,
             call.estimator,
         );
-        if plan.is_empty() {
+        if aggressive && plan.is_empty() {
             progress.report("hold", 1.0);
             return Ok(None);
         }
 
         // The hard-window valve always compacts: overflow safety is not traded
-        // for economy. Only the non-urgent band is subject to the economic gate.
+        // for economy. In the band below it, the braking-margin valve can fire
+        // as an urgent compaction that bypasses the economic gate and cooldown.
+        if !aggressive {
+            if let Some(urgent) = self.urgent_check(call) {
+                let (chosen, relaxed_tail) = self.grade_urgent_plan(call, plan, &urgent);
+                if chosen.is_empty() {
+                    progress.report("hold", 1.0);
+                    return Ok(None);
+                }
+                let _ = self.assess_plan(call, &chosen, Some((urgent.margin, relaxed_tail)));
+                progress.report("plan", 1.0);
+                self.note_compaction();
+                return Ok(Some(CompactionOutcome::View(ViewPlan {
+                    items: chosen.items,
+                    drops: chosen.drops,
+                    directive: chosen.directive,
+                    capped: chosen.capped,
+                    aggressive: relaxed_tail,
+                    freed_tokens: chosen.freed_tokens,
+                })));
+            }
+        }
+        if plan.is_empty() {
+            progress.report("hold", 1.0);
+            return Ok(None);
+        }
         if !aggressive && !self.deserves_compaction(call, &plan) {
             progress.report("hold-economic", 1.0);
             return Ok(None);
@@ -1477,7 +1714,10 @@ mod tests {
         assert_eq!(p.pricing_cliff_multiplier, 2.5);
         assert_eq!(p.repress_ratio, 0.5);
         // Out-of-range values keep defaults.
-        assert_eq!(p.offload_q, 0.10);
+        assert_eq!(
+            p.offload_q,
+            INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA)
+        );
         assert_eq!(p.cache_write_multiplier, 1.0);
     }
 
@@ -1621,10 +1861,11 @@ mod tests {
             ..Default::default()
         };
         let est = p.derive_estimates(&state);
-        // EWMA from the 0.08 prior with alpha 0.3 over two 0.05 samples.
-        let expected_ratio = 0.08 + (0.05 - 0.08) * (1.0 - (1.0 - CALIBRATION_EWMA_ALPHA).powi(2));
+        // EWMA from the calibrated prior with alpha 0.3 over two 0.05 samples.
+        let expected_ratio = p.summary_ratio
+            + (0.05 - p.summary_ratio) * (1.0 - (1.0 - CALIBRATION_EWMA_ALPHA).powi(2));
         assert!((est.summary_ratio - expected_ratio).abs() < 1e-9, "{est:?}");
-        // Output EWMA from 1000 toward samples 200, 100 (clamped to 300).
+        // Output EWMA from the calibrated prior toward samples 200, 100 (clamped to 300).
         assert!(est.compact_out_tokens < 1_000.0 && est.compact_out_tokens > 300.0);
     }
 

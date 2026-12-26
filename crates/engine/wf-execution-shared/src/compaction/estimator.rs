@@ -17,8 +17,10 @@
 //! never push the gate onto a wild horizon. The bank is pure logic (no IO, no
 //! clock) and unit-tested.
 
-/// Cold-start reuse horizon in steps (paper prior p50 ≈ 6–7).
-pub const INIT_REUSE_TAU: f64 = 10.0;
+/// Cold-start reuse horizon in steps, fitted from the wf replay fixtures:
+/// the pooled reuse distance p50 is 13 steps, mapped through the half-life
+/// relation `tau = p50 / ln 2` to 18.8 steps.
+pub const INIT_REUSE_TAU: f64 = 18.8;
 /// Lower bound on the reuse horizon, preventing collapse on tiny bursts.
 pub const TAU_MIN: f64 = 4.0;
 /// Upper bound on the reuse horizon, preventing outlier lockup.
@@ -28,10 +30,14 @@ pub const TAU_MAX_STEP_DELTA: f64 = 8.0;
 /// EWMA adaptation rate for the reuse horizon.
 pub const EWMA_TAU_ALPHA: f64 = 0.25;
 
-/// Beta-Binomial cold-start pseudo-counts (q0 = 1 / (1 + 9) = 0.10).
+/// Beta-Binomial cold-start pseudo-counts fitted from the wf fixtures:
+/// 47 archive re-reads across 1631 work steps give an empirical rate of
+/// 0.0288, which sits below the estimator's uncertainty floor of 1/(20+2)
+/// at the effective sample cap. The prior therefore uses the strength-20
+/// representable value just above the floor, q0 = 0.05.
 pub const INIT_OFFLOAD_ALPHA: f64 = 1.0;
 /// Beta-Binomial cold-start pseudo-counts (complement of the re-read count).
-pub const INIT_OFFLOAD_BETA: f64 = 9.0;
+pub const INIT_OFFLOAD_BETA: f64 = 19.0;
 /// Sliding cap on the effective sample size so late-session evidence can never
 /// freeze the prior.
 pub const OFFLOAD_MAX_EFFECTIVE_N: f64 = 20.0;
@@ -43,7 +49,15 @@ pub const ARCHIVE_MISS_INFLATION: f64 = 1.35;
 /// Cap on the finished-compaction sample count used by the miss-rate divisor.
 pub const DONE_MISS_DENOMINATOR_CAP: u64 = 4;
 
-/// Cold-start repeat-compression summary retention ratio.
+/// Cold-start summary output size in tokens: pooled fixture work-step
+/// output tokens p75 rounded to tens.
+pub const INIT_COMPACT_OUT_TOKENS: f64 = 670.0;
+/// Cold-start summary retention ratio: per-step output/input token ratio
+/// p10 across the wf fixtures, rounded to two decimals.
+pub const INIT_SUMMARY_RATIO: f64 = 0.06;
+/// Cold-start repeat-compression summary retention ratio. Fixtures carry no
+/// repeated compaction pairs, so the upstream prior stays in place until the
+/// production write-back feeds `observe_fold`.
 pub const INIT_FOLD_RATIO: f64 = 0.40;
 /// EWMA adaptation rate for the repeat-compression ratio.
 pub const FOLD_RATIO_ALPHA: f64 = 0.30;
@@ -54,8 +68,9 @@ pub const FOLD_RATIO_MAX: f64 = 0.70;
 
 /// Number of recent step samples kept for percentile estimation.
 pub const STEP_SAMPLE_WINDOW: usize = 20;
-/// Cold-start step size used before any sample is observed.
-pub const INIT_STEP_TOKENS: f64 = 2_000.0;
+/// Cold-start step size used before any sample is observed: pooled fixture
+/// positive work-step token delta p50 rounded to tens.
+pub const INIT_STEP_TOKENS: f64 = 930.0;
 /// Per-step overhead added to the braking margin.
 pub const BRAKING_MARGIN_OVERHEAD: f64 = 400.0;
 /// Cap on the reload size of one archived block when pricing rework.
@@ -321,11 +336,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_penro_priors() {
+    fn defaults_match_fixture_priors() {
         let estimator = ReuseEstimator::default();
-        assert_eq!(estimator.tau(), 10.0);
-        assert_eq!(estimator.base_tau(), 10.0);
-        assert!((estimator.offload_q() - 0.10).abs() < 1e-9);
+        assert_eq!(estimator.tau(), INIT_REUSE_TAU);
+        assert_eq!(estimator.base_tau(), INIT_REUSE_TAU);
+        assert!(
+            (estimator.offload_q() - INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA))
+                .abs()
+                < 1e-9
+        );
         assert_eq!(estimator.observations(), 0);
         assert_eq!(estimator.archive_misses(), 0);
         assert_eq!(estimator.done_miss_rate(), 0.0);
@@ -342,7 +361,11 @@ mod tests {
         // Out-of-range priors fall back to the cold-start defaults.
         let fallback = ReuseEstimator::from_prior(-1.0, 1.5);
         assert_eq!(fallback.tau(), INIT_REUSE_TAU);
-        assert!((fallback.offload_q() - 0.10).abs() < 1e-9);
+        assert!(
+            (fallback.offload_q() - INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA))
+                .abs()
+                < 1e-9
+        );
     }
 
     #[test]

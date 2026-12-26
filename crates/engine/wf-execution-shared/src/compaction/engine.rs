@@ -318,6 +318,11 @@ pub trait CompactionEngine: Send + Sync {
     /// statistics. Default: ignore.
     fn observe_step(&self, _tokens: u64) {}
 
+    /// Feed one observed repeat-compression retention ratio (new summary
+    /// tokens divided by the previous summary tokens) from the production
+    /// write-back path. Default: ignore.
+    fn observe_fold(&self, _ratio: f64) {}
+
     /// Current learned `(reuse_horizon, offload_q)` if the engine adapts its
     /// priors online. Default: `None` (static priors).
     fn reuse_prior(&self) -> Option<(f64, f64)> {

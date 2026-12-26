@@ -220,6 +220,7 @@ async fn agent_conversation_compression_chain_closes_via_self_consumption() {
         "agent-1".to_string(),
         conversation.clone(),
         None,
+        None,
         wf_execution_shared::compaction::builtin_compaction_limits(),
     );
 
@@ -316,6 +317,7 @@ async fn agent_consumer_discards_stale_compression_result() {
         bus.clone(),
         "agent-1".to_string(),
         conversation.clone(),
+        None,
         None,
         wf_execution_shared::compaction::builtin_compaction_limits(),
     );

@@ -52,6 +52,7 @@ pub fn spawn_conversation_compression_consumer(
     bus: Arc<EventBus>,
     agent_loop_id: String,
     conversation: Arc<RwLock<ConversationSession>>,
+    entity: Option<Arc<AgentLoopEntity>>,
     checkpoint: Option<CompressionCheckpoint>,
     limits: wf_types::config::limits::CompactionLimits,
 ) -> tokio::task::JoinHandle<()> {
@@ -74,7 +75,8 @@ pub fn spawn_conversation_compression_consumer(
                     let still_over = meta.still_over_budget;
                     let run_id = meta.run_id.clone();
                     let has_blocks = !meta.blocks.is_empty();
-                    if !apply_compression(&conversation, meta, &limits).await {
+                    let Some(fold_ratios) = apply_compression(&conversation, meta, &limits).await
+                    else {
                         // Stale results still release the backpressure
                         // anchor so later iterations do not wait on a run
                         // whose output was discarded. The discard is published
@@ -99,6 +101,16 @@ pub fn spawn_conversation_compression_consumer(
                             );
                         let _ = bus.publish(discarded);
                         continue;
+                    };
+                    if !fold_ratios.is_empty() {
+                        if let Some(engine) = entity
+                            .as_ref()
+                            .and_then(|entity| entity.compaction_engine_handle())
+                        {
+                            for ratio in fold_ratios {
+                                engine.observe_fold(ratio);
+                            }
+                        }
                     }
                     if still_over {
                         let mut session = conversation.write().await;
@@ -205,13 +217,14 @@ pub fn spawn_conversation_compression_consumer(
 /// switch back to the full history. A successful write-back also releases
 /// the backpressure anchor for that version.
 ///
-/// Returns whether the summary was applied (`false` when the session moved
-/// on and the stale result was discarded).
+/// Returns `Some(fold_ratios)` when the summary was applied (possibly empty),
+/// or `None` when the session moved on and the stale result was discarded.
+/// `fold_ratios` carries one retention sample per re-compressed block.
 pub async fn apply_compression(
     conversation: &Arc<RwLock<ConversationSession>>,
     meta: ContextCompressionCompletedMeta,
     limits: &wf_types::config::limits::CompactionLimits,
-) -> bool {
+) -> Option<Vec<f64>> {
     let mut session = conversation.write().await;
     if !check_anchor(session.conversation_version(), meta.array_version) {
         debug!(
@@ -219,19 +232,20 @@ pub async fn apply_compression(
             meta.array_version,
             session.conversation_version()
         );
-        return false;
+        return None;
     }
     // Plan-mode completions carry block outcomes: transition the planned
     // blocks and cut the segmented view. Legacy completions keep the
     // single-summary path.
-    if !meta.blocks.is_empty() {
-        session.apply_compaction_result(meta.messages, &meta.blocks, limits);
+    let fold_ratios = if !meta.blocks.is_empty() {
+        session.apply_compaction_result(meta.messages, &meta.blocks, limits)
     } else {
         session.clear_pending_compaction();
         session.compress_with_tail(meta.messages, meta.tail_keep);
-    }
+        Vec::new()
+    };
     session.end_compression_flight(meta.array_version);
-    true
+    Some(fold_ratios)
 }
 
 /// Apply a host-validated destructive replacement to the live conversation.
@@ -454,6 +468,7 @@ mod tests {
             "loop-1".to_string(),
             conversation.clone(),
             None,
+            None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
         let sub = bus.subscribe();
@@ -505,6 +520,7 @@ mod tests {
             "loop-1".to_string(),
             conversation.clone(),
             None,
+            None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
         let sub = bus.subscribe();
@@ -545,6 +561,7 @@ mod tests {
             "loop-1".to_string(),
             conversation.clone(),
             None,
+            None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
         let sub = bus.subscribe();
@@ -580,6 +597,7 @@ mod tests {
             bus.clone(),
             "loop-1".to_string(),
             conversation.clone(),
+            None,
             None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
@@ -630,6 +648,7 @@ mod tests {
             bus.clone(),
             "loop-1".to_string(),
             conversation.clone(),
+            None,
             None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
@@ -682,6 +701,7 @@ mod tests {
             bus.clone(),
             "loop-1".to_string(),
             conversation.clone(),
+            None,
             None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );
@@ -740,6 +760,7 @@ mod tests {
             bus.clone(),
             "loop-1".to_string(),
             conversation.clone(),
+            None,
             None,
             wf_execution_shared::compaction::builtin_compaction_limits(),
         );

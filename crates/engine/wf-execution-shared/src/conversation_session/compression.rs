@@ -413,14 +413,17 @@ impl ConversationSession {
     /// Apply one aggregated compaction result: append the summaries,
     /// transition the planned blocks, deactivate planned drops, and cut
     /// the hot view. The caller version-checked the anchor already.
+    /// Returns one repeat-compression retention ratio (new summary tokens
+    /// divided by the previous summary tokens) for every re-compressed block
+    /// with a known previous size, so the host can feed `observe_fold`.
     pub fn apply_compaction_result(
         &mut self,
         summaries: Vec<Message>,
         outcomes: &[BlockOutcome],
         limits: &CompactionLimits,
-    ) {
+    ) -> Vec<f64> {
         if summaries.is_empty() {
-            return;
+            return Vec::new();
         }
         // Pre-mark so block sync skips the incoming summaries.
         for outcome in outcomes {
@@ -437,6 +440,7 @@ impl ConversationSession {
             .k_repress
             .unwrap_or(crate::compaction::K_REPRESS_DEFAULT);
         let now = wf_common::now();
+        let mut fold_ratios = Vec::new();
         for outcome in outcomes {
             if !crate::compaction::outcomes_match_plan(std::slice::from_ref(outcome), &pending) {
                 continue;
@@ -458,14 +462,18 @@ impl ConversationSession {
                 BlockState::Compressed
             };
             block.compressed_at = Some(now);
+            let previous_tokens = block.size_tokens;
+            let mut updated_tokens = None;
             if let Some(summary) = self
                 .state
                 .messages
                 .iter()
                 .find(|m| m.id == outcome.summary_message_id)
             {
-                block.size_tokens =
+                let tokens =
                     wf_llm::count::estimate_message_tokens_with(summary, &self.estimator) as u64;
+                block.size_tokens = tokens;
+                updated_tokens = Some(tokens);
                 let topic: String = Self::summary_text_of(summary)
                     .lines()
                     .next()
@@ -475,6 +483,11 @@ impl ConversationSession {
                     .collect();
                 if !topic.is_empty() {
                     block.topic = topic;
+                }
+            }
+            if depth > 0 && previous_tokens > 0 {
+                if let Some(tokens) = updated_tokens {
+                    fold_ratios.push(tokens as f64 / previous_tokens as f64);
                 }
             }
             if !outcome.archive_refs.is_empty() {
@@ -511,6 +524,7 @@ impl ConversationSession {
         // shrink means the next settlement enters handoff directly.
         self.evaluate_handoff_request();
         self.tracker.reset_preflight_warning();
+        fold_ratios
     }
 
     fn evaluate_handoff_request(&mut self) {

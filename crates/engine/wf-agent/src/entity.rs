@@ -216,6 +216,15 @@ impl AgentLoopEntity {
         }
     }
 
+    /// Read-only handle to the compaction engine bound to this execution,
+    /// if any. Consumers use it to feed write-back observations (such as the
+    /// repeat-compression retention ratio) to the live engine instance.
+    pub fn compaction_engine_handle(
+        &self,
+    ) -> Option<Arc<dyn wf_execution_shared::CompactionEngine>> {
+        wf_common::lock::read_ok(self.compaction_engine.read()).clone()
+    }
+
     /// Whether a compaction engine is bound to this execution.
     pub fn has_compaction_engine(&self) -> bool {
         wf_common::lock::read_ok(self.compaction_engine.read()).is_some()

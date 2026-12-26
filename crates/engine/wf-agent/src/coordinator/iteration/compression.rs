@@ -386,11 +386,12 @@ impl AgentIterationCoordinator {
 impl AgentIterationCoordinator {
     /// Feed archive re-read observations to the compaction engine. A
     /// `read_archive` tool call in a newly synced message whose archive
-    /// pointer belongs to a compressed block is an archive miss: the block
-    /// was needed again after compaction. The message sequence distance from
-    /// the block's last covered sequence approximates the reuse horizon in
-    /// steps. The scan only covers messages past the sync watermark so each
-    /// tool call is observed once.
+    /// pointer belongs to a compressed block, a handoff index entry or a
+    /// destructive replacement is an archive miss: the content was needed
+    /// again after leaving the hot view. The message sequence distance from
+    /// the reference anchor approximates the reuse horizon in steps. The scan
+    /// only covers messages past the sync watermark so each tool call is
+    /// observed once.
     async fn observe_archive_reads(&self, entity: &AgentLoopEntity) {
         let observations: Vec<f64> = {
             let conversation = entity.conversation().read().await;
@@ -398,73 +399,9 @@ impl AgentIterationCoordinator {
             let watermark = state.synced_through_seq;
             let messages = conversation.messages();
             let seqs = conversation.message_seqs();
-            let latest_seq = seqs.iter().copied().max().unwrap_or(0);
-            let mut archive_refs: std::collections::HashMap<String, u64> =
-                std::collections::HashMap::new();
-            for block in state
-                .blocks
-                .iter()
-                .filter(|b| b.active && !b.summary_message_id.is_empty())
-            {
-                let max_seq = block.spans.iter().map(|span| span.end).max().unwrap_or(0);
-                let Some(summary) = messages.iter().find(|m| m.id == block.summary_message_id)
-                else {
-                    continue;
-                };
-                let Some(metadata) = summary.metadata.as_ref() else {
-                    continue;
-                };
-                let Some(entry) = metadata.get(wf_execution_shared::ARCHIVE_REF_KEY) else {
-                    continue;
-                };
-                match entry {
-                    serde_json::Value::String(reference) => {
-                        archive_refs.insert(reference.clone(), max_seq);
-                    }
-                    serde_json::Value::Array(items) => {
-                        for item in items {
-                            if let Some(reference) = item.as_str() {
-                                archive_refs.insert(reference.to_string(), max_seq);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let mut observations = Vec::new();
-            if archive_refs.is_empty() {
-                observations
-            } else {
-                for (message, seq) in messages.iter().zip(seqs.iter()) {
-                    if *seq <= watermark {
-                        continue;
-                    }
-                    let Some(calls) = message.tool_calls.as_ref() else {
-                        continue;
-                    };
-                    for call in calls {
-                        if call.function.name != "read_archive" {
-                            continue;
-                        }
-                        let Ok(arguments) =
-                            serde_json::from_str::<serde_json::Value>(&call.function.arguments)
-                        else {
-                            continue;
-                        };
-                        let Some(reference) = arguments
-                            .get("archive_ref")
-                            .and_then(|value| value.as_str())
-                        else {
-                            continue;
-                        };
-                        if let Some(block_seq) = archive_refs.get(reference) {
-                            let distance = latest_seq.saturating_sub(*block_seq).max(1) as f64;
-                            observations.push(distance);
-                        }
-                    }
-                }
-                observations
-            }
+            wf_execution_shared::compaction::archive_read_observations(
+                &state, &messages, &seqs, watermark,
+            )
         };
         if observations.is_empty() {
             return;

@@ -69,6 +69,7 @@ impl AgentLoopCoordinator {
                 bus.clone(),
                 agent_loop_id,
                 conversation,
+                Some(entity.clone()),
                 checkpoint,
                 limits,
             )

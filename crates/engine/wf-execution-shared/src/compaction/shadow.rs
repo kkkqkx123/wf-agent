@@ -123,6 +123,11 @@ impl CompactionEngine for ShadowEngine {
         self.shadow.observe_step(tokens);
     }
 
+    fn observe_fold(&self, ratio: f64) {
+        self.primary.observe_fold(ratio);
+        self.shadow.observe_fold(ratio);
+    }
+
     fn reuse_prior(&self) -> Option<(f64, f64)> {
         self.primary.reuse_prior()
     }

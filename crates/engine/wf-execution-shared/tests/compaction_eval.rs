@@ -37,6 +37,10 @@ use wf_execution_shared::compaction::economic::{EconomicEngine, EconomicPolicy};
 use wf_execution_shared::compaction::engine::{
     CompactionCall, CompactionEngine, CompactionOutcome, NoopProgressSink, ViewPlan,
 };
+use wf_execution_shared::compaction::{
+    INIT_COMPACT_OUT_TOKENS, INIT_OFFLOAD_ALPHA, INIT_OFFLOAD_BETA, INIT_REUSE_TAU,
+    INIT_STEP_TOKENS, INIT_SUMMARY_RATIO,
+};
 use wf_llm::TokenEstimator;
 use wf_types::config::limits::CompactionLimits;
 use wf_types::message::{
@@ -1326,13 +1330,14 @@ async fn economic_engine_consumes_reuse_trace() {
     let fixture = load_fixture("coding");
     let adaptive = EconomicEngine::new(economic_policy_for(&STANDARD, None));
     let (tau0, q0) = adaptive.estimate_snapshot();
+    let prior_q = INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA);
     assert!(
-        (tau0 - 10.0).abs() < 1e-9,
-        "cold-start tau should be 10, got {tau0}"
+        (tau0 - INIT_REUSE_TAU).abs() < 1e-9,
+        "cold-start tau should be {INIT_REUSE_TAU}, got {tau0}"
     );
     assert!(
-        (q0 - 0.10).abs() < 1e-9,
-        "cold-start q should be 0.10, got {q0}"
+        (q0 - prior_q).abs() < 1e-9,
+        "cold-start q should be {prior_q}, got {q0}"
     );
 
     let mut reuse_events = 0u64;
@@ -1561,7 +1566,8 @@ async fn replay_feeds_online_estimates_from_trace() {
         "tau stayed at their cold-start prior: {snapshot:?}"
     );
     assert!(
-        (snapshot.offload_q - 0.10).abs() > 1e-6,
+        (snapshot.offload_q - INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA)).abs()
+            > 1e-6,
         "offload q stayed at cold-start prior: {snapshot:?}"
     );
     assert!(
@@ -1642,13 +1648,25 @@ async fn archive_miss_increases_done_rework_cost_in_gate() {
 #[tokio::test]
 async fn multi_scale_matrix_stays_sound_and_veto_only() {
     let cases = [
-        ("conversation", 128_000u64),
+        ("conversation", 64_000u64),
+        ("conversation", 112_000),
+        ("conversation", 128_000),
         ("conversation", 240_000),
+        ("coding", 128_000),
+        ("coding", 240_000),
         ("coding", 512_000),
+        ("mixed", 128_000),
         ("mixed", 240_000),
+        ("pi-wfagent", 240_000),
+        ("pi-coding", 240_000),
     ];
     for (name, window) in cases {
         let fixture = load_fixture(name);
+        let expected_reuse: u64 = fixture
+            .steps
+            .iter()
+            .map(|step| step.reuse_dists.len() as u64 + u64::from(step.archive_read))
+            .sum();
         for card in [STANDARD.clone(), DEEPSEEK.clone()] {
             let steps = fixture.steps.clone();
             let builtin = replay(
@@ -1684,6 +1702,326 @@ async fn multi_scale_matrix_stays_sound_and_veto_only() {
                     "{name}@{window}: economic triggered before builtin"
                 );
             }
+            assert_eq!(
+                economic.reuse_observations, expected_reuse,
+                "{name}@{window}/{}: reuse observation wiring drifted",
+                economic.card
+            );
+            eprintln!(
+                "matrix {name}@{window}/{}: builtin n={} first={} usd={:.2} | economic n={} aggr={} veto={} first={} usd={:.2}",
+                economic.card,
+                builtin.compactions,
+                builtin.first_trigger_hot,
+                builtin.total_usd,
+                economic.compactions,
+                economic.aggressive,
+                economic.veto_holds,
+                economic.first_trigger_hot,
+                economic.total_usd
+            );
         }
     }
+}
+
+/// Cold-start priors are fitted from the pooled wf fixture quantiles. This
+/// guard recomputes the same statistics from disk; update the constants (and
+/// run scripts/eval/calibrate_priors.py) when a fixture changes.
+#[test]
+fn cold_start_priors_match_fixture_calibration() {
+    let names = ["coding", "conversation", "mixed", "pi-coding", "pi-wfagent"];
+    let mut reuse = Vec::new();
+    let mut outputs = Vec::new();
+    let mut ratios = Vec::new();
+    let mut deltas = Vec::new();
+    let mut work_steps = 0u64;
+    let mut archive_steps = 0u64;
+    for name in names {
+        let fixture = load_fixture(name);
+        let mut previous: Option<u64> = None;
+        for step in &fixture.steps {
+            if step.kind != "user" {
+                work_steps += 1;
+                if step.archive_read {
+                    archive_steps += 1;
+                }
+                if let Some(output) = step.output_tokens {
+                    outputs.push(output);
+                    if step.tokens > 0 {
+                        ratios.push(output as f64 / step.tokens as f64);
+                    }
+                }
+                if let Some(prev) = previous {
+                    if step.tokens > prev {
+                        deltas.push(step.tokens - prev);
+                    }
+                }
+            }
+            reuse.extend(step.reuse_dists.iter().copied());
+            previous = Some(step.tokens);
+        }
+    }
+    let nearest_rank = |values: &mut Vec<f64>, q: f64| -> f64 {
+        values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let index = ((values.len() as f64 * q).ceil() as usize)
+            .saturating_sub(1)
+            .min(values.len() - 1);
+        values[index]
+    };
+    let mut reuse_f: Vec<f64> = reuse.iter().map(|v| *v as f64).collect();
+    let p50 = nearest_rank(&mut reuse_f, 0.5);
+    let tau = (p50 / std::f64::consts::LN_2 * 10.0).round() / 10.0;
+    assert!(
+        (tau - INIT_REUSE_TAU).abs() < 1e-9,
+        "INIT_REUSE_TAU={INIT_REUSE_TAU} drifted from fixture p50={p50} -> tau={tau}"
+    );
+    let archive_rate = archive_steps as f64 / work_steps as f64;
+    // Effective sample cap is 20, so the uncertainty floor is 1 / 22.
+    let strength = 20.0;
+    let floor = 1.0 / (strength + 2.0);
+    let q0 = (archive_rate.max(floor) * strength).round() / strength;
+    let alpha = q0 * strength;
+    let beta = (1.0 - q0) * strength;
+    assert!(
+        (alpha - INIT_OFFLOAD_ALPHA).abs() < 1e-9 && (beta - INIT_OFFLOAD_BETA).abs() < 1e-9,
+        "offload prior drifted: fixture {alpha}/{beta}, constants {INIT_OFFLOAD_ALPHA}/{INIT_OFFLOAD_BETA}"
+    );
+    let mut outputs_f: Vec<f64> = outputs.iter().map(|v| *v as f64).collect();
+    let p75 = nearest_rank(&mut outputs_f, 0.75);
+    let compact_out = (p75 / 10.0).round() * 10.0;
+    assert!(
+        (compact_out - INIT_COMPACT_OUT_TOKENS).abs() < 1e-9,
+        "INIT_COMPACT_OUT_TOKENS={INIT_COMPACT_OUT_TOKENS} drifted from fixture p75={p75}"
+    );
+    let ratio_p10 = (nearest_rank(&mut ratios, 0.10) * 100.0).round() / 100.0;
+    assert!(
+        (ratio_p10 - INIT_SUMMARY_RATIO).abs() < 1e-9,
+        "INIT_SUMMARY_RATIO={INIT_SUMMARY_RATIO} drifted from fixture p10={ratio_p10}"
+    );
+    let mut deltas_f: Vec<f64> = deltas.iter().map(|v| *v as f64).collect();
+    let delta_p50 = (nearest_rank(&mut deltas_f, 0.5) / 10.0).round() * 10.0;
+    assert!(
+        (delta_p50 - INIT_STEP_TOKENS).abs() < 1e-9,
+        "INIT_STEP_TOKENS={INIT_STEP_TOKENS} drifted from fixture delta p50={delta_p50}"
+    );
+    let policy = EconomicPolicy::default();
+    assert_eq!(policy.reuse_tau_steps, INIT_REUSE_TAU);
+    assert_eq!(policy.summary_ratio, INIT_SUMMARY_RATIO);
+    assert_eq!(policy.compact_out_tokens, INIT_COMPACT_OUT_TOKENS);
+    assert_eq!(policy.expected_step_tokens, INIT_STEP_TOKENS);
+    assert!(
+        (policy.offload_q - INIT_OFFLOAD_ALPHA / (INIT_OFFLOAD_ALPHA + INIT_OFFLOAD_BETA)).abs()
+            < 1e-9
+    );
+}
+
+fn urgent_call<'a>(
+    state: &'a CompactionState,
+    messages: &'a [Message],
+    seqs: &'a [u64],
+    limits: &'a CompactionLimits,
+    estimator: &'a TokenEstimator,
+    cancel: &'a tokio_util::sync::CancellationToken,
+    hot: u64,
+    window: u64,
+    version: u64,
+) -> CompactionCall<'a> {
+    CompactionCall {
+        execution_id: "urgent-test",
+        messages,
+        history: messages,
+        seqs,
+        fold_anchors: &[],
+        view: &MessageView::Full,
+        state,
+        limits,
+        hot_tokens: hot,
+        estimator,
+        window_tokens: window,
+        context_limit: window,
+        version,
+        cancel,
+    }
+}
+
+/// Braking-margin valve: once the hot size enters the margin band below the
+/// hard line, the economic engine compacts urgently even though the gate
+/// would hold; the headroom debounce suppresses a repeated trigger at the
+/// same hot size, and a larger step re-arms it.
+#[tokio::test]
+async fn braking_valve_triggers_urgently_and_debounces_same_headroom() {
+    let limits = eval_limits();
+    let window = 240_000u64;
+    let (messages, seqs, state) = hand_built_state(window, &limits, 20_000, 10);
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    // Hard line is 204_000; the cold-start braking margin clamps to 4_000, so
+    // 200_500 sits 3_500 below the hard line, inside the urgent band.
+    let first = engine
+        .compact_if_needed(
+            &urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 200_500, window, 1,
+            ),
+            &NoopProgressSink,
+        )
+        .await
+        .expect("urgent call");
+    assert!(
+        first.is_some(),
+        "braking valve must fire inside the margin band"
+    );
+    let assessment = engine.take_last_assessment().expect("urgent assessment");
+    assert!(assessment.urgent_triggered, "{assessment:?}");
+    assert!(assessment.should_compact, "{assessment:?}");
+    assert!(!assessment.urgent_relaxed_tail, "{assessment:?}");
+    assert!(assessment.braking_margin_used > 0.0, "{assessment:?}");
+
+    // Same hot size next settlement: debounced even though urgent bypasses
+    // the post-compaction cooldown check only when it fires.
+    let second = engine
+        .compact_if_needed(
+            &urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 200_500, window, 2,
+            ),
+            &NoopProgressSink,
+        )
+        .await
+        .expect("debounced call");
+    assert!(second.is_none(), "same headroom must be debounced");
+    let assessment = engine.take_last_assessment().expect("hold assessment");
+    assert!(!assessment.urgent_triggered, "{assessment:?}");
+    assert!(!assessment.should_compact, "{assessment:?}");
+
+    // The hot size grows past the step threshold: the valve re-arms.
+    let third = engine
+        .compact_if_needed(
+            &urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 201_450, window, 3,
+            ),
+            &NoopProgressSink,
+        )
+        .await
+        .expect("re-armed call");
+    assert!(
+        third.is_some(),
+        "a larger step must re-arm the urgent valve"
+    );
+
+    // Turning the valve off restores the pure economic gate.
+    let mut policy = economic_policy_for(&STANDARD, None);
+    policy.braking_valve = false;
+    let disabled = EconomicEngine::new(policy);
+    let outcome = disabled
+        .compact_if_needed(
+            &urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 200_500, window, 1,
+            ),
+            &NoopProgressSink,
+        )
+        .await
+        .expect("disabled call");
+    assert!(outcome.is_none(), "disabled braking valve must not trigger");
+    let assessment = disabled.take_last_assessment().expect("gate assessment");
+    assert!(!assessment.urgent_triggered, "{assessment:?}");
+}
+
+/// When the normal plan cannot cover the relief needed for one large step
+/// (here every block sits inside the protected recent tail), the urgent
+/// valve relaxes the tail with the aggressive plan instead of dropping the
+/// safety trigger.
+#[tokio::test]
+async fn braking_valve_relaxes_tail_when_protected_plan_is_insufficient() {
+    let limits = eval_limits();
+    let window = 240_000u64;
+    let (messages, seqs, mut state) = hand_built_state(window, &limits, 20_000, 7);
+    // Fourteen messages with the default two-turn protection put the
+    // protected recent tail boundary at snapshot index 10. Keeping only the
+    // blocks that start inside that tail makes the non-aggressive plan empty
+    // while the aggressive plan still has work.
+    state.blocks.drain(..5);
+    assert!(state.blocks.iter().all(|block| block.spans[0].start >= 10));
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let outcome = engine
+        .compact_if_needed(
+            &urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 201_000, window, 1,
+            ),
+            &NoopProgressSink,
+        )
+        .await
+        .expect("urgent relaxed call");
+    let CompactionOutcome::View(view) =
+        outcome.expect("urgent valve must still fire with a relaxed plan")
+    else {
+        panic!("urgent valve must return a view plan");
+    };
+    assert!(view.aggressive, "tail relaxation must use aggressive plan");
+    let assessment = engine.take_last_assessment().expect("urgent assessment");
+    assert!(assessment.urgent_triggered, "{assessment:?}");
+    assert!(assessment.urgent_relaxed_tail, "{assessment:?}");
+}
+
+/// A host rent-cost callback can discount each pool's net reclaim into
+/// equivalent rent; invalid callback output falls back to the raw reclaim.
+#[tokio::test]
+async fn rent_cost_callback_delays_rent_covered_trigger() {
+    async fn run_until_compact(engine: &EconomicEngine) -> (u64, f64, f64) {
+        let limits = eval_limits();
+        let window = 240_000u64;
+        let (messages, seqs, state) = hand_built_state(window, &limits, 20_000, 10);
+        let estimator = eval_estimator();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        for version in 1..=400u64 {
+            let call = urgent_call(
+                &state, &messages, &seqs, &limits, &estimator, &cancel, 172_100, window, version,
+            );
+            let outcome = engine
+                .compact_if_needed(&call, &NoopProgressSink)
+                .await
+                .expect("rent call");
+            let assessment = engine.take_last_assessment().expect("rent assessment");
+            if outcome.is_some() {
+                return (version, assessment.rent_done, assessment.done_cost);
+            }
+        }
+        panic!("engine never compacted within the version budget");
+    }
+    let base = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let (base_version, base_rent, base_cost) = run_until_compact(&base).await;
+    let half = EconomicEngine::new(economic_policy_for(&STANDARD, None))
+        .with_rent_cost(|sample| sample.saved_tokens * 0.5);
+    let (half_version, half_rent, half_cost) = run_until_compact(&half).await;
+    assert!(
+        half_version > base_version,
+        "half-price rent must need more settlements: {half_version} vs {base_version}"
+    );
+    assert!(half_rent >= half_cost - 1e-6, "{half_rent} < {half_cost}");
+    assert!(base_rent >= base_cost - 1e-6, "{base_rent} < {base_cost}");
+    let invalid =
+        EconomicEngine::new(economic_policy_for(&STANDARD, None)).with_rent_cost(|_| f64::NAN);
+    let (invalid_version, invalid_rent, _) = run_until_compact(&invalid).await;
+    assert_eq!(
+        invalid_version, base_version,
+        "invalid callback output must fall back to net reclaim"
+    );
+    assert!((invalid_rent - base_rent).abs() < 1e-6);
+}
+
+/// Production write-back feeds repeat-compression ratios through the engine
+/// trait; the learned fold ratio replaces the cold-start prior.
+#[test]
+fn observe_fold_updates_learned_fold_ratio() {
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let before = engine.estimator_snapshot(240_000).fold_ratio;
+    for _ in 0..8 {
+        CompactionEngine::observe_fold(&engine, 0.25);
+    }
+    let after = engine.estimator_snapshot(240_000).fold_ratio;
+    assert!(
+        after < before,
+        "fold ratio did not learn: {before} -> {after}"
+    );
+    assert!((after - 0.25).abs() < 0.06, "fold ratio stuck at {after}");
 }

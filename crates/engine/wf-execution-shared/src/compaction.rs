@@ -5,6 +5,7 @@ pub mod decision;
 pub mod economic;
 pub mod engine;
 pub mod estimator;
+pub mod observation;
 pub mod plan;
 pub mod registry;
 pub mod shadow;
@@ -31,7 +32,7 @@ pub use decision::{
 };
 pub use economic::{
     normalize_model_id, resolve_model_defaults, EconomicAssessment, EconomicEngine, EconomicPolicy,
-    EffectiveEstimates, EstimatorSnapshot, ModelDefaults, ECONOMIC_ENGINE_NAME,
+    EffectiveEstimates, EstimatorSnapshot, ModelDefaults, RentSample, ECONOMIC_ENGINE_NAME,
 };
 pub use engine::{
     recompute_shrink_proof, validate_replacement, CompactionCall, CompactionEngine,
@@ -39,7 +40,11 @@ pub use engine::{
     EngineCapabilities, ManualRequest, NoopProgressSink, ProgressSink, Replacement, ShrinkProof,
     TracingProgressSink, ViewPlan, BUILTIN_ENGINE_NAME, ENGINE_API_VERSION,
 };
-pub use estimator::ReuseEstimator;
+pub use estimator::{
+    ReuseEstimator, INIT_COMPACT_OUT_TOKENS, INIT_FOLD_RATIO, INIT_OFFLOAD_ALPHA,
+    INIT_OFFLOAD_BETA, INIT_REUSE_TAU, INIT_STEP_TOKENS, INIT_SUMMARY_RATIO,
+};
+pub use observation::archive_read_observations;
 pub use plan::{
     build_plan, build_stateless_plan, outcomes_match_plan, plan_covers_snapshot,
     sanitize_directive, stateless_plan_for_estimate, CompactionPlan, DirectiveTooLong,

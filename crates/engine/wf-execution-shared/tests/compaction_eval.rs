@@ -563,6 +563,21 @@ async fn run_with<E: CompactionEngine + ?Sized>(
         if step.archive_read {
             report.reuse_observations += 1;
         }
+        // Feed the trace's reuse/archive observations into the online estimator
+        // before this step's gate evaluation so replay prices with learned
+        // priors instead of frozen ones. The step size feeds the cliff and
+        // braking-margin statistics.
+        engine.observe_step(step.tokens);
+        if let Some(economic) = economic {
+            for distance in &step.reuse_dists {
+                economic.feed_reuse(*distance as f64);
+            }
+            economic.feed_offload(step.archive_read);
+            if step.archive_read {
+                let distance = step.reuse_dists.first().copied().unwrap_or(1);
+                economic.feed_archive_miss(distance as f64);
+            }
+        }
         let role = if step.kind == "user" {
             MessageRole::User
         } else {
@@ -1359,7 +1374,7 @@ async fn economic_engine_consumes_reuse_trace() {
         long_reuse.feed_reuse(40.0);
     }
     let limits = eval_limits();
-    let (messages, seqs, state) = hand_built_state(240_000, &limits, 20_000, 10);
+    let (messages, seqs, state) = hand_built_state(240_000, &limits, 20_000, 2);
     let estimator = eval_estimator();
     let cancel = tokio_util::sync::CancellationToken::new();
     let call = CompactionCall {
@@ -1386,16 +1401,289 @@ async fn economic_engine_consumes_reuse_trace() {
         .compact_if_needed(&call, &NoopProgressSink)
         .await
         .expect("long-reuse call");
-    let high = short_reuse
+    let short = short_reuse
         .take_last_assessment()
         .expect("short-reuse assessment");
-    let low = long_reuse
+    let long = long_reuse
         .take_last_assessment()
         .expect("long-reuse assessment");
     assert!(
-        high.expected_rework_cost > low.expected_rework_cost,
-        "a shorter reuse horizon must raise expected rework cost: {} vs {}",
-        high.expected_rework_cost,
-        low.expected_rework_cost
+        long.expected_rework_cost > short.expected_rework_cost,
+        "a longer reuse horizon must raise active expected rework cost: {} vs {}",
+        long.expected_rework_cost,
+        short.expected_rework_cost
     );
+    assert!(long.payback_calls <= long_reuse.policy().max_payback_calls);
+}
+
+/// The economic gate needs both a current-period rent cover and a forward
+/// payback cover: on the standard card the hand-built state holds for several
+/// settlements while rent accrues, then compacts once the rent covers the
+/// done-pool cost.
+#[tokio::test]
+async fn economic_gate_accrues_rent_before_compacting() {
+    let limits = eval_limits();
+    let window = 240_000u64;
+    let (messages, seqs, state) = hand_built_state(window, &limits, 20_000, 10);
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let mut holds = 0u64;
+    let mut compacted = false;
+    let mut forward_ok_during_hold = false;
+    for version in 1..=60u64 {
+        let call = CompactionCall {
+            execution_id: "rent-test",
+            messages: &messages,
+            history: &messages,
+            seqs: &seqs,
+            fold_anchors: &[],
+            view: &MessageView::Full,
+            state: &state,
+            limits: &limits,
+            hot_tokens: 172_100,
+            estimator: &estimator,
+            window_tokens: window,
+            context_limit: window,
+            version,
+            cancel: &cancel,
+        };
+        let outcome = engine
+            .compact_if_needed(&call, &NoopProgressSink)
+            .await
+            .expect("economic call");
+        let assessment = engine
+            .take_last_assessment()
+            .expect("gate must record an assessment");
+        if outcome.is_some() {
+            assert!(assessment.should_compact, "{assessment:?}");
+            assert!(
+                assessment.rent_done >= assessment.done_cost,
+                "rent must cover the done cost when triggering: {assessment:?}"
+            );
+            compacted = true;
+            break;
+        }
+        if matches!(
+            decide_compaction(172_100, &state, &limits),
+            CompactionDecision::Compact { aggressive: false }
+        ) {
+            holds += 1;
+            assert!(!assessment.should_compact);
+            assert!(
+                assessment.rent_done < assessment.done_cost,
+                "a hold must be explained by rent or forward payback: {assessment:?}"
+            );
+            if assessment.benefit >= assessment.cost {
+                forward_ok_during_hold = true;
+            }
+        }
+    }
+    assert!(
+        compacted,
+        "economic gate never compacted within the rent horizon"
+    );
+    assert!(holds > 0, "rent threshold must hold at least once");
+    assert!(
+        forward_ok_during_hold,
+        "rent threshold must be what holds an otherwise profitable forward plan"
+    );
+}
+
+/// Immediately after a compaction the next gate evaluation is suppressed by
+/// the cooldown, so a queued plan is never duplicated before write-back.
+#[tokio::test]
+async fn economic_cooldown_blocks_immediate_retrigger() {
+    let limits = eval_limits();
+    let window = 256_000u64;
+    let (messages, seqs, state) = hand_built_state(window, &limits, 20_000, 12);
+    let policy = economic_policy_for(&STANDARD, Some(200_000));
+    let engine = EconomicEngine::new(policy);
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let call = CompactionCall {
+        execution_id: "cooldown-test",
+        messages: &messages,
+        history: &messages,
+        seqs: &seqs,
+        fold_anchors: &[],
+        view: &MessageView::Full,
+        state: &state,
+        limits: &limits,
+        hot_tokens: 201_000,
+        estimator: &estimator,
+        window_tokens: window,
+        context_limit: window,
+        version: 1,
+        cancel: &cancel,
+    };
+    let first = engine
+        .compact_if_needed(&call, &NoopProgressSink)
+        .await
+        .expect("first call");
+    assert!(matches!(first, Some(CompactionOutcome::View(_))));
+    let first_assessment = engine.take_last_assessment().expect("first assessment");
+    assert!(first_assessment.should_compact);
+    let second = engine
+        .compact_if_needed(&call, &NoopProgressSink)
+        .await
+        .expect("second call");
+    assert!(
+        second.is_none(),
+        "cooldown must suppress an immediate retrigger"
+    );
+    let second_assessment = engine.take_last_assessment().expect("second assessment");
+    assert!(!second_assessment.should_compact);
+}
+
+/// Archive re-reads feed the online estimator in replay: the A/B trace moves
+/// tau and offload q off their priors, records a done miss rate and learns
+/// repeat-compression ratios and step statistics.
+#[tokio::test]
+async fn replay_feeds_online_estimates_from_trace() {
+    let fixture = load_fixture("coding");
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let spec = RunSpec {
+        label: "coding-learning".to_string(),
+        engine_label: "economic".to_string(),
+        base_tokens: fixture.base_tokens,
+        window: 240_000,
+        card: STANDARD.clone(),
+        cliff: None,
+        steps: fixture.steps,
+    };
+    let report = run_with(&engine, Some(&engine), &spec).await;
+    report.assert_structurally_sound();
+    assert_eq!(report.native, 0);
+    let snapshot = engine.estimator_snapshot(240_000);
+    assert!(
+        (snapshot.tau - 10.0).abs() > 1e-6,
+        "tau stayed at their cold-start prior: {snapshot:?}"
+    );
+    assert!(
+        (snapshot.offload_q - 0.10).abs() > 1e-6,
+        "offload q stayed at cold-start prior: {snapshot:?}"
+    );
+    assert!(
+        snapshot.miss_rate > 0.0,
+        "archive reads must reach miss rate"
+    );
+    assert!(snapshot.step_mean > 0.0);
+}
+
+/// Archive misses raise the done-pool expected rework cost on the same plan.
+#[tokio::test]
+async fn archive_miss_increases_done_rework_cost_in_gate() {
+    let limits = eval_limits();
+    let window = 240_000u64;
+    let (messages, seqs, state) = hand_built_state(window, &limits, 20_000, 10);
+    let estimator = eval_estimator();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let engine = EconomicEngine::new(economic_policy_for(&STANDARD, None));
+    let call_for = |version: u64| CompactionCall {
+        execution_id: "miss-test",
+        messages: &messages,
+        history: &messages,
+        seqs: &seqs,
+        fold_anchors: &[],
+        view: &MessageView::Full,
+        state: &state,
+        limits: &limits,
+        hot_tokens: 172_100,
+        estimator: &estimator,
+        window_tokens: window,
+        context_limit: window,
+        version,
+        cancel: &cancel,
+    };
+    // First trigger records one done compaction; later calls stay gated.
+    let mut version = 1u64;
+    let mut clean_rework = None;
+    for _ in 0..80 {
+        let call = call_for(version);
+        let outcome = engine
+            .compact_if_needed(&call, &NoopProgressSink)
+            .await
+            .expect("call");
+        version += 1;
+        if outcome.is_some() {
+            let assessment = engine.take_last_assessment().expect("assessment");
+            clean_rework = Some(assessment.expected_rework_cost);
+            break;
+        }
+        let _ = engine.take_last_assessment();
+    }
+    let clean_rework = clean_rework.expect("compaction must trigger");
+    // Let the cooldown consume once, then feed an archive miss.
+    let _ = engine
+        .compact_if_needed(&call_for(version), &NoopProgressSink)
+        .await
+        .expect("cooldown call");
+    let _ = engine.take_last_assessment();
+    version += 1;
+    engine.feed_archive_miss(5.0);
+    let _ = engine
+        .compact_if_needed(&call_for(version), &NoopProgressSink)
+        .await
+        .expect("miss call");
+    let assessment = engine.take_last_assessment().expect("miss assessment");
+    assert!(assessment.miss_rate_used >= 1.0 || assessment.miss_rate_used > 0.0);
+    assert!(
+        assessment.expected_rework_cost > clean_rework,
+        "archive miss must raise done rework: {} vs {}",
+        assessment.expected_rework_cost,
+        clean_rework
+    );
+}
+
+/// Multi-scale evaluation: window sizes and cards outside the frozen fixture
+/// cases must stay structurally sound under both engines, and the economic
+/// engine must never compact more often than builtin.
+#[tokio::test]
+async fn multi_scale_matrix_stays_sound_and_veto_only() {
+    let cases = [
+        ("conversation", 128_000u64),
+        ("conversation", 240_000),
+        ("coding", 512_000),
+        ("mixed", 240_000),
+    ];
+    for (name, window) in cases {
+        let fixture = load_fixture(name);
+        for card in [STANDARD.clone(), DEEPSEEK.clone()] {
+            let steps = fixture.steps.clone();
+            let builtin = replay(
+                "builtin",
+                name,
+                fixture.base_tokens,
+                window,
+                card.clone(),
+                None,
+                steps.clone(),
+            )
+            .await;
+            let economic = replay(
+                "economic",
+                name,
+                fixture.base_tokens,
+                window,
+                card,
+                None,
+                steps,
+            )
+            .await;
+            builtin.assert_structurally_sound();
+            economic.assert_structurally_sound();
+            assert_eq!(economic.native, 0, "{name}@{window}: native fallback");
+            assert!(
+                economic.compactions <= builtin.compactions,
+                "{name}@{window}: economic compacted more often than builtin"
+            );
+            if builtin.first_trigger_hot > 0 && economic.first_trigger_hot > 0 {
+                assert!(
+                    economic.first_trigger_hot >= builtin.first_trigger_hot,
+                    "{name}@{window}: economic triggered before builtin"
+                );
+            }
+        }
+    }
 }

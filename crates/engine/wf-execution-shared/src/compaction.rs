@@ -30,7 +30,8 @@ pub use decision::{
     REASON_NO_COMPRESSIBLE_TARGET, REASON_POST_COMPACT_STILL_HIGH,
 };
 pub use economic::{
-    EconomicAssessment, EconomicEngine, EconomicPolicy, EffectiveEstimates, ECONOMIC_ENGINE_NAME,
+    normalize_model_id, resolve_model_defaults, EconomicAssessment, EconomicEngine, EconomicPolicy,
+    EffectiveEstimates, EstimatorSnapshot, ModelDefaults, ECONOMIC_ENGINE_NAME,
 };
 pub use engine::{
     recompute_shrink_proof, validate_replacement, CompactionCall, CompactionEngine,

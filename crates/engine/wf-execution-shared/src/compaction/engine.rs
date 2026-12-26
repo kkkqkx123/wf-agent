@@ -305,9 +305,18 @@ pub trait CompactionEngine: Send + Sync {
     /// settlement; engines that do not adapt simply discard it.
     fn observe_reuse(&self, _distance_steps: f64) {}
 
+    /// Feed one observed archive re-read: content that had already been
+    /// compacted away was needed again. Engines price finished-work rework
+    /// from this signal. Default: ignore.
+    fn observe_archive_miss(&self, _distance_steps: f64) {}
+
     /// Feed one observed offload outcome (`true` = the offloaded content was
     /// read back later). Default: ignore.
     fn observe_offload(&self, _reread: bool) {}
+
+    /// Feed one observed step size in tokens for cliff and braking-margin
+    /// statistics. Default: ignore.
+    fn observe_step(&self, _tokens: u64) {}
 
     /// Current learned `(reuse_horizon, offload_q)` if the engine adapts its
     /// priors online. Default: `None` (static priors).

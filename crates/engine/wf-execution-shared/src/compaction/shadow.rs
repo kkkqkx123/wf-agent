@@ -108,9 +108,19 @@ impl CompactionEngine for ShadowEngine {
         self.shadow.observe_reuse(distance_steps);
     }
 
+    fn observe_archive_miss(&self, distance_steps: f64) {
+        self.primary.observe_archive_miss(distance_steps);
+        self.shadow.observe_archive_miss(distance_steps);
+    }
+
     fn observe_offload(&self, reread: bool) {
         self.primary.observe_offload(reread);
         self.shadow.observe_offload(reread);
+    }
+
+    fn observe_step(&self, tokens: u64) {
+        self.primary.observe_step(tokens);
+        self.shadow.observe_step(tokens);
     }
 
     fn reuse_prior(&self) -> Option<(f64, f64)> {
@@ -264,6 +274,10 @@ mod tests {
 
     impl CallFixture {
         fn call(&self) -> CompactionCall<'_> {
+            self.call_with_version(1)
+        }
+
+        fn call_with_version(&self, version: u64) -> CompactionCall<'_> {
             CompactionCall {
                 execution_id: "shadow-test",
                 messages: &self.messages,
@@ -277,7 +291,7 @@ mod tests {
                 estimator: &self.estimator,
                 window_tokens: 240_000,
                 context_limit: 240_000,
-                version: 1,
+                version,
                 cancel: &self.cancel,
             }
         }
@@ -356,14 +370,25 @@ mod tests {
             ))),
             recorder,
         );
-        let outcome = engine
-            .compact_if_needed(&fx.call(), &NoopProgressSink)
-            .await
-            .expect("shadow call");
-        assert!(matches!(outcome, Some(CompactionOutcome::View(_))));
-        let records = records.lock().expect("records lock");
-        assert_eq!(records.len(), 1);
-        assert!(!records[0].divergent, "{:?}", records[0]);
+        // The economic gate accrues current-period rent across settlements,
+        // so feed successive conversation versions until its forward and rent
+        // checks both pass; the shadow must then agree with builtin.
+        let mut agreed = false;
+        for version in 1..=60u64 {
+            let outcome = engine
+                .compact_if_needed(&fx.call_with_version(version), &NoopProgressSink)
+                .await
+                .expect("shadow call");
+            assert!(matches!(outcome, Some(CompactionOutcome::View(_))));
+            let records_guard = records.lock().expect("records lock");
+            if let Some(record) = records_guard.last() {
+                if !record.divergent {
+                    agreed = true;
+                    break;
+                }
+            }
+        }
+        assert!(agreed, "shadow never agreed within the rent horizon");
     }
 
     #[test]

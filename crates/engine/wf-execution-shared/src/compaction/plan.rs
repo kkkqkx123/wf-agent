@@ -8,7 +8,7 @@ use wf_types::message::{
 
 use super::budget::{
     k_repress, r_min_range, r_repress, resolve_compaction_thresholds, resolve_summary_call_budget,
-    stateless_plan_factor, PLAN_MAX_ITEMS_DEFAULT,
+    stateless_plan_factor, PLAN_MAX_ITEMS_DEFAULT, RECENT_RAW_TURNS_DEFAULT,
 };
 use super::strategy::{compaction_strategy_name, is_single_summary_strategy};
 
@@ -276,11 +276,13 @@ impl CompactionPlan {
     }
 }
 
-/// Build the compaction plan for the current hot size: largest `Raw` blocks
+/// Build the compaction plan for the current hot size: oldest `Raw` blocks
 /// first until the hot size projects back to target, then re-compressible
 /// summaries, then smallest compressed blocks for deactivation. `Raw`
-/// blocks are never deactivated. Aggressive mode (past the hard limit)
-/// ignores the minimum interval and deactivates small blocks too.
+/// blocks wholly inside the protected recent-turn tail are skipped outside
+/// aggressive mode. `Raw` blocks are never deactivated. Aggressive mode (past
+/// the hard limit) ignores the minimum interval, the recent-tail protection
+/// and deactivates small blocks too.
 /// Registered planning advice is consulted first for every strategy (a
 /// `builtin` advisor enhances the built-in planner); any missing, failing
 /// or invalid advice falls back to the built-in planner.
@@ -338,7 +340,24 @@ pub fn build_plan(
                     .all(|seq| present.contains(&seq))
         })
         .collect();
-    raws.sort_by_key(|b| std::cmp::Reverse(b.size_tokens));
+    // Oldest blocks first: reclaiming older work keeps the recent working
+    // tail visible, unlike a largest-first order that can pick the freshest
+    // large block. Blocks wholly inside the protected recent-turn tail are
+    // skipped outside aggressive mode; a merged block that crosses the tail
+    // stays eligible because its spans cannot be split without breaking the
+    // block contract.
+    raws.sort_by_key(|b| {
+        b.spans
+            .iter()
+            .map(|span| span.start)
+            .min()
+            .unwrap_or(u64::MAX)
+    });
+    let recent_messages = limits
+        .recent_raw_turns
+        .unwrap_or(RECENT_RAW_TURNS_DEFAULT)
+        .saturating_mul(2);
+    let protected_from = snapshot.len().saturating_sub(recent_messages);
     for block in raws {
         if plan.freed_tokens >= target_freed || plan.items.len() >= item_cap {
             break;
@@ -354,6 +373,9 @@ pub fn build_plan(
             }
         }
         if lo == usize::MAX {
+            continue;
+        }
+        if !aggressive && protected_from > 0 && lo >= protected_from {
             continue;
         }
         plan.freed_tokens = plan.freed_tokens.saturating_add(block.size_tokens);

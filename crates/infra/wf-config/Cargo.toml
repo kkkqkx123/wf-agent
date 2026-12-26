@@ -10,8 +10,10 @@ repository.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "time", "macros"] }
 tracing.workspace = true
+reqwest.workspace = true
+url.workspace = true
 
 toml.workspace = true
 regex.workspace = true
@@ -22,6 +24,7 @@ wf-script = { version = "0.1.0", path = "../wf-script" }
 wf-common = { version = "0.1.0", path = "../../foundation/wf-common" }
 wf-core = { version = "0.1.0", path = "../../foundation/wf-core" }
 wf-metrics = { version = "0.1.0", path = "../wf-metrics" }
+llm-auth = { package = "llm-suite-auth", version = "0.2.0", path = "../llm-suite/crates/llm-suite-auth" }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -11,6 +11,7 @@ pub mod llm;
 pub mod llm_auth;
 pub mod loader;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod orchestrator;
 pub mod orchestrator_env;
 pub mod orchestrator_loader;

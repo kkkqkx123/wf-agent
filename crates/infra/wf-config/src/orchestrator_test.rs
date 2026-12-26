@@ -37,6 +37,8 @@ fn clear_wf_env_vars() {
         "WF_FILE_CHECKPOINT_MANUAL_POLL_MS",
         "WF_FILE_CHECKPOINT_GC_INTERVAL_SECS",
         "WF_SANDBOX_MODE",
+        "WF_RESOURCES_ENABLED",
+        "WF_RESOURCES_BASE_DIR",
     ] {
         std::env::remove_var(var);
     }
@@ -544,5 +546,100 @@ fn prompt_update_invalid_policy_fails_assembly() {
 
     assert!(ConfigOrchestrator::assemble(Some(&dir), None).is_err());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resources_domain_loads_from_project_and_settings_layers() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    clear_wf_env_vars();
+
+    let dir = std::env::temp_dir().join(format!("wf-orch-resources-{}", std::process::id()));
+    let settings =
+        std::env::temp_dir().join(format!("wf-orch-resources-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&settings);
+    setup_test_project(&dir);
+
+    // No resources.toml anywhere keeps the domain absent.
+    let config = ConfigOrchestrator::assemble(Some(&dir), None).unwrap();
+    assert!(config.resources.is_none());
+
+    // Settings layer loads when the project layer is absent.
+    let settings_infra = settings.join("infrastructure");
+    std::fs::create_dir_all(&settings_infra).unwrap();
+    std::fs::write(
+        settings_infra.join("resources.toml"),
+        "enabled = true\nworkflows_path = \"settings-workflows.json\"\n",
+    )
+    .unwrap();
+    let config = ConfigOrchestratorBuilder::new(Some(&dir))
+        .settings_dir(&settings)
+        .build()
+        .assemble(None)
+        .unwrap();
+    let resources = config.resources.expect("settings resources.toml loads");
+    assert_eq!(
+        resources.workflows_path.as_deref(),
+        Some("settings-workflows.json")
+    );
+    assert!(resources.agent_templates_path.is_none());
+
+    // Project layer wins on conflicting keys and keeps settings-only keys.
+    let infra = dir.join(".wf").join("infrastructure");
+    std::fs::write(
+        infra.join("resources.toml"),
+        "base_dir = \".wf/resources\"\nagent_templates_path = \"planner.agents.json\"\n",
+    )
+    .unwrap();
+    let config = ConfigOrchestratorBuilder::new(Some(&dir))
+        .settings_dir(&settings)
+        .build()
+        .assemble(None)
+        .unwrap();
+    let resources = config.resources.expect("merged resources config");
+    assert_eq!(resources.base_dir.as_deref(), Some(".wf/resources"));
+    assert_eq!(
+        resources.agent_templates_path.as_deref(),
+        Some("planner.agents.json")
+    );
+    assert_eq!(
+        resources.workflows_path.as_deref(),
+        Some("settings-workflows.json")
+    );
+
+    // Programmatic override replaces the file value wholesale.
+    let overrides = ConfigOverrides {
+        resources: Some(ResourcesConfig {
+            tools_path: Some("tools.json".to_string()),
+            ..ResourcesConfig::default()
+        }),
+        ..Default::default()
+    };
+    let config = ConfigOrchestratorBuilder::new(Some(&dir))
+        .settings_dir(&settings)
+        .build()
+        .assemble(Some(overrides))
+        .unwrap();
+    let resources = config.resources.expect("override resources config");
+    assert_eq!(resources.tools_path.as_deref(), Some("tools.json"));
+    assert!(resources.agent_templates_path.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+#[test]
+fn resources_domain_rejects_blank_paths() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    clear_wf_env_vars();
+
+    let dir = std::env::temp_dir().join(format!("wf-orch-resources-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    setup_test_project(&dir);
+    let infra = dir.join(".wf").join("infrastructure");
+    std::fs::write(infra.join("resources.toml"), "tools_path = \"  \"\n").unwrap();
+
+    assert!(ConfigOrchestrator::assemble(Some(&dir), None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }

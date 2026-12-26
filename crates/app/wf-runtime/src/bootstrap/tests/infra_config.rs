@@ -289,3 +289,137 @@ fn test_resolve_infra_config_explicit_close_survives() {
     let config = resolve_with_file_layer(RuntimeConfig::default(), &enabled_source, &runtime);
     assert!(config.file_checkpoint.as_ref().unwrap().enabled);
 }
+
+fn copy_plan_resource_samples(resources_dir: &std::path::Path) {
+    std::fs::create_dir_all(resources_dir).unwrap();
+    let repo_examples =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config-examples/resources");
+    for (src, dst) in [
+        ("planner.agents.example.json", "planner.agents.json"),
+        ("plan.workflows.example.json", "plan.workflows.json"),
+    ] {
+        std::fs::copy(repo_examples.join(src), resources_dir.join(dst)).unwrap();
+    }
+}
+
+#[test]
+fn test_resolve_infra_config_wires_custom_resource_source() {
+    let settings_dir = tempfile::tempdir().unwrap();
+    let project_dir = tempfile::tempdir().unwrap();
+    let project_infra = project_dir.path().join(".wf").join("infrastructure");
+    std::fs::create_dir_all(&project_infra).unwrap();
+    copy_plan_resource_samples(&project_dir.path().join(".wf").join("resources"));
+    std::fs::write(
+        project_infra.join("resources.toml"),
+        "enabled = true\nbase_dir = \".wf/resources\"\nagent_templates_path = \"planner.agents.json\"\nworkflows_path = \"plan.workflows.json\"\nvalidation_level = \"strict\"\n",
+    )
+    .unwrap();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let infra = InfraSourceConfig {
+        project_root: Some(project_dir.path().to_path_buf()),
+        settings_dir: Some(settings_dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    let mut config = resolve_with_file_layer(RuntimeConfig::default(), &infra, &runtime);
+    let source = config
+        .resource
+        .custom_source
+        .clone()
+        .expect("resources.toml wires custom_source");
+    assert_eq!(source.base_dir, project_dir.path().join(".wf/resources"));
+    assert_eq!(
+        source.preset.agent_templates_path.as_deref(),
+        Some("planner.agents.json")
+    );
+    assert_eq!(
+        source.preset.workflows_path.as_deref(),
+        Some("plan.workflows.json")
+    );
+    assert_eq!(
+        source.preset.validation_level,
+        Some(wf_resource::CustomValidationLevel::Strict)
+    );
+
+    config.resource.apply_custom_source();
+    let custom = config
+        .resource
+        .options
+        .custom_resources
+        .as_ref()
+        .expect("custom resources loaded");
+    assert_eq!(custom.agent_templates.len(), 1);
+    assert_eq!(custom.workflows.len(), 1);
+    let planner = &custom.agent_templates[0];
+    assert_eq!(planner.id, "@standard/planner");
+    wf_config::processor::agent_loop::validate_agent_definition(&planner.definition).unwrap();
+    let workflow = &custom.workflows[0];
+    assert_eq!(workflow.id, "@standard/plan");
+    wf_config::processor::workflow::validate_workflow_definition(&workflow.definition).unwrap();
+    assert!(workflow
+        .definition
+        .nodes
+        .iter()
+        .any(|node| node.id == "approval_gate"));
+    assert!(workflow
+        .definition
+        .nodes
+        .iter()
+        .any(|node| node.id == "route_decision"));
+}
+
+#[test]
+fn test_resolve_infra_config_skips_disabled_resources_and_keeps_programmatic_source() {
+    let project_dir = tempfile::tempdir().unwrap();
+    let project_infra = project_dir.path().join(".wf").join("infrastructure");
+    std::fs::create_dir_all(&project_infra).unwrap();
+    std::fs::write(
+        project_infra.join("resources.toml"),
+        "enabled = false\nworkflows_path = \"plan.workflows.json\"\n",
+    )
+    .unwrap();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let infra = InfraSourceConfig {
+        project_root: Some(project_dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    let config = resolve_with_file_layer(RuntimeConfig::default(), &infra, &runtime);
+    assert!(config.resource.custom_source.is_none());
+
+    // A programmatic custom_source wins over an enabled resources.toml.
+    std::fs::write(
+        project_infra.join("resources.toml"),
+        "enabled = true\nworkflows_path = \"from-file.json\"\n",
+    )
+    .unwrap();
+    let programmatic = CustomResourceSource {
+        preset: wf_resource::CustomResourcesPresetConfig {
+            enabled: Some(true),
+            tools_path: Some("from-programmatic.json".to_string()),
+            triggers_path: None,
+            prompts_path: None,
+            workflows_path: None,
+            agent_templates_path: None,
+            node_templates_path: None,
+            fragments_path: None,
+            tool_descriptions_path: None,
+            validation_level: None,
+        },
+        base_dir: std::path::PathBuf::from("/programmatic/base"),
+    };
+    let config = RuntimeConfig {
+        resource: ResourceConfig {
+            options: Default::default(),
+            custom_source: Some(programmatic.clone()),
+        },
+        ..Default::default()
+    };
+    let config = resolve_with_file_layer(config, &infra, &runtime);
+    let source = config.resource.custom_source.expect("programmatic kept");
+    assert_eq!(source.base_dir, programmatic.base_dir);
+    assert_eq!(
+        source.preset.tools_path.as_deref(),
+        Some("from-programmatic.json")
+    );
+}

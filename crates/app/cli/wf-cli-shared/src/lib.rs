@@ -15,10 +15,12 @@ pub mod args_checkpoint;
 pub mod args_entity;
 pub mod args_execution;
 pub mod args_llm;
+pub mod args_mcp;
 pub mod args_observe;
 pub mod args_rag;
 pub mod args_remote;
 pub mod args_tooling;
+pub mod args_update;
 pub mod args_workflow;
 pub mod backends;
 pub mod cmd;
@@ -42,6 +44,7 @@ pub mod run_summary;
 pub mod stdio_prompt;
 pub mod transcript;
 pub mod turn;
+pub mod update;
 pub mod workspace;
 
 pub use args::{Cli, Command};
@@ -149,6 +152,12 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         }
         Some(Command::Message { sub }) => {
             return cmd::message::run(&cli, sub).await;
+        }
+        Some(Command::Mcp { sub }) => {
+            return cmd::mcp::run(&cli, sub).await;
+        }
+        Some(Command::Update { sub }) => {
+            return cmd::update::run(&cli, sub).await;
         }
         Some(Command::Tool { sub }) => {
             return cmd::tool::run(&cli, sub).await;

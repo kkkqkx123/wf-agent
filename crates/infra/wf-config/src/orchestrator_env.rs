@@ -151,5 +151,12 @@ pub(crate) fn build_infra_env_mapping() -> HashMap<String, crate::env::EnvMappin
             Box::new(env_parse_sandbox_mode),
             None,
         )
+        .custom(
+            "resources_enabled",
+            "WF_RESOURCES_ENABLED",
+            Box::new(env_parse_bool),
+            None,
+        )
+        .string("resources_base_dir", "WF_RESOURCES_BASE_DIR", None)
         .build()
 }

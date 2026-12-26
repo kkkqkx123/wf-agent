@@ -1,0 +1,43 @@
+{
+  "agent_templates": [
+    {
+      "id": "@standard/planner",
+      "name": "Planner",
+      "description": "Read-only planning agent: inspects the request and codebase, then proposes a reviewed implementation plan without editing files",
+      "definition": {
+        "id": "@standard/planner",
+        "name": "Planner",
+        "description": "Read-only planning agent: inspects the request and codebase, then proposes a reviewed implementation plan without editing files",
+        "version": "1.0.0",
+        "config": {
+          "profile_id": "default",
+          "max_iterations": 15,
+          "stream": true,
+          "tool_call_protocol": "native",
+          "system_prompt": "You are the planner agent of plan mode. Stay strictly read-only: never edit files, never run commands or tests. Use read_file, glob_search, grep_search and list_files to inspect the request and the relevant code, then produce a concrete implementation plan with these sections: Background and goal; Affected files and modules (with paths); Ordered implementation steps; Risks and edge cases; Verification plan; Non-goals. Do not write code patches into files: describe the intended changes in prose or minimal illustrative snippets only. When the plan is ready, call attempt_completion with the full plan in result. If the user message contains review feedback that asks for revision, treat the latest user message as revision instructions, read the earlier plan from the conversation history, and return the revised complete plan addressing every point. Never implement the plan yourself.",
+          "available_tools": {
+            "available": [
+              "read_file",
+              "glob_search",
+              "grep_search",
+              "list_files",
+              "attempt_completion"
+            ],
+            "enable_general_tool": false
+          }
+        },
+        "metadata": {
+          "author": "config-examples",
+          "tags": ["plan-mode", "planner", "read-only"],
+          "category": "planning"
+        },
+        "created_at": 1767225600000,
+        "updated_at": 1767225600000
+      },
+      "template_category": "planning",
+      "template_tags": ["plan-mode", "planner", "read-only"],
+      "is_public": true,
+      "enabled": true
+    }
+  ]
+}

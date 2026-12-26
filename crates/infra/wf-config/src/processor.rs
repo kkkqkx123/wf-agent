@@ -27,6 +27,7 @@
 /// - `substitute` — `{{parameters.*}}` substitution in any serializable struct
 /// - `trigger` — validate/transform trigger templates
 /// - `prompt` — validate/merge/transform prompt templates
+/// - `resources` — validate the `resources.toml` custom resource source
 pub mod agent_loop;
 pub mod checkpoint;
 pub mod decision_profile;
@@ -42,6 +43,7 @@ pub mod node_config;
 pub mod node_template;
 pub mod presets;
 pub mod prompt;
+pub mod resources;
 pub mod retention;
 pub mod sandbox_global;
 pub mod script;

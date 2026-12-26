@@ -1,0 +1,26 @@
+# Custom resource source configuration.
+#
+# Declares the external resource definition files (tools, triggers, prompts,
+# workflows, agent templates, node templates, fragments, tool descriptions)
+# loaded at bootstrap through `ResourceConfig.custom_source`.
+#
+# Processor: crate::processor::resources::validate_resources_config()
+# Schema:    wf_config::processor::resources::ResourcesConfig
+#
+# Disabled by default so a rendered deployment never loads files the operator
+# did not place explicitly. Set `enabled = true` and point the paths at the
+# resource JSON files to load; relative paths resolve against `base_dir`,
+# which itself resolves against the project root (or the settings directory
+# when no project root is configured).
+
+enabled = false
+# base_dir = ".wf/resources"           # Relative to the project root
+# tools_path = "tools.json"
+# triggers_path = "triggers.json"
+# prompts_path = "prompts.json"
+# workflows_path = "plan.workflows.json"
+# agent_templates_path = "planner.agents.json"
+# node_templates_path = "node-templates.json"
+# fragments_path = "fragments.json"
+# tool_descriptions_path = "tool-descriptions.json"
+# validation_level = "lenient"         # "strict" | "lenient" (default)

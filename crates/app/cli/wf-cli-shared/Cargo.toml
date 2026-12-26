@@ -19,8 +19,14 @@ toml.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 futures.workspace = true
+reqwest.workspace = true
+url.workspace = true
+tar.workspace = true
+flate2.workspace = true
+tempfile.workspace = true
 wf-common = { version = "0.1.0", path = "../../../foundation/wf-common" }
 wf-types = { version = "0.1.0", path = "../../../foundation/wf-types" }
 wf-plugin-sdk = { version = "0.1.0", path = "../../../foundation/wf-plugin-sdk" }
+wf-config = { version = "0.1.0", path = "../../../infra/wf-config" }
 wf-client = { version = "0.1.0", path = "../../wf-client" }
 llm-types = { package = "llm-suite-types", version = "0.2.0", path = "../../../infra/llm-suite/crates/llm-suite-types" }

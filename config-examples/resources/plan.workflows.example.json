@@ -1,0 +1,186 @@
+{
+  "workflows": [
+    {
+      "id": "@standard/plan",
+      "name": "Plan Mode",
+      "description": "Read-only planning with a human approval gate: the planner proposes a plan, the user approves it or sends revision feedback that routes back to the planner.",
+      "definition": {
+        "id": "@standard/plan",
+        "name": "Plan Mode",
+        "description": "Read-only planning with a human approval gate: the planner proposes a plan, the user approves it or sends revision feedback that routes back to the planner.",
+        "type": "STANDALONE",
+        "version": "1.0.0",
+        "variables": [
+          {
+            "name": "requirement",
+            "value": "",
+            "type": "string",
+            "required": true,
+            "metadata": {
+              "description": "The user request the planner must turn into an implementation plan"
+            }
+          },
+          {
+            "name": "plan_approved",
+            "value": "",
+            "type": "string",
+            "required": false,
+            "metadata": {
+              "description": "Latest approval-gate reply; exactly 'approved' ends planning, any other text routes back to the planner"
+            }
+          },
+          {
+            "name": "plan_feedback",
+            "value": "",
+            "type": "string",
+            "required": false,
+            "metadata": {
+              "description": "Latest approval-gate reply kept for the planner as revision instructions"
+            }
+          }
+        ],
+        "nodes": [
+          {
+            "id": "start",
+            "node_type": "START",
+            "name": "Start"
+          },
+          {
+            "id": "planner",
+            "node_type": "AGENT_LOOP",
+            "name": "Planner",
+            "description": "Read-only planner loop: proposes the plan and revises it from user feedback",
+            "config": {
+              "inline_definition": {
+                "id": "@standard/planner",
+                "name": "Planner",
+                "description": "Read-only planning agent: inspects the request and codebase, then proposes a reviewed implementation plan without editing files",
+                "version": "1.0.0",
+                "config": {
+                  "profile_id": "default",
+                  "max_iterations": 15,
+                  "stream": true,
+                  "tool_call_protocol": "native",
+                  "system_prompt": "You are the planner agent of plan mode. Stay strictly read-only: never edit files, never run commands or tests. Use read_file, glob_search, grep_search and list_files to inspect the request and the relevant code, then produce a concrete implementation plan with these sections: Background and goal; Affected files and modules (with paths); Ordered implementation steps; Risks and edge cases; Verification plan; Non-goals. Do not write code patches into files: describe the intended changes in prose or minimal illustrative snippets only. When the plan is ready, call attempt_completion with the full plan in result. If the user message contains review feedback that asks for revision, treat the latest user message as revision instructions, read the earlier plan from the conversation history, and return the revised complete plan addressing every point. Never implement the plan yourself.",
+                  "available_tools": {
+                    "available": [
+                      "read_file",
+                      "glob_search",
+                      "grep_search",
+                      "list_files",
+                      "attempt_completion"
+                    ],
+                    "enable_general_tool": false
+                  }
+                },
+                "metadata": {
+                  "author": "config-examples",
+                  "tags": ["plan-mode", "planner", "read-only"],
+                  "category": "planning"
+                },
+                "created_at": 1767225600000,
+                "updated_at": 1767225600000
+              },
+              "message_inputs": [
+                {
+                  "source_context_id": "plan-chat",
+                  "include_history": true
+                }
+              ],
+              "message_outputs": [
+                {
+                  "target_context_id": "plan-chat",
+                  "output_mode": "append"
+                }
+              ]
+            }
+          },
+          {
+            "id": "approval_gate",
+            "node_type": "USER_INTERACTION",
+            "name": "Plan Approval",
+            "description": "Human approval gate: 'approved' accepts the plan, any other reply is revision feedback",
+            "config": {
+              "operation_type": "update_variables",
+              "prompt": "Review the implementation plan above. Reply with exactly 'approved' to accept the plan and finish planning; reply with revision comments to send the plan back to the planner.",
+              "timeout": 1800000,
+              "variables": [
+                {
+                  "variable_name": "plan_approved",
+                  "expression": "{{input}}"
+                },
+                {
+                  "variable_name": "plan_feedback",
+                  "expression": "{{input}}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "route_decision",
+            "node_type": "ROUTE",
+            "name": "Approved?",
+            "description": "Ends planning on an explicit 'approved' reply; everything else routes back to the planner",
+            "config": {
+              "conditions": [
+                {
+                  "expression": "eq(plan_approved,'approved')",
+                  "target_node_id": "end"
+                }
+              ],
+              "default_target_node_id": "planner"
+            }
+          },
+          {
+            "id": "end",
+            "node_type": "END",
+            "name": "End"
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_start_planner",
+            "source_node_id": "start",
+            "target_node_id": "planner",
+            "type": "DEFAULT"
+          },
+          {
+            "id": "e_planner_gate",
+            "source_node_id": "planner",
+            "target_node_id": "approval_gate",
+            "type": "DEFAULT"
+          },
+          {
+            "id": "e_gate_route",
+            "source_node_id": "approval_gate",
+            "target_node_id": "route_decision",
+            "type": "DEFAULT"
+          },
+          {
+            "id": "e_route_end",
+            "source_node_id": "route_decision",
+            "target_node_id": "end",
+            "type": "DEFAULT"
+          },
+          {
+            "id": "e_route_planner",
+            "source_node_id": "route_decision",
+            "target_node_id": "planner",
+            "type": "DEFAULT"
+          }
+        ],
+        "metadata": {
+          "author": "config-examples",
+          "tags": ["plan-mode", "plan-workflow", "approval-gate"],
+          "category": "planning"
+        },
+        "created_at": 1767225600000,
+        "updated_at": 1767225600000
+      },
+      "template_category": "planning",
+      "template_tags": ["plan-mode", "approval-gate"],
+      "is_public": true,
+      "enabled": true
+    }
+  ]
+}

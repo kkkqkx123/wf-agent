@@ -43,6 +43,62 @@ impl ResourceConfig {
     }
 }
 
+/// Translate a `resources.toml` domain into the runtime's custom resource
+/// source. Returns `None` when the switch is off or no resource file is
+/// declared, leaving `ResourceConfig.custom_source` untouched.
+pub(crate) fn custom_resource_source_from_config(
+    resources: &wf_config::processor::resources::ResourcesConfig,
+    project_root: Option<&std::path::Path>,
+    settings_dir: Option<&std::path::Path>,
+) -> Option<CustomResourceSource> {
+    if !resources.is_enabled() || !resources.has_any_source() {
+        return None;
+    }
+    let anchor = project_root
+        .or(settings_dir)
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())?;
+    let base_dir = match resources
+        .base_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+    {
+        Some(dir) => {
+            let dir = std::path::Path::new(dir);
+            if dir.is_absolute() {
+                dir.to_path_buf()
+            } else {
+                anchor.join(dir)
+            }
+        }
+        None => anchor,
+    };
+    let validation_level = resources.validation_level.map(|level| match level {
+        wf_config::processor::resources::CustomResourcesValidationLevel::Strict => {
+            wf_resource::CustomValidationLevel::Strict
+        }
+        wf_config::processor::resources::CustomResourcesValidationLevel::Lenient => {
+            wf_resource::CustomValidationLevel::Lenient
+        }
+    });
+    Some(CustomResourceSource {
+        preset: wf_resource::CustomResourcesPresetConfig {
+            enabled: resources.enabled,
+            tools_path: resources.tools_path.clone(),
+            triggers_path: resources.triggers_path.clone(),
+            prompts_path: resources.prompts_path.clone(),
+            workflows_path: resources.workflows_path.clone(),
+            agent_templates_path: resources.agent_templates_path.clone(),
+            node_templates_path: resources.node_templates_path.clone(),
+            fragments_path: resources.fragments_path.clone(),
+            tool_descriptions_path: resources.tool_descriptions_path.clone(),
+            validation_level,
+        },
+        base_dir,
+    })
+}
+
 /// MCP settings sources used at bootstrap. When both are provided, settings
 /// are merged with the priority chain:
 /// `.wf/mcp.json` > global `mcp-settings.json`.
@@ -496,6 +552,18 @@ pub async fn resolve_infra_config(
     }
     config.limits = assembled.limits;
     config.retention = Some(assembled.retention);
+
+    // Custom resource source declared by resources.toml. Programmatic
+    // `ResourceConfig.custom_source` wins when the host already supplied one.
+    if config.resource.custom_source.is_none() {
+        if let Some(resources) = assembled.resources.as_ref() {
+            config.resource.custom_source = custom_resource_source_from_config(
+                resources,
+                project_root,
+                infra.settings_dir.as_deref(),
+            );
+        }
+    }
 
     // Skill settings chain (global -> project). Lenient:
     // a missing/invalid skill config falls back to the defaults. Without a

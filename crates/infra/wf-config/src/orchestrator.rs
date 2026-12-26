@@ -21,6 +21,7 @@ use crate::processor::infrastructure::{
 use crate::processor::limits::{merge_limits_with_defaults, validate_limits_config};
 use crate::processor::network::{transform_network_config, NetworkConfig};
 use crate::processor::presets::{get_presets_environment_defaults, transform_presets_config};
+use crate::processor::resources::{validate_resources_config, ResourcesConfig};
 use crate::processor::retention::{merge_retention_with_defaults, validate_retention_config};
 use crate::processor::sandbox_global::{merge_sandbox_global_config, validate_sandbox_global};
 use crate::processor::tools::{
@@ -55,6 +56,7 @@ pub struct InfrastructurePresetFiles {
     pub retention: String,
     pub tools: String,
     pub limits: String,
+    pub resources: String,
 }
 
 impl InfrastructurePresetFiles {
@@ -72,6 +74,7 @@ impl InfrastructurePresetFiles {
             retention: "retention.toml".to_string(),
             tools: "tools.toml".to_string(),
             limits: "limits.toml".to_string(),
+            resources: "resources.toml".to_string(),
         }
     }
 }
@@ -118,6 +121,10 @@ pub struct AssembledConfig {
     pub tools: ToolConfigs,
     pub limits: LimitsConfig,
     pub retention: RetentionConfig,
+    /// External resource source declared by `resources.toml`. `None` when no
+    /// layer supplied the file (distinct from a file whose paths are all
+    /// unset), so the runtime can leave `custom_source` untouched.
+    pub resources: Option<ResourcesConfig>,
 }
 
 /// Values supplied by the host dotfile layer. They replace code defaults
@@ -135,6 +142,7 @@ pub struct ConfigDefaults {
     pub tools: Option<ToolConfigs>,
     pub limits: Option<LimitsConfig>,
     pub retention: Option<RetentionConfig>,
+    pub resources: Option<ResourcesConfig>,
 }
 
 /// Programmatic overrides applied after file-based config loading.
@@ -150,6 +158,7 @@ pub struct ConfigOverrides {
     pub tools: Option<ToolConfigs>,
     pub limits: Option<LimitsConfig>,
     pub retention: Option<RetentionConfig>,
+    pub resources: Option<ResourcesConfig>,
 }
 
 pub struct ConfigOrchestrator;
@@ -397,6 +406,23 @@ impl ConfigOrchestratorLoaded {
             )?)?;
         let tools = load_tool_configs(&candidates(&files.tools), defaults.tools.clone())?;
 
+        // Resources is presence-sensitive: absence keeps `None` so the
+        // runtime can tell "no resources.toml anywhere" from "file exists
+        // with every path commented out".
+        let resources_paths = candidates(&files.resources);
+        let resources: Option<ResourcesConfig> = if resources_paths.iter().any(|path| path.exists())
+        {
+            let config: ResourcesConfig = load_merged_domain_config_with_metrics(
+                &resources_paths,
+                defaults.resources.clone().unwrap_or_default(),
+                metrics,
+            )?;
+            validate_resources_config(&config)?;
+            Some(config)
+        } else {
+            defaults.resources.clone()
+        };
+
         let storage = merge_storage_with_defaults(&storage);
         let metrics_config = merge_metrics_with_defaults(&metrics_config);
         let file_checkpoint = merge_file_checkpoint_with_defaults(&file_checkpoint);
@@ -432,6 +458,7 @@ impl ConfigOrchestratorLoaded {
             tools,
             limits,
             retention,
+            resources,
         })
     }
 
@@ -570,6 +597,21 @@ impl ConfigOrchestratorLoaded {
                             }
                         }
                     }
+                    "resources_enabled" => {
+                        config
+                            .resources
+                            .get_or_insert_with(Default::default)
+                            .enabled = Some(env_bool(key, value)?);
+                    }
+                    "resources_base_dir" => {
+                        let base_dir = env_string(key, value)?;
+                        if !base_dir.is_empty() {
+                            config
+                                .resources
+                                .get_or_insert_with(Default::default)
+                                .base_dir = Some(base_dir);
+                        }
+                    }
                     _ => return Err(ConfigError::EnvVar(format!("unknown config key: {key}"))),
                 }
                 Ok(())
@@ -629,6 +671,10 @@ impl ConfigOrchestratorLoaded {
         if let Some(retention) = overrides.retention {
             config.retention = merge_retention_with_defaults(&retention);
             validate_retention_config(&config.retention)?;
+        }
+        if let Some(resources) = overrides.resources {
+            validate_resources_config(&resources)?;
+            config.resources = Some(resources);
         }
         Ok(())
     }

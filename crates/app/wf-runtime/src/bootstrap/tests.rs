@@ -1,4 +1,5 @@
 use super::config::select_log_override;
+use crate::bootstrap::config::CustomResourceSource;
 #[cfg(feature = "plugins")]
 use crate::bootstrap::PluginConfig;
 use crate::bootstrap::{

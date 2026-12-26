@@ -14,10 +14,12 @@ pub use crate::args_execution::ExecutionSub;
 pub use crate::args_llm::{
     LlmAuthSub, LlmProbeSub, LlmProfileSub, LlmProviderSub, LlmProxySub, LlmTemplateSub,
 };
+pub use crate::args_mcp::{McpArgs, McpSub};
 pub use crate::args_observe::{AnalysisSub, AuditSub, EventSub, MetricsSub};
 pub use crate::args_rag::{RagSourceSub, RagSub};
 pub use crate::args_remote::RemoteSub;
 pub use crate::args_tooling::{ScriptSub, TemplateSub, TemplateVersionSub, ToolSub, TriggerSub};
+pub use crate::args_update::{UpdateArgs, UpdateSub};
 pub use crate::args_workflow::{WorkflowSub, WorkflowVersionSub};
 
 /// wf-agent command line interface: headless run and full TUI modes.
@@ -574,6 +576,16 @@ pub enum Command {
     Message {
         #[command(subcommand)]
         sub: MessageSub,
+    },
+    /// MCP server OAuth authorization.
+    Mcp {
+        #[command(subcommand)]
+        sub: McpSub,
+    },
+    /// CLI self-update management.
+    Update {
+        #[command(subcommand)]
+        sub: UpdateSub,
     },
     /// Tool management.
     Tool {

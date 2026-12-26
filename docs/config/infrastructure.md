@@ -1,6 +1,6 @@
 # 基础设施配置（infrastructure/）
 
-基础设施配置位于 `{layer}/infrastructure/`，共十个固定文件名。由 `ConfigOrchestrator` 按优先级链加载并合并，随后应用 `WF_*` 环境覆盖与程序化覆盖。
+基础设施配置位于 `{layer}/infrastructure/`，共十一个固定文件名。由 `ConfigOrchestrator` 按优先级链加载并合并，随后应用 `WF_*` 环境覆盖与程序化覆盖。
 
 | 文件 | 配置类型 | 作用 |
 |---|---|---|
@@ -14,6 +14,7 @@
 | `tools.toml` | `ToolConfigs` | 文件工具与 shell / code-context 覆盖 |
 | `limits.toml` | `LimitsConfig` | agent / workflow / 执行 / 压缩限制 |
 | `retention.toml` | `RetentionConfig` | 执行历史 / 任务 / 检查点的按时间保留策略 |
+| `resources.toml` | `ResourcesConfig` | 外部资源定义文件来源（`ResourceConfig.custom_source`） |
 
 ## storage.toml
 
@@ -160,3 +161,13 @@
 - `[executions]`：`history_retention_days`（默认 180）、`keep_recent`（默认 20）、`protect_running`（默认 true）
 - `[tasks]`：`retention_days`、`trigger_retention_days`（均默认 30）
 - 初始值来自文件；设置页写入的类型化策略保存在服务端快照 `system:retention`，覆盖文件默认值。删除默认只在 `enabled = true && dry_run = false` 时执行。
+
+## resources.toml
+
+- `enabled`：总开关，缺省 `true`；`false` 时不构造 `custom_source`
+- `base_dir`：各 `*_path` 的相对路径基准目录；相对值锚定项目根（无项目根时锚定 settings 目录），绝对路径原样使用；缺省锚定项目根
+- `tools_path`、`triggers_path`、`prompts_path`、`workflows_path`、`agent_templates_path`、`node_templates_path`、`fragments_path`、`tool_descriptions_path`：各类外部资源定义 JSON 文件路径（对应 `wf_resource::CustomResourcesPresetConfig` 字段）
+- `validation_level`：`strict` | `lenient`（缺省 `lenient`）
+- 文件缺失时 `AssembledConfig.resources` 为 `None`，不会覆盖程序化的 `ResourceConfig.custom_source`；程序化 `custom_source` 显式设置时恒优先于文件
+- 环境覆盖：`WF_RESOURCES_ENABLED`、`WF_RESOURCES_BASE_DIR`
+- 示例资源模板见 `config-examples/resources/`（只读 planner agent `@standard/planner` 与带审批 gate 的 `@standard/plan` workflow）

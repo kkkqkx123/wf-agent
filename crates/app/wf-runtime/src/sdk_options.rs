@@ -104,6 +104,7 @@ impl SdkOptions {
             prompt_update: self.prompt_update,
             limits: self.limits,
             retention: self.retention,
+            resources: None,
         }
     }
 }

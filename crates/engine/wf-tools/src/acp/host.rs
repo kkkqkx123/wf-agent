@@ -570,8 +570,14 @@ impl AcpHost for ToolAcpHost {
             .filter(|limit| *limit > 0)
             .unwrap_or(DEFAULT_TERMINAL_OUTPUT_BYTES);
 
+        let mut lock_context = self.context.clone();
+        lock_context.lock_owner_id = format!(
+            "{}:acp-terminal:{}",
+            lock_context.execution_id,
+            wf_common::generate_id()
+        );
         let terminal_lock = crate::workspace::acquire_command_locks(
-            &self.context,
+            &lock_context,
             &serde_json::json!({}),
             &full_command,
         )

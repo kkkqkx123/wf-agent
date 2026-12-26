@@ -360,15 +360,12 @@ pub fn worktree_status(
         ));
     };
     let worktree = PathBuf::from(worktree_path);
-    let status = git_output(&worktree, &["status", "--porcelain"])?;
-    let files = status
-        .lines()
-        .filter(|line| line.len() >= 4)
-        .map(|line| WorktreeFileStatus {
-            status: line[..2].trim().to_string(),
-            path: line[3..].trim().to_string(),
-        })
-        .collect::<Vec<_>>();
+    let baseline = binding
+        .promoted_tree
+        .clone()
+        .or_else(|| binding.baseline_commit.clone())
+        .unwrap_or_else(|| "HEAD".to_string());
+    let files = worktree_changed_files(&worktree, &baseline)?;
     let unpromoted_commits = match binding.baseline_commit.as_deref() {
         Some(baseline) => git_output(
             &worktree,
@@ -388,6 +385,64 @@ pub fn worktree_status(
         files,
         patch_bytes: patch.len(),
     })
+}
+
+fn worktree_changed_files(
+    worktree: &Path,
+    baseline: &str,
+) -> Result<Vec<WorktreeFileStatus>, WorktreeError> {
+    let temp_index =
+        std::env::temp_dir().join(format!("wf-worktree-status-{}", wf_common::generate_id()));
+    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
+        Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .env("GIT_INDEX_FILE", &temp_index)
+            .arg("-c")
+            .arg("core.quotepath=false")
+            .args(args)
+            .output()
+            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
+    };
+    let result = (|| -> Result<Vec<WorktreeFileStatus>, WorktreeError> {
+        let read_tree = run_git(&["read-tree", baseline])?;
+        if !read_tree.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: format!("git read-tree {baseline}"),
+                message: String::from_utf8_lossy(&read_tree.stderr)
+                    .trim()
+                    .to_string(),
+            });
+        }
+        let add = run_git(&["add", "-A"])?;
+        if !add.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git add -A".to_string(),
+                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
+            });
+        }
+        let diff = run_git(&["diff", "--cached", "--name-status", baseline])?;
+        if !diff.status.success() {
+            return Err(WorktreeError::CommandFailed {
+                command: "git diff --cached --name-status".to_string(),
+                message: String::from_utf8_lossy(&diff.stderr)
+                    .trim()
+                    .to_string(),
+            });
+        }
+        let files = String::from_utf8_lossy(&diff.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\t');
+                let status = parts.next()?.chars().next()?.to_string();
+                let path = parts.last()?.trim().to_string();
+                Some(WorktreeFileStatus { status, path })
+            })
+            .collect();
+        Ok(files)
+    })();
+    let _ = std::fs::remove_file(&temp_index);
+    result
 }
 
 /// Apply the worktree patch to `target_workspace` using `git apply`. Refuses

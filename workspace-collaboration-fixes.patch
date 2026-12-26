@@ -1,0 +1,2761 @@
+diff --git a/crates/app/cli/wf-tui/src/interactive/anchors.rs b/crates/app/cli/wf-tui/src/interactive/anchors.rs
+index 89aaea5..9ef860a 100644
+--- a/crates/app/cli/wf-tui/src/interactive/anchors.rs
++++ b/crates/app/cli/wf-tui/src/interactive/anchors.rs
+@@ -450,6 +450,10 @@ impl InteractiveController {
+                             .and_then(|value| value.as_str())
+                     })
+                     .unwrap_or("file");
++                let kind = conflict
++                    .and_then(|value| value.get("kind"))
++                    .and_then(|value| value.as_str())
++                    .unwrap_or_default();
+                 let other = conflict
+                     .and_then(|value| value.get("other_session_title"))
+                     .and_then(|value| value.as_str())
+@@ -467,6 +471,10 @@ impl InteractiveController {
+                             .is_some_and(|external| external)
+                             .then(|| "external editor".to_string())
+                     })
++                    .or_else(|| {
++                        (kind == "baseline_changed")
++                            .then(|| "changed since your observation".to_string())
++                    })
+                     .unwrap_or_else(|| "another session".to_string());
+                 self.pending_scroll.push(HistoryLine::new_role(
+                     format!("⚠ workspace conflict: '{path}' modified by {other}"),
+diff --git a/crates/app/wf-api/src/acp.rs b/crates/app/wf-api/src/acp.rs
+index 1fc3a6a..ef064d1 100644
+--- a/crates/app/wf-api/src/acp.rs
++++ b/crates/app/wf-api/src/acp.rs
+@@ -576,7 +576,10 @@ pub async fn acp_run_direct_turn(
+     if let Some(coordinator) = ctx.workspace_coordinator() {
+         coordinator.ensure_session(session_id, None, Some(std::path::Path::new(&record.cwd)));
+         coordinator.register_execution(session_id, &execution_id, None);
+-        tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
++        let baseline = coordinator.observation_hashes(&execution_id);
++        tool_ctx = tool_ctx
++            .with_workspace_baseline(Some(baseline))
++            .with_workspace_coordinator(Some(coordinator.clone()));
+     }
+ 
+     let host = wf_tools::acp::host_for_context(
+diff --git a/crates/app/wf-api/src/conversation/store.rs b/crates/app/wf-api/src/conversation/store.rs
+index 92f0676..d179fa5 100644
+--- a/crates/app/wf-api/src/conversation/store.rs
++++ b/crates/app/wf-api/src/conversation/store.rs
+@@ -278,6 +278,11 @@ pub async fn create_session_with_workspace(
+     let mut effective_directory = directory;
+     let mut binding = None;
+     if workspace_mode == wf_types::workspace_collaboration::SessionWorkspaceMode::Worktree {
++        if !ctx.workspace_collaboration_config().enabled {
++            return Err(ApiError::Validation(
++                "worktree sessions require workspace collaboration to be enabled".to_string(),
++            ));
++        }
+         let source = effective_directory
+             .clone()
+             .or_else(|| {
+diff --git a/crates/app/wf-api/src/conversation/turn.rs b/crates/app/wf-api/src/conversation/turn.rs
+index c88f95b..9c54340 100644
+--- a/crates/app/wf-api/src/conversation/turn.rs
++++ b/crates/app/wf-api/src/conversation/turn.rs
+@@ -673,7 +673,10 @@ async fn generate_readonly_answer(
+         if let Some(coordinator) = ctx.coordinator_for_directory(&directory_path) {
+             coordinator.ensure_session(session_id, None, Some(&directory_path));
+             coordinator.register_execution(session_id, turn_id, None);
+-            tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
++            let baseline = coordinator.observation_hashes(turn_id);
++            tool_ctx = tool_ctx
++                .with_workspace_baseline(Some(baseline))
++                .with_workspace_coordinator(Some(coordinator.clone()));
+             workspace_coordinator = Some(coordinator);
+         }
+         let scope = wf_types::config::file_scope::ResolvedFileScope {
+@@ -698,7 +701,10 @@ async fn generate_readonly_answer(
+         }
+     } else if let Some(coordinator) = ctx.workspace_coordinator() {
+         coordinator.register_execution(session_id, turn_id, None);
+-        tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator.clone()));
++        let baseline = coordinator.observation_hashes(turn_id);
++        tool_ctx = tool_ctx
++            .with_workspace_baseline(Some(baseline))
++            .with_workspace_coordinator(Some(coordinator.clone()));
+         workspace_coordinator = Some(coordinator.clone());
+     }
+ 
+diff --git a/crates/app/wf-api/src/infra/context.rs b/crates/app/wf-api/src/infra/context.rs
+index 9f1d807..25cde82 100644
+--- a/crates/app/wf-api/src/infra/context.rs
++++ b/crates/app/wf-api/src/infra/context.rs
+@@ -602,6 +602,9 @@ impl ApiContext {
+                 }
+             });
+         }));
++        if let Some(root) = manager.workspace_root() {
++            wf_checkpoint::register_workspace_checkpoint_manager(root, manager.clone());
++        }
+         self.file_checkpoint_manager = Some(manager);
+         self.ensure_workspace_coordinator();
+         self.handlers = self.build_default_handlers();
+@@ -666,6 +669,7 @@ impl ApiContext {
+         root_config.manual_watch = false;
+         match wf_checkpoint::FileCheckpointManager::open_from_config(&root_config) {
+             Ok(manager) => {
++                wf_checkpoint::register_workspace_checkpoint_manager(&normalized, manager.clone());
+                 self.worktree_checkpoint_managers
+                     .insert(normalized, manager.clone());
+                 Some(manager)
+@@ -728,6 +732,9 @@ impl ApiContext {
+         &self,
+         directory: &std::path::Path,
+     ) -> Option<wf_checkpoint::WorkspaceCoordinator> {
++        if !self.workspace_collaboration.enabled {
++            return None;
++        }
+         let normalized = wf_checkpoint::normalize_workspace_root(directory);
+         if let Some(primary) = self.workspace_coordinator.as_ref() {
+             let primary_root = wf_checkpoint::normalize_workspace_root(primary.workspace_root());
+diff --git a/crates/app/wf-api/src/infra/hosts.rs b/crates/app/wf-api/src/infra/hosts.rs
+index b0fe7f1..fa72701 100644
+--- a/crates/app/wf-api/src/infra/hosts.rs
++++ b/crates/app/wf-api/src/infra/hosts.rs
+@@ -31,6 +31,10 @@ impl<'a> AgentHost<'a> {
+     /// Build the coordinator with every shared host facility already wired.
+     /// Per-run options (directory, approval, parentage) stay with the caller.
+     pub fn coordinator(&self) -> AgentLoopCoordinator {
++        self.coordinator_with_directory(None)
++    }
++
++    fn coordinator_with_directory(&self, directory: Option<&str>) -> AgentLoopCoordinator {
+         let ctx = self.ctx;
+         let mut coordinator = AgentLoopCoordinator::with_store(
+             ctx.llm_gateway.clone(),
+@@ -49,8 +53,12 @@ impl<'a> AgentHost<'a> {
+         if let Some(bus) = &ctx.signal_bus {
+             coordinator = coordinator.with_signal_bus(bus.clone());
+         }
+-        if let Some(manager) = ctx.file_checkpoint_manager() {
+-            coordinator = coordinator.with_file_checkpoint_manager(manager.clone());
++        let manager = directory
++            .map(std::path::Path::new)
++            .and_then(|dir| ctx.file_checkpoint_manager_for_directory(dir))
++            .or_else(|| ctx.file_checkpoint_manager().cloned());
++        if let Some(manager) = manager {
++            coordinator = coordinator.with_file_checkpoint_manager(manager);
+         }
+         coordinator
+     }
+@@ -65,7 +73,9 @@ impl<'a> AgentHost<'a> {
+         approval_handler: Option<Arc<dyn wf_agent::approval::ToolApprovalHandler>>,
+         execution_id: Option<&str>,
+     ) -> AgentLoopCoordinator {
+-        let mut coordinator = self.coordinator().with_directory(directory);
++        let mut coordinator = self
++            .coordinator_with_directory(directory.as_deref())
++            .with_directory(directory);
+         if let Some(options) = approval_options.clone() {
+             coordinator = coordinator.with_approval_options(options);
+         }
+diff --git a/crates/app/wf-api/src/llm/tool.rs b/crates/app/wf-api/src/llm/tool.rs
+index 5a4c54c..3e7123f 100644
+--- a/crates/app/wf-api/src/llm/tool.rs
++++ b/crates/app/wf-api/src/llm/tool.rs
+@@ -68,7 +68,10 @@ pub async fn execute_with_checkpoint_session(
+         context = context.with_checkpoint_session(Some(sess));
+     }
+     if let Some(coordinator) = ctx.workspace_coordinator() {
+-        context = context.with_workspace_coordinator(Some(coordinator.clone()));
++        let baseline = coordinator.observation_hashes(execution_id);
++        context = context
++            .with_workspace_baseline(Some(baseline))
++            .with_workspace_coordinator(Some(coordinator.clone()));
+     }
+     ctx.tool_registry
+         .execute_tool(tool_id, parameters, &options, &context)
+diff --git a/crates/app/wf-api/src/workflow/workflow_execution/checkpoint.rs b/crates/app/wf-api/src/workflow/workflow_execution/checkpoint.rs
+index c416a53..216238c 100644
+--- a/crates/app/wf-api/src/workflow/workflow_execution/checkpoint.rs
++++ b/crates/app/wf-api/src/workflow/workflow_execution/checkpoint.rs
+@@ -776,13 +776,17 @@ fn checkpoint_coordinator(ctx: &ApiContext) -> WorkflowCheckpointCoordinator {
+ /// execution that has checkpoints enabled. Roots snapshot after every
+ /// completed node; sub-executions use a sparser cadence to bound write
+ /// amplification. Start/end snapshots are unconditional (not strategy-gated).
+-fn checkpoint_integration(ctx: &ApiContext, depth: u32) -> WorkflowCheckpointIntegration {
++fn checkpoint_integration(
++    ctx: &ApiContext,
++    depth: u32,
++    manager: Option<&wf_checkpoint::FileCheckpointManager>,
++) -> WorkflowCheckpointIntegration {
+     let mut integration = WorkflowCheckpointIntegration::new(
+         ctx.checkpoint_store.clone(),
+         NodeCheckpointStrategy::for_depth(depth),
+     )
+     .with_core_event_bus(ctx.event_bus.clone());
+-    if let Some(manager) = ctx.file_checkpoint_manager() {
++    if let Some(manager) = manager {
+         integration = integration.with_file_checkpoint_manager(manager.clone());
+     }
+     integration
+@@ -795,9 +799,10 @@ pub(crate) fn attach_checkpoints(
+     ctx: &ApiContext,
+     checkpoints_enabled: bool,
+     depth: u32,
++    manager: Option<&wf_checkpoint::FileCheckpointManager>,
+ ) -> WorkflowCoordinator {
+     if checkpoints_enabled {
+-        coordinator.with_checkpoint(checkpoint_integration(ctx, depth))
++        coordinator.with_checkpoint(checkpoint_integration(ctx, depth, manager))
+     } else {
+         coordinator
+     }
+diff --git a/crates/app/wf-api/src/workflow/workflow_execution/lifecycle.rs b/crates/app/wf-api/src/workflow/workflow_execution/lifecycle.rs
+index e52d722..9fcac29 100644
+--- a/crates/app/wf-api/src/workflow/workflow_execution/lifecycle.rs
++++ b/crates/app/wf-api/src/workflow/workflow_execution/lifecycle.rs
+@@ -491,11 +491,13 @@ pub async fn resume(
+         .executor_context(&entity, options, retry_policy);
+ 
+     let mut coordinator = ctx.workflow_host().coordinator(exec_ctx, graph, &entity)?;
++    let effective_manager = effective_checkpoint_manager(ctx, &entity);
+     coordinator = attach_checkpoints(
+         coordinator,
+         ctx,
+         checkpoints_enabled,
+         entity.get_hierarchy_depth(),
++        effective_manager.as_ref(),
+     );
+     let snapshot = entity_resume_snapshot(ctx, &entity).await;
+     coordinator.resume_from(&snapshot);
+@@ -522,7 +524,9 @@ pub async fn resume(
+         );
+     }
+ 
+-    match coordinator.execute().await {
++    let resumed_result = coordinator.execute().await;
++    cleanup_workspace_execution(ctx, &entity);
++    match resumed_result {
+         Ok(result) => {
+             let result = ctx.workflow_host().rewrite_output(&entity, &result).await;
+             Ok(WorkflowOutput {
+@@ -666,14 +670,17 @@ async fn run_workflow(
+         .workflow_host()
+         .coordinator(exec_ctx, graph, &entity)?
+         .with_hooks(hooks);
++    let effective_manager = effective_checkpoint_manager(ctx, &entity);
+     coordinator = attach_checkpoints(
+         coordinator,
+         ctx,
+         checkpoints_enabled,
+         entity.get_hierarchy_depth(),
++        effective_manager.as_ref(),
+     );
+ 
+     let result = coordinator.execute().await;
++    cleanup_workspace_execution(ctx, &entity);
+     let result = match result {
+         Ok(output) => Ok(ctx.workflow_host().rewrite_output(&entity, &output).await),
+         Err(error) => Err(error),
+@@ -722,6 +729,30 @@ pub(crate) fn default_options() -> WorkflowExecutionOptions {
+     }
+ }
+ 
++fn effective_checkpoint_manager(
++    ctx: &ApiContext,
++    entity: &WorkflowExecutionEntity,
++) -> Option<wf_checkpoint::FileCheckpointManager> {
++    entity
++        .directory()
++        .as_deref()
++        .and_then(|directory| {
++            ctx.file_checkpoint_manager_for_directory(std::path::Path::new(directory))
++        })
++        .or_else(|| ctx.file_checkpoint_manager().cloned())
++}
++
++fn cleanup_workspace_execution(ctx: &ApiContext, entity: &WorkflowExecutionEntity) {
++    let coordinator = entity
++        .directory()
++        .as_deref()
++        .and_then(|directory| ctx.coordinator_for_directory(std::path::Path::new(directory)))
++        .or_else(|| ctx.workspace_coordinator().cloned());
++    if let Some(coordinator) = coordinator {
++        coordinator.clear_execution(entity.id().as_str());
++    }
++}
++
+ fn mark_failed(entity: &WorkflowExecutionEntity) {
+     if let Ok(mut state) = entity.state.try_write() {
+         let _ = state.fail("execution failed".to_string());
+diff --git a/crates/app/wf-api/src/workspace.rs b/crates/app/wf-api/src/workspace.rs
+index f103ee1..3bfd5b8 100644
+--- a/crates/app/wf-api/src/workspace.rs
++++ b/crates/app/wf-api/src/workspace.rs
+@@ -147,7 +147,8 @@ pub fn publish_coordinator_event(
+                 targets.push(session_id.clone());
+             }
+             if targets.is_empty() {
+-                return;
++                metadata.insert("workspace_target".to_string(), serde_json::json!(true));
++                targets.push(workspace_root.clone());
+             }
+             (EventType::WorkspaceChangeRecorded, "workspace.change")
+         }
+@@ -353,7 +354,18 @@ pub async fn promote_session_worktree(
+     if let Some(guard) = lock_guard {
+         let _ = guard.finish();
+     }
+-    if matches!(outcome, WorktreePromoteOutcome::Applied { .. }) {
++    if let WorktreePromoteOutcome::Applied { promoted_tree, .. } = &outcome {
++        let mut updated_binding = binding.clone();
++        updated_binding.promoted_tree = Some(promoted_tree.clone());
++        crate::conversation::store::record_session_with_binding(
++            ctx,
++            session_id,
++            None,
++            None,
++            None,
++            Some(updated_binding),
++        )
++        .await?;
+         if let Some(coordinator) = coordinator {
+             for line in patch.lines() {
+                 let Some(rest) = line.strip_prefix("diff --git ") else {
+diff --git a/crates/app/wf-runtime/src/bootstrap.rs b/crates/app/wf-runtime/src/bootstrap.rs
+index d47514d..d48b250 100644
+--- a/crates/app/wf-runtime/src/bootstrap.rs
++++ b/crates/app/wf-runtime/src/bootstrap.rs
+@@ -38,7 +38,7 @@ pub use config::{
+ #[cfg(feature = "file-checkpoint")]
+ pub use file_checkpoint::{
+     init_file_checkpoint_manager, init_file_checkpoint_stack, init_gc_timer,
+-    init_manual_change_service, FileCheckpointStack,
++    init_manual_change_service, FileCheckpointStack, ManualWatcherHandle,
+ };
+ pub use llm::{
+     create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config,
+diff --git a/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs b/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
+index d1dd1db..6e061c0 100644
+--- a/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
++++ b/crates/app/wf-runtime/src/bootstrap/file_checkpoint.rs
+@@ -82,34 +82,127 @@ fn acquire_manual_watcher_lease(root: &str) -> RuntimeResult<Option<std::fs::Fil
+     }
+ }
+ 
++const WATCHER_LEASE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
++
++/// Process-lifetime handle for the primary workspace manual watcher. When
++/// another process owns the lease it retries acquisition periodically so a
++/// crashed watcher owner is replaced without restarting this process.
++pub struct ManualWatcherHandle {
++    service: Arc<tokio::sync::Mutex<Option<wf_checkpoint::watcher::ManualChangeService>>>,
++    lease: Arc<std::sync::Mutex<Option<std::fs::File>>>,
++    acquisition_task: Option<tokio::task::JoinHandle<()>>,
++}
++
++impl ManualWatcherHandle {
++    fn active(
++        service: wf_checkpoint::watcher::ManualChangeService,
++        lease: std::fs::File,
++    ) -> Self {
++        Self {
++            service: Arc::new(tokio::sync::Mutex::new(Some(service))),
++            lease: Arc::new(std::sync::Mutex::new(Some(lease))),
++            acquisition_task: None,
++        }
++    }
++
++    fn waiting(
++        manager: wf_checkpoint::FileCheckpointManager,
++        root: String,
++        poll_ms: u64,
++    ) -> Self {
++        let service = Arc::new(tokio::sync::Mutex::new(None));
++        let lease = Arc::new(std::sync::Mutex::new(None));
++        let service_clone = service.clone();
++        let lease_clone = lease.clone();
++        let acquisition_task = tokio::runtime::Handle::try_current().ok().map(|handle| {
++            handle.spawn(async move {
++                loop {
++                    match acquire_manual_watcher_lease(&root) {
++                        Ok(Some(file)) => {
++                            match wf_checkpoint::watcher::ManualChangeService::start(
++                                manager.clone(),
++                                root.clone(),
++                                poll_ms,
++                            ) {
++                                Ok(started) => {
++                                    *service_clone.lock().await = Some(started);
++                                    *lease_clone.lock().unwrap_or_else(|p| p.into_inner()) =
++                                        Some(file);
++                                    info!(root = %root, "Manual file watcher took over the workspace lease");
++                                    return;
++                                }
++                                Err(err) => {
++                                    tracing::warn!(
++                                        root = %root,
++                                        error = %err,
++                                        "failed to start manual file watcher after acquiring lease; retrying"
++                                    );
++                                }
++                            }
++                        }
++                        Ok(None) => {}
++                        Err(err) => {
++                            tracing::warn!(
++                                root = %root,
++                                error = ?err,
++                                "manual watcher lease retry failed"
++                            );
++                        }
++                    }
++                    tokio::time::sleep(WATCHER_LEASE_RETRY_INTERVAL).await;
++                }
++            })
++        });
++        Self {
++            service,
++            lease,
++            acquisition_task,
++        }
++    }
++
++    pub async fn stop(&mut self) {
++        if let Some(task) = self.acquisition_task.take() {
++            task.abort();
++        }
++        if let Some(mut service) = self.service.lock().await.take() {
++            service.stop().await;
++        }
++        self.lease
++            .lock()
++            .unwrap_or_else(|p| p.into_inner())
++            .take();
++    }
++}
++
+ pub fn init_manual_change_service(
+     config: &FileCheckpointConfig,
+     manager: Option<&wf_checkpoint::FileCheckpointManager>,
+-) -> RuntimeResult<(
+-    Option<wf_checkpoint::watcher::ManualChangeService>,
+-    Option<std::fs::File>,
+-)> {
++) -> RuntimeResult<Option<ManualWatcherHandle>> {
+     let Some(manager) = manager else {
+-        return Ok((None, None));
++        return Ok(None);
+     };
+     let Some(root) = config.workspace_root.as_deref() else {
+-        return Ok((None, None));
++        return Ok(None);
+     };
+     if !config.enabled || !config.manual_watch {
+-        return Ok((None, None));
++        return Ok(None);
+     }
++    let poll_ms = config.manual_poll_ms.unwrap_or(2000);
+     let Some(lease) = acquire_manual_watcher_lease(root)? else {
+         info!(
+             root = %root,
+-            "Manual file watcher skipped: another process holds the workspace watcher lease"
++            "Manual file watcher deferred: another process holds the workspace watcher lease"
+         );
+-        return Ok((None, None));
++        return Ok(Some(ManualWatcherHandle::waiting(
++            manager.clone(),
++            root.to_string(),
++            poll_ms,
++        )));
+     };
+-    let poll_ms = config.manual_poll_ms.unwrap_or(2000);
+     match wf_checkpoint::watcher::ManualChangeService::start(manager.clone(), root, poll_ms) {
+         Ok(service) => {
+             info!(root = %root, "Manual file watcher started");
+-            Ok((Some(service), Some(lease)))
++            Ok(Some(ManualWatcherHandle::active(service, lease)))
+         }
+         Err(err) => Err(crate::error::RuntimeError::Config(format!(
+             "Failed to start the manual file watcher: {err}"
+@@ -163,10 +256,7 @@ pub fn init_gc_timer(
+ pub struct FileCheckpointStack {
+     pub manager: Option<wf_checkpoint::FileCheckpointManager>,
+     pub event_bridge_handle: Option<tokio::task::JoinHandle<()>>,
+-    pub manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
+-    /// Held for the runtime lifetime to keep the per-workspace watcher
+-    /// single-instance lease locked.
+-    pub manual_watch_lease: Option<std::fs::File>,
++    pub manual_change_service: Option<ManualWatcherHandle>,
+     pub gc_timer_handle: Option<tokio::task::JoinHandle<()>>,
+ }
+ 
+@@ -181,14 +271,12 @@ pub fn init_file_checkpoint_stack(
+     event_bus: Arc<wf_core::event::EventBus>,
+ ) -> RuntimeResult<FileCheckpointStack> {
+     let (manager, event_bridge_handle) = init_file_checkpoint_manager(config, event_bus)?;
+-    let (manual_change_service, manual_watch_lease) =
+-        init_manual_change_service(config, manager.as_ref())?;
++    let manual_change_service = init_manual_change_service(config, manager.as_ref())?;
+     let gc_timer_handle = init_gc_timer(config, manager.as_ref());
+     Ok(FileCheckpointStack {
+         manager,
+         event_bridge_handle,
+         manual_change_service,
+-        manual_watch_lease,
+         gc_timer_handle,
+     })
+ }
+diff --git a/crates/app/wf-runtime/src/bootstrap/inner.rs b/crates/app/wf-runtime/src/bootstrap/inner.rs
+index 74a6cbd..c59186f 100644
+--- a/crates/app/wf-runtime/src/bootstrap/inner.rs
++++ b/crates/app/wf-runtime/src/bootstrap/inner.rs
+@@ -835,8 +835,6 @@ impl Runtime {
+         #[cfg(feature = "file-checkpoint")]
+         let manual_change_service = checkpoint_stack.manual_change_service;
+         #[cfg(feature = "file-checkpoint")]
+-        let manual_watch_lease = checkpoint_stack.manual_watch_lease;
+-        #[cfg(feature = "file-checkpoint")]
+         let gc_timer_handle = checkpoint_stack.gc_timer_handle;
+         #[cfg(feature = "file-checkpoint")]
+         if let (Some(manager), Some(metrics)) = (file_checkpoint_manager.as_ref(), metrics.as_ref())
+@@ -855,9 +853,8 @@ impl Runtime {
+             file_checkpoint_manager,
+             checkpoint_event_bridge_handle,
+             manual_change_service,
+-            manual_watch_lease,
+             gc_timer_handle,
+-        ) = (None, None, None, None, None);
++        ) = (None, None, None, None);
+ 
+         let retention = config.retention.clone().unwrap_or_default();
+         let file_checkpoint_config = config.file_checkpoint.clone();
+@@ -942,7 +939,6 @@ impl Runtime {
+             tool_approval: config.tool_approval.clone(),
+             prompt_update: config.prompt_update.clone(),
+             manual_change_service,
+-            _manual_watch_lease: manual_watch_lease,
+             checkpoint_event_bridge_handle,
+             gc_timer_handle,
+             retention_timer_handle: None,
+diff --git a/crates/app/wf-runtime/src/bootstrap/runtime.rs b/crates/app/wf-runtime/src/bootstrap/runtime.rs
+index 85ab5bf..c2dc9c0 100644
+--- a/crates/app/wf-runtime/src/bootstrap/runtime.rs
++++ b/crates/app/wf-runtime/src/bootstrap/runtime.rs
+@@ -132,10 +132,7 @@ pub struct Runtime {
+     /// Manual change service: watches the workspace root and routes
+     /// human/external file edits into the manual partition. Started when
+     /// file checkpointing is enabled with a workspace root and `manual_watch`.
+-    pub(super) manual_change_service: Option<wf_checkpoint::watcher::ManualChangeService>,
+-    /// Process-lifetime lease file for the manual watcher; held here so the
+-    /// OS lock is not released while the runtime is alive.
+-    pub(super) _manual_watch_lease: Option<std::fs::File>,
++    pub(super) manual_change_service: Option<crate::bootstrap::ManualWatcherHandle>,
+     /// Forwarder task from the file-checkpoint event bus onto the shared
+     /// event bus (CheckpointFileChanged / CheckpointMergeConflicted with the
+     /// `DeltaSummary` payload). Kept alive for the runtime lifetime.
+diff --git a/crates/engine/wf-agent/src/coordinator/lifecycle/run.rs b/crates/engine/wf-agent/src/coordinator/lifecycle/run.rs
+index 051e614..7dad471 100644
+--- a/crates/engine/wf-agent/src/coordinator/lifecycle/run.rs
++++ b/crates/engine/wf-agent/src/coordinator/lifecycle/run.rs
+@@ -452,6 +452,17 @@ impl AgentLoopCoordinator {
+                 .await;
+ 
+                 let conversation = entity.conversation().read().await.messages().to_vec();
++                if let Some(root) = self
++                    .file_checkpoint_manager
++                    .as_ref()
++                    .and_then(|manager| manager.workspace_root())
++                {
++                    if let Some(coordinator) =
++                        wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
++                    {
++                        coordinator.clear_execution(&entity.id().to_string());
++                    }
++                }
+                 Ok(AgentLoopOutput {
+                     agent_loop_id: entity.id().clone(),
+                     result: result.content,
+@@ -545,6 +556,17 @@ impl AgentLoopCoordinator {
+                     outcome_checkpoint.as_ref(),
+                 )
+                 .await;
++                if let Some(root) = self
++                    .file_checkpoint_manager
++                    .as_ref()
++                    .and_then(|manager| manager.workspace_root())
++                {
++                    if let Some(coordinator) =
++                        wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
++                    {
++                        coordinator.clear_execution(&entity.id().to_string());
++                    }
++                }
+                 Err(e)
+             }
+         }
+diff --git a/crates/engine/wf-agent/src/coordinator/tool.rs b/crates/engine/wf-agent/src/coordinator/tool.rs
+index 7f9f310..6effa34 100644
+--- a/crates/engine/wf-agent/src/coordinator/tool.rs
++++ b/crates/engine/wf-agent/src/coordinator/tool.rs
+@@ -348,6 +348,7 @@ impl ToolExecutionCoordinator {
+             file_scope: self.file_scope.clone(),
+             parent_link: None,
+             cancellation: None,
++            owning_parent_execution_id: None,
+         }
+     }
+ 
+@@ -660,6 +661,8 @@ impl ToolExecutionCoordinator {
+         let mut messages: Vec<Option<Message>> = vec![None; tool_calls.len()];
+         let mut run_ctx = self.run_ctx();
+         run_ctx.cancellation = Some(self.batch_cancellation(entity));
++        run_ctx.owning_parent_execution_id =
++            entity.parent_execution_id().map(|id| id.to_string());
+         run_ctx.parent_link = Some(wf_tools::callback::ParentLink {
+             file_scope: self.file_scope.clone(),
+             execution_id: entity.id().clone(),
+@@ -952,6 +955,7 @@ impl ToolExecutionCoordinator {
+         }
+         let mut ctx = self.run_ctx();
+         ctx.cancellation = Some(self.batch_cancellation(entity));
++        ctx.owning_parent_execution_id = entity.parent_execution_id().map(|id| id.to_string());
+         ctx.parent_link = Some(wf_tools::callback::ParentLink {
+             file_scope: self.file_scope.clone(),
+             execution_id: entity.id().clone(),
+@@ -982,6 +986,7 @@ impl ToolExecutionCoordinator {
+     ) -> AgentResult<Message> {
+         let mut ctx = self.run_ctx();
+         ctx.cancellation = Some(self.batch_cancellation(entity));
++        ctx.owning_parent_execution_id = entity.parent_execution_id().map(|id| id.to_string());
+         ctx.parent_link = Some(wf_tools::callback::ParentLink {
+             file_scope: self.file_scope.clone(),
+             execution_id: entity.id().clone(),
+diff --git a/crates/engine/wf-agent/src/coordinator/tool/runner.rs b/crates/engine/wf-agent/src/coordinator/tool/runner.rs
+index 3baa7ab..4b0c8ec 100644
+--- a/crates/engine/wf-agent/src/coordinator/tool/runner.rs
++++ b/crates/engine/wf-agent/src/coordinator/tool/runner.rs
+@@ -179,7 +179,8 @@ pub(crate) async fn run_tool(
+ 
+     let tool_ctx = {
+         let mut tool_ctx =
+-            wf_tools::executor::trait_def::ToolExecutionContext::new(entity_id.into());
++            wf_tools::executor::trait_def::ToolExecutionContext::new(entity_id.into())
++                .with_lock_owner_id(format!("{entity_id}:{}", tc.id));
+         // Stamp the current tool call id so the `general` handler can derive
+         // stable inner ids from its outer id (replay-safe idempotency keys).
+         tool_ctx = tool_ctx.with_metadata(
+@@ -214,14 +215,18 @@ pub(crate) async fn run_tool(
+             ));
+         if let Some(cp_sess) = &ctx.checkpoint_session {
+             if let Some(root) = cp_sess.workspace_root() {
+-                if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
++                if let Some(coordinator) =
++                    wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root)
++                {
+                     let execution_id = entity_id.to_string();
+-                    let parent = ctx
+-                        .parent_link
+-                        .as_ref()
+-                        .map(|link| link.execution_id.to_string());
+-                    coordinator.register_execution_fallback(&execution_id, parent.as_deref());
+-                    tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
++                    coordinator.register_execution_fallback(
++                        &execution_id,
++                        ctx.owning_parent_execution_id.as_deref(),
++                    );
++                    let baseline = coordinator.observation_hashes(&execution_id);
++                    tool_ctx = tool_ctx
++                        .with_workspace_baseline(Some(baseline))
++                        .with_workspace_coordinator(Some(coordinator));
+                 }
+             }
+         }
+diff --git a/crates/engine/wf-agent/src/coordinator/tool/test.rs b/crates/engine/wf-agent/src/coordinator/tool/test.rs
+index ba0ca65..69ab880 100644
+--- a/crates/engine/wf-agent/src/coordinator/tool/test.rs
++++ b/crates/engine/wf-agent/src/coordinator/tool/test.rs
+@@ -860,6 +860,7 @@ fn general_ctx(registry: Arc<ToolRegistry>, entity: Arc<AgentLoopEntity>) -> Gen
+         parent_link: None,
+         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
+         cancellation: None,
++        owning_parent_execution_id: None,
+     };
+     GeneralToolContext::new(run_ctx, entity, None)
+ }
+@@ -1081,6 +1082,7 @@ async fn test_general_inner_call_faces_approval_like_direct() {
+         parent_link: None,
+         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
+         cancellation: None,
++        owning_parent_execution_id: None,
+     };
+     let ctx = GeneralToolContext::new(run_ctx, entity, None);
+ 
+@@ -1169,6 +1171,7 @@ async fn test_general_blocked_tool_rejected_by_pipeline() {
+         parent_link: None,
+         file_scope: wf_types::config::file_scope::ResolvedExecutionScope::none(),
+         cancellation: None,
++        owning_parent_execution_id: None,
+     };
+     let ctx = GeneralToolContext::new(run_ctx, entity, None);
+ 
+diff --git a/crates/engine/wf-agent/src/coordinator/tool/types.rs b/crates/engine/wf-agent/src/coordinator/tool/types.rs
+index 7a31ca3..331f4bd 100644
+--- a/crates/engine/wf-agent/src/coordinator/tool/types.rs
++++ b/crates/engine/wf-agent/src/coordinator/tool/types.rs
+@@ -113,4 +113,8 @@ pub(crate) struct ToolRunCtx {
+     /// Abort signal observed while a tool runs; `None` keeps plain tool
+     /// behavior. Set from the owning entity before dispatch.
+     pub(crate) cancellation: Option<tokio_util::sync::CancellationToken>,
++    /// Real parent execution of the entity owning this tool context. Kept
++    /// separate from `parent_link` (which represents the current execution as
++    /// the dispatch parent for child tools).
++    pub(crate) owning_parent_execution_id: Option<String>,
+ }
+diff --git a/crates/engine/wf-tools/src/acp/host.rs b/crates/engine/wf-tools/src/acp/host.rs
+index 75dc67e..797c350 100644
+--- a/crates/engine/wf-tools/src/acp/host.rs
++++ b/crates/engine/wf-tools/src/acp/host.rs
+@@ -94,6 +94,7 @@ struct TerminalState {
+     timeout_ms: u64,
+     grace_ms: u64,
+     exited: std::sync::atomic::AtomicBool,
++    lock_guard: TokioMutex<Option<wf_checkpoint::ResourceLockGuard>>,
+ }
+ 
+ /// Whether an agent-supplied terminal environment entry may be applied.
+@@ -127,6 +128,7 @@ async fn observe_exit(state: &TerminalState) -> bool {
+             state
+                 .exited
+                 .store(true, std::sync::atomic::Ordering::SeqCst);
++            state.lock_guard.lock().await.take();
+             true
+         }
+         None => false,
+@@ -449,6 +451,9 @@ impl AcpHost for ToolAcpHost {
+             .await
+             .map_err(|e| format!("failed to read '{}': {e}", resolved.display()))?;
+         check_cancelled(&cancel)?;
++        if line.is_none() && limit.is_none() {
++            crate::workspace::record_read(&self.context, &resolved, content.as_bytes());
++        }
+         let start = line.map(|l| l.saturating_sub(1) as usize).unwrap_or(0);
+         let take = limit
+             .map(|l| (l as usize).min(MAX_ACP_READ_LINES))
+@@ -469,14 +474,45 @@ impl AcpHost for ToolAcpHost {
+             return Err(format!("path '{}' is a directory", resolved.display()));
+         }
+         let existed = resolved.exists();
++        let current_hash = tokio::fs::read(&resolved)
++            .await
++            .ok()
++            .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
++        crate::workspace::preflight_write(
++            &self.context,
++            &resolved,
++            current_hash.as_deref(),
++            "acp_write_text_file",
++            false,
++        )
++        .map_err(|error| error.to_string())?;
+         if let Some(parent) = resolved.parent() {
+             tokio::fs::create_dir_all(parent)
+                 .await
+                 .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+         }
+-        tokio::fs::write(&resolved, content)
++        let path_for_write = resolved.clone();
++        let content_for_write = content.to_string();
++        let file_lock = crate::filesystem::mutation_queue::lock_for_file(&resolved);
++        tokio::task::spawn_blocking(move || {
++            let _guard = file_lock
++                .lock()
++                .unwrap_or_else(|poisoned| poisoned.into_inner());
++            std::fs::write(&path_for_write, content_for_write.as_bytes())
++        })
++        .await
++        .map_err(|e| format!("failed to join write task: {e}"))?
++        .map_err(|e| format!("failed to write '{}': {e}", resolved.display()))?;
++        let hash = tokio::fs::read(&resolved)
+             .await
+-            .map_err(|e| format!("failed to write '{}': {e}", resolved.display()))?;
++            .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
++            .unwrap_or_default();
++        crate::workspace::record_write(
++            &self.context,
++            &resolved,
++            &hash,
++            "acp_write_text_file",
++        );
+         self.record_write(&resolved, existed);
+         Ok(())
+     }
+@@ -534,6 +570,19 @@ impl AcpHost for ToolAcpHost {
+             .filter(|limit| *limit > 0)
+             .unwrap_or(DEFAULT_TERMINAL_OUTPUT_BYTES);
+ 
++        let mut lock_context = self.context.clone();
++        lock_context.lock_owner_id = format!(
++            "{}:acp-terminal:{}",
++            lock_context.execution_id,
++            wf_common::generate_id()
++        );
++        let terminal_lock = crate::workspace::acquire_command_locks(
++            &lock_context,
++            &serde_json::json!({}),
++            &full_command,
++        )
++        .await
++        .map_err(|error| error.to_string())?;
+         let mut cmd = Command::new(&request.command);
+         cmd.args(&request.args)
+             .current_dir(&cwd)
+@@ -640,6 +689,7 @@ impl AcpHost for ToolAcpHost {
+             timeout_ms,
+             grace_ms,
+             exited: std::sync::atomic::AtomicBool::new(false),
++            lock_guard: TokioMutex::new(terminal_lock),
+         });
+         {
+             let mut terminals = match self.terminals.lock() {
+diff --git a/crates/engine/wf-tools/src/executor/trait_def.rs b/crates/engine/wf-tools/src/executor/trait_def.rs
+index 584aefe..6e8ca3e 100644
+--- a/crates/engine/wf-tools/src/executor/trait_def.rs
++++ b/crates/engine/wf-tools/src/executor/trait_def.rs
+@@ -54,6 +54,14 @@ pub struct ToolExecutionContext {
+     /// multi-session conflict notices and command resource locks. `None`
+     /// keeps plain single-session tool behavior.
+     pub workspace_coordinator: Option<wf_checkpoint::WorkspaceCoordinator>,
++    /// Call-level snapshot of the execution observation baseline. Parallel
++    /// tool calls receive their own snapshot so two writes in one batch still
++    /// detect each other's effect.
++    pub workspace_baseline: Option<HashMap<std::path::PathBuf, String>>,
++    /// Unique identity of the current tool invocation for command resource
++    /// lock ownership and reentrancy. Defaults to the execution id for plain
++    /// contexts.
++    pub lock_owner_id: String,
+ }
+ 
+ impl std::fmt::Debug for ToolExecutionContext {
+@@ -82,6 +90,7 @@ impl std::fmt::Debug for ToolExecutionContext {
+ 
+ impl ToolExecutionContext {
+     pub fn new(execution_id: Id) -> Self {
++        let lock_owner_id = execution_id.to_string();
+         Self {
+             execution_id,
+             node_id: None,
+@@ -94,9 +103,26 @@ impl ToolExecutionContext {
+             acp_permission_decider: None,
+             taint: std::sync::Arc::new(crate::approval::TaintTracker::new()),
+             workspace_coordinator: None,
++            workspace_baseline: None,
++            lock_owner_id,
+         }
+     }
+ 
++    /// Attach a call-level observation baseline snapshot.
++    pub fn with_workspace_baseline(
++        mut self,
++        baseline: Option<HashMap<std::path::PathBuf, String>>,
++    ) -> Self {
++        self.workspace_baseline = baseline;
++        self
++    }
++
++    /// Set the unique lock ownership identity for this tool invocation.
++    pub fn with_lock_owner_id(mut self, lock_owner_id: impl Into<String>) -> Self {
++        self.lock_owner_id = lock_owner_id.into();
++        self
++    }
++
+     /// Attach the workspace collaboration coordinator. `None` keeps plain
+     /// single-session behavior.
+     pub fn with_workspace_coordinator(
+diff --git a/crates/engine/wf-tools/src/filesystem.rs b/crates/engine/wf-tools/src/filesystem.rs
+index 24db756..ae579bf 100644
+--- a/crates/engine/wf-tools/src/filesystem.rs
++++ b/crates/engine/wf-tools/src/filesystem.rs
+@@ -10,7 +10,7 @@ pub(crate) mod edit_diff;
+ mod handlers_read;
+ mod handlers_write;
+ mod ignore;
+-mod mutation_queue;
++pub(crate) mod mutation_queue;
+ mod patch_ops;
+ pub(crate) mod scope;
+ 
+diff --git a/crates/engine/wf-tools/src/filesystem/mutation_queue.rs b/crates/engine/wf-tools/src/filesystem/mutation_queue.rs
+index 648c418..4523788 100644
+--- a/crates/engine/wf-tools/src/filesystem/mutation_queue.rs
++++ b/crates/engine/wf-tools/src/filesystem/mutation_queue.rs
+@@ -41,6 +41,10 @@ pub fn lock_for_file(path: &Path) -> Arc<Mutex<()>> {
+         .or_insert_with(|| Arc::new(Mutex::new(())));
+     let lock = entry.clone();
+     drop(entry);
++    if locks().len() > 256 {
++        locks()
++            .retain(|_, mutex| Arc::strong_count(mutex) > 1 || mutex.try_lock().is_err());
++    }
+     lock
+ }
+ 
+diff --git a/crates/engine/wf-tools/src/filesystem/patch_ops.rs b/crates/engine/wf-tools/src/filesystem/patch_ops.rs
+index 1933471..f6ec229 100644
+--- a/crates/engine/wf-tools/src/filesystem/patch_ops.rs
++++ b/crates/engine/wf-tools/src/filesystem/patch_ops.rs
+@@ -50,7 +50,7 @@ impl FsToolHandlers {
+                     continue;
+                 }
+             };
+-            if let Some(move_path) = hunk.move_path.as_ref() {
++            let dest_resolved = if let Some(move_path) = hunk.move_path.as_ref() {
+                 let dest_resolved = self.resolve_scoped(move_path, ctx);
+                 if let Err(err) = self.ensure_in_scope("apply_patch", &dest_resolved, ctx, true) {
+                     tracing::warn!(
+@@ -67,11 +67,30 @@ impl FsToolHandlers {
+                     }));
+                     continue;
+                 }
++                Some(dest_resolved)
++            } else {
++                None
++            };
++            let mut lock_paths = vec![path.clone()];
++            if let Some(dest) = &dest_resolved {
++                lock_paths.push(dest.clone());
+             }
++            lock_paths.sort();
++            lock_paths.dedup();
++            let lock_mutexes: Vec<_> = lock_paths.iter().map(|p| lock_for_file(p)).collect();
++            let _lock_guards: Vec<_> = lock_mutexes
++                .iter()
++                .map(|mutex| {
++                    mutex
++                        .lock()
++                        .unwrap_or_else(|poisoned| poisoned.into_inner())
++                })
++                .collect();
++            super::check_cancelled(ctx, "apply_patch")?;
+             let current_hash = std::fs::read(&path)
+                 .ok()
+                 .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
+-            let preflight = match crate::workspace::preflight_write(
++            let mut preflight = match crate::workspace::preflight_write(
+                 ctx,
+                 &path,
+                 current_hash.as_deref(),
+@@ -89,30 +108,34 @@ impl FsToolHandlers {
+                     continue;
+                 }
+             };
++            if let Some(dest) = &dest_resolved {
++                let dest_hash = std::fs::read(dest)
++                    .ok()
++                    .map(|bytes| wf_checkpoint::sha256_hex(&bytes));
++                match crate::workspace::preflight_write(
++                    ctx,
++                    dest,
++                    dest_hash.as_deref(),
++                    "apply_patch",
++                    force,
++                ) {
++                    Ok(dest_outcome) => preflight.notices.extend(dest_outcome.notices),
++                    Err(err) => {
++                        results.push(serde_json::json!({
++                            "path": hunk.move_path,
++                            "operation": "preflight",
++                            "success": false,
++                            "error": err.to_string(),
++                        }));
++                        continue;
++                    }
++                }
++            }
+             let warning = crate::workspace::warning_text(&preflight);
+             let mut result = match hunk.op {
+-                crate::patch::PatchOp::AddFile => {
+-                    let file_lock = lock_for_file(&path);
+-                    let _guard = file_lock
+-                        .lock()
+-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+-                    super::check_cancelled(ctx, "apply_patch")?;
+-                    self.apply_patch_add(&hunk, &path)
+-                }
+-                crate::patch::PatchOp::DeleteFile => {
+-                    let file_lock = lock_for_file(&path);
+-                    let _guard = file_lock
+-                        .lock()
+-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+-                    super::check_cancelled(ctx, "apply_patch")?;
+-                    self.apply_patch_delete(&hunk, &path)
+-                }
++                crate::patch::PatchOp::AddFile => self.apply_patch_add(&hunk, &path),
++                crate::patch::PatchOp::DeleteFile => self.apply_patch_delete(&hunk, &path),
+                 crate::patch::PatchOp::UpdateFile => {
+-                    let file_lock = lock_for_file(&path);
+-                    let _guard = file_lock
+-                        .lock()
+-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+-                    super::check_cancelled(ctx, "apply_patch")?;
+                     self.apply_patch_update_scoped(&hunk, &path, ctx)
+                 }
+             };
+diff --git a/crates/engine/wf-tools/src/shell.rs b/crates/engine/wf-tools/src/shell.rs
+index c24c0c0..214f5cb 100644
+--- a/crates/engine/wf-tools/src/shell.rs
++++ b/crates/engine/wf-tools/src/shell.rs
+@@ -382,8 +382,6 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
+                 scope_mode,
+             )?;
+ 
+-            let lock_guard =
+-                crate::workspace::acquire_command_locks(&ctx, &parameters, &command).await?;
+             let input = parameters.get("input").and_then(|v| v.as_str());
+ 
+             let execution_id = ctx.execution_id.to_string();
+@@ -416,6 +414,11 @@ pub fn execute_command_handler(config: ShellToolConfig) -> StatelessAsyncHandler
+                 wf_checkpoint::ShellWindowOutcome::Disabled
+                 | wf_checkpoint::ShellWindowOutcome::TimedOut => None,
+             };
++            // Acquire the command resource lock after the sampling window is
++            // ready but before starting the process, so waiting for the lock
++            // never contends with other shell sampling.
++            let lock_guard =
++                crate::workspace::acquire_command_locks(&ctx, &parameters, &command).await?;
+             if degraded {
+                 tracing::warn!(
+                     execution = %execution_id,
+diff --git a/crates/engine/wf-tools/src/workspace.rs b/crates/engine/wf-tools/src/workspace.rs
+index 04ee105..dffc01b 100644
+--- a/crates/engine/wf-tools/src/workspace.rs
++++ b/crates/engine/wf-tools/src/workspace.rs
+@@ -40,7 +40,7 @@ pub(crate) fn resolve_coordinator(ctx: &ToolExecutionContext) -> Option<Workspac
+         .file_scope
+         .as_ref()
+         .and_then(|scope| scope.workdir.as_deref())?;
+-    WorkspaceCoordinator::lookup(workdir)
++    WorkspaceCoordinator::lookup_for_path(workdir)
+ }
+ 
+ /// Resolve or register the owning workspace session for this execution.
+@@ -55,7 +55,8 @@ pub(crate) fn ensure_workspace_session(
+     let parent = ctx
+         .parent_link
+         .as_ref()
+-        .map(|link| link.execution_id.to_string());
++        .map(|link| link.execution_id.to_string())
++        .filter(|parent| parent != &execution_id);
+     coordinator
+         .register_execution_fallback(&execution_id, parent.as_deref())
+         .unwrap_or(execution_id)
+@@ -108,7 +109,15 @@ pub(crate) fn preflight_write(
+     };
+     let execution_id = ctx.execution_id.to_string();
+     let _ = ensure_workspace_session(ctx, &coordinator);
+-    let outcome = coordinator.preflight_write(&execution_id, path, current_hash, tool, None, force);
++    let outcome = coordinator.preflight_write_with_baseline(
++        &execution_id,
++        path,
++        current_hash,
++        tool,
++        None,
++        force,
++        ctx.workspace_baseline.as_ref(),
++    );
+     if outcome.requires_ack {
+         if outcome.verification_failed {
+             return Err(ToolError::ExecutionError(tag_detail(
+@@ -123,7 +132,7 @@ pub(crate) fn preflight_write(
+         return Err(ToolError::ExecutionError(tag_detail(
+             FILE_CONFLICT_TAG,
+             format!(
+-                "write blocked: another session or external editor modified '{}' after your last observation. Re-read the file and retry, or pass force=true to acknowledge and overwrite. Conflicts: {}",
++                "write blocked: '{}' changed after your observation. Re-read the file and retry, or pass force=true to acknowledge and overwrite. Conflicts: {}",
+                 path.display(),
+                 conflicts
+             ),
+@@ -342,6 +351,7 @@ pub(crate) async fn acquire_command_locks(
+         command.to_string(),
+         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
+     )
++    .with_lock_owner(ctx.lock_owner_id.clone())
+     .with_cancellation(ctx.cancellation.clone());
+     coordinator
+         .acquire_resources(request)
+@@ -380,6 +390,7 @@ pub(crate) fn acquire_command_locks_blocking(
+         command.to_string(),
+         timeout_ms.unwrap_or(coordinator.config().lock_default_timeout_ms),
+     )
++    .with_lock_owner(ctx.lock_owner_id.clone())
+     .with_cancellation(ctx.cancellation.clone());
+     coordinator
+         .acquire_resources_blocking(request)
+diff --git a/crates/engine/wf-workflow/src/handler/llm/tool_exec.rs b/crates/engine/wf-workflow/src/handler/llm/tool_exec.rs
+index ec18449..5b511c2 100644
+--- a/crates/engine/wf-workflow/src/handler/llm/tool_exec.rs
++++ b/crates/engine/wf-workflow/src/handler/llm/tool_exec.rs
+@@ -1,6 +1,7 @@
+ use std::sync::Arc;
+ 
+ use serde_json::Value;
++use std::path::Path;
+ use wf_agent::VariableBackedVisibilityStore;
+ use wf_execution_shared::context::NodeExecutionContext;
+ use wf_execution_shared::middleware::llm::{apply_request, apply_response, text_fingerprint};
+@@ -242,6 +243,7 @@ pub async fn execute_tool_call(
+     let mut tool_ctx =
+         wf_tools::executor::trait_def::ToolExecutionContext::new(ctx.execution_id.clone())
+             .with_node_id(ctx.node_id.clone())
++            .with_lock_owner_id(format!("{}:{}", ctx.execution_id, call.id))
+             .with_cancellation(ctx.cancellation.clone());
+     // Forward the owning workflow execution as the typed parent link so
+     // dispatch tools (`call_agent` / `execute_workflow`) link their
+@@ -266,7 +268,15 @@ pub async fn execute_tool_call(
+         ctx.tool_approval_options.clone(),
+         ctx.tool_approval_handler.clone(),
+     ));
+-    if let Some(manager) = file_checkpoint {
++    let scope_workdir = ctx
++        .file_scope
++        .as_ref()
++        .and_then(|scope| scope.workdir.clone());
++    let effective_checkpoint = scope_workdir
++        .as_deref()
++        .and_then(|dir| wf_checkpoint::lookup_workspace_checkpoint_manager(Path::new(dir)))
++        .or_else(|| file_checkpoint.cloned());
++    if let Some(manager) = effective_checkpoint.as_ref() {
+         let closed = ctx.file_scope.as_ref().is_some_and(|s| !s.enabled);
+         if !closed {
+             let parent = ctx.parent_id().map(|id| id.to_string());
+@@ -295,14 +305,23 @@ pub async fn execute_tool_call(
+             }
+         }
+     }
+-    if let Some(manager) = file_checkpoint.as_ref() {
+-        if let Some(root) = manager.workspace_root() {
+-            if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup(root) {
+-                let execution_id = ctx.execution_id.to_string();
+-                let parent = ctx.parent_id().map(|id| id.to_string());
+-                coordinator.register_execution_fallback(&execution_id, parent.as_deref());
+-                tool_ctx = tool_ctx.with_workspace_coordinator(Some(coordinator));
+-            }
++    let coordinator_lookup_root = scope_workdir
++        .as_deref()
++        .or_else(|| {
++            effective_checkpoint
++                .as_ref()
++                .and_then(|manager| manager.workspace_root())
++                .and_then(|root| root.to_str())
++        });
++    if let Some(root) = coordinator_lookup_root {
++        if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root) {
++            let execution_id = ctx.execution_id.to_string();
++            let parent = ctx.parent_id().map(|id| id.to_string());
++            coordinator.register_execution_fallback(&execution_id, parent.as_deref());
++            let baseline = coordinator.observation_hashes(&execution_id);
++            tool_ctx = tool_ctx
++                .with_workspace_baseline(Some(baseline))
++                .with_workspace_coordinator(Some(coordinator));
+         }
+     }
+ 
+diff --git a/crates/foundation/wf-types/src/workspace_collaboration.rs b/crates/foundation/wf-types/src/workspace_collaboration.rs
+index 10f7b1c..09a0187 100644
+--- a/crates/foundation/wf-types/src/workspace_collaboration.rs
++++ b/crates/foundation/wf-types/src/workspace_collaboration.rs
+@@ -167,6 +167,23 @@ pub fn default_command_lock_rules() -> Vec<CommandLockRule> {
+         ),
+         rule("cpp.build", &["cmake"], Some(&["--build"])),
+         rule("cpp.build", &["make", "ninja", "msbuild"], None),
++        rule("git", &["git"], Some(&["add"])),
++        rule("git", &["git"], Some(&["commit"])),
++        rule("git", &["git"], Some(&["restore"])),
++        rule("git", &["git"], Some(&["rm"])),
++        rule("git", &["git"], Some(&["mv"])),
++        rule("git", &["git"], Some(&["checkout"])),
++        rule("git", &["git"], Some(&["switch"])),
++        rule("git", &["git"], Some(&["reset"])),
++        rule("git", &["git"], Some(&["merge"])),
++        rule("git", &["git"], Some(&["rebase"])),
++        rule("git", &["git"], Some(&["cherry-pick"])),
++        rule("git", &["git"], Some(&["revert"])),
++        rule("git", &["git"], Some(&["am"])),
++        rule("git", &["git"], Some(&["apply"])),
++        rule("git", &["git"], Some(&["worktree"])),
++        rule("git", &["git"], Some(&["gc"])),
++        rule("git", &["git"], Some(&["prune"])),
+     ]
+ }
+ 
+@@ -329,6 +346,10 @@ pub struct SessionWorkspaceBinding {
+     pub worktree_path: Option<String>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub baseline_commit: Option<String>,
++    /// Tree snapshot of the worktree content last promoted to the source
++    /// workspace. Subsequent diffs and promotions are relative to this tree.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub promoted_tree: Option<String>,
+     pub created_at: i64,
+ }
+ 
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/lib.rs b/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
+index 95c3be8..ce884cc 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/lib.rs
+@@ -1,5 +1,9 @@
+ pub mod coordinator;
+ pub mod workspace;
++mod workspace_manager;
++pub use workspace_manager::{
++    lookup_workspace_checkpoint_manager, register_workspace_checkpoint_manager,
++};
+ 
+ pub use workspace::{
+     cleanup_worktree, coordination_dir_for_workspace, create_session_worktree,
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
+index f22e551..44b3908 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace.rs
+@@ -41,6 +41,8 @@ pub use worktree::{
+ const EVENT_CAPACITY: usize = 256;
+ const MAX_RECENT_CONFLICTS: usize = 256;
+ const MAX_RECENT_CHANGES: usize = 512;
++const MAX_LAST_WRITERS: usize = 2048;
++const CHECKPOINT_WRITE_DEDUP_WINDOW_MS: i64 = 2_000;
+ 
+ /// Shared process-wide coordinator registry keyed by canonical root.
+ fn registry() -> &'static DashMap<PathBuf, WorkspaceCoordinator> {
+@@ -99,6 +101,9 @@ pub(crate) struct SessionEntry {
+     pub(crate) info: WorkspaceSessionInfo,
+     pub(crate) registered_at: i64,
+     pub(crate) active: bool,
++    /// Implicit sessions back ad-hoc executions without an owning session and
++    /// are removed as soon as their last execution finishes.
++    pub(crate) implicit: bool,
+ }
+ 
+ pub(crate) struct WorkspaceInner {
+@@ -174,6 +179,29 @@ impl WorkspaceCoordinator {
+         registry().get(&root).map(|entry| entry.clone())
+     }
+ 
++    /// Look up the coordinator owning `path`: exact root match first, otherwise
++    /// the longest registered workspace root that is an ancestor of `path`.
++    /// This keeps nested session directories attached to their workspace
++    /// coordinator when the checkpoint layer is disabled or unavailable.
++    pub fn lookup_for_path(path: impl AsRef<Path>) -> Option<Self> {
++        let normalized = normalize_workspace_root(path.as_ref());
++        if let Some(exact) = registry().get(&normalized) {
++            return Some(exact.clone());
++        }
++        let mut best: Option<(PathBuf, WorkspaceCoordinator)> = None;
++        for entry in registry().iter() {
++            let root = entry.key();
++            if normalized.starts_with(root)
++                && best.as_ref().is_none_or(|(current, _)| {
++                    root.as_os_str().len() > current.as_os_str().len()
++                })
++            {
++                best = Some((root.clone(), entry.value().clone()));
++            }
++        }
++        best.map(|(_, coordinator)| coordinator)
++    }
++
+     /// Every workspace root with a live coordinator in this process.
+     pub fn known_workspaces() -> Vec<PathBuf> {
+         let mut roots: Vec<PathBuf> = registry().iter().map(|entry| entry.key().clone()).collect();
+@@ -282,13 +310,26 @@ impl WorkspaceCoordinator {
+                 let snapshot_id = summary.as_ref().map(|summary| summary.snapshot_id.clone());
+                 let session_id = self.session_from_source(&source);
+                 let is_external = is_external_source(&source);
+-                // Tool writes already recorded their in-memory writer; only
+-                // record checkpoint provenance when it adds information
+-                // (external edits or a missing writer).
+-                let should_record =
+-                    is_external || !self.inner.last_writers.contains_key(&normalized);
++                let duplicate_local_tool_write = self
++                    .inner
++                    .last_writers
++                    .get(&normalized)
++                    .map(|writer| {
++                        writer.tool.is_some()
++                            && writer.hash.as_deref().is_some()
++                            && writer.hash.as_deref() == hash.as_deref()
++                            && (writer.timestamp - timestamp).abs() <= CHECKPOINT_WRITE_DEDUP_WINDOW_MS
++                    })
++                    .unwrap_or(false);
++                // Tool writes already recorded their in-memory writer and
++                // change epoch; the checkpoint event only adds provenance for
++                // external edits or a missing writer. Same-path same-hash
++                // checkpoint echoes of a local tool write must not duplicate
++                // the change record or break freshness attribution.
++                let should_record = !duplicate_local_tool_write
++                    && (is_external || !self.inner.last_writers.contains_key(&normalized));
+                 if should_record {
+-                    self.inner.last_writers.insert(
++                    self.insert_last_writer(
+                         normalized.clone(),
+                         LastWriter {
+                             execution_id: source.clone(),
+@@ -301,7 +342,17 @@ impl WorkspaceCoordinator {
+                         },
+                     );
+                 }
+-                self.record_change(&normalized, &source, session_id, None, timestamp, true);
++                if !duplicate_local_tool_write {
++                    let execution_id = self.execution_from_source(&source);
++                    self.record_change(
++                        &normalized,
++                        &source,
++                        session_id,
++                        execution_id,
++                        timestamp,
++                        true,
++                    );
++                }
+             }
+             CheckpointEvent::MergeConflicted { paths, .. } => {
+                 if !self.config().enabled {
+@@ -316,6 +367,36 @@ impl WorkspaceCoordinator {
+         }
+     }
+ 
++    pub(crate) fn insert_last_writer(&self, path: PathBuf, writer: LastWriter) {
++        self.inner.last_writers.insert(path, writer);
++        if self.inner.last_writers.len() <= MAX_LAST_WRITERS {
++            return;
++        }
++        let mut entries: Vec<(PathBuf, i64)> = self
++            .inner
++            .last_writers
++            .iter()
++            .map(|entry| (entry.key().clone(), entry.value().timestamp))
++            .collect();
++        entries.sort_by_key(|(_, timestamp)| *timestamp);
++        let excess = entries.len().saturating_sub(MAX_LAST_WRITERS);
++        for (candidate, _) in entries.into_iter().take(excess) {
++            self.inner.last_writers.remove(&candidate);
++        }
++    }
++
++    pub(crate) fn execution_from_source(&self, source: &str) -> Option<String> {
++        let (_, hierarchy) = source.split_once(':')?;
++        let root = hierarchy.split("/child:").next().unwrap_or(hierarchy);
++        if self.inner.execution_owner.contains_key(root) {
++            return Some(root.to_string());
++        }
++        if self.inner.sessions.contains_key(root) {
++            return Some(root.to_string());
++        }
++        None
++    }
++
+     pub(crate) fn normalize_path(&self, path: &Path) -> PathBuf {
+         if let Ok(canonical) = path.canonicalize() {
+             return canonical;
+@@ -496,27 +577,18 @@ fn is_external_source(source: &str) -> bool {
+     !source.starts_with("agent:") && !source.starts_with("wf:") && !source.starts_with("sub:")
+ }
+ 
+-/// Shorten command text for lock metadata/events: no secrets or long
+-/// arguments cross into coordination files.
++/// Command display label for lock metadata and events. Only the executable
++/// basename is kept so arguments, headers and environment assignments never
++/// reach coordination files or client-visible events.
+ pub(crate) fn command_summary(command: &str) -> String {
+-    let clipped: String = command.chars().take(120).collect();
+-    let redacted: Vec<&str> = clipped
+-        .split_whitespace()
+-        .map(|token| {
+-            let lower = token.to_ascii_lowercase();
+-            if lower.contains("token")
+-                || lower.contains("secret")
+-                || lower.contains("password")
+-                || lower.contains("key=")
+-                || lower.starts_with("--token")
+-            {
+-                "***"
+-            } else {
+-                token
+-            }
+-        })
+-        .collect();
+-    redacted.join(" ")
++    let first = command.split_whitespace().next().unwrap_or_default();
++    let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
++    let clipped: String = base.chars().take(64).collect();
++    if clipped.is_empty() {
++        "command".to_string()
++    } else {
++        clipped
++    }
+ }
+ 
+ /// Poll interval for wait loops.
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
+index 703e4a9..70095cd 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/files.rs
+@@ -1,5 +1,5 @@
+-use std::collections::HashSet;
+-use std::path::Path;
++use std::collections::{HashMap, HashSet};
++use std::path::{Path, PathBuf};
+ 
+ use wf_common::lock::lock_ok;
+ use wf_types::workspace_collaboration::{
+@@ -115,7 +115,7 @@ impl WorkspaceCoordinator {
+             mtime,
+             None,
+         );
+-        self.inner.last_writers.insert(
++        self.insert_last_writer(
+             normalized.clone(),
+             LastWriter {
+                 execution_id: execution_id.to_string(),
+@@ -149,7 +149,7 @@ impl WorkspaceCoordinator {
+     ) -> u64 {
+         let normalized = self.normalize_path(path);
+         let now = now_ms();
+-        self.inner.last_writers.insert(
++        self.insert_last_writer(
+             normalized.clone(),
+             LastWriter {
+                 execution_id: source.to_string(),
+@@ -207,10 +207,44 @@ impl WorkspaceCoordinator {
+         }
+     }
+ 
++    /// Snapshot the observation hashes of one execution for call-level
++    /// baseline tracking. Parallel tool calls receive their own snapshot so
++    /// two writes in one batch still detect each other's effect.
++    pub fn observation_hashes(&self, execution_id: &str) -> HashMap<PathBuf, String> {
++        let Some(map) = self.inner.observations.get(execution_id) else {
++            return HashMap::new();
++        };
++        map.iter()
++            .map(|entry| (entry.key().clone(), entry.value().hash.clone()))
++            .collect()
++    }
++
+     /// Read-only pre-write conflict check. Produces notices according to the
+     /// effective conflict mode. `current_hash` may be passed when the caller
+     /// already read the current bytes; otherwise the file is hashed here.
+     pub fn preflight_write(
++        &self,
++        execution_id: &str,
++        path: &Path,
++        current_hash: Option<&str>,
++        tool: &str,
++        mode_override: Option<FileConflictMode>,
++        force: bool,
++    ) -> PreflightOutcome {
++        self.preflight_write_with_baseline(
++            execution_id,
++            path,
++            current_hash,
++            tool,
++            mode_override,
++            force,
++            None,
++        )
++    }
++
++    /// Pre-write conflict check using an explicit call-level baseline snapshot
++    /// instead of the live execution ledger.
++    pub fn preflight_write_with_baseline(
+         &self,
+         execution_id: &str,
+         path: &Path,
+@@ -218,6 +252,7 @@ impl WorkspaceCoordinator {
+         _tool: &str,
+         mode_override: Option<FileConflictMode>,
+         force: bool,
++        baseline: Option<&HashMap<PathBuf, String>>,
+     ) -> PreflightOutcome {
+         let config = self.config();
+         let mode = mode_override.unwrap_or(config.file_conflict_mode);
+@@ -249,11 +284,29 @@ impl WorkspaceCoordinator {
+                 ..Default::default()
+             };
+         };
+-        let observation = self
++        let mut observation = self
+             .inner
+             .observations
+             .get(execution_id)
+             .and_then(|map| map.get(&normalized).map(|entry| entry.clone()));
++        if let Some(baseline) = baseline {
++            match baseline.get(&normalized) {
++                Some(hash) => {
++                    if let Some(entry) = observation.as_mut() {
++                        entry.hash = hash.clone();
++                    } else {
++                        observation = Some(FileObservation {
++                            hash: hash.clone(),
++                            size: 0,
++                            mtime_ms: None,
++                            recorded_at: 0,
++                            snapshot_id: None,
++                        });
++                    }
++                }
++                None => observation = None,
++            }
++        }
+         let current_hash = match current_hash {
+             Some(hash) => Some(hash.to_string()),
+             None => match std::fs::read(&normalized) {
+@@ -386,14 +439,11 @@ impl WorkspaceCoordinator {
+                     }
+                     Some(_) => {
+                         // Same scheduling domain (session + its sub-agents):
+-                        // no cross-session warning. Only flag a file that
+-                        // changed after our own observation with no newer
+-                        // same-domain writer attribution.
+-                        if hash_changed
+-                            && observation
+-                                .as_ref()
+-                                .is_some_and(|obs| writer.timestamp < obs.recorded_at)
+-                        {
++                        // suppress cross-session attribution, but still warn
++                        // whenever this call's observed baseline is stale so
++                        // a parent or parallel call cannot silently overwrite
++                        // same-domain edits.
++                        if hash_changed {
+                             notices.push(self.baseline_notice(
+                                 &rel_path,
+                                 observation.as_ref(),
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
+index c419193..26c4c00 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/locks.rs
+@@ -33,6 +33,10 @@ pub enum WorkspaceLockError {
+ pub struct ResourceLockRequest {
+     pub execution_id: String,
+     pub session_id: String,
++    /// Unique identity of the command invocation that owns the lock. Parallel
++    /// tool calls in the same execution receive distinct owner ids so they
++    /// serialize instead of being treated as reentrant.
++    pub lock_owner_id: String,
+     pub resources: Vec<String>,
+     pub command_summary: String,
+     pub timeout_ms: u64,
+@@ -47,8 +51,10 @@ impl ResourceLockRequest {
+         command_summary: impl Into<String>,
+         timeout_ms: u64,
+     ) -> Self {
++        let execution_id = execution_id.into();
+         Self {
+-            execution_id: execution_id.into(),
++            lock_owner_id: execution_id.clone(),
++            execution_id,
+             session_id: session_id.into(),
+             resources,
+             command_summary: command_summary.into(),
+@@ -57,6 +63,11 @@ impl ResourceLockRequest {
+         }
+     }
+ 
++    pub fn with_lock_owner(mut self, lock_owner_id: impl Into<String>) -> Self {
++        self.lock_owner_id = lock_owner_id.into();
++        self
++    }
++
+     pub fn with_cancellation(mut self, cancellation: Option<CancellationToken>) -> Self {
+         self.cancellation = cancellation;
+         self
+@@ -74,6 +85,7 @@ pub struct LockFinish {
+ 
+ #[derive(Debug)]
+ struct HolderEntry {
++    lock_owner_id: String,
+     execution_id: String,
+     session_id: String,
+     acquired_at: i64,
+@@ -84,6 +96,7 @@ struct HolderEntry {
+ #[derive(Debug, Clone)]
+ struct WaiterEntry {
+     seq: u64,
++    lock_owner_id: String,
+     execution_id: String,
+     session_id: String,
+     resources: Vec<String>,
+@@ -109,6 +122,7 @@ pub(crate) struct LockTable {
+ /// the command ran.
+ pub struct ResourceLockGuard {
+     coordinator: Option<WorkspaceCoordinator>,
++    lock_owner_id: String,
+     execution_id: String,
+     session_id: String,
+     resources: Vec<String>,
+@@ -170,7 +184,12 @@ impl ResourceLockGuard {
+         self.finished = true;
+         if let Some(coordinator) = &self.coordinator {
+             if !self.resources.is_empty() {
+-                coordinator.release_locks(&self.execution_id, &self.session_id, &self.resources);
++                coordinator.release_locks(
++                    &self.lock_owner_id,
++                    &self.execution_id,
++                    &self.session_id,
++                    &self.resources,
++                );
+             }
+         }
+     }
+@@ -244,7 +263,7 @@ impl WorkspaceCoordinator {
+         resources: &[String],
+     ) -> bool {
+         if table.waiters.iter().any(|waiter| {
+-            waiter.execution_id == request.execution_id && waiter.resources == resources
++            waiter.lock_owner_id == request.lock_owner_id && waiter.resources == resources
+         }) {
+             return false;
+         }
+@@ -252,6 +271,7 @@ impl WorkspaceCoordinator {
+         let seq = table.next_waiter_seq;
+         table.waiters.push(WaiterEntry {
+             seq,
++            lock_owner_id: request.lock_owner_id.clone(),
+             execution_id: request.execution_id.clone(),
+             session_id: request.session_id.clone(),
+             resources: resources.to_vec(),
+@@ -261,18 +281,19 @@ impl WorkspaceCoordinator {
+         true
+     }
+ 
+-    fn remove_waiter_locked(&self, table: &mut LockTable, execution_id: &str) {
++    fn remove_waiter_locked(&self, table: &mut LockTable, lock_owner_id: &str) {
+         table
+             .waiters
+-            .retain(|waiter| waiter.execution_id != execution_id);
++            .retain(|waiter| waiter.lock_owner_id != lock_owner_id);
+     }
+ 
+     /// Queue fairness: a waiter with an earlier sequence blocks later
+-    /// requesters on any resource it waits for.
++    /// requesters on any resource it waits for. Reentrant owners bypass the
++    /// queue because they already hold the resource.
+     fn blocked_by_waiter_locked(
+         &self,
+         table: &LockTable,
+-        execution_id: &str,
++        lock_owner_id: &str,
+         resources: &[String],
+     ) -> bool {
+         for resource in resources {
+@@ -282,7 +303,7 @@ impl WorkspaceCoordinator {
+                 .filter(|waiter| waiter.resources.iter().any(|item| item == resource))
+                 .min_by_key(|waiter| waiter.seq)
+             {
+-                if first.execution_id != execution_id {
++                if first.lock_owner_id != lock_owner_id {
+                     return true;
+                 }
+             }
+@@ -303,14 +324,14 @@ impl WorkspaceCoordinator {
+             if let Some(entries) = table.holders.get(resource) {
+                 if entries
+                     .iter()
+-                    .any(|entry| entry.execution_id != request.execution_id)
++                    .any(|entry| entry.lock_owner_id != request.lock_owner_id)
+                 {
+                     busy = true;
+                     break;
+                 }
+             }
+         }
+-        if !busy && self.blocked_by_waiter_locked(&table, &request.execution_id, resources) {
++        if !busy && self.blocked_by_waiter_locked(&table, &request.lock_owner_id, resources) {
+             busy = true;
+         }
+         if busy {
+@@ -341,14 +362,14 @@ impl WorkspaceCoordinator {
+             }
+             return Ok(None);
+         }
+-        // Resources already held by this execution are reentrant.
++        // Resources already held by this command invocation are reentrant.
+         let new_resources: Vec<String> = resources
+             .iter()
+             .filter(|resource| {
+                 !table.holders.get(*resource).is_some_and(|entries| {
+                     entries
+                         .iter()
+-                        .any(|entry| entry.execution_id == request.execution_id)
++                        .any(|entry| entry.lock_owner_id == request.lock_owner_id)
+                 })
+             })
+             .cloned()
+@@ -393,7 +414,7 @@ impl WorkspaceCoordinator {
+             if let Some(entries) = table.holders.get(resource) {
+                 if entries
+                     .iter()
+-                    .any(|entry| entry.execution_id != request.execution_id)
++                    .any(|entry| entry.lock_owner_id != request.lock_owner_id)
+                 {
+                     for (_, handle) in acquired_files {
+                         release_file_handle(&handle);
+@@ -408,7 +429,7 @@ impl WorkspaceCoordinator {
+                 table.holders.get(*resource).is_some_and(|entries| {
+                     entries
+                         .iter()
+-                        .any(|entry| entry.execution_id == request.execution_id)
++                        .any(|entry| entry.lock_owner_id == request.lock_owner_id)
+                 })
+             })
+             .count();
+@@ -416,13 +437,14 @@ impl WorkspaceCoordinator {
+             let entries = table.holders.entry(resource.clone()).or_default();
+             if let Some(existing) = entries
+                 .iter_mut()
+-                .find(|entry| entry.execution_id == request.execution_id)
++                .find(|entry| entry.lock_owner_id == request.lock_owner_id)
+             {
+                 existing.count += 1;
+                 existing.acquired_at = now;
+                 existing.command_summary = request.command_summary.clone();
+             } else {
+                 entries.push(HolderEntry {
++                    lock_owner_id: request.lock_owner_id.clone(),
+                     execution_id: request.execution_id.clone(),
+                     session_id: request.session_id.clone(),
+                     acquired_at: now,
+@@ -434,14 +456,14 @@ impl WorkspaceCoordinator {
+         for (resource, handle) in acquired_files {
+             table
+                 .file_handles
+-                .insert((request.execution_id.clone(), resource), handle);
++                .insert((request.lock_owner_id.clone(), resource), handle);
+         }
+-        self.remove_waiter_locked(&mut table, &request.execution_id);
++        self.remove_waiter_locked(&mut table, &request.lock_owner_id);
+         let first_holder = resources.first().and_then(|resource| {
+             table.holders.get(resource).and_then(|entries| {
+                 entries
+                     .iter()
+-                    .find(|entry| entry.execution_id == request.execution_id)
++                    .find(|entry| entry.lock_owner_id == request.lock_owner_id)
+             })
+         });
+         let holder = first_holder.map(|entry| LockHolder {
+@@ -465,6 +487,7 @@ impl WorkspaceCoordinator {
+         }
+         Ok(Some(ResourceLockGuard {
+             coordinator: Some(self.clone()),
++            lock_owner_id: request.lock_owner_id.clone(),
+             execution_id: request.execution_id.clone(),
+             session_id: request.session_id.clone(),
+             resources: resources.to_vec(),
+@@ -531,7 +554,13 @@ impl WorkspaceCoordinator {
+         Ok(Some(FileHandleEntry { file }))
+     }
+ 
+-    pub(crate) fn release_locks(&self, execution_id: &str, session_id: &str, resources: &[String]) {
++    pub(crate) fn release_locks(
++        &self,
++        lock_owner_id: &str,
++        execution_id: &str,
++        session_id: &str,
++        resources: &[String],
++    ) {
+         let mut table = lock_ok(self.inner.lock_table.lock());
+         let mut released = Vec::new();
+         for resource in resources {
+@@ -539,7 +568,7 @@ impl WorkspaceCoordinator {
+             if let Some(entries) = table.holders.get_mut(resource) {
+                 if let Some(index) = entries
+                     .iter()
+-                    .position(|entry| entry.execution_id == execution_id)
++                    .position(|entry| entry.lock_owner_id == lock_owner_id)
+                 {
+                     if entries[index].count > 1 {
+                         entries[index].count -= 1;
+@@ -555,7 +584,7 @@ impl WorkspaceCoordinator {
+             if remove_handle {
+                 if let Some(handle) = table
+                     .file_handles
+-                    .remove(&(execution_id.to_string(), resource.clone()))
++                    .remove(&(lock_owner_id.to_string(), resource.clone()))
+                 {
+                     release_file_handle(&handle);
+                 }
+@@ -585,9 +614,12 @@ impl WorkspaceCoordinator {
+         if resources.is_empty() {
+             return Err(WorkspaceLockError::EmptyRequest);
+         }
++        let mut request = request;
++        request.command_summary = command_summary(&request.command_summary);
+         if !self.config().enabled {
+             return Ok(ResourceLockGuard {
+                 coordinator: Some(self.clone()),
++                lock_owner_id: request.lock_owner_id,
+                 execution_id: request.execution_id,
+                 session_id: request.session_id,
+                 resources: Vec::new(),
+@@ -597,7 +629,6 @@ impl WorkspaceCoordinator {
+                 finished: false,
+             });
+         }
+-        let mut request = request;
+         request.resources = resources.clone();
+         let deadline = started + Duration::from_millis(request.timeout_ms);
+         loop {
+@@ -641,9 +672,12 @@ impl WorkspaceCoordinator {
+         if resources.is_empty() {
+             return Err(WorkspaceLockError::EmptyRequest);
+         }
++        let mut request = request;
++        request.command_summary = command_summary(&request.command_summary);
+         if !self.config().enabled {
+             return Ok(ResourceLockGuard {
+                 coordinator: Some(self.clone()),
++                lock_owner_id: request.lock_owner_id,
+                 execution_id: request.execution_id,
+                 session_id: request.session_id,
+                 resources: Vec::new(),
+@@ -653,7 +687,6 @@ impl WorkspaceCoordinator {
+                 finished: false,
+             });
+         }
+-        let mut request = request;
+         request.resources = resources.clone();
+         let deadline = started + Duration::from_millis(request.timeout_ms);
+         loop {
+@@ -679,7 +712,7 @@ impl WorkspaceCoordinator {
+     fn cancel_wait(&self, request: &ResourceLockRequest, resources: &[String], started: Instant) {
+         {
+             let mut table = lock_ok(self.inner.lock_table.lock());
+-            self.remove_waiter_locked(&mut table, &request.execution_id);
++            self.remove_waiter_locked(&mut table, &request.lock_owner_id);
+         }
+         self.emit_lock_event(
+             LockAction::Cancelled,
+@@ -700,7 +733,7 @@ impl WorkspaceCoordinator {
+         let waited_ms = started.elapsed().as_millis() as u64;
+         let holders = {
+             let mut table = lock_ok(self.inner.lock_table.lock());
+-            self.remove_waiter_locked(&mut table, &request.execution_id);
++            self.remove_waiter_locked(&mut table, &request.lock_owner_id);
+             let mut holders = Vec::new();
+             for resource in resources {
+                 if let Some(entries) = table.holders.get(resource) {
+@@ -872,6 +905,6 @@ impl WorkspaceCoordinator {
+ 
+ fn release_file_handle(handle: &FileHandleEntry) {
+     use fs4::fs_std::FileExt;
+-    let _ = FileExt::unlock(&handle.file);
+     let _ = handle.file.set_len(0);
++    let _ = FileExt::unlock(&handle.file);
+ }
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
+index 0d6848f..92bea89 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/session.rs
+@@ -8,6 +8,9 @@ use super::{
+     atomic_write_private, ensure_private_dir, mtime_ms, now_ms, SessionEntry, WorkspaceCoordinator,
+ };
+ 
++const MAX_LOCAL_SESSIONS: usize = 256;
++const INACTIVE_SESSION_RETENTION_MS: i64 = 3_600_000;
++
+ impl WorkspaceCoordinator {
+     /// Register or refresh a session in this workspace.
+     pub fn register_session(
+@@ -22,22 +25,36 @@ impl WorkspaceCoordinator {
+         let root = workspace_root
+             .map(super::normalize_workspace_root)
+             .unwrap_or_else(|| self.inner.root.clone());
++        let (existing_title, existing_executions, existing_binding, registered_at) =
++            self.inner
++                .sessions
++                .get(session_id)
++                .map(|entry| {
++                    (
++                        entry.info.title.clone(),
++                        entry.info.executions.clone(),
++                        entry.info.binding.clone(),
++                        entry.registered_at,
++                    )
++                })
++                .unwrap_or((None, Vec::new(), None, now));
+         let info = WorkspaceSessionInfo {
+             session_id: session_id.to_string(),
+-            title,
++            title: title.or(existing_title),
+             workspace_root: root.to_string_lossy().into_owned(),
+             mode,
+             active: true,
+             last_seen_at: now,
+-            executions: Vec::new(),
+-            binding,
++            executions: existing_executions,
++            binding: binding.or(existing_binding),
+         };
+         self.inner.sessions.insert(
+             session_id.to_string(),
+             SessionEntry {
+                 info: info.clone(),
+-                registered_at: now,
++                registered_at,
+                 active: true,
++                implicit: false,
+             },
+         );
+         self.inner
+@@ -46,6 +63,7 @@ impl WorkspaceCoordinator {
+             .or_insert_with(|| session_id.to_string());
+         self.write_session_lease(&info);
+         self.ensure_heartbeat_thread();
++        self.prune_inactive_sessions();
+         self.emit(WorkspaceCoordinatorEvent::SessionChanged {
+             workspace_root: self.inner.root.to_string_lossy().into_owned(),
+             session: info.clone(),
+@@ -53,6 +71,48 @@ impl WorkspaceCoordinator {
+         info
+     }
+ 
++    fn prune_inactive_sessions(&self) {
++        let now = now_ms();
++        let inactive: Vec<(String, i64)> = self
++            .inner
++            .sessions
++            .iter()
++            .filter(|entry| !entry.active)
++            .map(|entry| (entry.key().clone(), entry.info.last_seen_at))
++            .collect();
++        let mut expired = Vec::new();
++        for (session_id, last_seen) in inactive {
++            if now.saturating_sub(last_seen) > INACTIVE_SESSION_RETENTION_MS {
++                expired.push(session_id);
++            }
++        }
++        for session_id in expired {
++            self.inner.sessions.remove(&session_id);
++        }
++        if self.inner.sessions.len() <= MAX_LOCAL_SESSIONS {
++            return;
++        }
++        let mut inactive: Vec<(String, i64)> = self
++            .inner
++            .sessions
++            .iter()
++            .filter(|entry| !entry.active)
++            .map(|entry| (entry.key().clone(), entry.info.last_seen_at))
++            .collect();
++        inactive.sort_by_key(|(_, last_seen)| *last_seen);
++        let active_count = self
++            .inner
++            .sessions
++            .iter()
++            .filter(|entry| entry.active)
++            .count();
++        let budget = MAX_LOCAL_SESSIONS.saturating_sub(active_count);
++        let excess = inactive.len().saturating_sub(budget);
++        for (session_id, _) in inactive.into_iter().take(excess) {
++            self.inner.sessions.remove(&session_id);
++        }
++    }
++
+     /// Start the coordinator heartbeat thread once per coordinator. It keeps
+     /// cross-process presence leases fresh while local sessions are active.
+     fn ensure_heartbeat_thread(&self) {
+@@ -128,6 +188,9 @@ impl WorkspaceCoordinator {
+             SessionWorkspaceMode::Shared,
+             None,
+         );
++        if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
++            entry.implicit = true;
++        }
+     }
+ 
+     pub fn update_session_title(&self, session_id: &str, title: impl Into<String>) {
+@@ -135,7 +198,6 @@ impl WorkspaceCoordinator {
+         let updated = if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
+             entry.info.title = Some(title);
+             entry.info.last_seen_at = now_ms();
+-            entry.active = true;
+             Some(entry.info.clone())
+         } else {
+             None
+@@ -162,11 +224,14 @@ impl WorkspaceCoordinator {
+         }
+     }
+ 
+-    /// Refresh the presence heartbeat for one session.
++    /// Refresh the presence heartbeat for one active session. A late
++    /// heartbeat never revives a session that was explicitly unregistered.
+     pub fn heartbeat_session(&self, session_id: &str) {
+         let info = if let Some(mut entry) = self.inner.sessions.get_mut(session_id) {
++            if !entry.active {
++                return;
++            }
+             entry.info.last_seen_at = now_ms();
+-            entry.active = true;
+             Some(entry.info.clone())
+         } else {
+             None
+@@ -206,7 +271,11 @@ impl WorkspaceCoordinator {
+         execution_id: &str,
+         parent_execution_id: Option<&str>,
+     ) {
+-        if !self.inner.sessions.contains_key(session_id) {
++        if let Some(entry) = self.inner.sessions.get(session_id) {
++            if !entry.active {
++                return;
++            }
++        } else {
+             let root = self.inner.root.clone();
+             self.ensure_session(session_id, None, Some(&root));
+         }
+@@ -241,19 +310,37 @@ impl WorkspaceCoordinator {
+             return Some(owner.clone());
+         }
+         if let Some(parent) = parent_execution_id {
+-            if let Some(owner) = self.inner.execution_owner.get(parent) {
+-                let session_id = owner.clone();
+-                drop(owner);
+-                self.register_execution(&session_id, execution_id, Some(parent));
+-                return Some(session_id);
+-            }
+-            if self.inner.sessions.contains_key(parent) {
+-                let session_id = parent.to_string();
+-                self.register_execution(&session_id, execution_id, Some(parent));
+-                return Some(session_id);
++            if parent != execution_id {
++                if let Some(owner) = self.inner.execution_owner.get(parent) {
++                    let session_id = owner.clone();
++                    drop(owner);
++                    if self
++                        .inner
++                        .sessions
++                        .get(&session_id)
++                        .is_some_and(|entry| entry.active)
++                    {
++                        self.register_execution(&session_id, execution_id, Some(parent));
++                        return Some(session_id);
++                    }
++                }
++                if let Some(entry) = self.inner.sessions.get(parent) {
++                    let active = entry.active;
++                    drop(entry);
++                    if active {
++                        let session_id = parent.to_string();
++                        self.register_execution(&session_id, execution_id, Some(parent));
++                        return Some(session_id);
++                    }
++                }
+             }
+         }
+-        if self.inner.sessions.contains_key(execution_id) {
++        if self
++            .inner
++            .sessions
++            .get(execution_id)
++            .is_some_and(|entry| entry.active)
++        {
+             self.register_execution(execution_id, execution_id, None);
+             return Some(execution_id.to_string());
+         }
+@@ -320,7 +407,7 @@ impl WorkspaceCoordinator {
+     /// execution finishes or is cancelled.
+     pub fn clear_execution(&self, execution_id: &str) {
+         self.inner.observations.remove(execution_id);
+-        self.inner.execution_owner.remove(execution_id);
++        let owner = self.inner.execution_owner.remove(execution_id);
+         for mut entry in self.inner.sessions.iter_mut() {
+             entry.info.executions.retain(|id| id != execution_id);
+         }
+@@ -329,6 +416,18 @@ impl WorkspaceCoordinator {
+             .lock()
+             .unwrap_or_else(|p| p.into_inner())
+             .retain(|key| !key.starts_with(&format!("{execution_id}|")));
++        if let Some((_, owner)) = owner {
++            let remove_implicit = self
++                .inner
++                .sessions
++                .get(&owner)
++                .is_some_and(|entry| entry.implicit && entry.info.executions.is_empty());
++            if remove_implicit {
++                self.inner.sessions.remove(&owner);
++                self.inner.execution_owner.remove(&owner);
++                self.remove_session_lease(&owner);
++            }
++        }
+     }
+ 
+     /// Active and recently known sessions, including sessions announced by
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
+index 816ec97..495f268 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace/worktree.rs
+@@ -53,7 +53,11 @@ pub struct WorktreeDiffSummary {
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+ #[serde(tag = "outcome", rename_all = "snake_case")]
+ pub enum WorktreePromoteOutcome {
+-    Applied { files: usize, patch_bytes: usize },
++    Applied {
++        files: usize,
++        patch_bytes: usize,
++        promoted_tree: String,
++    },
+     NothingToApply,
+ }
+ 
+@@ -215,6 +219,7 @@ pub fn create_session_worktree(
+         source_workspace: source.to_string_lossy().into_owned(),
+         worktree_path: Some(canonical_target.to_string_lossy().into_owned()),
+         baseline_commit: Some(baseline),
++        promoted_tree: None,
+         created_at,
+     })
+ }
+@@ -291,8 +296,9 @@ pub fn worktree_diff_patch(binding: &SessionWorkspaceBinding) -> Result<String,
+         )));
+     }
+     let baseline = binding
+-        .baseline_commit
++        .promoted_tree
+         .clone()
++        .or_else(|| binding.baseline_commit.clone())
+         .unwrap_or_else(|| "HEAD".to_string());
+     let temp_index =
+         std::env::temp_dir().join(format!("wf-worktree-index-{}", wf_common::generate_id()));
+@@ -354,15 +360,12 @@ pub fn worktree_status(
+         ));
+     };
+     let worktree = PathBuf::from(worktree_path);
+-    let status = git_output(&worktree, &["status", "--porcelain"])?;
+-    let files = status
+-        .lines()
+-        .filter(|line| line.len() >= 4)
+-        .map(|line| WorktreeFileStatus {
+-            status: line[..2].trim().to_string(),
+-            path: line[3..].trim().to_string(),
+-        })
+-        .collect::<Vec<_>>();
++    let baseline = binding
++        .promoted_tree
++        .clone()
++        .or_else(|| binding.baseline_commit.clone())
++        .unwrap_or_else(|| "HEAD".to_string());
++    let files = worktree_changed_files(&worktree, &baseline)?;
+     let unpromoted_commits = match binding.baseline_commit.as_deref() {
+         Some(baseline) => git_output(
+             &worktree,
+@@ -384,6 +387,64 @@ pub fn worktree_status(
+     })
+ }
+ 
++fn worktree_changed_files(
++    worktree: &Path,
++    baseline: &str,
++) -> Result<Vec<WorktreeFileStatus>, WorktreeError> {
++    let temp_index =
++        std::env::temp_dir().join(format!("wf-worktree-status-{}", wf_common::generate_id()));
++    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
++        Command::new("git")
++            .arg("-C")
++            .arg(worktree)
++            .env("GIT_INDEX_FILE", &temp_index)
++            .arg("-c")
++            .arg("core.quotepath=false")
++            .args(args)
++            .output()
++            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
++    };
++    let result = (|| -> Result<Vec<WorktreeFileStatus>, WorktreeError> {
++        let read_tree = run_git(&["read-tree", baseline])?;
++        if !read_tree.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: format!("git read-tree {baseline}"),
++                message: String::from_utf8_lossy(&read_tree.stderr)
++                    .trim()
++                    .to_string(),
++            });
++        }
++        let add = run_git(&["add", "-A"])?;
++        if !add.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git add -A".to_string(),
++                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
++            });
++        }
++        let diff = run_git(&["diff", "--cached", "--name-status", baseline])?;
++        if !diff.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git diff --cached --name-status".to_string(),
++                message: String::from_utf8_lossy(&diff.stderr)
++                    .trim()
++                    .to_string(),
++            });
++        }
++        let files = String::from_utf8_lossy(&diff.stdout)
++            .lines()
++            .filter_map(|line| {
++                let mut parts = line.split('\t');
++                let status = parts.next()?.chars().next()?.to_string();
++                let path = parts.last()?.trim().to_string();
++                Some(WorktreeFileStatus { status, path })
++            })
++            .collect();
++        Ok(files)
++    })();
++    let _ = std::fs::remove_file(&temp_index);
++    result
++}
++
+ /// Apply the worktree patch to `target_workspace` using `git apply`. Refuses
+ /// to merge automatically when the target changed; callers surface the error.
+ pub fn promote_worktree_patch(
+@@ -405,9 +466,66 @@ pub fn promote_worktree_patch(
+         patch.as_bytes(),
+     )?;
+     git_output_with_stdin(&target, &["apply", "--binary", "-"], patch.as_bytes())?;
++    let worktree = PathBuf::from(
++        binding
++            .worktree_path
++            .as_deref()
++            .ok_or_else(|| WorktreeError::InvalidPath("session has no worktree path".to_string()))?,
++    );
++    let tree_base = binding
++        .promoted_tree
++        .clone()
++        .or_else(|| binding.baseline_commit.clone())
++        .unwrap_or_else(|| "HEAD".to_string());
++    let promoted_tree = worktree_content_tree(&worktree, &tree_base)?;
+ 
+     Ok(WorktreePromoteOutcome::Applied {
+         files,
+         patch_bytes: patch.len(),
++        promoted_tree,
+     })
+ }
++
++/// Write the current worktree content (working tree with ignore rules) into a
++/// temporary index on top of `base_tree` and return the resulting tree id.
++fn worktree_content_tree(worktree: &Path, base_tree: &str) -> Result<String, WorktreeError> {
++    let temp_index =
++        std::env::temp_dir().join(format!("wf-worktree-tree-{}", wf_common::generate_id()));
++    let run_git = |args: &[&str]| -> Result<std::process::Output, WorktreeError> {
++        Command::new("git")
++            .arg("-C")
++            .arg(worktree)
++            .env("GIT_INDEX_FILE", &temp_index)
++            .args(args)
++            .output()
++            .map_err(|err| WorktreeError::Io(format!("cannot run git: {err}")))
++    };
++    let result = (|| -> Result<String, WorktreeError> {
++        let read_tree = run_git(&["read-tree", base_tree])?;
++        if !read_tree.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: format!("git read-tree {base_tree}"),
++                message: String::from_utf8_lossy(&read_tree.stderr)
++                    .trim()
++                    .to_string(),
++            });
++        }
++        let add = run_git(&["add", "-A"])?;
++        if !add.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git add -A".to_string(),
++                message: String::from_utf8_lossy(&add.stderr).trim().to_string(),
++            });
++        }
++        let write = run_git(&["write-tree"])?;
++        if !write.status.success() {
++            return Err(WorktreeError::CommandFailed {
++                command: "git write-tree".to_string(),
++                message: String::from_utf8_lossy(&write.stderr).trim().to_string(),
++            });
++        }
++        Ok(String::from_utf8_lossy(&write.stdout).trim().to_string())
++    })();
++    let _ = std::fs::remove_file(&temp_index);
++    result
++}
+diff --git a/crates/infra/checkpoint/wf-checkpoint/src/workspace_manager.rs b/crates/infra/checkpoint/wf-checkpoint/src/workspace_manager.rs
+new file mode 100644
+index 0000000..63368b4
+--- /dev/null
++++ b/crates/infra/checkpoint/wf-checkpoint/src/workspace_manager.rs
+@@ -0,0 +1,35 @@
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, OnceLock};
++
++use checkpoint_file::file::FileCheckpointManager;
++
++fn managers() -> &'static Mutex<HashMap<PathBuf, FileCheckpointManager>> {
++    static MANAGERS: OnceLock<Mutex<HashMap<PathBuf, FileCheckpointManager>>> = OnceLock::new();
++    MANAGERS.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++/// Register the checkpoint manager that owns an effective workspace root.
++/// The primary workspace and any independently opened worktree managers are
++/// registered so engine crates without an application context can resolve
++/// the manager for a file scope workdir.
++pub fn register_workspace_checkpoint_manager(root: &Path, manager: FileCheckpointManager) {
++    let normalized = crate::normalize_workspace_root(root);
++    let mut guard = managers().lock().unwrap_or_else(|p| p.into_inner());
++    guard.insert(normalized, manager);
++}
++
++/// Resolve the registered checkpoint manager whose root is `path` or the
++/// longest registered ancestor of `path`.
++pub fn lookup_workspace_checkpoint_manager(path: &Path) -> Option<FileCheckpointManager> {
++    let normalized = crate::normalize_workspace_root(path);
++    let guard = managers().lock().unwrap_or_else(|p| p.into_inner());
++    if let Some(exact) = guard.get(&normalized) {
++        return Some(exact.clone());
++    }
++    guard
++        .iter()
++        .filter(|(root, _)| normalized.starts_with(root))
++        .max_by_key(|(root, _)| root.as_os_str().len())
++        .map(|(_, manager)| manager.clone())
++}
+diff --git a/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs b/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
+index f084ee0..731a31f 100644
+--- a/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
++++ b/crates/infra/checkpoint/wf-checkpoint/tests/workspace_collaboration.rs
+@@ -135,10 +135,12 @@ fn same_session_child_writes_and_full_vs_partial_reads() {
+     std::fs::write(&path, "v2").unwrap();
+     coord.record_write("child-exec", &path, &sha256_hex(b"v2"), "edit_file");
+     let outcome = coord.preflight_write("root-exec", &path, None, "edit_file", None, false);
+-    assert!(
+-        outcome.notices.is_empty(),
+-        "same scheduling domain must not warn"
++    assert_eq!(
++        outcome.notices.len(),
++        1,
++        "same scheduling domain still warns when the caller's baseline is stale"
+     );
++    assert_eq!(outcome.notices[0].kind, FileConflictKind::BaselineChanged);
+ 
+     // External modification after the session observed the file.
+     std::thread::sleep(Duration::from_millis(3));
+@@ -157,6 +159,42 @@ fn same_session_child_writes_and_full_vs_partial_reads() {
+     assert!(none.notices.is_empty());
+ }
+ 
++#[test]
++fn session_registration_is_idempotent_and_cleans_implicit_sessions() {
++    let dir = tempfile::tempdir().unwrap();
++    let root = dir.path();
++    let coord = coordinator(root, FileConflictMode::Notify);
++    coord.register_session(
++        "s1",
++        Some("Session One".to_string()),
++        Some(root),
++        SessionWorkspaceMode::Shared,
++        None,
++    );
++    coord.register_execution("s1", "exec-1", None);
++    coord.register_session("s1", None, Some(root), SessionWorkspaceMode::Shared, None);
++    let info = coord
++        .list_sessions()
++        .into_iter()
++        .find(|s| s.session_id == "s1")
++        .unwrap();
++    assert_eq!(info.title.as_deref(), Some("Session One"));
++    assert!(info.executions.contains(&"exec-1".to_string()));
++
++    let implicit = coord
++        .register_execution_fallback("adhoc-exec", None)
++        .unwrap();
++    assert!(coord
++        .list_sessions()
++        .iter()
++        .any(|session| session.session_id == implicit));
++    coord.clear_execution("adhoc-exec");
++    assert!(!coord
++        .list_sessions()
++        .iter()
++        .any(|session| session.session_id == implicit));
++}
++
+ #[test]
+ fn observation_ledger_records_full_read_metadata() {
+     let dir = tempfile::tempdir().unwrap();
+@@ -312,6 +350,33 @@ async fn async_lock_wait_cancellation_removes_waiter() {
+     drop(held);
+ }
+ 
++#[test]
++fn lock_owner_isolates_parallel_calls_in_same_execution() {
++    let dir = tempfile::tempdir().unwrap();
++    let root = dir.path();
++    let coord = coordinator(root, FileConflictMode::Notify);
++    coord.register_session("s1", None, Some(root), SessionWorkspaceMode::Shared, None);
++    coord.register_execution("s1", "e1", None);
++    let held = coord
++        .acquire_resources_blocking(ResourceLockRequest::new(
++            "e1",
++            "s1",
++            vec!["build".into()],
++            "cargo build",
++            100,
++        ))
++        .unwrap();
++    let parallel = ResourceLockRequest::new("e1", "s1", vec!["build".into()], "cargo build", 30)
++        .with_lock_owner("e1:call-2");
++    let error = coord.acquire_resources_blocking(parallel).unwrap_err();
++    assert!(matches!(error, WorkspaceLockError::Busy { .. }));
++    let same_owner = ResourceLockRequest::new("e1", "s1", vec!["build".into()], "cargo test", 100)
++        .with_lock_owner("e1");
++    let reentrant = coord.acquire_resources_blocking(same_owner).unwrap();
++    reentrant.finish();
++    held.finish();
++}
++
+ #[test]
+ fn cross_process_file_locks_exclude_independent_coordinators() {
+     let dir = tempfile::tempdir().unwrap();
+@@ -416,10 +481,17 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
+         other => panic!("dirty worktree should be retained: {other:?}"),
+     }
+ 
+-    match promote_worktree_patch(&binding, repo.path()).unwrap() {
+-        WorktreePromoteOutcome::Applied { files, .. } => assert_eq!(files, 2),
++    let promoted_tree = match promote_worktree_patch(&binding, repo.path()).unwrap() {
++        WorktreePromoteOutcome::Applied {
++            files,
++            promoted_tree,
++            ..
++        } => {
++            assert_eq!(files, 2);
++            promoted_tree
++        }
+         other => panic!("unexpected promote outcome: {other:?}"),
+-    }
++    };
+     assert_eq!(
+         std::fs::read_to_string(repo.path().join("main.txt")).unwrap(),
+         "changed\n"
+@@ -428,6 +500,28 @@ fn worktree_lifecycle_status_diff_promote_and_cleanup() {
+         std::fs::read_to_string(repo.path().join("added.txt")).unwrap(),
+         "new file\n"
+     );
++    let mut updated = binding.clone();
++    updated.promoted_tree = Some(promoted_tree);
++    assert!(worktree_status(&updated).unwrap().files.is_empty());
++    std::fs::write(worktree.join("main.txt"), "changed twice\n").unwrap();
++    let incremental = worktree_diff_patch(&updated).unwrap();
++    assert!(incremental.contains("changed twice"));
++    assert_eq!(worktree_status(&updated).unwrap().files.len(), 1);
++    match promote_worktree_patch(&updated, repo.path()).unwrap() {
++        WorktreePromoteOutcome::Applied {
++            files,
++            promoted_tree,
++            ..
++        } => {
++            assert_eq!(files, 1);
++            updated.promoted_tree = Some(promoted_tree);
++        }
++        other => panic!("unexpected incremental promote outcome: {other:?}"),
++    }
++    assert!(matches!(
++        promote_worktree_patch(&updated, repo.path()).unwrap(),
++        WorktreePromoteOutcome::NothingToApply
++    ));
+ 
+     let removed = cleanup_worktree(&binding, true).unwrap();
+     assert!(matches!(removed, WorktreeCleanupOutcome::Removed { .. }));
+diff --git a/docs/plan/workspace-collaboration-implementation-plan.md b/docs/plan/workspace-collaboration-implementation-plan.md
+new file mode 100644
+index 0000000..727c146
+--- /dev/null
++++ b/docs/plan/workspace-collaboration-implementation-plan.md
+@@ -0,0 +1,289 @@
++# 工作区协作实现修订方案
++
++> 定位：落实 `workspace-collaboration-design-revision.md`，并修复当前实现审查中发现的归属断链、静默覆盖、锁失效、隔离不完整与状态泄漏问题。本文对所有实现决策点给出最终结论，作为直接实施依据。
++
++## 一、总体原则与明确不做的事
++
++- 保持默认共享工作区；`notify` 仍是默认文件冲突模式，`require_ack` 由工作区配置显式开启。
++- 子 Agent 和 workflow 子执行始终属于所属会话调度域，不创建 worktree，不建立独立会话。
++- 文件冲突提示与命令资源锁独立于审批、沙箱、路径授权和文件作用域，均不构成安全边界。
++- 不增加跨进程文件编辑硬锁；文件编辑协作仍为建议性预检，`require_ack` 是检查后写入的门禁，不承诺原子性。
++- 不自动合并、自动回滚、自动同步分支，也不在提升时自动改源工作区分支。
++- 工作区级协作开关关闭时，不创建协调器、不做文件预检、不自动加命令锁；显式声明 `lock_resources` 返回明确错误；新建 worktree 会话被拒绝。
++- 本轮不实现会话级冲突模式覆盖，冲突模式仅取工作区配置；后续如需要再扩展会话覆盖。
++
++## 二、执行归属、会话与生命周期
++
++### 2.1 唯一的工作区执行上下文
++
++最终决策：新增统一的执行工作区上下文，在 API/runtime 创建 Agent 循环或 workflow 执行时解析完成，并沿执行链传递，不再由工具在执行过程中猜测主工作区或检查点工作区。
++
++上下文包含：有效工作区根、协调器、文件检查点管理器、解析后的文件作用域、所属会话 ID、当前执行 ID、命令锁归属标识。
++
++解析顺序固定为：
++
++1. 显式注入的执行上下文；
++2. 会话绑定的有效工作区（worktree 会话取工作树根，共享会话取主工作区根）；
++3. 文件作用域 `workdir` 在进程协调器注册表中的最长前缀祖先匹配；
++4. 均无时按无协作处理，不创建协调器。
++
++会话删除或禁止协作时，不向工具注入协调器。
++
++### 2.2 执行归属登记与父子关系
++
++最终决策：执行登记由引擎生命周期入口负责，不以工具首次调用时的兜底登记作为主路径。
++
++- Agent 循环、workflow 节点、子 Agent、workflow 子执行在启动时显式登记所属会话与执行 ID；子执行继承父执行的所属会话，workflow 子执行沿执行层级向上解析到所属会话，不限制一跳。
++- 将当前以 `parent_link.execution_id` 同时表达“当前执行作为派发父节点”和“当前执行的父执行”的混合语义拆开：派发工具只看当前执行身份，执行归属登记使用真实父子关系/所属会话上下文。
++- 工具层兜底登记只保留给无引擎上下文的 API 临时工具调用：调用方显式传会话 ID 时归入该会话；未传时创建临时隐式会话，并在调用结束后立即清理，不进入长期会话列表。
++- 子 Agent 后台执行、取消、被回收时同样执行清理；不得因执行结束较晚而重新激活已注销会话。
++
++### 2.3 执行与会话结束时必须清理的内容
++
++最终决策：每个执行通过生命周期守卫在正常结束、失败、取消、子 Agent 回收时执行一次幂等清理：
++
++- 删除该执行的观察基线快照与当前观察账本；
++- 删除该执行的所有权映射；
++- 从所属会话的执行列表中移除该执行；
++- 清空该执行的冲突去重记录；
++- 释放该执行仍持有的前台锁；后台锁由后台会话生命周期单独释放。
++
++会话注销时先取消该会话的活动执行，再标记非活跃、删除租约文件、清空该会话的执行归属映射；正在收尾的执行清理不得重新创建该会话。
++
++### 2.4 会话登记的幂等性
++
++最终决策：会话登记为幂等合并，不覆盖已有标题、执行列表和 worktree 绑定。标题、绑定分别走显式更新接口。
++
++- 心跳只更新已激活会话；已注销会话不因迟到的心跳或执行操作重新激活。
++- 会话注销后，其执行归属立即解除；后续工具调用不会把执行重新挂回已注销会话。
++
++### 2.5 状态上界与回收
++
++最终决策：为进程内长期累积的状态设定明确上界：
++
++- 观察账本按执行清理，不设全局保留；运行中的长任务执行期间保留。
++- 最后写入者表最多 2048 条，超出时按时间淘汰最旧条目；执行结束后条目可保留用于来源提示，但会话 ID 在写入时已固化。
++- 非活跃本地会话保留最近 1 小时或最多 256 条，超出时淘汰最久未见的非活跃会话；活跃会话永不淘汰。
++- 最近冲突保留 256 条，最近变更保留 512 条，沿用现有上界。
++- 跨进程租约继续按 TTL 四倍时间回收；本地会话活跃状态只由显式注册/注销决定。
++- 文件路径修改锁表的空闲条目在无引用后清理，避免长期进程中按路径无限增长。
++
++### 2.6 人工变更 watcher 租约
++
++最终决策：人工变更 watcher 的进程间单实例租约只覆盖主工作区，worktree 会话的独立检查点管理器不启动 watcher。未取得租约的进程不立即永久放弃，而是按固定间隔重试获取；取得后启动 watcher，进程退出或崩溃释放 OS 文件锁后由其他进程接管。
++
++## 三、文件冲突感知
++
++### 3.1 冲突类型与同域语义
++
++最终决策：将“会话归属提示”和“基线过期检测”彻底分离：
++
++- `OtherSessionModified`、`InactiveSessionModified` 只在来源属于其他会话时产生；同一会话内父子执行不因“其他会话”提示。
++- `BaselineChanged` 只由“当前调用所依据的观察基线哈希与当前磁盘哈希不一致”触发，不受所属会话是否相同影响。父 Agent、子 Agent、同一 Agent 的并行工具调用只要各自依据的基线已过期，都必须提示。
++- `ExternalModified` 只在来源明确为人工、人工 watcher 或外部进程时产生。
++- 同一会话的其他写入可以在 `BaselineChanged` 上附带写入者信息作为参考，但类型保持 `BaselineChanged`，不得伪装成外部修改。
++
++### 3.2 调用级基线快照
++
++最终决策：在每次模型工具调用批次开始时，为批次内每个工具调用上下文复制一份当前执行的观察账本快照，作为该调用的判定基线。
++
++- 预检使用调用级基线快照，而不是实时读取可能已被同批其他调用更新的账本。
++- 工具写入成功后更新所属执行的共享观察账本，供下一批次使用。
++- 这样父 Agent 在子 Agent 修改后、或同一并行批次中先后写同一文件时，第二次写入仍能检测到基线变化。
++- `read_file` 仅在完整读取（无截断、非二进制、未超字符上限）后记录基线；截断读取不建立基线。
++- 写入、编辑、补丁、删除、重命名成功后按实际落盘内容哈希更新基线；删除路径记录为空哈希并标记不存在状态。
++
++### 3.3 文件变更入口与进程内串行
++
++最终决策：所有原生文件变更入口在读取当前内容、执行预检、修改文件的全过程持有进程内按路径串行锁：
++
++- `write_file`、`edit_file`、`apply_diff` 在进入读改写前取得单文件锁。
++- `apply_patch` 在预检前确定该补丁涉及的全部路径（源路径、重命名目标路径、删除路径），按规范化路径排序后依次加锁，再执行预检与落盘，避免预检与加锁之间的窗口和多文件锁顺序死锁。
++- 删除、重命名也必须对源路径和目标路径分别预检并记录写入。
++- 跨进程不做文件硬锁；保留并明确记录“预检到写入之间存在外部进程修改”的残余风险。
++
++### 3.4 预检判定规则
++
++最终决策：预检按以下固定顺序判定并合并结果：
++
++1. 解析有效会话与调用级基线快照；解析失败时 `notify` 降级告警并继续，`require_ack` 拒绝。
++2. 计算当前文件哈希；目标不存在按删除/新建语义处理，哈希计算失败按验证失败处理。
++3. 读取内存最后写入者与检查点按路径来源，选择时间较新且来源明确覆盖的一方；检查点读取失败同样按无法确认处理。
++4. 生成冲突：
++   - 基线存在且当前哈希不同：必须生成 `BaselineChanged`；若同时能归属到其他会话/外部来源，可优先给出对应归属类型，但同时保留基线哈希与观察时间。
++   - 其他会话写入且本调用基线未覆盖该写入：生成 `OtherSessionModified` 或 `InactiveSessionModified`。
++   - 明确人工/外部来源写入且晚于基线或无基线：生成 `ExternalModified`。
++   - 无写入来源但哈希与基线不同：生成 `BaselineChanged`。
++5. `notify` 返回提示并继续；`require_ack` 在存在任意冲突或验证失败时拒绝，除非调用方显式传 `force`。
++
++### 3.5 冲突记录、去重与事件
++
++- 去重键按执行、路径、冲突类型；同一执行对同一路径同类型只记录和广播一次，执行结束时清除去重键。
++- 冲突记录与事件只包含路径、类型、来源会话/执行/工具、时间、哈希与快照标识，不包含文件内容。
++- `force` 只影响当前调用，不改变会话或工作区的冲突模式，并正常产生冲突记录与事件。
++
++## 四、命令资源锁
++
++### 4.1 锁归属与重入
++
++最终决策：资源锁的互斥与重入依据从“执行 ID”改为“命令调用归属标识”。
++
++- 每个 shell 命令调用拥有唯一的锁归属标识，由执行 ID 与工具调用 ID（或生成的调用标识）组成；同一 Agent 的并行工具调用具有不同标识，因此同一资源的并行命令严格串行。
++- 只有同一锁归属标识的再次获取才按重入计数处理。
++- 同步嵌套调用（如代理工具内层调用）只有在显式传递父锁归属标识时才允许重入；后台 shell 持有的锁不能被同一执行的新命令重入，新命令必须等待。
++- 锁的持有者、等待者与事件仍保留会话 ID 与执行 ID 用于展示与归属，但拒绝和重入判定使用锁归属标识。
++
++### 4.2 等待队列与重入优先级
++
++最终决策：
++
++- 进程内等待按到达顺序排队；不同资源可并行。
++- 已持有某资源的同一锁归属标识再次获取该资源时，直接按重入处理，不受等待队列阻挡，也不进入队列。
++- 跨进程不实现公平队列，采用短轮询尝试；接受该限制并在文档中明确。
++- 等待期间取消优先于超时：取消后移除等待记录并输出取消事件；超时输出结构化资源忙错误，包含资源、等待时长与可获得的持有者信息。
++
++### 4.3 多资源获取、回滚与释放顺序
++
++- 资源名规范化、去重并按稳定顺序排序后获取。
++- 先检查进程内占用，再按排序顺序尝试 OS 文件锁；任一失败立即回滚已取得的 OS 锁，再进入等待；全部取得后一次更新进程内锁表并记录句柄。
++- 跨进程以 OS 文件锁为唯一事实来源；元数据只在持有锁后写入。
++- 锁释放时必须先在仍持有 OS 锁时清空元数据，再解锁并关闭句柄；禁止先解锁再截断，避免截断新持有者元数据。
++- 查询或超时展示外部持有者前，先探测能否取得锁；能取得则视为陈旧元数据并清空，不展示幽灵持有者。
++
++### 4.4 命令到资源的映射
++
++最终决策：沿用显式配置优先于自动映射、动态展开跳过、复用 shell 解析器的模型，并补充：
++
++- 默认规则保留构建、检查、测试映射。
++- 默认增加 `git` 资源规则，仅映射会修改工作区、索引或引用状态的子命令：`add`、`commit`、`restore`、`rm`、`mv`、`checkout`、`switch`、`reset`、`merge`、`rebase`、`cherry-pick`、`revert`、`am`、`apply`、`worktree`、`gc`、`prune`；`status`、`log`、`diff`、`show` 等只读命令不映射。
++- 自动映射仅在能解析到协调器且协作启用时生效；协调器缺失时自动映射跳过，不阻止普通命令。
++- 协调器存在但锁目录/锁文件不可创建或加锁出错时，自动映射与显式声明都失败关闭。
++- 显式 `lock_resources` 在协调器缺失或协作关闭时始终返回明确错误；显式资源覆盖自动映射。
++- 含变量展开、命令替换、进程替换或无法静态确定可执行文件的命令段不自动映射。
++
++### 4.5 shell 生命周期与锁顺序
++
++最终决策：命令执行顺序固定为：
++
++1. 审批与策略判定；
++2. 文件作用域检查；
++3. 获取检查点 shell 采样窗口；
++4. 获取命令资源锁；
++5. 启动命令；
++6. 命令结束后提交采样并释放锁。
++
++若第 4 步等待失败或取消，释放已获取的采样窗口且不启动命令，避免等待资源锁时阻塞其他 shell 采样。
++
++- 前台命令持锁直至进程组退出；超时终止过程完成后才释放。
++- 后台命令或转后台的命令将锁 guard 转移给后台任务，按“锁归属标识 + shell 会话 ID”登记，在命令完成、会话终止、会话被杀或会话被销毁清理时释放；同一会话释放只移除对应 guard，不误释放其他 guard。
++- 交互式 shell 的空闲期不持锁；`execute_in_session` 在其命令运行期间持锁，包含等待 timeout 或转后台等待的整个过程。
++- 若后台 spawn 成功但会话句柄获取失败，立即释放 guard 并终止已启动会话。
++
++### 4.6 锁元数据与敏感信息
++
++最终决策：锁文件、事件和查询结果只保存命令展示标签，不保存完整参数：
++
++- 展示标签只取命令首个可执行文件基名，长度上限 64 字符，不包含参数与环境变量赋值。
++- 所有锁事件、超时错误、持有者查询使用同一标签；不允许原始命令文本落盘或进入事件。
++- 协调目录与锁文件继续保持仅当前用户可读写的严格权限。
++
++### 4.7 结果新鲜度
++
++最终决策：
++
++- 工具精确写入由工具直接记录变更并携带执行 ID；检查点事件桥接不再把同一工具写入重复记录成第二次变更。
++- 检查点事件到达时，若同一路径在短去重窗口（固定 2 秒）内已有哈希一致的工具写入记录，跳过变更与纪元递增，且不覆盖更准确的写入者信息。
++- 检查点事件的来源可解析出执行 ID 时写入变更记录；仅人工、外部进程、无法归属来源的变更使用空执行 ID。
++- 脚本捕获的 shell 写入通过所属执行上下文映射到执行 ID，持锁命令自身的产物不得被报告为过期来源。
++- 锁结束收集持锁期间其他执行或外部来源的变更，最多 5 条文本摘要、全量结构化列表；只提示不重跑。
++- 变更纪元为进程内状态并结合检查点提交观察；跨进程写入在检查点提交前可能不可见，接受该延迟，不在本轮引入跨进程文件监视。
++
++## 五、可选会话工作树隔离
++
++### 5.1 有效工作区统一解析
++
++最终决策：worktree 会话的隔离通过第二节的统一执行工作区上下文保证：
++
++- worktree 会话的目录、文件作用域、路径授权、沙箱路径、检查点管理器、协调器根全部指向工作树路径。
++- 每个工作树根独立打开检查点管理器（独立数据库与对象存储、不共享主工作区存储、不启动人工 watcher），并挂到以工作树根为键的协调器。
++- Agent 宿主、workflow 宿主、只读工具轮次、ACP 宿主、文件工具和 shell 工具全部使用同一有效工作区解析入口，禁止在 worktree 会话中回退到主工作区的检查点管理器或协调器。
++- 子 Agent、workflow 子执行、并行工具调用继承所在会话的有效工作区，不改变工作区模式。
++
++### 5.2 工作树创建与绑定
++
++- 仅当源工作区为带有效 HEAD 的 Git 仓库时创建 detached worktree；管理根必须在源仓库之外。
++- 创建失败、基线解析失败直接返回错误，不静默回退共享工作区。
++- 会话记录持久化模式、源工作区、工作树路径、基线提交、创建时间，并新增已提升树标识字段用于增量提升。
++- 隔离会话禁止通过普通目录修改接口改回共享目录，也禁止指向其他会话的工作树。
++- CLI 与 Web 的 worktree 会话创建统一走会话工作区模式与 API 绑定流程，不再使用本地临时 worktree 逻辑冒充协作隔离。
++
++### 5.3 差异、增量提升与清理
++
++最终决策：
++
++- 工作树差异使用临时索引生成完整补丁，基线为“已提升树标识存在时取该树，否则取基线提交”，覆盖已跟踪修改、新增未跟踪文件、删除和二进制内容，不改动工作树真实索引。
++- 提升流程固定为：获取源工作区 `git` 资源锁 → 按排序获取目标路径的进程内文件修改锁 → 生成增量补丁为空则返回无可提升 → `git apply --check` 失败直接回报冲突 → 应用补丁 → 记录涉及路径为源工作区外部修改并发布工作区变更事件。
++- 提升成功后，把工作树当前内容树标识写入会话绑定的已提升树字段；后续差异与提升只覆盖该树之后的变化；不改动源工作区分支、不自动提交、不自动同步源分支到工作树。
++- 提升不弹主会话 `require_ack` 门禁；成功应用视为明确的外部修改事件；失败冲突原样上报，由用户处理。
++- 清理规则保持：工作树存在未提交改动或未提升提交时默认保留并报告原因，显式强制才移除；删除会话前必须先成功清理或由用户显式确认强制清理。
++
++## 六、外部 ACP Agent 接入
++
++最终决策：ACP 外部 Agent 的文件和命令操作属于所属会话执行，不再绕过协作机制：
++
++- ACP 宿主使用所属执行的有效工作区上下文、文件作用域、检查点管理器和协调器。
++- ACP 文件写入走与原生文件工具相同的预检、进程内路径锁、写入后基线更新和检查点通知；冲突模式与 `force` 语义由所属会话工作区配置决定。
++- ACP 终端命令在启动前按同一命令解析规则获取资源锁，锁归属为该终端调用的调用标识，终端结束、被杀或超时终止后释放。
++- ACP 自身无法传 `lock_resources` 时仅使用自动映射；协调器缺失跳过自动映射，协调器存在但锁不可用则向 ACP 客户端返回明确失败。
++
++## 七、事件、查询与界面
++
++### 7.1 工作区事件
++
++最终决策：
++
++- 工作区级事件（文件冲突、锁变化、会话变化、工作区变更）发布给该工作区所有活跃会话，由客户端按来源会话与事件类型过滤；不能只发给单个目标会话。
++- 无会话归属的外部变更也作为工作区事件发布；没有活跃会话时仍保留在工作区查询历史，并发布到工作区级路由目标，供按目录范围订阅的事件流接收。
++- 事件元数据包含工作区根、路径或资源、来源会话与执行、结构与摘要信息，不包含文件内容和完整命令参数。
++
++### 7.2 查询接口
++
++- 继续提供活跃/最近会话、锁持有与等待、最近冲突查询，以及工作树绑定、状态、提升与清理接口。
++- 查询结果与无头 JSON 输出使用同一数据结构；会话查询可包含非活跃标记，客户端默认展示活跃项。
++- 协调器不可用时查询接口返回明确错误，不返回伪空结果。
++
++### 7.3 TUI、Web 与 CLI
++
++最终决策：
++
++- Web 会话创建支持共享/worktree 选择（仅 Git 工作区可选），显示隔离徽标；消费冲突与锁事件提示；提供工作区总览查询展示会话、锁、冲突，并提供工作树差异查看、提升与清理入口。
++- TUI 会话创建支持隔离模式选择；状态栏/footer 显示等待与持有资源锁的资源名及持有者、显示隔离徽标；冲突提示进入消息流，锁忙以非阻塞方式展示，不再只处理超时事件。
++- 无头 CLI 提供工作区会话、锁、冲突查询命令并输出结构化 JSON；`--worktree` 统一走服务端会话工作区绑定。
++
++## 八、配置与失败语义汇总
++
++- `enabled=false`：关闭预检、自动锁、会话/执行登记与 worktree 创建；显式锁返回错误。
++- `file_conflict_mode=off`：不做预检和提示；`notify`：失败降级告警并写入；`require_ack`：冲突或无法验证均拒绝，显式 `force` 可覆盖。
++- 锁：显式声明在协调器缺失、协作关闭、锁目录不可创建、锁获取失败时拒绝执行；自动映射仅在无协调器时跳过，协调器存在但不可用同样拒绝。
++- 路径规范化失败：`notify` 降级告警继续；`require_ack` 和已声明资源锁拒绝。
++- 配置启动校验继续拒绝零 TTL、零锁超时、非法资源名、非法规则与无效 worktree 根。
++- worktree 创建、提升、清理失败均返回明确错误，不静默降级为共享工作区或自动合并。
++
++## 九、模块落点
++
++- `wf-types`：保持协作配置、冲突记录、锁状态与事件契约；补充幂等更新、已提升树等数据字段所需的类型扩展。
++- `wf-checkpoint`：协调器执行清理、会话幂等登记、状态上界、观察基线与同域基线判定、锁归属与重入、释放顺序、元数据标签、检查点事件去重、worktree 增量树与提升辅助。
++- `wf-tools`：工具上下文携带调用级基线快照与锁归属标识；文件工具统一加锁顺序与预检；shell 锁顺序与后台锁关联；ACP 宿主接入预检/记录/资源锁；协调器最长前缀解析。
++- `wf-agent` / `wf-workflow`：执行工作区上下文传递、真实父子归属登记、执行生命周期清理、并行工具调用独立锁归属、同步嵌套重入标识。
++- `wf-api`：会话/执行注册与注销、有效工作区解析、Agent/Workflow/ACP 宿主接线、worktree 绑定增量提升、事件广播目标、查询接口。
++- `wf-runtime`：启动装配有效工作区与协调器、watcher 租约重试接管、退出释放。
++- `wf-server` / `wf-client` / `web-app` / TUI / CLI：查询、事件展示、隔离与会话创建入口、工作树提升清理交互。
++
++## 十、实施顺序与验收
++
++1. **执行归属与生命周期**：统一执行工作区上下文；修正父子归属；全路径执行清理；会话幂等登记与状态上界。验收：父/子 Agent 与 workflow 子执行归属同一会话，执行结束后无残留观察、归属和去重记录；已注销会话不被复活；长期运行状态不超过上界。
++2. **文件冲突语义**：调用级基线快照、同域 `BaselineChanged`、补丁多路径加锁顺序、检查点来源降级。验收：父 Agent 覆盖子 Agent 修改会提示；同批并行写同一文件会提示；`notify` 与 `require_ack` 行为符合失败语义；截断读取不建立基线。
++3. **命令资源锁**：锁归属改造、重入绕过等待队列、释放顺序、元数据标签、git 规则、shell 锁顺序、后台锁关联、变更去重与新鲜度。验收：同 Agent 并行构建串行；同执行新命令不能重入后台锁；取消与超时无副作用；持有者元数据不被截断；锁文件与事件无参数泄密；命令自身产物不被误报过期。
++4. **worktree 有效工作区与提升**：Agent/Workflow/ACP 全部使用有效工作区；增量提升与已提升树持久化；`git` 资源规则与目标路径锁。验收：worktree 会话的检查点、作用域、协调器均在 worktree 根；主工作区在提升前不变；重复提升只包含新增变化；提升冲突可见且不自动合并；清理保留与强制语义正确。
++5. **ACP 与 watcher**：ACP 写入预检与终端锁；watcher 租约重试接管。验收：ACP 写入触发冲突提示并可被其他会话感知；ACP 构建命令与本地命令互斥；watcher 持有进程退出后其他进程接管且无双 watcher 重复提交。
++6. **交互闭环**：事件广播目标、查询接口、Web/TUI/CLI 入口与展示。验收：多会话均收到工作区事件并可过滤；无活跃会话时外部变更仍可从查询与工作区事件流获得；Web/TUI 可创建隔离会话并查看锁、冲突与工作树提升清理。

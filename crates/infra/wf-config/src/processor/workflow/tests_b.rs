@@ -456,6 +456,8 @@ fn test_available_tools_no_intersection_accepted() {
 fn test_available_tools_intersection_at_config_level() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,
@@ -485,6 +487,8 @@ fn test_available_tools_intersection_at_config_level() {
 fn test_static_contexts_must_be_objects() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,
@@ -506,6 +510,8 @@ fn test_static_contexts_must_be_objects() {
 fn test_static_contexts_valid_objects_accepted() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,

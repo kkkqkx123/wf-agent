@@ -166,6 +166,7 @@ fn encode_test_component(core_wat: &str) -> Vec<u8> {
 
 fn test_manifest(id: &str, wasm: wf_plugin_sdk::manifest::WasmConfig) -> PluginManifest {
     PluginManifest {
+        workspace_directories: Vec::new(),
         id: id.into(),
         version: "1.0.0".into(),
         name: None,

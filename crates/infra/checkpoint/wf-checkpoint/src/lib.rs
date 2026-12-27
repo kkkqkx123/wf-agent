@@ -96,6 +96,7 @@ mod scope_tests {
         let owned =
             |list: Option<Vec<&str>>| list.map(|v| v.into_iter().map(str::to_string).collect());
         ExecutionFileScope {
+            conflict_mode_overrides: None,
             enabled,
             read_prefixes: owned(read),
             write_prefixes: owned(write),
@@ -132,6 +133,7 @@ mod scope_tests {
     #[test]
     fn child_outside_parent_fails() {
         let parent = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec!["/repo".to_string()],
             write_prefixes: vec!["/repo/frontend".to_string()],
@@ -152,6 +154,7 @@ mod scope_tests {
     #[test]
     fn closed_channel_skips_projection() {
         let closed = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: false,
             read_prefixes: vec![],
             write_prefixes: vec![],

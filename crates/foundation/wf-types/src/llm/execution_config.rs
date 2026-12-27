@@ -21,4 +21,8 @@ pub struct LlmExecutionConfig {
     pub token_warning_threshold: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_limit: Option<u32>,
+    /// Optional strict `${variable}` template replacing the node input text
+    /// as the agent loop's user message. Every placeholder must resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_template: Option<String>,
 }

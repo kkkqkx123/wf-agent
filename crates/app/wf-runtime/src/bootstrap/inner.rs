@@ -936,6 +936,7 @@ impl Runtime {
             file_checkpoint_config,
             workspace_root,
             workspace_collaboration,
+            workspace_directories: config.workspace_directories.clone(),
             tool_approval: config.tool_approval.clone(),
             prompt_update: config.prompt_update.clone(),
             manual_change_service,

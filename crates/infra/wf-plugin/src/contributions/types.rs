@@ -87,6 +87,7 @@ pub enum ContributionType {
     /// Declarative structured rows for one UI slot (`ui-slot`). The host
     /// renders; plugins never gain a drawing callback.
     UiSlot,
+    WorkspaceDirectory,
 }
 
 impl ContributionType {
@@ -123,6 +124,7 @@ impl ContributionType {
             Self::ToolSummary => "tool-summary",
             Self::MarkdownTransformer => "markdown-transformer",
             Self::UiSlot => "ui-slot",
+            Self::WorkspaceDirectory => "workspace-directory",
         }
     }
 
@@ -159,6 +161,7 @@ impl ContributionType {
             Self::ToolSummary,
             Self::MarkdownTransformer,
             Self::UiSlot,
+            Self::WorkspaceDirectory,
         ]
     }
 }

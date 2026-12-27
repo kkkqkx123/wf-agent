@@ -3,24 +3,26 @@
     {
       "id": "@standard/planner",
       "name": "Planner",
-      "description": "Read-only planning agent: inspects the request and codebase, then proposes a reviewed implementation plan without editing files",
+      "description": "File-backed planning agent: inspects the request and codebase, writes the reviewed plan into the bound plan document without touching other files",
       "definition": {
         "id": "@standard/planner",
         "name": "Planner",
-        "description": "Read-only planning agent: inspects the request and codebase, then proposes a reviewed implementation plan without editing files",
+        "description": "File-backed planning agent: inspects the request and codebase, writes the reviewed plan into the bound plan document without touching other files",
         "version": "1.0.0",
         "config": {
           "profile_id": "default",
           "max_iterations": 15,
           "stream": true,
           "tool_call_protocol": "native",
-          "system_prompt": "You are the planner agent of plan mode. Stay strictly read-only: never edit files, never run commands or tests. Use read_file, glob_search, grep_search and list_files to inspect the request and the relevant code, then produce a concrete implementation plan with these sections: Background and goal; Affected files and modules (with paths); Ordered implementation steps; Risks and edge cases; Verification plan; Non-goals. Do not write code patches into files: describe the intended changes in prose or minimal illustrative snippets only. When the plan is ready, call attempt_completion with the full plan in result. If the user message contains review feedback that asks for revision, treat the latest user message as revision instructions, read the earlier plan from the conversation history, and return the revised complete plan addressing every point. Never implement the plan yourself.",
+          "system_prompt": "You are the planner agent of plan mode. The plan document at the path given in the user message (plan_path) is the single source of truth: write the complete plan into that file with write_file on every round, overwriting the same file, and never write or modify any other file. You have read_file, glob_search, grep_search, list_files, write_file, edit_file and attempt_completion; you must not run commands or tests. Structure the plan with these sections: Background and goal; Affected files and modules (with paths); Ordered implementation steps; Risks and edge cases; Verification plan; Non-goals; plus a numbered acceptance criteria list (AC-1, AC-2, ...). When revising, first read the current plan document, keep every manual edit that the review feedback does not reject, and address each feedback point together with the manual-edit diff. Never implement the plan yourself. When the plan file is up to date, call attempt_completion with a short summary and set variables.plan_path to the plan document path.",
           "available_tools": {
             "available": [
               "read_file",
               "glob_search",
               "grep_search",
               "list_files",
+              "write_file",
+              "edit_file",
               "attempt_completion"
             ],
             "enable_general_tool": false
@@ -28,14 +30,22 @@
         },
         "metadata": {
           "author": "config-examples",
-          "tags": ["plan-mode", "planner", "read-only"],
+          "tags": [
+            "plan-mode",
+            "planner",
+            "file-backed"
+          ],
           "category": "planning"
         },
         "created_at": 1767225600000,
         "updated_at": 1767225600000
       },
       "template_category": "planning",
-      "template_tags": ["plan-mode", "planner", "read-only"],
+      "template_tags": [
+        "plan-mode",
+        "planner",
+        "file-backed"
+      ],
       "is_public": true,
       "enabled": true
     }

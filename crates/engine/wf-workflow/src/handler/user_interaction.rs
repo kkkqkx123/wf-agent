@@ -127,10 +127,7 @@ impl UserInteractionHandler {
             })
             .unwrap_or_default();
 
-        let timeout_ms = config
-            .get("timeout")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(30000);
+        let timeout_ms = optional_timeout_ms(&config, &ctx.node_id)?;
 
         let user_response_var = interaction_keys::RESPONSE_VAR;
 
@@ -143,29 +140,34 @@ impl UserInteractionHandler {
             Some(value) => (Some(value), None, true),
             None => {
                 // 2. Async path: register the interaction, publish the
-                // request and wait for an external response.
+                // request and wait for an external response. Without an
+                // explicit timeout the wait has no wall-clock bound and
+                // ends only on a response or an explicit cancellation.
                 let (interaction_id, rx) = register_interaction();
 
+                let mut request_metadata = HashMap::from([
+                    (
+                        "interaction_id".to_string(),
+                        Value::String(interaction_id.clone()),
+                    ),
+                    ("prompt".to_string(), Value::String(prompt.clone())),
+                    ("node_id".to_string(), Value::String(ctx.node_id.clone())),
+                    (
+                        "operation".to_string(),
+                        Value::String(operation_name(&config)),
+                    ),
+                ]);
+                if let Some(timeout_ms) = timeout_ms {
+                    request_metadata.insert(
+                        "timeout".to_string(),
+                        Value::Number(serde_json::Number::from(timeout_ms)),
+                    );
+                }
                 emit_interaction_event(
                     ctx.event_bus.as_deref(),
                     EventType::FollowupQuestionRequested,
                     ctx,
-                    HashMap::from([
-                        (
-                            "interaction_id".to_string(),
-                            Value::String(interaction_id.clone()),
-                        ),
-                        ("prompt".to_string(), Value::String(prompt.clone())),
-                        (
-                            "timeout".to_string(),
-                            Value::Number(serde_json::Number::from(timeout_ms)),
-                        ),
-                        ("node_id".to_string(), Value::String(ctx.node_id.clone())),
-                        (
-                            "operation".to_string(),
-                            Value::String(operation_name(&config)),
-                        ),
-                    ]),
+                    request_metadata,
                 );
 
                 ctx.set_internal_variable(interaction_keys::WAITING_VAR, Value::Bool(true));
@@ -185,7 +187,21 @@ impl UserInteractionHandler {
                     ]),
                 );
 
-                let wait_result = tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await;
+                enum WaitFailure {
+                    TimedOut(u64),
+                    Cancelled,
+                }
+                let wait_outcome: Result<Value, WaitFailure> = match timeout_ms {
+                    Some(ms) => match tokio::time::timeout(Duration::from_millis(ms), rx).await {
+                        Ok(Ok(value)) => Ok(value),
+                        Ok(Err(_)) => Err(WaitFailure::Cancelled),
+                        Err(_) => Err(WaitFailure::TimedOut(ms)),
+                    },
+                    None => match rx.await {
+                        Ok(value) => Ok(value),
+                        Err(_) => Err(WaitFailure::Cancelled),
+                    },
+                };
 
                 ctx.variables.remove(interaction_keys::WAITING_VAR);
                 emit_interaction_event(
@@ -204,8 +220,8 @@ impl UserInteractionHandler {
                     ]),
                 );
 
-                match wait_result {
-                    Ok(Ok(value)) => {
+                match wait_outcome {
+                    Ok(value) => {
                         emit_interaction_event(
                             ctx.event_bus.as_deref(),
                             EventType::FollowupQuestionResponded,
@@ -218,17 +234,18 @@ impl UserInteractionHandler {
                         ctx.set_internal_variable(user_response_var.to_string(), value.clone());
                         (Some(value), Some(interaction_id), true)
                     }
-                    Ok(Err(_)) | Err(_) => {
-                        let (reason, category) = if wait_result.is_err() {
-                            (
+                    Err(failure) => {
+                        let (reason, category, detail) = match failure {
+                            WaitFailure::TimedOut(ms) => (
                                 "timeout",
                                 wf_types::workflow::error_branch::NodeErrorCategory::TransportTimeout,
-                            )
-                        } else {
-                            (
+                                format!("User interaction timeout after {ms}ms"),
+                            ),
+                            WaitFailure::Cancelled => (
                                 "cancelled",
                                 wf_types::workflow::error_branch::NodeErrorCategory::CancelledInterrupted,
-                            )
+                                "User interaction cancelled".to_string(),
+                            ),
                         };
                         emit_interaction_event(
                             ctx.event_bus.as_deref(),
@@ -248,7 +265,7 @@ impl UserInteractionHandler {
                         return Err(WorkflowError::NodeFailure {
                             node_id: ctx.node_id.clone(),
                             category,
-                            detail: format!("User interaction {reason} after {timeout_ms}ms"),
+                            detail,
                             failure_source:
                                 wf_types::workflow::error_branch::NodeFailureSource::Handler,
                         });
@@ -298,6 +315,25 @@ impl UserInteractionHandler {
             next_node_ids: Vec::new(),
             metadata,
         })
+    }
+}
+
+/// Parse the optional interaction timeout. Absent means the wait has no
+/// wall-clock bound; an explicit value must be a positive millisecond count
+/// (`0` is rejected instead of being ambiguous between immediate and
+/// unlimited).
+fn optional_timeout_ms(config: &Value, node_id: &str) -> WorkflowResult<Option<u64>> {
+    match config.get("timeout_ms") {
+        None => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(0) | None => Err(WorkflowError::ConfigError {
+                node_id: node_id.to_string(),
+                field: "timeout_ms".to_string(),
+                detail: "must be a positive millisecond count when set; omit it for an unbounded wait"
+                    .to_string(),
+            }),
+            Some(ms) => Ok(Some(ms)),
+        },
     }
 }
 
@@ -474,7 +510,7 @@ mod tests {
                     "USER_INTERACTION",
                     serde_json::json!({
                         "prompt": "enter value",
-                        "timeout": 5000,
+                        "timeout_ms": 5000,
                         "operation_type": "update_variables",
                         "variables": [
                             {"variable_name": "user_choice", "expression": "{{input}}"}
@@ -583,7 +619,7 @@ mod tests {
                     "USER_INTERACTION",
                     serde_json::json!({
                         "prompt": "never answered",
-                        "timeout": 50,
+                        "timeout_ms": 50,
                     }),
                 ),
                 node("end", "END", Value::Null),
@@ -683,7 +719,7 @@ mod tests {
                     "USER_INTERACTION",
                     serde_json::json!({
                         "prompt": "never answered",
-                        "timeout": 800,
+                        "timeout_ms": 800,
                     }),
                 ),
                 node("end", "END", Value::Null),
@@ -788,7 +824,7 @@ mod tests {
         )
         .with_node_config(serde_json::json!({
             "prompt": "enter value",
-            "timeout": 5000,
+            "timeout_ms": 5000,
             "operation_type": "update_variables",
             "variables": [{"variable_name": "user_choice", "expression": "{{input}}"}]
         }));
@@ -824,7 +860,7 @@ mod tests {
         )
         .with_node_config(serde_json::json!({
             "prompt": "async value",
-            "timeout": 5000,
+            "timeout_ms": 5000,
             "operation_type": "update_variables",
             "variables": [{"variable_name": "user_choice", "expression": "{{input}}"}]
         }));
@@ -883,7 +919,7 @@ mod tests {
         );
         let config = serde_json::json!({
             "prompt": "enter value",
-            "timeout": 5000,
+            "timeout_ms": 5000,
             "operation_type": "update_variables",
             "variables": [{"variable_name": "user_choice", "expression": "{{input}}"}]
         });
@@ -914,7 +950,7 @@ mod tests {
         )
         .with_node_config(serde_json::json!({
             "prompt": "enter value",
-            "timeout": 50,
+            "timeout_ms": 50,
             "operation_type": "update_variables",
             "variables": [{"variable_name": "user_choice", "expression": "{{input}}"}]
         }));

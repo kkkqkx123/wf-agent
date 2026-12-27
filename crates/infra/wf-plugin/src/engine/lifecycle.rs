@@ -156,6 +156,17 @@ impl PluginEngine {
             return Err(e);
         }
 
+        // Manifest-declared directory policies: priority conflict or
+        // missing filesystem permission fails activation loudly.
+        if let Err(e) = self.sync_manifest_workspace_directories(plugin_id) {
+            self.registry.set_error(plugin_id, e.to_string());
+            self.publish(PluginEvent::Error {
+                plugin_id: plugin_id.to_owned(),
+                error: e.to_string(),
+            });
+            return Err(e);
+        }
+
         // Manifest-declared integration backends validate exactly like
         // programmatic ones; a conflict or an invalid descriptor fails
         // activation instead of silently running without the backend.
@@ -506,6 +517,7 @@ mod tests {
 
     fn inline_manifest(permissions: Vec<PluginPermission>) -> PluginManifest {
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: "inline".into(),
             version: "1.0.0".into(),
             name: None,

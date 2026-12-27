@@ -42,6 +42,7 @@ impl ResourceAssemblerAdapter {
     pub fn new(inner: Arc<dyn ResourceAssembler>, config: Value) -> Self {
         let meta = inner.metadata();
         let manifest = PluginManifest {
+            workspace_directories: Vec::new(),
             id: meta.id.clone(),
             version: meta.version,
             name: Some(meta.name),

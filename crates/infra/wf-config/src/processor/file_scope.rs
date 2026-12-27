@@ -78,6 +78,7 @@ mod tests {
             list.map(|items| items.into_iter().map(str::to_string).collect())
         };
         ExecutionFileScope {
+            conflict_mode_overrides: None,
             enabled,
             read_prefixes: owned(read),
             write_prefixes: owned(write),
@@ -197,6 +198,7 @@ mod tests {
     #[test]
     fn expanded_out_of_bounds_checkpoint_fails() {
         let expanded = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec!["/repo".to_string()],
             write_prefixes: vec!["/repo/app".to_string()],

@@ -519,6 +519,7 @@ mod tests {
 
     fn native_manifest() -> wf_plugin::PluginManifest {
         wf_plugin::PluginManifest {
+            workspace_directories: Vec::new(),
             id: "p1".into(),
             version: "1.0.0".into(),
             name: None,

@@ -856,6 +856,7 @@ mod tests {
 
     fn host_for(root: &Path) -> ToolAcpHost {
         let scope = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![root.display().to_string()],
             write_prefixes: vec![root.display().to_string()],
@@ -916,6 +917,7 @@ mod tests {
             std::env::temp_dir().join(format!("wf-acp-closed-outside-{}.txt", std::process::id()));
         std::fs::write(&outside, "secret").expect("write outside fixture");
         let scope = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: false,
             read_prefixes: Vec::new(),
             write_prefixes: Vec::new(),
@@ -1018,6 +1020,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("create root");
         let scope = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![root.display().to_string()],
             write_prefixes: vec![root.display().to_string()],
@@ -1083,6 +1086,7 @@ mod tests {
 
     fn host_with_shell(root: &Path, shell: ShellToolConfig) -> ToolAcpHost {
         let scope = ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![root.display().to_string()],
             write_prefixes: vec![root.display().to_string()],

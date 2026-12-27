@@ -639,6 +639,7 @@ mod tests {
         let root_str = root.path().to_string_lossy().to_string();
         let ctx = ToolExecutionContext::new("exec-mcp".into()).with_file_scope(Some(
             wf_types::config::file_scope::ResolvedFileScope {
+                conflict_mode_overrides: Vec::new(),
                 enabled: true,
                 read_prefixes: vec![root_str.clone()],
                 write_prefixes: vec![root_str],

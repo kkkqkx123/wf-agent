@@ -806,6 +806,7 @@ pub(crate) fn scope_file_scope(
 ) -> wf_types::config::file_scope::ExecutionFileScope {
     let root = scope.directory.to_string_lossy().into_owned();
     wf_types::config::file_scope::ExecutionFileScope {
+        conflict_mode_overrides: None,
         enabled: Some(true),
         read_prefixes: Some(vec![root.clone()]),
         write_prefixes: Some(vec![root.clone()]),
@@ -968,6 +969,7 @@ mod tests {
         let scope = ctx.default_scope().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let file_scope = wf_types::config::file_scope::ExecutionFileScope {
+            conflict_mode_overrides: None,
             read_prefixes: Some(vec![root.join("src").to_string_lossy().into_owned()]),
             write_prefixes: Some(vec![root.to_string_lossy().into_owned()]),
             checkpoint_prefixes: None,
@@ -987,6 +989,7 @@ mod tests {
         let scope = ctx.default_scope().unwrap();
         let outside = other.path().canonicalize().unwrap();
         let file_scope = wf_types::config::file_scope::ExecutionFileScope {
+            conflict_mode_overrides: None,
             read_prefixes: Some(vec![outside.to_string_lossy().into_owned()]),
             write_prefixes: None,
             checkpoint_prefixes: None,
@@ -1010,6 +1013,7 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let file_scope = wf_types::config::file_scope::ExecutionFileScope {
+            conflict_mode_overrides: None,
             read_prefixes: Some(vec![format!("{root}-sibling")]),
             write_prefixes: None,
             checkpoint_prefixes: None,

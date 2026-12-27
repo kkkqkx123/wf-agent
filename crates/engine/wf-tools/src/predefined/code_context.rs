@@ -648,6 +648,7 @@ mod tests {
         let frontend = root.path().join("frontend").to_string_lossy().to_string();
         let ctx = crate::executor::trait_def::ToolExecutionContext::new("exec-1".into())
             .with_file_scope(Some(wf_types::config::file_scope::ResolvedFileScope {
+                conflict_mode_overrides: Vec::new(),
                 enabled: true,
                 read_prefixes: vec![frontend],
                 write_prefixes: vec![],

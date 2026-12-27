@@ -51,6 +51,13 @@ pub trait PluginHandlerSource: Send + Sync {
         Vec::new()
     }
 
+    /// Declarative persistent directory policies contributed by active
+    /// plugins. Each entry is the raw manifest declaration; the host parses
+    /// and validates it against its own upper bounds before use.
+    fn workspace_directory_policies(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+
     /// Plugin middleware port: one adapter over the plugin-side onion chain.
     ///
     /// `None` means no plugin engine is wired, so every injection point is a
@@ -163,6 +170,7 @@ impl NodeHandler for TemplateSubgraphHandler {
             policy_pause: None,
             file_scope: ctx.file_scope.inner.clone().map(|resolved| {
                 wf_types::config::file_scope::ExecutionFileScope {
+                    conflict_mode_overrides: None,
                     enabled: Some(resolved.enabled),
                     read_prefixes: Some(resolved.read_prefixes.clone()),
                     write_prefixes: Some(resolved.write_prefixes.clone()),

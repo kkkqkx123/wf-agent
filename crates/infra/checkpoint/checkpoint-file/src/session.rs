@@ -437,6 +437,7 @@ mod tests {
         let frontend = dir.path().join("frontend");
         std::fs::create_dir_all(&frontend).unwrap();
         let scope = wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![dir.path().to_string_lossy().to_string()],
             write_prefixes: vec![frontend.to_string_lossy().to_string()],
@@ -463,6 +464,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("frontend")).unwrap();
         std::fs::create_dir_all(dir.path().join("backend")).unwrap();
         let scope = wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![dir.path().to_string_lossy().to_string()],
             write_prefixes: vec![dir.path().join("frontend").to_string_lossy().to_string()],
@@ -488,6 +490,7 @@ mod tests {
         let target = dir.path().join("a.txt");
         std::fs::write(&target, b"data").unwrap();
         let scope = wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![dir.path().to_string_lossy().to_string()],
             write_prefixes: vec![dir.path().to_string_lossy().to_string()],

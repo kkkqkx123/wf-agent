@@ -286,6 +286,7 @@ impl AgentLoopHandler {
         let loop_config = AgentLoopConfig {
             file_scope: ctx.file_scope.as_ref().map(|s| {
                 wf_types::config::file_scope::ExecutionFileScope {
+                    conflict_mode_overrides: None,
                     enabled: Some(s.enabled),
                     read_prefixes: Some(s.read_prefixes.clone()),
                     write_prefixes: Some(s.write_prefixes.clone()),

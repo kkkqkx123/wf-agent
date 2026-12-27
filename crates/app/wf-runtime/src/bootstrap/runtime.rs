@@ -112,6 +112,8 @@ pub struct Runtime {
     /// config; shared with the API context and workspace coordinator.
     pub(super) workspace_collaboration:
         wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
+    pub(super) workspace_directories:
+        wf_types::config::workspace_directories::WorkspaceDirectoryHostConfig,
     /// Host default tool approval configuration, applied to the API context
     /// so executions launched through it route tool calls through the
     /// persisted interaction flow when enabled.

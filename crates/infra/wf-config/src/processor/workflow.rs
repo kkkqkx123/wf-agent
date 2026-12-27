@@ -170,11 +170,34 @@ pub fn validate_workflow_definition(definition: &WorkflowDefinition) -> ConfigRe
 }
 
 pub fn validate_workflow_config(config: &wf_types::workflow::WorkflowConfig) -> ConfigResult<()> {
-    if let Some(timeout) = config.timeout {
-        validate_min(timeout, 1, "config.timeout")?;
-    }
+    // `timeout = 0` and `node_timeout_ms = 0` disable the corresponding
+    // wall-clock bound; positive values keep their usual meaning.
     if let Some(max_steps) = config.max_steps {
         validate_min(max_steps, 1, "config.max_steps")?;
+    }
+    if let Some(ref directories) = config.directories {
+        let mut seen: Vec<&str> = Vec::new();
+        for (idx, binding) in directories.iter().enumerate() {
+            if binding.policy.trim().is_empty() {
+                return Err(ConfigError::Validation(format!(
+                    "config.directories[{idx}].policy must not be empty"
+                )));
+            }
+            if let Some(session_key_from) = binding.session_key_from.as_deref() {
+                if session_key_from.trim().is_empty() {
+                    return Err(ConfigError::Validation(format!(
+                        "config.directories[{idx}].session_key_from must not be empty"
+                    )));
+                }
+            }
+            if seen.contains(&binding.policy.as_str()) {
+                return Err(ConfigError::Validation(format!(
+                    "config.directories[{idx}].policy '{}' is bound more than once",
+                    binding.policy
+                )));
+            }
+            seen.push(binding.policy.as_str());
+        }
     }
     if let Some(ref retry_policy) = config.retry_policy {
         validate_retry_policy(retry_policy)?;

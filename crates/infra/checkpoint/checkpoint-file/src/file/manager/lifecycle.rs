@@ -101,6 +101,7 @@ impl FileCheckpointManager {
         manager.default_scope = config.default_scope.clone().or_else(|| {
             config.workspace_root.clone().map(|root| {
                 wf_types::config::file_scope::ExecutionFileScope {
+                    conflict_mode_overrides: None,
                     enabled: Some(true),
                     read_prefixes: Some(vec![root.clone()]),
                     write_prefixes: Some(vec![root.clone()]),

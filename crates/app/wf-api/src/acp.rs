@@ -517,6 +517,7 @@ pub async fn acp_delete_direct_session(ctx: &ApiContext, session_id: &str) -> bo
 fn direct_scope(cwd: &PathBuf) -> ResolvedFileScope {
     let root = cwd.display().to_string();
     ResolvedFileScope {
+        conflict_mode_overrides: Vec::new(),
         enabled: true,
         read_prefixes: vec![root.clone()],
         write_prefixes: vec![root.clone()],

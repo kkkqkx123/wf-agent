@@ -249,20 +249,23 @@ fn options_with(
 fn entry_timeout_explicit_value_wins() {
     assert_eq!(
         entry_timeout_ms(&options_with(Some(5_000), Some(600_000))),
-        5_000
+        Some(5_000)
     );
+    // Explicit zero disables the entry wall clock entirely.
+    assert_eq!(entry_timeout_ms(&options_with(Some(0), None)), None);
 }
 
 #[test]
 fn entry_timeout_default_without_budget() {
     assert_eq!(
         entry_timeout_ms(&options_with(None, None)),
-        DEFAULT_EXECUTION_TIMEOUT_MS
+        Some(DEFAULT_EXECUTION_TIMEOUT_MS)
     );
-    // 0 means an unlimited engine budget: the entry guard keeps its default.
+    // 0 means an unlimited engine budget: the entry guard keeps its default
+    // unless the caller/definition explicitly opts out with `timeout = 0`.
     assert_eq!(
         entry_timeout_ms(&options_with(None, Some(0))),
-        DEFAULT_EXECUTION_TIMEOUT_MS
+        Some(DEFAULT_EXECUTION_TIMEOUT_MS)
     );
 }
 
@@ -272,13 +275,13 @@ fn entry_timeout_raised_to_configured_engine_budget() {
     // clamped by the API entry layer.
     assert_eq!(
         entry_timeout_ms(&options_with(None, Some(600_000))),
-        600_000
+        Some(600_000)
     );
     // A shorter configured budget never lowers the entry guard below
     // the built-in default.
     assert_eq!(
         entry_timeout_ms(&options_with(None, Some(60_000))),
-        DEFAULT_EXECUTION_TIMEOUT_MS
+        Some(DEFAULT_EXECUTION_TIMEOUT_MS)
     );
 }
 
@@ -917,7 +920,12 @@ fn runtime_budgets_must_be_positive_when_set() {
     options.max_steps = Some(0);
     assert!(validate_runtime_options(Some(&options)).is_err());
     options.max_steps = Some(3);
+    // Explicit zero disables a wall-clock bound instead of being rejected.
     options.timeout = Some(0);
+    options.node_timeout = Some(0);
+    options.max_execution_time = Some(0);
+    assert!(validate_runtime_options(Some(&options)).is_ok());
+    options.max_navigation_multiplier = Some(0);
     assert!(validate_runtime_options(Some(&options)).is_err());
 }
 

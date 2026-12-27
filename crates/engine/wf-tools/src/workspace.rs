@@ -109,12 +109,13 @@ pub(crate) fn preflight_write(
     };
     let execution_id = ctx.execution_id.to_string();
     let _ = ensure_workspace_session(ctx, &coordinator);
+    let mode_override = policy_conflict_mode_override(ctx, path);
     let outcome = coordinator.preflight_write_with_baseline(
         &execution_id,
         path,
         current_hash,
         tool,
-        None,
+        mode_override,
         force,
         ctx.workspace_baseline.as_ref(),
     );
@@ -146,6 +147,33 @@ pub(crate) fn preflight_write(
         );
     }
     Ok(outcome)
+}
+
+/// Pick the directory-policy conflict mode override matching `path`. The
+/// longest matching prefix wins; no match keeps the workspace default.
+fn policy_conflict_mode_override(
+    ctx: &ToolExecutionContext,
+    path: &Path,
+) -> Option<wf_types::workspace_collaboration::FileConflictMode> {
+    let scope = ctx.file_scope.inner.as_ref()?;
+    let overrides = &scope.conflict_mode_overrides;
+    if overrides.is_empty() {
+        return None;
+    }
+    let candidate = if path.is_absolute() {
+        path.to_string_lossy().to_string()
+    } else if let Some(workdir) = scope.workdir.as_deref() {
+        format!("{}/{}", workdir.trim_end_matches('/'), path.to_string_lossy())
+    } else {
+        path.to_string_lossy().to_string()
+    };
+    overrides
+        .iter()
+        .filter(|entry| {
+            wf_types::config::file_scope::scope_path_contains(&entry.prefix, &candidate)
+        })
+        .max_by_key(|entry| entry.prefix.len())
+        .map(|entry| entry.mode)
 }
 
 /// Model-visible warning text for a notify-mode outcome.

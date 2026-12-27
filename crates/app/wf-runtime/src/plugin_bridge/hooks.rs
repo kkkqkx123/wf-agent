@@ -278,6 +278,7 @@ mod tests {
         plugin_type: Option<PluginType>,
     ) -> PluginManifest {
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: "p1".to_string(),
             version: "1.0.0".to_string(),
             name: None,

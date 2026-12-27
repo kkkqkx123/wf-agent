@@ -19,6 +19,9 @@ pub fn apply_workflow_config_defaults(
     if options.timeout.is_none() {
         options.timeout = config.timeout;
     }
+    if options.node_timeout.is_none() {
+        options.node_timeout = config.node_timeout_ms;
+    }
     if options.enable_checkpoints.is_none() {
         if let Some(checkpoint) = config.checkpoint.as_ref() {
             options.enable_checkpoints = Some(checkpoint.enabled);
@@ -109,6 +112,8 @@ mod tests {
             nodes: Vec::new(),
             edges: Vec::new(),
             config: Some(wf_types::workflow::WorkflowConfig {
+                node_timeout_ms: None,
+                directories: None,
                 timeout,
                 max_steps,
                 checkpoint: checkpoints.map(|enabled| {

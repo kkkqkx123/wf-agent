@@ -938,6 +938,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("create spill dir");
         let workdir = dir.to_string_lossy().to_string();
         let scope = wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: false,
             read_prefixes: Vec::new(),
             write_prefixes: Vec::new(),

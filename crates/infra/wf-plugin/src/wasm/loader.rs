@@ -367,6 +367,7 @@ mod tests {
 
     fn manifest(id: &str, entry: &str) -> PluginManifest {
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: id.into(),
             version: "1.0.0".into(),
             name: None,

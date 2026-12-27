@@ -212,6 +212,8 @@ fn test_transform_edges_rejects_missing_endpoints() {
 fn test_workflow_config_timeout_validation() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: Some(0),
         max_steps: None,
         checkpoint: None,
@@ -225,9 +227,11 @@ fn test_workflow_config_timeout_validation() {
         static_contexts: None,
         error_default: None,
     });
-    assert!(validate_workflow_definition(&wf).is_err());
+    assert!(validate_workflow_definition(&wf).is_ok());
 
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: Some(5000),
         max_steps: None,
         checkpoint: None,
@@ -248,6 +252,8 @@ fn test_workflow_config_timeout_validation() {
 fn test_workflow_config_max_steps_validation() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: Some(0),
         checkpoint: None,
@@ -264,6 +270,8 @@ fn test_workflow_config_max_steps_validation() {
     assert!(validate_workflow_definition(&wf).is_err());
 
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: Some(100),
         checkpoint: None,
@@ -284,6 +292,8 @@ fn test_workflow_config_max_steps_validation() {
 fn test_workflow_config_retry_policy_validation() {
     let mut wf = make_workflow();
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,
@@ -307,6 +317,8 @@ fn test_workflow_config_retry_policy_validation() {
     assert!(validate_workflow_definition(&wf).is_err());
 
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,
@@ -330,6 +342,8 @@ fn test_workflow_config_retry_policy_validation() {
     assert!(validate_workflow_definition(&wf).is_err());
 
     wf.config = Some(wf_types::workflow::WorkflowConfig {
+        node_timeout_ms: None,
+        directories: None,
         timeout: None,
         max_steps: None,
         checkpoint: None,

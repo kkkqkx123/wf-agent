@@ -504,6 +504,7 @@ fn inherit_workflow_scope(
         None,
     )?;
     Ok(Some(wf_types::config::file_scope::ExecutionFileScope {
+        conflict_mode_overrides: None,
         enabled: Some(child_resolved.enabled),
         read_prefixes: Some(child_resolved.read_prefixes.clone()),
         write_prefixes: Some(child_resolved.write_prefixes.clone()),

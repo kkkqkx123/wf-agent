@@ -77,6 +77,7 @@ impl WfNativePlugin for RagAdvisoryDemo {
 
     fn manifest() -> PluginManifest {
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: "rag-advisory-demo".into(),
             version: "1.0.0".into(),
             name: None,

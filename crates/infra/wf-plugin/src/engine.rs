@@ -253,6 +253,39 @@ impl PluginEngine {
         Ok(())
     }
 
+    /// Register manifest-declared persistent directory policies. The
+    /// `filesystem` permission gates the list; declarations validate in the
+    /// registrar for id and conflict policy, and the host re-validates
+    /// roots/permissions against its upper bounds when it loads the registry.
+    pub(crate) fn sync_manifest_workspace_directories(
+        &self,
+        plugin_id: &str,
+    ) -> PluginResult<()> {
+        let info = match self.registry.get(plugin_id) {
+            Some(info) => info,
+            None => return Ok(()),
+        };
+        if info.manifest.workspace_directories.is_empty() {
+            return Ok(());
+        }
+        if !info
+            .manifest
+            .permissions
+            .contains(&PluginPermission::Filesystem)
+        {
+            tracing::warn!(
+                plugin_id,
+                "manifest declares workspace_directories but lacks the filesystem permission; skipping"
+            );
+            return Ok(());
+        }
+        let mut registrar = self.contribution_manager.as_registrar();
+        for declaration in &info.manifest.workspace_directories {
+            registrar.register_workspace_directory(declaration.clone())?;
+        }
+        Ok(())
+    }
+
     /// Register manifest-declared external integration backends with the
     /// same validation and conflict policy as programmatic ones. The
     /// `integration` permission gates the whole list: without it the

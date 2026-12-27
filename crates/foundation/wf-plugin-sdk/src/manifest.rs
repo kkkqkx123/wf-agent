@@ -187,6 +187,13 @@ pub struct PluginManifest {
     /// the rows; a plugin never supplies a drawing callback.
     #[serde(default)]
     pub ui_slots: Vec<crate::PluginSlotContribution>,
+    /// Declarative persistent directory policies (`workspace-directory`
+    /// contributions). Each entry follows the host directory policy shape
+    /// (id, root, per-channel access, checkpoint mode, conflict mode,
+    /// naming); the host validates it against its own upper bounds. Gated
+    /// by the `filesystem` permission.
+    #[serde(default)]
+    pub workspace_directories: Vec<serde_json::Value>,
     /// Declarative external integration backends. Each entry names one
     /// shared subprocess or endpoint plus the tool prefix exposed for it.
     /// Synced into the contribution manager on activation exactly like

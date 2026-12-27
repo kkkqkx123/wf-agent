@@ -194,12 +194,6 @@ pub(crate) fn load_settings(
     let action_policy = wf_agent::decision_policy::resolve_action_policy(agent_config);
     let decision_policy = agent_config.and_then(|c| c.decision_policy.clone());
 
-    let input_text = if let Value::String(s) = &ctx.input {
-        s.clone()
-    } else {
-        ctx.input.to_string()
-    };
-
     let exec_config: wf_types::llm::LlmExecutionConfig =
         crate::config_parse::parse_node_config_or_warn(
             &ctx.node_id,
@@ -207,6 +201,29 @@ pub(crate) fn load_settings(
             config,
             wf_types::llm::LlmExecutionConfig::default(),
         );
+
+    let input_text = match exec_config.input_template.as_deref() {
+        Some(template) => {
+            let system = ctx.system_context();
+            crate::variable::VariableResolver::resolve_str_strict(
+                template,
+                &ctx.variables,
+                Some(&system),
+            )
+            .map_err(|detail| WorkflowError::ConfigError {
+                node_id: ctx.node_id.clone(),
+                field: "inner.input_template".to_string(),
+                detail,
+            })?
+        }
+        None => {
+            if let Value::String(s) = &ctx.input {
+                s.clone()
+            } else {
+                ctx.input.to_string()
+            }
+        }
+    };
 
     Ok(AgentLoopSettings {
         hooks: parse_agent_hooks(agent_config),

@@ -164,6 +164,9 @@ fn volatile_wf_dirs_are_ignored_but_tracked_roots_are_not() {
     assert!(is_volatile_wf_path(".wf/meta"));
     assert!(is_volatile_wf_path(".wf/meta/session.json"));
     assert!(is_volatile_wf_path(".wf/tmp/out.txt"));
+    assert!(is_volatile_wf_path(".wf/plan/.state"));
+    assert!(is_volatile_wf_path(".wf/plan/.state/sessions/doc/baseline.md"));
+    assert!(!is_volatile_wf_path(".wf/plan/session.md"));
     assert!(!is_volatile_wf_path(".wf"));
     assert!(!is_volatile_wf_path(".wf/config.toml"));
     assert!(!is_volatile_wf_path(".wf/mcp.json"));

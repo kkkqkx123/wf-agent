@@ -303,6 +303,7 @@ mod tests {
 
     fn scope(enabled: bool, checkpoint_prefixes: &[&str]) -> ResolvedFileScope {
         ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled,
             read_prefixes: vec![".".to_string()],
             write_prefixes: vec![".".to_string()],

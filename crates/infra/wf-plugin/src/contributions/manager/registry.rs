@@ -74,6 +74,8 @@ pub struct ContributionManager {
     /// Declarative UI slot content keyed by `id`. Rows are literal text the
     /// host renders; plugins never supply a drawing callback.
     pub(crate) ui_slot_registry: Registry<String, Arc<PluginSlotContribution>>,
+    /// Declarative persistent directory policies keyed by policy id.
+    pub(crate) workspace_directory_registry: Registry<String, Arc<serde_json::Value>>,
 }
 
 impl Default for ContributionManager {
@@ -119,6 +121,7 @@ impl ContributionManager {
             tool_summary_registry: Registry::new(),
             markdown_transformer_registry: Registry::new(),
             ui_slot_registry: Registry::new(),
+            workspace_directory_registry: Registry::new(),
         }
     }
 
@@ -189,6 +192,7 @@ impl ContributionManager {
         self.markdown_transformer_registry
             .unregister_by_plugin(plugin_id);
         self.ui_slot_registry.unregister_by_plugin(plugin_id);
+        self.workspace_directory_registry.unregister_by_plugin(plugin_id);
     }
 
     // --- Event handler queries (core) ---

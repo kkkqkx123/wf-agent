@@ -299,6 +299,8 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
             nodes,
             edges,
             config: Some(wf_types::workflow::WorkflowConfig {
+                node_timeout_ms: None,
+                directories: None,
                 timeout: Some(600_000),
                 max_steps: None,
                 checkpoint: Some(wf_types::checkpoint::workflow::WorkflowCheckpointConfig {

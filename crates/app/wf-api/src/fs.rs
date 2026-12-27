@@ -494,6 +494,28 @@ pub fn read_file(ctx: &ApiContext, dir: Option<&Path>, path: &str) -> FsResult<F
     })
 }
 
+
+/// Enforce the `human_editable` flag of matching directory policies. The
+/// helper runs after path validation: a policy root that covers the target
+/// path and declares `human_editable = false` rejects human-facing writes.
+fn ensure_human_writable(ctx: &ApiContext, path: &str) -> FsResult<()> {
+    let normalized = wf_types::config::file_scope::normalize_scope_path(path);
+    let registry = crate::workflow::directory_policy::DirectoryPolicyRegistry::load(ctx);
+    for policy in registry.policies() {
+        if policy.human_editable {
+            continue;
+        }
+        let root = wf_types::config::file_scope::normalize_scope_path(&policy.root);
+        if wf_types::config::file_scope::scope_path_contains(&root, &normalized) {
+            return Err(FsError::Validation(format!(
+                "directory policy '{}' makes '{}' read-only for human edits",
+                policy.id, path
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn write_file(
     ctx: &ApiContext,
     dir: Option<&Path>,
@@ -511,6 +533,7 @@ pub fn write_file(
     }
     let root = workspace_root_for(ctx, dir)?;
     let absolute = validate_fs_path(&root, path)?;
+    ensure_human_writable(ctx, path)?;
     if let Ok(metadata) = std::fs::symlink_metadata(&absolute) {
         if metadata.file_type().is_dir() {
             return Err(FsError::IsDirectory(path.to_string()));
@@ -580,6 +603,7 @@ pub fn create_entry(
     }
     let root = workspace_root_for(ctx, dir)?;
     let absolute = validate_fs_path(&root, path)?;
+    ensure_human_writable(ctx, path)?;
     if absolute.exists() {
         return Err(FsError::AlreadyExists(path.to_string()));
     }
@@ -636,6 +660,8 @@ pub fn rename_entry(
     let root = workspace_root_for(ctx, dir)?;
     let absolute_from = validate_fs_path(&root, from)?;
     let absolute_to = validate_fs_path(&root, to)?;
+    ensure_human_writable(ctx, from)?;
+    ensure_human_writable(ctx, to)?;
     if !absolute_from.exists() {
         return Err(FsError::NotFound(from.to_string()));
     }
@@ -699,6 +725,7 @@ pub fn copy_entry(ctx: &ApiContext, dir: Option<&Path>, from: &str, to: &str) ->
     let root = workspace_root_for(ctx, dir)?;
     let absolute_from = validate_fs_path(&root, from)?;
     let absolute_to = validate_fs_path(&root, to)?;
+    ensure_human_writable(ctx, to)?;
     let source_meta = std::fs::symlink_metadata(&absolute_from)
         .map_err(|_| FsError::NotFound(from.to_string()))?;
     if source_meta.file_type().is_symlink() {
@@ -877,6 +904,7 @@ pub fn upload_bytes(
     }
     let root = workspace_root_for(ctx, dir)?;
     let absolute = validate_fs_path(&root, path)?;
+    ensure_human_writable(ctx, path)?;
     if let Ok(meta) = std::fs::symlink_metadata(&absolute) {
         if meta.file_type().is_dir() {
             return Err(FsError::IsDirectory(path.to_string()));
@@ -1258,6 +1286,7 @@ pub fn replace_files(
         total: 0,
     };
     for (path, absolute) in files {
+        ensure_human_writable(ctx, &path)?;
         let probe = match read_probe(&absolute) {
             Ok(bytes) => bytes,
             Err(_) => {

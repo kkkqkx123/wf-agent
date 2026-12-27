@@ -858,6 +858,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn zero_node_timeout_disables_the_wall_clock_bound() {
+        let n = node("x", "LLM", serde_json::json!({ "timeout_seconds": 0 }));
+        assert_eq!(
+            timeout::resolve_node_timeout(&n, &StaticNodeType::Llm, Some(1000)),
+            None
+        );
+        let n = node("x", "LLM", serde_json::json!({}));
+        assert_eq!(
+            timeout::resolve_node_timeout(&n, &StaticNodeType::Llm, Some(0)),
+            None
+        );
+        let n = node("x", "AGENT_LOOP", serde_json::json!({}));
+        assert_eq!(
+            timeout::resolve_node_timeout(&n, &StaticNodeType::AgentLoop, Some(0)),
+            None
+        );
+    }
+
     fn options() -> WorkflowExecutionOptions {
         WorkflowExecutionOptions {
             policy_pause: None,

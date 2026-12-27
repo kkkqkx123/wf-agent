@@ -849,6 +849,7 @@ mod tests {
         let sub_str = root.join(sub).to_string_lossy().to_string();
         ToolExecutionContext::new("exec-session".into()).with_file_scope(Some(
             wf_types::config::file_scope::ResolvedFileScope {
+                conflict_mode_overrides: Vec::new(),
                 enabled: true,
                 read_prefixes: vec![root_str.clone()],
                 write_prefixes: vec![sub_str.clone()],
@@ -913,6 +914,7 @@ mod tests {
         let root_str = root.path().to_string_lossy().to_string();
         let ctx = ToolExecutionContext::new("exec-closed".into()).with_file_scope(Some(
             wf_types::config::file_scope::ResolvedFileScope {
+                conflict_mode_overrides: Vec::new(),
                 enabled: false,
                 read_prefixes: vec![root_str],
                 write_prefixes: vec![],

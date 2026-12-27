@@ -159,4 +159,6 @@ pub trait ContributionRegistrar {
     /// Register declarative structured rows for one UI slot.
     /// `contribution.id` is the registry key; the host renders the rows.
     fn register_ui_slot(&mut self, contribution: PluginSlotContribution) -> PluginResult<()>;
+    /// Register a declarative persistent directory policy.
+    fn register_workspace_directory(&mut self, declaration: serde_json::Value) -> PluginResult<()>;
 }

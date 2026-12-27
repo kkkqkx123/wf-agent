@@ -381,6 +381,7 @@ async fn long_term_memory_is_partitioned_by_project_with_source() {
         let root = workdir.to_string_lossy().to_string();
         ToolExecutionContext::new(execution.into()).with_file_scope(Some(
             wf_types::config::file_scope::ResolvedFileScope {
+                conflict_mode_overrides: Vec::new(),
                 enabled: true,
                 read_prefixes: vec![root.clone()],
                 write_prefixes: vec![root.clone()],

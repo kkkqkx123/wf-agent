@@ -296,6 +296,9 @@ pub struct RuntimeConfig {
     /// Resource limits (agent/workflow) resolved from the infrastructure
     /// file layer via `bootstrap_with_source`; defaults otherwise.
     pub limits: LimitsConfig,
+    /// Host upper bounds for persistent directory policies declared by plugins.
+    pub workspace_directories:
+        wf_types::config::workspace_directories::WorkspaceDirectoryHostConfig,
     /// Server-owned retention policy resolved by the orchestrator. Explicit
     /// programmatic values enter through `ConfigOverrides`.
     pub retention: Option<RetentionConfig>,

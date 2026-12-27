@@ -14,6 +14,7 @@ pub mod storage;
 pub mod tool_approval;
 pub mod user_git;
 pub mod vector;
+pub mod workspace_directories;
 
 pub use config_index::*;
 pub use file_checkpoint::*;
@@ -31,3 +32,4 @@ pub use storage::*;
 pub use tool_approval::*;
 pub use user_git::*;
 pub use vector::*;
+pub use workspace_directories::*;

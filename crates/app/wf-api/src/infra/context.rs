@@ -144,6 +144,9 @@ pub struct ApiContext {
     /// Workspace collaboration configuration (conflict mode, lock budgets,
     /// command resource rules, worktree management root).
     workspace_collaboration: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,
+    /// Host upper bounds and defaults for persistent directory policies.
+    pub workspace_directories:
+        wf_types::config::workspace_directories::WorkspaceDirectoryHostConfig,
     /// Host-default tool approval configuration (infrastructure config).
     /// When enabled with no caller-supplied handler, executions launched
     /// through this context route every tool call through the persisted
@@ -379,6 +382,8 @@ impl ApiContext {
             workspace_coordinator: None,
             workspace_collaboration:
                 wf_types::workspace_collaboration::WorkspaceCollaborationConfig::default(),
+            workspace_directories:
+                wf_types::config::workspace_directories::WorkspaceDirectoryHostConfig::default(),
             tool_approval: None,
             prompt_update: None,
             prompt_update_deferrals: Arc::new(PromptUpdateDeferrals::default()),
@@ -687,6 +692,16 @@ impl ApiContext {
 
     /// Inject workspace collaboration configuration. The coordinator is
     /// created or updated immediately when a workspace root is known.
+    /// Replace the host configuration governing plugin-declared directory
+    /// policies (allowed roots, conflict-relaxation permission).
+    pub fn with_workspace_directories(
+        mut self,
+        config: wf_types::config::workspace_directories::WorkspaceDirectoryHostConfig,
+    ) -> Self {
+        self.workspace_directories = config;
+        self
+    }
+
     pub fn with_workspace_collaboration(
         mut self,
         config: wf_types::workspace_collaboration::WorkspaceCollaborationConfig,

@@ -69,6 +69,7 @@ impl Runtime {
                 ctx = ctx.with_file_checkpoint_config(config.clone());
             }
             ctx = ctx.with_workspace_collaboration(self.workspace_collaboration.clone());
+            ctx = ctx.with_workspace_directories(self.workspace_directories.clone());
             if let Some(manager) = &self.file_checkpoint_manager {
                 ctx = ctx.with_file_checkpoint_manager(manager.clone());
             }

@@ -26,15 +26,38 @@ pub const DEFAULT_EXECUTION_TIMEOUT_MS: u64 = 300_000;
 
 /// Wall-clock budget applied at the API boundary around an execution.
 ///
-/// An explicit `options.timeout` always wins. Otherwise the effective entry
-/// budget is the built-in default raised to the engine `max_execution_time`
-/// (seeded from the configured execution limits), so the API layer never
-/// clamps a run below the budget the engine was configured to honor.
-pub(crate) fn entry_timeout_ms(options: &WorkflowExecutionOptions) -> u64 {
+/// An explicit `options.timeout` always wins; `Some(0)` disables the entry
+/// bound entirely (`None` result) so the run is not killed by a wall clock.
+/// Otherwise the effective entry budget is the built-in default raised to
+/// the engine `max_execution_time` (seeded from the configured execution
+/// limits), so the API layer never clamps a run below the budget the engine
+/// was configured to honor.
+pub(crate) fn entry_timeout_ms(options: &WorkflowExecutionOptions) -> Option<u64> {
     match options.timeout {
-        Some(timeout) => timeout,
-        None => DEFAULT_EXECUTION_TIMEOUT_MS
-            .max(options.max_execution_time.filter(|b| *b > 0).unwrap_or(0)),
+        Some(0) => None,
+        Some(timeout) => Some(timeout),
+        None => Some(
+            DEFAULT_EXECUTION_TIMEOUT_MS
+                .max(options.max_execution_time.filter(|b| *b > 0).unwrap_or(0)),
+        ),
+    }
+}
+
+/// Run an execution future under the optional entry wall clock. `None`
+/// skips the wrapper so the execution proceeds without an API-level time
+/// limit.
+async fn run_with_optional_entry_timeout<F, T>(
+    timeout_ms: Option<u64>,
+    future: F,
+) -> crate::infra::error::ApiResult<T>
+where
+    F: std::future::Future<Output = crate::infra::error::ApiResult<T>>,
+{
+    match timeout_ms {
+        Some(ms) => {
+            crate::infra::error::with_timeout(Duration::from_millis(ms), future).await
+        }
+        None => future.await,
     }
 }
 
@@ -120,10 +143,6 @@ pub fn validate_runtime_options(
     };
     let positive = [
         ("max_steps", options.max_steps.map(|v| v as u64)),
-        ("timeout", options.timeout),
-        ("max_execution_time", options.max_execution_time),
-        ("node_timeout", options.node_timeout),
-        ("max_pause_duration", options.max_pause_duration),
         (
             "max_navigation_multiplier",
             options.max_navigation_multiplier.map(|v| v as u64),
@@ -182,8 +201,9 @@ pub fn validate_workflow_entry(
 /// Execute a workflow to completion and await its output.
 ///
 /// Bounded by a wall-clock timeout resolved by `entry_timeout_ms`: an
-/// explicit `options.timeout` (ms) when set, otherwise the built-in default
-/// raised to the engine budget. An elapse maps onto `ApiError::Timeout`.
+/// explicit `options.timeout` (ms) when set (`0` disables the bound),
+/// otherwise the built-in default raised to the engine budget. An elapse
+/// maps onto `ApiError::Timeout`.
 pub async fn execute(
     ctx: &ApiContext,
     mut params: ExecuteWorkflowParams,
@@ -213,14 +233,15 @@ pub async fn execute(
         Some(&definition),
         params.input,
         params.options,
-    );
+    )
+    .await?;
     let timeout_ms = entry_timeout_ms(&options);
     let retry_policy = definition
         .config
         .as_ref()
         .and_then(|config| config.retry_policy.clone());
-    let result = crate::infra::error::with_timeout(
-        Duration::from_millis(timeout_ms),
+    let result = run_with_optional_entry_timeout(
+        timeout_ms,
         run_workflow(ctx, entity.clone(), graph, hooks, options, retry_policy),
     )
     .await;
@@ -304,7 +325,8 @@ pub async fn stream(
         Some(&definition),
         params.input,
         params.options,
-    );
+    )
+    .await?;
     let timeout_ms = entry_timeout_ms(&options);
     let retry_policy = definition
         .config
@@ -314,8 +336,8 @@ pub async fn stream(
     let driver_ctx = ctx.clone();
     let driver_key = execution_key.clone();
     let handle = tokio::spawn(async move {
-        let outcome = crate::infra::error::with_timeout(
-            Duration::from_millis(timeout_ms),
+        let outcome = run_with_optional_entry_timeout(
+            timeout_ms,
             run_workflow(
                 &driver_ctx,
                 entity.clone(),
@@ -592,19 +614,22 @@ fn spawn_entity(
 }
 
 /// Resolve the effective execution options, storing them on the entity so
-/// a later `resume` rebuilds the same input/options.
-fn resolve_options(
+/// a later `resume` rebuilds the same input/options. Directory policy
+/// bindings declared by the definition are resolved here (before any node
+/// runs) and fail the launch closed when they cannot be satisfied.
+async fn resolve_options(
     ctx: &ApiContext,
     entity: &WorkflowExecutionEntity,
     definition: Option<&wf_types::workflow::WorkflowDefinition>,
     input: Option<Value>,
     options: Option<WorkflowExecutionOptions>,
-) -> WorkflowExecutionOptions {
+) -> crate::infra::error::ApiResult<WorkflowExecutionOptions> {
     let mut merged = crate::workflow::composition::resolve_options(definition, input, options);
     // Fill the wall-clock budgets from the configured execution defaults when
     // the caller and definition left them unset, so `limits` is the single
     // source rather than the engine's hardcoded per-node fallback. Explicit
-    // caller/definition values always win.
+    // caller/definition values always win (including explicit `0`, which
+    // disables the bound).
     if let Some(defaults) = ctx
         .execution_limits
         .as_ref()
@@ -617,10 +642,45 @@ fn resolve_options(
             merged.max_execution_time = defaults.max_execution_time_ms;
         }
     }
+    if let Some(definition) = definition {
+        let has_bindings = definition
+            .config
+            .as_ref()
+            .and_then(|config| config.directories.as_ref())
+            .is_some_and(|bindings| !bindings.is_empty());
+        if has_bindings {
+            let directory = entity.directory();
+            let workspace_root = super::super::directory_policy::workspace_root_from_execution(
+                ctx,
+                directory.as_deref(),
+                merged.file_scope.as_ref(),
+            )
+            .ok_or_else(|| {
+                crate::infra::error::ApiError::Validation(
+                    "directory policy bindings require a workspace directory".to_string(),
+                )
+            })?;
+            let execution_id = entity.id().to_string();
+            let mut input_value = merged.input.take();
+            let resolved_scope = super::super::directory_policy::resolve_bindings(
+                ctx,
+                definition,
+                &execution_id,
+                &workspace_root,
+                &mut input_value,
+                merged.file_scope.as_ref(),
+            )
+            .await?;
+            merged.input = input_value;
+            if let Some(scope) = resolved_scope {
+                merged.file_scope = Some(scope);
+            }
+        }
+    }
     if let Ok(value) = serde_json::to_value(&merged) {
         entity.set_variable(wf_workflow::entity::EXECUTION_OPTIONS_VAR, value);
     }
-    merged
+    Ok(merged)
 }
 
 /// Reconstruct the execution options captured at `execute` time.

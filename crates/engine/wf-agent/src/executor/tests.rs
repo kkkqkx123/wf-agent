@@ -1094,6 +1094,7 @@ async fn test_sync_execute_rejects_beyond_depth_limit() {
 #[test]
 fn inherit_file_scope_rejects_out_of_bounds_child() {
     let parent_scope = wf_types::config::file_scope::ResolvedFileScope {
+        conflict_mode_overrides: Vec::new(),
         enabled: true,
         read_prefixes: vec!["/repo".to_string()],
         write_prefixes: vec!["/repo/frontend".to_string()],
@@ -1115,6 +1116,7 @@ fn inherit_file_scope_rejects_out_of_bounds_child() {
     };
     let mut config = agent_config("a");
     config.file_scope = Some(wf_types::config::file_scope::ExecutionFileScope {
+        conflict_mode_overrides: None,
         enabled: None,
         read_prefixes: None,
         write_prefixes: Some(vec!["/repo/backend".to_string()]),

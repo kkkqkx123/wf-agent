@@ -8,6 +8,7 @@ pub mod assembly;
 pub mod builder;
 pub mod composition;
 pub mod definition;
+pub mod directory_policy;
 pub mod draft;
 pub mod durable;
 pub mod execution;

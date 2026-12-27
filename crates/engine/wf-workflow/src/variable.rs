@@ -699,6 +699,45 @@ impl VariableResolver {
         Value::String(result)
     }
 
+    /// Strict assembly-layer resolution used by node input templates: every
+    /// `${path}` placeholder must resolve to a value and every placeholder
+    /// must be closed. Missing variables and malformed placeholders return
+    /// an error instead of staying in the text verbatim.
+    pub fn resolve_str_strict(
+        input: &str,
+        variables: &VariableStore,
+        system: Option<&SystemContext>,
+    ) -> Result<String, String> {
+        let spans = wf_common::template::scan_variable_spans(input);
+        if spans.is_empty() {
+            return Ok(input.to_string());
+        }
+        let mut result = String::with_capacity(input.len());
+        let mut cursor = 0;
+        for span in spans {
+            result.push_str(&input[cursor..span.start]);
+            if !span.closed {
+                return Err(format!(
+                    "unclosed variable placeholder starting at byte {}",
+                    span.start
+                ));
+            }
+            if span.path.is_empty() {
+                return Err(format!(
+                    "empty variable placeholder at byte {}",
+                    span.start
+                ));
+            }
+            let Some(value) = Self::lookup_variable(&span.path, variables, system) else {
+                return Err(format!("unresolved variable '${{{}}}'", span.path));
+            };
+            result.push_str(&wf_common::template::value_to_display_string(&value));
+            cursor = span.end;
+        }
+        result.push_str(&input[cursor..]);
+        Ok(result)
+    }
+
     fn lookup_variable(
         path: &str,
         variables: &VariableStore,

@@ -293,6 +293,7 @@ mod tests {
     fn test_merge_passes_default_scope_through() {
         let mut user = base_config();
         user.default_scope = Some(ExecutionFileScope {
+            conflict_mode_overrides: None,
             enabled: Some(false),
             read_prefixes: None,
             write_prefixes: Some(vec![]),
@@ -448,6 +449,7 @@ mod tests {
     fn test_validate_accepts_explicitly_closed_default_scope() {
         let mut config = enabled_config();
         config.default_scope = Some(ExecutionFileScope {
+            conflict_mode_overrides: None,
             enabled: Some(false),
             read_prefixes: Some(vec![]),
             write_prefixes: Some(vec![]),
@@ -462,6 +464,7 @@ mod tests {
     fn test_validate_rejects_out_of_bounds_default_scope() {
         let mut config = enabled_config();
         config.default_scope = Some(ExecutionFileScope {
+            conflict_mode_overrides: None,
             enabled: Some(true),
             read_prefixes: Some(vec!["/workspace".to_string()]),
             write_prefixes: Some(vec!["/workspace/app".to_string()]),

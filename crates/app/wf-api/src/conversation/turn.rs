@@ -680,6 +680,7 @@ async fn generate_readonly_answer(
             workspace_coordinator = Some(coordinator);
         }
         let scope = wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![directory.clone()],
             write_prefixes: vec![directory.clone()],

@@ -30,7 +30,13 @@ pub const VOLATILE_WF_SUBDIRS: &[&str] = &["meta", "tmp"];
 pub fn is_volatile_wf_path(relative_path: &str) -> bool {
     let mut parts = relative_path.split('/');
     match parts.next() {
-        Some(".wf") => matches!(parts.next(), Some(dir) if VOLATILE_WF_SUBDIRS.contains(&dir)),
+        Some(".wf") => match parts.next() {
+            Some(dir) if VOLATILE_WF_SUBDIRS.contains(&dir) => true,
+            // Machine-local state under a persistent directory policy root
+            // (for example `.wf/plan/.state/...`) never enters checkpoints.
+            Some(_) => parts.next() == Some(".state"),
+            None => false,
+        },
         // Migrated user-level config lives under `.wf-user/` and must never
         // be captured by checkpoint scans.
         Some(".wf-user") => true,

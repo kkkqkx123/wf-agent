@@ -300,6 +300,7 @@ mod tests {
 
     fn gate_manifest(id: &str, entry_point: &str) -> PluginManifest {
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: id.into(),
             version: "1.0.0".into(),
             name: None,

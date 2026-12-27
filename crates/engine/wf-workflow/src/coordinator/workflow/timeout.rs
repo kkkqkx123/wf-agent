@@ -27,25 +27,32 @@ pub(super) fn panic_message(payload: &(dyn Any + Send)) -> String {
 
 /// Resolve the wall-clock budget wrapping one node execution.
 /// Priority: node-level `timeout_seconds` (seconds) > global options
-/// default (milliseconds) > engine-wide fallback. The fallback is skipped
-/// for long-running node types, which are bounded by their inner budgets.
+/// default (milliseconds) > engine-wide fallback. `0` at either explicit
+/// level means "no wall-clock bound" and also suppresses the engine
+/// fallback. The fallback is skipped for long-running node types, which
+/// are bounded by their inner budgets.
 pub(super) fn resolve_node_timeout(
     node: &wf_types::workflow_execution::WorkflowNode,
     node_type: &StaticNodeType,
     options_default_ms: Option<u64>,
 ) -> Option<std::time::Duration> {
-    let ms = node
-        .inner
-        .get("timeout_seconds")
-        .and_then(|v| v.as_u64())
-        .map(|secs| secs.saturating_mul(1000))
-        .or(options_default_ms)
-        .or(if node_type.is_long_running() {
-            None
-        } else {
-            Some(DEFAULT_NODE_TIMEOUT_MS)
-        });
-    ms.map(std::time::Duration::from_millis)
+    if let Some(secs) = node.inner.get("timeout_seconds").and_then(|v| v.as_u64()) {
+        if secs == 0 {
+            return None;
+        }
+        return Some(std::time::Duration::from_secs(secs));
+    }
+    if let Some(ms) = options_default_ms {
+        if ms == 0 {
+            return None;
+        }
+        return Some(std::time::Duration::from_millis(ms));
+    }
+    if node_type.is_long_running() {
+        None
+    } else {
+        Some(std::time::Duration::from_millis(DEFAULT_NODE_TIMEOUT_MS))
+    }
 }
 
 /// Serialized size of a value in bytes, used for node input/output metrics.

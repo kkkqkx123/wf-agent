@@ -6,7 +6,7 @@ use wf_execution_shared::context::{NodeExecutionContext, NodeExecutionResult, No
 use wf_execution_shared::types::execution_entity::ExecutionEntity as _;
 use wf_types::node::StaticNodeType;
 
-use crate::error::WorkflowResult;
+use crate::error::{WorkflowError, WorkflowResult};
 
 use super::WorkflowCoordinator;
 
@@ -79,7 +79,19 @@ impl WorkflowCoordinator {
         if let Some(name) = node_name {
             ctx = ctx.with_node_name(name);
         }
+        let mut node_file_scope: Option<wf_types::config::file_scope::ExecutionFileScope> = None;
         if let Some(config) = node_config {
+            if let Some(raw_scope) = config.get("file_scope") {
+                let parsed = serde_json::from_value::<
+                    wf_types::config::file_scope::ExecutionFileScope,
+                >(raw_scope.clone())
+                .map_err(|error| WorkflowError::ConfigError {
+                    node_id: node_id.to_string(),
+                    field: "file_scope".to_string(),
+                    detail: format!("invalid node file scope: {error}"),
+                })?;
+                node_file_scope = Some(parsed);
+            }
             ctx = ctx.with_node_config(config);
         }
         if let Some(manager) = self
@@ -93,7 +105,23 @@ impl WorkflowCoordinator {
         if let Some(scope) = self.ctx.checkpoint_scope.clone() {
             ctx = ctx.with_checkpoint_scope(scope);
         }
-        ctx = ctx.with_file_scope(self.ctx.file_scope.inner.clone());
+        if let Some(node_scope) = node_file_scope.as_ref() {
+            let resolved = wf_checkpoint::resolve_execution_scope_checked(
+                None,
+                self.ctx.file_scope.as_ref(),
+                Some(node_scope),
+                None,
+                None,
+            )
+            .map_err(|detail| WorkflowError::ConfigError {
+                node_id: node_id.to_string(),
+                field: "file_scope".to_string(),
+                detail,
+            })?;
+            ctx = ctx.with_file_scope(Some(resolved));
+        } else {
+            ctx = ctx.with_file_scope(self.ctx.file_scope.inner.clone());
+        }
         ctx.event_bus = self.ctx.event_bus.clone();
         ctx.handler_registry = Some(self.handlers.clone());
         ctx.graph_structure = Some(Arc::new(self.traversal.graph().clone()));

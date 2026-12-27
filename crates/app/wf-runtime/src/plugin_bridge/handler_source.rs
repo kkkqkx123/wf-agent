@@ -59,6 +59,10 @@ impl PluginHandlerSource for WfPluginHandlerSource {
     fn cli_snapshot(&self) -> wf_types::cli::CliSnapshot {
         super::cli_snapshot::build_cli_snapshot(&self.manager)
     }
+    fn workspace_directory_policies(&self) -> Vec<serde_json::Value> {
+        self.manager.workspace_directory_snapshot()
+    }
+
 }
 
 struct WfPluginNodeExecutor(Arc<dyn wf_plugin::PluginNodeHandler>);

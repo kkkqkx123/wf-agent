@@ -49,6 +49,7 @@ mod tests {
         let linker = pool::new_linker(&engine).expect("linker");
         let pre = linker.instantiate_pre(&module).expect("pre-instantiate");
         let manifest = PluginManifest {
+            workspace_directories: Vec::new(),
             id: "stat".into(),
             version: "1.0.0".into(),
             name: None,
@@ -146,6 +147,7 @@ mod tests {
         let linker = pool::new_linker(&engine).expect("linker");
         let pre = linker.instantiate_pre(&module).expect("pre-instantiate");
         let manifest = PluginManifest {
+            workspace_directories: Vec::new(),
             id: id.into(),
             version: "1.0.0".into(),
             name: None,
@@ -374,6 +376,7 @@ mod tests {
         let linker = pool::new_linker(&engine).expect("linker");
         let pre = linker.instantiate_pre(&module).expect("pre-instantiate");
         let manifest = PluginManifest {
+            workspace_directories: Vec::new(),
             id: "abi-probe".into(),
             version: "1.0.0".into(),
             name: None,
@@ -742,6 +745,7 @@ mod tests {
         let bytes = wat::parse_str(HOST_LOG_WAT).expect("valid wat");
         std::fs::write(dir.join("plugin.wasm"), &bytes).expect("write module");
         let manifest = PluginManifest {
+            workspace_directories: Vec::new(),
             id: "hostlog".into(),
             version: "1.0.0".into(),
             name: None,

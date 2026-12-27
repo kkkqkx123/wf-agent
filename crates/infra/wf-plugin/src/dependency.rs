@@ -320,6 +320,7 @@ mod tests {
             dependencies.insert(d.to_string(), "1.0.0".to_string());
         }
         PluginManifest {
+            workspace_directories: Vec::new(),
             id: id.to_string(),
             version: "1.0.0".to_string(),
             name: None,

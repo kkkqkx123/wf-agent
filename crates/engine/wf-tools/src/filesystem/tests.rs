@@ -529,6 +529,7 @@ fn scoped_ctx(execution: &str, root: &std::path::Path, write_sub: &str) -> ToolE
     let root_str = root.to_string_lossy().to_string();
     ToolExecutionContext::new(execution.into()).with_file_scope(Some(
         wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![root_str.clone()],
             write_prefixes: vec![write_prefix],
@@ -631,6 +632,7 @@ fn checkpoint_narrow_ctx(execution: &str, root: &std::path::Path) -> ToolExecuti
     let checkpoint_prefix = root.join("work/task").to_string_lossy().to_string();
     ToolExecutionContext::new(execution.into()).with_file_scope(Some(
         wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![root_str.clone()],
             write_prefixes: vec![write_prefix],
@@ -916,6 +918,7 @@ fn closed_channel_denies_writes_but_allows_reads() {
     let root_str = root.path().to_string_lossy().to_string();
     let ctx = ToolExecutionContext::new("exec-closed".into()).with_file_scope(Some(
         wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: false,
             read_prefixes: vec![root_str.clone()],
             write_prefixes: vec![root_str.clone()],
@@ -1081,6 +1084,7 @@ fn untracked_write_prefix_allows_write_with_unrestorable_note() {
     });
     let ctx = ToolExecutionContext::new("exec-untracked".into()).with_file_scope(Some(
         wf_types::config::file_scope::ResolvedFileScope {
+            conflict_mode_overrides: Vec::new(),
             enabled: true,
             read_prefixes: vec![workspace.path().to_string_lossy().to_string()],
             write_prefixes: vec![workspace.path().to_string_lossy().to_string()],

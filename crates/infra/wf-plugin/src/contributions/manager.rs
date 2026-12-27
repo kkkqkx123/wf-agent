@@ -20,6 +20,7 @@ use crate::error::{PluginError, PluginResult};
 mod content;
 #[path = "manager/integration.rs"]
 mod integration;
+mod workspace_directory;
 #[path = "manager/llm.rs"]
 mod llm;
 #[path = "manager/middleware.rs"]

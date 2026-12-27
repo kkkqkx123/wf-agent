@@ -1,7 +1,18 @@
 use serde::{Deserialize, Serialize};
 
+use crate::workspace_collaboration::FileConflictMode;
+
 /// Longest accepted scope path in characters. The limit is lexical only.
 pub const MAX_SCOPE_PATH_LEN: usize = 1024;
+
+/// Per-path pre-write conflict mode override. The longest matching prefix
+/// wins; entries are carried on the file scope so the tool layer can apply
+/// directory-policy conflict modes without a new policy lookup channel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConflictModeOverride {
+    pub prefix: String,
+    pub mode: FileConflictMode,
+}
 
 /// Per-execution filesystem scope. Every field is optional: a missing value
 /// inherits the enclosing layer, while an explicit empty list denies
@@ -23,6 +34,10 @@ pub struct ExecutionFileScope {
     pub untracked_write_prefixes: Option<Vec<String>>,
     #[serde(default)]
     pub workdir: Option<String>,
+    /// Per-path conflict-preflight overrides contributed by directory
+    /// policies. Missing/empty keeps the workspace-level mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_mode_overrides: Option<Vec<ConflictModeOverride>>,
 }
 
 /// Fully resolved scope consumed downstream. Every prefix list is concrete:
@@ -35,6 +50,7 @@ pub struct ResolvedFileScope {
     pub checkpoint_prefixes: Vec<String>,
     pub untracked_write_prefixes: Vec<String>,
     pub workdir: Option<String>,
+    pub conflict_mode_overrides: Vec<ConflictModeOverride>,
 }
 
 /// Execution-scoped wrapper around [`ResolvedFileScope`] carried through the
@@ -196,6 +212,19 @@ pub fn merge_file_scope(
             .clone()
             .or_else(|| base.untracked_write_prefixes.clone()),
         workdir: upper.workdir.clone().or_else(|| base.workdir.clone()),
+        conflict_mode_overrides: match (
+            base.conflict_mode_overrides.as_ref(),
+            upper.conflict_mode_overrides.as_ref(),
+        ) {
+            (Some(base_overrides), Some(upper_overrides)) => {
+                let mut merged = base_overrides.clone();
+                merged.extend(upper_overrides.iter().cloned());
+                Some(merged)
+            }
+            (Some(base_overrides), None) => Some(base_overrides.clone()),
+            (None, Some(upper_overrides)) => Some(upper_overrides.clone()),
+            (None, None) => None,
+        },
     }
 }
 
@@ -313,6 +342,11 @@ pub fn validate_file_scope(scope: &ExecutionFileScope) -> Result<(), String> {
     ) {
         check_workdir_within_bounds(workdir, read, write)?;
     }
+    if let Some(overrides) = scope.conflict_mode_overrides.as_deref() {
+        for entry in overrides {
+            validate_entry(&entry.prefix, "scope.conflict_mode_overrides.prefix")?;
+        }
+    }
     Ok(())
 }
 
@@ -388,6 +422,17 @@ pub fn expand_file_scope(
         .clone()
         .or_else(|| global_default.and_then(|g| g.workdir.clone()))
         .map(|w| absolutize_prefix(&w, workspace_root));
+    let conflict_mode_overrides = scope
+        .conflict_mode_overrides
+        .clone()
+        .or_else(|| global_default.and_then(|g| g.conflict_mode_overrides.clone()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| ConflictModeOverride {
+            prefix: absolutize_prefix(&entry.prefix, workspace_root),
+            mode: entry.mode,
+        })
+        .collect();
     ResolvedFileScope {
         enabled,
         read_prefixes,
@@ -395,6 +440,7 @@ pub fn expand_file_scope(
         checkpoint_prefixes,
         untracked_write_prefixes,
         workdir,
+        conflict_mode_overrides,
     }
 }
 
@@ -540,6 +586,11 @@ pub fn resolve_execution_scope_checked(
         checkpoint_prefixes: Some(p.checkpoint_prefixes.clone()),
         untracked_write_prefixes: Some(p.untracked_write_prefixes.clone()),
         workdir: p.workdir.clone(),
+        conflict_mode_overrides: if p.conflict_mode_overrides.is_empty() {
+            None
+        } else {
+            Some(p.conflict_mode_overrides.clone())
+        },
     });
     let resolved = resolve_execution_scope(
         global_default,
@@ -660,6 +711,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["work/sub".to_string()]),
             untracked_write_prefixes: None,
             workdir: None,
+            conflict_mode_overrides: None,
         };
         assert!(
             resolve_execution_scope_checked(None, None, Some(&inside), None, Some("work")).is_ok()
@@ -671,6 +723,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/etc".to_string()]),
             untracked_write_prefixes: None,
             workdir: None,
+            conflict_mode_overrides: None,
         };
         assert!(
             resolve_execution_scope_checked(None, None, Some(&outside), None, Some("work"))
@@ -683,6 +736,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/etc".to_string()]),
             untracked_write_prefixes: None,
             workdir: None,
+            conflict_mode_overrides: None,
         };
         assert!(resolve_execution_scope_checked(
             None,
@@ -703,6 +757,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/repo".to_string()]),
             untracked_write_prefixes: Some(vec!["/home/user/.config".to_string()]),
             workdir: Some("/repo".to_string()),
+            conflict_mode_overrides: None,
         };
         let resolved =
             resolve_execution_scope_checked(None, None, Some(&scope), None, Some("/repo"))
@@ -722,6 +777,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/repo".to_string()]),
             untracked_write_prefixes: Some(vec!["/repo/tracked".to_string()]),
             workdir: None,
+            conflict_mode_overrides: None,
         };
         assert!(validate_file_scope(&scope).is_err());
     }

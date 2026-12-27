@@ -508,12 +508,12 @@ pub async fn resume(
         .config
         .as_ref()
         .and_then(|config| config.retry_policy.clone());
+    let effective_manager = effective_checkpoint_manager(ctx, &entity, &options);
     let exec_ctx = ctx
         .workflow_host()
         .executor_context(&entity, options, retry_policy);
 
     let mut coordinator = ctx.workflow_host().coordinator(exec_ctx, graph, &entity)?;
-    let effective_manager = effective_checkpoint_manager(ctx, &entity);
     coordinator = attach_checkpoints(
         coordinator,
         ctx,
@@ -662,7 +662,7 @@ async fn resolve_options(
             })?;
             let execution_id = entity.id().to_string();
             let mut input_value = merged.input.take();
-            let resolved_scope = super::super::directory_policy::resolve_bindings(
+            let resolved = super::super::directory_policy::resolve_bindings(
                 ctx,
                 definition,
                 &execution_id,
@@ -672,10 +672,20 @@ async fn resolve_options(
             )
             .await?;
             merged.input = input_value;
-            if let Some(scope) = resolved_scope {
-                merged.file_scope = Some(scope);
+            if let Some(resolved) = resolved {
+                merged.file_scope = Some(resolved.scope);
+                for (name, value) in resolved.variables {
+                    entity.set_variable(name, value);
+                }
             }
         }
+    }
+    // Seed the engine-visible `input` variable and the bound directory
+    // variables on the shared entity before the coordinator clones its
+    // variable store: node templates (`${input.requirement}`,
+    // `${plan_path}`, `${plan_session_dir}`) resolve from that store.
+    if let Some(input) = merged.input.clone() {
+        entity.set_variable("input", input);
     }
     if let Ok(value) = serde_json::to_value(&merged) {
         entity.set_variable(wf_workflow::entity::EXECUTION_OPTIONS_VAR, value);
@@ -718,6 +728,7 @@ async fn run_workflow(
         let rewritten = ctx.workflow_host().rewrite_input(&entity, &input).await;
         options.input = Some(rewritten);
     }
+    let effective_manager = effective_checkpoint_manager(ctx, &entity, &options);
     let exec_ctx = ctx
         .workflow_host()
         .executor_context(&entity, options, retry_policy);
@@ -730,7 +741,6 @@ async fn run_workflow(
         .workflow_host()
         .coordinator(exec_ctx, graph, &entity)?
         .with_hooks(hooks);
-    let effective_manager = effective_checkpoint_manager(ctx, &entity);
     coordinator = attach_checkpoints(
         coordinator,
         ctx,
@@ -792,14 +802,30 @@ pub(crate) fn default_options() -> WorkflowExecutionOptions {
 fn effective_checkpoint_manager(
     ctx: &ApiContext,
     entity: &WorkflowExecutionEntity,
+    options: &WorkflowExecutionOptions,
 ) -> Option<wf_checkpoint::FileCheckpointManager> {
-    entity
+    let base = entity
         .directory()
         .as_deref()
         .and_then(|directory| {
             ctx.file_checkpoint_manager_for_directory(std::path::Path::new(directory))
         })
-        .or_else(|| ctx.file_checkpoint_manager().cloned())
+        .or_else(|| ctx.file_checkpoint_manager().cloned())?;
+    let Some(scope) = options.file_scope.as_ref() else {
+        return Some(base);
+    };
+    let ignore_patterns = scope
+        .checkpoint_ignore_patterns
+        .clone()
+        .unwrap_or_default();
+    let force_include = scope
+        .checkpoint_force_include_prefixes
+        .clone()
+        .unwrap_or_default();
+    if ignore_patterns.is_empty() && force_include.is_empty() {
+        return Some(base);
+    }
+    Some(base.with_directory_policy_checkpoint_rules(&ignore_patterns, &force_include))
 }
 
 fn cleanup_workspace_execution(ctx: &ApiContext, entity: &WorkflowExecutionEntity) {

@@ -738,6 +738,37 @@ impl VariableResolver {
         Ok(result)
     }
 
+    /// Strict recursive resolution: every string leaf goes through
+    /// [`Self::resolve_str_strict`], so a missing placeholder anywhere in a
+    /// structured config (for example a node `file_scope`) fails closed.
+    pub fn resolve_strict(
+        input: &Value,
+        variables: &VariableStore,
+        system: Option<&SystemContext>,
+    ) -> Result<Value, String> {
+        match input {
+            Value::String(s) => Self::resolve_str_strict(s, variables, system).map(Value::String),
+            Value::Object(map) => {
+                let mut resolved = serde_json::Map::with_capacity(map.len());
+                for (key, value) in map {
+                    resolved.insert(
+                        key.clone(),
+                        Self::resolve_strict(value, variables, system)?,
+                    );
+                }
+                Ok(Value::Object(resolved))
+            }
+            Value::Array(items) => {
+                let mut resolved = Vec::with_capacity(items.len());
+                for item in items {
+                    resolved.push(Self::resolve_strict(item, variables, system)?);
+                }
+                Ok(Value::Array(resolved))
+            }
+            other => Ok(other.clone()),
+        }
+    }
+
     fn lookup_variable(
         path: &str,
         variables: &VariableStore,
@@ -1495,4 +1526,24 @@ mod tests {
             Value::Bool(true)
         );
     }
+
+    #[test]
+    fn resolve_strict_walks_structured_values_and_fails_on_missing() {
+        let vars = store(&[("plan_path", Value::String(".wf/plan/doc.md".to_string()))]);
+        let raw = serde_json::json!({
+            "write_prefixes": ["${plan_path}"],
+            "workdir": "${plan_path}"
+        });
+        let resolved = VariableResolver::resolve_strict(&raw, &vars, None).unwrap();
+        assert_eq!(
+            resolved,
+            serde_json::json!({
+                "write_prefixes": [".wf/plan/doc.md"],
+                "workdir": ".wf/plan/doc.md"
+            })
+        );
+        let missing = serde_json::json!(["${does_not_exist}"]);
+        assert!(VariableResolver::resolve_strict(&missing, &vars, None).is_err());
+    }
+
 }

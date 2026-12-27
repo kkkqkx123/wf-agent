@@ -108,11 +108,14 @@ impl FileCheckpointManager {
                     checkpoint_prefixes: Some(vec![root]),
                     untracked_write_prefixes: None,
                     workdir: None,
+                    checkpoint_ignore_patterns: None,
+                    checkpoint_force_include_prefixes: None,
                 }
             })
         });
         manager.policy.scan_config = ScanConfig {
             custom_ignore_patterns: config.custom_ignore_patterns.clone().unwrap_or_default(),
+            force_include_prefixes: Vec::new(),
             failure_behavior: config.failure_behavior,
             max_file_size: config
                 .max_file_size

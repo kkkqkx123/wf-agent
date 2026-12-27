@@ -863,6 +863,8 @@ mod tests {
             checkpoint_prefixes: vec![root.display().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root.display().to_string()),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let context =
             ToolExecutionContext::new("exec-acp-test".to_string()).with_file_scope(Some(scope));
@@ -924,6 +926,8 @@ mod tests {
             checkpoint_prefixes: Vec::new(),
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root.display().to_string()),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let context =
             ToolExecutionContext::new("exec-acp-closed".to_string()).with_file_scope(Some(scope));
@@ -1027,6 +1031,8 @@ mod tests {
             checkpoint_prefixes: vec![root.display().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root.display().to_string()),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let context =
             ToolExecutionContext::new("exec-acp-env".to_string()).with_file_scope(Some(scope));
@@ -1093,6 +1099,8 @@ mod tests {
             checkpoint_prefixes: vec![root.display().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root.display().to_string()),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let context =
             ToolExecutionContext::new("exec-acp-term".to_string()).with_file_scope(Some(scope));

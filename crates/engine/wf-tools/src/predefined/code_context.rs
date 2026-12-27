@@ -655,6 +655,8 @@ mod tests {
                 checkpoint_prefixes: vec![],
                 untracked_write_prefixes: Vec::new(),
                 workdir: Some(root_str),
+                checkpoint_ignore_patterns: Vec::new(),
+                checkpoint_force_include_prefixes: Vec::new(),
             }));
         let options = wf_types::tool::ToolExecutionOptions {
             timeout: None,

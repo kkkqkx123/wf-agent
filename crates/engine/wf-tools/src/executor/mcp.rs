@@ -646,6 +646,8 @@ mod tests {
                 checkpoint_prefixes: vec![],
                 untracked_write_prefixes: Vec::new(),
                 workdir: None,
+                checkpoint_ignore_patterns: Vec::new(),
+                checkpoint_force_include_prefixes: Vec::new(),
             },
         ));
         let inside = format!("file://{}/doc.txt", root.path().to_string_lossy());

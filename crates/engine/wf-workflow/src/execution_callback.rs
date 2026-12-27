@@ -511,6 +511,19 @@ fn inherit_workflow_scope(
         checkpoint_prefixes: Some(child_resolved.checkpoint_prefixes.clone()),
         untracked_write_prefixes: Some(child_resolved.untracked_write_prefixes.clone()),
         workdir: child_resolved.workdir.clone(),
+        checkpoint_ignore_patterns: if child_resolved.checkpoint_ignore_patterns.is_empty() {
+            None
+        } else {
+            Some(child_resolved.checkpoint_ignore_patterns.clone())
+        },
+        checkpoint_force_include_prefixes: if child_resolved
+            .checkpoint_force_include_prefixes
+            .is_empty()
+        {
+            None
+        } else {
+            Some(child_resolved.checkpoint_force_include_prefixes.clone())
+        },
     }))
 }
 

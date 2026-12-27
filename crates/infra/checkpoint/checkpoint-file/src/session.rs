@@ -444,6 +444,8 @@ mod tests {
             checkpoint_prefixes: vec![frontend.to_string_lossy().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let session =
             CheckpointSession::new_with_scope(manager, "agent-1", None, Some(scope)).unwrap();
@@ -471,6 +473,8 @@ mod tests {
             checkpoint_prefixes: vec![dir.path().join("frontend").to_string_lossy().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let session =
             CheckpointSession::new_with_scope(manager, "agent-1", None, Some(scope)).unwrap();
@@ -497,6 +501,8 @@ mod tests {
             checkpoint_prefixes: vec![],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         let session =
             CheckpointSession::new_with_scope(manager, "agent-1", None, Some(scope)).unwrap();

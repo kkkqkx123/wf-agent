@@ -54,6 +54,11 @@ pub const DEFAULT_MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
 pub struct ScanConfig {
     /// Additional ignore patterns (gitignore syntax).
     pub custom_ignore_patterns: Vec<String>,
+    /// Workspace-relative tracked prefixes that override workspace
+    /// `.gitignore` exclusions (but never custom ignore patterns or
+    /// hardcoded ignores). Used by directory policies whose tracked region
+    /// must enter checkpoint history even if the repository ignores `.wf/`.
+    pub force_include_prefixes: Vec<String>,
     /// Per-file error handling: `Error` propagates, `Warn` logs and skips,
     /// `Ignore` skips silently.
     pub failure_behavior: FailureBehavior,
@@ -67,6 +72,7 @@ impl Default for ScanConfig {
     fn default() -> Self {
         Self {
             custom_ignore_patterns: Vec::new(),
+            force_include_prefixes: Vec::new(),
             failure_behavior: FailureBehavior::default(),
             max_file_size: DEFAULT_MAX_FILE_SIZE,
         }
@@ -229,6 +235,22 @@ fn search_is_ignored(
         Some(m) => !m.pattern.is_negative(),
         None => false,
     }
+}
+
+/// True when a workspace-relative path is inside a forced-include prefix or
+/// is an ancestor directory of one (ancestors must be traversed so the
+/// tracked region is reachable even when a parent directory is ignored).
+fn path_force_included(relative_path: &str, prefixes: &[String]) -> bool {
+    let candidate = relative_path.trim_matches('/');
+    prefixes.iter().any(|prefix| {
+        let prefix = prefix.trim_matches('/');
+        if prefix.is_empty() {
+            return false;
+        }
+        candidate == prefix
+            || candidate.starts_with(&format!("{prefix}/"))
+            || prefix.starts_with(&format!("{candidate}/"))
+    })
 }
 
 /// Single ignore predicate shared by full scans and one-off path checks:
@@ -452,8 +474,11 @@ impl WorkspaceScanner {
         if ignored.is_empty() {
             return;
         }
-        scan.files.retain(|f| !ignored.contains(f.path.as_str()));
-        scan.oversized.retain(|p| !ignored.contains(p.as_str()));
+        let force = self.config.force_include_prefixes.clone();
+        scan.files
+            .retain(|f| !ignored.contains(f.path.as_str()) || path_force_included(&f.path, &force));
+        scan.oversized
+            .retain(|p| !ignored.contains(p.as_str()) || path_force_included(p, &force));
     }
 
     /// Read every `.gitignore` under the workspace into the shared search,
@@ -566,7 +591,14 @@ impl WorkspaceScanner {
             if is_hardcoded_ignored(&relative) {
                 continue;
             }
-            if path_is_ignored(search, &relative) {
+            // Custom patterns (policy checkpoint.ignore) always win, even
+            // inside a forced-include tracked region.
+            if path_is_ignored(&self.matcher, &relative) {
+                continue;
+            }
+            if !path_force_included(&relative, &self.config.force_include_prefixes)
+                && path_is_ignored(search, &relative)
+            {
                 continue;
             }
             if file_type.is_dir() {

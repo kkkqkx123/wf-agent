@@ -401,6 +401,8 @@ pub fn synthesize_policy_scope_fragment(
         },
         workdir: base.workdir.clone(),
         conflict_mode_overrides: base.conflict_mode_overrides.clone(),
+        checkpoint_ignore_patterns: base.checkpoint_ignore_patterns.clone(),
+        checkpoint_force_include_prefixes: base.checkpoint_force_include_prefixes.clone(),
     }
 }
 
@@ -483,6 +485,8 @@ mod tests {
             conflict_mode_overrides: None,
             read_prefixes: Some(vec!["/repo".to_string()]),
             workdir: Some("/repo".to_string()),
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
             ..ExecutionFileScope::default()
         };
         let fragment = synthesize_policy_scope_fragment(

@@ -171,7 +171,17 @@ pub struct ResolvedDirectoryBinding {
     pub state_dir: Option<String>,
     pub write_paths: Vec<String>,
     pub checkpoint_paths: Vec<String>,
+    pub checkpoint_ignore_patterns: Vec<String>,
     pub conflict_override: Option<ConflictModeOverride>,
+    pub variables: Vec<(String, Value)>,
+}
+
+/// Resolved directory policy output for one execution: the narrowed scope
+/// plus top-level variables the bindings publish into the execution.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedBindings {
+    pub scope: ExecutionFileScope,
+    pub variables: std::collections::BTreeMap<String, Value>,
 }
 
 /// Resolve every directory binding of a workflow definition for one
@@ -184,7 +194,7 @@ pub(crate) async fn resolve_bindings(
     workspace_root: &Path,
     input: &mut Option<Value>,
     base_scope: Option<&ExecutionFileScope>,
-) -> ApiResult<Option<ExecutionFileScope>> {
+) -> ApiResult<Option<ResolvedBindings>> {
     let Some(bindings) = definition
         .config
         .as_ref()
@@ -223,8 +233,14 @@ pub(crate) async fn resolve_bindings(
     }
     *input = Some(Value::Object(input_object));
 
+    let mut variables = std::collections::BTreeMap::new();
+    for binding in &resolved {
+        for (name, value) in &binding.variables {
+            variables.insert(name.clone(), value.clone());
+        }
+    }
     let scope = synthesize_scope(base_scope, workspace_root, &resolved);
-    Ok(Some(scope))
+    Ok(Some(ResolvedBindings { scope, variables }))
 }
 
 async fn resolve_binding(
@@ -270,7 +286,12 @@ async fn resolve_binding(
             state_dir: None,
             write_paths,
             checkpoint_paths,
+            checkpoint_ignore_patterns: policy_checkpoint_ignore_patterns(
+                &root_relative,
+                &policy,
+            ),
             conflict_override: conflict_override_for_policy(workspace_root, &policy),
+            variables: Vec::new(),
         });
     };
 
@@ -320,13 +341,26 @@ async fn resolve_binding(
         }
     }
 
+    let mut variables = vec![
+        (
+            naming.path_variable.clone(),
+            Value::String(document_relative.clone()),
+        ),
+        (
+            naming.session_dir_variable.clone(),
+            Value::String(state_dir_relative.clone()),
+        ),
+    ];
+    variables.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(ResolvedDirectoryBinding {
         policy_id: policy.id.clone(),
         document_path: Some(document_relative),
         state_dir: Some(state_dir_relative),
         write_paths,
         checkpoint_paths,
+        checkpoint_ignore_patterns: policy_checkpoint_ignore_patterns(&root_relative, &policy),
         conflict_override: conflict_override_for_policy(workspace_root, &policy),
+        variables,
     })
 }
 
@@ -360,9 +394,27 @@ fn synthesize_scope(
         }
     }
     let mut overrides = base.conflict_mode_overrides.clone().unwrap_or_default();
+    let mut ignore_patterns = base
+        .checkpoint_ignore_patterns
+        .clone()
+        .unwrap_or_default();
+    let mut force_include = base
+        .checkpoint_force_include_prefixes
+        .clone()
+        .unwrap_or_default();
     for binding in resolved {
         if let Some(entry) = binding.conflict_override.clone() {
             overrides.push(entry);
+        }
+        for pattern in &binding.checkpoint_ignore_patterns {
+            if !ignore_patterns.contains(pattern) {
+                ignore_patterns.push(pattern.clone());
+            }
+        }
+        for prefix in &binding.checkpoint_paths {
+            if !force_include.contains(prefix) {
+                force_include.push(prefix.clone());
+            }
         }
     }
     let read_prefixes = base
@@ -389,7 +441,42 @@ fn synthesize_scope(
         } else {
             Some(overrides)
         },
+        checkpoint_ignore_patterns: if ignore_patterns.is_empty() {
+            None
+        } else {
+            Some(ignore_patterns)
+        },
+        checkpoint_force_include_prefixes: if force_include.is_empty() {
+            None
+        } else {
+            Some(force_include)
+        },
     }
+}
+
+/// Translate a policy's root-relative `checkpoint.ignore` patterns into
+/// workspace-relative gitignore patterns consumed by the checkpoint scanner.
+fn policy_checkpoint_ignore_patterns(
+    root_relative: &str,
+    policy: &wf_types::config::workspace_directories::WorkspaceDirectoryPolicy,
+) -> Vec<String> {
+    let mut patterns = Vec::new();
+    for raw in &policy.checkpoint.ignore {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let relative = trimmed.trim_start_matches('/');
+        let pattern = if root_relative == "." || root_relative.is_empty() {
+            relative.to_string()
+        } else {
+            format!("{root_relative}/{relative}")
+        };
+        if !patterns.contains(&pattern) {
+            patterns.push(pattern);
+        }
+    }
+    patterns
 }
 
 /// Outcome of the session document claim protocol.
@@ -903,7 +990,15 @@ mod tests {
                 ".wf/plan/.state/sessions/doc".to_string(),
             ],
             checkpoint_paths: vec![".wf/plan/doc.md".to_string()],
+            checkpoint_ignore_patterns: vec![".wf/plan/drafts/**".to_string()],
             conflict_override: conflicts_requiring_ack(dir.path()),
+            variables: vec![
+                ("plan_path".to_string(), Value::String(".wf/plan/doc.md".to_string())),
+                (
+                    "plan_session_dir".to_string(),
+                    Value::String(".wf/plan/.state/sessions/doc".to_string()),
+                ),
+            ],
         }];
         let scope = synthesize_scope(None, dir.path(), &resolved);
         let root = normalize_scope_path(&dir.path().to_string_lossy());
@@ -912,6 +1007,14 @@ mod tests {
         assert_eq!(scope.write_prefixes, Some(vec![doc.clone(), state.clone()]));
         assert_eq!(scope.checkpoint_prefixes, Some(vec![doc.clone()]));
         assert_eq!(scope.untracked_write_prefixes, Some(vec![state.clone()]));
+        assert_eq!(
+            scope.checkpoint_ignore_patterns,
+            Some(vec![".wf/plan/drafts/**".to_string()])
+        );
+        assert_eq!(
+            scope.checkpoint_force_include_prefixes,
+            Some(vec![".wf/plan/doc.md".to_string()])
+        );
         assert_eq!(scope.workdir.as_deref(), Some(root.as_str()));
         assert_eq!(
             scope.conflict_mode_overrides.as_deref().map(|v| v.len()),

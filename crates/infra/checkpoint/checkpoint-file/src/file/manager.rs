@@ -99,6 +99,58 @@ impl Clone for FileCheckpointManager {
 }
 
 impl FileCheckpointManager {
+    /// Clone this manager with execution-scoped directory-policy checkpoint
+    /// rules layered on top of its configured scan policy: extra ignore
+    /// patterns (workspace-relative gitignore syntax) and tracked prefixes
+    /// that override workspace `.gitignore` exclusions. Clones share
+    /// storage, sessions and pending state, so the execution keeps one
+    /// coherent checkpoint history.
+    pub fn with_directory_policy_checkpoint_rules(
+        &self,
+        ignore_patterns: &[String],
+        force_include_prefixes: &[String],
+    ) -> Self {
+        let mut scoped = self.clone();
+        for pattern in ignore_patterns {
+            if !scoped.policy.scan_config.custom_ignore_patterns.contains(pattern) {
+                scoped
+                    .policy
+                    .scan_config
+                    .custom_ignore_patterns
+                    .push(pattern.clone());
+            }
+        }
+        for prefix in force_include_prefixes {
+            let normalized = prefix.trim_matches('/').to_string();
+            if normalized.is_empty() {
+                continue;
+            }
+            let relative = if let Some(root) = self.workspace_root.as_ref() {
+                let root_str = root.to_string_lossy().replace('\\', "/");
+                let root_norm = root_str.trim_end_matches('/');
+                normalized
+                    .strip_prefix(&format!("{root_norm}/"))
+                    .map(str::to_string)
+                    .unwrap_or(normalized)
+            } else {
+                normalized
+            };
+            if !scoped
+                .policy
+                .scan_config
+                .force_include_prefixes
+                .contains(&relative)
+            {
+                scoped
+                    .policy
+                    .scan_config
+                    .force_include_prefixes
+                    .push(relative);
+            }
+        }
+        scoped
+    }
+
     /// Global default execution scope inherited by executions without an
     /// explicit override.
     pub fn default_scope(&self) -> Option<&wf_types::config::file_scope::ExecutionFileScope> {

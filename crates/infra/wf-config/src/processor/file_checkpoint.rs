@@ -300,6 +300,8 @@ mod tests {
             checkpoint_prefixes: Some(vec![]),
             untracked_write_prefixes: None,
             workdir: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         });
         let merged = merge_file_checkpoint_with_defaults(&user);
         let scope = merged.default_scope.expect("scope survives merge");
@@ -456,6 +458,8 @@ mod tests {
             checkpoint_prefixes: Some(vec![]),
             untracked_write_prefixes: None,
             workdir: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         });
         assert!(validate_file_checkpoint_config(&config).is_ok());
     }
@@ -471,6 +475,8 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/workspace/other".to_string()]),
             untracked_write_prefixes: None,
             workdir: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         });
         assert!(validate_file_checkpoint_config(&config).is_err());
     }

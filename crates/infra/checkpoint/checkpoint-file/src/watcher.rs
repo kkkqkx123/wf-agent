@@ -164,6 +164,7 @@ impl FileWatcher {
         let state = self.state.clone();
         let scanner = WorkspaceScanner::new(ScanConfig {
             custom_ignore_patterns: self.scanner.config().custom_ignore_patterns.clone(),
+            force_include_prefixes: self.scanner.config().force_include_prefixes.clone(),
             failure_behavior: self.scanner.config().failure_behavior,
             max_file_size: self.scanner.config().max_file_size,
         });

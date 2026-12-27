@@ -536,6 +536,8 @@ fn scoped_ctx(execution: &str, root: &std::path::Path, write_sub: &str) -> ToolE
             checkpoint_prefixes: vec![root.join(write_sub).to_string_lossy().to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root_str),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         },
     ))
 }
@@ -639,6 +641,8 @@ fn checkpoint_narrow_ctx(execution: &str, root: &std::path::Path) -> ToolExecuti
             checkpoint_prefixes: vec![checkpoint_prefix],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(root_str),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         },
     ))
 }
@@ -925,6 +929,8 @@ fn closed_channel_denies_writes_but_allows_reads() {
             checkpoint_prefixes: vec![root_str],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         },
     ));
     let note = root.path().join("note.txt");
@@ -1091,6 +1097,8 @@ fn untracked_write_prefix_allows_write_with_unrestorable_note() {
             checkpoint_prefixes: vec![workspace.path().to_string_lossy().to_string()],
             untracked_write_prefixes: vec![external.path().to_string_lossy().to_string()],
             workdir: Some(workspace.path().to_string_lossy().to_string()),
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         },
     ));
     let target = external.path().join("settings.toml");

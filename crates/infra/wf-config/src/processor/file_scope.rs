@@ -85,6 +85,8 @@ mod tests {
             checkpoint_prefixes: owned(checkpoint),
             untracked_write_prefixes: None,
             workdir: workdir.map(str::to_string),
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         }
     }
 
@@ -205,6 +207,8 @@ mod tests {
             checkpoint_prefixes: vec!["/repo/other".to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         };
         assert!(validate_resolved_file_scope(&expanded).is_err());
     }

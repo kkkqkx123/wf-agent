@@ -310,6 +310,8 @@ mod tests {
             checkpoint_prefixes: checkpoint_prefixes.iter().map(|s| s.to_string()).collect(),
             untracked_write_prefixes: Vec::new(),
             workdir: None,
+            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_force_include_prefixes: Vec::new(),
         }
     }
 

@@ -55,6 +55,24 @@
             "metadata": {
               "description": "Unified diff of manual edits made to the plan document while the approval gate was waiting"
             }
+          },
+          {
+            "name": "plan_path",
+            "value": "",
+            "type": "string",
+            "required": false,
+            "metadata": {
+              "description": "Workspace-relative plan document path bound by the plan directory policy"
+            }
+          },
+          {
+            "name": "plan_session_dir",
+            "value": "",
+            "type": "string",
+            "required": false,
+            "metadata": {
+              "description": "Workspace-relative session state directory bound by the plan directory policy"
+            }
           }
         ],
         "nodes": [
@@ -74,7 +92,7 @@
               "template": "printf '{\"plan_diff\":\"\",\"plan_feedback\":\"\"}'",
               "working_directory": ".",
               "sandbox": {
-                "mode": "Disabled"
+                "mode": "Strict"
               },
               "output_mapping": [
                 {
@@ -87,7 +105,13 @@
                   "key": "plan_feedback",
                   "path": "plan_feedback"
                 }
-              ]
+              ],
+              "file_scope": {
+                "enabled": true,
+                "write_prefixes": [],
+                "checkpoint_prefixes": [],
+                "untracked_write_prefixes": []
+              }
             }
           },
           {
@@ -132,7 +156,7 @@
                 "created_at": 1767225600000,
                 "updated_at": 1767225600000
               },
-              "input_template": "Requirement:\n${input.requirement}\n\nPlan document (workspace-relative path): ${input.plan_path}\n\nWrite the complete plan into that document with write_file on every round (overwrite the same file; do not write any other path). If the review feedback or the manual-edit diff below is non-empty, treat this round as a revision: first read the current plan document, keep manual edits that the feedback does not reject, then address every feedback point.\n\nReview feedback (empty on the first round):\n${plan_feedback}\n\nManual edits diff (empty when the document was not edited):\n${plan_diff}\n\nWhen finished, call attempt_completion with a short summary and variables.plan_path set to ${input.plan_path}.",
+              "input_template": "Requirement:\n${input.requirement}\n\nPlan document (workspace-relative path): ${plan_path}\n\nWrite the complete plan into that document with write_file on every round (overwrite the same file; do not write any other path). If the review feedback or the manual-edit diff below is non-empty, treat this round as a revision: first read the current plan document, keep manual edits that the feedback does not reject, then address every feedback point.\n\nReview feedback (empty on the first round):\n${plan_feedback}\n\nManual edits diff (empty when the document was not edited):\n${plan_diff}\n\nWhen finished, call attempt_completion with a short summary and variables.plan_path set to ${plan_path}.",
               "message_inputs": [
                 {
                   "source_context_id": "plan-chat",
@@ -144,7 +168,17 @@
                   "target_context_id": "plan-chat",
                   "output_mode": "append"
                 }
-              ]
+              ],
+              "file_scope": {
+                "enabled": true,
+                "write_prefixes": [
+                  "${plan_path}"
+                ],
+                "checkpoint_prefixes": [
+                  "${plan_path}"
+                ],
+                "untracked_write_prefixes": []
+              }
             }
           },
           {
@@ -155,10 +189,20 @@
             "config": {
               "script_name": "plan-snapshot",
               "executor": "shell",
-              "template": "set -e\ntest -s \"${input.plan_path}\"\nmkdir -p \"${input.plan_session_dir}\"\ncp \"${input.plan_path}\" \"${input.plan_session_dir}/baseline.md\"\n",
+              "template": "set -e\ntest -s \"${plan_path}\"\nmkdir -p \"${plan_session_dir}\"\ncp \"${plan_path}\" \"${plan_session_dir}/baseline.md\"\n",
               "working_directory": ".",
               "sandbox": {
-                "mode": "Disabled"
+                "mode": "Strict"
+              },
+              "file_scope": {
+                "enabled": true,
+                "write_prefixes": [
+                  "${plan_session_dir}/baseline.md"
+                ],
+                "checkpoint_prefixes": [],
+                "untracked_write_prefixes": [
+                  "${plan_session_dir}/baseline.md"
+                ]
               }
             }
           },
@@ -169,7 +213,7 @@
             "description": "Human approval gate with no timeout: 'approved' accepts the plan, any other reply is revision feedback",
             "config": {
               "operation_type": "update_variables",
-              "prompt": "Review the plan document at ${input.plan_path}. You may edit that file directly before replying. Reply with exactly 'approved' to accept the plan and finish planning; reply with revision comments to send the plan back to the planner.",
+              "prompt": "Review the plan document at ${plan_path}. You may edit that file directly before replying. Reply with exactly 'approved' to accept the plan and finish planning; reply with revision comments to send the plan back to the planner.",
               "variables": [
                 {
                   "variable_name": "plan_approved",
@@ -205,17 +249,27 @@
             "config": {
               "script_name": "plan-collect-revision",
               "executor": "shell",
-              "template": "mkdir -p \"${input.plan_session_dir}\"\ndiff -u \"${input.plan_session_dir}/baseline.md\" \"${input.plan_path}\" > \"${input.plan_session_dir}/review.diff\" || [ $? -eq 1 ]\ncat \"${input.plan_session_dir}/review.diff\"\n",
+              "template": "mkdir -p \"${plan_session_dir}\"\ndiff -u \"${plan_session_dir}/baseline.md\" \"${plan_path}\" > \"${plan_session_dir}/review.diff\" || [ $? -eq 1 ]\ncat \"${plan_session_dir}/review.diff\"\n",
               "working_directory": ".",
               "sandbox": {
-                "mode": "Disabled"
+                "mode": "Strict"
               },
               "output_mapping": [
                 {
                   "target": "variable",
                   "key": "plan_diff"
                 }
-              ]
+              ],
+              "file_scope": {
+                "enabled": true,
+                "write_prefixes": [
+                  "${plan_session_dir}/review.diff"
+                ],
+                "checkpoint_prefixes": [],
+                "untracked_write_prefixes": [
+                  "${plan_session_dir}/review.diff"
+                ]
+              }
             }
           },
           {
@@ -226,10 +280,16 @@
             "config": {
               "script_name": "plan-finalize",
               "executor": "shell",
-              "template": "printf '{\"plan_path\":\"%s\",\"approved\":true}' \"${input.plan_path}\"",
+              "template": "printf '{\"plan_path\":\"%s\",\"approved\":true}' \"${plan_path}\"",
               "working_directory": ".",
               "sandbox": {
-                "mode": "Disabled"
+                "mode": "Strict"
+              },
+              "file_scope": {
+                "enabled": true,
+                "write_prefixes": [],
+                "checkpoint_prefixes": [],
+                "untracked_write_prefixes": []
               }
             }
           },

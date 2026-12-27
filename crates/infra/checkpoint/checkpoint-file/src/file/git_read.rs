@@ -155,6 +155,7 @@ impl FileCheckpointManager {
         ));
         let scanner = WorkspaceScanner::new(ScanConfig {
             custom_ignore_patterns: ignore_patterns,
+            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
             failure_behavior: opts.failure_behavior,
             max_file_size: self.policy.scan_config.max_file_size,
         });
@@ -353,6 +354,7 @@ impl FileCheckpointManager {
         ));
         let scanner = WorkspaceScanner::new(ScanConfig {
             custom_ignore_patterns: ignore_patterns,
+            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
             failure_behavior: opts.failure_behavior,
             max_file_size: self.policy.scan_config.max_file_size,
         });

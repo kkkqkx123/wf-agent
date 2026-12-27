@@ -1101,6 +1101,8 @@ fn inherit_file_scope_rejects_out_of_bounds_child() {
         checkpoint_prefixes: vec!["/repo/frontend".to_string()],
         untracked_write_prefixes: Vec::new(),
         workdir: None,
+        checkpoint_ignore_patterns: Vec::new(),
+        checkpoint_force_include_prefixes: Vec::new(),
     };
     let manager = wf_core::hierarchy::ExecutionHierarchyManager::new(
         "p".to_string(),
@@ -1123,6 +1125,8 @@ fn inherit_file_scope_rejects_out_of_bounds_child() {
         checkpoint_prefixes: None,
         untracked_write_prefixes: None,
         workdir: None,
+        checkpoint_ignore_patterns: None,
+        checkpoint_force_include_prefixes: None,
     });
     assert!(AgentLoopExecutor::inherit_file_scope(config, Some(&parent)).is_err());
 }

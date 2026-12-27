@@ -82,9 +82,23 @@ impl WorkflowCoordinator {
         let mut node_file_scope: Option<wf_types::config::file_scope::ExecutionFileScope> = None;
         if let Some(config) = node_config {
             if let Some(raw_scope) = config.get("file_scope") {
+                // Node scopes may reference execution variables (for example
+                // `${plan_path}` bound by a directory policy). Resolution is
+                // strict: an unresolved placeholder fails closed instead of
+                // reaching scope validation as a literal path.
+                let resolved_scope = crate::variable::VariableResolver::resolve_strict(
+                    raw_scope,
+                    &self.ctx.variables,
+                    None,
+                )
+                .map_err(|detail| WorkflowError::ConfigError {
+                    node_id: node_id.to_string(),
+                    field: "file_scope".to_string(),
+                    detail: format!("unresolved node file scope variable: {detail}"),
+                })?;
                 let parsed = serde_json::from_value::<
                     wf_types::config::file_scope::ExecutionFileScope,
-                >(raw_scope.clone())
+                >(resolved_scope)
                 .map_err(|error| WorkflowError::ConfigError {
                     node_id: node_id.to_string(),
                     field: "file_scope".to_string(),

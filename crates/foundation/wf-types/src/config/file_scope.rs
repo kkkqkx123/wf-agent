@@ -38,6 +38,15 @@ pub struct ExecutionFileScope {
     /// policies. Missing/empty keeps the workspace-level mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_mode_overrides: Option<Vec<ConflictModeOverride>>,
+    /// Workspace-relative gitignore patterns contributed by directory
+    /// policies (`checkpoint.ignore`), excluded from checkpoint scans even
+    /// inside tracked prefixes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_ignore_patterns: Option<Vec<String>>,
+    /// Workspace-relative tracked policy prefixes that must override the
+    /// workspace `.gitignore` during checkpoint scans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_force_include_prefixes: Option<Vec<String>>,
 }
 
 /// Fully resolved scope consumed downstream. Every prefix list is concrete:
@@ -51,6 +60,8 @@ pub struct ResolvedFileScope {
     pub untracked_write_prefixes: Vec<String>,
     pub workdir: Option<String>,
     pub conflict_mode_overrides: Vec<ConflictModeOverride>,
+    pub checkpoint_ignore_patterns: Vec<String>,
+    pub checkpoint_force_include_prefixes: Vec<String>,
 }
 
 /// Execution-scoped wrapper around [`ResolvedFileScope`] carried through the
@@ -212,6 +223,32 @@ pub fn merge_file_scope(
             .clone()
             .or_else(|| base.untracked_write_prefixes.clone()),
         workdir: upper.workdir.clone().or_else(|| base.workdir.clone()),
+        checkpoint_ignore_patterns: match (
+            base.checkpoint_ignore_patterns.as_ref(),
+            upper.checkpoint_ignore_patterns.as_ref(),
+        ) {
+            (Some(base_patterns), Some(upper_patterns)) => {
+                let mut merged = base_patterns.clone();
+                merged.extend(upper_patterns.iter().cloned());
+                Some(merged)
+            }
+            (Some(base_patterns), None) => Some(base_patterns.clone()),
+            (None, Some(upper_patterns)) => Some(upper_patterns.clone()),
+            (None, None) => None,
+        },
+        checkpoint_force_include_prefixes: match (
+            base.checkpoint_force_include_prefixes.as_ref(),
+            upper.checkpoint_force_include_prefixes.as_ref(),
+        ) {
+            (Some(base_prefixes), Some(upper_prefixes)) => {
+                let mut merged = base_prefixes.clone();
+                merged.extend(upper_prefixes.iter().cloned());
+                Some(merged)
+            }
+            (Some(base_prefixes), None) => Some(base_prefixes.clone()),
+            (None, Some(upper_prefixes)) => Some(upper_prefixes.clone()),
+            (None, None) => None,
+        },
         conflict_mode_overrides: match (
             base.conflict_mode_overrides.as_ref(),
             upper.conflict_mode_overrides.as_ref(),
@@ -413,6 +450,21 @@ pub fn expand_file_scope(
     .iter()
     .map(|p| absolutize_prefix(p, workspace_root))
     .collect();
+    let checkpoint_ignore_patterns: Vec<String> = scope
+        .checkpoint_ignore_patterns
+        .clone()
+        .or_else(|| {
+            global_default.and_then(|g| g.checkpoint_ignore_patterns.as_ref().cloned())
+        })
+        .unwrap_or_default();
+    let checkpoint_force_include_prefixes: Vec<String> = scope
+        .checkpoint_force_include_prefixes
+        .clone()
+        .or_else(|| {
+            global_default
+                .and_then(|g| g.checkpoint_force_include_prefixes.as_ref().cloned())
+        })
+        .unwrap_or_default();
     let enabled = scope
         .enabled
         .or_else(|| global_default.and_then(|g| g.enabled))
@@ -441,6 +493,8 @@ pub fn expand_file_scope(
         untracked_write_prefixes,
         workdir,
         conflict_mode_overrides,
+        checkpoint_ignore_patterns,
+        checkpoint_force_include_prefixes,
     }
 }
 
@@ -591,6 +645,16 @@ pub fn resolve_execution_scope_checked(
         } else {
             Some(p.conflict_mode_overrides.clone())
         },
+        checkpoint_ignore_patterns: if p.checkpoint_ignore_patterns.is_empty() {
+            None
+        } else {
+            Some(p.checkpoint_ignore_patterns.clone())
+        },
+        checkpoint_force_include_prefixes: if p.checkpoint_force_include_prefixes.is_empty() {
+            None
+        } else {
+            Some(p.checkpoint_force_include_prefixes.clone())
+        },
     });
     let resolved = resolve_execution_scope(
         global_default,
@@ -712,6 +776,8 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         };
         assert!(
             resolve_execution_scope_checked(None, None, Some(&inside), None, Some("work")).is_ok()
@@ -724,6 +790,8 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         };
         assert!(
             resolve_execution_scope_checked(None, None, Some(&outside), None, Some("work"))
@@ -737,6 +805,8 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         };
         assert!(resolve_execution_scope_checked(
             None,
@@ -758,6 +828,8 @@ mod tests {
             untracked_write_prefixes: Some(vec!["/home/user/.config".to_string()]),
             workdir: Some("/repo".to_string()),
             conflict_mode_overrides: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         };
         let resolved =
             resolve_execution_scope_checked(None, None, Some(&scope), None, Some("/repo"))
@@ -778,6 +850,8 @@ mod tests {
             untracked_write_prefixes: Some(vec!["/repo/tracked".to_string()]),
             workdir: None,
             conflict_mode_overrides: None,
+            checkpoint_ignore_patterns: None,
+            checkpoint_force_include_prefixes: None,
         };
         assert!(validate_file_scope(&scope).is_err());
     }

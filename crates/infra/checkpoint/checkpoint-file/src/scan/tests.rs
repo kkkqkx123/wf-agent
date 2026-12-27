@@ -314,6 +314,7 @@ fn scan_records_oversized_without_hashing() {
 
     let scanner = WorkspaceScanner::new(ScanConfig {
         custom_ignore_patterns: Vec::new(),
+        force_include_prefixes: Vec::new(),
         failure_behavior: FailureBehavior::Warn,
         max_file_size: 10,
     });
@@ -395,4 +396,25 @@ fn user_ignore_delegation_is_best_effort_outside_repos() {
         .with_user_repo_root(Some(dir.path().join("missing")));
     let scan = scanner.scan(dir.path()).unwrap();
     assert_eq!(scan.files.len(), 1);
+}
+
+#[test]
+fn force_include_overrides_workspace_gitignore_but_honors_policy_custom_ignores() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".gitignore", b".wf/\n");
+    write(dir.path(), ".wf/plan/doc.md", b"doc");
+    write(dir.path(), ".wf/plan/drafts/wip.md", b"wip");
+    write(dir.path(), ".wf/config.toml", b"cfg");
+
+    let scanner = WorkspaceScanner::new(ScanConfig {
+        custom_ignore_patterns: vec![".wf/plan/drafts/**".to_string()],
+        force_include_prefixes: vec![".wf/plan".to_string()],
+        failure_behavior: FailureBehavior::Warn,
+        ..ScanConfig::default()
+    });
+    let scan = scanner.scan(dir.path()).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&".wf/plan/doc.md"));
+    assert!(!paths.contains(&".wf/plan/drafts/wip.md"));
+    assert!(!paths.contains(&".wf/config.toml"));
 }

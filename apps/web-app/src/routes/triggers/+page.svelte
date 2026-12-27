@@ -143,13 +143,9 @@
 	}
 
 	async function loadMoreRecords(): Promise<void> {
-		try {
-			await recordList.loadMore();
-		} catch (e) {
-			toasts.error(
-				t('page.triggers.recordsLoadFailed'),
-				e instanceof Error ? e.message : undefined,
-			);
+		await recordList.loadMore();
+		if (recordList.error) {
+			toasts.error(t('page.triggers.recordsLoadFailed'), recordList.error);
 		}
 	}
 

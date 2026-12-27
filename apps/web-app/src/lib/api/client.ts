@@ -1,5 +1,8 @@
 import createClient from 'openapi-fetch';
-import type { paths } from './schema';
+import type { components, paths } from './schema';
+import { ApiHttpError } from './envelope';
+
+type ApiErrorBody = components['schemas']['ApiErrorBody'];
 
 /**
  * Base URL every request is built on: VITE_API_BASE_URL → same origin.
@@ -126,7 +129,13 @@ export async function fetchServerDirectories(): Promise<
 	| { allowedRoots: string[]; cached: { directory: string; project: string; projectId: string }[] }
 	| undefined
 > {
-	const { data } = await request('GET', '/api/v1/system/directories');
+	let data: unknown;
+	try {
+		const response = await request('GET', '/api/v1/system/directories');
+		data = response.data;
+	} catch {
+		return undefined;
+	}
 	if (typeof data !== 'object' || data === null) return undefined;
 	const view = (data as { data?: unknown }).data ?? data;
 	if (typeof view !== 'object' || view === null) return undefined;
@@ -195,26 +204,48 @@ export function authHeaders(explicit?: string | null): Record<string, string> {
 export async function request(
 	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 	path: string,
-	init?: { body?: unknown; directory?: string | null },
+	init?: {
+		body?: unknown;
+		directory?: string | null;
+		signal?: AbortSignal;
+		/** Abort the request after this many milliseconds. Absent means no timeout. */
+		timeoutMs?: number;
+	},
 ): Promise<{ data?: unknown; error?: unknown; status: number }> {
-	const response = await fetch(`${API_BASE_URL}${path}`, {
-		method,
-		headers: {
-			...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-			...authHeaders(init?.directory),
-		},
-		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-	});
-	let body: unknown;
+	const controller = init?.timeoutMs ? new AbortController() : null;
+	const signal = init?.signal ?? controller?.signal;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	if (controller && init?.timeoutMs) {
+		timer = setTimeout(() => controller.abort(), init.timeoutMs);
+	}
 	try {
-		body = await response.json();
-	} catch {
-		body = null;
+		const response = await fetch(`${API_BASE_URL}${path}`, {
+			method,
+			signal,
+			headers: {
+				...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+				...authHeaders(init?.directory),
+			},
+			body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+		});
+		let body: unknown;
+		try {
+			body = await response.json();
+		} catch {
+			body = null;
+		}
+		if (!response.ok) {
+			return { error: body, status: response.status };
+		}
+		return { data: body, status: response.status };
+	} catch (e) {
+		// Normalize every transport failure into the same envelope shape so
+		// callers branch on one contract instead of catching raw exceptions.
+		const message = e instanceof Error ? e.message : 'Network request failed';
+		return { error: { error: { code: 'NETWORK_ERROR', message } }, status: 0 };
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
 	}
-	if (!response.ok) {
-		return { error: body, status: response.status };
-	}
-	return { data: body, status: response.status };
 }
 
 /**
@@ -225,27 +256,61 @@ export async function request(
 export async function downloadFile(
 	path: string,
 	fallbackFilename: string,
-	init?: { method?: 'GET' | 'POST'; body?: unknown; directory?: string | null },
+	init?: {
+		method?: 'GET' | 'POST';
+		body?: unknown;
+		directory?: string | null;
+		signal?: AbortSignal;
+		/** Abort the request after this many milliseconds. Absent means no timeout. */
+		timeoutMs?: number;
+	},
 ): Promise<void> {
-	const response = await fetch(`${API_BASE_URL}${path}`, {
-		method: init?.method ?? 'GET',
-		headers: {
-			...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-			...authHeaders(init?.directory),
-		},
-		body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-	});
-	if (!response.ok) {
-		throw new Error(`Download failed (HTTP ${response.status})`);
+	const controller = init?.timeoutMs ? new AbortController() : null;
+	const signal = init?.signal ?? controller?.signal;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	if (controller && init?.timeoutMs) {
+		timer = setTimeout(() => controller.abort(), init.timeoutMs);
 	}
-	const disposition = response.headers.get('content-disposition') ?? '';
-	const named = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-	const url = URL.createObjectURL(await response.blob());
-	const anchor = document.createElement('a');
-	anchor.href = url;
-	anchor.download = named?.[1]?.trim() ?? fallbackFilename;
-	anchor.click();
-	URL.revokeObjectURL(url);
+	try {
+		const response = await fetch(`${API_BASE_URL}${path}`, {
+			method: init?.method ?? 'GET',
+			signal,
+			headers: {
+				...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+				...authHeaders(init?.directory),
+			},
+			body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+		});
+		if (!response.ok) {
+			let body: unknown = null;
+			try {
+				body = await response.json();
+			} catch {
+				body = null;
+			}
+			const envelopeError = (body as { error?: ApiErrorBody } | null)?.error;
+			throw new ApiHttpError(
+				response.status,
+				envelopeError?.code ?? 'HTTP_ERROR',
+				envelopeError?.message ?? `Download failed (HTTP ${response.status})`,
+				envelopeError,
+			);
+		}
+		const disposition = response.headers.get('content-disposition') ?? '';
+		const named = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+		const url = URL.createObjectURL(await response.blob());
+		const anchor = document.createElement('a');
+		anchor.href = url;
+		anchor.download = named?.[1]?.trim() ?? fallbackFilename;
+		anchor.click();
+		URL.revokeObjectURL(url);
+	} catch (e) {
+		if (e instanceof ApiHttpError) throw e;
+		const message = e instanceof Error ? e.message : 'Download request failed';
+		throw new ApiHttpError(0, 'NETWORK_ERROR', message);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
 }
 
 /**

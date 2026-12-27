@@ -50,11 +50,13 @@ function dispatchFrame(raw: string, onFrame: (event: string, data: unknown) => v
 		} else if (line.startsWith('data:')) {
 			const text = line.slice(5).trim();
 			if (!text || text === '[DONE]') continue;
+			let parsed: unknown;
 			try {
-				onFrame(current, JSON.parse(text) as unknown);
+				parsed = JSON.parse(text) as unknown;
 			} catch {
-				onFrame(current, text);
+				parsed = text;
 			}
+			onFrame(current, parsed);
 		}
 	}
 }
@@ -76,7 +78,16 @@ async function pump(
 	try {
 		while (!signal.aborted) {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done) {
+				// Flush trailing bytes and the final frame that did not end with a
+				// blank-line boundary before the socket closed.
+				buffer += decoder.decode();
+				if (buffer.trim().length > 0) {
+					dispatchFrame(buffer, onFrame);
+					onRawFrame?.();
+				}
+				break;
+			}
 			buffer += decoder.decode(value, { stream: true });
 			let boundary = buffer.indexOf('\n\n');
 			while (boundary !== -1) {

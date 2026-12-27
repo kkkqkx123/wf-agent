@@ -9,7 +9,7 @@
 	import DataTable from '#lib/ui/components/DataTable.svelte';
 	import type { Column } from '#lib/ui/components/table';
 	import Input from '#lib/ui/components/Input.svelte';
-	import { ApiHttpError } from '#lib/api/envelope';
+	import { ApiHttpError, ERROR_CODES } from '#lib/api/envelope';
 	import { t } from '#lib/i18n';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import {
@@ -56,7 +56,8 @@
 
 	function isUnavailable(err: unknown): boolean {
 		return (
-			err instanceof ApiHttpError && (err.code === 'SERVICE_UNAVAILABLE' || err.status === 503)
+			err instanceof ApiHttpError &&
+			(err.code === ERROR_CODES.serviceUnavailable || err.status === 503)
 		);
 	}
 

@@ -136,10 +136,9 @@
 	}
 
 	async function loadMoreEvents(): Promise<void> {
-		try {
-			await eventList.loadMore();
-		} catch (e) {
-			toasts.error(t('page.events.requestFailed'), e instanceof Error ? e.message : undefined);
+		await eventList.loadMore();
+		if (eventList.error) {
+			toasts.error(t('page.events.requestFailed'), eventList.error);
 		}
 	}
 

@@ -1,5 +1,6 @@
 import { client } from '#lib/api/client';
-import { call } from '#lib/api/envelope';
+import { ApiHttpError, call } from '#lib/api/envelope';
+import { errorMessage } from '#lib/utils/error';
 import { issueTargetsNode } from '#lib/graph/execution-projection';
 import type { DisplayNode } from '#lib/graph/display-model';
 import type { TemplateKind } from '#lib/types/models';
@@ -15,6 +16,10 @@ export interface TemplateIssue {
 	field: string | null;
 	message: string;
 	nodeId: string | null;
+	/** True when the server check could not run (network, auth, server fault),
+	 * as opposed to a real rule rejection. The UI must not read this as
+	 * "definition is invalid". */
+	unavailable?: boolean;
 }
 
 interface FieldCheck {
@@ -97,6 +102,22 @@ export function serverTemplateIssues(
  * - compile gate: a server endpoint before save (`requiresServerCompileGate`);
  * - save: the server owns the final check, failures surface without rollback.
  */
+/** Map a failed validation call: a 4xx rule rejection carries real issues; any
+ * other failure means the check could not run, so it is flagged unavailable
+ * rather than presented as a definition error. */
+function toValidationIssue(e: unknown, fallback: string): TemplateIssue {
+	if (e instanceof ApiHttpError && (e.status === 400 || e.status === 422)) {
+		return { source: 'server', field: null, message: errorMessage(e, fallback), nodeId: null };
+	}
+	return {
+		source: 'server',
+		unavailable: true,
+		field: null,
+		message: errorMessage(e, 'Validation service unavailable'),
+		nodeId: null,
+	};
+}
+
 export async function validateTemplateDefinition(
 	kind: TemplateKind,
 	definition: unknown,
@@ -106,14 +127,7 @@ export async function validateTemplateDefinition(
 			await call<unknown>(client.POST('/api/v1/workflows/validate', { body: definition }));
 			return [];
 		} catch (e) {
-			return [
-				{
-					source: 'server',
-					field: null,
-					message: e instanceof Error ? e.message : 'Workflow invalid',
-					nodeId: null,
-				},
-			];
+			return [toValidationIssue(e, 'Workflow invalid')];
 		}
 	}
 	if (kind === 'agent') {
@@ -121,14 +135,7 @@ export async function validateTemplateDefinition(
 			await call<unknown>(client.POST('/api/v1/agents/validate', { body: definition }));
 			return [];
 		} catch (e) {
-			return [
-				{
-					source: 'server',
-					field: null,
-					message: e instanceof Error ? e.message : 'Agent invalid',
-					nodeId: null,
-				},
-			];
+			return [toValidationIssue(e, 'Agent invalid')];
 		}
 	}
 	if (kind === 'node') {
@@ -140,14 +147,7 @@ export async function validateTemplateDefinition(
 			);
 			return [];
 		} catch (e) {
-			return [
-				{
-					source: 'server',
-					field: null,
-					message: e instanceof Error ? e.message : 'Node template invalid',
-					nodeId: null,
-				},
-			];
+			return [toValidationIssue(e, 'Node template invalid')];
 		}
 	}
 	try {
@@ -158,14 +158,7 @@ export async function validateTemplateDefinition(
 		);
 		return [];
 	} catch (e) {
-		return [
-			{
-				source: 'server',
-				field: null,
-				message: e instanceof Error ? e.message : 'Trigger template invalid',
-				nodeId: null,
-			},
-		];
+		return [toValidationIssue(e, 'Trigger template invalid')];
 	}
 }
 

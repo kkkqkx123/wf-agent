@@ -1,6 +1,7 @@
 import { DEFAULT_BEHAVIOR, loadBehavior, saveBehavior } from '#lib/services/preferences';
 import type { Behavior } from '#lib/services/preferences';
 import type { BehaviorBackup } from '#lib/services/portability';
+import { errorMessage } from '#lib/utils/error';
 
 /**
  * Server cross-device behavior track shared with the backend preference
@@ -35,7 +36,7 @@ class BehaviorStore {
 			this.loaded = true;
 			this.snapshot = JSON.stringify(this.current());
 		} catch (e) {
-			this.error = errorMessage(e);
+			this.error = errorMessage(e, 'Preference request failed');
 		} finally {
 			this.loading = false;
 		}
@@ -49,7 +50,7 @@ class BehaviorStore {
 			this.loaded = true;
 			this.snapshot = JSON.stringify(this.current());
 		} catch (e) {
-			this.error = errorMessage(e);
+			this.error = errorMessage(e, 'Preference request failed');
 		} finally {
 			this.saving = false;
 		}
@@ -76,10 +77,6 @@ class BehaviorStore {
 			reduceMotion: this.reduceMotion,
 		};
 	}
-}
-
-function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : 'Preference request failed';
 }
 
 export const behavior = new BehaviorStore();

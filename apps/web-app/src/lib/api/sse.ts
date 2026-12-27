@@ -3,6 +3,7 @@ import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import { decodeSystemFrame } from '#lib/utils/stream-parser';
 import type { BaseEventFrame } from '#lib/utils/stream-parser';
+import { reconnectDelay } from '#lib/chat/stream-backoff';
 
 export type StreamState = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -55,6 +56,8 @@ export interface EventStreamOptions {
 	snapshotId?: string;
 	onEvent: (event: EventRecord) => void;
 	onState: (state: StreamState) => void;
+	/** Connection failures, surfaced instead of collapsing into a state change. */
+	onError?: (message: string) => void;
 }
 
 /**
@@ -86,7 +89,7 @@ async function fetchStreamTicket(directory?: string): Promise<string | undefined
  * Reconnects mint a fresh ticket each time.
  */
 export function openEventStream(options: EventStreamOptions): () => void {
-	const { onEvent, onState } = options;
+	const { onEvent, onState, onError } = options;
 	let source: EventSource | null = null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let lastTimestamp = 0;
@@ -102,10 +105,10 @@ export function openEventStream(options: EventStreamOptions): () => void {
 		void fetchStreamTicket(directory).then((ticket) => {
 			if (closed) return;
 			if (!ticket) {
+				const delay = reconnectDelay(attempt);
 				attempt += 1;
 				onState('reconnecting');
 				if (timer !== null) clearTimeout(timer);
-				const delay = Math.min(1000 * 2 ** attempt, 10_000);
 				timer = setTimeout(() => {
 					if (!closed) connect(lastTimestamp || null);
 				}, delay);
@@ -149,9 +152,10 @@ export function openEventStream(options: EventStreamOptions): () => void {
 				if (closed) return;
 				source?.close();
 				source = null;
+				const delay = reconnectDelay(attempt);
 				attempt += 1;
-				const delay = Math.min(1000 * 2 ** attempt, 10_000);
 				onState('reconnecting');
+				onError?.('Event stream connection lost');
 				timer = setTimeout(() => {
 					if (!closed) connect(lastTimestamp || null);
 				}, delay);

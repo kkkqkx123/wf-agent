@@ -1,9 +1,6 @@
 import type { CursorPageResult, PageResult } from '#lib/api/envelope';
+import { errorMessage, errorCode as errorCodeOf } from '#lib/utils/error';
 import { SvelteSet } from 'svelte/reactivity';
-
-function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : String(e);
-}
 
 export interface PagedListOptions<T> {
 	/** Rows requested per page. */
@@ -33,6 +30,8 @@ export class CursorPagedList<T> {
 	refreshing = $state(false);
 	loadingMore = $state(false);
 	error = $state<string | null>(null);
+	/** Backend error code of the last failure, when the transport carried one. */
+	errorCode = $state<string | null>(null);
 
 	readonly pageSize: number;
 	private readonly fetcher: CursorFetcher<T>;
@@ -55,6 +54,7 @@ export class CursorPagedList<T> {
 		if (background) this.refreshing = true;
 		else this.loading = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher(null, this.pageSize);
 			if (request !== this.request) return;
@@ -64,6 +64,7 @@ export class CursorPagedList<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) {
 				this.loading = false;
@@ -77,6 +78,7 @@ export class CursorPagedList<T> {
 		const request = ++this.request;
 		this.loadingMore = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher(this.nextCursor, this.pageSize);
 			if (request !== this.request) return;
@@ -88,7 +90,7 @@ export class CursorPagedList<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
-			throw e;
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) this.loadingMore = false;
 		}
@@ -104,6 +106,7 @@ export class CursorPagedList<T> {
 		this.refreshing = false;
 		this.loadingMore = false;
 		this.error = null;
+		this.errorCode = null;
 	}
 }
 
@@ -118,6 +121,8 @@ export class OffsetPagedList<T> {
 	refreshing = $state(false);
 	loadingMore = $state(false);
 	error = $state<string | null>(null);
+	/** Backend error code of the last failure, when the transport carried one. */
+	errorCode = $state<string | null>(null);
 
 	readonly pageSize: number;
 	private readonly fetcher: OffsetFetcher<T>;
@@ -140,6 +145,7 @@ export class OffsetPagedList<T> {
 		if (background) this.refreshing = true;
 		else this.loading = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher(0, this.pageSize);
 			if (request !== this.request) return;
@@ -148,6 +154,7 @@ export class OffsetPagedList<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) {
 				this.loading = false;
@@ -161,6 +168,7 @@ export class OffsetPagedList<T> {
 		const request = ++this.request;
 		this.loadingMore = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher(this.items.length, this.pageSize);
 			if (request !== this.request) return;
@@ -171,7 +179,7 @@ export class OffsetPagedList<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
-			throw e;
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) this.loadingMore = false;
 		}
@@ -186,5 +194,6 @@ export class OffsetPagedList<T> {
 		this.refreshing = false;
 		this.loadingMore = false;
 		this.error = null;
+		this.errorCode = null;
 	}
 }

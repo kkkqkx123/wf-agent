@@ -170,10 +170,9 @@
 	}
 
 	async function loadMoreChain(): Promise<void> {
-		try {
-			await chainList.loadMore();
-		} catch (e) {
-			toasts.error(t('page.checkpoints.requestFailed'), e instanceof Error ? e.message : undefined);
+		await chainList.loadMore();
+		if (chainList.error) {
+			toasts.error(t('page.checkpoints.requestFailed'), chainList.error);
 		}
 	}
 

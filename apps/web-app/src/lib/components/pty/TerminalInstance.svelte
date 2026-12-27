@@ -11,6 +11,7 @@
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import { resolvedTheme } from '#lib/stores/theme.svelte';
 	import { syncTerminalTheme } from '#lib/pty/terminal-theme';
+	import { isSessionNotFound } from '#lib/api/envelope';
 
 	interface Props {
 		session: {
@@ -164,8 +165,12 @@
 		try {
 			const view: PtySession = await getPty(sessionId);
 			return view.status === 'running';
-		} catch {
-			return false;
+		} catch (e) {
+			// A missing session is genuinely gone; any other failure (network,
+			// auth, server fault) is transient, so keep retrying instead of
+			// marking the terminal as exited.
+			if (isSessionNotFound(e)) return false;
+			return true;
 		}
 	}
 

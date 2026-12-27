@@ -2,6 +2,7 @@ import { API_BASE_URL, client, resolveDirectory, setDirectoryParam } from '#lib/
 import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import type { StreamState } from '#lib/api/sse';
+import { reconnectDelay } from '#lib/chat/stream-backoff';
 
 export type WsSubscription =
 	| { executionId: string; since?: string | null }
@@ -22,6 +23,8 @@ export interface WsEventOptions {
 	directory?: string;
 	onEvent: (event: EventRecord) => void;
 	onState: (state: StreamState) => void;
+	/** Server-pushed error frames, surfaced instead of silently dropped. */
+	onError?: (message: string) => void;
 }
 
 interface WsWireEvent {
@@ -125,7 +128,7 @@ function wsUrl(directory?: string, ticket?: string): string {
  * replays from the last cursor so bounded server history fills the gap.
  */
 export function openWebSocket(options: WsEventOptions): () => void {
-	const { subscriptions, directory, onEvent, onState } = options;
+	const { subscriptions, directory, onEvent, onState, onError } = options;
 	let socket: WebSocket | null = null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -202,7 +205,23 @@ export function openWebSocket(options: WsEventOptions): () => void {
 				}
 				return;
 			}
-			if (wire.type === 'error') return;
+			if (wire.type === 'error') {
+				const payload = raw as {
+					message?: unknown;
+					error?: unknown;
+					data?: { message?: unknown };
+				};
+				const message =
+					typeof payload.message === 'string'
+						? payload.message
+						: typeof payload.data?.message === 'string'
+							? payload.data.message
+							: typeof payload.error === 'string'
+								? payload.error
+								: 'Realtime stream error';
+				onError?.(message);
+				return;
+			}
 			const record = toEventRecord(wire);
 			if (!record) return;
 			if (typeof wire.cursor === 'string' && wire.cursor) lastCursor = wire.cursor;
@@ -232,8 +251,8 @@ export function openWebSocket(options: WsEventOptions): () => void {
 
 	function scheduleReconnect(): void {
 		if (closed) return;
+		const delay = reconnectDelay(attempt);
 		attempt += 1;
-		const delay = Math.min(1000 * 2 ** attempt, 10_000);
 		onState('reconnecting');
 		if (timer !== null) clearTimeout(timer);
 		timer = setTimeout(() => {

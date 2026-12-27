@@ -4,6 +4,7 @@ import {
 	saveRetentionSettings,
 	type RetentionSettings,
 } from '#lib/services/retention';
+import { errorMessage } from '#lib/utils/error';
 
 /**
  * Editable session for the server-side retention policy. It mirrors the
@@ -39,7 +40,7 @@ class RetentionStore {
 			this.loaded = true;
 			this.snapshot = JSON.stringify(this.settings);
 		} catch (error) {
-			this.error = error instanceof Error ? error.message : 'Retention request failed';
+			this.error = errorMessage(error, 'Retention request failed');
 		} finally {
 			this.saving = false;
 		}

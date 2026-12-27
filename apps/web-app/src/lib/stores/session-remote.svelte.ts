@@ -5,12 +5,9 @@ import { resolveDirectory } from '#lib/api/client';
 import { listFavorites, removeFavorite, setFavorite } from '#lib/services/favorites';
 import { createCollection } from './collection.svelte';
 import { toasts } from './toast.svelte';
+import { errorMessage } from '#lib/utils/error';
 
 const FAVORITE_KIND = 'agent_loop';
-
-function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : String(e);
-}
 
 /** Remote session state: the loop registry collection and the star service. */
 export class SessionRemoteState {

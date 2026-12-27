@@ -1269,7 +1269,20 @@ export class ChatSessionController {
 				signal,
 				countFrame,
 				turnDir,
-			);
+			).then(() => {
+				// A normal close only resolves the promise; without a terminal
+				// frame the turn never finished, so surface it as an interruption
+				// instead of leaving the tail stuck and silently treating EOF as done.
+				if (done) return;
+				if (!signal.aborted && !this.run.cancelled) {
+					base.onError?.({
+						message: 'Stream ended before completion',
+						status: null,
+						retryAfterMs: null,
+					});
+				}
+				finish();
+			});
 		});
 		await this.settleRun(false, new SvelteSet<string>(), '', content);
 	}

@@ -1,13 +1,10 @@
 import type { PageResult } from '#lib/api/envelope';
+import { errorMessage, errorCode as errorCodeOf } from '#lib/utils/error';
 import { behavior } from './behavior.svelte';
 
 export interface PageParams {
 	limit: number;
 	offset: number;
-}
-
-function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : String(e);
 }
 
 function itemId(item: unknown): string {
@@ -25,6 +22,8 @@ export class Collection<T> {
 	items = $state<T[]>([]);
 	loading = $state(false);
 	error = $state<string | null>(null);
+	/** Backend error code of the last failure, when the transport carried one. */
+	errorCode = $state<string | null>(null);
 	hasMore = $state(false);
 
 	/** First load with nothing to keep on screen. */
@@ -57,6 +56,7 @@ export class Collection<T> {
 		const request = ++this.request;
 		this.loading = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher({ limit: this.pageSize, offset: 0 });
 			if (request !== this.request) return;
@@ -65,6 +65,7 @@ export class Collection<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) this.loading = false;
 		}
@@ -83,6 +84,7 @@ export class Collection<T> {
 		const request = ++this.request;
 		this.loading = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const page = await this.fetcher({
 				limit: this.pageSize,
@@ -96,6 +98,7 @@ export class Collection<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) this.loading = false;
 		}
@@ -108,6 +111,8 @@ export class Resource<T> {
 	data = $state.raw<T | null>(null);
 	loading = $state(false);
 	error = $state<string | null>(null);
+	/** Backend error code of the last failure, when the transport carried one. */
+	errorCode = $state<string | null>(null);
 
 	/** First load with nothing to keep on screen. */
 	get initialLoading(): boolean {
@@ -130,6 +135,7 @@ export class Resource<T> {
 		const request = ++this.request;
 		this.loading = true;
 		this.error = null;
+		this.errorCode = null;
 		try {
 			const data = await this.fetcher();
 			if (request !== this.request) return;
@@ -137,6 +143,7 @@ export class Resource<T> {
 		} catch (e) {
 			if (request !== this.request) return;
 			this.error = errorMessage(e);
+			this.errorCode = errorCodeOf(e) ?? null;
 		} finally {
 			if (request === this.request) this.loading = false;
 		}

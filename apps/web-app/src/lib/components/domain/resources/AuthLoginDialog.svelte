@@ -3,6 +3,7 @@
 	import Button from '#lib/ui/components/Button.svelte';
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import ErrorBanner from '#lib/ui/components/ErrorBanner.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import { t } from '#lib/i18n';
 	import {
@@ -183,11 +184,7 @@
 	onclose={close}
 >
 	{#if error}
-		<p
-			class="mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-caption text-destructive"
-		>
-			{error}
-		</p>
+		<ErrorBanner message={error} class="mb-2" />
 	{/if}
 
 	{#if !loginState}

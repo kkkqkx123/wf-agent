@@ -10,6 +10,9 @@
 		description?: string;
 		/** Brand tint for the icon medallion on primary list empties. */
 		tone?: 'default' | 'brand';
+		/** ARIA role/live region so error and status empties are announced. */
+		role?: 'status' | 'alert';
+		ariaLive?: 'polite' | 'assertive';
 		class?: string;
 		actions?: Snippet;
 	}
@@ -19,6 +22,8 @@
 		title,
 		description,
 		tone = 'default',
+		role,
+		ariaLive,
 		class: className = '',
 		actions,
 	}: Props = $props();
@@ -26,6 +31,8 @@
 
 <div
 	class={cn('flex flex-col items-center justify-center gap-2 px-6 py-10 text-center', className)}
+	{role}
+	aria-live={ariaLive}
 >
 	<div
 		class={cn(

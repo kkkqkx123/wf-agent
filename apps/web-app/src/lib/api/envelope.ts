@@ -67,7 +67,21 @@ export async function call<T>(
 		);
 	}
 
-	return (res.data as { data?: T } | undefined)?.data as T;
+	const envelope = res.data as { success?: boolean; data?: T; error?: ApiErrorBody } | undefined;
+
+	// A 2xx transport can still carry a `success:false` envelope; surface it
+	// as a rejection instead of unwrapping a missing payload to `undefined`.
+	if (envelope && envelope.success === false) {
+		const body = envelope.error;
+		throw new ApiHttpError(
+			res.response?.status ?? 200,
+			body?.code ?? 'HTTP_ERROR',
+			body?.message ?? 'HTTP request failed',
+			body,
+		);
+	}
+
+	return envelope?.data as T;
 }
 
 /**

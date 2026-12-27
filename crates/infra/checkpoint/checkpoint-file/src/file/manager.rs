@@ -100,24 +100,23 @@ impl Clone for FileCheckpointManager {
 
 impl FileCheckpointManager {
     /// Clone this manager with execution-scoped directory-policy checkpoint
-    /// rules layered on top of its configured scan policy: extra ignore
-    /// patterns (workspace-relative gitignore syntax) and tracked prefixes
-    /// that override workspace `.gitignore` exclusions. Clones share
-    /// storage, sessions and pending state, so the execution keeps one
-    /// coherent checkpoint history.
+    /// rules layered on top of its configured scan policy: structured ignore
+    /// layers anchored at their policy roots and tracked prefixes that
+    /// override user-side git ignores. Clones share storage, sessions and
+    /// pending state, so the execution keeps one coherent checkpoint history.
     pub fn with_directory_policy_checkpoint_rules(
         &self,
-        ignore_patterns: &[String],
+        ignore_layers: &[wf_types::config::CheckpointIgnoreLayer],
         force_include_prefixes: &[String],
     ) -> Self {
         let mut scoped = self.clone();
-        for pattern in ignore_patterns {
-            if !scoped.policy.scan_config.custom_ignore_patterns.contains(pattern) {
+        for layer in ignore_layers {
+            if !scoped.policy.scan_config.policy_ignore_layers.contains(layer) {
                 scoped
                     .policy
                     .scan_config
-                    .custom_ignore_patterns
-                    .push(pattern.clone());
+                    .policy_ignore_layers
+                    .push(layer.clone());
             }
         }
         for prefix in force_include_prefixes {
@@ -149,6 +148,59 @@ impl FileCheckpointManager {
             }
         }
         scoped
+    }
+
+    /// Build the complete scan configuration for one operation: manager
+    /// policy (operator patterns, directory-policy layers, force-include
+    /// prefixes, size cap), caller-supplied extra patterns and storage
+    /// database exclusions. Every capture/restore/undo/preview/sync scan
+    /// goes through this builder so no entry point drops policy rules.
+    pub(crate) fn scan_config_for(
+        &self,
+        base_dir: &std::path::Path,
+        opts: &FileCheckpointOptions,
+    ) -> crate::scan::ScanConfig {
+        let mut custom_ignore_patterns = self.policy.scan_config.custom_ignore_patterns.clone();
+        for pattern in &opts.custom_ignore_patterns {
+            if !custom_ignore_patterns.contains(pattern) {
+                custom_ignore_patterns.push(pattern.clone());
+            }
+        }
+        if let Ok(storage) = self.storage_ref() {
+            for pattern in crate::scan::storage_exclude_patterns(
+                base_dir,
+                storage.db_path().as_deref(),
+            ) {
+                if !custom_ignore_patterns.contains(&pattern) {
+                    custom_ignore_patterns.push(pattern);
+                }
+            }
+        }
+        crate::scan::ScanConfig {
+            custom_ignore_patterns,
+            policy_ignore_layers: self.policy.scan_config.policy_ignore_layers.clone(),
+            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
+            failure_behavior: opts.failure_behavior,
+            max_file_size: self.policy.scan_config.max_file_size,
+        }
+    }
+
+    /// Build a workspace scanner using the unified scan configuration.
+    /// `delegate_user_git` enables the user's repository ignore oracle for
+    /// capture-like and restore-side scans alike; when delegation fails the
+    /// scan marks itself unverified so restore can avoid unverified deletes.
+    pub(crate) fn scanner_for(
+        &self,
+        base_dir: &std::path::Path,
+        opts: &FileCheckpointOptions,
+        delegate_user_git: bool,
+    ) -> crate::scan::WorkspaceScanner {
+        let scanner = crate::scan::WorkspaceScanner::new(self.scan_config_for(base_dir, opts));
+        if delegate_user_git {
+            scanner.with_user_repo_root(crate::git_store::external::discover_repo_root(base_dir))
+        } else {
+            scanner
+        }
     }
 
     /// Global default execution scope inherited by executions without an

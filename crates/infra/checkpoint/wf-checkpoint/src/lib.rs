@@ -103,7 +103,7 @@ mod scope_tests {
             checkpoint_prefixes: owned(checkpoint),
             untracked_write_prefixes: None,
             workdir: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         }
     }
@@ -142,7 +142,7 @@ mod scope_tests {
             checkpoint_prefixes: vec!["/repo/frontend".to_string()],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
-            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_ignore_layers: Vec::new(),
             checkpoint_force_include_prefixes: Vec::new(),
         };
         let call = exec(None, None, Some(vec!["/repo/backend"]), None);
@@ -165,7 +165,7 @@ mod scope_tests {
             checkpoint_prefixes: vec![],
             untracked_write_prefixes: Vec::new(),
             workdir: None,
-            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_ignore_layers: Vec::new(),
             checkpoint_force_include_prefixes: Vec::new(),
         };
         assert!(is_file_channel_closed(Some(&closed)));

@@ -140,12 +140,11 @@ pub fn discover_repo_root(start: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Ask the user's own git which workspace-relative paths it ignores, in
-/// one batched `check-ignore` call. `paths` are posix workspace-relative
-/// paths; only matches are returned. Returns `None` (caller keeps its own
-/// verdicts) when git is unavailable, the root is not a repository, or
-/// the query fails. Used to delegate the final ignore verdict to the
-/// user's git on capture-side scans.
+/// Ask the user's own git which repository-relative paths it ignores, in
+/// one batched `check-ignore` call. Only matches are returned. Returns
+/// `None` when git is unavailable, the root is not a repository, or the
+/// query fails; callers keep their static verdicts and treat restore-side
+/// deletion as unverified.
 pub fn user_ignored_paths(repo_root: &Path, paths: &[String]) -> Option<HashSet<String>> {
     if paths.is_empty() {
         return Some(HashSet::new());

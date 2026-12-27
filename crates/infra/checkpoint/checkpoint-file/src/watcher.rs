@@ -162,12 +162,8 @@ impl FileWatcher {
 
         let (stop_tx, stop_rx) = watch::channel(false);
         let state = self.state.clone();
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: self.scanner.config().custom_ignore_patterns.clone(),
-            force_include_prefixes: self.scanner.config().force_include_prefixes.clone(),
-            failure_behavior: self.scanner.config().failure_behavior,
-            max_file_size: self.scanner.config().max_file_size,
-        });
+        let scanner = WorkspaceScanner::new(self.scanner.config().clone())
+            .with_user_repo_root(crate::git_store::external::discover_repo_root(&root));
         let debounce = self.debounce;
         let root_for_task = root.clone();
         let clock = self.clock.clone();
@@ -382,9 +378,12 @@ fn filter_event(
         let ignored = |p: &Path| {
             p.strip_prefix(root)
                 .map(|relative| {
-                    scanner.is_ignored(&crate::file::util::normalize_posix_separators(
-                        &relative.to_string_lossy(),
-                    ))
+                    let relative =
+                        crate::file::util::normalize_posix_separators(&relative.to_string_lossy());
+                    scanner.is_ignored(&relative)
+                        || scanner
+                            .delegated_ignored_batch(root, std::slice::from_ref(&relative))
+                            .is_some_and(|ignored| ignored.contains(&relative))
                 })
                 .unwrap_or(false)
         };
@@ -406,12 +405,16 @@ fn filter_event(
             continue;
         }
         if let Ok(relative) = normalized.strip_prefix(root) {
-            if scanner.is_ignored(&crate::file::util::normalize_posix_separators(
-                &relative.to_string_lossy(),
-            )) {
-                continue;
+                let relative =
+                    crate::file::util::normalize_posix_separators(&relative.to_string_lossy());
+                if scanner.is_ignored(&relative)
+                    || scanner
+                        .delegated_ignored_batch(root, std::slice::from_ref(&relative))
+                        .is_some_and(|ignored| ignored.contains(&relative))
+                {
+                    continue;
+                }
             }
-        }
         records.push(FileChangeRecord::new(normalized, kind, timestamp));
     }
     if records.is_empty() {

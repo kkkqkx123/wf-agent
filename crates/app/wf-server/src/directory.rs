@@ -813,7 +813,7 @@ pub(crate) fn scope_file_scope(
         checkpoint_prefixes: Some(vec![root.clone()]),
         untracked_write_prefixes: None,
         workdir: Some(root),
-        checkpoint_ignore_patterns: None,
+        checkpoint_ignore_layers: None,
         checkpoint_force_include_prefixes: None,
     }
 }
@@ -978,7 +978,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: Some(root.to_string_lossy().into_owned()),
             enabled: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(check_explicit_file_scope(scope, &file_scope).is_ok());
@@ -1000,7 +1000,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             enabled: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(check_explicit_file_scope(scope, &file_scope).is_err());
@@ -1026,7 +1026,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             enabled: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(check_explicit_file_scope(scope, &file_scope).is_err());

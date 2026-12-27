@@ -177,10 +177,10 @@ impl NodeHandler for TemplateSubgraphHandler {
                     checkpoint_prefixes: Some(resolved.checkpoint_prefixes.clone()),
                     untracked_write_prefixes: Some(resolved.untracked_write_prefixes.clone()),
                     workdir: resolved.workdir.clone(),
-                    checkpoint_ignore_patterns: if resolved.checkpoint_ignore_patterns.is_empty() {
+                    checkpoint_ignore_layers: if resolved.checkpoint_ignore_layers.is_empty() {
                         None
                     } else {
-                        Some(resolved.checkpoint_ignore_patterns.clone())
+                        Some(resolved.checkpoint_ignore_layers.clone())
                     },
                     checkpoint_force_include_prefixes: if resolved
                         .checkpoint_force_include_prefixes

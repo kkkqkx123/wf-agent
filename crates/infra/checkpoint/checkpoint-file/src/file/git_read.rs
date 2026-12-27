@@ -17,7 +17,7 @@ use crate::file::util::{
 use crate::file::{FileCheckpointManager, FileCheckpointOptions, WorkspaceRestoreResult};
 use crate::provenance::file_view;
 use crate::provenance::{FileDiffKind, FileDiffView};
-use crate::scan::{is_hardcoded_ignored, ScanConfig, WorkspaceScanner};
+use crate::scan::is_hardcoded_ignored;
 use checkpoint_base::error::CheckpointError;
 
 /// Pseudo-blob prefix marking a nested repository checkout pointer
@@ -148,17 +148,7 @@ impl FileCheckpointManager {
             target_hash.insert(path.clone(), sha256_hex(bytes));
         }
 
-        let mut ignore_patterns = opts.custom_ignore_patterns.clone();
-        ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-            base_dir,
-            storage.db_path().as_deref(),
-        ));
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
-            failure_behavior: opts.failure_behavior,
-            max_file_size: self.policy.scan_config.max_file_size,
-        });
+        let scanner = self.scanner_for(base_dir, opts, true);
         let current = scanner.scan(base_dir)?;
         let current_map: HashMap<&str, &crate::file::FileState> =
             current.files.iter().map(|f| (f.path.as_str(), f)).collect();
@@ -223,22 +213,41 @@ impl FileCheckpointManager {
         let is_oversized = |path: &str| oversized.iter().any(|p| p == path);
 
         // Delete extras not in the target set; protected ignore names,
-        // anything inside a nested repository, and oversized files are
-        // never deleted, and files outside the checkpoint range are never
-        // deleted so parallel instances do not clean each other's
-        // workspaces.
-        let mut extras: Vec<&str> = current
-            .files
-            .iter()
-            .map(|f| f.path.as_str())
-            .filter(|path| {
-                !target_hash.contains_key(*path)
-                    && !is_hardcoded_ignored(path)
-                    && !under_nested(path)
-                    && !is_oversized(path)
-                    && in_range(path)
-            })
-            .collect();
+        // anything inside a nested repository, oversized files and files
+        // excluded by any ignore layer never reach this set. When the user
+        // git delegation could not verify ignore verdicts, delete nothing:
+        // an unverified extra may be a locally ignored file.
+        if current.user_git_ignores_unverified {
+            match opts.failure_behavior {
+                wf_types::config::file_checkpoint::FailureBehavior::Error => {
+                    return Err(CheckpointError::Io(std::io::Error::other(
+                        "user git ignore delegation is unavailable; refusing to delete unverified restore extras",
+                    )));
+                }
+                wf_types::config::file_checkpoint::FailureBehavior::Warn => {
+                    tracing::warn!(
+                        "user git ignore delegation is unavailable; skipping deletion of unverified restore extras"
+                    );
+                }
+                wf_types::config::file_checkpoint::FailureBehavior::Ignore => {}
+            }
+        }
+        let mut extras: Vec<&str> = if current.user_git_ignores_unverified {
+            Vec::new()
+        } else {
+            current
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .filter(|path| {
+                    !target_hash.contains_key(*path)
+                        && !is_hardcoded_ignored(path)
+                        && !under_nested(path)
+                        && !is_oversized(path)
+                        && in_range(path)
+                })
+                .collect()
+        };
         extras.sort_unstable();
         for path in extras {
             let target = resolve_restore_target_with_base(&canonical_base, base_dir, path)?;
@@ -347,17 +356,7 @@ impl FileCheckpointManager {
         let oversized = storage.load_oversized_files(commit_id)?;
         let is_oversized = |path: &str| oversized.iter().any(|p| p == path);
 
-        let mut ignore_patterns = opts.custom_ignore_patterns.clone();
-        ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-            base_dir,
-            storage.db_path().as_deref(),
-        ));
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
-            failure_behavior: opts.failure_behavior,
-            max_file_size: self.policy.scan_config.max_file_size,
-        });
+        let scanner = self.scanner_for(base_dir, opts, true);
         let current = scanner.scan(base_dir)?;
         let nested_dirs: Vec<String> = current
             .nested_repos
@@ -374,9 +373,10 @@ impl FileCheckpointManager {
         };
         let cap = self.policy.scan_config.max_file_size;
 
+        let allow_extra_views = !current.user_git_ignores_unverified;
         let mut paths: Vec<&String> = target_files.keys().collect();
         for file in &current.files {
-            if !target_files.contains_key(&file.path) {
+            if allow_extra_views && !target_files.contains_key(&file.path) {
                 paths.push(&file.path);
             }
         }

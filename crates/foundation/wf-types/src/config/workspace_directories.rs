@@ -304,12 +304,12 @@ pub fn validate_workspace_directory_policy(
         ));
     }
     for pattern in &policy.checkpoint.ignore {
-        if pattern.trim().is_empty() || pattern.starts_with('/') || pattern.contains("..") {
-            return Err(format!(
-                "directory policy '{}' has an invalid checkpoint ignore pattern '{pattern}'",
+        crate::config::parse_checkpoint_ignore_pattern(pattern).map_err(|reason| {
+            format!(
+                "directory policy '{}' has an invalid checkpoint ignore pattern '{pattern}': {reason}",
                 policy.id
-            ));
-        }
+            )
+        })?;
     }
     if let Some(naming) = &policy.naming {
         validate_naming_policy(&policy.id, naming)?;
@@ -401,7 +401,7 @@ pub fn synthesize_policy_scope_fragment(
         },
         workdir: base.workdir.clone(),
         conflict_mode_overrides: base.conflict_mode_overrides.clone(),
-        checkpoint_ignore_patterns: base.checkpoint_ignore_patterns.clone(),
+        checkpoint_ignore_layers: base.checkpoint_ignore_layers.clone(),
         checkpoint_force_include_prefixes: base.checkpoint_force_include_prefixes.clone(),
     }
 }
@@ -485,7 +485,7 @@ mod tests {
             conflict_mode_overrides: None,
             read_prefixes: Some(vec!["/repo".to_string()]),
             workdir: Some("/repo".to_string()),
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
             ..ExecutionFileScope::default()
         };

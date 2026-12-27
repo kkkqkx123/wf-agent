@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::file::util::sha256_hex;
-use crate::scan::{ScanConfig, WorkspaceScanner};
 use checkpoint_base::common::diff::unified_diff_text;
 use checkpoint_base::error::CheckpointError;
 use wf_types::config::file_checkpoint::FailureBehavior;
@@ -25,25 +24,8 @@ impl FileCheckpointManager {
         base_dir: &Path,
         opts: &FileCheckpointOptions,
     ) -> Result<FileCheckpoint, CheckpointError> {
-        let mut ignore_patterns = opts.custom_ignore_patterns.clone();
-        if let Ok(storage) = self.storage_ref() {
-            ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-                base_dir,
-                storage.db_path().as_deref(),
-            ));
-        }
         let max_file_size = self.policy.scan_config.max_file_size;
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
-            failure_behavior: opts.failure_behavior,
-            max_file_size,
-        })
-        // Delegate the final ignore verdict to the user's own git so
-        // checkpoint ignore decisions match the user's git view. Restore
-        // paths never enable this: dropping user-ignored worktree files
-        // from a restore scan would misclassify them as deletions.
-        .with_user_repo_root(crate::git_store::external::discover_repo_root(base_dir));
+        let scanner = self.scanner_for(base_dir, opts, true);
         let scan = scanner.scan(base_dir)?;
         let actor = self.actor_id_for(entity_id);
         let git = self.git_ref()?;

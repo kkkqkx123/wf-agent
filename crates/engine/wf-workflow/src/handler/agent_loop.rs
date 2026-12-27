@@ -293,10 +293,10 @@ impl AgentLoopHandler {
                     checkpoint_prefixes: Some(s.checkpoint_prefixes.clone()),
                     untracked_write_prefixes: Some(s.untracked_write_prefixes.clone()),
                     workdir: s.workdir.clone(),
-                    checkpoint_ignore_patterns: if s.checkpoint_ignore_patterns.is_empty() {
+                    checkpoint_ignore_layers: if s.checkpoint_ignore_layers.is_empty() {
                         None
                     } else {
-                        Some(s.checkpoint_ignore_patterns.clone())
+                        Some(s.checkpoint_ignore_layers.clone())
                     },
                     checkpoint_force_include_prefixes: if s
                         .checkpoint_force_include_prefixes

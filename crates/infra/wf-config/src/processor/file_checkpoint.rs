@@ -68,17 +68,11 @@ pub fn validate_file_checkpoint_config(config: &FileCheckpointConfig) -> ConfigR
                     "file_checkpoint.custom_ignore_patterns entries must be 1..=256 chars, got '{pattern}'"
                 )));
             }
-            if pattern.contains('\0') {
-                return Err(ConfigError::Validation(
-                    "file_checkpoint.custom_ignore_patterns entries must not contain NUL"
-                        .to_string(),
-                ));
-            }
-            if let Err(e) = glob::Pattern::new(pattern) {
-                return Err(ConfigError::Validation(format!(
-                    "file_checkpoint.custom_ignore_patterns entry '{pattern}' is not a valid glob: {e}"
-                )));
-            }
+            wf_types::config::parse_checkpoint_ignore_pattern(pattern).map_err(|reason| {
+                ConfigError::Validation(format!(
+                    "file_checkpoint.custom_ignore_patterns entry '{pattern}' is not a valid gitignore pattern: {reason}"
+                ))
+            })?;
         }
     }
     if let Some(storage) = config.storage.as_ref() {
@@ -300,7 +294,7 @@ mod tests {
             checkpoint_prefixes: Some(vec![]),
             untracked_write_prefixes: None,
             workdir: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         });
         let merged = merge_file_checkpoint_with_defaults(&user);
@@ -458,7 +452,7 @@ mod tests {
             checkpoint_prefixes: Some(vec![]),
             untracked_write_prefixes: None,
             workdir: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         });
         assert!(validate_file_checkpoint_config(&config).is_ok());
@@ -475,7 +469,7 @@ mod tests {
             checkpoint_prefixes: Some(vec!["/workspace/other".to_string()]),
             untracked_write_prefixes: None,
             workdir: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         });
         assert!(validate_file_checkpoint_config(&config).is_err());

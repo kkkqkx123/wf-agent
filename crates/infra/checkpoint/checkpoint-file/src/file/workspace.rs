@@ -46,7 +46,8 @@ impl FileCheckpointManager {
     /// (no capture happens).
     pub fn collector_for(&self, allowed_write: &[String]) -> Option<WorkspaceChangeCollector> {
         let base = self.workspace_root.as_ref()?;
-        let scanner = WorkspaceScanner::new(self.policy.scan_config.clone());
+        let scanner = WorkspaceScanner::new(self.policy.scan_config.clone())
+            .with_user_repo_root(crate::git_store::external::discover_repo_root(base));
         let collector = WorkspaceChangeCollector::new(base, allowed_write, scanner);
         if collector.has_scope() {
             Some(collector)

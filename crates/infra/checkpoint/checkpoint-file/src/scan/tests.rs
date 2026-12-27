@@ -314,6 +314,7 @@ fn scan_records_oversized_without_hashing() {
 
     let scanner = WorkspaceScanner::new(ScanConfig {
         custom_ignore_patterns: Vec::new(),
+        policy_ignore_layers: Vec::new(),
         force_include_prefixes: Vec::new(),
         failure_behavior: FailureBehavior::Warn,
         max_file_size: 10,
@@ -417,4 +418,146 @@ fn force_include_overrides_workspace_gitignore_but_honors_policy_custom_ignores(
     assert!(paths.contains(&".wf/plan/doc.md"));
     assert!(!paths.contains(&".wf/plan/drafts/wip.md"));
     assert!(!paths.contains(&".wf/config.toml"));
+}
+
+#[test]
+fn policy_ignore_layer_supports_root_relative_negation_and_basename_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".wf/report/drafts/wip.md", b"wip");
+    write(dir.path(), ".wf/report/drafts/keep.md", b"keep");
+    write(dir.path(), ".wf/report/drafts/nested/deep.txt", b"deep");
+    write(dir.path(), ".wf/report/tmp/a.tmp", b"tmp");
+    write(dir.path(), ".wf/other/drafts/keep.md", b"outside root");
+
+    let layer = wf_types::config::CheckpointIgnoreLayer::new(
+        ".wf/report",
+        vec![
+            "drafts/**".to_string(),
+            "!drafts/keep.md".to_string(),
+            "*.tmp".to_string(),
+        ],
+    );
+    let scanner = WorkspaceScanner::new(ScanConfig {
+        policy_ignore_layers: vec![layer],
+        ..ScanConfig::default()
+    });
+    let scan = scanner.scan(dir.path()).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&".wf/report/drafts/keep.md"));
+    assert!(!paths.contains(&".wf/report/drafts/wip.md"));
+    assert!(!paths.contains(&".wf/report/drafts/nested/deep.txt"));
+    assert!(!paths.contains(&".wf/report/tmp/a.tmp"));
+    assert!(paths.contains(&".wf/other/drafts/keep.md"));
+    assert!(scan.dirs.contains(&".wf/report/drafts".to_string()));
+    assert!(!scan.dirs.contains(&".wf/report/drafts/nested".to_string()));
+    assert!(scanner.is_ignored(".wf/report/drafts/wip.md"));
+    assert!(!scanner.is_ignored(".wf/report/drafts/keep.md"));
+}
+
+#[test]
+fn policy_ignore_layer_directory_prune_cannot_be_revived_by_descendant_negation() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".wf/report/drafts/keep.md", b"keep");
+    write(dir.path(), ".wf/report/doc.md", b"doc");
+
+    let scanner = WorkspaceScanner::new(ScanConfig {
+        policy_ignore_layers: vec![wf_types::config::CheckpointIgnoreLayer::new(
+            ".wf/report",
+            vec![
+                "drafts/".to_string(),
+                "!drafts/keep.md".to_string(),
+            ],
+        )],
+        ..ScanConfig::default()
+    });
+    let scan = scanner.scan(dir.path()).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&".wf/report/doc.md"));
+    assert!(!paths.contains(&".wf/report/drafts/keep.md"));
+    assert!(!scan.dirs.contains(&".wf/report/drafts".to_string()));
+}
+
+#[test]
+fn policy_negation_does_not_override_workspace_gitignore_outside_tracked_region() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".gitignore", b".wf/report/*.md\n");
+    write(dir.path(), ".wf/report/a.md", b"a");
+    write(dir.path(), ".wf/report/b.txt", b"b");
+
+    let scanner = WorkspaceScanner::new(ScanConfig {
+        policy_ignore_layers: vec![wf_types::config::CheckpointIgnoreLayer::new(
+            ".wf/report",
+            vec!["!a.md".to_string()],
+        )],
+        ..ScanConfig::default()
+    });
+    let scan = scanner.scan(dir.path()).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(!paths.contains(&".wf/report/a.md"));
+    assert!(paths.contains(&".wf/report/b.txt"));
+}
+
+#[test]
+fn policy_negation_works_inside_force_included_tracked_region() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), ".gitignore", b".wf/\n");
+    write(dir.path(), ".wf/plan/doc.md", b"doc");
+    write(dir.path(), ".wf/plan/drafts/wip.md", b"wip");
+    write(dir.path(), ".wf/plan/drafts/keep.md", b"keep");
+
+    let scanner = WorkspaceScanner::new(ScanConfig {
+        policy_ignore_layers: vec![wf_types::config::CheckpointIgnoreLayer::new(
+            ".wf/plan",
+            vec![
+                "drafts/**".to_string(),
+                "!drafts/keep.md".to_string(),
+            ],
+        )],
+        force_include_prefixes: vec![".wf/plan".to_string()],
+        ..ScanConfig::default()
+    });
+    let scan = scanner.scan(dir.path()).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&".wf/plan/doc.md"));
+    assert!(paths.contains(&".wf/plan/drafts/keep.md"));
+    assert!(!paths.contains(&".wf/plan/drafts/wip.md"));
+}
+
+#[test]
+fn nested_workspace_maps_delegated_ignore_paths_through_repo_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    init_git_repo(dir.path());
+    let workspace = dir.path().join("sub");
+    std::fs::create_dir_all(&workspace).unwrap();
+    write(dir.path(), ".git/info/exclude", b"sub/local.tmp\nsub/cache/\n");
+    write(dir.path(), ".gitignore", b"*.log\n");
+    write(dir.path(), "sub/local.tmp", b"local");
+    write(dir.path(), "sub/visible.txt", b"visible");
+    write(dir.path(), "sub/noise.log", b"log");
+    write(dir.path(), "sub/cache/hidden.bin", b"cache");
+
+    let scanner = make_scanner(vec![], FailureBehavior::Warn)
+        .with_user_repo_root(crate::git_store::external::discover_repo_root(&workspace));
+    let scan = scanner.scan(&workspace).unwrap();
+    let paths: Vec<_> = scan.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, vec!["visible.txt"]);
+    assert!(
+        !scan.dirs.contains(&"cache".to_string()),
+        "delegated-ignored directories are pruned before traversal and not recorded"
+    );
+    assert!(!scan.user_git_ignores_unverified);
+}
+
+#[test]
+fn delegation_failure_marks_scan_unverified_without_hiding_files() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.txt", b"a");
+    // A structurally recognizable but unusable repository makes the
+    // delegated git query fail while looking like a configured repo.
+    write(dir.path(), ".git/HEAD", b"ref: refs/heads/main\n");
+    let scanner = make_scanner(vec![], FailureBehavior::Warn)
+        .with_user_repo_root(crate::git_store::external::discover_repo_root(dir.path()));
+    let scan = scanner.scan(dir.path()).unwrap();
+    assert_eq!(scan.files.len(), 1);
+    assert!(scan.user_git_ignores_unverified);
 }

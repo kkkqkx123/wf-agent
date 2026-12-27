@@ -524,7 +524,7 @@ fn direct_scope(cwd: &PathBuf) -> ResolvedFileScope {
         checkpoint_prefixes: vec![root.clone()],
         untracked_write_prefixes: Vec::new(),
         workdir: Some(root),
-        checkpoint_ignore_patterns: Vec::new(),
+        checkpoint_ignore_layers: Vec::new(),
         checkpoint_force_include_prefixes: Vec::new(),
     }
 }

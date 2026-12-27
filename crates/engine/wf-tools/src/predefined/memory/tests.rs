@@ -388,7 +388,7 @@ async fn long_term_memory_is_partitioned_by_project_with_source() {
                 checkpoint_prefixes: vec![root.clone()],
                 untracked_write_prefixes: Vec::new(),
                 workdir: Some(root),
-                checkpoint_ignore_patterns: Vec::new(),
+                checkpoint_ignore_layers: Vec::new(),
                 checkpoint_force_include_prefixes: Vec::new(),
             },
         ))

@@ -5,7 +5,7 @@ use crate::file::git_read::{gitlink_commit, opaque_view};
 use crate::file::git_write::map_git_error;
 use crate::file::{FileCheckpointManager, FileCheckpointOptions, WorkspaceRestoreResult};
 use crate::provenance::{file_view, FileDiffView};
-use crate::scan::{is_hardcoded_ignored, ScanConfig, WorkspaceScanner};
+use crate::scan::is_hardcoded_ignored;
 use checkpoint_base::error::CheckpointError;
 use wf_types::config::file_checkpoint::FailureBehavior;
 
@@ -240,17 +240,7 @@ impl FileCheckpointManager {
             }
         }
 
-        let mut ignore_patterns = opts.custom_ignore_patterns.clone();
-        ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-            base_dir,
-            storage.db_path().as_deref(),
-        ));
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
-            failure_behavior: opts.failure_behavior,
-            max_file_size: self.policy.scan_config.max_file_size,
-        });
+        let scanner = self.scanner_for(base_dir, opts, true);
         let current = scanner.scan(base_dir)?;
         let nested_dirs: Vec<String> = current
             .nested_repos

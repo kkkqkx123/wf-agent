@@ -789,7 +789,8 @@ impl ScopeCapture {
 
     fn collector_for_list(&self, scopes: &[String]) -> Option<WorkspaceChangeCollector> {
         let root = self.manager.workspace_root()?;
-        let scanner = WorkspaceScanner::new(self.manager.scan_config().clone());
+        let scanner = WorkspaceScanner::new(self.manager.scan_config().clone())
+            .with_user_repo_root(crate::git_store::external::discover_repo_root(root));
         let collector = WorkspaceChangeCollector::new(root, scopes, scanner);
         if collector.has_scope() {
             Some(collector)

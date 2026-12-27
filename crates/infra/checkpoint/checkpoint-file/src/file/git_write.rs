@@ -17,12 +17,11 @@ use std::collections::HashMap;
 use crate::event::CheckpointEventBus;
 use crate::file::journal::JournalCommitSpec;
 use crate::file::util::{compute_full_hash, sha256_hex, validate_workspace_relative_path};
-use crate::file::{FileCheckpoint, FileState};
+use crate::file::{FileCheckpoint, FileCheckpointOptions, FileState};
 use crate::git_store::{
     commit_message, edit_ref_for_actor, CommitOnRefOutcome, GitStoreError, MODE_FILE, REF_HUMAN,
 };
 use crate::provenance::{DeltaSummary, FileDiffKind};
-use crate::scan::{ScanConfig, WorkspaceScanner};
 use checkpoint_base::actor::id::ActorId;
 use checkpoint_base::error::CheckpointError;
 
@@ -223,18 +222,12 @@ impl FileCheckpointManager {
     ) -> Result<Option<String>, CheckpointError> {
         let git = self.git_ref()?;
         let storage = self.storage_ref()?;
-        let mut ignore_patterns = self.policy.scan_config.custom_ignore_patterns.clone();
-        ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-            base_dir,
-            storage.db_path().as_deref(),
-        ));
         let max_file_size = self.policy.scan_config.max_file_size;
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
+        let opts = FileCheckpointOptions {
             failure_behavior: self.policy.scan_config.failure_behavior,
-            max_file_size,
-        });
+            ..Default::default()
+        };
+        let scanner = self.scanner_for(base_dir, &opts, true);
         let scan = scanner.scan(base_dir)?;
         let mut worktree: HashMap<String, Vec<u8>> = HashMap::with_capacity(scan.files.len());
         for file in &scan.files {

@@ -101,7 +101,28 @@ impl WorkspaceChangeCollector {
         for prefix in &self.scope {
             self.collect_dir(prefix, prefix, &mut followed, &mut hashes)?;
         }
+        let relative_paths: Vec<String> = hashes
+            .keys()
+            .map(|path| self.relative_path(path))
+            .collect();
+        if let Some(ignored) = self
+            .scanner
+            .delegated_ignored_batch(&self.base_dir, &relative_paths)
+        {
+            if !ignored.is_empty() {
+                hashes.retain(|path, _| !ignored.contains(&self.relative_path(path)));
+            }
+        }
         Ok(hashes)
+    }
+
+    fn relative_path(&self, recorded_path: &Path) -> String {
+        crate::file::util::normalize_posix_separators(
+            &recorded_path
+                .strip_prefix(&self.base_dir)
+                .unwrap_or(recorded_path)
+                .to_string_lossy(),
+        )
     }
 
     fn record_file(

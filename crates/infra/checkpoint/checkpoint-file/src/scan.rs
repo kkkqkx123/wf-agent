@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use wf_types::config::file_checkpoint::FailureBehavior;
+use wf_types::config::{CheckpointIgnoreLayer};
 
 use crate::file::util::normalize_posix_separators;
 use crate::file::FileState;
@@ -52,12 +53,16 @@ pub const DEFAULT_MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
 /// Configuration for workspace scanning and content capture.
 #[derive(Debug, Clone)]
 pub struct ScanConfig {
-    /// Additional ignore patterns (gitignore syntax).
+    /// Additional operator ignore patterns (gitignore syntax, one ordered
+    /// layer anchored at the workspace root).
     pub custom_ignore_patterns: Vec<String>,
-    /// Workspace-relative tracked prefixes that override workspace
-    /// `.gitignore` exclusions (but never custom ignore patterns or
-    /// hardcoded ignores). Used by directory policies whose tracked region
-    /// must enter checkpoint history even if the repository ignores `.wf/`.
+    /// Structured directory-policy ignore layers: each layer is anchored at
+    /// its policy root and evaluated independently, so negation only
+    /// reverses earlier patterns of the same layer.
+    pub policy_ignore_layers: Vec<CheckpointIgnoreLayer>,
+    /// Workspace-relative tracked prefixes that override user-side git
+    /// ignores (workspace `.gitignore` and delegated repository excludes).
+    /// They never override hardcoded, operator or policy-layer excludes.
     pub force_include_prefixes: Vec<String>,
     /// Per-file error handling: `Error` propagates, `Warn` logs and skips,
     /// `Ignore` skips silently.
@@ -72,6 +77,7 @@ impl Default for ScanConfig {
     fn default() -> Self {
         Self {
             custom_ignore_patterns: Vec::new(),
+            policy_ignore_layers: Vec::new(),
             force_include_prefixes: Vec::new(),
             failure_behavior: FailureBehavior::default(),
             max_file_size: DEFAULT_MAX_FILE_SIZE,
@@ -97,6 +103,11 @@ pub struct WorkspaceScan {
     /// and independent embedded repositories), each with its resolved
     /// HEAD pointer. Their contents are opaque to the outer workspace.
     pub nested_repos: Vec<NestedRepoState>,
+    /// True when the workspace belongs to a user git repository but the
+    /// delegated ignore verdict could not be obtained for the whole scan.
+    /// Capture can safely proceed with the static layers; restore-side extra
+    /// deletion must not treat unverified worktree files as deletable.
+    pub user_git_ignores_unverified: bool,
 }
 
 /// One nested Git boundary found inside the workspace: a directory
@@ -368,27 +379,199 @@ impl ScanOutputs {
     }
 }
 
+/// A directory-policy ignore layer compiled into its own ordered search.
+/// Matching runs against the path relative to the policy root, so patterns
+/// keep native gitignore semantics (no-slash patterns match any depth,
+/// leading `/` anchors at the root, `!` reverses earlier patterns of this
+/// same layer only).
+struct CompiledIgnoreLayer {
+    root: String,
+    matcher: gix_ignore::Search,
+}
+
+impl CompiledIgnoreLayer {
+    fn compile(layer: &CheckpointIgnoreLayer) -> Option<Self> {
+        let root = wf_types::config::file_scope::normalize_scope_path(&layer.root);
+        if root.is_empty() || root == "." || layer.patterns.is_empty() {
+            return None;
+        }
+        Some(Self {
+            root,
+            matcher: custom_search(&layer.patterns),
+        })
+    }
+
+    fn ignored(&self, relative_path: &str) -> bool {
+        let Some(subpath) = path_under_root(relative_path, &self.root) else {
+            return false;
+        };
+        for ancestor in ancestors(subpath) {
+            if search_is_ignored(&self.matcher, &ancestor, Some(true)) {
+                return true;
+            }
+        }
+        if search_is_ignored(&self.matcher, subpath, Some(true)) {
+            return true;
+        }
+        search_is_ignored(&self.matcher, subpath, Some(false))
+    }
+}
+
+fn looks_like_git_repo(repo_root: &Path) -> bool {
+    let dotgit = repo_root.join(".git");
+    dotgit.is_file() || dotgit.join("HEAD").is_file() || dotgit.join("commondir").is_file()
+}
+
+fn path_under_root<'a>(relative_path: &'a str, root: &str) -> Option<&'a str> {
+    if relative_path == root {
+        return None;
+    }
+    relative_path
+        .strip_prefix(root)
+        .and_then(|rest| rest.strip_prefix('/'))
+}
+
+/// State of the user-git ignore delegation for one scan.
+enum DelegationState {
+    /// No repository root was configured for this scanner.
+    Disabled,
+    /// Delegation queries are working; workspace-relative paths are mapped
+    /// through the repository-relative workspace prefix.
+    Ready {
+        repo_root: PathBuf,
+        workspace_prefix: String,
+    },
+    /// A repository root was configured but discovery or a query failed.
+    Unavailable,
+}
+
+struct DelegationRunner {
+    state: DelegationState,
+}
+
+impl DelegationRunner {
+    fn new(user_repo_root: Option<&Path>, scan_root: &Path) -> Self {
+        let Some(repo_root) = user_repo_root else {
+            return Self {
+                state: DelegationState::Disabled,
+            };
+        };
+        let canonical_base =
+            fs::canonicalize(scan_root).unwrap_or_else(|_| scan_root.to_path_buf());
+        let canonical_repo =
+            fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        if !looks_like_git_repo(&canonical_repo) {
+            // Structural `.git` placeholders (for example a bare directory
+            // with no HEAD) are not a usable repository oracle; treat them
+            // as "no repo configured" rather than a failed delegation.
+            return Self {
+                state: DelegationState::Disabled,
+            };
+        }
+        match canonical_base.strip_prefix(&canonical_repo) {
+            Ok(prefix) => Self {
+                state: DelegationState::Ready {
+                    repo_root: canonical_repo,
+                    workspace_prefix: normalize_posix_separators(&prefix.to_string_lossy()),
+                },
+            },
+            Err(_) => {
+                tracing::warn!(
+                    repo_root = %canonical_repo.display(),
+                    workspace = %canonical_base.display(),
+                    "user git ignore delegation is unavailable: workspace is outside the repository root"
+                );
+                Self {
+                    state: DelegationState::Unavailable,
+                }
+            }
+        }
+    }
+
+    fn unverified(&self) -> bool {
+        matches!(self.state, DelegationState::Unavailable)
+    }
+
+    /// Query the user's git for workspace-relative candidate paths. Returns
+    /// `None` when delegation is inactive or failed; a failure transitions
+    /// the runner to `Unavailable` so later levels do not repeat the broken
+    /// process and restore can detect the unverified state.
+    fn query(&mut self, workspace_paths: &[String]) -> Option<HashSet<String>> {
+        let (repo_root, workspace_prefix) = match &self.state {
+            DelegationState::Ready {
+                repo_root,
+                workspace_prefix,
+            } => (repo_root.clone(), workspace_prefix.clone()),
+            DelegationState::Disabled | DelegationState::Unavailable => return None,
+        };
+        if workspace_paths.is_empty() {
+            return Some(HashSet::new());
+        }
+        let repo_paths: Vec<String> = workspace_paths
+            .iter()
+            .map(|path| {
+                if workspace_prefix.is_empty() {
+                    path.clone()
+                } else {
+                    format!("{workspace_prefix}/{path}")
+                }
+            })
+            .collect();
+        let Some(ignored) =
+            crate::git_store::external::user_ignored_paths(&repo_root, &repo_paths)
+        else {
+            tracing::warn!(
+                repo_root = %repo_root.display(),
+                "user git ignore delegation failed; falling back to static ignore layers"
+            );
+            self.state = DelegationState::Unavailable;
+            return None;
+        };
+        let matched: HashSet<String> = ignored
+            .into_iter()
+            .filter_map(|repo_path| {
+                let normalized = normalize_posix_separators(&repo_path);
+                if workspace_prefix.is_empty() {
+                    Some(normalized)
+                } else {
+                    normalized
+                        .strip_prefix(&format!("{workspace_prefix}/"))
+                        .map(str::to_string)
+                }
+            })
+            .collect();
+        Some(matched)
+    }
+}
+
 /// Recursive workspace scanner: enumerates files, applies ignore rules
-/// (hardcoded + per-directory `.gitignore` + custom patterns) and computes
-/// content hashes.
+/// (hardcoded + per-directory `.gitignore` + custom patterns + policy layers
+/// + delegated user-git ignores) and computes content hashes.
 pub struct WorkspaceScanner {
     config: ScanConfig,
     matcher: gix_ignore::Search,
+    policy_layers: Vec<CompiledIgnoreLayer>,
     /// User repository root for ignore delegation. When set, paths the
-    /// user's own git reports as ignored are removed from capture-side
-    /// scan results, keeping checkpoint ignore verdicts consistent with
-    /// the user's git view. Restore-side scans never set this: dropping
-    /// user-ignored worktree files from a restore scan would misclassify
-    /// them as deletion extras.
+    /// user's own git reports as ignored are removed before traversal and
+    /// hashing, keeping checkpoint ignore verdicts consistent with the
+    /// user's git view. Capture-side scans enable this; restore-side scans
+    /// also enable it to keep the same ignore universe, while refusing
+    /// unverified deletions when delegation fails.
     user_repo_root: Option<std::path::PathBuf>,
 }
 
 impl WorkspaceScanner {
     pub fn new(config: ScanConfig) -> Self {
         let matcher = custom_search(&config.custom_ignore_patterns);
+        let policy_layers = config
+            .policy_ignore_layers
+            .iter()
+            .filter_map(CompiledIgnoreLayer::compile)
+            .collect();
         Self {
             config,
             matcher,
+            policy_layers,
             user_repo_root: None,
         }
     }
@@ -405,18 +588,39 @@ impl WorkspaceScanner {
         &self.config
     }
 
-    /// Whether a workspace-relative path matches any ignore rule.
-    /// Same predicate as the full scan, evaluated against the scanner's
-    /// custom patterns. Paths covered only by workspace `.gitignore` files
-    /// additionally require a scan-built retrieval; use `scan` for those.
+    /// Query delegated user-git ignores for a batch of workspace-relative
+    /// paths. Used by incremental collectors/watchers that do not run a
+    /// full scan. Returns `None` when delegation is inactive or failed.
+    pub(crate) fn delegated_ignored_batch(
+        &self,
+        scan_root: &Path,
+        workspace_paths: &[String],
+    ) -> Option<HashSet<String>> {
+        DelegationRunner::new(self.user_repo_root.as_deref(), scan_root)
+            .query(workspace_paths)
+    }
+
+    /// Whether a workspace-relative path matches the hardcoded, operator or
+    /// policy-layer ignore rules. Paths covered only by workspace
+    /// `.gitignore` or user-git delegation additionally require a scan-built
+    /// retrieval; use `scan` for those.
     pub fn is_ignored(&self, relative_path: &str) -> bool {
-        path_is_ignored(&self.matcher, relative_path)
+        if is_hardcoded_ignored(relative_path) {
+            return true;
+        }
+        if path_is_ignored(&self.matcher, relative_path) {
+            return true;
+        }
+        self.policy_layers
+            .iter()
+            .any(|layer| layer.ignored(relative_path))
     }
 
     /// Scan the workspace root recursively and return hashed file states,
     /// visited directories and empty directories. Per-directory `.gitignore`
-    /// files are collected upfront and combined with the hardcoded and custom
-    /// patterns.
+    /// files are collected upfront and evaluated as their own layer; operator
+    /// patterns, policy layers and delegated user-git ignores stay separate
+    /// layers evaluated before descending into a directory.
     pub fn scan(&self, root: &Path) -> Result<WorkspaceScan, CheckpointError> {
         self.scan_with_baseline(root, &HashMap::new())
     }
@@ -430,55 +634,143 @@ impl WorkspaceScanner {
         root: &Path,
         baseline: &HashMap<String, FileState>,
     ) -> Result<WorkspaceScan, CheckpointError> {
-        let mut search = custom_search(&[]);
-        self.collect_gitignore(root, root, &mut search)?;
-        if !self.config.custom_ignore_patterns.is_empty() {
-            let buffer = self.config.custom_ignore_patterns.join("\n");
-            search.add_patterns_buffer(
-                buffer.as_bytes(),
-                root.join(".wf-custom-ignore"),
-                Some(root),
-                Default::default(),
-            );
+        let mut git_search = custom_search(&[]);
+        self.collect_gitignore(root, root, &mut git_search)?;
+        let mut delegation = DelegationRunner::new(self.user_repo_root.as_deref(), root);
+
+        struct PendingEntry {
+            absolute: PathBuf,
+            relative: String,
+            is_dir: bool,
+            force_included: bool,
         }
 
         let mut out = ScanOutputs::new();
-        self.scan_dir(root, root, &search, baseline, &mut out)?;
+        let mut level: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+        while !level.is_empty() {
+            let mut pending: Vec<PendingEntry> = Vec::new();
+            for (current, _current_relative) in level {
+                let entries = match fs::read_dir(&current) {
+                    Ok(entries) => entries,
+                    Err(err) => {
+                        self.handle_failure(
+                            &format!("failed to read directory '{}'", current.display()),
+                            &err,
+                        )?;
+                        continue;
+                    }
+                };
+                let mut entries: Vec<_> = match entries.collect::<Result<Vec<_>, _>>() {
+                    Ok(entries) => entries,
+                    Err(err) => {
+                        self.handle_failure(
+                            &format!("failed to read directory '{}'", current.display()),
+                            &err,
+                        )?;
+                        continue;
+                    }
+                };
+                entries.sort_by_key(|entry| entry.file_name());
+                for entry in entries {
+                    let file_type = match entry.file_type() {
+                        Ok(file_type) => file_type,
+                        Err(err) => {
+                            self.handle_failure(
+                                &format!("failed to stat '{}'", entry.path().display()),
+                                &err,
+                            )?;
+                            continue;
+                        }
+                    };
+                    let Some(relative) = path_to_relative(root, &entry.path()) else {
+                        continue;
+                    };
+                    if is_hardcoded_ignored(&relative) {
+                        continue;
+                    }
+                    // Operator and policy layers are monotone denials: their
+                    // own negations resolve inside the layer, but a negative
+                    // verdict never overrides another layer's exclusion.
+                    if path_is_ignored(&self.matcher, &relative) {
+                        continue;
+                    }
+                    if self
+                        .policy_layers
+                        .iter()
+                        .any(|layer| layer.ignored(&relative))
+                    {
+                        continue;
+                    }
+                    let force_included =
+                        path_force_included(&relative, &self.config.force_include_prefixes);
+                    if !force_included && path_is_ignored(&git_search, &relative) {
+                        continue;
+                    }
+                    let is_dir = file_type.is_dir();
+                    let is_file = file_type.is_file();
+                    if !is_dir && !is_file {
+                        continue;
+                    }
+                    pending.push(PendingEntry {
+                        absolute: entry.path(),
+                        relative,
+                        is_dir,
+                        force_included,
+                    });
+                }
+            }
+
+            let delegation_paths: Vec<String> = pending
+                .iter()
+                .filter(|entry| !entry.force_included)
+                .map(|entry| entry.relative.clone())
+                .collect();
+            let delegated_ignored = delegation.query(&delegation_paths);
+            let mut next_level: Vec<(PathBuf, String)> = Vec::new();
+            for entry in pending {
+                if delegated_ignored
+                    .as_ref()
+                    .is_some_and(|ignored| ignored.contains(&entry.relative))
+                {
+                    continue;
+                }
+                if entry.is_dir {
+                    // A directory with its own `.git` (dir or gitfile) is a
+                    // nested repository: opaque to the outer workspace. Record
+                    // the pointer and do not traverse its contents.
+                    if let Some(nested) = probe_nested_repo(root, &entry.relative) {
+                        out.nested_repos.push(nested);
+                        continue;
+                    }
+                    out.dirs.push(entry.relative.clone());
+                    next_level.push((entry.absolute, entry.relative));
+                } else {
+                    match self.hash_file_with_baseline(
+                        &entry.relative,
+                        &entry.absolute,
+                        baseline,
+                        &mut out,
+                    ) {
+                        Ok(state) => out.files.push(state),
+                        Err(CheckpointError::Io(err)) => {
+                            self.handle_failure(&format!("failed to hash '{}'", entry.relative), &err)?;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+            level = next_level;
+        }
         let mut scan = WorkspaceScan {
             files: out.files,
             dirs: out.dirs,
             empty_dirs: Vec::new(),
             oversized: out.oversized,
             nested_repos: out.nested_repos,
+            user_git_ignores_unverified: delegation.unverified(),
         };
-        scan.empty_dirs = find_empty_dirs(&scan.dirs, &scan.files);
-        self.apply_user_ignores(&mut scan);
         scan.empty_dirs = find_empty_dirs(&scan.dirs, &scan.files);
         Ok(scan)
-    }
-
-    /// Remove files the user's own git reports as ignored. Runs one
-    /// batched `check-ignore` call; any failure keeps the scan unchanged
-    /// so delegation can never hide files by accident.
-    fn apply_user_ignores(&self, scan: &mut WorkspaceScan) {
-        let Some(root) = self.user_repo_root.as_deref() else {
-            return;
-        };
-        if scan.files.is_empty() {
-            return;
-        }
-        let paths: Vec<String> = scan.files.iter().map(|f| f.path.clone()).collect();
-        let Some(ignored) = crate::git_store::external::user_ignored_paths(root, &paths) else {
-            return;
-        };
-        if ignored.is_empty() {
-            return;
-        }
-        let force = self.config.force_include_prefixes.clone();
-        scan.files
-            .retain(|f| !ignored.contains(f.path.as_str()) || path_force_included(&f.path, &force));
-        scan.oversized
-            .retain(|p| !ignored.contains(p.as_str()) || path_force_included(p, &force));
     }
 
     /// Read every `.gitignore` under the workspace into the shared search,
@@ -542,84 +834,6 @@ impl WorkspaceScanner {
                 continue;
             }
             self.collect_gitignore(root, &entry.path(), search)?;
-        }
-        Ok(())
-    }
-
-    fn scan_dir(
-        &self,
-        root: &Path,
-        current: &Path,
-        search: &gix_ignore::Search,
-        baseline: &HashMap<String, FileState>,
-        out: &mut ScanOutputs,
-    ) -> Result<(), CheckpointError> {
-        let entries = match fs::read_dir(current) {
-            Ok(entries) => entries,
-            Err(err) => {
-                return self.handle_failure(
-                    &format!("failed to read directory '{}'", current.display()),
-                    &err,
-                );
-            }
-        };
-        let mut entries: Vec<_> = match entries.collect::<Result<Vec<_>, _>>() {
-            Ok(entries) => entries,
-            Err(err) => {
-                return self.handle_failure(
-                    &format!("failed to read directory '{}'", current.display()),
-                    &err,
-                );
-            }
-        };
-        entries.sort_by_key(|e| e.file_name());
-
-        for entry in entries {
-            let file_type = match entry.file_type() {
-                Ok(ft) => ft,
-                Err(err) => {
-                    return self.handle_failure(
-                        &format!("failed to stat '{}'", entry.path().display()),
-                        &err,
-                    );
-                }
-            };
-            let relative = match path_to_relative(root, &entry.path()) {
-                Some(rel) => rel,
-                None => continue,
-            };
-            if is_hardcoded_ignored(&relative) {
-                continue;
-            }
-            // Custom patterns (policy checkpoint.ignore) always win, even
-            // inside a forced-include tracked region.
-            if path_is_ignored(&self.matcher, &relative) {
-                continue;
-            }
-            if !path_force_included(&relative, &self.config.force_include_prefixes)
-                && path_is_ignored(search, &relative)
-            {
-                continue;
-            }
-            if file_type.is_dir() {
-                // A directory with its own `.git` (dir or gitfile) is a
-                // nested repository: opaque to the outer workspace. Record
-                // the pointer and do not traverse its contents.
-                if let Some(nested) = probe_nested_repo(root, &relative) {
-                    out.nested_repos.push(nested);
-                    continue;
-                }
-                out.dirs.push(relative);
-                self.scan_dir(root, &entry.path(), search, baseline, out)?;
-            } else if file_type.is_file() {
-                match self.hash_file_with_baseline(&relative, &entry.path(), baseline, out) {
-                    Ok(state) => out.files.push(state),
-                    Err(CheckpointError::Io(err)) => {
-                        self.handle_failure(&format!("failed to hash '{}'", relative), &err)?;
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
         }
         Ok(())
     }

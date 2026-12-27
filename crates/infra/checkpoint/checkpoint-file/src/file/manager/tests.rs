@@ -571,3 +571,115 @@ fn revert_feature_keeps_interleaved_feature_intact() {
     let files = git.tree_to_files(&commit.tree).unwrap();
     assert!(files.contains_key("b.txt"), "interleaved feature kept");
 }
+
+fn init_user_git_repo(dir: &std::path::Path) {
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .expect("git executable must exist");
+    assert!(status.success());
+}
+
+#[test]
+fn restore_preserves_user_git_excluded_local_files() {
+    let manager = manager();
+    let opts = FileCheckpointOptions::default();
+    let dir = tempfile::tempdir().unwrap();
+    init_user_git_repo(dir.path());
+    std::fs::write(dir.path().join("a.txt"), b"v1").unwrap();
+    let cp = manager
+        .create_workspace_checkpoint("exec-1", dir.path(), &opts)
+        .unwrap();
+
+    std::fs::write(dir.path().join("a.txt"), b"v2").unwrap();
+    std::fs::write(dir.path().join("extra.txt"), b"extra").unwrap();
+    std::fs::write(dir.path().join(".git/info/exclude"), b"local.env\n").unwrap();
+    std::fs::write(dir.path().join("local.env"), b"secret").unwrap();
+
+    let result = manager
+        .restore_workspace("exec-1", &cp.id, dir.path(), &opts)
+        .unwrap();
+    assert_eq!(result.restored, 1);
+    assert_eq!(result.deleted, 1, "ordinary extra still deleted");
+    assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"v1");
+    assert!(!dir.path().join("extra.txt").exists());
+    assert!(
+        dir.path().join("local.env").exists(),
+        "file ignored only by .git/info/exclude must not be deleted as an extra"
+    );
+}
+
+#[test]
+fn restore_preserves_policy_ignored_files_and_negation_is_respected() {
+    let manager = manager().with_directory_policy_checkpoint_rules(
+        &[wf_types::config::CheckpointIgnoreLayer::new(
+            ".wf/report",
+            vec![
+                "drafts/**".to_string(),
+                "!drafts/keep.md".to_string(),
+            ],
+        )],
+        &[],
+    );
+    let opts = FileCheckpointOptions::default();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".wf/report/drafts")).unwrap();
+    std::fs::write(dir.path().join(".wf/report/doc.md"), b"v1").unwrap();
+    std::fs::write(dir.path().join(".wf/report/drafts/wip.md"), b"wip").unwrap();
+    let cp = manager
+        .create_workspace_checkpoint("exec-1", dir.path(), &opts)
+        .unwrap();
+
+    std::fs::write(dir.path().join(".wf/report/doc.md"), b"v2").unwrap();
+    std::fs::write(dir.path().join(".wf/report/drafts/wip-2.md"), b"wip2").unwrap();
+    std::fs::write(dir.path().join(".wf/report/drafts/keep.md"), b"keep").unwrap();
+    std::fs::write(dir.path().join("extra.txt"), b"extra").unwrap();
+
+    let result = manager
+        .restore_workspace("exec-1", &cp.id, dir.path(), &opts)
+        .unwrap();
+    assert_eq!(result.restored, 1);
+    assert_eq!(
+        result.deleted, 2,
+        "extra.txt and the explicitly re-included keep.md are unignored extras"
+    );
+    assert_eq!(std::fs::read(dir.path().join(".wf/report/doc.md")).unwrap(), b"v1");
+    assert!(!dir.path().join("extra.txt").exists());
+    assert!(dir.path().join(".wf/report/drafts/wip.md").exists());
+    assert!(dir.path().join(".wf/report/drafts/wip-2.md").exists());
+    assert!(
+        !dir.path().join(".wf/report/drafts/keep.md").exists(),
+        "negation re-includes keep.md, so it is an ordinary capture-eligible extra"
+    );
+}
+
+#[test]
+fn restore_skips_unverified_deletions_when_delegation_fails() {
+    let manager = manager();
+    let opts = FileCheckpointOptions::default();
+    let dir = tempfile::tempdir().unwrap();
+    // Structurally repository-like but unusable by git: the delegated
+    // ignore verdict is unverified for the whole restore scan.
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+    std::fs::write(dir.path().join("a.txt"), b"v1").unwrap();
+    let cp = manager
+        .create_workspace_checkpoint("exec-1", dir.path(), &opts)
+        .unwrap();
+    std::fs::write(dir.path().join("extra.txt"), b"extra").unwrap();
+    let result = manager
+        .restore_workspace("exec-1", &cp.id, dir.path(), &opts)
+        .unwrap();
+    assert_eq!(result.deleted, 0);
+    assert!(dir.path().join("extra.txt").exists());
+
+    let strict = FileCheckpointOptions {
+        failure_behavior: wf_types::config::file_checkpoint::FailureBehavior::Error,
+        ..Default::default()
+    };
+    let err = manager
+        .restore_workspace("exec-1", &cp.id, dir.path(), &strict)
+        .unwrap_err();
+    assert!(format!("{err}").contains("unverified"));
+}

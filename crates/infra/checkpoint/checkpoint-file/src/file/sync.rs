@@ -12,9 +12,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::file::git_write::map_git_error;
-use crate::file::{FileCheckpointManager, WorkspaceRestoreResult};
+use crate::file::{FileCheckpointManager, FileCheckpointOptions, WorkspaceRestoreResult};
 use crate::git_store::{REF_HUMAN, REF_MAIN};
-use crate::scan::{is_hardcoded_ignored, ScanConfig, WorkspaceScanner};
+use crate::scan::is_hardcoded_ignored;
 use crate::storage::MetadataStore;
 use checkpoint_base::error::CheckpointError;
 
@@ -194,17 +194,11 @@ impl FileCheckpointManager {
         };
         let commit = git.read_commit(&main_head).map_err(map_git_error)?;
         let target_bytes = git.tree_to_bytes(&commit.tree).map_err(map_git_error)?;
-        let mut ignore_patterns = self.policy.scan_config.custom_ignore_patterns.clone();
-        ignore_patterns.extend(crate::scan::storage_exclude_patterns(
-            base_dir,
-            storage.db_path().as_deref(),
-        ));
-        let scanner = WorkspaceScanner::new(ScanConfig {
-            custom_ignore_patterns: ignore_patterns,
-            force_include_prefixes: self.policy.scan_config.force_include_prefixes.clone(),
+        let opts = FileCheckpointOptions {
             failure_behavior: self.policy.scan_config.failure_behavior,
-            max_file_size: self.policy.scan_config.max_file_size,
-        });
+            ..Default::default()
+        };
+        let scanner = self.scanner_for(base_dir, &opts, true);
         let scan = scanner.scan(base_dir)?;
         let mut target_hash: HashMap<String, String> = HashMap::with_capacity(target_bytes.len());
         for (path, bytes) in &target_bytes {

@@ -815,7 +815,7 @@ fn effective_checkpoint_manager(
         return Some(base);
     };
     let ignore_patterns = scope
-        .checkpoint_ignore_patterns
+        .checkpoint_ignore_layers
         .clone()
         .unwrap_or_default();
     let force_include = scope

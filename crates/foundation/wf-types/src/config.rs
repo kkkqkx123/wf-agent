@@ -1,3 +1,4 @@
+pub mod checkpoint_ignore;
 pub mod config_index;
 pub mod file_checkpoint;
 pub mod file_scope;
@@ -16,6 +17,7 @@ pub mod user_git;
 pub mod vector;
 pub mod workspace_directories;
 
+pub use checkpoint_ignore::*;
 pub use config_index::*;
 pub use file_checkpoint::*;
 pub use file_scope::*;

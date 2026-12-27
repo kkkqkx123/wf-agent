@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 use wf_types::config::file_scope::{
     normalize_scope_path, ConflictModeOverride, ExecutionFileScope,
 };
+use wf_types::config::CheckpointIgnoreLayer;
 use wf_types::config::workspace_directories::{
     builtin_plan_directory_policy, policy_roots_overlap, validate_workspace_directory_policy,
     DirectoryAccess, DirectoryBinding, DirectoryCheckpointMode, DirectoryNamingPolicy,
@@ -171,7 +172,7 @@ pub struct ResolvedDirectoryBinding {
     pub state_dir: Option<String>,
     pub write_paths: Vec<String>,
     pub checkpoint_paths: Vec<String>,
-    pub checkpoint_ignore_patterns: Vec<String>,
+    pub checkpoint_ignore_layer: Option<CheckpointIgnoreLayer>,
     pub conflict_override: Option<ConflictModeOverride>,
     pub variables: Vec<(String, Value)>,
 }
@@ -286,10 +287,7 @@ async fn resolve_binding(
             state_dir: None,
             write_paths,
             checkpoint_paths,
-            checkpoint_ignore_patterns: policy_checkpoint_ignore_patterns(
-                &root_relative,
-                &policy,
-            ),
+            checkpoint_ignore_layer: policy_checkpoint_ignore_layer(&root_relative, &policy),
             conflict_override: conflict_override_for_policy(workspace_root, &policy),
             variables: Vec::new(),
         });
@@ -358,7 +356,7 @@ async fn resolve_binding(
         state_dir: Some(state_dir_relative),
         write_paths,
         checkpoint_paths,
-        checkpoint_ignore_patterns: policy_checkpoint_ignore_patterns(&root_relative, &policy),
+        checkpoint_ignore_layer: policy_checkpoint_ignore_layer(&root_relative, &policy),
         conflict_override: conflict_override_for_policy(workspace_root, &policy),
         variables,
     })
@@ -394,8 +392,8 @@ fn synthesize_scope(
         }
     }
     let mut overrides = base.conflict_mode_overrides.clone().unwrap_or_default();
-    let mut ignore_patterns = base
-        .checkpoint_ignore_patterns
+    let mut ignore_layers = base
+        .checkpoint_ignore_layers
         .clone()
         .unwrap_or_default();
     let mut force_include = base
@@ -406,9 +404,9 @@ fn synthesize_scope(
         if let Some(entry) = binding.conflict_override.clone() {
             overrides.push(entry);
         }
-        for pattern in &binding.checkpoint_ignore_patterns {
-            if !ignore_patterns.contains(pattern) {
-                ignore_patterns.push(pattern.clone());
+        if let Some(layer) = &binding.checkpoint_ignore_layer {
+            if !ignore_layers.contains(layer) {
+                ignore_layers.push(layer.clone());
             }
         }
         for prefix in &binding.checkpoint_paths {
@@ -441,10 +439,10 @@ fn synthesize_scope(
         } else {
             Some(overrides)
         },
-        checkpoint_ignore_patterns: if ignore_patterns.is_empty() {
+        checkpoint_ignore_layers: if ignore_layers.is_empty() {
             None
         } else {
-            Some(ignore_patterns)
+            Some(ignore_layers)
         },
         checkpoint_force_include_prefixes: if force_include.is_empty() {
             None
@@ -454,29 +452,23 @@ fn synthesize_scope(
     }
 }
 
-/// Translate a policy's root-relative `checkpoint.ignore` patterns into
-/// workspace-relative gitignore patterns consumed by the checkpoint scanner.
-fn policy_checkpoint_ignore_patterns(
+/// Build the policy's root-anchored checkpoint ignore layer. Patterns stay
+/// in their root-relative gitignore form (including negation) so the scanner
+/// can evaluate them as one ordered layer instead of concatenating a
+/// workspace-relative prefix onto each line.
+fn policy_checkpoint_ignore_layer(
     root_relative: &str,
     policy: &wf_types::config::workspace_directories::WorkspaceDirectoryPolicy,
-) -> Vec<String> {
-    let mut patterns = Vec::new();
-    for raw in &policy.checkpoint.ignore {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let relative = trimmed.trim_start_matches('/');
-        let pattern = if root_relative == "." || root_relative.is_empty() {
-            relative.to_string()
-        } else {
-            format!("{root_relative}/{relative}")
-        };
-        if !patterns.contains(&pattern) {
-            patterns.push(pattern);
-        }
+) -> Option<CheckpointIgnoreLayer> {
+    if policy.checkpoint.mode == DirectoryCheckpointMode::Ignored
+        || policy.checkpoint.ignore.is_empty()
+    {
+        return None;
     }
-    patterns
+    Some(CheckpointIgnoreLayer::new(
+        root_relative.to_string(),
+        policy.checkpoint.ignore.clone(),
+    ))
 }
 
 /// Outcome of the session document claim protocol.
@@ -990,7 +982,10 @@ mod tests {
                 ".wf/plan/.state/sessions/doc".to_string(),
             ],
             checkpoint_paths: vec![".wf/plan/doc.md".to_string()],
-            checkpoint_ignore_patterns: vec![".wf/plan/drafts/**".to_string()],
+            checkpoint_ignore_layer: Some(CheckpointIgnoreLayer::new(
+                ".wf/plan",
+                vec!["drafts/**".to_string()],
+            )),
             conflict_override: conflicts_requiring_ack(dir.path()),
             variables: vec![
                 ("plan_path".to_string(), Value::String(".wf/plan/doc.md".to_string())),
@@ -1008,8 +1003,11 @@ mod tests {
         assert_eq!(scope.checkpoint_prefixes, Some(vec![doc.clone()]));
         assert_eq!(scope.untracked_write_prefixes, Some(vec![state.clone()]));
         assert_eq!(
-            scope.checkpoint_ignore_patterns,
-            Some(vec![".wf/plan/drafts/**".to_string()])
+            scope.checkpoint_ignore_layers,
+            Some(vec![CheckpointIgnoreLayer::new(
+                ".wf/plan",
+                vec!["drafts/**".to_string()]
+            )])
         );
         assert_eq!(
             scope.checkpoint_force_include_prefixes,

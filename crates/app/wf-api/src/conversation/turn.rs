@@ -687,7 +687,7 @@ async fn generate_readonly_answer(
             checkpoint_prefixes: vec![directory.clone()],
             untracked_write_prefixes: Vec::new(),
             workdir: Some(directory),
-            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_ignore_layers: Vec::new(),
             checkpoint_force_include_prefixes: Vec::new(),
         };
         tool_ctx = tool_ctx.with_file_scope(Some(scope.clone()));

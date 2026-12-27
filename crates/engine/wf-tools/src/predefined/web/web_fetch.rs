@@ -945,7 +945,7 @@ mod tests {
             checkpoint_prefixes: Vec::new(),
             untracked_write_prefixes: Vec::new(),
             workdir: Some(workdir),
-            checkpoint_ignore_patterns: Vec::new(),
+            checkpoint_ignore_layers: Vec::new(),
             checkpoint_force_include_prefixes: Vec::new(),
         };
         let config = crate::predefined::web::WebToolConfig {

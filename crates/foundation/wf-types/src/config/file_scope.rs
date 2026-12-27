@@ -38,11 +38,11 @@ pub struct ExecutionFileScope {
     /// policies. Missing/empty keeps the workspace-level mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_mode_overrides: Option<Vec<ConflictModeOverride>>,
-    /// Workspace-relative gitignore patterns contributed by directory
-    /// policies (`checkpoint.ignore`), excluded from checkpoint scans even
-    /// inside tracked prefixes.
+    /// Structured directory-policy ignore layers contributed by
+    /// `checkpoint.ignore`: each layer is anchored at its policy root and
+    /// evaluated with ordered gitignore semantics including local negation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkpoint_ignore_patterns: Option<Vec<String>>,
+    pub checkpoint_ignore_layers: Option<Vec<crate::config::CheckpointIgnoreLayer>>,
     /// Workspace-relative tracked policy prefixes that must override the
     /// workspace `.gitignore` during checkpoint scans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,7 @@ pub struct ResolvedFileScope {
     pub untracked_write_prefixes: Vec<String>,
     pub workdir: Option<String>,
     pub conflict_mode_overrides: Vec<ConflictModeOverride>,
-    pub checkpoint_ignore_patterns: Vec<String>,
+    pub checkpoint_ignore_layers: Vec<crate::config::CheckpointIgnoreLayer>,
     pub checkpoint_force_include_prefixes: Vec<String>,
 }
 
@@ -223,17 +223,18 @@ pub fn merge_file_scope(
             .clone()
             .or_else(|| base.untracked_write_prefixes.clone()),
         workdir: upper.workdir.clone().or_else(|| base.workdir.clone()),
-        checkpoint_ignore_patterns: match (
-            base.checkpoint_ignore_patterns.as_ref(),
-            upper.checkpoint_ignore_patterns.as_ref(),
+        checkpoint_ignore_layers: match (
+            base.checkpoint_ignore_layers.as_ref(),
+            upper.checkpoint_ignore_layers.as_ref(),
         ) {
-            (Some(base_patterns), Some(upper_patterns)) => {
-                let mut merged = base_patterns.clone();
-                merged.extend(upper_patterns.iter().cloned());
-                Some(merged)
+            (Some(base_layers), Some(upper_layers)) => {
+                Some(crate::config::merge_checkpoint_ignore_layers(
+                    base_layers,
+                    upper_layers,
+                ))
             }
-            (Some(base_patterns), None) => Some(base_patterns.clone()),
-            (None, Some(upper_patterns)) => Some(upper_patterns.clone()),
+            (Some(base_layers), None) => Some(base_layers.clone()),
+            (None, Some(upper_layers)) => Some(upper_layers.clone()),
             (None, None) => None,
         },
         checkpoint_force_include_prefixes: match (
@@ -384,6 +385,11 @@ pub fn validate_file_scope(scope: &ExecutionFileScope) -> Result<(), String> {
             validate_entry(&entry.prefix, "scope.conflict_mode_overrides.prefix")?;
         }
     }
+    if let Some(layers) = scope.checkpoint_ignore_layers.as_deref() {
+        for layer in layers {
+            crate::config::validate_checkpoint_ignore_layer(layer)?;
+        }
+    }
     Ok(())
 }
 
@@ -450,11 +456,11 @@ pub fn expand_file_scope(
     .iter()
     .map(|p| absolutize_prefix(p, workspace_root))
     .collect();
-    let checkpoint_ignore_patterns: Vec<String> = scope
-        .checkpoint_ignore_patterns
+    let checkpoint_ignore_layers: Vec<crate::config::CheckpointIgnoreLayer> = scope
+        .checkpoint_ignore_layers
         .clone()
         .or_else(|| {
-            global_default.and_then(|g| g.checkpoint_ignore_patterns.as_ref().cloned())
+            global_default.and_then(|g| g.checkpoint_ignore_layers.as_ref().cloned())
         })
         .unwrap_or_default();
     let checkpoint_force_include_prefixes: Vec<String> = scope
@@ -493,7 +499,7 @@ pub fn expand_file_scope(
         untracked_write_prefixes,
         workdir,
         conflict_mode_overrides,
-        checkpoint_ignore_patterns,
+        checkpoint_ignore_layers,
         checkpoint_force_include_prefixes,
     }
 }
@@ -645,10 +651,10 @@ pub fn resolve_execution_scope_checked(
         } else {
             Some(p.conflict_mode_overrides.clone())
         },
-        checkpoint_ignore_patterns: if p.checkpoint_ignore_patterns.is_empty() {
+        checkpoint_ignore_layers: if p.checkpoint_ignore_layers.is_empty() {
             None
         } else {
-            Some(p.checkpoint_ignore_patterns.clone())
+            Some(p.checkpoint_ignore_layers.clone())
         },
         checkpoint_force_include_prefixes: if p.checkpoint_force_include_prefixes.is_empty() {
             None
@@ -674,6 +680,9 @@ pub fn resolve_execution_scope_checked(
     }
     if let Some(workdir) = resolved.workdir.as_deref() {
         validate_scope_path(workdir, "scope.workdir")?;
+    }
+    for layer in &resolved.checkpoint_ignore_layers {
+        crate::config::validate_checkpoint_ignore_layer(layer)?;
     }
     for prefix in &resolved.checkpoint_prefixes {
         if !resolved
@@ -776,7 +785,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(
@@ -790,7 +799,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(
@@ -805,7 +814,7 @@ mod tests {
             untracked_write_prefixes: None,
             workdir: None,
             conflict_mode_overrides: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(resolve_execution_scope_checked(
@@ -828,7 +837,7 @@ mod tests {
             untracked_write_prefixes: Some(vec!["/home/user/.config".to_string()]),
             workdir: Some("/repo".to_string()),
             conflict_mode_overrides: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         let resolved =
@@ -850,7 +859,7 @@ mod tests {
             untracked_write_prefixes: Some(vec!["/repo/tracked".to_string()]),
             workdir: None,
             conflict_mode_overrides: None,
-            checkpoint_ignore_patterns: None,
+            checkpoint_ignore_layers: None,
             checkpoint_force_include_prefixes: None,
         };
         assert!(validate_file_scope(&scope).is_err());

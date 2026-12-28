@@ -498,9 +498,26 @@ impl WorkflowCoordinator {
         self.persist_start().await;
         self.execute_workflow_scope_hook("WORKFLOW_BEFORE").await;
         let result = self.execute_inner().await;
-        self.execute_workflow_scope_hook("WORKFLOW_AFTER").await;
         match &result {
-            Ok(output) => self.persist_final(Some(output)).await,
+            Ok(output) => {
+                self.execute_workflow_scope_hook("WORKFLOW_AFTER").await;
+                self.persist_final(Some(output)).await;
+                if let Some(entity) = self.entity.as_ref() {
+                    self.emit_event(
+                        self.ctx.event_bus.as_deref(),
+                        wf_types::events::EventType::WorkflowExecutionCompleted,
+                        entity,
+                        &serde_json::json!({
+                            "execution_time": now() - self.start_time,
+                            "node_count": self.completed_nodes.len(),
+                        }),
+                    )
+                    .await;
+                    if let Some(ref mut cp) = self.checkpoint {
+                        cp.on_workflow_end(entity).await;
+                    }
+                }
+            }
             Err(_) => self.persist_final(None).await,
         }
         result
@@ -536,8 +553,15 @@ impl WorkflowCoordinator {
 
         let node_timeout = self.ctx.options.node_timeout;
 
-        while let Some(node_id) = &self.current_node_id.clone() {
-            self.check_interruption_and_timeout(&entity, event_bus_ref, node_id)
+        let terminal_node_id = loop {
+            let node_id = self.current_node_id.clone().ok_or_else(|| {
+                WorkflowError::CoordinatorError("No current node to dispatch".to_string())
+            })?;
+
+            // Trigger actions publish typed signals; translate them before
+            // the gate so signals from the preceding node are observed here.
+            self.process_trigger_effects(&entity).await;
+            self.check_interruption_and_timeout(&entity, event_bus_ref, &node_id)
                 .await?;
 
             // Node-boundary injection: pending external updates land here,
@@ -545,29 +569,35 @@ impl WorkflowCoordinator {
             // routing decisions, so the next node observes them.
             self.apply_pending_variable_injections(&entity).await;
 
-            if self
-                .ctx
-                .options
-                .max_steps
-                .is_some_and(|max| self.completed_nodes.len() as u32 >= max)
-            {
-                break;
+            if let Some(max) = self.ctx.options.max_steps {
+                if self.completed_nodes.len() as u32 >= max {
+                    return Err(WorkflowError::CoordinatorError(format!(
+                        "execution exceeded max_steps ({max}) before reaching an END node"
+                    )));
+                }
             }
 
-            self.check_navigation_backstop(node_id)?;
+            self.check_navigation_backstop(&node_id)?;
 
-            if self
-                .skip_completed_node(&entity, event_bus_ref, node_id)
+            match self
+                .skip_completed_node(&entity, event_bus_ref, &node_id)
                 .await?
             {
-                continue;
+                navigation::NodeDispatch::Skip => continue,
+                navigation::NodeDispatch::Terminal => break node_id,
+                navigation::NodeDispatch::Execute => {}
             }
 
-            if self.skipped_nodes.remove(node_id) {
+            if self.skipped_nodes.remove(&node_id) {
                 // Trigger-requested skip (InternalSignal::SkipNode): the
                 // node is not executed; navigate from its outgoing edges.
-                self.current_node_id = self.determine_next_node_without_output().await?;
-                continue;
+                match self.determine_next_node_without_output().await? {
+                    Some(next) => {
+                        self.current_node_id = Some(next);
+                        continue;
+                    }
+                    None => break node_id,
+                }
             }
 
             // Any node reaching execution is forward progress: clear the
@@ -577,10 +607,10 @@ impl WorkflowCoordinator {
             // Debug-mode breakpoint (before): freeze before execution so an
             // operator can inspect the checkpoint and resume with a patch.
             // Independent of the business pause gate; disabled when empty.
-            if crate::debug::matching_before(&self.debug_breakpoints, node_id) {
+            if crate::debug::matching_before(&self.debug_breakpoints, &node_id) {
                 self.pause_at_debug_breakpoint(
                     &entity,
-                    node_id,
+                    &node_id,
                     crate::debug::DebugBreakpointPosition::Before,
                 )
                 .await;
@@ -595,7 +625,7 @@ impl WorkflowCoordinator {
                 .await
                 .set_current_node(Some(node_id.clone()));
 
-            let node = self.traversal.get_node(node_id).ok_or_else(|| {
+            let node = self.traversal.get_node(&node_id).ok_or_else(|| {
                 WorkflowError::GraphError(format!("Node {} not found in graph", node_id))
             })?;
 
@@ -607,20 +637,20 @@ impl WorkflowCoordinator {
             // channel; with no policy the run behaves exactly as before.
             // A resume bypass consumes one visit so a payload resume does
             // not pause again on the node it already satisfied.
-            let bypassed = self.policy_pause_bypass.remove(node_id);
+            let bypassed = self.policy_pause_bypass.remove(&node_id);
             if !bypassed
                 && self
                     .policy_pause
                     .as_ref()
-                    .is_some_and(|policy| policy.matches(node_id, &node_type_str))
+                    .is_some_and(|policy| policy.matches(&node_id, &node_type_str))
             {
-                self.pause_at_policy_pause(&entity, node_id, &node_type_str)
+                self.pause_at_policy_pause(&entity, &node_id, &node_type_str)
                     .await;
                 return Err(WorkflowError::ExecutionPaused(format!(
                     "policy pause before node '{node_id}'"
                 )));
             }
-            let checkpoint_config = timeout::node_checkpoint_config(node_id, &node.inner)?;
+            let checkpoint_config = timeout::node_checkpoint_config(&node_id, &node.inner)?;
             let force_checkpoint_before =
                 timeout::node_force_checkpoint(&node.inner, "checkpoint_before_execute");
             let force_checkpoint_after =
@@ -635,12 +665,12 @@ impl WorkflowCoordinator {
             // so only definitions that passed evaluation request a snapshot;
             // a later veto still denies the node via the fire summary.
 
-            let mut node_ctx = self.build_node_context(node_id, &node_type).await?;
+            let mut node_ctx = self.build_node_context(&node_id, &node_type).await?;
 
             let metrics = self.ctx.metrics.clone();
             let node_metrics = metrics.as_ref().map(|m| m.node());
             if let Some(node_metrics) = &node_metrics {
-                node_metrics.record_execution_start(node_id, &node_type_str);
+                node_metrics.record_execution_start(&node_id, &node_type_str);
             }
             let node_start = wf_common::now();
 
@@ -670,10 +700,10 @@ impl WorkflowCoordinator {
                         .await?;
                     // Debug-mode breakpoint (after): the node already
                     // completed, so a resume skips it via the completed set.
-                    if crate::debug::matching_after(&self.debug_breakpoints, node_id) {
+                    if crate::debug::matching_after(&self.debug_breakpoints, &node_id) {
                         self.pause_at_debug_breakpoint(
                             &entity,
-                            node_id,
+                            &node_id,
                             crate::debug::DebugBreakpointPosition::After,
                         )
                         .await;
@@ -682,17 +712,18 @@ impl WorkflowCoordinator {
                         )));
                     }
                     match self.determine_next_node(&output).await {
-                        Ok(next) => self.current_node_id = next,
+                        Ok(Some(next)) => self.current_node_id = Some(next),
+                        Ok(None) => break node_id,
                         Err(navigation_error) => {
                             // Unified navigation rejection (unknown
-                            // handler-proposed hop): route as a routing
-                            // failure through the error branch instead of
-                            // advancing silently.
+                            // handler-proposed hop or missing edge): route as
+                            // a routing failure through the error branch
+                            // instead of advancing silently.
                             match self
                                 .route_node_failure(
                                     &entity,
                                     event_bus_ref,
-                                    node_id,
+                                    &node_id,
                                     &node_type_str,
                                     &navigation_error,
                                 )
@@ -713,7 +744,7 @@ impl WorkflowCoordinator {
                     self.record_node_failure(&attempt, &outcome, &node_ctx, &e)
                         .await;
                     match self
-                        .route_node_failure(&entity, event_bus_ref, node_id, &node_type_str, &e)
+                        .route_node_failure(&entity, event_bus_ref, &node_id, &node_type_str, &e)
                         .await?
                     {
                         crate::error_branch::ErrorFailureAction::Continue => {}
@@ -733,7 +764,7 @@ impl WorkflowCoordinator {
                                 self.check_interruption_and_timeout(
                                     &entity,
                                     event_bus_ref,
-                                    node_id,
+                                    &node_id,
                                 )
                                 .await?;
                             }
@@ -742,37 +773,21 @@ impl WorkflowCoordinator {
                     }
                 }
             }
-
-            // Trigger actions (Stop/Pause/Resume/Skip) publish typed
-            // signals; translate them into entity interruption so the next
-            // iteration of the loop handles them through the standard path.
-            self.process_trigger_effects(&entity).await;
-        }
+        };
 
         let result = self.compute_final_output();
         // A branch that reaches the end without an explicit JOIN merge keeps
         // the default no-write-back rule: drop the overlay and its error
         // namespace instead of leaking branch writes into the main path.
         self.discard_error_scope();
-        let execution_time = now() - self.start_time;
+        // Signals published while the terminal node ran must be honored
+        // before the run commits its completed state.
+        self.process_trigger_effects(&entity).await;
+        self.check_interruption_and_timeout(&entity, event_bus_ref, &terminal_node_id)
+            .await?;
 
         entity.state.write().await.complete()?;
-
-        self.emit_event(
-            event_bus_ref,
-            wf_types::events::EventType::WorkflowExecutionCompleted,
-            &entity,
-            &serde_json::json!({
-                "execution_time": execution_time,
-                "node_count": self.completed_nodes.len(),
-            }),
-        )
-        .await;
-
-        if let Some(ref mut cp) = self.checkpoint {
-            cp.on_workflow_end(&entity).await;
-        }
-
+        entity.set_output(result.clone()).await;
         Ok(result)
     }
 }
@@ -948,6 +963,112 @@ mod tests {
         > {
             Err(WorkflowError::OperationError("always fails".to_string()).into())
         }
+    }
+
+    fn passthrough_handlers() -> Arc<HashMap<StaticNodeType, Box<dyn NodeHandler>>> {
+        base_handlers(vec![(
+            StaticNodeType::Variable,
+            Box::new(PassthroughHandler) as Box<dyn NodeHandler>,
+        )])
+    }
+
+    fn conditional_edge(source: &str, target: &str, condition: &str) -> WorkflowEdge {
+        WorkflowEdge {
+            condition: Some(condition.to_string()),
+            ..edge(source, target)
+        }
+    }
+
+    #[tokio::test]
+    async fn max_steps_before_end_rejects_completion() {
+        let g = graph(vec![
+            node("start", "START", Value::Null),
+            node("step", "VARIABLE", Value::Null),
+            node("end", "END", Value::Null),
+        ]);
+        let opts = WorkflowExecutionOptions {
+            max_steps: Some(1),
+            ..options()
+        };
+        let err = run(g, opts, passthrough_handlers())
+            .await
+            .expect_err("step budget exhaustion is not a completion");
+        assert!(err.to_string().contains("max_steps"));
+    }
+
+    #[tokio::test]
+    async fn unmatched_conditional_edge_rejects_completion() {
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("end_a", "END", Value::Null),
+                node("end_b", "END", Value::Null),
+            ],
+            edges: vec![
+                conditional_edge("start", "end_a", "eq(1, 2)"),
+                conditional_edge("start", "end_b", "eq(3, 4)"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end_a".to_string(), "end_b".to_string()],
+            error_default: None,
+        };
+        let err = run(g, options(), passthrough_handlers())
+            .await
+            .expect_err("no matching edge is not a completion");
+        assert!(err.to_string().contains("no matching outgoing edge"));
+    }
+
+    #[tokio::test]
+    async fn multi_end_output_is_raw_reached_end_output() {
+        let g = WorkflowGraphStructure {
+            nodes: vec![
+                node("start", "START", Value::Null),
+                node("end_a", "END", Value::Null),
+                node("end_b", "END", Value::Null),
+            ],
+            edges: vec![
+                conditional_edge("start", "end_a", "eq(1, 2)"),
+                edge("start", "end_b"),
+            ],
+            start_node_id: Some("start".to_string()),
+            end_node_ids: vec!["end_a".to_string(), "end_b".to_string()],
+            error_default: None,
+        };
+        let opts = WorkflowExecutionOptions {
+            input: Some(serde_json::json!({ "ok": true })),
+            ..options()
+        };
+        let output = run(g, opts, base_handlers(vec![]))
+            .await
+            .expect("reachable unconditional end completes");
+        assert_eq!(output, serde_json::json!({ "ok": true }));
+    }
+
+    #[tokio::test]
+    async fn terminal_node_ignores_handler_proposed_hop() {
+        let g = graph(vec![
+            node("start", "START", Value::Null),
+            node("end", "END", Value::Null),
+        ]);
+        let exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            None,
+            Arc::new(ToolRegistry::new()),
+            options(),
+        );
+        let mut coordinator = WorkflowCoordinator::new(exec_ctx, g, base_handlers(vec![]))
+            .expect("coordinator builds");
+        coordinator.current_node_id = Some("end".to_string());
+        let proposed = wf_execution_shared::context::NodeExecutionResult::with_next_nodes(
+            Value::Null,
+            vec!["start".to_string()],
+        );
+        let next = coordinator
+            .determine_next_node(&proposed)
+            .await
+            .expect("terminal routing succeeds");
+        assert_eq!(next, None);
     }
 
     #[tokio::test]
@@ -1742,16 +1863,14 @@ mod tests {
             run(cycle(), opts, handlers)
         };
         let visits = Arc::new(std::sync::Mutex::new(0u32));
-        let result = run_with(0, visits.clone()).await;
+        let err = run_with(0, visits.clone())
+            .await
+            .expect_err("without the backstop the cycle runs into max_steps");
         assert!(
-            result.is_ok(),
-            "disabled backstop must not abort the run: {result:?}"
+            err.to_string().contains("max_steps"),
+            "unexpected error: {err}"
         );
-        assert_eq!(
-            *visits.lock().unwrap(),
-            10,
-            "without the backstop the cycle runs into max_steps"
-        );
+        assert_eq!(*visits.lock().unwrap(), 10);
         let visits = Arc::new(std::sync::Mutex::new(0u32));
         let err = run_with(1, visits)
             .await

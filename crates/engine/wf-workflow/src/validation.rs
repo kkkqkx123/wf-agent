@@ -94,6 +94,7 @@ impl GraphValidator {
         errors.extend(basic::validate_nodes(&graph));
         errors.extend(basic::validate_edges(&graph));
         errors.extend(basic::validate_start_end(&graph));
+        errors.extend(basic::validate_end_node_ids(&graph));
         errors.extend(basic::validate_references(&graph));
         errors.extend(node_types::validate_start_end_topology(&graph));
         errors.extend(node_types::validate_isolated_nodes(&graph));
@@ -131,6 +132,7 @@ impl GraphValidator {
         errors.extend(basic::validate_nodes(&graph));
         errors.extend(basic::validate_edges(&graph));
         errors.extend(basic::validate_start_end(&graph));
+        errors.extend(basic::validate_end_node_ids(&graph));
         errors.extend(basic::validate_references(&graph));
         errors.extend(node_types::validate_start_end_topology(&graph));
         errors.extend(node_types::validate_isolated_nodes(&graph));

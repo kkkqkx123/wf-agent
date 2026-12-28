@@ -45,15 +45,32 @@ impl WorkflowCoordinator {
         crate::navigation_resolve::first_matching_target(&entries, &context_map).map(str::to_string)
     }
 
+    fn require_next_target(
+        &self,
+        current_id: &str,
+        outgoing: &[&wf_types::workflow_execution::WorkflowEdge],
+    ) -> WorkflowResult<String> {
+        self.select_next_from_outgoing(current_id, outgoing)
+            .ok_or_else(|| {
+                WorkflowError::CoordinatorError(format!(
+                    "Node '{current_id}' has no matching outgoing edge and is not an END node"
+                ))
+            })
+    }
+
     pub(super) async fn determine_next_node_without_output(
         &self,
     ) -> WorkflowResult<Option<String>> {
-        let current_id = match &self.current_node_id {
-            Some(id) => id.clone(),
-            None => return Ok(None),
-        };
+        let current_id = self
+            .current_node_id
+            .as_ref()
+            .ok_or_else(|| WorkflowError::CoordinatorError("No current node to route from".into()))?
+            .clone();
+        if self.traversal.is_end_node(&current_id) {
+            return Ok(None);
+        }
         let outgoing = self.traversal.get_outgoing_edges(&current_id);
-        Ok(self.select_next_from_outgoing(&current_id, &outgoing))
+        Ok(Some(self.require_next_target(&current_id, &outgoing)?))
     }
 
     pub(super) async fn build_node_context(
@@ -307,49 +324,35 @@ impl WorkflowCoordinator {
         &self,
         result: &NodeExecutionResult,
     ) -> WorkflowResult<Option<String>> {
+        let current_id = self
+            .current_node_id
+            .as_ref()
+            .ok_or_else(|| WorkflowError::CoordinatorError("No current node to route from".into()))?
+            .clone();
+        if self.traversal.is_end_node(&current_id) {
+            return Ok(None);
+        }
+
         if !result.next_node_ids.is_empty() {
             let proposed = result.next_node_ids.first().cloned().expect("non-empty");
             crate::navigation_resolve::validate_hop(self.traversal.graph(), &proposed)?;
             return Ok(Some(proposed));
         }
 
-        let current_id = match &self.current_node_id {
-            Some(id) => id.clone(),
-            None => return Ok(None),
-        };
         let outgoing = self.traversal.get_outgoing_edges(&current_id);
-
-        if outgoing.is_empty() {
-            return Ok(None);
-        }
-
-        if self.traversal.is_end_node(&current_id) {
-            return Ok(None);
-        }
-
-        Ok(self.select_next_from_outgoing(&current_id, &outgoing))
+        Ok(Some(self.require_next_target(&current_id, &outgoing)?))
     }
 
+    /// Final output is always the raw output of the terminal node that
+    /// ended the run, regardless of how many END nodes the graph declares.
     pub(super) fn compute_final_output(&self) -> Value {
-        let end_ids = self.traversal.end_node_ids();
-        if end_ids.is_empty() {
-            return Value::Null;
-        }
-
-        let mut outputs = serde_json::Map::new();
-        for id in end_ids {
-            if let Some(output) = self.node_outputs.get(id) {
-                outputs.insert(id.clone(), output.clone());
-            }
-        }
-
-        if outputs.len() == 1 {
-            outputs.values().next().cloned().unwrap_or(Value::Null)
-        } else if outputs.is_empty() {
-            Value::Null
-        } else {
-            Value::Object(outputs)
-        }
+        self.completed_nodes
+            .iter()
+            .rev()
+            .find(|id| self.traversal.is_end_node(id))
+            .and_then(|id| self.node_outputs.get(id))
+            .cloned()
+            .unwrap_or(Value::Null)
     }
 }
 

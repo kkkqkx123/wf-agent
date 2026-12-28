@@ -124,9 +124,51 @@ fn test_trigger_graph() {
         ],
         vec![make_edge("e1", "message_start", "message_end")],
         None,
-        vec![],
+        vec!["message_end"],
     );
     assert!(GraphValidator::validate(graph).is_ok());
+}
+
+#[test]
+fn test_end_node_ids_must_match_terminal_nodes() {
+    let graph = make_graph(
+        vec![make_node("start", "START"), make_node("end", "END")],
+        vec![make_edge("e1", "start", "end")],
+        Some("start"),
+        vec![],
+    );
+    let errors = GraphValidator::validate(graph).expect_err("missing end_node_id is rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("must be listed in end_node_ids"))
+    );
+
+    let graph = make_graph(
+        vec![make_node("start", "START"), make_node("end", "END")],
+        vec![make_edge("e1", "start", "end")],
+        Some("start"),
+        vec!["start"],
+    );
+    let errors = GraphValidator::validate(graph).expect_err("non-terminal end id is rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("only END and CONTINUE_FROM_MESSAGE"))
+    );
+
+    let graph = make_graph(
+        vec![make_node("start", "START"), make_node("end", "END")],
+        vec![make_edge("e1", "start", "end")],
+        Some("start"),
+        vec!["end", "end"],
+    );
+    let errors = GraphValidator::validate(graph).expect_err("duplicate end id is rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("Duplicate end_node_id"))
+    );
 }
 
 #[test]

@@ -567,11 +567,12 @@ async fn restore_checkpoint_then_resume_continues_from_breakpoint() {
     .await
     .expect("full run completes");
 
-    // Stop partway (after start + v1) so the live entity holds a genuine
-    // mid-execution state: v1's result is recorded, v2/end are not.
+    // Stop partway (after start + v1) via the step budget: the run rejects
+    // completion before v2, and the engine's automatic checkpoint at v1
+    // captures a genuine mid-execution state.
     let mut partial_options = default_options();
     partial_options.max_steps = Some(2);
-    let partial = execute(
+    let err = execute(
         &ctx,
         ExecuteWorkflowParams {
             workflow_id: "wf-cp-break".into(),
@@ -584,8 +585,13 @@ async fn restore_checkpoint_then_resume_continues_from_breakpoint() {
         },
     )
     .await
-    .expect("partial run completes");
-    let execution_id = partial.execution_id.to_string();
+    .expect_err("step budget before END must reject completion");
+    assert!(err.to_string().contains("max_steps"));
+    let full_id = full.execution_id.to_string();
+    let execution_id = wf_core::registry::Registry::list(&ctx.workflow_executions)
+        .into_iter()
+        .find(|id| id != &full_id)
+        .expect("partial execution id");
     let entity = ctx.workflow_execution(&execution_id).expect("live entity");
     let completed = entity.state.read().await.completed_nodes().to_vec();
     assert!(
@@ -593,9 +599,14 @@ async fn restore_checkpoint_then_resume_continues_from_breakpoint() {
         "partial run must stop after v1, got {completed:?}"
     );
 
-    let checkpoint_id = create_checkpoint(&ctx, &execution_id)
+    use wf_checkpoint::CheckpointStateManager;
+    let sm = wf_checkpoint::WorkflowCheckpointStateManager::new(ctx.checkpoint_store.clone());
+    let checkpoint_id = sm
+        .get_latest(&execution_id)
         .await
-        .expect("create mid-run checkpoint");
+        .expect("checkpoint exists")
+        .expect("mid-run checkpoint exists")
+        .id;
 
     let restored = restore_checkpoint(&ctx, &checkpoint_id)
         .await

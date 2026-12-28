@@ -141,6 +141,50 @@ pub(super) fn validate_start_end(graph: &WorkflowGraphStructure) -> Vec<Validati
     errors
 }
 
+/// `end_node_ids` is the runtime terminal set, so it must match the nodes
+/// declared as END or CONTINUE_FROM_MESSAGE exactly.
+pub(super) fn validate_end_node_ids(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    let node_types: HashMap<&str, &str> = node_type_map(graph);
+    let mut declared: HashSet<&str> = HashSet::new();
+
+    for end_id in &graph.end_node_ids {
+        if !declared.insert(end_id.as_str()) {
+            errors.push(ValidationError::new(
+                "end_node_ids",
+                format!("Duplicate end_node_id: {end_id}"),
+            ));
+            continue;
+        }
+        match node_types.get(end_id.as_str()).copied() {
+            Some("END" | "CONTINUE_FROM_MESSAGE") => {}
+            Some(other) => errors.push(ValidationError::new(
+                "end_node_ids",
+                format!(
+                    "End node '{end_id}' has type '{other}'; only END and CONTINUE_FROM_MESSAGE can be terminal nodes"
+                ),
+            )),
+            None => errors.push(ValidationError::new(
+                "end_node_ids",
+                format!("End node '{end_id}' not found in nodes"),
+            )),
+        }
+    }
+
+    for node in &graph.nodes {
+        if matches!(node.node_type.as_str(), "END" | "CONTINUE_FROM_MESSAGE")
+            && !declared.contains(node.id.as_str())
+        {
+            errors.push(ValidationError::new(
+                format!("nodes.{}", node.id),
+                format!("Terminal node '{}' must be listed in end_node_ids", node.id),
+            ));
+        }
+    }
+
+    errors
+}
+
 pub(super) fn validate_references(graph: &WorkflowGraphStructure) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     let node_ids: HashSet<&str> = graph.nodes.iter().map(|n| n.id.as_str()).collect();

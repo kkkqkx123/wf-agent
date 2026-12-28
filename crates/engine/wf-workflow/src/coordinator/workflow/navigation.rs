@@ -7,6 +7,13 @@ use crate::state::WorkflowExecutionStateSnapshot;
 
 use super::WorkflowCoordinator;
 
+/// How the main loop should proceed after evaluating one node dispatch.
+pub(super) enum NodeDispatch {
+    Execute,
+    Skip,
+    Terminal,
+}
+
 impl WorkflowCoordinator {
     /// Loop-aware navigation backstop. Tracks two separate counters:
     ///
@@ -82,14 +89,13 @@ impl WorkflowCoordinator {
     /// (LOOP_START/LOOP_END, always idempotent). Free cycles without a loop
     /// frame re-execute while the per-node revisit budget lasts, so a
     /// receiver can ask a sender to answer again. Completed-node skipping
-    /// otherwise applies (checkpoint resume semantics). Returns `true` when
-    /// the caller should `continue` the main loop.
+    /// otherwise applies (checkpoint resume semantics).
     pub(super) async fn skip_completed_node(
         &mut self,
         entity: &WorkflowExecutionEntity,
         event_bus: Option<&EventBus>,
         node_id: &str,
-    ) -> WorkflowResult<bool> {
+    ) -> WorkflowResult<NodeDispatch> {
         let top_loop =
             crate::loop_state::current_loop(&self.ctx.variables)?.filter(|s| !s.loop_id.is_empty());
         let is_loop_control = self
@@ -107,7 +113,7 @@ impl WorkflowCoordinator {
                 let visits = self.node_visit_counts.get(node_id).copied().unwrap_or(0);
                 let budget = self.cycle_max_revisits_per_node.max(1);
                 if visits < budget {
-                    return Ok(false);
+                    return Ok(NodeDispatch::Execute);
                 }
             }
             // A repeated skip with no execution in between cannot make
@@ -129,10 +135,15 @@ impl WorkflowCoordinator {
                 }),
             )
             .await;
-            self.current_node_id = self.determine_next_node_without_output().await?;
-            return Ok(true);
+            return match self.determine_next_node_without_output().await? {
+                Some(next) => {
+                    self.current_node_id = Some(next);
+                    Ok(NodeDispatch::Skip)
+                }
+                None => Ok(NodeDispatch::Terminal),
+            };
         }
-        Ok(false)
+        Ok(NodeDispatch::Execute)
     }
 
     /// Snapshot of the owned entity's execution state.

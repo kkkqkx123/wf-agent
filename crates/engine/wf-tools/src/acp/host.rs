@@ -507,12 +507,7 @@ impl AcpHost for ToolAcpHost {
             .await
             .map(|bytes| wf_checkpoint::sha256_hex(&bytes))
             .unwrap_or_default();
-        crate::workspace::record_write(
-            &self.context,
-            &resolved,
-            &hash,
-            "acp_write_text_file",
-        );
+        crate::workspace::record_write(&self.context, &resolved, &hash, "acp_write_text_file");
         self.record_write(&resolved, existed);
         Ok(())
     }

@@ -25,19 +25,19 @@ impl WorkspaceCoordinator {
         let root = workspace_root
             .map(super::normalize_workspace_root)
             .unwrap_or_else(|| self.inner.root.clone());
-        let (existing_title, existing_executions, existing_binding, registered_at) =
-            self.inner
-                .sessions
-                .get(session_id)
-                .map(|entry| {
-                    (
-                        entry.info.title.clone(),
-                        entry.info.executions.clone(),
-                        entry.info.binding.clone(),
-                        entry.registered_at,
-                    )
-                })
-                .unwrap_or((None, Vec::new(), None, now));
+        let (existing_title, existing_executions, existing_binding, registered_at) = self
+            .inner
+            .sessions
+            .get(session_id)
+            .map(|entry| {
+                (
+                    entry.info.title.clone(),
+                    entry.info.executions.clone(),
+                    entry.info.binding.clone(),
+                    entry.registered_at,
+                )
+            })
+            .unwrap_or((None, Vec::new(), None, now));
         let info = WorkspaceSessionInfo {
             session_id: session_id.to_string(),
             title: title.or(existing_title),

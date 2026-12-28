@@ -163,7 +163,11 @@ fn policy_conflict_mode_override(
     let candidate = if path.is_absolute() {
         path.to_string_lossy().to_string()
     } else if let Some(workdir) = scope.workdir.as_deref() {
-        format!("{}/{}", workdir.trim_end_matches('/'), path.to_string_lossy())
+        format!(
+            "{}/{}",
+            workdir.trim_end_matches('/'),
+            path.to_string_lossy()
+        )
     } else {
         path.to_string_lossy().to_string()
     };

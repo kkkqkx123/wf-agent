@@ -494,7 +494,6 @@ pub fn read_file(ctx: &ApiContext, dir: Option<&Path>, path: &str) -> FsResult<F
     })
 }
 
-
 /// Enforce the `human_editable` flag of matching directory policies. The
 /// helper runs after path validation: a policy root that covers the target
 /// path and declares `human_editable = false` rejects human-facing writes.

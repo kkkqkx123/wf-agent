@@ -329,8 +329,9 @@ fn optional_timeout_ms(config: &Value, node_id: &str) -> WorkflowResult<Option<u
             Some(0) | None => Err(WorkflowError::ConfigError {
                 node_id: node_id.to_string(),
                 field: "timeout_ms".to_string(),
-                detail: "must be a positive millisecond count when set; omit it for an unbounded wait"
-                    .to_string(),
+                detail:
+                    "must be a positive millisecond count when set; omit it for an unbounded wait"
+                        .to_string(),
             }),
             Some(ms) => Ok(Some(ms)),
         },

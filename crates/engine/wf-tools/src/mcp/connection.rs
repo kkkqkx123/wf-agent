@@ -359,12 +359,9 @@ impl McpConnectionManager {
                     server_name, name
                 )))
             }
-            super::registry::CatalogApply::UnknownServer => {
-                Err(crate::error::ToolError::NotFound(format!(
-                    "MCP server '{}' not registered",
-                    server_name
-                )))
-            }
+            super::registry::CatalogApply::UnknownServer => Err(crate::error::ToolError::NotFound(
+                format!("MCP server '{}' not registered", server_name),
+            )),
         }
     }
 

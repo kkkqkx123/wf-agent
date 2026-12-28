@@ -165,7 +165,9 @@ fn volatile_wf_dirs_are_ignored_but_tracked_roots_are_not() {
     assert!(is_volatile_wf_path(".wf/meta/session.json"));
     assert!(is_volatile_wf_path(".wf/tmp/out.txt"));
     assert!(is_volatile_wf_path(".wf/plan/.state"));
-    assert!(is_volatile_wf_path(".wf/plan/.state/sessions/doc/baseline.md"));
+    assert!(is_volatile_wf_path(
+        ".wf/plan/.state/sessions/doc/baseline.md"
+    ));
     assert!(!is_volatile_wf_path(".wf/plan/session.md"));
     assert!(!is_volatile_wf_path(".wf"));
     assert!(!is_volatile_wf_path(".wf/config.toml"));
@@ -463,10 +465,7 @@ fn policy_ignore_layer_directory_prune_cannot_be_revived_by_descendant_negation(
     let scanner = WorkspaceScanner::new(ScanConfig {
         policy_ignore_layers: vec![wf_types::config::CheckpointIgnoreLayer::new(
             ".wf/report",
-            vec![
-                "drafts/".to_string(),
-                "!drafts/keep.md".to_string(),
-            ],
+            vec!["drafts/".to_string(), "!drafts/keep.md".to_string()],
         )],
         ..ScanConfig::default()
     });
@@ -508,10 +507,7 @@ fn policy_negation_works_inside_force_included_tracked_region() {
     let scanner = WorkspaceScanner::new(ScanConfig {
         policy_ignore_layers: vec![wf_types::config::CheckpointIgnoreLayer::new(
             ".wf/plan",
-            vec![
-                "drafts/**".to_string(),
-                "!drafts/keep.md".to_string(),
-            ],
+            vec!["drafts/**".to_string(), "!drafts/keep.md".to_string()],
         )],
         force_include_prefixes: vec![".wf/plan".to_string()],
         ..ScanConfig::default()
@@ -529,7 +525,11 @@ fn nested_workspace_maps_delegated_ignore_paths_through_repo_prefix() {
     init_git_repo(dir.path());
     let workspace = dir.path().join("sub");
     std::fs::create_dir_all(&workspace).unwrap();
-    write(dir.path(), ".git/info/exclude", b"sub/local.tmp\nsub/cache/\n");
+    write(
+        dir.path(),
+        ".git/info/exclude",
+        b"sub/local.tmp\nsub/cache/\n",
+    );
     write(dir.path(), ".gitignore", b"*.log\n");
     write(dir.path(), "sub/local.tmp", b"local");
     write(dir.path(), "sub/visible.txt", b"visible");

@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::file_scope::{
-    scope_path_contains, validate_scope_path, ExecutionFileScope,
-};
+use crate::config::file_scope::{scope_path_contains, validate_scope_path, ExecutionFileScope};
 
 /// Identifier of the built-in directory policy backing plan mode.
 pub const BUILTIN_PLAN_DIRECTORY_POLICY_ID: &str = "plan";
@@ -519,7 +517,10 @@ mod tests {
         let pairs = [
             (DirectoryConflictMode::Inherit, None),
             (DirectoryConflictMode::Off, Some(FileConflictMode::Off)),
-            (DirectoryConflictMode::Notify, Some(FileConflictMode::Notify)),
+            (
+                DirectoryConflictMode::Notify,
+                Some(FileConflictMode::Notify),
+            ),
             (
                 DirectoryConflictMode::RequireAck,
                 Some(FileConflictMode::RequireAck),

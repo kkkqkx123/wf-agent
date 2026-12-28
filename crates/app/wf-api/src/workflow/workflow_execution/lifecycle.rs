@@ -54,9 +54,7 @@ where
     F: std::future::Future<Output = crate::infra::error::ApiResult<T>>,
 {
     match timeout_ms {
-        Some(ms) => {
-            crate::infra::error::with_timeout(Duration::from_millis(ms), future).await
-        }
+        Some(ms) => crate::infra::error::with_timeout(Duration::from_millis(ms), future).await,
         None => future.await,
     }
 }
@@ -868,10 +866,7 @@ fn effective_checkpoint_manager(
     let Some(scope) = options.file_scope.as_ref() else {
         return Some(base);
     };
-    let ignore_patterns = scope
-        .checkpoint_ignore_layers
-        .clone()
-        .unwrap_or_default();
+    let ignore_patterns = scope.checkpoint_ignore_layers.clone().unwrap_or_default();
     let force_include = scope
         .checkpoint_force_include_prefixes
         .clone()

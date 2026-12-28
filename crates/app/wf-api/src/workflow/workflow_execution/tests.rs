@@ -1013,8 +1013,8 @@ async fn resume_snapshot_carries_frozen_prompt_headers() {
 
 #[tokio::test]
 async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
-    use crate::workflow::directory_policy::BINDINGS_RESOLVED_VAR;
     use super::lifecycle::guard_bindings_resolved;
+    use crate::workflow::directory_policy::BINDINGS_RESOLVED_VAR;
 
     let ctx = make_ctx();
     let dir = tempfile::tempdir().expect("temp workspace");
@@ -1031,9 +1031,7 @@ async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
         &ctx,
         ExecuteWorkflowParams {
             workflow_id: "wf-dir-guard".into(),
-            input: Some(
-                serde_json::json!({"greeting": "hello", "session_key": "guard-test"}),
-            ),
+            input: Some(serde_json::json!({"greeting": "hello", "session_key": "guard-test"})),
             options: None,
             version: None,
             debug: None,
@@ -1048,14 +1046,16 @@ async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
     let entity = ctx
         .workflow_execution(&output.execution_id.to_string())
         .expect("execution entity");
-    assert_eq!(entity.get_variable(BINDINGS_RESOLVED_VAR), Some(Value::Bool(true)));
+    assert_eq!(
+        entity.get_variable(BINDINGS_RESOLVED_VAR),
+        Some(Value::Bool(true))
+    );
     // The claim protocol creates the ownership record; the document itself
     // is written later by the workflow.
-    assert!(
-        dir.path()
-            .join(".wf/plan/.state/sessions/guard-test/claims.json")
-            .exists()
-    );
+    assert!(dir
+        .path()
+        .join(".wf/plan/.state/sessions/guard-test/claims.json")
+        .exists());
 
     // An entity without the marker (a launch path that skipped binding
     // resolution) is rejected instead of running un-narrowed.

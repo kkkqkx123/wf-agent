@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use wf_types::config::file_checkpoint::FailureBehavior;
-use wf_types::config::{CheckpointIgnoreLayer};
+use wf_types::config::CheckpointIgnoreLayer;
 
 use crate::file::util::normalize_posix_separators;
 use crate::file::FileState;
@@ -517,8 +517,7 @@ impl DelegationRunner {
                 }
             })
             .collect();
-        let Some(ignored) =
-            crate::git_store::external::user_ignored_paths(&repo_root, &repo_paths)
+        let Some(ignored) = crate::git_store::external::user_ignored_paths(&repo_root, &repo_paths)
         else {
             tracing::warn!(
                 repo_root = %repo_root.display(),
@@ -596,8 +595,7 @@ impl WorkspaceScanner {
         scan_root: &Path,
         workspace_paths: &[String],
     ) -> Option<HashSet<String>> {
-        DelegationRunner::new(self.user_repo_root.as_deref(), scan_root)
-            .query(workspace_paths)
+        DelegationRunner::new(self.user_repo_root.as_deref(), scan_root).query(workspace_paths)
     }
 
     /// Whether a workspace-relative path matches the hardcoded, operator or
@@ -753,7 +751,10 @@ impl WorkspaceScanner {
                     ) {
                         Ok(state) => out.files.push(state),
                         Err(CheckpointError::Io(err)) => {
-                            self.handle_failure(&format!("failed to hash '{}'", entry.relative), &err)?;
+                            self.handle_failure(
+                                &format!("failed to hash '{}'", entry.relative),
+                                &err,
+                            )?;
                         }
                         Err(err) => return Err(err),
                     }

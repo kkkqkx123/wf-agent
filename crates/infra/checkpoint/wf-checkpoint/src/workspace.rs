@@ -192,9 +192,9 @@ impl WorkspaceCoordinator {
         for entry in registry().iter() {
             let root = entry.key();
             if normalized.starts_with(root)
-                && best.as_ref().is_none_or(|(current, _)| {
-                    root.as_os_str().len() > current.as_os_str().len()
-                })
+                && best
+                    .as_ref()
+                    .is_none_or(|(current, _)| root.as_os_str().len() > current.as_os_str().len())
             {
                 best = Some((root.clone(), entry.value().clone()));
             }
@@ -318,7 +318,8 @@ impl WorkspaceCoordinator {
                         writer.tool.is_some()
                             && writer.hash.as_deref().is_some()
                             && writer.hash.as_deref() == hash.as_deref()
-                            && (writer.timestamp - timestamp).abs() <= CHECKPOINT_WRITE_DEDUP_WINDOW_MS
+                            && (writer.timestamp - timestamp).abs()
+                                <= CHECKPOINT_WRITE_DEDUP_WINDOW_MS
                     })
                     .unwrap_or(false);
                 // Tool writes already recorded their in-memory writer and

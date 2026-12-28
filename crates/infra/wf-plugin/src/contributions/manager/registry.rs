@@ -192,7 +192,8 @@ impl ContributionManager {
         self.markdown_transformer_registry
             .unregister_by_plugin(plugin_id);
         self.ui_slot_registry.unregister_by_plugin(plugin_id);
-        self.workspace_directory_registry.unregister_by_plugin(plugin_id);
+        self.workspace_directory_registry
+            .unregister_by_plugin(plugin_id);
     }
 
     // --- Event handler queries (core) ---

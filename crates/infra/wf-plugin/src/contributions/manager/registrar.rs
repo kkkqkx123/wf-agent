@@ -554,10 +554,7 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             .register(key, plugin_id, (priority, handler));
         Ok(())
     }
-    fn register_workspace_directory(
-        &mut self,
-        declaration: serde_json::Value,
-    ) -> PluginResult<()> {
+    fn register_workspace_directory(&mut self, declaration: serde_json::Value) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
         let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
             .contains(&crate::manifest::PluginPermission::Filesystem);
@@ -572,7 +569,8 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             .unwrap_or("")
             .to_string();
         if id.trim().is_empty() || id.contains('/') || id.contains(' ') {
-            let message = "workspace directory declaration requires a single-token `id`".to_string();
+            let message =
+                "workspace directory declaration requires a single-token `id`".to_string();
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         self.validate(&plugin_id, ContributionType::WorkspaceDirectory, &id)?;
@@ -585,5 +583,4 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             .register(id, plugin_id, Arc::new(declaration));
         Ok(())
     }
-
 }

@@ -68,8 +68,6 @@ impl McpInternalizePolicy {
     }
 }
 
-
-
 /// Build a native tool for one discovered MCP tool. The caller supplies the
 /// final tool id so `remote_*` and other stable namespaces stay in the
 /// owning integration, not in this generic helper.

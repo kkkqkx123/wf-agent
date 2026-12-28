@@ -94,10 +94,7 @@ pub struct ManualWatcherHandle {
 }
 
 impl ManualWatcherHandle {
-    fn active(
-        service: wf_checkpoint::watcher::ManualChangeService,
-        lease: std::fs::File,
-    ) -> Self {
+    fn active(service: wf_checkpoint::watcher::ManualChangeService, lease: std::fs::File) -> Self {
         Self {
             service: Arc::new(tokio::sync::Mutex::new(Some(service))),
             lease: Arc::new(std::sync::Mutex::new(Some(lease))),
@@ -105,11 +102,7 @@ impl ManualWatcherHandle {
         }
     }
 
-    fn waiting(
-        manager: wf_checkpoint::FileCheckpointManager,
-        root: String,
-        poll_ms: u64,
-    ) -> Self {
+    fn waiting(manager: wf_checkpoint::FileCheckpointManager, root: String, poll_ms: u64) -> Self {
         let service = Arc::new(tokio::sync::Mutex::new(None));
         let lease = Arc::new(std::sync::Mutex::new(None));
         let service_clone = service.clone();
@@ -167,10 +160,7 @@ impl ManualWatcherHandle {
         if let Some(mut service) = self.service.lock().await.take() {
             service.stop().await;
         }
-        self.lease
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take();
+        self.lease.lock().unwrap_or_else(|p| p.into_inner()).take();
     }
 }
 

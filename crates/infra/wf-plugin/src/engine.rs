@@ -257,10 +257,7 @@ impl PluginEngine {
     /// `filesystem` permission gates the list; declarations validate in the
     /// registrar for id and conflict policy, and the host re-validates
     /// roots/permissions against its upper bounds when it loads the registry.
-    pub(crate) fn sync_manifest_workspace_directories(
-        &self,
-        plugin_id: &str,
-    ) -> PluginResult<()> {
+    pub(crate) fn sync_manifest_workspace_directories(&self, plugin_id: &str) -> PluginResult<()> {
         let info = match self.registry.get(plugin_id) {
             Some(info) => info,
             None => return Ok(()),

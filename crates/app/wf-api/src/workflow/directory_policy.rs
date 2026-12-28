@@ -18,13 +18,13 @@ use serde_json::{Map, Value};
 use wf_types::config::file_scope::{
     normalize_scope_path, ConflictModeOverride, ExecutionFileScope,
 };
-use wf_types::config::CheckpointIgnoreLayer;
 use wf_types::config::workspace_directories::{
     builtin_plan_directory_policy, policy_roots_overlap, validate_workspace_directory_policy,
     DirectoryAccess, DirectoryBinding, DirectoryCheckpointMode, DirectoryConflictMode,
     DirectoryNamingPolicy, WorkspaceDirectoryHostConfig, WorkspaceDirectoryPolicy,
     BUILTIN_PLAN_DIRECTORY_POLICY_ID,
 };
+use wf_types::config::CheckpointIgnoreLayer;
 use wf_types::workflow::WorkflowDefinition;
 
 use crate::infra::context::ApiContext;
@@ -95,12 +95,9 @@ impl DirectoryPolicyRegistry {
                 rejected.push((policy.id.clone(), reason));
                 continue;
             }
-            if policies
-                .iter()
-                .any(|existing: &WorkspaceDirectoryPolicy| {
-                    policy_roots_overlap(&existing.root, &policy.root)
-                })
-            {
+            if policies.iter().any(|existing: &WorkspaceDirectoryPolicy| {
+                policy_roots_overlap(&existing.root, &policy.root)
+            }) {
                 let reason = format!("root '{}' overlaps another policy", policy.root);
                 rejected.push((policy.id.clone(), reason));
                 continue;
@@ -108,8 +105,7 @@ impl DirectoryPolicyRegistry {
             policies.push(policy);
         }
         for value in plugin_values {
-            let parsed: Result<WorkspaceDirectoryPolicy, _> =
-                serde_json::from_value(value.clone());
+            let parsed: Result<WorkspaceDirectoryPolicy, _> = serde_json::from_value(value.clone());
             let policy = match parsed {
                 Ok(policy) => policy,
                 Err(error) => {
@@ -289,10 +285,9 @@ async fn resolve_binding(
         let write_enabled = policy.agent.can_write() || policy.script.can_write();
         let (write_paths, checkpoint_paths) = if write_enabled {
             match policy.checkpoint.mode {
-                DirectoryCheckpointMode::Tracked => (
-                    vec![root_relative.clone()],
-                    vec![root_relative.clone()],
-                ),
+                DirectoryCheckpointMode::Tracked => {
+                    (vec![root_relative.clone()], vec![root_relative.clone()])
+                }
                 DirectoryCheckpointMode::Ignored => (vec![root_relative.clone()], Vec::new()),
             }
         } else {
@@ -402,17 +397,15 @@ fn synthesize_scope(
     }
     let mut untracked_abs: Vec<String> = Vec::new();
     for path in &write_abs {
-        if !checkpoint_abs.iter().any(|tracked| {
-            wf_types::config::file_scope::scope_path_contains(tracked, path)
-        }) {
+        if !checkpoint_abs
+            .iter()
+            .any(|tracked| wf_types::config::file_scope::scope_path_contains(tracked, path))
+        {
             untracked_abs.push(path.clone());
         }
     }
     let mut overrides = base.conflict_mode_overrides.clone().unwrap_or_default();
-    let mut ignore_layers = base
-        .checkpoint_ignore_layers
-        .clone()
-        .unwrap_or_default();
+    let mut ignore_layers = base.checkpoint_ignore_layers.clone().unwrap_or_default();
     let mut force_include = base
         .checkpoint_force_include_prefixes
         .clone()
@@ -436,10 +429,7 @@ fn synthesize_scope(
         .read_prefixes
         .clone()
         .or_else(|| Some(vec![root_abs.clone()]));
-    let workdir = base
-        .workdir
-        .clone()
-        .or_else(|| Some(root_abs.clone()));
+    let workdir = base.workdir.clone().or_else(|| Some(root_abs.clone()));
     ExecutionFileScope {
         enabled: base.enabled.or(Some(true)),
         read_prefixes,
@@ -509,14 +499,9 @@ async fn claim_session_document(
 
     let mut candidates: Vec<String> = Vec::new();
     let primary_doc = render_file_name(&naming.file_template, &slug);
-    let primary_active_same_session = primary_claim_is_active_same_session(
-        ctx,
-        root_path,
-        &slug,
-        &session_hash,
-        execution_id,
-    )
-    .await;
+    let primary_active_same_session =
+        primary_claim_is_active_same_session(ctx, root_path, &slug, &session_hash, execution_id)
+            .await;
     candidates.push(primary_doc);
     if primary_active_same_session {
         // The same session already has a live execution on the primary
@@ -736,7 +721,8 @@ fn recycle_state_dir(state_dir: &Path) {
     }
 }
 
-fn write_claim_atomic(claims_path: &Path, claim: &SessionClaim) -> ApiResult<()> {    let payload = serde_json::to_vec_pretty(claim).unwrap_or_else(|_| b"{}".to_vec());
+fn write_claim_atomic(claims_path: &Path, claim: &SessionClaim) -> ApiResult<()> {
+    let payload = serde_json::to_vec_pretty(claim).unwrap_or_else(|_| b"{}".to_vec());
     let temp_path = claims_path.with_extension("json.tmp");
     fs::write(&temp_path, &payload).map_err(|error| {
         ApiError::execution(format!(
@@ -797,7 +783,10 @@ async fn claim_owner_state(ctx: &ApiContext, execution_id: &str) -> ClaimOwnerSt
 }
 
 async fn execution_is_active(ctx: &ApiContext, execution_id: &str) -> bool {
-    matches!(claim_owner_state(ctx, execution_id).await, ClaimOwnerState::Active)
+    matches!(
+        claim_owner_state(ctx, execution_id).await,
+        ClaimOwnerState::Active
+    )
 }
 
 /// Convert a raw session key into a deterministic file-name slug.
@@ -816,9 +805,7 @@ pub fn slugify_session_key(raw: &str) -> String {
             last_dash = true;
         }
     }
-    let trimmed = out
-        .trim_matches(|ch| ch == '-' || ch == '.')
-        .to_string();
+    let trimmed = out.trim_matches(|ch| ch == '-' || ch == '.').to_string();
     if trimmed.is_empty() {
         return "session".to_string();
     }
@@ -844,10 +831,18 @@ pub fn workspace_root_from_execution(
         return Some(PathBuf::from(directory));
     }
     if let Some(scope) = scope {
-        if let Some(workdir) = scope.workdir.as_deref().filter(|dir| !dir.trim().is_empty()) {
+        if let Some(workdir) = scope
+            .workdir
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+        {
             return Some(PathBuf::from(workdir));
         }
-        if let Some(read) = scope.read_prefixes.as_ref().and_then(|prefixes| prefixes.first()) {
+        if let Some(read) = scope
+            .read_prefixes
+            .as_ref()
+            .and_then(|prefixes| prefixes.first())
+        {
             if read.starts_with('/') {
                 return Some(PathBuf::from(read));
             }
@@ -1005,7 +1000,10 @@ mod tests {
 
     #[test]
     fn slugify_is_deterministic_and_safe() {
-        assert_eq!(slugify_session_key("Fix Login Timeout!"), "fix-login-timeout");
+        assert_eq!(
+            slugify_session_key("Fix Login Timeout!"),
+            "fix-login-timeout"
+        );
         assert_eq!(slugify_session_key("  ../..  "), "session");
         assert_eq!(slugify_session_key("CON"), "s-con");
         assert_eq!(slugify_session_key("a/b\\c"), "a-b-c");
@@ -1077,15 +1075,14 @@ mod tests {
     /// where every claim owner has a persisted record before a later
     /// execution re-claims the same session document.
     async fn seed_terminal_execution(ctx: &ApiContext, execution_id: &str) {
-        let record: wf_types::workflow_execution::WorkflowExecution = serde_json::from_value(
-            serde_json::json!({
+        let record: wf_types::workflow_execution::WorkflowExecution =
+            serde_json::from_value(serde_json::json!({
                 "id": execution_id,
                 "workflow_id": "wf-test",
                 "status": "completed",
                 "started_at": 0
-            }),
-        )
-        .expect("terminal execution record");
+            }))
+            .expect("terminal execution record");
         ctx.storage
             .workflow_execution
             .save(&record)
@@ -1101,7 +1098,10 @@ mod tests {
         let first = resolve_plan_binding(&ctx, root, "Fix Login Timeout", "exec-1")
             .await
             .expect("first claim");
-        assert_eq!(first.state_dir.as_deref(), Some(".wf/plan/.state/sessions/fix-login-timeout"));
+        assert_eq!(
+            first.state_dir.as_deref(),
+            Some(".wf/plan/.state/sessions/fix-login-timeout")
+        );
         assert!(root.join(".wf/plan/.gitignore").exists());
         let claims = root.join(".wf/plan/.state/sessions/fix-login-timeout/claims.json");
         assert!(claims.exists());
@@ -1339,7 +1339,10 @@ mod tests {
         let resolved = resolve_plan_binding(&ctx, root, "lost-session", "exec-local")
             .await
             .expect("claim falls through to a suffixed name");
-        assert_ne!(resolved.document_path.as_deref(), Some(".wf/plan/lost-session.md"));
+        assert_ne!(
+            resolved.document_path.as_deref(),
+            Some(".wf/plan/lost-session.md")
+        );
         assert!(resolved
             .document_path
             .as_deref()
@@ -1368,7 +1371,10 @@ mod tests {
             )),
             conflict_override: conflicts_requiring_ack(dir.path()),
             variables: vec![
-                ("plan_path".to_string(), Value::String(".wf/plan/doc.md".to_string())),
+                (
+                    "plan_path".to_string(),
+                    Value::String(".wf/plan/doc.md".to_string()),
+                ),
                 (
                     "plan_session_dir".to_string(),
                     Value::String(".wf/plan/.state/sessions/doc".to_string()),
@@ -1400,9 +1406,7 @@ mod tests {
         );
     }
 
-    fn conflicts_requiring_ack(
-        root: &Path,
-    ) -> Option<ConflictModeOverride> {
+    fn conflicts_requiring_ack(root: &Path) -> Option<ConflictModeOverride> {
         conflict_override_for_policy(
             root,
             &wf_types::config::workspace_directories::builtin_plan_directory_policy(),

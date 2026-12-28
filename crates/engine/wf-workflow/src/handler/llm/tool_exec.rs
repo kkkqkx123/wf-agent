@@ -305,14 +305,12 @@ pub async fn execute_tool_call(
             }
         }
     }
-    let coordinator_lookup_root = scope_workdir
-        .as_deref()
-        .or_else(|| {
-            effective_checkpoint
-                .as_ref()
-                .and_then(|manager| manager.workspace_root())
-                .and_then(|root| root.to_str())
-        });
+    let coordinator_lookup_root = scope_workdir.as_deref().or_else(|| {
+        effective_checkpoint
+            .as_ref()
+            .and_then(|manager| manager.workspace_root())
+            .and_then(|root| root.to_str())
+    });
     if let Some(root) = coordinator_lookup_root {
         if let Some(coordinator) = wf_checkpoint::WorkspaceCoordinator::lookup_for_path(root) {
             let execution_id = ctx.execution_id.to_string();

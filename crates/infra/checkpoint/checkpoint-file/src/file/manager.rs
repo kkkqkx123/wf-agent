@@ -111,7 +111,12 @@ impl FileCheckpointManager {
     ) -> Self {
         let mut scoped = self.clone();
         for layer in ignore_layers {
-            if !scoped.policy.scan_config.policy_ignore_layers.contains(layer) {
+            if !scoped
+                .policy
+                .scan_config
+                .policy_ignore_layers
+                .contains(layer)
+            {
                 scoped
                     .policy
                     .scan_config
@@ -167,10 +172,9 @@ impl FileCheckpointManager {
             }
         }
         if let Ok(storage) = self.storage_ref() {
-            for pattern in crate::scan::storage_exclude_patterns(
-                base_dir,
-                storage.db_path().as_deref(),
-            ) {
+            for pattern in
+                crate::scan::storage_exclude_patterns(base_dir, storage.db_path().as_deref())
+            {
                 if !custom_ignore_patterns.contains(&pattern) {
                     custom_ignore_patterns.push(pattern);
                 }

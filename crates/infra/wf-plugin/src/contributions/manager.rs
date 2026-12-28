@@ -20,7 +20,6 @@ use crate::error::{PluginError, PluginResult};
 mod content;
 #[path = "manager/integration.rs"]
 mod integration;
-mod workspace_directory;
 #[path = "manager/llm.rs"]
 mod llm;
 #[path = "manager/middleware.rs"]
@@ -31,6 +30,7 @@ mod node_tool;
 mod registrar;
 #[path = "manager/registry.rs"]
 mod registry;
+mod workspace_directory;
 
 pub use registrar::*;
 pub use registry::*;

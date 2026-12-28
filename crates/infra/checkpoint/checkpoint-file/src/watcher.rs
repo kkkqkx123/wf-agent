@@ -405,16 +405,16 @@ fn filter_event(
             continue;
         }
         if let Ok(relative) = normalized.strip_prefix(root) {
-                let relative =
-                    crate::file::util::normalize_posix_separators(&relative.to_string_lossy());
-                if scanner.is_ignored(&relative)
-                    || scanner
-                        .delegated_ignored_batch(root, std::slice::from_ref(&relative))
-                        .is_some_and(|ignored| ignored.contains(&relative))
-                {
-                    continue;
-                }
+            let relative =
+                crate::file::util::normalize_posix_separators(&relative.to_string_lossy());
+            if scanner.is_ignored(&relative)
+                || scanner
+                    .delegated_ignored_batch(root, std::slice::from_ref(&relative))
+                    .is_some_and(|ignored| ignored.contains(&relative))
+            {
+                continue;
             }
+        }
         records.push(FileChangeRecord::new(normalized, kind, timestamp));
     }
     if records.is_empty() {

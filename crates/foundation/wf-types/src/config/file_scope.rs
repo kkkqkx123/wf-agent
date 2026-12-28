@@ -227,12 +227,9 @@ pub fn merge_file_scope(
             base.checkpoint_ignore_layers.as_ref(),
             upper.checkpoint_ignore_layers.as_ref(),
         ) {
-            (Some(base_layers), Some(upper_layers)) => {
-                Some(crate::config::merge_checkpoint_ignore_layers(
-                    base_layers,
-                    upper_layers,
-                ))
-            }
+            (Some(base_layers), Some(upper_layers)) => Some(
+                crate::config::merge_checkpoint_ignore_layers(base_layers, upper_layers),
+            ),
             (Some(base_layers), None) => Some(base_layers.clone()),
             (None, Some(upper_layers)) => Some(upper_layers.clone()),
             (None, None) => None,
@@ -459,16 +456,13 @@ pub fn expand_file_scope(
     let checkpoint_ignore_layers: Vec<crate::config::CheckpointIgnoreLayer> = scope
         .checkpoint_ignore_layers
         .clone()
-        .or_else(|| {
-            global_default.and_then(|g| g.checkpoint_ignore_layers.as_ref().cloned())
-        })
+        .or_else(|| global_default.and_then(|g| g.checkpoint_ignore_layers.as_ref().cloned()))
         .unwrap_or_default();
     let checkpoint_force_include_prefixes: Vec<String> = scope
         .checkpoint_force_include_prefixes
         .clone()
         .or_else(|| {
-            global_default
-                .and_then(|g| g.checkpoint_force_include_prefixes.as_ref().cloned())
+            global_default.and_then(|g| g.checkpoint_force_include_prefixes.as_ref().cloned())
         })
         .unwrap_or_default();
     let enabled = scope

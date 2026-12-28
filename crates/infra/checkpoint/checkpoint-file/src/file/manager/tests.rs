@@ -615,10 +615,7 @@ fn restore_preserves_policy_ignored_files_and_negation_is_respected() {
     let manager = manager().with_directory_policy_checkpoint_rules(
         &[wf_types::config::CheckpointIgnoreLayer::new(
             ".wf/report",
-            vec![
-                "drafts/**".to_string(),
-                "!drafts/keep.md".to_string(),
-            ],
+            vec!["drafts/**".to_string(), "!drafts/keep.md".to_string()],
         )],
         &[],
     );
@@ -644,7 +641,10 @@ fn restore_preserves_policy_ignored_files_and_negation_is_respected() {
         result.deleted, 2,
         "extra.txt and the explicitly re-included keep.md are unignored extras"
     );
-    assert_eq!(std::fs::read(dir.path().join(".wf/report/doc.md")).unwrap(), b"v1");
+    assert_eq!(
+        std::fs::read(dir.path().join(".wf/report/doc.md")).unwrap(),
+        b"v1"
+    );
     assert!(!dir.path().join("extra.txt").exists());
     assert!(dir.path().join(".wf/report/drafts/wip.md").exists());
     assert!(dir.path().join(".wf/report/drafts/wip-2.md").exists());

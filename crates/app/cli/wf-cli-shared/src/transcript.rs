@@ -187,9 +187,9 @@ fn render_message_markdown(message: &Message) -> String {
 fn render_block_markdown(block: &MessageContent) -> String {
     match block {
         MessageContent::Text { text } => text.clone(),
-        MessageContent::Thinking { thinking, .. } => format!(
-            "<details><summary>thinking</summary>\n\n{thinking}\n\n</details>"
-        ),
+        MessageContent::Thinking { thinking, .. } => {
+            format!("<details><summary>thinking</summary>\n\n{thinking}\n\n</details>")
+        }
         MessageContent::RedactedThinking { .. } => "_[redacted thinking]_".to_string(),
         MessageContent::ToolUse { tool_use } => tool_use_markdown(tool_use),
         MessageContent::ToolResult { tool_result } => tool_result_markdown(tool_result),
@@ -243,7 +243,10 @@ fn render_message_html(message: &Message) -> String {
     match &message.content {
         MessageContentValue::Text(text) => {
             if !text.trim().is_empty() {
-                body.push_str(&format!("<pre class=\"text\">{}</pre>\n", escape_html(text)));
+                body.push_str(&format!(
+                    "<pre class=\"text\">{}</pre>\n",
+                    escape_html(text)
+                ));
             }
         }
         MessageContentValue::Rich(blocks) => {
@@ -285,7 +288,10 @@ fn render_block_html(block: &MessageContent) -> String {
         MessageContent::ToolUse { tool_use } => tool_use_html(tool_use),
         MessageContent::ToolResult { tool_result } => tool_result_html(tool_result),
         MessageContent::ImageUrl { image_url } => {
-            format!("<p class=\"muted\">[image: {}]</p>", escape_html(&image_url.url))
+            format!(
+                "<p class=\"muted\">[image: {}]</p>",
+                escape_html(&image_url.url)
+            )
         }
         MessageContent::InputAudio { .. } => "<p class=\"muted\">[audio input]</p>".to_string(),
         MessageContent::OutputAudio { audio } => {

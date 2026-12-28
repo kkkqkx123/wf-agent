@@ -723,10 +723,7 @@ impl VariableResolver {
                 ));
             }
             if span.path.is_empty() {
-                return Err(format!(
-                    "empty variable placeholder at byte {}",
-                    span.start
-                ));
+                return Err(format!("empty variable placeholder at byte {}", span.start));
             }
             let Some(value) = Self::lookup_variable(&span.path, variables, system) else {
                 return Err(format!("unresolved variable '${{{}}}'", span.path));
@@ -751,10 +748,7 @@ impl VariableResolver {
             Value::Object(map) => {
                 let mut resolved = serde_json::Map::with_capacity(map.len());
                 for (key, value) in map {
-                    resolved.insert(
-                        key.clone(),
-                        Self::resolve_strict(value, variables, system)?,
-                    );
+                    resolved.insert(key.clone(), Self::resolve_strict(value, variables, system)?);
                 }
                 Ok(Value::Object(resolved))
             }
@@ -1545,5 +1539,4 @@ mod tests {
         let missing = serde_json::json!(["${does_not_exist}"]);
         assert!(VariableResolver::resolve_strict(&missing, &vars, None).is_err());
     }
-
 }

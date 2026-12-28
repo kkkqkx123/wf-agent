@@ -661,8 +661,7 @@ impl ToolExecutionCoordinator {
         let mut messages: Vec<Option<Message>> = vec![None; tool_calls.len()];
         let mut run_ctx = self.run_ctx();
         run_ctx.cancellation = Some(self.batch_cancellation(entity));
-        run_ctx.owning_parent_execution_id =
-            entity.parent_execution_id().map(|id| id.to_string());
+        run_ctx.owning_parent_execution_id = entity.parent_execution_id().map(|id| id.to_string());
         run_ctx.parent_link = Some(wf_tools::callback::ParentLink {
             file_scope: self.file_scope.clone(),
             execution_id: entity.id().clone(),

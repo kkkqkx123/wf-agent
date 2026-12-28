@@ -62,7 +62,6 @@ impl PluginHandlerSource for WfPluginHandlerSource {
     fn workspace_directory_policies(&self) -> Vec<serde_json::Value> {
         self.manager.workspace_directory_snapshot()
     }
-
 }
 
 struct WfPluginNodeExecutor(Arc<dyn wf_plugin::PluginNodeHandler>);

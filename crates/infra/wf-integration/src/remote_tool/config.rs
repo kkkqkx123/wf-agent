@@ -132,7 +132,11 @@ impl RemoteToolConfig {
         if self.proxy_except.iter().any(|name| name.trim().is_empty()) {
             return Err("remote-tool proxyExcept must not contain blanks".to_string());
         }
-        if self.readonly_tools.iter().any(|name| name.trim().is_empty()) {
+        if self
+            .readonly_tools
+            .iter()
+            .any(|name| name.trim().is_empty())
+        {
             return Err("remote-tool readonlyTools must not contain blanks".to_string());
         }
         if self.refresh_interval_secs.is_some_and(|secs| secs < 1) {

@@ -39,7 +39,10 @@ impl Resolve for PrivateNetworkResolver {
     }
 }
 
-async fn resolve_with_floor(host: String, policy: &NetworkDomainPolicy) -> io::Result<Vec<SocketAddr>> {
+async fn resolve_with_floor(
+    host: String,
+    policy: &NetworkDomainPolicy,
+) -> io::Result<Vec<SocketAddr>> {
     let exempt = policy.is_private_network_exempt(&host);
     let denied = |ip: IpAddr| !exempt && ip_is_private_network(ip);
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -235,8 +238,7 @@ mod tests {
     }
 
     fn loopback_exempt_policy() -> NetworkDomainPolicy {
-        NetworkDomainPolicy::default()
-            .with_private_network_exemptions(vec!["127.0.0.1".into()])
+        NetworkDomainPolicy::default().with_private_network_exemptions(vec!["127.0.0.1".into()])
     }
 
     fn error_detail(error: &reqwest::Error) -> String {

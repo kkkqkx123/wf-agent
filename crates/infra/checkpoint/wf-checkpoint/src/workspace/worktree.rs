@@ -425,9 +425,7 @@ fn worktree_changed_files(
         if !diff.status.success() {
             return Err(WorktreeError::CommandFailed {
                 command: "git diff --cached --name-status".to_string(),
-                message: String::from_utf8_lossy(&diff.stderr)
-                    .trim()
-                    .to_string(),
+                message: String::from_utf8_lossy(&diff.stderr).trim().to_string(),
             });
         }
         let files = String::from_utf8_lossy(&diff.stdout)
@@ -466,12 +464,10 @@ pub fn promote_worktree_patch(
         patch.as_bytes(),
     )?;
     git_output_with_stdin(&target, &["apply", "--binary", "-"], patch.as_bytes())?;
-    let worktree = PathBuf::from(
-        binding
-            .worktree_path
-            .as_deref()
-            .ok_or_else(|| WorktreeError::InvalidPath("session has no worktree path".to_string()))?,
-    );
+    let worktree =
+        PathBuf::from(binding.worktree_path.as_deref().ok_or_else(|| {
+            WorktreeError::InvalidPath("session has no worktree path".to_string())
+        })?);
     let tree_base = binding
         .promoted_tree
         .clone()

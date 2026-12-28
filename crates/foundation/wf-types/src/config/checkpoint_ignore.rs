@@ -41,9 +41,7 @@ pub struct ParsedCheckpointIgnorePattern {
 /// directory-only marker, backslash escapes for literals, and `**` globs.
 /// Comments, traversal segments, control characters, dangling escapes and
 /// malformed bracket expressions are rejected instead of being ignored.
-pub fn parse_checkpoint_ignore_pattern(
-    raw: &str,
-) -> Result<ParsedCheckpointIgnorePattern, String> {
+pub fn parse_checkpoint_ignore_pattern(raw: &str) -> Result<ParsedCheckpointIgnorePattern, String> {
     if raw.is_empty() {
         return Err("pattern must not be empty".to_string());
     }
@@ -126,12 +124,7 @@ fn ends_with_unescaped_slash(raw: &str) -> bool {
 }
 
 fn has_dangling_escape(raw: &str) -> bool {
-    raw.bytes()
-        .rev()
-        .take_while(|byte| *byte == b'\\')
-        .count()
-        % 2
-        == 1
+    raw.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1
 }
 
 fn validate_brackets(raw: &str) -> Result<(), String> {
@@ -174,8 +167,9 @@ pub fn validate_checkpoint_ignore_layer(layer: &CheckpointIgnoreLayer) -> Result
         ));
     }
     for (index, pattern) in layer.patterns.iter().enumerate() {
-        parse_checkpoint_ignore_pattern(pattern)
-            .map_err(|reason| format!("ignore layer pattern #{} '{pattern}': {reason}", index + 1))?;
+        parse_checkpoint_ignore_pattern(pattern).map_err(|reason| {
+            format!("ignore layer pattern #{} '{pattern}': {reason}", index + 1)
+        })?;
     }
     Ok(())
 }
@@ -244,10 +238,10 @@ mod tests {
 
     #[test]
     fn layer_validation_reports_root_and_pattern_errors() {
-        let ok = CheckpointIgnoreLayer::new(".wf/report", vec![
-            "drafts/**".to_string(),
-            "!drafts/keep.md".to_string(),
-        ]);
+        let ok = CheckpointIgnoreLayer::new(
+            ".wf/report",
+            vec!["drafts/**".to_string(), "!drafts/keep.md".to_string()],
+        );
         validate_checkpoint_ignore_layer(&ok).expect("valid layer");
 
         let bad_root = CheckpointIgnoreLayer {

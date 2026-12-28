@@ -284,4 +284,37 @@ mod tests {
     fn no_hooks_without_agent_config() {
         assert!(parse_agent_hooks(None).is_empty());
     }
+
+    #[test]
+    fn input_template_unresolved_placeholder_fails_closed() {
+        use std::sync::Arc;
+        use wf_execution_shared::context::NodeExecutionContext;
+        use wf_types::node::StaticNodeType;
+
+        let vars = Arc::new(dashmap::DashMap::new());
+        let ctx = NodeExecutionContext::new(
+            wf_common::generate_id(),
+            "planner".to_string(),
+            StaticNodeType::AgentLoop,
+            Value::Null,
+            vars,
+        )
+        .with_node_config(serde_json::json!({
+            "inline_definition": {
+                "id": "agent-planner",
+                "name": "planner",
+                "created_at": 0,
+                "updated_at": 0,
+                "config": {"profile_id": "mock"}
+            },
+            "input_template": "review: ${plan_feedback} diff: ${plan_diff}"
+        }));
+        let gateway = wf_llm::LlmGateway::new();
+        let error = match load_settings(&ctx, &gateway) {
+            Err(WorkflowError::ConfigError { field, .. }) => field,
+            Err(other) => panic!("expected a config error, got {other:?}"),
+            Ok(_) => panic!("unresolved placeholders must fail the node config closed"),
+        };
+        assert_eq!(error, "inner.input_template");
+    }
 }

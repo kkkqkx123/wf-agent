@@ -999,3 +999,64 @@ async fn resume_snapshot_carries_frozen_prompt_headers() {
         Some(&Value::String("frozen header text".to_string()))
     );
 }
+
+#[tokio::test]
+async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
+    use crate::workflow::directory_policy::BINDINGS_RESOLVED_VAR;
+    use super::lifecycle::guard_bindings_resolved;
+
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().expect("temp workspace");
+    let mut definition = make_definition("wf-dir-guard");
+    definition.config = Some(
+        serde_json::from_value(serde_json::json!({
+            "directories": [{"policy": "plan"}]
+        }))
+        .expect("workflow config"),
+    );
+    ctx.storage.workflow.save(&definition).await.unwrap();
+
+    let output = execute(
+        &ctx,
+        ExecuteWorkflowParams {
+            workflow_id: "wf-dir-guard".into(),
+            input: Some(
+                serde_json::json!({"greeting": "hello", "session_key": "guard-test"}),
+            ),
+            options: None,
+            version: None,
+            debug: None,
+            directory: Some(dir.path().to_string_lossy().to_string()),
+        },
+    )
+    .await
+    .expect("workflow with a directory binding should complete");
+
+    // The launch path resolved the binding: the guard marker is set and the
+    // session document was claimed on disk.
+    let entity = ctx
+        .workflow_execution(&output.execution_id.to_string())
+        .expect("execution entity");
+    assert_eq!(entity.get_variable(BINDINGS_RESOLVED_VAR), Some(Value::Bool(true)));
+    // The claim protocol creates the ownership record; the document itself
+    // is written later by the workflow.
+    assert!(
+        dir.path()
+            .join(".wf/plan/.state/sessions/guard-test/claims.json")
+            .exists()
+    );
+
+    // An entity without the marker (a launch path that skipped binding
+    // resolution) is rejected instead of running un-narrowed.
+    let bare = Arc::new(wf_workflow::entity::WorkflowExecutionEntity::new(
+        wf_types::Id::from("exec-no-guard"),
+        wf_types::Id::from("wf-dir-guard"),
+    ));
+    let error = guard_bindings_resolved(&bare).expect_err("guard must reject");
+    match error {
+        ApiError::Validation(message) => {
+            assert!(message.contains("directory bindings"));
+        }
+        other => panic!("expected validation error, got {other:?}"),
+    }
+}

@@ -9,6 +9,7 @@
 
 import type { MockRouter } from './router';
 import { registerDefinitions } from './routes/definitions';
+import { registerDirectoryPolicies } from './routes/directory-policies';
 import { registerWorkflows } from './routes/workflows';
 import {
 	registerExecutions,
@@ -50,6 +51,7 @@ export function registerAllRoutes(router: MockRouter): void {
 	registerGit(router);
 	registerPty(router);
 	registerFs(router);
+	registerDirectoryPolicies(router);
 	registerStarters(router);
 	registerSystem(router);
 	registerPreferences(router);

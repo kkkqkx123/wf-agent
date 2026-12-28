@@ -111,6 +111,12 @@ export const NAV_GROUPS: NavGroup[] = [
 				description: message('config.navigation.insightsDescription'),
 			},
 			{
+				href: '/directory-policies',
+				label: message('config.navigation.directoryPolicies'),
+				icon: 'archive',
+				description: message('config.navigation.directoryPoliciesDescription'),
+			},
+			{
 				href: '/events',
 				label: message('config.navigation.events'),
 				icon: 'radio',

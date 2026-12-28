@@ -17,6 +17,9 @@
 	import type { BadgeVariant } from '#lib/ui/components/variants';
 	import type { InteractionAnswer, PendingInteraction } from '#lib/services/interactions';
 	import type { ChatSessionController } from '#lib/chat/chat-session.svelte';
+	import { getExecutionHistory } from '#lib/services/executions';
+	import { goto } from '$app/navigation';
+	import { appPath } from '#lib/utils/route';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -26,6 +29,31 @@
 	let { controller }: Props = $props();
 
 	const pending = $derived(controller.pendingInteractions);
+
+	// Workspace-relative plan document resolved from the execution variables.
+	// Optional context: silently absent for workflows without a directory
+	// binding or when the history lookup fails.
+	let planPath = $state<string | null>(null);
+	let planPathRequested = $state(false);
+
+	$effect(() => {
+		if (planPathRequested) return;
+		if (!pending.some((interaction) => interaction.approval)) return;
+		const executionId = controller.workflowExecutionId;
+		if (!executionId) return;
+		planPathRequested = true;
+		void getExecutionHistory(executionId, ['variables'])
+			.then((history) => {
+				const entry = history.variables.find((variable) => variable.key === 'plan_path');
+				if (entry && entry.value) planPath = entry.value;
+			})
+			.catch(() => null);
+	});
+
+	function openPlanEditor(): void {
+		if (!planPath) return;
+		void goto(appPath(`/ide?path=${encodeURIComponent(planPath)}`));
+	}
 
 	// Per-interaction local input, keyed by interaction id then question index.
 	let answers = $state<Record<string, Record<number, string>>>({});
@@ -153,6 +181,28 @@
 			})}
 			class="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2.5"
 		>
+			{#if planPath}
+				<div
+					class="mb-2 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5"
+				>
+					<Icon name="file" size="sm" class="shrink-0 text-muted-foreground" />
+					<div class="min-w-0">
+						<p class="text-micro text-muted-foreground">
+							{t('chat.interactionPrompt.planContext')}
+						</p>
+						<p class="truncate font-mono text-caption text-foreground">{planPath}</p>
+					</div>
+					<Button
+						size="sm"
+						variant="outline"
+						class="ml-auto shrink-0"
+						onclick={openPlanEditor}
+					>
+						<Icon name="pencil" size="sm" />
+						{t('chat.interactionPrompt.openPlan')}
+					</Button>
+				</div>
+			{/if}
 			<div class="flex items-center gap-2">
 				<Icon name="shield" size="sm" class="shrink-0 text-warning" />
 				<span class="text-caption font-medium text-foreground">
@@ -229,6 +279,9 @@
 					<Icon name="x" size="sm" />
 					{t('chat.interactionPrompt.reject')}
 				</Button>
+				<span class="text-micro text-muted-foreground">
+					{t('chat.interactionPrompt.waitingReply')}
+				</span>
 			</div>
 		</div>
 	{:else if interaction.promptUpdate}

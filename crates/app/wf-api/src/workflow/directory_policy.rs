@@ -21,20 +21,33 @@ use wf_types::config::file_scope::{
 use wf_types::config::CheckpointIgnoreLayer;
 use wf_types::config::workspace_directories::{
     builtin_plan_directory_policy, policy_roots_overlap, validate_workspace_directory_policy,
-    DirectoryAccess, DirectoryBinding, DirectoryCheckpointMode, DirectoryNamingPolicy,
-    WorkspaceDirectoryHostConfig, WorkspaceDirectoryPolicy, BUILTIN_PLAN_DIRECTORY_POLICY_ID,
+    DirectoryAccess, DirectoryBinding, DirectoryCheckpointMode, DirectoryConflictMode,
+    DirectoryNamingPolicy, WorkspaceDirectoryHostConfig, WorkspaceDirectoryPolicy,
+    BUILTIN_PLAN_DIRECTORY_POLICY_ID,
 };
 use wf_types::workflow::WorkflowDefinition;
 
 use crate::infra::context::ApiContext;
 use crate::infra::error::{ApiError, ApiResult};
+use wf_storage::adapter::BaseStorageAdapter;
 
 /// Subdirectory under a policy root holding machine-local state.
 pub const STATE_DIR_NAME: &str = ".state";
+
+/// Entity variable set after directory bindings resolve successfully. The
+/// launch guard requires it whenever a definition declares bindings, so a
+/// launch path that skips binding resolution fails closed instead of running
+/// with an un-narrowed file scope.
+pub const BINDINGS_RESOLVED_VAR: &str = "workflow_directory_bindings_resolved";
+
 const SESSIONS_DIR_NAME: &str = "sessions";
 const CLAIMS_FILE_NAME: &str = "claims.json";
 const MAX_SLUG_CHARS: usize = 48;
 const MAX_NAME_PROBES: u32 = 10_000;
+/// Files inside a session state directory that survive lazy recycling;
+/// anything else is a stale leftover of a past run and is removed on the
+/// next successful claim.
+const RESERVED_STATE_FILES: &[&str] = &["claims.json", "baseline.md", "review.diff"];
 const RESERVED_SLUGS: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
@@ -162,6 +175,10 @@ struct SessionClaim {
     document: String,
     /// Most recent execution id owning the claim.
     active_execution_id: String,
+    /// Epoch milliseconds when the record was last written. Optional so
+    /// legacy records without the field still deserialize.
+    #[serde(default)]
+    claimed_at_ms: Option<i64>,
 }
 
 /// Result of resolving one directory binding against an execution.
@@ -610,18 +627,32 @@ async fn try_claim_candidate(
         if claim.session_key_hash != session_hash {
             return Ok(CandidateOutcome::Skip);
         }
-        if claim.active_execution_id != execution_id
-            && execution_is_active(ctx, &claim.active_execution_id).await
-        {
-            return Ok(CandidateOutcome::Skip);
+        if claim.active_execution_id != execution_id {
+            match claim_owner_state(ctx, &claim.active_execution_id).await {
+                ClaimOwnerState::Active => return Ok(CandidateOutcome::Skip),
+                ClaimOwnerState::Finished => {}
+                ClaimOwnerState::Unknown => {
+                    // A claim owned by an execution this runtime knows
+                    // nothing about (another process or a lost record):
+                    // treat it as occupied instead of recycling blindly.
+                    tracing::warn!(
+                        claim = %claims_path.display(),
+                        owner = %claim.active_execution_id,
+                        "session document claim references an execution unknown to this runtime; treating it as occupied"
+                    );
+                    return Ok(CandidateOutcome::Skip);
+                }
+            }
         }
         // Same session, no other live owner: reuse the existing document.
         let updated = SessionClaim {
             session_key_hash: session_hash.to_string(),
             document: doc_name.to_string(),
             active_execution_id: execution_id.to_string(),
+            claimed_at_ms: Some(wf_common::epoch_ms()),
         };
         write_claim_atomic(&claims_path, &updated)?;
+        recycle_state_dir(&state_dir);
         return Ok(CandidateOutcome::Claimed(state_dir_relative));
     }
 
@@ -636,9 +667,13 @@ async fn try_claim_candidate(
         session_key_hash: session_hash.to_string(),
         document: doc_name.to_string(),
         active_execution_id: execution_id.to_string(),
+        claimed_at_ms: Some(wf_common::epoch_ms()),
     };
     match create_claim_exclusive(&claims_path, &claim) {
-        Ok(()) => Ok(CandidateOutcome::Claimed(state_dir_relative)),
+        Ok(()) => {
+            recycle_state_dir(&state_dir);
+            Ok(CandidateOutcome::Claimed(state_dir_relative))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             // Lost the race: another resolver created the claim first.
             Ok(CandidateOutcome::Skip)
@@ -680,8 +715,28 @@ fn create_claim_exclusive(claims_path: &Path, claim: &SessionClaim) -> std::io::
     Ok(())
 }
 
-fn write_claim_atomic(claims_path: &Path, claim: &SessionClaim) -> ApiResult<()> {
-    let payload = serde_json::to_vec_pretty(claim).unwrap_or_else(|_| b"{}".to_vec());
+/// Lazily recycle the session state directory: drop stale leftovers (temp
+/// files, extra snapshots) so repeated runs converge to the claim record
+/// plus the latest baseline and diff. Called only after a successful claim.
+fn recycle_state_dir(state_dir: &Path) {
+    let entries = match fs::read_dir(state_dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(CLAIMS_FILE_NAME) || RESERVED_STATE_FILES.contains(&name.as_str()) {
+            continue;
+        }
+        if entry.path().is_dir() {
+            let _ = fs::remove_dir_all(entry.path());
+        } else {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn write_claim_atomic(claims_path: &Path, claim: &SessionClaim) -> ApiResult<()> {    let payload = serde_json::to_vec_pretty(claim).unwrap_or_else(|_| b"{}".to_vec());
     let temp_path = claims_path.with_extension("json.tmp");
     fs::write(&temp_path, &payload).map_err(|error| {
         ApiError::execution(format!(
@@ -698,12 +753,51 @@ fn write_claim_atomic(claims_path: &Path, claim: &SessionClaim) -> ApiResult<()>
     Ok(())
 }
 
+/// Judgement of the claim's owning execution, from every available evidence
+/// source: the in-memory entity registry first, then the persisted execution
+/// record (which also covers another runtime process sharing the workspace
+/// storage). `Unknown` means no evidence anywhere: fail-safe treated as
+/// still occupied, with a warning so cross-process leftovers stay visible.
+enum ClaimOwnerState {
+    Active,
+    Finished,
+    Unknown,
+}
+
+async fn claim_owner_state(ctx: &ApiContext, execution_id: &str) -> ClaimOwnerState {
+    if let Some(entity) = ctx.workflow_execution(execution_id) {
+        return if entity.state.read().await.status().is_terminal() {
+            ClaimOwnerState::Finished
+        } else {
+            ClaimOwnerState::Active
+        };
+    }
+    match ctx.storage.workflow_execution.load(execution_id).await {
+        Ok(Some(record)) => {
+            // Terminal wire statuses of a persisted execution record.
+            match record.status {
+                wf_types::ExecutionStatus::Completed
+                | wf_types::ExecutionStatus::Failed
+                | wf_types::ExecutionStatus::Cancelled
+                | wf_types::ExecutionStatus::Stopped
+                | wf_types::ExecutionStatus::Timeout => ClaimOwnerState::Finished,
+                _ => ClaimOwnerState::Active,
+            }
+        }
+        Ok(None) => ClaimOwnerState::Unknown,
+        Err(error) => {
+            tracing::warn!(
+                %execution_id,
+                %error,
+                "failed to load the persisted execution record for a claim ownership check"
+            );
+            ClaimOwnerState::Unknown
+        }
+    }
+}
+
 async fn execution_is_active(ctx: &ApiContext, execution_id: &str) -> bool {
-    let Some(entity) = ctx.workflow_execution(execution_id) else {
-        return false;
-    };
-    let status = entity.state.read().await.status();
-    !status.is_terminal()
+    matches!(claim_owner_state(ctx, execution_id).await, ClaimOwnerState::Active)
 }
 
 /// Convert a raw session key into a deterministic file-name slug.
@@ -791,6 +885,102 @@ pub fn conflict_override_for_policy(
 /// Default agent/script write check used by tests and callers.
 pub fn policy_allows_machine_write(policy: &WorkspaceDirectoryPolicy) -> bool {
     policy.agent == DirectoryAccess::ReadWrite || policy.script == DirectoryAccess::ReadWrite
+}
+
+/// Read-only projection of one registered directory policy for the API
+/// surface: exactly what a policy declares, no runtime state.
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectoryPolicyView {
+    pub id: String,
+    pub root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `none` / `read` / `read_write` access of agent file tools.
+    pub agent: String,
+    /// `none` / `read` / `read_write` access of script nodes and sandboxes.
+    pub script: String,
+    pub human_editable: bool,
+    /// `tracked` / `ignored` checkpoint handling of the root.
+    pub checkpoint_mode: String,
+    /// Root-relative ignore patterns that stay excluded even in a tracked
+    /// root.
+    pub checkpoint_ignore: Vec<String>,
+    /// `inherit` / `off` / `notify` / `require_ack` write-conflict preflight.
+    pub conflict_mode: String,
+    /// Session-document naming summary; absent for plain directory scopes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub naming: Option<DirectoryNamingView>,
+    /// Where the policy came from: the built-in registry or a plugin id.
+    pub source: String,
+}
+
+fn access_as_str(access: DirectoryAccess) -> &'static str {
+    match access {
+        DirectoryAccess::None => "none",
+        DirectoryAccess::Read => "read",
+        DirectoryAccess::ReadWrite => "read_write",
+    }
+}
+
+fn checkpoint_mode_as_str(mode: DirectoryCheckpointMode) -> &'static str {
+    match mode {
+        DirectoryCheckpointMode::Tracked => "tracked",
+        DirectoryCheckpointMode::Ignored => "ignored",
+    }
+}
+
+fn conflict_mode_as_str(mode: DirectoryConflictMode) -> &'static str {
+    match mode {
+        DirectoryConflictMode::Inherit => "inherit",
+        DirectoryConflictMode::Off => "off",
+        DirectoryConflictMode::Notify => "notify",
+        DirectoryConflictMode::RequireAck => "require_ack",
+    }
+}
+
+/// Read-only naming projection of a directory policy.
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectoryNamingView {
+    pub file_template: String,
+    pub session_key_input: String,
+    pub path_variable: String,
+    pub session_dir_variable: String,
+}
+
+/// Project every registered directory policy into its read-only API form.
+/// Registry construction performs the admission validation, so the view is
+/// just a serialization of what the host would enforce.
+pub fn directory_policy_views(ctx: &ApiContext) -> Vec<DirectoryPolicyView> {
+    let registry = DirectoryPolicyRegistry::load(ctx);
+    registry
+        .policies()
+        .iter()
+        .map(|policy| DirectoryPolicyView {
+            id: policy.id.clone(),
+            root: policy.root.clone(),
+            display_name: policy.display_name.clone(),
+            description: policy.description.clone(),
+            agent: access_as_str(policy.agent).to_string(),
+            script: access_as_str(policy.script).to_string(),
+            human_editable: policy.human_editable,
+            checkpoint_mode: checkpoint_mode_as_str(policy.checkpoint.mode).to_string(),
+            checkpoint_ignore: policy.checkpoint.ignore.clone(),
+            conflict_mode: conflict_mode_as_str(policy.conflict_mode).to_string(),
+            naming: policy.naming.as_ref().map(|naming| DirectoryNamingView {
+                file_template: naming.file_template.clone(),
+                session_key_input: naming.session_key_input.clone(),
+                path_variable: naming.path_variable.clone(),
+                session_dir_variable: naming.session_dir_variable.clone(),
+            }),
+            source: if is_builtin_plan_policy(&policy.id) {
+                "builtin".to_string()
+            } else {
+                "plugin".to_string()
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -883,6 +1073,26 @@ mod tests {
         resolve_binding(ctx, &registry, &binding, execution_id, root, &mut input).await
     }
 
+    /// Seed a persisted terminal execution record, mirroring production
+    /// where every claim owner has a persisted record before a later
+    /// execution re-claims the same session document.
+    async fn seed_terminal_execution(ctx: &ApiContext, execution_id: &str) {
+        let record: wf_types::workflow_execution::WorkflowExecution = serde_json::from_value(
+            serde_json::json!({
+                "id": execution_id,
+                "workflow_id": "wf-test",
+                "status": "completed",
+                "started_at": 0
+            }),
+        )
+        .expect("terminal execution record");
+        ctx.storage
+            .workflow_execution
+            .save(&record)
+            .await
+            .expect("seed execution record");
+    }
+
     #[tokio::test]
     async fn claim_creates_plan_document_and_reuses_for_same_session() {
         let ctx = test_ctx();
@@ -898,6 +1108,7 @@ mod tests {
 
         // A second execution for the same session reuses the same document
         // once the earlier execution is not live.
+        seed_terminal_execution(&ctx, "exec-1").await;
         let second = resolve_plan_binding(&ctx, root, "Fix Login Timeout", "exec-2")
             .await
             .expect("second claim");
@@ -968,6 +1179,175 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("-exec-liv"));
+    }
+
+    #[tokio::test]
+    async fn claim_recycles_stale_state_files_and_keeps_reserved_ones() {
+        let ctx = test_ctx();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = resolve_plan_binding(&ctx, root, "recycle-session", "exec-r1")
+            .await
+            .expect("first claim");
+        let state_dir = root.join(".wf/plan/.state/sessions/recycle-session");
+        assert!(state_dir.join("claims.json").exists());
+
+        // Stale leftovers of past runs plus the reserved snapshots.
+        std::fs::write(state_dir.join("baseline.md"), "baseline").unwrap();
+        std::fs::write(state_dir.join("review.diff"), "diff").unwrap();
+        std::fs::write(state_dir.join("claims.json.tmp"), "stale").unwrap();
+        std::fs::write(state_dir.join("old-snapshot.md"), "stale").unwrap();
+        std::fs::create_dir(state_dir.join("old-subdir")).unwrap();
+
+        // A re-claim of the same session (previous execution terminal) runs
+        // the lazy recycle.
+        seed_terminal_execution(&ctx, "exec-r1").await;
+        let _second = resolve_plan_binding(&ctx, root, "recycle-session", "exec-r2")
+            .await
+            .expect("second claim");
+        assert!(state_dir.join("claims.json").exists());
+        assert!(state_dir.join("baseline.md").exists());
+        assert!(state_dir.join("review.diff").exists());
+        assert!(!state_dir.join("claims.json.tmp").exists());
+        assert!(!state_dir.join("old-snapshot.md").exists());
+        assert!(!state_dir.join("old-subdir").exists());
+        let _ = first;
+    }
+
+    #[test]
+    fn legacy_claim_record_without_timestamp_parses() {
+        let legacy = serde_json::json!({
+            "session_key_hash": "abc",
+            "document": "doc.md",
+            "active_execution_id": "exec-1",
+        });
+        let claim: SessionClaim = serde_json::from_value(legacy).expect("legacy record parses");
+        assert_eq!(claim.claimed_at_ms, None);
+        assert_eq!(claim.document, "doc.md");
+    }
+
+    #[tokio::test]
+    async fn claim_skips_corrupt_claim_record_and_uses_next_candidate() {
+        let ctx = test_ctx();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A corrupted claim record at the primary document name must not
+        // fail the resolution nor be trusted; the resolver moves on to the
+        // next candidate name.
+        let state_dir = root.join(".wf/plan/.state/sessions/corrupt-session");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(state_dir.join("claims.json"), "not json at all").unwrap();
+
+        let resolved = resolve_plan_binding(&ctx, root, "corrupt-session", "exec-c1")
+            .await
+            .expect("claim despite corrupt record");
+        let path = resolved.document_path.unwrap_or_default();
+        assert_ne!(path, ".wf/plan/corrupt-session.md");
+        assert!(
+            path.starts_with(".wf/plan/corrupt-session-"),
+            "expected a suffixed candidate, got {path}"
+        );
+    }
+
+    #[tokio::test]
+    async fn slug_truncation_collision_maps_deterministically_to_hash_suffixes() {
+        let ctx = test_ctx();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Two long keys that truncate to the same 48-char slug.
+        let key_a = format!("{}-alpha", "a".repeat(60));
+        let key_b = format!("{}-beta", "a".repeat(60));
+        assert_eq!(slugify_session_key(&key_a), slugify_session_key(&key_b));
+
+        let a1 = resolve_plan_binding(&ctx, root, &key_a, "exec-a1")
+            .await
+            .expect("first key claim");
+        let b1 = resolve_plan_binding(&ctx, root, &key_b, "exec-b1")
+            .await
+            .expect("second key claim");
+        assert_ne!(a1.document_path, b1.document_path);
+        // The first key claims the primary name; the second, whose claim
+        // hashes differently, falls through to the deterministic hash
+        // suffix.
+        let slug = slugify_session_key(&key_a);
+        let hash_a = &wf_checkpoint::sha256_hex(key_a.as_bytes())[..8];
+        let hash_b = &wf_checkpoint::sha256_hex(key_b.as_bytes())[..8];
+        assert_eq!(
+            a1.document_path.as_deref(),
+            Some(format!(".wf/plan/{slug}.md").as_str())
+        );
+        assert_eq!(
+            b1.document_path.as_deref(),
+            Some(format!(".wf/plan/{slug}-{hash_b}.md").as_str())
+        );
+        assert_ne!(hash_a, hash_b);
+
+        // Re-resolving the same keys maps to the same documents.
+        seed_terminal_execution(&ctx, "exec-a1").await;
+        let a2 = resolve_plan_binding(&ctx, root, &key_a, "exec-a2")
+            .await
+            .expect("first key re-claim");
+        assert_eq!(a1.document_path, a2.document_path);
+    }
+
+    #[tokio::test]
+    async fn foreign_file_falls_through_to_deterministic_hash_suffix_name() {
+        let ctx = test_ctx();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".wf/plan")).unwrap();
+        std::fs::write(root.join(".wf/plan/foreign.md"), "foreign").unwrap();
+
+        let resolved = resolve_plan_binding(&ctx, root, "foreign", "exec-f1")
+            .await
+            .expect("claim next to a foreign file");
+        let hash = &wf_checkpoint::sha256_hex("foreign".as_bytes())[..8];
+        assert_eq!(
+            resolved.document_path.as_deref(),
+            Some(format!(".wf/plan/foreign-{hash}.md").as_str())
+        );
+        // The foreign file is untouched.
+        assert_eq!(
+            std::fs::read_to_string(root.join(".wf/plan/foreign.md")).unwrap(),
+            "foreign"
+        );
+    }
+
+    #[tokio::test]
+    async fn claim_owned_by_unknown_execution_is_occupied_fail_safe() {
+        let ctx = test_ctx();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A claim record whose owning execution exists neither in the
+        // runtime registry nor in persisted storage (another process or a
+        // lost record) is treated as occupied: the resolver falls through
+        // to the hash-suffixed candidate instead of reusing the primary
+        // document.
+        let state_dir = root.join(".wf/plan/.state/sessions/lost-session");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let legacy = serde_json::json!({
+            "session_key_hash": wf_checkpoint::sha256_hex("lost-session".as_bytes()),
+            "document": "lost-session.md",
+            "active_execution_id": "exec-from-another-runtime",
+        });
+        std::fs::write(
+            state_dir.join("claims.json"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let resolved = resolve_plan_binding(&ctx, root, "lost-session", "exec-local")
+            .await
+            .expect("claim falls through to a suffixed name");
+        assert_ne!(resolved.document_path.as_deref(), Some(".wf/plan/lost-session.md"));
+        assert!(resolved
+            .document_path
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with(".wf/plan/lost-session-"));
+        // The unknown claim record is left untouched (fail-safe, not recycled).
+        let raw = std::fs::read_to_string(state_dir.join("claims.json")).unwrap();
+        assert!(raw.contains("exec-from-another-runtime"));
     }
 
     #[test]

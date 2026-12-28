@@ -27,6 +27,8 @@
 	"config.navigation.skills": "技能",
 	"config.navigation.insights": "洞察",
 	"config.navigation.insightsDescription": "即席查询、审计报告、错误与性能",
+	"config.navigation.directoryPolicies": "目录策略",
+	"config.navigation.directoryPoliciesDescription": "宿主强制执行的持久化目录策略只读视图",
 	"config.navigation.query": "查询",
 	"config.navigation.audit": "审计",
 	"config.navigation.errors": "错误",

@@ -806,6 +806,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancellation_during_untimed_wait_terminates_and_cleans_registry() {
+        // Same as `cancellation_while_waiting_cleans_registry` but the
+        // interaction declares no `timeout_ms`: the wait has no wall-clock
+        // bound and only the explicit cancellation ends it.
+        let _registry_guard = wf_execution_shared::interaction::acquire_registry_test_lock().await;
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
+        let bus = Arc::new(wf_core::EventBus::new(64));
+        let mut sub = bus.subscribe();
+
+        let graph = build_graph(
+            vec![
+                node("start", "START", Value::Null),
+                node(
+                    "interaction",
+                    "USER_INTERACTION",
+                    serde_json::json!({"prompt": "never answered"}),
+                ),
+                node("end", "END", Value::Null),
+            ],
+            vec![edge("start", "interaction"), edge("interaction", "end")],
+        );
+
+        let handlers = {
+            let mut reg = HandlerRegistry::new();
+            reg.register_defaults(std::sync::Arc::new(wf_llm::LlmGateway::new()));
+            reg.into_arc()
+        };
+        let options = WorkflowExecutionOptions {
+            policy_pause: None,
+            file_scope: None,
+            input: Some(Value::Null),
+            max_steps: None,
+            timeout: None,
+            max_execution_time: None,
+            enable_checkpoints: Some(false),
+            node_timeout: None,
+            max_pause_duration: None,
+            max_navigation_multiplier: None,
+            loop_max_iterations_cap: None,
+            cycle_max_revisits_per_node: None,
+        };
+        let exec_ctx = ExecutorContext::new(
+            wf_common::generate_id(),
+            wf_common::generate_id(),
+            Some(bus),
+            Arc::new(ToolRegistry::new()),
+            options,
+        );
+        let entity = WorkflowExecutionEntity::new(
+            exec_ctx.execution_id.clone(),
+            exec_ctx.workflow_id.clone(),
+        );
+        let interruption = entity.interruption().clone();
+        let mut coordinator = WorkflowCoordinator::new(exec_ctx, graph, handlers)
+            .unwrap()
+            .with_entity(entity);
+
+        let run = tokio::spawn(async move { coordinator.execute().await });
+
+        let interaction_id = loop {
+            match sub.recv().await {
+                Ok(event) if event.r#type == EventType::FollowupQuestionRequested => {
+                    break event
+                        .metadata
+                        .and_then(|m| m.get("interaction_id").cloned())
+                        .and_then(|v| v.as_str().map(|s| s.to_string()))
+                        .expect("interaction id must be present");
+                }
+                Ok(_) => continue,
+                Err(_) => panic!("event bus closed before the interaction request"),
+            }
+        };
+
+        // The wait is untimed: cancelling while it is still pending must
+        // terminate the run instead of leaving it waiting forever.
+        interruption.stop().expect("stop signal must send");
+
+        let result = run.await.unwrap();
+        assert!(
+            result.is_err(),
+            "cancelled untimed wait must not complete: {:?}",
+            result
+        );
+        assert!(
+            !wf_execution_shared::interaction::interaction_registry().is_pending(&interaction_id)
+        );
+        assert_eq!(
+            wf_execution_shared::interaction::interaction_registry().pending_count(),
+            0
+        );
+        wf_execution_shared::interaction::interaction_registry().reset_for_tests();
+    }
+
+    #[tokio::test]
     async fn preset_response_is_consumed_after_apply() {
         use wf_execution_shared::context::NodeExecutionContext;
         use wf_types::node::StaticNodeType;

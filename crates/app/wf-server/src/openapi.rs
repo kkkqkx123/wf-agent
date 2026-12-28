@@ -213,6 +213,7 @@ use utoipa::OpenApi;
         crate::api::workflow::approvals::handle_respond_interaction,
         crate::api::workflow::approvals::handle_interaction_stats,
         crate::api::workflow::drafts::handle_list_drafts,
+        crate::api::workflow::directory_policies::handle_list_directory_policies,
         crate::api::workflow::drafts::handle_save_draft,
         crate::api::workflow::drafts::handle_get_draft,
         crate::api::workflow::drafts::handle_delete_draft,

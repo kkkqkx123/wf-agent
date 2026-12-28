@@ -27,6 +27,8 @@
 	"config.navigation.skills": "Skills",
 	"config.navigation.insights": "Insights",
 	"config.navigation.insightsDescription": "Ad-hoc query, audit reports, errors and performance",
+	"config.navigation.directoryPolicies": "Directory policies",
+	"config.navigation.directoryPoliciesDescription": "Read-only view of the persistent-directory policies the host enforces",
 	"config.navigation.query": "Query",
 	"config.navigation.audit": "Audit",
 	"config.navigation.errors": "Errors",

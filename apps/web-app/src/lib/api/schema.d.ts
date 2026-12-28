@@ -2983,6 +2983,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/directory-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_directory_policies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -13158,6 +13174,31 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_Vec_DirectoryPolicyResponse: {
+            data?: {
+                /** @description `none` / `read` / `read_write` access of agent file tools. */
+                agent: string;
+                /** @description Root-relative ignore patterns excluded even from a tracked root. */
+                checkpoint_ignore: string[];
+                /** @description `tracked` / `ignored` checkpoint handling of the root. */
+                checkpoint_mode: string;
+                /** @description `inherit` / `off` / `notify` / `require_ack` conflict preflight. */
+                conflict_mode: string;
+                description?: string | null;
+                display_name?: string | null;
+                /** @description Whether human-facing file APIs may write inside the root. */
+                human_editable: boolean;
+                id: string;
+                naming?: null | components["schemas"]["DirectoryNamingResponse"];
+                root: string;
+                /** @description `none` / `read` / `read_write` access of script nodes and sandboxes. */
+                script: string;
+                /** @description Where the policy came from: the built-in registry or a plugin. */
+                source: string;
+            }[];
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_Vec_DurableTaskDoc: {
             data?: {
                 description?: string | null;
@@ -13532,7 +13573,7 @@ export interface components {
         };
         /** @description Assembly request. `preview` expands and validates without storing. */
         AssembleWorkflowBody: {
-            /** @description `standard` or `review`. */
+            /** @description `standard`, `review` or `dev-workflow`. */
             flavor: string;
             /**
              * @description Display name of the new workflow; the flavour label applies when
@@ -14207,6 +14248,11 @@ export interface components {
              */
             allowed_tools?: string[] | null;
             profile_id?: string | null;
+            /**
+             * @description Workspace policy for the new session: `shared` (default) or `worktree`
+             *     (detached Git worktree outside the source workspace).
+             */
+            workspace_mode?: string | null;
         };
         CreateCheckpointBody: {
             /** @description Optional description for the checkpoint */
@@ -14624,6 +14670,35 @@ export interface components {
              *     show "directory in project" without a second round trip.
              */
             projects: components["schemas"]["DirectoryProjectView"][];
+        };
+        /** @description Read-only naming projection of a directory policy. */
+        DirectoryNamingResponse: {
+            file_template: string;
+            path_variable: string;
+            session_dir_variable: string;
+            session_key_input: string;
+        };
+        /** @description Read-only projection of one registered directory policy. */
+        DirectoryPolicyResponse: {
+            /** @description `none` / `read` / `read_write` access of agent file tools. */
+            agent: string;
+            /** @description Root-relative ignore patterns excluded even from a tracked root. */
+            checkpoint_ignore: string[];
+            /** @description `tracked` / `ignored` checkpoint handling of the root. */
+            checkpoint_mode: string;
+            /** @description `inherit` / `off` / `notify` / `require_ack` conflict preflight. */
+            conflict_mode: string;
+            description?: string | null;
+            display_name?: string | null;
+            /** @description Whether human-facing file APIs may write inside the root. */
+            human_editable: boolean;
+            id: string;
+            naming?: null | components["schemas"]["DirectoryNamingResponse"];
+            root: string;
+            /** @description `none` / `read` / `read_write` access of script nodes and sandboxes. */
+            script: string;
+            /** @description Where the policy came from: the built-in registry or a plugin. */
+            source: string;
         };
         /**
          * @description One cached workspace: the directory the client named plus the owning
@@ -32501,6 +32576,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_directory_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_DirectoryPolicyResponse"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

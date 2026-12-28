@@ -242,7 +242,15 @@ pub async fn execute(
         .and_then(|config| config.retry_policy.clone());
     let result = run_with_optional_entry_timeout(
         timeout_ms,
-        run_workflow(ctx, entity.clone(), graph, hooks, options, retry_policy),
+        run_workflow(
+            ctx,
+            entity.clone(),
+            graph,
+            hooks,
+            options,
+            retry_policy,
+            definition_requires_bindings(&definition),
+        ),
     )
     .await;
     match result {
@@ -345,6 +353,7 @@ pub async fn stream(
                 hooks,
                 options,
                 retry_policy,
+                definition_requires_bindings(&definition),
             ),
         )
         .await;
@@ -466,6 +475,11 @@ pub async fn resume(
     let workflow_id = entity.workflow_id().to_string();
     let mut definition =
         resolve_definition(ctx, &workflow_id, entity.workflow_version().as_deref()).await?;
+    // A bound workflow resumed without resolved bindings would run outside
+    // the policy-narrowed scope captured at execute time; reject it loudly.
+    if definition_requires_bindings(&definition) {
+        guard_bindings_resolved(&entity)?;
+    }
     let options = execution_options(ctx, &entity).await;
     let persisted_input: Option<Value> = options
         .input
@@ -613,6 +627,36 @@ fn spawn_entity(
     entity
 }
 
+/// True when the definition declares non-empty directory-policy bindings.
+pub(crate) fn definition_requires_bindings(
+    definition: &wf_types::workflow::WorkflowDefinition,
+) -> bool {
+    definition
+        .config
+        .as_ref()
+        .and_then(|config| config.directories.as_ref())
+        .is_some_and(|bindings| !bindings.is_empty())
+}
+
+/// Fail-closed structural guard: directory bindings must resolve before a
+/// bound workflow launches. A launch path that skips `resolve_options` would
+/// otherwise run with an un-narrowed file scope, which silently grants write
+/// access the policy withdraws.
+pub(crate) fn guard_bindings_resolved(
+    entity: &WorkflowExecutionEntity,
+) -> crate::infra::error::ApiResult<()> {
+    if entity.get_variable(super::super::directory_policy::BINDINGS_RESOLVED_VAR)
+        == Some(serde_json::Value::Bool(true))
+    {
+        Ok(())
+    } else {
+        Err(crate::infra::error::ApiError::Validation(
+            "workflow declares directory bindings but they were not resolved before launch"
+                .to_string(),
+        ))
+    }
+}
+
 /// Resolve the effective execution options, storing them on the entity so
 /// a later `resume` rebuilds the same input/options. Directory policy
 /// bindings declared by the definition are resolved here (before any node
@@ -678,6 +722,12 @@ async fn resolve_options(
                     entity.set_variable(name, value);
                 }
             }
+            // Mark the entity only after a fully successful resolution so the
+            // launch guard rejects partially bound launches.
+            entity.set_variable(
+                super::super::directory_policy::BINDINGS_RESOLVED_VAR,
+                serde_json::Value::Bool(true),
+            );
         }
     }
     // Seed the engine-visible `input` variable and the bound directory
@@ -718,7 +768,11 @@ async fn run_workflow(
     hooks: Vec<HookDefinition>,
     options: WorkflowExecutionOptions,
     retry_policy: Option<RetryPolicy>,
+    bindings_required: bool,
 ) -> crate::infra::error::ApiResult<WorkflowOutput> {
+    if bindings_required {
+        guard_bindings_resolved(&entity)?;
+    }
     let checkpoints_enabled = options.enable_checkpoints.unwrap_or(true);
     let mut options = options;
     // Middleware input shaping runs before the coordinator exists, so the

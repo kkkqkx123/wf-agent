@@ -15730,6 +15730,56 @@
         ]
       }
     },
+    "/api/v1/directory-policies": {
+      "get": {
+        "tags": [
+          "workflow"
+        ],
+        "operationId": "get_directory_policies",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Vec_DirectoryPolicyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -63779,6 +63829,107 @@
           }
         }
       },
+      "ApiEnvelope_Vec_DirectoryPolicyResponse": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Read-only projection of one registered directory policy.",
+              "required": [
+                "id",
+                "root",
+                "agent",
+                "script",
+                "human_editable",
+                "checkpoint_mode",
+                "checkpoint_ignore",
+                "conflict_mode",
+                "source"
+              ],
+              "properties": {
+                "agent": {
+                  "type": "string",
+                  "description": "`none` / `read` / `read_write` access of agent file tools."
+                },
+                "checkpoint_ignore": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Root-relative ignore patterns excluded even from a tracked root."
+                },
+                "checkpoint_mode": {
+                  "type": "string",
+                  "description": "`tracked` / `ignored` checkpoint handling of the root."
+                },
+                "conflict_mode": {
+                  "type": "string",
+                  "description": "`inherit` / `off` / `notify` / `require_ack` conflict preflight."
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "display_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "human_editable": {
+                  "type": "boolean",
+                  "description": "Whether human-facing file APIs may write inside the root."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "naming": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DirectoryNamingResponse",
+                      "description": "Session-document naming summary; absent for plain directory scopes."
+                    }
+                  ]
+                },
+                "root": {
+                  "type": "string"
+                },
+                "script": {
+                  "type": "string",
+                  "description": "`none` / `read` / `read_write` access of script nodes and sandboxes."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Where the policy came from: the built-in registry or a plugin."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ApiEnvelope_Vec_DurableTaskDoc": {
         "type": "object",
         "required": [
@@ -65182,7 +65333,7 @@
         "properties": {
           "flavor": {
             "type": "string",
-            "description": "`standard` or `review`."
+            "description": "`standard`, `review` or `dev-workflow`."
           },
           "name": {
             "type": [
@@ -67105,6 +67256,13 @@
               "string",
               "null"
             ]
+          },
+          "workspace_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Workspace policy for the new session: `shared` (default) or `worktree`\n(detached Git worktree outside the source workspace)."
           }
         }
       },
@@ -68332,6 +68490,107 @@
               "$ref": "#/components/schemas/DirectoryProjectView"
             },
             "description": "Cached scopes with project identity, so workspace pickers can\nshow \"directory in project\" without a second round trip."
+          }
+        }
+      },
+      "DirectoryNamingResponse": {
+        "type": "object",
+        "description": "Read-only naming projection of a directory policy.",
+        "required": [
+          "file_template",
+          "session_key_input",
+          "path_variable",
+          "session_dir_variable"
+        ],
+        "properties": {
+          "file_template": {
+            "type": "string"
+          },
+          "path_variable": {
+            "type": "string"
+          },
+          "session_dir_variable": {
+            "type": "string"
+          },
+          "session_key_input": {
+            "type": "string"
+          }
+        }
+      },
+      "DirectoryPolicyResponse": {
+        "type": "object",
+        "description": "Read-only projection of one registered directory policy.",
+        "required": [
+          "id",
+          "root",
+          "agent",
+          "script",
+          "human_editable",
+          "checkpoint_mode",
+          "checkpoint_ignore",
+          "conflict_mode",
+          "source"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "`none` / `read` / `read_write` access of agent file tools."
+          },
+          "checkpoint_ignore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Root-relative ignore patterns excluded even from a tracked root."
+          },
+          "checkpoint_mode": {
+            "type": "string",
+            "description": "`tracked` / `ignored` checkpoint handling of the root."
+          },
+          "conflict_mode": {
+            "type": "string",
+            "description": "`inherit` / `off` / `notify` / `require_ack` conflict preflight."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "human_editable": {
+            "type": "boolean",
+            "description": "Whether human-facing file APIs may write inside the root."
+          },
+          "id": {
+            "type": "string"
+          },
+          "naming": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DirectoryNamingResponse",
+                "description": "Session-document naming summary; absent for plain directory scopes."
+              }
+            ]
+          },
+          "root": {
+            "type": "string"
+          },
+          "script": {
+            "type": "string",
+            "description": "`none` / `read` / `read_write` access of script nodes and sandboxes."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the policy came from: the built-in registry or a plugin."
           }
         }
       },

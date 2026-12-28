@@ -308,6 +308,7 @@ mod tests {
                 iterations: 1,
                 finish_reason: crate::callback::LoopFinishReason::Completed,
                 conversation: Vec::new(),
+                completion: None,
             })
         }
 

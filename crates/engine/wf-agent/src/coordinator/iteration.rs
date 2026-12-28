@@ -40,7 +40,7 @@ use crate::stream::{AgentEventSink, AgentStreamEvent};
 pub struct IterationResult {
     pub should_continue: bool,
     pub content: Value,
-    pub completion_data: Option<Value>,
+    pub completion_data: Option<wf_tools::callback::AgentCompletionPayload>,
     pub tool_call_count: u32,
     /// Terminal classification when this result ends the loop (`should_continue
     /// == false`); the content string stays a human-readable summary.
@@ -695,12 +695,11 @@ impl AgentIterationCoordinator {
             return Ok(result);
         }
 
-        let mut completion_data = None;
-        for tc in &tool_calls {
-            if tc.function.name == "attempt_completion" {
-                completion_data = Some(Value::String(tc.function.arguments.clone()));
-            }
-        }
+        let completion_data = tool_calls
+            .iter()
+            .rev()
+            .find(|tc| tc.function.name == wf_tools::ATTEMPT_COMPLETION_TOOL_NAME)
+            .map(|tc| wf_tools::callback::AgentCompletionPayload::decode(&tc.function.arguments));
 
         // Pre-history ingest: distill tool outputs and deduplicate file
         // reads before they enter history; originals land in the context
@@ -745,7 +744,10 @@ impl AgentIterationCoordinator {
         }
         self.maybe_message_checkpoint(entity).await;
 
-        let content = llm_call::text_of(&assistant_msg.content);
+        let content = completion_data
+            .as_ref()
+            .and_then(|payload| payload.result.clone())
+            .unwrap_or_else(|| llm_call::text_of(&assistant_msg.content));
         let should_continue = completion_data.is_none();
         self.finish_iteration(
             entity,

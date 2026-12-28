@@ -47,7 +47,6 @@ pub fn main_agent_template() -> AgentTemplate {
                         "grep_search".into(),
                         "list_files".into(),
                         "execute_command".into(),
-                        "attempt_completion".into(),
                     ],
                     initial: Some(vec![
                         "read_file".into(),
@@ -59,7 +58,6 @@ pub fn main_agent_template() -> AgentTemplate {
                         "write_file".into(),
                         "edit_file".into(),
                         "execute_command".into(),
-                        "attempt_completion".into(),
                     ]),
                     enable_general_tool: None,
                     hidden: None,
@@ -125,6 +123,7 @@ mod tests {
             .discoverable
             .as_ref()
             .is_some_and(|d| d.iter().all(|t| tools.available.contains(t))));
+        assert!(!tools.available.iter().any(|t| t == "attempt_completion"));
         assert_eq!(config.tool_call_protocol.as_deref(), Some("native"));
     }
 

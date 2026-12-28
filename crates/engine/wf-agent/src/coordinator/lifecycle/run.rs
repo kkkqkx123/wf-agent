@@ -470,6 +470,7 @@ impl AgentLoopCoordinator {
                     iterations,
                     finish_reason: result.finish_reason,
                     conversation,
+                    completion: result.completion_data,
                 })
             }
             Err(e) => {

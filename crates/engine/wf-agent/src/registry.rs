@@ -516,6 +516,7 @@ mod tests {
             iterations: 1,
             finish_reason: wf_tools::callback::LoopFinishReason::Completed,
             conversation: Vec::new(),
+            completion: None,
         }
     }
 

@@ -83,6 +83,43 @@ impl LoopFinishReason {
     }
 }
 
+/// Structured payload carried by the opt-in `attempt_completion` tool call.
+/// `result` is the delivery text and `variables` are workflow variable writes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentCompletionPayload {
+    pub result: Option<String>,
+    pub variables: Vec<(String, Value)>,
+}
+
+impl AgentCompletionPayload {
+    /// Decode the JSON arguments of an `attempt_completion` call. Malformed
+    /// arguments yield an empty payload so model-generated JSON noise never
+    /// fails the run.
+    pub fn decode(arguments: &str) -> Self {
+        let Ok(parsed) = serde_json::from_str::<Value>(arguments) else {
+            return Self::default();
+        };
+        let mut payload = Self::default();
+        if let Some(result) = parsed.get("result") {
+            if let Some(text) = result.as_str() {
+                if !text.is_empty() {
+                    payload.result = Some(text.to_string());
+                }
+            } else if !result.is_null() {
+                payload.result = Some(result.to_string());
+            }
+        }
+        if let Some(vars) = parsed.get("variables").and_then(Value::as_object) {
+            for (key, value) in vars {
+                if !key.is_empty() {
+                    payload.variables.push((key.clone(), value.clone()));
+                }
+            }
+        }
+        payload
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentLoopOutput {
     /// Per-run agent loop id (independent of the agent definition id).
@@ -93,6 +130,8 @@ pub struct AgentLoopOutput {
     pub finish_reason: LoopFinishReason,
     /// Final conversation exported from the agent session.
     pub conversation: Vec<wf_types::message::Message>,
+    /// Payload of the opt-in completion tool call, when the loop used it.
+    pub completion: Option<AgentCompletionPayload>,
 }
 
 #[derive(Debug, Clone)]
@@ -277,4 +316,29 @@ pub fn get_execution_callback() -> Option<Arc<dyn ExecutionCallback>> {
 
 pub fn is_callback_registered() -> bool {
     wf_common::lock::lock_ok(CALLBACK.lock()).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_payload_decodes_result_and_variables() {
+        let payload = AgentCompletionPayload::decode(
+            r#"{"result":"delivery","variables":{"needs_revision":true,"handoff_feedback":"fix it"}}"#,
+        );
+        assert_eq!(payload.result.as_deref(), Some("delivery"));
+        assert_eq!(payload.variables.len(), 2);
+    }
+
+    #[test]
+    fn completion_payload_tolerates_malformed_and_empty_fields() {
+        assert_eq!(
+            AgentCompletionPayload::decode("not-json"),
+            AgentCompletionPayload::default()
+        );
+        let payload = AgentCompletionPayload::decode(r#"{"result":"","variables":"oops"}"#);
+        assert!(payload.result.is_none());
+        assert!(payload.variables.is_empty());
+    }
 }

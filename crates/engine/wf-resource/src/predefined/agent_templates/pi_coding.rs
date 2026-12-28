@@ -53,7 +53,6 @@ pub fn pi_coding_agent_template() -> AgentTemplate {
                         "grep_search".into(),
                         "list_files".into(),
                         "execute_command".into(),
-                        "attempt_completion".into(),
                     ],
                     initial: None,
                     discoverable: None,
@@ -138,7 +137,8 @@ mod tests {
         assert!(tools.initial.is_none());
         assert!(tools.discoverable.is_none());
         assert_eq!(tools.enable_general_tool, Some(false));
-        assert_eq!(tools.available.len(), 8);
+        assert_eq!(tools.available.len(), 7);
+        assert!(!tools.available.iter().any(|t| t == "attempt_completion"));
     }
 
     #[test]

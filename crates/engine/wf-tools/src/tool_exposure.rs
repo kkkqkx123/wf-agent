@@ -27,6 +27,10 @@
 //! The `general` tool is appended to the visible set when the discoverable
 //! list is non-empty and not explicitly disabled; it is exempt from the
 //! whitelist (assembly-layer injection, like `skill`).
+//!
+//! `attempt_completion` is an opt-in structured ending: an unset available
+//! pool does not inherit it, so a plain reply without tool calls ends the
+//! loop by default. Naming it explicitly in the available pool enables it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +43,12 @@ use crate::registry::ToolRegistry;
 /// the loader tool itself stays available for chained skill loads while
 /// every effect tool is governed by the declared set.
 pub const SKILL_TOOL_NAME: &str = "skill";
+
+/// Opt-in completion signal. An unset available pool does not inherit this
+/// tool: a plain reply with no tool calls ends the loop by default, and a
+/// caller must name the tool explicitly to use the structured ending.
+pub const ATTEMPT_COMPLETION_TOOL_NAME: &str =
+    crate::predefined::interaction::attempt_completion::ATTEMPT_COMPLETION.id;
 
 /// Closed-world available pool for one exposure resolution.
 ///
@@ -224,6 +234,9 @@ pub fn resolve_tool_exposure(input: ExposureInput<'_>) -> ExposureResolution {
 
     for tool in input.registry.list_tools() {
         if !input.available.allows(&tool.name) {
+            continue;
+        }
+        if input.available.is_unset() && tool.name == ATTEMPT_COMPLETION_TOOL_NAME {
             continue;
         }
         // Skill cap first: a tool outside the declared set never enters
@@ -445,6 +458,39 @@ mod tests {
 
     fn names(resolution: &ExposureResolution) -> Vec<String> {
         resolution.visible.iter().map(|t| t.name.clone()).collect()
+    }
+
+    #[test]
+    fn attempt_completion_requires_explicit_opt_in() {
+        let registry = registry_with(vec![
+            make_tool("a", "alpha", None),
+            make_tool("c", ATTEMPT_COMPLETION_TOOL_NAME, None),
+        ]);
+        let resolution = resolve_tool_exposure(input(
+            &registry,
+            AvailablePool::Unset,
+            &[],
+            &[],
+            &[],
+            &Default::default(),
+            &Default::default(),
+        ));
+        assert_eq!(names(&resolution), vec!["alpha".to_string()]);
+
+        let explicit = vec![
+            "alpha".to_string(),
+            ATTEMPT_COMPLETION_TOOL_NAME.to_string(),
+        ];
+        let resolution = resolve_tool_exposure(input(
+            &registry,
+            AvailablePool::Explicit(&explicit),
+            &[],
+            &[],
+            &[],
+            &Default::default(),
+            &Default::default(),
+        ));
+        assert_eq!(names(&resolution), explicit);
     }
 
     #[test]

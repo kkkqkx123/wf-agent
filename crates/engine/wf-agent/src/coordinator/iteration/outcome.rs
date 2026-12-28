@@ -68,7 +68,7 @@ impl AgentIterationCoordinator {
         &self,
         entity: &AgentLoopEntity,
         content: String,
-        completion_data: Option<Value>,
+        completion_data: Option<wf_tools::callback::AgentCompletionPayload>,
         tool_call_count: u32,
         should_continue: bool,
     ) -> crate::error::AgentResult<super::IterationResult> {

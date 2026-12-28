@@ -536,6 +536,7 @@ mod tests {
                     iterations: 1,
                     finish_reason: LoopFinishReason::Completed,
                     conversation: Vec::new(),
+                    completion: None,
                 })
             })
         });
@@ -641,6 +642,7 @@ mod tests {
                     iterations: 1,
                     finish_reason: LoopFinishReason::Completed,
                     conversation: Vec::new(),
+                    completion: None,
                 })
             })
         });

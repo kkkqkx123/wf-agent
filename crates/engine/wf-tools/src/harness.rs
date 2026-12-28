@@ -528,6 +528,7 @@ impl ExecutionCallback for StubCallback {
             iterations: 1,
             finish_reason: LoopFinishReason::Completed,
             conversation: Vec::new(),
+            completion: None,
         })
     }
 

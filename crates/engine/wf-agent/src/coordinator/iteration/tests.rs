@@ -465,8 +465,8 @@ async fn blocking_attempt_completion_ends_the_loop() {
         id: "call-2".to_string(),
         r#type: "function".to_string(),
         function: LlmFunctionCall {
-            name: "attempt_completion".to_string(),
-            arguments: r#"{"result":"all done"}"#.to_string(),
+            name: wf_tools::ATTEMPT_COMPLETION_TOOL_NAME.to_string(),
+            arguments: r#"{"result":"all done","variables":{"ok":true}}"#.to_string(),
         },
         call_id: None,
         thought_signature: None,
@@ -483,9 +483,12 @@ async fn blocking_attempt_completion_ends_the_loop() {
         .await
         .expect("iteration must succeed");
     assert!(!result.should_continue);
+    assert_eq!(result.content, Value::String("all done".to_string()));
+    let completion = result.completion_data.expect("completion payload");
+    assert_eq!(completion.result.as_deref(), Some("all done"));
     assert_eq!(
-        result.completion_data,
-        Some(Value::String(r#"{"result":"all done"}"#.to_string()))
+        completion.variables,
+        vec![("ok".to_string(), Value::Bool(true))]
     );
 }
 

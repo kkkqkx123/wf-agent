@@ -68,7 +68,7 @@ pub use tool_description_generator::{
 pub use tool_exposure::{
     check_direct_tool_callable, declaration_fingerprint, fingerprint_declarations,
     is_tool_callable, resolve_tool_exposure, AvailablePool, ExposureInput, ExposureResolution,
-    SKILL_TOOL_NAME,
+    ATTEMPT_COMPLETION_TOOL_NAME, SKILL_TOOL_NAME,
 };
 pub use tool_schema_formatter::ToolSchemaFormatter;
 pub use web_text::{

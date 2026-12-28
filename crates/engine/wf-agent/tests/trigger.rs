@@ -69,6 +69,7 @@ fn success_executor(result: serde_json::Value) -> wf_agent::trigger::AgentExecut
                 iterations: 1,
                 finish_reason: LoopFinishReason::Completed,
                 conversation: Vec::new(),
+                completion: None,
             })
         })
     })
@@ -173,6 +174,7 @@ async fn async_child_submits_immediately_and_writes_back() {
                 iterations: 1,
                 finish_reason: LoopFinishReason::Completed,
                 conversation: Vec::new(),
+                completion: None,
             })
         })
     });
@@ -230,6 +232,7 @@ async fn sync_child_timeout_is_reported() {
                 iterations: 1,
                 finish_reason: LoopFinishReason::Completed,
                 conversation: Vec::new(),
+                completion: None,
             })
         })
     });
@@ -276,6 +279,7 @@ async fn child_links_through_typed_parent_without_context_string() {
                 iterations: 1,
                 finish_reason: LoopFinishReason::Completed,
                 conversation: Vec::new(),
+                completion: None,
             })
         })
     });

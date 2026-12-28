@@ -48,7 +48,6 @@ pub fn explorer_agent_template() -> AgentTemplate {
                         "glob_search".into(),
                         "grep_search".into(),
                         "list_files".into(),
-                        "attempt_completion".into(),
                     ],
                     initial: None,
                     discoverable: None,
@@ -116,11 +115,7 @@ mod tests {
             assert!(
                 matches!(
                     name.as_str(),
-                    "read_file"
-                        | "glob_search"
-                        | "grep_search"
-                        | "list_files"
-                        | "attempt_completion"
+                    "read_file" | "glob_search" | "grep_search" | "list_files"
                 ),
                 "explorer must stay read-only, got {name}"
             );

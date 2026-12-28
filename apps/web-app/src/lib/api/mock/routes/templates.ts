@@ -1,6 +1,7 @@
 /** Mock routes: node / trigger / workflow / agent templates and imports. */
 
 import { templates } from '#lib/fixtures/insights';
+import { FIXTURE_EPOCH } from '#lib/fixtures/clock';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 
 export function registerTemplates(router: MockRouter): void {
@@ -8,8 +9,21 @@ export function registerTemplates(router: MockRouter): void {
 	router.on('GET', '/api/v1/templates/library', (_p, query) => {
 		void query;
 		// The real endpoint answers with a bare array; usage counts use the
-		// backend field name so the shared service maps them directly.
-		return camelToSnakeDeep(templates.map((t) => ({ ...t, usage_count: t.usage })));
+		// backend field name so the shared service maps them directly. The
+		// visibility and lifecycle flags default to the published preview
+		// state, and timestamps are Unix milliseconds.
+		return camelToSnakeDeep(
+			templates.map((t) => ({
+				...t,
+				usage_count: t.usage,
+				is_public: true,
+				enabled: true,
+				is_system: false,
+				is_published: t.featured,
+				created_at: FIXTURE_EPOCH,
+				updated_at: FIXTURE_EPOCH,
+			})),
+		);
 	});
 	router.on('GET', '/api/v1/templates/library/featured', () => {
 		return camelToSnakeDeep(templates.filter((t) => t.featured));

@@ -66,10 +66,10 @@ export default defineConfig(({ mode }) => {
 			},
 		},
 		test: {
-			// Unit tests co-locate with sources; integration tests live in
-			// tests/. Explicit scope so a package-level runner never sweeps
-			// unrelated directories (build output, scripts, message fragments).
-			include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
+			// Unit tests co-locate with sources. Explicit scope so a
+			// package-level runner never sweeps unrelated directories (build
+			// output, scripts, message fragments).
+			include: ['src/**/*.test.ts'],
 			environment: 'node',
 			fsModuleCache: true,
 		},

@@ -91,13 +91,8 @@ import type { StreamState } from '#lib/api/sse';
 import { gotoWithParams, appPath } from '#lib/utils/route';
 import { t } from '#lib/i18n';
 import { isSessionTab, type SessionTab } from '#lib/config/session-tabs';
-import {
-	applyWorkflowInputDefaults,
-	getWorkflowInputStrict,
-	getWorkflowVariables,
-	validateWorkflowInput,
-	type WorkflowVariableDefinition,
-} from '#lib/services/run';
+import { applyWorkflowInputDefaults, validateWorkflowInput } from '#lib/services/run';
+import { WorkflowFormStore } from './workflow-form.svelte';
 
 /** Burst throttle for event-driven interaction refreshes; pushes arrive
  * sparsely, so this only coalesces approval/follow-up storms. The 30s
@@ -134,18 +129,39 @@ export class ChatSessionController {
 	agentId = $state(DEFAULT_AGENT_ID);
 	/** Workflow template to run when the workflow execution type is active. */
 	workflowId = $state('');
+	/** Form state for the selected workflow; forwarded below to keep the
+	 * composer-facing surface unchanged. */
+	private readonly workflowForm = new WorkflowFormStore();
 	/** Declared workflow input variables for the selected workflow. */
-	workflowVariables = $state<WorkflowVariableDefinition[]>([]);
+	get workflowVariables() {
+		return this.workflowForm.variables;
+	}
 	/** Unknown-key policy for the selected workflow. */
-	workflowStrict = $state(false);
+	get workflowStrict() {
+		return this.workflowForm.strict;
+	}
 	/** Workflow id the loaded declaration belongs to. */
-	workflowLoadedId = $state('');
+	get workflowLoadedId() {
+		return this.workflowForm.loadedId;
+	}
 	/** Form values for the declared workflow variables, keyed by name. */
-	workflowInputs = $state<Record<string, unknown>>({});
+	get workflowInputs() {
+		return this.workflowForm.inputs;
+	}
+	set workflowInputs(value: Record<string, unknown>) {
+		this.workflowForm.inputs = value;
+	}
 	/** Pending JSON tab syntax error from the workflow input form; blocks send until fixed. */
-	workflowJsonError = $state<string | null>(null);
+	get workflowJsonError() {
+		return this.workflowForm.jsonError;
+	}
+	set workflowJsonError(value: string | null) {
+		this.workflowForm.jsonError = value;
+	}
 	/** true while the workflow variable declaration is loading. */
-	workflowVariablesLoading = $state(false);
+	get workflowVariablesLoading() {
+		return this.workflowForm.loading;
+	}
 	/** Execution type for this composer turn. Starts from the saved chat default. */
 	executionType = $state<ChatExecutionType>(preferences.chatExecutionType);
 	/** Tree session state; idle unless the opened session is tree-shaped. */
@@ -1332,44 +1348,7 @@ export class ChatSessionController {
 	 * fetch failures clear the declaration so the next send refetches
 	 * instead of validating against the previous workflow. */
 	async loadWorkflowVariables(workflowId: string): Promise<void> {
-		const id = workflowId.trim();
-		if (!id) {
-			this.workflowVariables = [];
-			this.workflowStrict = false;
-			this.workflowLoadedId = '';
-			return;
-		}
-		if (this.workflowLoadedId !== '' && this.workflowLoadedId !== id) {
-			this.workflowVariables = [];
-			this.workflowStrict = false;
-			this.workflowInputs = {};
-			this.workflowJsonError = null;
-		}
-		this.workflowVariablesLoading = true;
-		try {
-			const variables = await getWorkflowVariables(id);
-			const strict = await getWorkflowInputStrict(id);
-			if (this.workflowId.trim() !== id) return;
-			this.workflowVariables = variables;
-			this.workflowStrict = strict;
-			this.workflowLoadedId = id;
-			const next: Record<string, unknown> = {};
-			for (const variable of variables) {
-				if (variable.name in this.workflowInputs) {
-					next[variable.name] = this.workflowInputs[variable.name];
-				} else if (variable.value !== undefined && variable.value !== null) {
-					next[variable.name] = variable.value;
-				}
-			}
-			this.workflowInputs = next;
-		} catch {
-			if (this.workflowId.trim() !== id) return;
-			this.workflowVariables = [];
-			this.workflowStrict = false;
-			this.workflowLoadedId = '';
-		} finally {
-			this.workflowVariablesLoading = false;
-		}
+		await this.workflowForm.load(workflowId, () => this.workflowId.trim());
 	}
 
 	/**

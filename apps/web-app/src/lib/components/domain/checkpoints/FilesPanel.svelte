@@ -11,9 +11,9 @@
 	import StorageCard from './files/StorageCard.svelte';
 	import SyncCard from './files/SyncCard.svelte';
 	import WorkspaceCard from './files/WorkspaceCard.svelte';
-	import { downloadFile } from '#lib/api/client';
 	import { buildIdeUrl } from '#lib/utils/ide-url';
 	import {
+		downloadFileContent,
 		getMainDiffs,
 		getDiffActors,
 		getFileContent,
@@ -167,9 +167,7 @@
 	function downloadPreview(): void {
 		const content = previewContent;
 		if (!content) return;
-		const name = content.path.split('/').pop() || 'preview';
-		const query = `actor=${encodeURIComponent(content.actor)}&path=${encodeURIComponent(content.path)}`;
-		void downloadFile(`/api/v1/file-checkpoint/content?${query}`, name).catch(() =>
+		void downloadFileContent(content.actor, content.path).catch(() =>
 			toasts.error(t('domain.files.downloadUnavailable')),
 		);
 	}

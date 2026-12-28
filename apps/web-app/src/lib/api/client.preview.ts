@@ -263,7 +263,10 @@ export function resolveRequestDirectory(explicit?: string | null): string | unde
 	return explicit ?? undefined;
 }
 
-export function authHeaders(): Record<string, string> {
+/** Preview sends no auth header; the signature mirrors the real client so
+ * shared call sites compile under both tsconfigs. */
+export function authHeaders(explicit?: string | null): Record<string, string> {
+	void explicit;
 	return {};
 }
 

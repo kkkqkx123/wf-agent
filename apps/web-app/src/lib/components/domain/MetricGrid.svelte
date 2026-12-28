@@ -2,6 +2,7 @@
 	import { toneText } from '#lib/ui/components/variants';
 	import type { Metric } from '#lib/types/models';
 	import { cn } from '#lib/ui/cn';
+	import { t } from '#lib/i18n';
 
 	interface Props {
 		metrics: Metric[];
@@ -18,10 +19,10 @@
 	class={cn('grid gap-2', className)}
 	style:grid-template-columns="repeat(auto-fit, minmax(min(100%, 9rem), 1fr))"
 >
-	{#each metrics as metric (metric.label)}
+	{#each metrics as metric (metric.labelKey ?? metric.label)}
 		<div class="surface px-3 py-2.5">
 			<p class="text-micro uppercase tracking-wide text-muted-foreground">
-				{metric.label}
+				{metric.labelKey ? t(metric.labelKey) : metric.label}
 			</p>
 			<p
 				class={cn(

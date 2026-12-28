@@ -23,7 +23,7 @@ export function registerFileCheckpoint(router: MockRouter): void {
 			fileChanges.map((change) => ({
 				file: change.path,
 				source: change.actor,
-				timestamp: change.at,
+				timestamp: Date.parse(change.at),
 				snapshot_id: change.id,
 				hash: 'preview',
 				kind: change.changeType ?? 'modified',
@@ -35,28 +35,28 @@ export function registerFileCheckpoint(router: MockRouter): void {
 			+(query.offset ?? 0),
 		);
 	});
+	// The backend answers with a bare array inside the shared envelope and
+	// timestamps as Unix milliseconds, so fixture timestamps are parsed.
 	router.on('GET', '/api/v1/file-checkpoint/approvals/pending', () => {
-		return pageView(
-			approvals
-				.filter((approval) => approval.status === 'pending')
-				.map((approval) => ({
-					actor: approval.requester,
-					snapshot_id: approval.id,
-					submitted_at: approval.requestedAt,
-					changes: [
-						{
-							file: `preview/${approval.id}.rs`,
-							source: approval.requester,
-							timestamp: approval.requestedAt,
-							snapshot_id: approval.id,
-							hash: 'preview',
-							kind: 'modified',
-							additions: 1,
-							deletions: 0,
-						},
-					],
-				})),
-		);
+		return approvals
+			.filter((approval) => approval.status === 'pending')
+			.map((approval) => ({
+				actor: approval.requester,
+				snapshot_id: approval.id,
+				submitted_at: Date.parse(approval.requestedAt),
+				changes: [
+					{
+						file: `preview/${approval.id}.rs`,
+						source: approval.requester,
+						timestamp: Date.parse(approval.requestedAt),
+						snapshot_id: approval.id,
+						hash: 'preview',
+						kind: 'modified',
+						additions: 1,
+						deletions: 0,
+					},
+				],
+			}));
 	});
 	router.on('GET', '/api/v1/file-checkpoint/content', (_p, query) => {
 		const path = String(query.path ?? fileChanges[0]?.path ?? 'preview.txt');

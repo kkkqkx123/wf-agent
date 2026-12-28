@@ -9,10 +9,26 @@ import { templates } from './insights';
 import { workflows } from './workflows';
 
 export const backendsView = {
+	source: 'server-config',
 	backends: [
 		{
 			name: 'staging',
 			url: 'https://staging.wf.example.com',
+			entry: {
+				host: 'staging.wf.example.com',
+				username: 'deploy',
+				port: 22,
+				key_path: null,
+				remote_dir: '/srv/wf-agent',
+				server_port: 3000,
+				local_port: 13000,
+				jump_host: null,
+				backup_directory: null,
+				backup_interval_secs: null,
+				backup_retention_count: null,
+				backup_retention_days: null,
+				backup_executions: [],
+			},
 			status: {
 				reachable: true,
 				latency_ms: 42,
@@ -24,6 +40,21 @@ export const backendsView = {
 		{
 			name: 'edge',
 			url: 'https://edge.wf.example.com',
+			entry: {
+				host: 'edge.wf.example.com',
+				username: 'deploy',
+				port: 22,
+				key_path: null,
+				remote_dir: '/srv/wf-agent',
+				server_port: 3000,
+				local_port: null,
+				jump_host: null,
+				backup_directory: null,
+				backup_interval_secs: null,
+				backup_retention_count: null,
+				backup_retention_days: null,
+				backup_executions: [],
+			},
 			status: {
 				reachable: false,
 				latency_ms: null,

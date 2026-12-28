@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
-	import type { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import type { LoopAnchorStore } from '#lib/stores/loop-anchors.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {

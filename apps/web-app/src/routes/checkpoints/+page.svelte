@@ -20,6 +20,7 @@
 	import type { Approval, Checkpoint } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { OffsetPagedList } from '#lib/stores/paged-list.svelte';
+	import { SectionLoader } from '#lib/stores/section-loader.svelte';
 	import { checkpoints as checkpointStore } from '#lib/stores/checkpoints.svelte';
 	import { fileWorkspace } from '#lib/stores/fileWorkspace.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
@@ -66,17 +67,14 @@
 	// ── approvals tab ──
 	let approvals = $state<Approval[]>([]);
 
-	let segLoading = $state(false);
-	/** Background refetch in flight; content and focus stay put, unlike `loading`. */
-	let segRefreshing = $state(false);
-	let segError = $state<string | null>(null);
+	const segments = new SectionLoader();
 	let approvalsDirty = $state(false);
 	let stopLive: (() => void) | null = null;
 
-	const loading = $derived(tab === 'chain' ? chainList.initialLoading : segLoading);
-	const refreshing = $derived(tab === 'chain' ? chainList.refreshing : segRefreshing);
+	const loading = $derived(tab === 'chain' ? chainList.initialLoading : segments.loading);
+	const refreshing = $derived(tab === 'chain' ? chainList.refreshing : segments.refreshing);
 	const loadError = $derived(
-		tab === 'chain' ? (chainList.items.length === 0 ? chainList.error : null) : segError,
+		tab === 'chain' ? (chainList.items.length === 0 ? chainList.error : null) : segments.error,
 	);
 
 	/** Drop decided rows from the local list before the refetch lands. When
@@ -97,14 +95,11 @@
 	// ── header dialog ──
 	let createOpen = $state(false);
 
-	/** Segment sources already pulled, so a tab loads once. */
-	let seenApprovals = $state(false);
-
 	onMount(() => {
 		stopLive = checkpointStore.subscribeLive((domain: CheckpointDomain) => {
 			// The files tab follows `filesVersion` itself inside FilesPanel.
 			if (domain === 'files') return;
-			if (chainList.loading || segLoading || chainList.refreshing || segRefreshing) {
+			if (chainList.loading || segments.loading || chainList.refreshing || segments.refreshing) {
 				if (domain === 'approvals') approvalsDirty = true;
 				return;
 			}
@@ -137,35 +132,24 @@
 			}
 			return;
 		}
-		if (seenApprovals) return;
-		seenApprovals = true;
 		// Background refreshes keep rendered content and focus in place;
 		// only the very first load swaps in the skeleton.
 		const background = approvals.length > 0;
-		if (background) {
-			segRefreshing = true;
-		} else {
-			segLoading = true;
-			segError = null;
+		const result = await segments.loadOnce(
+			'approvals',
+			async () => {
+				approvals = await getApprovalRequests();
+			},
+			{ background },
+		);
+		if (result.skipped) return;
+		if (!result.ok && background && result.error) {
+			toasts.error(t('page.checkpoints.requestFailed'), result.error);
 		}
-		try {
-			approvals = await getApprovalRequests();
-		} catch (e) {
-			console.error('Failed to load checkpoints segment:', e);
-			const message = e instanceof Error ? e.message : t('page.checkpoints.requestFailed');
-			if (background) {
-				toasts.error(t('page.checkpoints.requestFailed'), message);
-			} else {
-				segError = message;
-			}
-		} finally {
-			segLoading = false;
-			segRefreshing = false;
-			if (approvalsDirty) {
-				approvalsDirty = false;
-				seenApprovals = false;
-				void loadTab('approvals');
-			}
+		if (approvalsDirty) {
+			approvalsDirty = false;
+			segments.invalidate('approvals');
+			void loadTab('approvals');
 		}
 	}
 
@@ -190,15 +174,15 @@
 			return;
 		}
 		if (tab !== 'approvals') {
-			seenApprovals = false;
+			segments.invalidate('approvals');
 			return;
 		}
-		seenApprovals = false;
+		segments.invalidate('approvals');
 		await loadTab(tab);
 	}
 
 	async function reload(): Promise<void> {
-		seenApprovals = false;
+		segments.invalidate('approvals');
 		// Bump the files domain so FilesPanel re-pulls its own segment too.
 		// Chain and approvals background-refresh through `loadTab` so the
 		// current list stays mounted while the refetch runs.

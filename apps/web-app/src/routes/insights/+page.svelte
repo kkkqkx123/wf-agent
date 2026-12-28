@@ -36,6 +36,7 @@
 		QueryResult,
 	} from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { SectionLoader } from '#lib/stores/section-loader.svelte';
 	import { message, t } from '#lib/i18n';
 	import {
 		formatDateTime,
@@ -71,10 +72,10 @@
 	});
 	let queryBusy = $state(false);
 	let queryError = $state<string | null>(null);
-	let loading = $state(false);
-	/** Background refetch keeps tables mounted; only the first load shows the skeleton. */
-	let refreshing = $state(false);
-	let loadError = $state<string | null>(null);
+	const segments = new SectionLoader();
+	const loading = $derived(segments.loading);
+	const refreshing = $derived(segments.refreshing);
+	const loadError = $derived(segments.error);
 	let auditReports = $state<AuditReport[]>([]);
 	let errorAnalyses = $state<ErrorAnalysis[]>([]);
 	let perfNodes = $state<PerfNode[]>([]);
@@ -84,13 +85,6 @@
 	/** One flag for the operator maintenance actions; the status table is read-only. */
 	let maintenanceBusy = $state(false);
 
-	/** Segment sources already pulled, so a tab loads once. */
-	let seenQuery = $state(false);
-	let seenIntegrations = $state(false);
-	let seenAudit = $state(false);
-	let seenErrors = $state(false);
-	let seenPerf = $state(false);
-
 	onMount(() => {
 		void loadTab(tab);
 	});
@@ -99,15 +93,42 @@
 		void loadTab(tab);
 	});
 
+	async function loadSection(current: string): Promise<void> {
+		if (current === 'query') {
+			queryResult = await getQueryResult();
+		} else if (current === 'integrations') {
+			// Status and maintenance lists load independently: a dead-letter
+			// endpoint hiccup must not blank the status table.
+			const [status, letters, backends] = await Promise.allSettled([
+				listIntegrationStatus(),
+				listDeadLetters(),
+				listPluginBackends(),
+			]);
+			if (status.status === 'fulfilled') {
+				integrationRows = status.value;
+			} else {
+				throw status.reason;
+			}
+			deadLetters = letters.status === 'fulfilled' ? letters.value : [];
+			if (letters.status === 'rejected') {
+				console.error('Failed to load code-context dead letters:', letters.reason);
+			}
+			// A missing plugin snapshot is the normal no-plugins case, so it
+			// degrades to an empty list instead of an error toast.
+			pluginBackends = backends.status === 'fulfilled' ? backends.value : [];
+			if (backends.status === 'rejected') {
+				console.error('Failed to load plugin integration backends:', backends.reason);
+			}
+		} else if (current === 'audit') {
+			auditReports = await listInsightAuditReports();
+		} else if (current === 'errors') {
+			errorAnalyses = await listErrorAnalyses();
+		} else {
+			perfNodes = await listPerformanceNodes();
+		}
+	}
+
 	async function loadTab(current: string): Promise<void> {
-		const seen: Record<string, boolean> = {
-			query: seenQuery,
-			integrations: seenIntegrations,
-			audit: seenAudit,
-			errors: seenErrors,
-			performance: seenPerf,
-		};
-		if (seen[current]) return;
 		// Manual refreshes keep old rows on screen while the refetch runs.
 		// The query tab owns its inline `queryBusy` state and never touches this flag.
 		const rowCounts: Record<string, number> = {
@@ -118,70 +139,16 @@
 			performance: perfNodes.length,
 		};
 		const background = rowCounts[current] > 0;
-		if (background) {
-			refreshing = true;
-		} else {
-			loading = true;
-			loadError = null;
-		}
-		try {
-			if (current === 'query') {
-				seenQuery = true;
-				queryResult = await getQueryResult();
-			} else if (current === 'integrations') {
-				seenIntegrations = true;
-				// Status and maintenance lists load independently: a dead-letter
-				// endpoint hiccup must not blank the status table.
-				const [status, letters, backends] = await Promise.allSettled([
-					listIntegrationStatus(),
-					listDeadLetters(),
-					listPluginBackends(),
-				]);
-				if (status.status === 'fulfilled') {
-					integrationRows = status.value;
-				} else {
-					throw status.reason;
-				}
-				deadLetters = letters.status === 'fulfilled' ? letters.value : [];
-				if (letters.status === 'rejected') {
-					console.error('Failed to load code-context dead letters:', letters.reason);
-				}
-				// A missing plugin snapshot is the normal no-plugins case, so it
-				// degrades to an empty list instead of an error toast.
-				pluginBackends = backends.status === 'fulfilled' ? backends.value : [];
-				if (backends.status === 'rejected') {
-					console.error('Failed to load plugin integration backends:', backends.reason);
-				}
-			} else if (current === 'audit') {
-				seenAudit = true;
-				auditReports = await listInsightAuditReports();
-			} else if (current === 'errors') {
-				seenErrors = true;
-				errorAnalyses = await listErrorAnalyses();
-			} else {
-				seenPerf = true;
-				perfNodes = await listPerformanceNodes();
-			}
-		} catch (e) {
-			console.error('Failed to load insights segment:', e);
-			const message = e instanceof Error ? e.message : t('page.insights.loadFailed');
-			if (background) {
-				toasts.error(t('page.insights.loadFailed'), message);
-			} else {
-				loadError = message;
-			}
-		} finally {
-			loading = false;
-			refreshing = false;
+		const result = await segments.loadOnce(current, () => loadSection(current), {
+			background,
+		});
+		if (!result.ok && background && result.error) {
+			toasts.error(t('page.insights.loadFailed'), result.error);
 		}
 	}
 
 	async function reload(): Promise<void> {
-		seenQuery = false;
-		seenIntegrations = false;
-		seenAudit = false;
-		seenErrors = false;
-		seenPerf = false;
+		segments.invalidate();
 		await loadTab(tab);
 	}
 
@@ -190,7 +157,7 @@
 		queryError = null;
 		try {
 			queryResult = await runQuery({ limit: 50 });
-			seenQuery = true;
+			segments.markSeen('query');
 			toasts.success(t('page.insights.defaultScopeExecuted'));
 		} catch (e) {
 			queryError = e instanceof Error ? e.message : t('page.insights.queryFailed');

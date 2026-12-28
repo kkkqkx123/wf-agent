@@ -1,5 +1,4 @@
 import type { Execution, Metric } from '#lib/types/models';
-import { t } from '#lib/i18n';
 import { listCheckpoints } from '#lib/services/checkpoints';
 import { countUnifiedExecutions, listUnifiedExecutions } from '#lib/services/executions';
 import { getTriggerExecutionStats } from '#lib/services/triggers';
@@ -45,18 +44,22 @@ export async function loadDashboardStats(): Promise<DashboardStats> {
 		: 0;
 	const triggerFailures = (triggerStats?.failed ?? 0) + (triggerStats?.abandoned ?? 0);
 
+	// Labels ship as translation keys; the grid renders them so this service
+	// stays locale-agnostic.
 	const metrics: Metric[] = [
-		{ label: t('page.dashboard.metricWorkflows'), value: String(workflowCount) },
-		{ label: t('page.dashboard.metricExecutions'), value: String(executionCount) },
+		{ label: '', labelKey: 'page.dashboard.metricWorkflows', value: String(workflowCount) },
+		{ label: '', labelKey: 'page.dashboard.metricExecutions', value: String(executionCount) },
 		{
-			label: t('common.status.running'),
+			label: '',
+			labelKey: 'common.status.running',
 			value: String(runningCount),
 			tone: runningCount > 0 ? 'running' : 'neutral',
 		},
-		{ label: t('page.dashboard.metricCheckpoints'), value: String(checkpointCount) },
-		{ label: t('page.dashboard.metricTriggerFires'), value: String(triggerFires) },
+		{ label: '', labelKey: 'page.dashboard.metricCheckpoints', value: String(checkpointCount) },
+		{ label: '', labelKey: 'page.dashboard.metricTriggerFires', value: String(triggerFires) },
 		{
-			label: t('page.dashboard.metricTriggerFailures'),
+			label: '',
+			labelKey: 'page.dashboard.metricTriggerFailures',
 			value: String(triggerFailures),
 			tone: triggerFailures > 0 ? 'danger' : 'neutral',
 		},

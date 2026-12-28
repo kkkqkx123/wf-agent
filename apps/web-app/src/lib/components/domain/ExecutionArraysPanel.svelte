@@ -4,7 +4,7 @@
 	import Select from '#lib/ui/components/Select.svelte';
 	import LoopAnchorStrip from '#lib/components/domain/LoopAnchorStrip.svelte';
 	import LoopMessageAnchor from '#lib/components/domain/LoopMessageAnchor.svelte';
-	import { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import { LoopAnchorStore } from '#lib/stores/loop-anchors.svelte';
 	import {
 		createExecutionAnchor,
 		deleteExecutionAnchor,

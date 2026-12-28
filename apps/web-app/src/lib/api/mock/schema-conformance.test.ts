@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { agentLoops } from '#lib/fixtures/agentLoops';
+import { TREE_PREVIEW_SESSION_ID } from '#lib/fixtures/conversationTree';
 import { executions } from '#lib/fixtures/executions';
 import { workflows } from '#lib/fixtures/workflows';
 import { registerAllRoutes } from './registry';
@@ -162,13 +163,69 @@ function samples(): Sample[] {
 	const workflowId = workflows[0]?.id ?? 'wf-release-train';
 	const executionId = executions[0]?.id ?? 'exec-7f31c2a9';
 	const loopId = agentLoops[0]?.id ?? 'loop-3c1f8ab2';
+	const sessionId = TREE_PREVIEW_SESSION_ID;
+	// One or more representative reads per registered mock domain, so a shape
+	// regression in any fixture family fails here instead of drifting.
 	return [
 		{ method: 'GET', path: '/api/v1/workflows', query: { limit: 50, offset: 0 } },
 		{ method: 'GET', path: `/api/v1/workflows/${workflowId}` },
+		{ method: 'GET', path: `/api/v1/workflows/${workflowId}/graph` },
+		{ method: 'GET', path: '/api/v1/workflows/drafts', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/agents/drafts', query: { limit: 50, offset: 0 } },
 		{ method: 'GET', path: `/api/v1/executions/${executionId}/hierarchy` },
 		{ method: 'GET', path: `/api/v1/executions/${executionId}/history` },
 		{ method: 'GET', path: `/api/v1/executions/${executionId}/subtree` },
+		{ method: 'GET', path: `/api/v1/executions/${executionId}/graph` },
+		{ method: 'GET', path: `/api/v1/executions/${executionId}/nodes` },
+		{ method: 'GET', path: '/api/v1/unified-executions', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/agent-loops', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/agent-loops/summaries', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: `/api/v1/agent-loops/${loopId}` },
 		{ method: 'GET', path: `/api/v1/agent-loops/${loopId}/conversation`, query: { limit: 50 } },
+		{ method: 'GET', path: `/api/v1/agent-loops/${loopId}/timeline` },
+		{ method: 'GET', path: `/api/v1/agent-loops/${loopId}/variables` },
+		{ method: 'GET', path: '/api/v1/checkpoints', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/agent-checkpoints/stats' },
+		{ method: 'GET', path: '/api/v1/checkpoints/entities' },
+		{ method: 'GET', path: `/api/v1/chat/sessions/${sessionId}` },
+		{ method: 'GET', path: '/api/v1/chat/starters' },
+		{ method: 'GET', path: '/api/v1/directory-policies' },
+		{ method: 'GET', path: '/api/v1/file-checkpoint/changes' },
+		{ method: 'GET', path: '/api/v1/file-checkpoint/approvals/pending' },
+		{ method: 'GET', path: '/api/v1/file-checkpoint/partitions' },
+		{ method: 'GET', path: '/api/v1/fs/tree' },
+		{ method: 'GET', path: '/api/v1/fs/list', query: { path: '' } },
+		{ method: 'GET', path: '/api/v1/git/status' },
+		{ method: 'GET', path: '/api/v1/git/branches' },
+		{ method: 'GET', path: '/api/v1/git/commits', query: { limit: 20 } },
+		{ method: 'GET', path: '/api/v1/git/worktrees' },
+		{ method: 'GET', path: '/api/v1/events', query: { limit: 50 } },
+		{ method: 'GET', path: '/api/v1/dependencies/audit' },
+		{ method: 'GET', path: '/api/v1/storage/stats' },
+		{ method: 'GET', path: '/api/v1/analysis/stats' },
+		{ method: 'GET', path: '/api/v1/system/integrations' },
+		{ method: 'GET', path: '/health' },
+		{ method: 'GET', path: '/api/v1/info' },
+		{ method: 'GET', path: '/api/v1/preferences' },
+		{ method: 'GET', path: '/api/v1/pty' },
+		{ method: 'GET', path: '/api/v1/rag/stats' },
+		{ method: 'GET', path: '/api/v1/rag/sources' },
+		{ method: 'GET', path: '/api/v1/rag/diagnose' },
+		{ method: 'GET', path: '/api/v1/llm/profiles' },
+		{ method: 'GET', path: '/api/v1/llm/providers' },
+		{ method: 'GET', path: '/api/v1/tools', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/scripts', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/skills' },
+		{ method: 'GET', path: '/api/v1/llm/auth' },
+		{ method: 'GET', path: '/api/v1/system/tasks' },
+		{ method: 'GET', path: '/api/v1/server/status' },
+		{ method: 'GET', path: '/api/v1/system/retention' },
+		{ method: 'GET', path: '/api/v1/system/backends' },
+		{ method: 'GET', path: '/api/v1/templates/library', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/templates/node', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/templates/trigger', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/trigger-executions', query: { limit: 50, offset: 0 } },
+		{ method: 'GET', path: '/api/v1/trigger-executions/stats' },
 	];
 }
 

@@ -54,63 +54,22 @@ function isFrame(value: unknown): value is PresenceFrame {
 
 /**
  * Same-origin presence over BroadcastChannel: every open tab of one
- * definition broadcasts its cursor and renders the others. No server
- * transport exists yet (the WS protocol defers presence), so this stays
- * tab-local; swapping the channel for a socket later keeps the canvas
- * `presence` prop unchanged.
+ * definition broadcasts its cursor and renders the others. The WS protocol
+ * defers presence, so this stays tab-local; if a server transport appears
+ * later it should keep the canvas `presence` prop unchanged.
  *
  * The channel is keyed by the definition kind as well as its id, so two
  * different kinds of definition never share a canvas.
- *
- * Future WS presence keeps this external interface (`join`/`move`/`leave`
- * plus `peers`): `setTransport` swaps the tab-local broadcast for a
- * server socket once the backend publishes presence frames with
- * join/move/leave plus TTL cleanup.
  */
-
-export interface PresenceTransport {
-	post(frame: PresenceFrame): void;
-	close(): void;
-}
-
-class BroadcastTransport implements PresenceTransport {
-	private channel: BroadcastChannel;
-
-	constructor(channel: BroadcastChannel) {
-		this.channel = channel;
-	}
-
-	post(frame: PresenceFrame): void {
-		this.channel.postMessage(frame);
-	}
-
-	close(): void {
-		try {
-			this.channel.close();
-		} catch {
-			// Closing an already-closed channel is harmless.
-		}
-	}
-}
 export class PresenceStore {
 	peers = $state<PresenceCursor[]>([]);
 
 	private channel: BroadcastChannel | null = null;
-	private transport: PresenceTransport | null = null;
 	private frames: Record<string, PresenceFrame> = {};
 	private clientId = '';
 	private displayName = '';
 	private lastSent = 0;
 	private timer: ReturnType<typeof setInterval> | null = null;
-
-	/**
-	 * Swap the tab-local broadcast for a future server socket. Until WS
-	 * presence frames exist this is unused; it only proves the store never
-	 * depends on BroadcastChannel specifics.
-	 */
-	setTransport(transport: PresenceTransport | null): void {
-		this.transport = transport;
-	}
 
 	join(kind: DefinitionKind, definitionId: string, name = 'this browser'): void {
 		if (!browser) return;
@@ -123,7 +82,6 @@ export class PresenceStore {
 		} catch {
 			return;
 		}
-		if (!this.transport) this.transport = new BroadcastTransport(channel);
 		this.channel = channel;
 		this.channel.onmessage = (event: MessageEvent) => {
 			if (!isFrame(event.data)) return;
@@ -138,12 +96,12 @@ export class PresenceStore {
 	}
 
 	move(x: number, y: number): void {
-		if ((!this.channel && !this.transport) || !this.clientId) return;
+		if (!this.channel || !this.clientId) return;
 		const now = Date.now();
 		if (now - this.lastSent < SEND_GAP_MS) return;
 		this.lastSent = now;
 		try {
-			this.transport?.post({
+			this.channel.postMessage({
 				clientId: this.clientId,
 				name: this.displayName,
 				color: colorForClient(this.clientId),
@@ -162,11 +120,10 @@ export class PresenceStore {
 			this.timer = null;
 		}
 		try {
-			this.transport?.close();
+			this.channel?.close();
 		} catch {
 			// Closing an already-closed channel is harmless.
 		}
-		this.transport = null;
 		this.channel = null;
 		this.frames = {};
 		this.clientId = '';

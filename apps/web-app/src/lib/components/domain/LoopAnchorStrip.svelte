@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { describeAnchorPosition } from '#lib/chat/anchors';
-	import type { LoopAnchorStore } from '#lib/domain/loop-anchors.svelte';
+	import type { LoopAnchorStore } from '#lib/stores/loop-anchors.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {

@@ -1,5 +1,6 @@
 /** View models consumed by components. Populated from the backend API. */
 
+import type { MessageKey } from '#lib/i18n';
 import type { DisplayKind } from '#lib/utils/tool-output';
 
 export interface KeyValue {
@@ -757,7 +758,10 @@ export interface Diagnostic {
 export type MetricTone = 'success' | 'danger' | 'warning' | 'info' | 'running' | 'neutral';
 
 export interface Metric {
+	/** Pre-rendered label for server-driven rows; `labelKey` wins when set. */
 	label: string;
+	/** Translation key for client-composed metrics, resolved by the renderer. */
+	labelKey?: MessageKey;
 	value: string;
 	delta?: string;
 	tone?: MetricTone;

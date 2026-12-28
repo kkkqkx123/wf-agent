@@ -23,6 +23,7 @@
 	import AuthProvidersPanel from '#lib/components/domain/resources/AuthProvidersPanel.svelte';
 	import type { ModelProfile, Provider, Script, Skill, Tool } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { SectionLoader } from '#lib/stores/section-loader.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { message, t } from '#lib/i18n';
 	import { onMount } from 'svelte';
@@ -56,19 +57,10 @@
 	let authDialogOpen = $state(false);
 	let activeAuthProvider = $state<AuthProviderStatus | null>(null);
 
-	let tabError = $state<string | null>(null);
-	let tabLoading = $state(false);
-	/** Background refetch keeps the current tab mounted; only the first load shows the skeleton. */
-	let refreshing = $state(false);
+	const segments = new SectionLoader();
 
 	let toolEnabled = $state<Record<string, boolean>>({});
 	let skillEnabled = $state<Record<string, boolean>>({});
-
-	/** Segment sources already pulled, so a tab loads once. */
-	let seenModels = $state(false);
-	let seenTools = $state(false);
-	let seenScripts = $state(false);
-	let seenSkills = $state(false);
 
 	let toolDialogOpen = $state(false);
 	let activeTool = $state<Tool | null>(null);
@@ -84,92 +76,62 @@
 		void loadTab(tab);
 	});
 
+	/** The models tab and the probe target picker share one section so the
+	 * probe console never leaves the models tab half-loaded. */
+	async function loadModels(): Promise<void> {
+		const [profiles, providerList, authList] = await Promise.all([
+			listModelProfiles(),
+			listProviders().catch(() => [] as Provider[]),
+			listAuthProviders().catch(() => [] as AuthProviderStatus[]),
+		]);
+		modelProfiles = profiles;
+		providers = providerList;
+		authProviders = authList;
+	}
+
+	async function loadSection(current: string): Promise<void> {
+		if (current === 'models') {
+			await loadModels();
+		} else if (current === 'tools') {
+			const toolPage = await listTools({ limit: 200 });
+			tools = toolPage.items;
+			toolEnabled = Object.fromEntries(tools.map((tool) => [tool.id, tool.enabled]));
+		} else if (current === 'scripts') {
+			const scriptPage = await listScripts({ limit: 200 });
+			scripts = scriptPage.items;
+		} else {
+			skills = await listSkills();
+			skillEnabled = Object.fromEntries(skills.map((skill) => [skill.id, skill.enabled]));
+		}
+	}
+
+	function hasRows(current: string): boolean {
+		if (current === 'models') return modelProfiles.length > 0 || providers.length > 0;
+		if (current === 'tools') return tools.length > 0;
+		if (current === 'scripts') return scripts.length > 0;
+		return skills.length > 0;
+	}
+
 	async function loadTab(current: string): Promise<void> {
 		// The console fetches nothing up front: every request in it is
 		// operator-triggered, so switching tabs must not show a skeleton. It
 		// still needs the profile list for its target picker.
 		if (current === 'probe') {
-			if (!seenModels) {
-				seenModels = true;
-				try {
-					modelProfiles = await listModelProfiles();
-				} catch {
-					seenModels = false;
-				}
-			}
+			await segments.loadOnce('models', loadModels);
 			return;
 		}
-		const pending =
-			current === 'models'
-				? !seenModels
-				: current === 'tools'
-					? !seenTools
-					: current === 'scripts'
-						? !seenScripts
-						: !seenSkills;
-		if (!pending) return;
 		// Manual refreshes keep old rows on screen while the refetch runs.
-		const background =
-			current === 'models'
-				? modelProfiles.length > 0 || providers.length > 0
-				: current === 'tools'
-					? tools.length > 0
-					: current === 'scripts'
-						? scripts.length > 0
-						: skills.length > 0;
-		if (background) {
-			refreshing = true;
-		} else {
-			tabLoading = true;
-			tabError = null;
-		}
-		try {
-			if (current === 'models' && !seenModels) {
-				seenModels = true;
-				const [profiles, providerList, authList] = await Promise.all([
-					listModelProfiles(),
-					listProviders().catch(() => [] as Provider[]),
-					listAuthProviders().catch(() => [] as AuthProviderStatus[]),
-				]);
-				modelProfiles = profiles;
-				providers = providerList;
-				authProviders = authList;
-			} else if (current === 'tools' && !seenTools) {
-				seenTools = true;
-				const toolPage = await listTools({ limit: 200 });
-				tools = toolPage.items;
-				toolEnabled = Object.fromEntries(tools.map((tool) => [tool.id, tool.enabled]));
-			} else if (current === 'scripts' && !seenScripts) {
-				seenScripts = true;
-				const scriptPage = await listScripts({ limit: 200 });
-				scripts = scriptPage.items;
-			} else if (current === 'skills' && !seenSkills) {
-				seenSkills = true;
-				skills = await listSkills();
-				skillEnabled = Object.fromEntries(skills.map((skill) => [skill.id, skill.enabled]));
-			}
-		} catch (e) {
-			const message = e instanceof Error ? e.message : t('page.resources.loadFailed');
-			if (background) {
-				toasts.error(t('page.resources.loadFailed'), message);
-			} else {
-				tabError = message;
-			}
-			if (current === 'models') seenModels = false;
-			if (current === 'tools') seenTools = false;
-			if (current === 'scripts') seenScripts = false;
-			if (current === 'skills') seenSkills = false;
-		} finally {
-			tabLoading = false;
-			refreshing = false;
+		const background = hasRows(current);
+		const result = await segments.loadOnce(current, () => loadSection(current), {
+			background,
+		});
+		if (!result.ok && background && result.error) {
+			toasts.error(t('page.resources.loadFailed'), result.error);
 		}
 	}
 
 	async function reload(): Promise<void> {
-		seenModels = false;
-		seenTools = false;
-		seenScripts = false;
-		seenSkills = false;
+		segments.invalidate();
 		await loadTab(tab);
 	}
 
@@ -248,7 +210,7 @@
 <PageShell
 	title={t('page.resources.title')}
 	contentId="resources-panel"
-	{refreshing}
+	refreshing={segments.refreshing}
 	onrefresh={() => void reload()}
 >
 	{#snippet tabs(panelId: string)}
@@ -256,8 +218,8 @@
 	{/snippet}
 
 	<PageState
-		loading={tabLoading}
-		error={tabError}
+		loading={segments.loading}
+		error={segments.error}
 		errorTitle={t('page.resources.loadFailed')}
 		skeleton={tab === 'scripts' ? 'table' : 'cards'}
 		onretry={() => void loadTab(tab)}

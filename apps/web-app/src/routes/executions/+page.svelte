@@ -25,16 +25,26 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { getUnifiedExecutionStats, listUnifiedExecutions } from '#lib/services/executions';
 	import { rerunWorkflowRun } from '#lib/services/run';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import SessionInspector from '#lib/components/domain/SessionInspector.svelte';
-	import type { Execution, Metric } from '#lib/types/models';
+	import type { Execution } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { formatDateTime } from '#lib/utils/format';
 	import { t } from '#lib/i18n';
-	import { watchListInvalidation } from '#lib/services/list-invalidation';
-	import type { StreamState } from '#lib/api/sse';
+	import {
+		EXECUTIONS_PAGE,
+		ExecutionListController,
+	} from '#lib/executions/execution-list.svelte';
+	import {
+		buildListFilters,
+		engineFrom,
+		rangeFrom,
+		shapeFrom,
+		type EngineFilter,
+		type RangeFilter,
+		type ShapeFilter,
+	} from '#lib/executions/execution-filters';
 
 	/** Wire values of the backend execution status enum; the list endpoint
 	 * matches them with exact equality, so aliasing them would filter to
@@ -52,30 +62,15 @@
 
 	const initial = parseListParams(page.url as unknown as URL);
 
-	function engineFrom(value: string | undefined): 'all' | 'workflow' | 'agent' | 'chat' {
-		return value === 'workflow' || value === 'agent' || value === 'chat' ? value : 'all';
-	}
-
-	function shapeFrom(value: string | undefined): 'all' | 'linear' | 'tree' {
-		return value === 'linear' || value === 'tree' ? value : 'all';
-	}
-
-	function rangeFrom(value: string | undefined): 'all' | 'today' | 'last7' | 'last30' {
-		return value === 'today' || value === 'last7' || value === 'last30' ? value : 'all';
-	}
-
 	let query = $state(initial.q ?? '');
 	let status = $state(
 		STATUS_OPTIONS.some((option) => option.value === initial.status) ? (initial.status ?? '') : '',
 	);
-	let engine = $state<'all' | 'workflow' | 'agent' | 'chat'>(engineFrom(initial.engine));
-	/** Chat-only narrowing; tree sessions are chat executions with a shape. */
-	let shape = $state<'all' | 'linear' | 'tree'>(shapeFrom(initial.shape));
+	let engine = $state<EngineFilter>(engineFrom(initial.engine));
+	let shape = $state<ShapeFilter>(shapeFrom(initial.shape));
 	let versionFilter = $state(initial.version ?? '');
-	let timeRange = $state<'all' | 'today' | 'last7' | 'last30'>(rangeFrom(initial.range));
+	let timeRange = $state<RangeFilter>(rangeFrom(initial.range));
 	let lineage = $state<'all' | 'root' | 'child'>('all');
-	let autoInsert = $state(false);
-	let insertedIds = $state<Set<string>>(new Set());
 	let view = $state<'list' | 'table'>('list');
 	// Deep links restore the selection; otherwise nothing is selected
 	// until the user picks a row. The effect below writes the selection
@@ -88,81 +83,32 @@
 	let compareId = $state<string | null>(null);
 	let compareDetail = $state<Execution | null>(null);
 	let rerunningId = $state<string | null>(null);
-	let allExecutions = $state<{ items: Execution[]; hasMore: boolean }>({
-		items: [],
-		hasMore: false,
-	});
-	let nextCursor = $state<string | null>(null);
 	let detail = $state<Execution | null>(null);
-	let overviewMetrics = $state<Metric[]>([]);
-	let loading = $state(true);
-	/** Background refetch keeps the list mounted; only the first load shows skeletons. */
-	let refreshing = $state(false);
-	let loadingMore = $state(false);
-	let error = $state<string | null>(null);
-	let hasUpdates = $state(false);
-	let listLiveState = $state<StreamState>('closed');
-	let stopListLive: (() => void) | null = null;
 
-	const EXECUTIONS_PAGE = 200;
-
-	/** Server-side filters shared by the first page, load-more and inserts. */
-	function listFilters(): {
-		status?: string;
-		executionType?: string;
-		sessionShape?: string;
-		startedFrom?: number;
-	} {
-		return {
-			status: status || undefined,
-			executionType: shape !== 'all' ? 'chat' : engine === 'all' ? undefined : engine,
-			sessionShape: shape === 'all' ? undefined : shape,
-			startedFrom: rangeStart(timeRange),
-		};
-	}
-
-	function rangeStart(range: 'all' | 'today' | 'last7' | 'last30'): number | undefined {
-		if (range === 'all') return undefined;
-		const dayMs = 24 * 60 * 60 * 1000;
-		const days = range === 'today' ? 1 : range === 'last7' ? 7 : 30;
-		return Date.now() - days * dayMs;
-	}
+	const list = new ExecutionListController({
+		filters: () => buildListFilters({ status, engine, shape, timeRange }),
+		// No auto-select: the inspector only opens for an explicit pick or a
+		// deep link. Drop a stale selection instead of inventing a new one so
+		// filtering never jumps the detail.
+		onReloaded: (ids) => {
+			if (selectedId !== null && !ids.has(selectedId)) {
+				selectedId = null;
+			}
+		},
+	});
 
 	onMount(() => {
-		void reload();
-		stopListLive = watchListInvalidation({
-			onDirty: () => {
-				if (loading || refreshing || loadingMore) {
-					hasUpdates = true;
-					return;
-				}
-				if (typeof document !== 'undefined' && document.hidden) {
-					hasUpdates = true;
-					return;
-				}
-				if (autoInsert) {
-					void insertLatest();
-					return;
-				}
-				// Background activity waits for user confirmation so the
-				// list, selection and focus stay put until Refresh.
-				hasUpdates = true;
-			},
-			onState: (state) => {
-				listLiveState = state;
-			},
-		});
+		list.start();
 	});
 
 	onDestroy(() => {
-		stopListLive?.();
-		stopListLive = null;
+		list.stop();
 	});
 
 	async function reload(): Promise<void> {
 		// Background refreshes keep the rendered list and focus in place;
 		// only the very first load swaps in skeletons.
-		const background = allExecutions.items.length > 0;
+		const background = list.items.length > 0;
 		const active =
 			typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null);
 		const takeFocusBack =
@@ -170,86 +116,8 @@
 			(active == null ||
 				active === document.body ||
 				active.closest?.('[data-execution-id]') != null);
-		if (background) {
-			refreshing = true;
-		} else {
-			loading = true;
-			error = null;
-		}
-		hasUpdates = false;
-		try {
-			// Unified execution view only: the old workflow-view list is frozen
-			// and draining, so every engine filter goes through one endpoint.
-			const [page, metrics] = await Promise.all([
-				listUnifiedExecutions({ limit: EXECUTIONS_PAGE, ...listFilters() }),
-				getUnifiedExecutionStats(),
-			]);
-			allExecutions = { items: page.items, hasMore: page.hasMore };
-			nextCursor = 'nextCursor' in page ? page.nextCursor : null;
-			overviewMetrics = metrics;
-			// No auto-select: the inspector only opens for an explicit
-			// pick or a deep link. Drop a stale selection instead of
-			// inventing a new one so filtering never jumps the detail.
-			if (selectedId !== null) {
-				const ids = new Set(page.items.map((item) => item.id));
-				if (!ids.has(selectedId)) {
-					selectedId = null;
-				}
-			}
-		} catch (e) {
-			const message = e instanceof Error ? e.message : String(e);
-			if (background) {
-				toasts.error(t('page.executions.loadFailed'), message);
-			} else {
-				error = message;
-			}
-		} finally {
-			loading = false;
-			refreshing = false;
-			if (takeFocusBack) queueMicrotask(() => focusSelectedCard(selectedId));
-		}
-	}
-
-	async function loadMore(): Promise<void> {
-		if (loadingMore || !allExecutions.hasMore) return;
-		loadingMore = true;
-		try {
-			const page = await listUnifiedExecutions({
-				limit: EXECUTIONS_PAGE,
-				cursor: nextCursor ?? undefined,
-				...listFilters(),
-			});
-			nextCursor = 'nextCursor' in page ? page.nextCursor : null;
-			allExecutions = {
-				items: [...allExecutions.items, ...page.items],
-				hasMore: page.hasMore,
-			};
-		} catch (e) {
-			console.error('Failed to load more executions:', e);
-			toasts.error(t('page.executions.moreUnavailable'));
-		} finally {
-			loadingMore = false;
-		}
-	}
-
-	/** Optional incremental insert: prepend only unseen rows with a flash. */
-	async function insertLatest(): Promise<void> {
-		try {
-			const page = await listUnifiedExecutions({ limit: 50, ...listFilters() });
-			const known = new Set(allExecutions.items.map((item) => item.id));
-			const fresh = page.items.filter((item) => !known.has(item.id));
-			if (fresh.length === 0) return;
-			allExecutions = {
-				items: [...fresh, ...allExecutions.items],
-				hasMore: allExecutions.hasMore,
-			};
-			insertedIds = new Set(fresh.map((item) => item.id));
-			setTimeout(() => {
-				insertedIds = new Set();
-			}, 3000);
-		} catch {
-			hasUpdates = true;
-		}
+		await list.reload();
+		if (takeFocusBack) queueMicrotask(() => focusSelectedCard(selectedId));
 	}
 
 	$effect(() => {
@@ -260,7 +128,7 @@
 		}
 		// Agent and chat runs render through the session inspector, which
 		// loads its own data; only workflow runs use the unified inspector.
-		const row = allExecutions.items.find((item) => item.id === id) ?? null;
+		const row = list.items.find((item) => item.id === id) ?? null;
 		if (!row || row.kind === 'agent' || row.kind === 'chat') {
 			detail = null;
 			return;
@@ -280,7 +148,7 @@
 		}
 		// The compare view is the workflow run inspector; non-workflow
 		// candidates never enter it.
-		const row = allExecutions.items.find((item) => item.id === id) ?? null;
+		const row = list.items.find((item) => item.id === id) ?? null;
 		if (!row || row.kind === 'agent' || row.kind === 'chat') {
 			compareDetail = null;
 			return;
@@ -293,7 +161,7 @@
 	// has no dedicated fields for them yet. Status, engine, chat shape and the
 	// time range are pushed to the server by `listFilters`.
 	const filtered = $derived(
-		allExecutions.items.filter((execution) => {
+		list.items.filter((execution) => {
 			const needle = query.trim().toLowerCase();
 			const matchesQuery =
 				!needle ||
@@ -513,7 +381,11 @@
 	secondaryOpen={compareMode && compareId !== null}
 	class="h-full"
 >
-	<PageShell title={t('page.executions.title')} {refreshing} onrefresh={() => void reload()}>
+	<PageShell
+		title={t('page.executions.title')}
+		refreshing={list.refreshing}
+		onrefresh={() => void reload()}
+	>
 		{#snippet actions()}
 			<Button
 				variant="outline"
@@ -537,14 +409,14 @@
 			</Button>
 		{/snippet}
 
-		{#if hasUpdates}
+		{#if list.hasUpdates}
 			<div class="mb-3 flex items-center justify-between gap-2 surface px-3 py-2">
 				<span class="text-caption text-muted-foreground">
 					{t('page.executions.newActivity')}
-					{listLiveState === 'reconnecting' ? ` (${t('page.executions.reconnecting')})` : ''}
+					{list.liveState === 'reconnecting' ? ` (${t('page.executions.reconnecting')})` : ''}
 				</span>
 				<span class="flex items-center gap-2">
-					<Checkbox bind:checked={autoInsert} label={t('page.executions.autoInsert')} />
+					<Checkbox bind:checked={list.autoInsert} label={t('page.executions.autoInsert')} />
 					<Button size="sm" variant="outline" onclick={() => void reload()}
 						>{t('common.refresh')}</Button
 					>
@@ -563,7 +435,7 @@
 				/>
 			</div>
 		{/if}
-		<MetricGrid metrics={overviewMetrics} class="mb-3" />
+		<MetricGrid metrics={list.metrics} class="mb-3" />
 
 		<FilterBar
 			bind:query
@@ -646,7 +518,7 @@
 						: t('page.executions.shownSummary', { count: filtered.length })}
 				</span>
 				<Checkbox
-					bind:checked={autoInsert}
+					bind:checked={list.autoInsert}
 					label={t('page.executions.autoInsert')}
 					title={t('page.executions.autoInsertTitle')}
 				/>
@@ -681,8 +553,8 @@
 		{/if}
 
 		<PageState
-			{loading}
-			{error}
+			loading={list.loading}
+			error={list.error}
 			errorTitle={t('page.executions.loadFailed')}
 			empty={filtered.length === 0}
 			emptyIcon="activity"
@@ -698,14 +570,14 @@
 						<ExecutionCard
 							{execution}
 							selected={selectedId === execution.id}
-							class={insertedIds.has(execution.id) ? 'animate-row-in border-success/50' : ''}
+							class={list.insertedIds.has(execution.id) ? 'animate-row-in border-success/50' : ''}
 							onselect={(item) => (selectedId = item.id)}
 							onopen={openExecution}
 							onrerun={(item) => void rerunExecution(item)}
 							rerunning={rerunningId === execution.id}
 						/>
 					{/each}
-					{#if loadingMore}
+					{#if list.loadingMore}
 						<Skeleton shape="block" height="72px" class="rounded-lg" />
 						<Skeleton shape="block" height="72px" class="rounded-lg" />
 					{/if}
@@ -726,10 +598,10 @@
 
 		<CursorPager
 			shown={filtered.length}
-			hasMore={allExecutions.hasMore}
-			loading={loadingMore}
+			hasMore={list.hasMore}
+			loading={list.loadingMore}
 			pageSize={EXECUTIONS_PAGE}
-			onloadmore={() => void loadMore()}
+			onloadmore={() => void list.loadMore()}
 			class="mt-3 surface"
 		/>
 	</PageShell>

@@ -1,4 +1,4 @@
-import { client } from '#lib/api/client';
+import { client, downloadFile } from '#lib/api/client';
 import { call, extractPage, requireData } from '#lib/api/envelope';
 import type { PageResult } from '#lib/api/envelope';
 import type { components } from '#lib/api/schema';
@@ -309,6 +309,15 @@ export async function getFileContent(
 		truncated: d.truncated,
 		timestamp: d.timestamp,
 	};
+}
+
+/** Download the current bytes of one actor workspace file. The endpoint
+ * streams raw content outside the JSON envelope, so it goes through the
+ * raw download helper rather than the typed client. */
+export async function downloadFileContent(actor: string, path: string): Promise<void> {
+	const name = path.split('/').pop() || 'download';
+	const query = `actor=${encodeURIComponent(actor)}&path=${encodeURIComponent(path)}`;
+	await downloadFile(`/api/v1/file-checkpoint/content?${query}`, name);
 }
 
 export interface FileTreeEntry {

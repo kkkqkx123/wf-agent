@@ -22,6 +22,7 @@
 	import type { Dependency, Diagnostic, EventRecord } from '#lib/types/models';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { CursorPagedList } from '#lib/stores/paged-list.svelte';
+	import { SectionLoader } from '#lib/stores/section-loader.svelte';
 	import { formatDateTime, formatNumber, formatRelativeTime } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { message, t } from '#lib/i18n';
@@ -65,19 +66,12 @@
 
 	let dependencies = $state<Dependency[]>([]);
 	let diagnostics = $state<Diagnostic[]>([]);
-	let segLoading = $state(false);
-	/** Background refetch keeps the list mounted; only the first load shows the skeleton. */
-	let segRefreshing = $state(false);
-	let segError = $state<string | null>(null);
+	const segments = new SectionLoader();
 
-	/** Segment sources already pulled, so a tab loads once. */
-	let seenDeps = $state(false);
-	let seenOps = $state(false);
-
-	const loading = $derived(tab === 'stream' ? eventList.initialLoading : segLoading);
-	const refreshing = $derived(tab === 'stream' ? eventList.refreshing : segRefreshing);
+	const loading = $derived(tab === 'stream' ? eventList.initialLoading : segments.loading);
+	const refreshing = $derived(tab === 'stream' ? eventList.refreshing : segments.refreshing);
 	const loadError = $derived(
-		tab === 'stream' ? (eventList.items.length === 0 ? eventList.error : null) : segError,
+		tab === 'stream' ? (eventList.items.length === 0 ? eventList.error : null) : segments.error,
 	);
 
 	// Load the active segment once per tab switch. `untrack` keeps list state
@@ -97,36 +91,22 @@
 			}
 			return;
 		}
-		const pending = current === 'dependencies' ? !seenDeps : !seenOps;
-		if (!pending) return;
 		// Manual refreshes keep old rows on screen while the refetch runs.
 		const background =
 			current === 'dependencies' ? dependencies.length > 0 : diagnostics.length > 0;
-		if (background) {
-			segRefreshing = true;
-		} else {
-			segLoading = true;
-			segError = null;
-		}
-		try {
-			if (current === 'dependencies') {
-				seenDeps = true;
-				dependencies = await listDependencies();
-			} else {
-				seenOps = true;
-				diagnostics = await getDiagnostics();
-			}
-		} catch (e) {
-			console.error('Failed to load events segment:', e);
-			const message = e instanceof Error ? e.message : t('page.events.requestFailed');
-			if (background) {
-				toasts.error(t('page.events.requestFailed'), message);
-			} else {
-				segError = message;
-			}
-		} finally {
-			segLoading = false;
-			segRefreshing = false;
+		const result = await segments.loadOnce(
+			current,
+			async () => {
+				if (current === 'dependencies') {
+					dependencies = await listDependencies();
+				} else {
+					diagnostics = await getDiagnostics();
+				}
+			},
+			{ background },
+		);
+		if (!result.ok && background && result.error) {
+			toasts.error(t('page.events.requestFailed'), result.error);
 		}
 	}
 
@@ -143,8 +123,7 @@
 	}
 
 	async function reload(): Promise<void> {
-		seenDeps = false;
-		seenOps = false;
+		segments.invalidate();
 		await loadTab(tab);
 	}
 
@@ -211,8 +190,8 @@
 >
 	{#snippet meta()}
 		<span class="flex items-center gap-1.5 text-caption text-muted-foreground">
-			<span class="h-1.5 w-1.5 rounded-full bg-running animate-pulse-dot" aria-hidden="true"></span>
-			{t('page.events.streamSubscribed')}
+			<span class="h-1.5 w-1.5 rounded-full bg-muted-foreground" aria-hidden="true"></span>
+			{t('page.events.manualRefresh')}
 		</span>
 	{/snippet}
 	{#snippet actions()}
@@ -345,22 +324,6 @@
 					</Card>
 				{/each}
 			</div>
-
-			<Card title={t('page.events.runtimeOperations')} class="mt-3">
-				<p class="text-caption text-muted-foreground">
-					{t('page.events.operationsUnavailable')}
-				</p>
-				<ul class="mt-3 grid gap-2 sm:grid-cols-2">
-					{#each [{ icon: 'database' as const, label: t('page.events.storageDiagnostics') }, { icon: 'gauge' as const, label: t('page.events.systemDiagnostics') }, { icon: 'chart' as const, label: t('page.events.metricsSnapshot') }, { icon: 'clock' as const, label: t('page.events.cleanExpired') }] as operation (operation.label)}
-						<li
-							class="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-caption text-muted-foreground"
-						>
-							<Icon name={operation.icon} size="sm" class="shrink-0" />
-							<span>{operation.label}</span>
-						</li>
-					{/each}
-				</ul>
-			</Card>
 		{/if}
 	</PageState>
 </PageShell>

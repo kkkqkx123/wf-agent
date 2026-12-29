@@ -36,7 +36,8 @@ pub use registry::{
     are_prompt_templates_registered, list_fragments_by_category, list_templates_by_category,
     register_all, register_fragment, register_item_skip, register_item_strict, register_template,
     templates_depending_on_fragment, unregister_fragment_checked, unregister_predefined_content,
-    unregister_template, RegisterOptions, ResourceAssemblerActivation, ResourceRegistries,
+    unregister_template, validate_fragment, RegisterOptions, ResourceAssemblerActivation,
+    ResourceKind, ResourceOwners, ResourceRegistries,
 };
 pub use resource_assembler::{
     install_bundle, merge_agent_config, uninstall_bundle, workflow_edge, AgentTemplateBuilder,

@@ -156,8 +156,13 @@ pub(crate) fn install_resources(
             );
         }
     }
-    let summary =
-        wf_resource::resource_assembler::install_bundle(registries, tool_registry, bundle, true);
+    let summary = wf_resource::resource_assembler::install_bundle(
+        registries,
+        tool_registry,
+        bundle,
+        plugin_id,
+        true,
+    );
     for id in &summary.succeeded {
         tracing::debug!("  resource: {}", id);
     }
@@ -175,8 +180,9 @@ pub(crate) fn uninstall_resources(
     registries: &ResourceRegistries,
     tool_registry: &ToolRegistry,
     bundle: &wf_resource::resource_assembler::ResourceBundle,
+    plugin_id: &str,
 ) {
-    wf_resource::resource_assembler::uninstall_bundle(registries, tool_registry, bundle);
+    wf_resource::resource_assembler::uninstall_bundle(registries, tool_registry, bundle, plugin_id);
     for tool in &bundle.tools {
         tool_registry.unregister_stateless_handler(&tool.id);
     }

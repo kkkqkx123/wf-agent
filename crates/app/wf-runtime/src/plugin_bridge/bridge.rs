@@ -86,7 +86,7 @@ impl ContributionBridge for WfPluginBridge {
         hooks::unsync_hooks(plugin_id, manager, &self.hook_registry);
 
         let bundle = resources::collect_bundle(plugin_id, manager);
-        resources::uninstall_resources(&self.registries, &self.tool_registry, &bundle);
+        resources::uninstall_resources(&self.registries, &self.tool_registry, &bundle, plugin_id);
 
         Ok(())
     }

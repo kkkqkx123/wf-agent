@@ -26,7 +26,8 @@ use wf_types::{SystemPromptFragment, Template};
 
 use crate::registry::{
     register_fragment, register_item_skip, register_item_strict, register_template,
-    ResourceRegistries,
+    register_trigger_candidates, unregister_fragment_checked, validate_fragment,
+    validate_prompt_template, ResourceKind, ResourceRegistries,
 };
 use crate::result::Summary;
 
@@ -932,31 +933,56 @@ pub trait ResourceAssembler: Send + Sync {
 ///
 /// Both direct installation (builds without the plugin engine) and the
 /// plugin-engine bridge land bundles through this helper so validation and
-/// skip-existing semantics stay identical. Prompts, fragments, and triggers
-/// go through their validated registration helpers; the remaining kinds
-/// have no extra validation and use strict/skip item registration.
+/// ownership semantics stay identical. Every inserted item records `owner`,
+/// so teardown can remove exactly what this install created; items already
+/// present under `skip_if_exists` are left untouched and keep their previous
+/// owner.
 ///
-/// The two modes differ per kind: `skip_if_exists` keeps the first
-/// registration for every kind. Without it, prompts atomically upsert
-/// (an updated bundle updates the live template, matching the "install
-/// the bundle" intent), while the remaining kinds keep strict
-/// duplicate failures.
+/// In strict mode (`skip_if_exists` false) the call is transactional: a
+/// preflight pass detects every duplicate and validation error before anything
+/// is written, and the whole bundle is rejected if any item conflicts, so a
+/// failed strict install never leaves a half-installed bundle. Prompt
+/// templates keep their update (upsert) semantics; an existing prompt id is
+/// validated and updated rather than rejected as a duplicate.
 pub fn install_bundle(
     registries: &ResourceRegistries,
     tool_registry: &ToolRegistry,
     bundle: &ResourceBundle,
+    owner: &str,
     skip_if_exists: bool,
 ) -> Summary {
+    // Phase 1: strict preflight. Inspect every kind without mutating any
+    // registry so a strict install is all-or-nothing.
+    if !skip_if_exists {
+        let preflight = preflight_strict_install(registries, tool_registry, bundle);
+        if !preflight.is_ok() {
+            return preflight;
+        }
+    }
+
+    // Phase 2: apply. Successful insertions record `owner`; skip-existing
+    // hits stay silent and keep whatever owner was already recorded.
     let mut total = Summary::new();
 
     for wf in &bundle.workflows {
         let key = wf.id.clone();
-        total.merge(if skip_if_exists {
-            register_item_skip(&registries.workflows, key, wf.clone())
+        if skip_if_exists && registries.workflows.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = if skip_if_exists {
+            register_item_skip(&registries.workflows, key.clone(), wf.clone())
         } else {
-            register_item_strict(&registries.workflows, key, wf.clone())
-        });
+            register_item_strict(&registries.workflows, key.clone(), wf.clone())
+        };
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::Workflow, key.clone(), owner);
+        }
+        total.merge(result);
     }
+
     for tool in &bundle.tools {
         let key = tool.id.clone();
         if skip_if_exists && tool_registry.has(&key) {
@@ -964,105 +990,337 @@ pub fn install_bundle(
             continue;
         }
         tool_registry.register_tool(tool.clone());
+        registries.owners.set(ResourceKind::Tool, key.clone(), owner);
         total.merge(Summary::ok(&key));
     }
-    total.merge(crate::registry::register_trigger_candidates(
-        registries,
-        bundle.triggers.clone(),
-        skip_if_exists,
-    ));
+
+    // Triggers: filter skip-existing here so only newly inserted names get
+    // this owner; the candidate helper keeps scope validation identical.
+    let mut triggers_to_apply: Vec<TriggerTemplate> = Vec::new();
+    for trigger in &bundle.triggers {
+        if skip_if_exists && registries.trigger_templates.has(&trigger.name) {
+            total.merge(Summary::ok(&trigger.name));
+            continue;
+        }
+        triggers_to_apply.push(trigger.clone());
+    }
+    let trigger_summary = register_trigger_candidates(registries, triggers_to_apply, skip_if_exists);
+    for name in &trigger_summary.succeeded {
+        registries
+            .owners
+            .set(ResourceKind::Trigger, name.clone(), owner);
+    }
+    total.merge(trigger_summary);
+
     for prompt in &bundle.prompts {
         let key = prompt.id.clone();
-        total.merge(if skip_if_exists {
+        if skip_if_exists && registries.templates.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = if skip_if_exists {
             register_template(registries, prompt.clone(), true)
         } else {
             match registries.upsert_prompt_template(prompt.clone()) {
-                Ok(()) => Summary::ok(key),
-                Err(error) => Summary::err(key, error),
+                Ok(()) => Summary::ok(&key),
+                Err(error) => Summary::err(&key, error),
             }
-        });
+        };
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::Prompt, key.clone(), owner);
+        }
+        total.merge(result);
     }
+
     for fragment in &bundle.fragments {
-        total.merge(register_fragment(
-            registries,
-            fragment.clone(),
-            skip_if_exists,
-        ));
+        let key = fragment.id.clone();
+        if skip_if_exists && registries.fragments.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = register_fragment(registries, fragment.clone(), skip_if_exists);
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::Fragment, key.clone(), owner);
+        }
+        total.merge(result);
     }
+
     for description in &bundle.tool_descriptions {
         let key = description.id.clone();
-        total.merge(if skip_if_exists {
-            register_item_skip(&registries.tool_descriptions, key, description.clone())
+        if skip_if_exists && registries.tool_descriptions.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = if skip_if_exists {
+            register_item_skip(&registries.tool_descriptions, key.clone(), description.clone())
         } else {
-            register_item_strict(&registries.tool_descriptions, key, description.clone())
-        });
+            register_item_strict(&registries.tool_descriptions, key.clone(), description.clone())
+        };
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::ToolDescription, key.clone(), owner);
+        }
+        total.merge(result);
     }
+
     for node_tmpl in &bundle.node_templates {
         let key = node_tmpl.id.clone();
-        total.merge(if skip_if_exists {
-            register_item_skip(&registries.node_templates, key, node_tmpl.clone())
+        if skip_if_exists && registries.node_templates.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = if skip_if_exists {
+            register_item_skip(&registries.node_templates, key.clone(), node_tmpl.clone())
         } else {
-            register_item_strict(&registries.node_templates, key, node_tmpl.clone())
-        });
+            register_item_strict(&registries.node_templates, key.clone(), node_tmpl.clone())
+        };
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::NodeTemplate, key.clone(), owner);
+        }
+        total.merge(result);
     }
+
     for agent_tmpl in &bundle.agent_templates {
         let key = agent_tmpl.id.clone();
-        total.merge(if skip_if_exists {
-            register_item_skip(&registries.agent_templates, key, agent_tmpl.clone())
+        if skip_if_exists && registries.agent_templates.has(&key) {
+            total.merge(Summary::ok(&key));
+            continue;
+        }
+        let result = if skip_if_exists {
+            register_item_skip(&registries.agent_templates, key.clone(), agent_tmpl.clone())
         } else {
-            register_item_strict(&registries.agent_templates, key, agent_tmpl.clone())
-        });
+            register_item_strict(&registries.agent_templates, key.clone(), agent_tmpl.clone())
+        };
+        if result.is_ok() {
+            registries
+                .owners
+                .set(ResourceKind::AgentTemplate, key.clone(), owner);
+        }
+        total.merge(result);
     }
 
     total
 }
 
-/// Symmetric teardown of `install_bundle` through the controlled
-/// `ResourceRegistries` removal entry points.
-pub fn uninstall_bundle(
+/// Strict-mode preflight for `install_bundle`: collect every duplicate and
+/// validation error without mutating any registry. Prompt templates are
+/// validated but never treated as duplicates (they upsert).
+fn preflight_strict_install(
     registries: &ResourceRegistries,
     tool_registry: &ToolRegistry,
     bundle: &ResourceBundle,
 ) -> Summary {
+    let mut preflight = Summary::new();
+
+    for wf in &bundle.workflows {
+        if registries.workflows.has(&wf.id) {
+            preflight.merge(Summary::err(&wf.id, "workflow already registered"));
+        }
+    }
+    for tool in &bundle.tools {
+        if tool_registry.has(&tool.id) {
+            preflight.merge(Summary::err(&tool.id, "tool already registered"));
+        }
+    }
+    for fragment in &bundle.fragments {
+        if let Err(error) = validate_fragment(fragment) {
+            preflight.merge(Summary::err(&fragment.id, error));
+        } else if registries.fragments.has(&fragment.id) {
+            preflight.merge(Summary::err(&fragment.id, "fragment already registered"));
+        }
+    }
+    for prompt in &bundle.prompts {
+        if let Err(error) = validate_prompt_template(registries, prompt) {
+            preflight.merge(Summary::err(&prompt.id, error));
+        }
+    }
+    for description in &bundle.tool_descriptions {
+        if registries.tool_descriptions.has(&description.id) {
+            preflight.merge(Summary::err(
+                &description.id,
+                "tool description already registered",
+            ));
+        }
+    }
+    for node_tmpl in &bundle.node_templates {
+        if registries.node_templates.has(&node_tmpl.id) {
+            preflight.merge(Summary::err(
+                &node_tmpl.id,
+                "node template already registered",
+            ));
+        }
+    }
+    for agent_tmpl in &bundle.agent_templates {
+        if registries.agent_templates.has(&agent_tmpl.id) {
+            preflight.merge(Summary::err(
+                &agent_tmpl.id,
+                "agent template already registered",
+            ));
+        }
+    }
+
+    let mut valid_triggers: Vec<TriggerTemplate> = Vec::new();
+    for trigger in &bundle.triggers {
+        match wf_config::processor::trigger::validate_trigger_template(trigger) {
+            Ok(()) => {
+                if registries.trigger_templates.has(&trigger.name) {
+                    preflight.merge(Summary::err(&trigger.name, "trigger already registered"));
+                } else {
+                    valid_triggers.push(trigger.clone());
+                }
+            }
+            Err(error) => preflight.merge(Summary::err(&trigger.name, error.to_string())),
+        }
+    }
+    if !valid_triggers.is_empty() {
+        let existing: Vec<TriggerTemplate> = registries
+            .trigger_templates
+            .list()
+            .iter()
+            .filter_map(|key| {
+                registries
+                    .trigger_templates
+                    .get(key)
+                    .map(|t| t.as_ref().clone())
+            })
+            .collect();
+        for report in
+            wf_config::processor::trigger::check_trigger_scopes(&existing, &valid_triggers)
+        {
+            for name in &report.incoming_names {
+                preflight.merge(Summary::err(name, report.message.clone()));
+            }
+        }
+    }
+
+    preflight
+}
+
+/// Symmetric teardown of `install_bundle`, restricted to the given `owner`.
+///
+/// Only items recorded under `owner` are removed, so uninstalling one bundle
+/// can never delete a same-id resource installed by another bundle, plugin, or
+/// the predefined set. Fragment removal reuses the reference-checked path so a
+/// template that still references the fragment blocks teardown instead of
+/// being left dangling.
+pub fn uninstall_bundle(
+    registries: &ResourceRegistries,
+    tool_registry: &ToolRegistry,
+    bundle: &ResourceBundle,
+    owner: &str,
+) -> Summary {
     let mut total = Summary::new();
 
     for wf in &bundle.workflows {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::Workflow, &wf.id, owner)
+        {
+            continue;
+        }
         if registries.remove_workflow_template(&wf.id) {
+            registries.owners.remove(ResourceKind::Workflow, &wf.id);
             total.merge(Summary::ok(&wf.id));
         }
     }
     for tool in &bundle.tools {
+        if !registries.owners.is_owned_by(ResourceKind::Tool, &tool.id, owner) {
+            continue;
+        }
         if tool_registry.remove_tool(&tool.id).is_some() {
+            registries.owners.remove(ResourceKind::Tool, &tool.id);
             total.merge(Summary::ok(&tool.id));
         }
     }
     for trigger in &bundle.triggers {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::Trigger, &trigger.name, owner)
+        {
+            continue;
+        }
         if registries.remove_trigger_template(&trigger.name) {
+            registries
+                .owners
+                .remove(ResourceKind::Trigger, &trigger.name);
             total.merge(Summary::ok(&trigger.name));
         }
     }
     for prompt in &bundle.prompts {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::Prompt, &prompt.id, owner)
+        {
+            continue;
+        }
         if registries.remove_prompt_template(&prompt.id) {
+            registries.owners.remove(ResourceKind::Prompt, &prompt.id);
             total.merge(Summary::ok(&prompt.id));
         }
     }
     for fragment in &bundle.fragments {
-        if registries.remove_fragment(&fragment.id) {
-            total.merge(Summary::ok(&fragment.id));
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::Fragment, &fragment.id, owner)
+        {
+            continue;
+        }
+        match unregister_fragment_checked(registries, &fragment.id) {
+            Ok(()) => {
+                registries
+                    .owners
+                    .remove(ResourceKind::Fragment, &fragment.id);
+                total.merge(Summary::ok(&fragment.id));
+            }
+            Err(error) => total.merge(Summary::err(&fragment.id, error)),
         }
     }
     for description in &bundle.tool_descriptions {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::ToolDescription, &description.id, owner)
+        {
+            continue;
+        }
         if registries.remove_tool_description(&description.id) {
+            registries
+                .owners
+                .remove(ResourceKind::ToolDescription, &description.id);
             total.merge(Summary::ok(&description.id));
         }
     }
     for node_tmpl in &bundle.node_templates {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::NodeTemplate, &node_tmpl.id, owner)
+        {
+            continue;
+        }
         if registries.remove_node_template(&node_tmpl.id) {
+            registries
+                .owners
+                .remove(ResourceKind::NodeTemplate, &node_tmpl.id);
             total.merge(Summary::ok(&node_tmpl.id));
         }
     }
     for agent_tmpl in &bundle.agent_templates {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::AgentTemplate, &agent_tmpl.id, owner)
+        {
+            continue;
+        }
         if registries.remove_agent_template(&agent_tmpl.id) {
+            registries
+                .owners
+                .remove(ResourceKind::AgentTemplate, &agent_tmpl.id);
             total.merge(Summary::ok(&agent_tmpl.id));
         }
     }
@@ -1128,7 +1386,7 @@ mod tests {
         let tool_registry = ToolRegistry::new();
         let bundle = bundle();
 
-        let summary = install_bundle(&regs, &tool_registry, &bundle, true);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", true);
         assert!(summary.is_ok());
 
         // Every bundle item is registered.
@@ -1137,18 +1395,18 @@ mod tests {
         assert!(regs.templates.has("test.prompt"));
 
         // Re-installing with skip_if_exists stays consistent.
-        let again = install_bundle(&regs, &tool_registry, &bundle, true);
+        let again = install_bundle(&regs, &tool_registry, &bundle, "test", true);
         assert!(again.is_ok());
 
         // Uninstall removes every installed item.
-        let removed = uninstall_bundle(&regs, &tool_registry, &bundle);
+        let removed = uninstall_bundle(&regs, &tool_registry, &bundle, "test");
         assert_eq!(removed.succeeded.len(), 3);
         assert!(!regs.agent_templates.has("@standard/goal-review-executor"));
         assert!(!regs.agent_templates.has("@standard/goal-review-reviewer"));
         assert!(!regs.templates.has("test.prompt"));
 
         // Uninstalling twice is a no-op.
-        let again = uninstall_bundle(&regs, &tool_registry, &bundle);
+        let again = uninstall_bundle(&regs, &tool_registry, &bundle, "test");
         assert!(again.succeeded.is_empty());
     }
 
@@ -1158,14 +1416,19 @@ mod tests {
         let tool_registry = ToolRegistry::new();
         let bundle = bundle();
 
-        let first = install_bundle(&regs, &tool_registry, &bundle, false);
+        let first = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(first.is_ok());
-        let second = install_bundle(&regs, &tool_registry, &bundle, false);
+        let second = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(!second.is_ok());
-        // The two agent templates fail strict duplicates; the prompt
-        // upserts instead of failing.
+        // Strict install is all-or-nothing: the preflight detects the two
+        // duplicate agent templates and rejects the whole bundle, so the
+        // prompt is not re-upserted and nothing new lands.
         assert_eq!(second.failed.len(), 2);
-        assert!(second.succeeded.iter().any(|id| id == "test.prompt"));
+        assert!(second.succeeded.is_empty());
+        assert_eq!(
+            regs.templates.get("test.prompt").expect("prompt").content,
+            "hello"
+        );
     }
 
     #[test]
@@ -1182,11 +1445,11 @@ mod tests {
             variables: None,
             fragments: None,
         });
-        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(summary.is_ok());
 
         bundle.prompts[0].content = "version two".into();
-        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(summary.is_ok());
         assert_eq!(
             regs.templates.get("test.prompt").expect("prompt").content,
@@ -1195,7 +1458,7 @@ mod tests {
 
         // Skip mode keeps the first registration instead.
         bundle.prompts[0].content = "version three".into();
-        let summary = install_bundle(&regs, &tool_registry, &bundle, true);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", true);
         assert!(summary.is_ok());
         assert_eq!(
             regs.templates.get("test.prompt").expect("prompt").content,
@@ -1225,7 +1488,7 @@ mod tests {
             },
         );
 
-        let summary = install_bundle(&regs, &tool_registry, &bundle(), true);
+        let summary = install_bundle(&regs, &tool_registry, &bundle(), "test", true);
         assert!(summary.is_ok());
 
         let executor_config = regs
@@ -1286,7 +1549,7 @@ mod tests {
             fragments: None,
         });
 
-        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(summary.failed.iter().any(|f| f.id == "test.bad"));
         assert!(!regs.templates.has("test.bad"));
     }
@@ -1298,7 +1561,7 @@ mod tests {
         let mut bundle = ResourceBundle::new();
         bundle.triggers = vec![trigger("plugin-a"), trigger("plugin-b")];
 
-        let summary = install_bundle(&regs, &tool_registry, &bundle, false);
+        let summary = install_bundle(&regs, &tool_registry, &bundle, "test", false);
         assert!(summary.failed.iter().any(|f| f.id == "plugin-a"));
         assert!(summary.failed.iter().any(|f| f.id == "plugin-b"));
         assert!(!regs.trigger_templates.has("plugin-a"));

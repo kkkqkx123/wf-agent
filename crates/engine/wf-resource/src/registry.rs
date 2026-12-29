@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use dashmap::DashMap;
 use wf_core::registry::{ConcurrentRegistry, MutableRegistry, Registry};
 use wf_tools::registry::ToolRegistry;
 use wf_types::agent::AgentTemplate;
@@ -94,6 +95,86 @@ impl RegisterOptions {
     }
 }
 
+/// Which registry an ownership record refers to. Mirrors the resource kinds
+/// that can be installed through a `ResourceBundle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResourceKind {
+    Workflow,
+    Tool,
+    Trigger,
+    Prompt,
+    Fragment,
+    ToolDescription,
+    NodeTemplate,
+    AgentTemplate,
+}
+
+impl ResourceKind {
+    /// Stable label used in diagnostics.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ResourceKind::Workflow => "workflow",
+            ResourceKind::Tool => "tool",
+            ResourceKind::Trigger => "trigger",
+            ResourceKind::Prompt => "prompt",
+            ResourceKind::Fragment => "fragment",
+            ResourceKind::ToolDescription => "tool_description",
+            ResourceKind::NodeTemplate => "node_template",
+            ResourceKind::AgentTemplate => "agent_template",
+        }
+    }
+}
+
+/// Tracks which install owner registered each resource, so teardown removes
+/// only what that owner installed. Keys are `(kind, id)` pairs; the value is
+/// the owner string (plugin id, assembler id, or test owner).
+#[derive(Debug, Default)]
+pub struct ResourceOwners {
+    map: DashMap<(ResourceKind, String), String>,
+}
+
+impl ResourceOwners {
+    pub fn new() -> Self {
+        Self {
+            map: DashMap::new(),
+        }
+    }
+
+    /// Record `owner` as the installer of `(kind, id)`.
+    pub fn set(&self, kind: ResourceKind, id: impl Into<String>, owner: impl Into<String>) {
+        self.map.insert((kind, id.into()), owner.into());
+    }
+
+    /// Owner currently recorded for `(kind, id)`, if any.
+    pub fn owner_of(&self, kind: ResourceKind, id: &str) -> Option<String> {
+        self.map
+            .get(&(kind, id.to_string()))
+            .map(|entry| entry.value().clone())
+    }
+
+    /// True when `(kind, id)` is recorded under `owner`.
+    pub fn is_owned_by(&self, kind: ResourceKind, id: &str, owner: &str) -> bool {
+        self.owner_of(kind, id).as_deref() == Some(owner)
+    }
+
+    /// Drop the ownership record for `(kind, id)`.
+    pub fn remove(&self, kind: ResourceKind, id: &str) -> Option<String> {
+        self.map.remove(&(kind, id.to_string())).map(|(_, v)| v)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn clear(&self) {
+        self.map.clear();
+    }
+}
+
 pub struct ResourceRegistries {
     /// Shared network search backends; plugins append backends here through
     /// the runtime bridge while the tool handler reads a live snapshot.
@@ -110,6 +191,10 @@ pub struct ResourceRegistries {
     pub workflows: ConcurrentRegistry<WorkflowTemplate>,
     pub node_templates: ConcurrentRegistry<NodeTemplate>,
     pub agent_templates: ConcurrentRegistry<AgentTemplate>,
+    /// Install ownership records: which owner installed each `(kind, id)`.
+    /// Read by the bundle teardown path so one bundle never removes a
+    /// same-id resource installed by another bundle, plugin, or preset.
+    pub owners: ResourceOwners,
 }
 
 impl ResourceRegistries {
@@ -124,6 +209,7 @@ impl ResourceRegistries {
             workflows: ConcurrentRegistry::new(),
             node_templates: ConcurrentRegistry::new(),
             agent_templates: ConcurrentRegistry::new(),
+            owners: ResourceOwners::new(),
         }
     }
 
@@ -260,7 +346,10 @@ fn register_item_inner<T: Send + Sync>(
 /// reported as failures instead of being silently stored.
 /// Fragment references resolve against the live registry so missing
 /// compositions fail here instead of at render time.
-fn validate_prompt_template(regs: &ResourceRegistries, template: &Template) -> Result<(), String> {
+pub(crate) fn validate_prompt_template(
+    regs: &ResourceRegistries,
+    template: &Template,
+) -> Result<(), String> {
     wf_config::processor::prompt::validate_prompt_template_with_fragments(template, |fid| {
         regs.fragments
             .get(fid)
@@ -293,20 +382,7 @@ pub fn register_fragment(
     skip_if_exists: bool,
 ) -> Summary {
     let id = fragment.id.clone();
-    let error = if fragment.id.trim().is_empty() {
-        Some("fragment id must not be empty".to_string())
-    } else if fragment.content.trim().is_empty() {
-        Some(format!("fragment '{}' has empty content", fragment.id))
-    } else if !wf_types::is_valid_fragment_category(&fragment.category) {
-        Some(format!(
-            "invalid fragment category '{}' (allowed: {})",
-            fragment.category,
-            wf_types::FRAGMENT_CATEGORIES.join(", ")
-        ))
-    } else {
-        None
-    };
-    if let Some(e) = error {
+    if let Err(e) = validate_fragment(&fragment) {
         return Summary::err(&id, e);
     }
     if skip_if_exists {
@@ -314,6 +390,26 @@ pub fn register_fragment(
     } else {
         register_item_strict(&regs.fragments, id, fragment)
     }
+}
+
+/// Validate a system-prompt fragment's identity, content and category. Shared
+/// by the register path and the bundle-install preflight so both enforce one
+/// rule set instead of drifting apart.
+pub fn validate_fragment(fragment: &SystemPromptFragment) -> Result<(), String> {
+    if fragment.id.trim().is_empty() {
+        return Err("fragment id must not be empty".to_string());
+    }
+    if fragment.content.trim().is_empty() {
+        return Err(format!("fragment '{}' has empty content", fragment.id));
+    }
+    if !wf_types::is_valid_fragment_category(&fragment.category) {
+        return Err(format!(
+            "invalid fragment category '{}' (allowed: {})",
+            fragment.category,
+            wf_types::FRAGMENT_CATEGORIES.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Validate and register trigger candidates in two phases like custom

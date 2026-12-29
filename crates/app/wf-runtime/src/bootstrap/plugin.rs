@@ -48,6 +48,7 @@ fn activate_builtin_resource_assemblers_legacy(
             registries,
             tool_registry,
             &bundle,
+            &meta.id,
             opts.skip_if_exists,
         );
         for fail in &summary.failed {

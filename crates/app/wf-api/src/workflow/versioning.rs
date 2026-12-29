@@ -63,39 +63,15 @@ pub async fn create_versioned_update(
     if let Some(edges) = &changes.edges {
         updated.edges = edges.clone();
     }
-    let (mut new_version, explicit) = match &changes.version {
-        Some(version) => {
-            parse_business_version(version)?;
-            (version.clone(), true)
-        }
-        None => (
-            wf_types::version::auto_increment_version(
-                current.version.as_deref().unwrap_or("0.0.0"),
-                strategy,
-            )
-            .map_err(crate::ApiError::Validation)?,
-            false,
-        ),
-    };
-    // A release label already taken by a snapshot must not be reused for
-    // different content: an explicit label is a conflict, while a
-    // generated label keeps stepping until it reaches a free one.
-    loop {
-        match super::version::get_workflow_version(ctx, workflow_id, &new_version).await {
-            Ok(_) => {
-                if explicit {
-                    return Err(crate::ApiError::Conflict(format!(
-                        "workflow version '{new_version}' already has a saved snapshot"
-                    )));
-                }
-                new_version =
-                    wf_types::version::auto_increment_version(&new_version, VersionStrategy::Patch)
-                        .map_err(crate::ApiError::Validation)?;
-            }
-            Err(crate::ApiError::NotFound { .. }) => break,
-            Err(other) => return Err(other),
-        }
-    }
+    let new_version = crate::definition::draft::resolve_release_label(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        workflow_id,
+        current.version.as_deref(),
+        changes.version.as_deref(),
+        strategy,
+    )
+    .await?;
     updated.version = Some(new_version.clone());
     updated.updated_at = wf_common::now();
 

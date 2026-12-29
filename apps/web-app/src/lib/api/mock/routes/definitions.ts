@@ -157,12 +157,15 @@ export function registerDefinitions(router: MockRouter): void {
 
 		router.on('GET', `/api/v1/templates/${kind}/{id}/versions`, (params) => {
 			const rows = versionStore[kind][params.id] ?? templateVersionRecords[kind];
-			return rows.map((row) => ({
+			return rows.map((row, index) => ({
 				label: row.version,
 				snapshot_created_at: row.created_at,
 				content_hash: null,
 				name: row.name,
 				author: row.metadata?.author ?? '',
+				snapshot_kind: 'release',
+				reason: 'manual',
+				is_current: index === 0,
 			}));
 		});
 		router.on('GET', `/api/v1/templates/${kind}/{id}/versions/{version}`, (params) => {
@@ -302,12 +305,15 @@ export function registerDefinitions(router: MockRouter): void {
 
 	// ---------- agent versions ----------
 	router.on('GET', '/api/v1/agent-definitions/{id}/versions', () =>
-		AGENT_VERSIONS.map((row) => ({
+		AGENT_VERSIONS.map((row, index) => ({
 			label: row.version,
 			snapshot_created_at: row.updated_at,
 			content_hash: null,
 			name: row.name,
 			author: '',
+			snapshot_kind: 'release',
+			reason: 'manual',
+			is_current: index === 0,
 		})),
 	);
 	router.on('GET', '/api/v1/agent-definitions/{id}/versions/{version}', () =>

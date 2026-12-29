@@ -3,6 +3,7 @@
 //! during rollback, promotion and replacement lives in the shared
 //! definition lifecycle, not here.
 
+use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::workflow::WorkflowStorageAdapter;
 
 use crate::ApiContext;
@@ -29,7 +30,13 @@ pub async fn save_workflow_version(
     crate::workflow::validation::validate_workflow(template)?;
     ctx.storage
         .workflow
-        .save_version(workflow_id, version, template)
+        .save_version(
+            workflow_id,
+            version,
+            wf_types::SnapshotKind::Release,
+            "manual",
+            template,
+        )
         .await?;
     Ok(())
 }
@@ -52,11 +59,20 @@ pub async fn list_workflow_versions(
     ctx: &ApiContext,
     workflow_id: &str,
 ) -> crate::ApiResult<Vec<wf_types::VersionSummary>> {
-    ctx.storage
+    let mut summaries = ctx
+        .storage
         .workflow
         .list_versions(workflow_id)
         .await
-        .map_err(Into::into)
+        .map_err(crate::ApiError::from)?;
+    let formal_version = ctx
+        .storage
+        .workflow
+        .load(workflow_id)
+        .await?
+        .and_then(|definition| definition.version);
+    crate::definition::draft::mark_current(&mut summaries, formal_version.as_deref());
+    Ok(summaries)
 }
 
 /// Delete one snapshot; the formal definition is untouched.
@@ -66,6 +82,18 @@ pub async fn delete_workflow_version(
     version: &str,
 ) -> crate::ApiResult<bool> {
     get_workflow_version(ctx, workflow_id, version).await?;
+    if crate::definition::draft::version_pin_in_use(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        workflow_id,
+        version,
+    )
+    .await?
+    {
+        return Err(crate::ApiError::Conflict(format!(
+            "workflow version '{version}' is still pinned by a workflow reference or execution"
+        )));
+    }
     ctx.storage
         .workflow
         .delete_version(workflow_id, version)

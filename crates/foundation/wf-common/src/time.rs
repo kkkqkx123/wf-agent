@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
@@ -7,6 +8,30 @@ pub use wf_types::Timestamp;
 
 pub fn now() -> Timestamp {
     Utc::now().timestamp_millis()
+}
+
+/// Last stamp handed out by [`monotonic_now`].
+static LAST_MONOTONIC: AtomicI64 = AtomicI64::new(i64::MIN);
+
+/// Strictly increasing timestamp for optimistic-concurrency stamps.
+/// Definition saves stamp `updated_at` through this function and
+/// replacement checks compare those stamps for equality, so two writes
+/// in the same wall-clock millisecond must never share a stamp. Kept
+/// separate from [`now`] so ordinary time reads stay true wall clock;
+/// the counter only advances on definition-save stamps, which are rare
+/// enough that it cannot drift ahead of the wall clock.
+pub fn monotonic_now() -> Timestamp {
+    let current = Utc::now().timestamp_millis();
+    loop {
+        let last = LAST_MONOTONIC.load(Ordering::SeqCst);
+        let next = current.max(last.saturating_add(1));
+        if LAST_MONOTONIC
+            .compare_exchange(last, next, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return next;
+        }
+    }
 }
 
 /// Wall-clock milliseconds since the Unix epoch. Centralized here so
@@ -48,4 +73,19 @@ pub fn datetime_from_timestamp(ts: Timestamp) -> DateTime<Utc> {
 
 pub fn timestamp_to_iso(ts: Timestamp) -> String {
     datetime_from_timestamp(ts).to_rfc3339()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::monotonic_now;
+
+    #[test]
+    fn monotonic_now_is_strictly_increasing() {
+        let mut previous = monotonic_now();
+        for _ in 0..1000 {
+            let current = monotonic_now();
+            assert!(current > previous, "{current} must exceed {previous}");
+            previous = current;
+        }
+    }
 }

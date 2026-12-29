@@ -52,7 +52,7 @@ pub async fn save_node_template(
 ) -> crate::ApiResult<()> {
     validate_template_full(template)?;
     let mut template = template.clone();
-    template.updated_at = wf_common::now();
+    template.updated_at = wf_common::monotonic_now();
     ctx.storage.node_template.save(&template).await?;
     ctx.registries
         .upsert_node_template(wf_types::workflow::node_template::NodeTemplate {
@@ -89,6 +89,7 @@ pub async fn replace_node_template(
             let mut after = template.clone();
             after.updated_at = 0;
             if before != after {
+                validate_template_full(template)?;
                 crate::definition::draft::preserve_formal_snapshot(
                     ctx,
                     crate::definition::draft::DefinitionKind::Node,
@@ -126,29 +127,15 @@ pub async fn delete_node_template(
     if deleted {
         ctx.registries.remove_node_template(id);
         let _ = ctx.storage.node_draft.delete(id).await;
-        delete_node_template_versions(ctx, id).await;
+        crate::definition::draft::delete_all_formal_snapshots(
+            ctx,
+            crate::definition::draft::DefinitionKind::Node,
+            id,
+        )
+        .await?;
         let _ = ctx.storage.template_usage.delete(id).await;
     }
     Ok(deleted)
-}
-
-/// Remove every version snapshot of a node template. Best effort: versions
-/// are auxiliary records of the formal template.
-async fn delete_node_template_versions(ctx: &crate::infra::context::ApiContext, id: &str) {
-    use wf_storage::domain::Store;
-    let store = ctx.storage.node_template.store();
-    let prefix = format!("{}:v", id);
-    let Ok(versions) = store
-        .list(Some(
-            &wf_storage::domain::store::QueryFilter::new().with_id_prefix(&prefix),
-        ))
-        .await
-    else {
-        return;
-    };
-    for (composite_id, _) in versions {
-        let _ = store.delete(&composite_id).await;
-    }
 }
 
 pub async fn list_node_templates(

@@ -311,7 +311,13 @@ mod tests {
         };
         ctx.storage
             .node_template
-            .save_version("nt-llm", "1.0.0", &stored)
+            .save_version(
+                "nt-llm",
+                "1.0.0",
+                wf_types::SnapshotKind::Release,
+                "manual",
+                &stored,
+            )
             .await
             .unwrap();
         let mut definition = definition_with_template_node();

@@ -60,6 +60,8 @@ pub trait TriggerTemplateStorageAdapter:
         &'a self,
         trigger_id: &'a str,
         version: &'a str,
+        kind: wf_types::SnapshotKind,
+        reason: &'a str,
         template: &'a wf_types::TriggerTemplateStorageMetadata,
     ) -> impl Future<Output = Result<(), StorageError>> + Send + 'a;
 

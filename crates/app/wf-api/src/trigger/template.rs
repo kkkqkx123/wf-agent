@@ -256,7 +256,7 @@ pub(crate) async fn validate_formal_save(
 pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
     validate_formal_save(ctx, template).await?;
     let mut template = template.clone();
-    template.updated_at = wf_common::now();
+    template.updated_at = wf_common::monotonic_now();
     ctx.storage.trigger_template.save(&template).await?;
     ctx.registries.upsert_trigger_template(to_typed(&template));
     Ok(())
@@ -282,6 +282,7 @@ pub async fn replace(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata
             let mut after = template.clone();
             after.updated_at = 0;
             if before != after {
+                validate_formal_save(ctx, template).await?;
                 crate::definition::draft::preserve_formal_snapshot(
                     ctx,
                     crate::definition::draft::DefinitionKind::Trigger,
@@ -316,29 +317,15 @@ pub async fn delete(ctx: &ApiContext, id: &str) -> ApiResult<bool> {
     if deleted {
         use wf_storage::adapter::base::BaseStorageAdapter;
         let _ = ctx.storage.trigger_draft.delete(id).await;
-        delete_trigger_template_versions(ctx, id).await;
+        crate::definition::draft::delete_all_formal_snapshots(
+            ctx,
+            crate::definition::draft::DefinitionKind::Trigger,
+            id,
+        )
+        .await?;
         let _ = ctx.storage.template_usage.delete(id).await;
     }
     Ok(deleted)
-}
-
-/// Remove every version snapshot of a trigger template. Best effort:
-/// versions are auxiliary records of the formal template.
-async fn delete_trigger_template_versions(ctx: &ApiContext, id: &str) {
-    use wf_storage::domain::Store;
-    let store = ctx.storage.trigger_template.store();
-    let prefix = format!("{}:v", id);
-    let Ok(versions) = store
-        .list(Some(
-            &wf_storage::domain::store::QueryFilter::new().with_id_prefix(&prefix),
-        ))
-        .await
-    else {
-        return;
-    };
-    for (composite_id, _) in versions {
-        let _ = store.delete(&composite_id).await;
-    }
 }
 
 /// Export a template by name as a JSON string.

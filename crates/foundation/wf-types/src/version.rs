@@ -26,7 +26,7 @@ pub fn parse_business_version(version: &str) -> Result<(u32, u32, u32), String> 
     }
     let mut numbers = [0u32; 3];
     for (index, part) in parts.iter().enumerate() {
-        if part.is_empty() {
+        if part.is_empty() || (part.len() > 1 && part.starts_with('0')) {
             return Err(format!(
                 "invalid business version: '{version}', expected MAJOR.MINOR.PATCH"
             ));
@@ -66,6 +66,38 @@ pub fn auto_increment_version(
     Ok(format!("{major}.{minor}.{patch}"))
 }
 
+/// Whether a saved snapshot is a deliberate release or an automatic
+/// preservation of the prior formal state taken before a mutation.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotKind {
+    /// Saved deliberately through a manual release snapshot operation.
+    #[default]
+    Release,
+    /// Saved automatically to preserve the prior state before a mutation.
+    Automatic,
+}
+
+impl SnapshotKind {
+    /// Stable storage and wire name of the snapshot kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Automatic => "automatic",
+        }
+    }
+
+    /// Parse a stored snapshot kind name; unknown names yield `None` so
+    /// callers can fall back to label-based inference.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "release" => Some(Self::Release),
+            "automatic" => Some(Self::Automatic),
+            _ => None,
+        }
+    }
+}
+
 /// One saved snapshot of a formal definition, described without loading its
 /// full content. The label is the snapshot identity callers pass back to
 /// the single-version read, rollback and delete operations.
@@ -84,6 +116,19 @@ pub struct VersionSummary {
     pub name: String,
     /// Definition author at snapshot time, when the kind carries one.
     pub author: String,
+    /// Whether this snapshot is a deliberate release or an automatic
+    /// preservation of the prior formal state.
+    #[serde(default)]
+    pub snapshot_kind: SnapshotKind,
+    /// Why the snapshot was taken: a manual release, or the trigger
+    /// point that preserved the prior state before a mutation.
+    #[serde(default)]
+    pub reason: String,
+    /// Whether this snapshot's label equals the formal definition's own
+    /// business version right now. Filled by the application layer;
+    /// the storage layer always reports `false`.
+    #[serde(default)]
+    pub is_current: bool,
 }
 
 #[cfg(test)]
@@ -98,7 +143,10 @@ mod tests {
 
     #[test]
     fn strict_parse_rejects_coercible_shapes() {
-        for bad in ["", "v2", "1.2", "1.2.3.4", "1..3", "1.2.x", "-1.0.0", "1.2.3 "] {
+        for bad in [
+            "", "v2", "1.2", "1.2.3.4", "1..3", "1.2.x", "-1.0.0", "1.2.3 ", "01.2.3", "1.02.3",
+            "1.2.03",
+        ] {
             assert!(parse_business_version(bad).is_err(), "{bad:?}");
         }
         assert!(validate_business_version(None).is_ok());

@@ -53,7 +53,10 @@
 		{
 			key: 'version',
 			header: t('domain.versions.version'),
-			text: (row) => row.version,
+			text: (row) =>
+				row.snapshotKind === 'automatic' && row.reason
+					? `${row.version} · ${row.reason}`
+					: row.version,
 		},
 		{ key: 'note', header: t('domain.versions.note'), text: (row) => row.note },
 		{

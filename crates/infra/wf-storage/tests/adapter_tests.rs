@@ -266,9 +266,18 @@ async fn test_list_options_filtering() {
 async fn test_workflow_versions() {
     let adapter = WorkflowStorage::new(make_store("test_versions"));
     let wf1 = make_wf(1);
-    adapter.save_version("wf-1", "1", &wf1).await.unwrap();
-    adapter.save_version("wf-1", "2", &wf1).await.unwrap();
-    adapter.save_version("wf-2", "1", &wf1).await.unwrap();
+    adapter
+        .save_version("wf-1", "1", wf_types::SnapshotKind::Release, "manual", &wf1)
+        .await
+        .unwrap();
+    adapter
+        .save_version("wf-1", "2", wf_types::SnapshotKind::Release, "manual", &wf1)
+        .await
+        .unwrap();
+    adapter
+        .save_version("wf-2", "1", wf_types::SnapshotKind::Release, "manual", &wf1)
+        .await
+        .unwrap();
 
     let versions = adapter.list_versions("wf-1").await.unwrap();
     assert_eq!(versions.len(), 2);
@@ -278,7 +287,13 @@ async fn test_workflow_versions() {
     assert!(versions
         .iter()
         .all(|v| v.content_hash.as_deref().is_some_and(|h| h.len() == 64)));
-    let duplicate = adapter.save_version("wf-1", "1", &wf1).await.unwrap_err();
+    assert!(versions
+        .iter()
+        .all(|v| v.snapshot_kind == wf_types::SnapshotKind::Release && v.reason == "manual"));
+    let duplicate = adapter
+        .save_version("wf-1", "1", wf_types::SnapshotKind::Release, "manual", &wf1)
+        .await
+        .unwrap_err();
     assert!(matches!(
         duplicate,
         wf_storage::error::StorageError::AlreadyExists { .. }
@@ -290,6 +305,34 @@ async fn test_workflow_versions() {
     assert!(adapter.delete_version("wf-1", "1").await.unwrap());
     assert!(!adapter.delete_version("wf-1", "1").await.unwrap());
     assert_eq!(adapter.list_versions("wf-1").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn test_workflow_version_rejects_tampered_content() {
+    use wf_storage::domain::Store;
+
+    let adapter = WorkflowStorage::new(make_store("test_versions_tamper"));
+    let wf1 = make_wf(1);
+    adapter
+        .save_version(
+            "wf-1",
+            "1",
+            wf_types::SnapshotKind::Automatic,
+            "pre-update",
+            &wf1,
+        )
+        .await
+        .unwrap();
+
+    let store = adapter.store();
+    let (_data, metadata) = store.load("wf-1:v1").await.unwrap().unwrap();
+    store.save("wf-1:v1", b"tampered", &metadata).await.unwrap();
+
+    let err = adapter.load_version("wf-1", "1").await.unwrap_err();
+    assert!(matches!(
+        err,
+        wf_storage::error::StorageError::Integrity { .. }
+    ));
 }
 
 #[tokio::test]

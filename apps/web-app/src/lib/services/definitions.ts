@@ -347,8 +347,10 @@ function toVersion(kind: DefinitionKind, value: unknown, index: number): Definit
 		createdAt: toIso(row.snapshot_created_at),
 		author: typeof row.author === 'string' ? row.author : '',
 		note: typeof row.name === 'string' ? row.name : '',
-		current: index === 0,
+		current: typeof row.is_current === 'boolean' ? row.is_current : index === 0,
 		contentHash: typeof row.content_hash === 'string' ? row.content_hash : null,
+		snapshotKind: row.snapshot_kind === 'automatic' ? 'automatic' : 'release',
+		reason: typeof row.reason === 'string' ? row.reason : '',
 	};
 }
 

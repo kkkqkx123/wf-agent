@@ -106,7 +106,7 @@ fn template_definition(template: &AgentTemplate) -> AgentDefinition {
 /// write path every agent mutation funnels through.
 async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> ApiResult<()> {
     let mut definition = definition.clone();
-    definition.updated_at = wf_common::now();
+    definition.updated_at = wf_common::monotonic_now();
     ctx.storage
         .agent
         .save(&definition)
@@ -237,6 +237,12 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
     if !deleted {
         return Err(not_found("agent_template", id));
     }
+    crate::definition::draft::delete_all_formal_snapshots(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent,
+        id,
+    )
+    .await?;
     // Registry is a composed view: a missing view must not fail a
     // storage-backed delete.
     let _ = ctx.registries.agent_templates.unregister(id);
@@ -281,6 +287,9 @@ pub async fn replace_agent_template(ctx: &ApiContext, template: &AgentTemplate) 
             let mut after = incoming;
             after.updated_at = 0;
             if before != after {
+                validate_agent_template_definition(ctx, template)
+                    .await
+                    .map(|_| ())?;
                 crate::definition::draft::preserve_formal_snapshot(
                     ctx,
                     crate::definition::draft::DefinitionKind::Agent,

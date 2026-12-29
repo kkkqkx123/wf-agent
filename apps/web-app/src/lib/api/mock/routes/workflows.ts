@@ -87,6 +87,9 @@ export function registerWorkflows(router: MockRouter): void {
 			content_hash: null,
 			name: 'Nightly build bump',
 			author: 'platform',
+			snapshot_kind: 'release',
+			reason: 'manual',
+			is_current: true,
 		},
 		{
 			label: '1.1.0',
@@ -94,6 +97,9 @@ export function registerWorkflows(router: MockRouter): void {
 			content_hash: null,
 			name: 'Reorganise test matrix',
 			author: 'platform',
+			snapshot_kind: 'release',
+			reason: 'manual',
+			is_current: false,
 		},
 		{
 			label: '1.0.0',
@@ -101,6 +107,9 @@ export function registerWorkflows(router: MockRouter): void {
 			content_hash: null,
 			name: 'Tighten sandbox defaults',
 			author: 'sre',
+			snapshot_kind: 'automatic',
+			reason: 'pre-update',
+			is_current: false,
 		},
 	]);
 	router.on('GET', '/api/v1/workflows/{id}/graph/nodes', () => {

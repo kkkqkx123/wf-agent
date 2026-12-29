@@ -198,31 +198,33 @@ async fn save_formal_snapshot(
     ctx: &ApiContext,
     id: &str,
     label: &str,
+    reason: &str,
     snapshot: &FormalSnapshot,
 ) -> ApiResult<()> {
+    let kind = wf_types::SnapshotKind::Automatic;
     match snapshot {
         FormalSnapshot::Workflow(definition) => {
             ctx.storage
                 .workflow
-                .save_version(id, label, definition)
+                .save_version(id, label, kind, reason, definition)
                 .await?
         }
         FormalSnapshot::Agent(definition) => {
             ctx.storage
                 .agent
-                .save_version(id, label, definition)
+                .save_version(id, label, kind, reason, definition)
                 .await?
         }
         FormalSnapshot::Node(definition) => {
             ctx.storage
                 .node_template
-                .save_version(id, label, definition)
+                .save_version(id, label, kind, reason, definition)
                 .await?
         }
         FormalSnapshot::Trigger(definition) => {
             ctx.storage
                 .trigger_template
-                .save_version(id, label, definition)
+                .save_version(id, label, kind, reason, definition)
                 .await?
         }
     }
@@ -253,11 +255,24 @@ pub(crate) async fn preserve_formal_snapshot(
     let stamp = wf_common::now();
     let mut candidate = base.clone();
     let mut counter = 0u32;
-    while snapshot_exists(ctx, kind, id, &candidate).await? {
-        counter += 1;
-        candidate = format!("{base}-{stamp}-{counter}");
+    loop {
+        if snapshot_exists(ctx, kind, id, &candidate).await? {
+            counter += 1;
+            candidate = format!("{base}-{stamp}-{counter}");
+            continue;
+        }
+        match save_formal_snapshot(ctx, id, &candidate, fallback, &formal).await {
+            Ok(()) => return Ok(()),
+            // A concurrent preservation claimed the candidate label
+            // between the existence check and the insert; move to the
+            // next unique label instead of failing the whole mutation.
+            Err(ApiError::Storage(wf_storage::error::StorageError::AlreadyExists { .. })) => {
+                counter += 1;
+                candidate = format!("{base}-{stamp}-{counter}");
+            }
+            Err(error) => return Err(error),
+        }
     }
-    save_formal_snapshot(ctx, id, &candidate, &formal).await
 }
 
 /// Complete validation preview for promotion.
@@ -336,6 +351,7 @@ pub async fn promote_draft(
             // definition rather than a second one.
             let owner = crate::workflow::draft::draft_owner_id(ctx, id).await?;
             draft.id = owner.clone();
+            crate::workflow::validation::validate_workflow_for_publish(ctx, &draft).await?;
             preserve_formal_snapshot(ctx, DefinitionKind::Workflow, &owner, "pre-promote").await?;
             let impact =
                 crate::workflow::definition::save_workflow_with_impact(ctx, &draft).await?;
@@ -347,6 +363,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Agent => {
             let draft = crate::agent::agent_draft::get_draft(ctx, id).await?;
+            crate::agent::validate_agent_definition(ctx, &draft)?;
             preserve_formal_snapshot(ctx, DefinitionKind::Agent, id, "pre-promote").await?;
             let warnings = crate::agent::save_agent_template(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
@@ -360,6 +377,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Node => {
             let draft = crate::template::node_draft::get_draft(ctx, id).await?;
+            crate::template::node_template::validate_template_full(&draft)?;
             preserve_formal_snapshot(ctx, DefinitionKind::Node, id, "pre-promote").await?;
             crate::template::node_template::save_node_template(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
@@ -376,6 +394,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Trigger => {
             let draft = crate::trigger::trigger_draft::get_draft(ctx, id).await?;
+            crate::trigger::template::validate_formal_save(ctx, &draft).await?;
             preserve_formal_snapshot(ctx, DefinitionKind::Trigger, id, "pre-promote").await?;
             crate::trigger::template::save(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
@@ -391,6 +410,182 @@ pub async fn promote_draft(
             })
         }
     }
+}
+
+/// Mark the summary whose label equals the formal definition's current
+/// business version as the current one. Storage always reports `false`
+/// because it does not know which row is formal.
+pub(crate) fn mark_current(
+    summaries: &mut [wf_types::VersionSummary],
+    formal_version: Option<&str>,
+) {
+    for summary in summaries {
+        summary.is_current = formal_version == Some(summary.label.as_str());
+    }
+}
+
+/// Delete every version snapshot stored under one formal definition.
+///
+/// Snapshot rows share the entity table under the `{id}:v` prefix, so
+/// removal is a prefix sweep over the kind's own store. Errors are
+/// propagated: a formal definition whose snapshots survive deletion
+/// would resurrect as a ghost with unreachable history.
+pub(crate) async fn delete_all_formal_snapshots(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+) -> ApiResult<()> {
+    use wf_storage::domain::store::QueryFilter;
+    use wf_storage::domain::Store;
+
+    let prefix = format!("{id}:v");
+    let filter = QueryFilter::new().with_id_prefix(&prefix);
+    match kind {
+        DefinitionKind::Workflow => {
+            let store = ctx.storage.workflow.store();
+            for (composite_id, _) in store.list(Some(&filter)).await? {
+                store.delete(&composite_id).await?;
+            }
+        }
+        DefinitionKind::Agent => {
+            let store = ctx.storage.agent.store();
+            for (composite_id, _) in store.list(Some(&filter)).await? {
+                store.delete(&composite_id).await?;
+            }
+        }
+        DefinitionKind::Node => {
+            let store = ctx.storage.node_template.store();
+            for (composite_id, _) in store.list(Some(&filter)).await? {
+                store.delete(&composite_id).await?;
+            }
+        }
+        DefinitionKind::Trigger => {
+            let store = ctx.storage.trigger_template.store();
+            for (composite_id, _) in store.list(Some(&filter)).await? {
+                store.delete(&composite_id).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a saved version is still pinned by a formal reference.
+///
+/// A workflow version is in use when a stored execution record was
+/// pinned to it, or when any formal workflow references it through a
+/// versioned sub-workflow or triggered-workflow config key. A node
+/// template version is in use when any formal workflow node config
+/// references the template under that version. Agent and trigger
+/// snapshots have no definition-level pinning site, so they are never
+/// in use through this scan.
+pub(crate) async fn version_pin_in_use(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    label: &str,
+) -> ApiResult<bool> {
+    use wf_storage::adapter::execution::WorkflowExecutionListOptions;
+
+    if kind == DefinitionKind::Workflow {
+        let records = crate::workflow::execution::list_executions(
+            ctx,
+            Some(WorkflowExecutionListOptions {
+                workflow_id_filter: Some(id.to_string()),
+                ..Default::default()
+            }),
+        )
+        .await?;
+        if records
+            .iter()
+            .any(|record| record.workflow_version.as_deref() == Some(label))
+        {
+            return Ok(true);
+        }
+    }
+    let pairs: &[(&str, &str)] = match kind {
+        DefinitionKind::Workflow => &[
+            ("subgraph_id", "subgraph_version"),
+            ("embed_id", "subgraph_version"),
+            ("triggered_workflow_id", "triggered_workflow_version"),
+        ],
+        DefinitionKind::Node => &[
+            ("template_id", "template_version"),
+            ("node_template_id", "template_version"),
+        ],
+        DefinitionKind::Agent | DefinitionKind::Trigger => &[],
+    };
+    if pairs.is_empty() {
+        return Ok(false);
+    }
+    let workflows = ctx.storage.workflow.list(None).await?;
+    Ok(workflows.iter().any(|workflow| {
+        workflow.nodes.iter().any(|node| {
+            node.config
+                .as_ref()
+                .is_some_and(|config| config_pins_version(config, pairs, id, label))
+        })
+    }))
+}
+
+/// Recursively check a JSON value for an object carrying both the
+/// reference id key and its version key with the pinned values.
+fn config_pins_version(
+    value: &serde_json::Value,
+    pairs: &[(&str, &str)],
+    id: &str,
+    label: &str,
+) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let pinned = pairs.iter().any(|(id_key, version_key)| {
+                map.get(*id_key).and_then(|v| v.as_str()) == Some(id)
+                    && map.get(*version_key).and_then(|v| v.as_str()) == Some(label)
+            });
+            pinned
+                || map
+                    .values()
+                    .any(|nested| config_pins_version(nested, pairs, id, label))
+        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .any(|nested| config_pins_version(nested, pairs, id, label)),
+        _ => false,
+    }
+}
+
+/// Resolve the release label for a versioned update of one definition.
+///
+/// An explicit label must be a strict business version with no saved
+/// snapshot yet; reusing a taken label is a conflict. A generated label
+/// increments the current business version by the strategy and keeps
+/// stepping by patch while the candidate is already taken by a snapshot.
+pub(crate) async fn resolve_release_label(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    current_version: Option<&str>,
+    explicit_version: Option<&str>,
+    strategy: wf_types::VersionStrategy,
+) -> ApiResult<String> {
+    if let Some(version) = explicit_version {
+        wf_types::version::parse_business_version(version).map_err(ApiError::Validation)?;
+        if snapshot_exists(ctx, kind, id, version).await? {
+            return Err(ApiError::Conflict(format!(
+                "{} version '{version}' already has a saved snapshot",
+                kind.as_str()
+            )));
+        }
+        return Ok(version.to_string());
+    }
+    let mut candidate =
+        wf_types::version::auto_increment_version(current_version.unwrap_or("0.0.0"), strategy)
+            .map_err(ApiError::Validation)?;
+    while snapshot_exists(ctx, kind, id, &candidate).await? {
+        candidate =
+            wf_types::version::auto_increment_version(&candidate, wf_types::VersionStrategy::Patch)
+                .map_err(ApiError::Validation)?;
+    }
+    Ok(candidate)
 }
 
 /// The rejection a promotion fails with: the reason, named by the kind of

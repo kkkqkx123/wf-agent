@@ -85,8 +85,9 @@ pub use discovery::{
 };
 pub use usage::{record_usage, usage_count};
 pub use versions::{
-    delete_agent_template_version, get_agent_template_version, list_agent_template_versions,
-    rollback_agent_template, save_agent_template_version,
+    create_agent_template_versioned_update, delete_agent_template_version,
+    get_agent_template_version, list_agent_template_versions, rollback_agent_template,
+    save_agent_template_version,
 };
 pub use workflow_templates::{
     delete_workflow_template, get_workflow_template, list_workflow_templates,

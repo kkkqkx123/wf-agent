@@ -47,6 +47,8 @@ pub trait WorkflowStorageAdapter:
         &'a self,
         workflow_id: &'a str,
         version: &'a str,
+        kind: wf_types::SnapshotKind,
+        reason: &'a str,
         template: &'a wf_types::WorkflowDefinition,
     ) -> impl Future<Output = Result<(), StorageError>> + Send + 'a;
 

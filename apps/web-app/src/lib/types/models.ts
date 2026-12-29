@@ -337,10 +337,14 @@ export interface DefinitionVersion {
 	createdAt: string;
 	author: string;
 	note: string;
-	/** The newest snapshot (first in the server list) marks current state. */
+	/** Whether the snapshot label equals the formal definition's version. */
 	current: boolean;
 	/** Content hash of the saved definition, when the server reported one. */
 	contentHash: string | null;
+	/** Deliberate release or automatic preservation of a prior state. */
+	snapshotKind?: 'release' | 'automatic';
+	/** Why the snapshot was taken (manual release or preservation trigger). */
+	reason?: string;
 }
 
 export interface Workflow {

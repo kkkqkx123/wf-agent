@@ -34,6 +34,8 @@ pub trait AgentStorageAdapter:
         &'a self,
         agent_id: &'a str,
         version: &'a str,
+        kind: wf_types::SnapshotKind,
+        reason: &'a str,
         definition: &'a wf_types::agent::AgentDefinition,
     ) -> impl std::future::Future<Output = Result<(), crate::error::StorageError>> + Send + 'a;
 

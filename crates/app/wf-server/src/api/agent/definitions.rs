@@ -43,6 +43,10 @@ pub(crate) fn routes() -> Router<ApiState> {
             get(handle_get_agent_template_version).delete(handle_delete_agent_template_version),
         )
         .route(
+            "/agent-definitions/{id}/versions/increment",
+            post(handle_increment_agent_template_version),
+        )
+        .route(
             "/agent-definitions/{id}/rollback",
             post(handle_rollback_agent_template),
         )
@@ -534,5 +538,62 @@ mod tests {
             Some(&["agent".to_string()]),
             Some("team")
         ));
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct IncrementAgentTemplateVersionBody {
+    #[schema(value_type = Object)]
+    definition: wf_api::AgentDefinition,
+    #[serde(default)]
+    keep_original: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct IncrementAgentTemplateVersionQuery {
+    level: Option<String>,
+}
+
+/// Versioned update through `wf_api::template::template_library`:
+/// optionally preserves the current definition, bumps its business
+/// version by the requested level, and saves the updated definition.
+#[utoipa::path(
+    post,
+    path = "/api/v1/agent-definitions/{id}/versions/increment",
+    tag = "agent",
+    params(IdPath, IncrementAgentTemplateVersionQuery),
+    request_body = IncrementAgentTemplateVersionBody,
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_increment_agent_template_version(
+    State(state): State<ApiState>,
+    Path(path): Path<IdPath>,
+    Query(query): Query<IncrementAgentTemplateVersionQuery>,
+    Json(body): Json<IncrementAgentTemplateVersionBody>,
+) -> impl IntoResponse {
+    let strategy = match query.level.as_deref() {
+        None | Some("patch") => wf_types::VersionStrategy::Patch,
+        Some("minor") => wf_types::VersionStrategy::Minor,
+        Some("major") => wf_types::VersionStrategy::Major,
+        Some(other) => {
+            return crate::envelope::err(crate::envelope::InvalidParams::validation(format!(
+                "unsupported version level: {other}"
+            )))
+            .into_response()
+        }
+    };
+    match wf_api::template::template_library::create_agent_template_versioned_update(
+        &state.ctx,
+        &path.id,
+        strategy,
+        &body.definition,
+        body.keep_original,
+    )
+    .await
+    {
+        Ok(version) => ok(version).into_response(),
+        Err(e) => error_response(e),
     }
 }

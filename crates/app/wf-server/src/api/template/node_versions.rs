@@ -1,12 +1,12 @@
 //! Node template version surface: version listing / retrieval / save and
 //! rollback.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, IdVersionPath};
@@ -21,6 +21,10 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route(
             "/templates/node/{id}/versions/{version}",
             get(handle_get_version).delete(handle_delete_version),
+        )
+        .route(
+            "/templates/node/{id}/versions/increment",
+            post(handle_increment_version),
         )
         .route("/templates/node/{id}/rollback", post(handle_rollback))
 }
@@ -157,6 +161,64 @@ pub(crate) async fn handle_delete_version(
     .await
     {
         Ok(deleted) => ok(deleted).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct IncrementNodeVersionBody {
+    #[schema(value_type = Object)]
+    template: wf_api::NodeTemplateStorageMetadata,
+    #[serde(default)]
+    keep_original: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct IncrementNodeVersionQuery {
+    level: Option<String>,
+}
+
+/// Versioned update through `wf_api::template::node_version`:
+/// optionally preserves the current template, bumps its business
+/// version by the requested level, and saves the updated template.
+#[utoipa::path(
+    post,
+    path = "/api/v1/templates/node/{id}/versions/increment",
+    operation_id = "post_templates_node_id_versions_increment",
+    tag = "template",
+    params(IdPath, IncrementNodeVersionQuery),
+    request_body = IncrementNodeVersionBody,
+    responses((status = 200, description = "Node template version incremented", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_increment_version(
+    State(state): State<ApiState>,
+    Path(path): Path<IdPath>,
+    Query(query): Query<IncrementNodeVersionQuery>,
+    Json(body): Json<IncrementNodeVersionBody>,
+) -> impl IntoResponse {
+    let strategy = match query.level.as_deref() {
+        None | Some("patch") => wf_types::VersionStrategy::Patch,
+        Some("minor") => wf_types::VersionStrategy::Minor,
+        Some("major") => wf_types::VersionStrategy::Major,
+        Some(other) => {
+            return crate::envelope::err(crate::envelope::InvalidParams::validation(format!(
+                "unsupported version level: {other}"
+            )))
+            .into_response()
+        }
+    };
+    match wf_api::template::node_version::create_node_template_versioned_update(
+        &state.ctx,
+        &path.id,
+        strategy,
+        &body.template,
+        body.keep_original,
+    )
+    .await
+    {
+        Ok(version) => ok(version).into_response(),
         Err(e) => error_response(e),
     }
 }

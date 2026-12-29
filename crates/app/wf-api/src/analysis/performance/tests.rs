@@ -25,10 +25,11 @@ async fn profile_builds_timeline_from_live_entity() {
     ));
     let _ = entity.state.write().await.start();
     // Sample after `start()` so the node timestamps sit at or after
-    // the state's start_time; a wall-clock tick between the samples
-    // would otherwise push the start boundary past the nodes and make
-    // the derived total flaky.
-    let now = wf_common::now();
+    // the state's start_time; the expected total below is derived from
+    // the recorded start_time so a wall-clock tick between the samples
+    // cannot make the assertion flaky.
+    let start_time = entity.state.read().await.start_time();
+    let now = wf_common::now().max(start_time);
     entity
         .state
         .write()
@@ -70,10 +71,13 @@ async fn profile_builds_timeline_from_live_entity() {
     let profile = profile(&ctx, "exec-perf-1").await.unwrap();
     assert_eq!(profile.node_count, 2);
     // End not recorded -> total derived from the latest node end time.
-    assert_eq!(profile.total_duration_ms, 8000);
+    assert_eq!(profile.total_duration_ms, now + 8000 - start_time);
     assert_eq!(profile.timeline[0].node_id, "n1");
     assert_eq!(profile.bottlenecks[0].node_id, "n1");
-    assert_eq!(profile.time_by_node_type.get("LLM"), Some(&8000));
+    assert_eq!(
+        profile.time_by_node_type.get("LLM"),
+        Some(&(now + 8000 - start_time))
+    );
     assert!((profile.timeline[0].share - 1.0).abs() < 0.001);
 }
 

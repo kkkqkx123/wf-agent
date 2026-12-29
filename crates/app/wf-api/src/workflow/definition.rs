@@ -11,7 +11,6 @@ use wf_resource::registry::ResourceRegistries;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_storage::adapter::execution::WorkflowExecutionListOptions;
 use wf_storage::adapter::workflow::{WorkflowListOptions, WorkflowStorageAdapter};
-use wf_storage::domain::Store;
 use wf_types::workflow::{WorkflowMetadata, WorkflowTemplate};
 use wf_types::WorkflowDefinition;
 
@@ -41,6 +40,7 @@ pub async fn replace_workflow(
     ctx: &ApiContext,
     workflow: &WorkflowDefinition,
 ) -> crate::ApiResult<()> {
+    let mut workflow = workflow.clone();
     match get_workflow(ctx, &workflow.id).await {
         Ok(stored) => {
             if stored.updated_at != workflow.updated_at {
@@ -49,11 +49,17 @@ pub async fn replace_workflow(
                     workflow.id
                 )));
             }
+            // Layout changes only through the layout endpoint; a whole
+            // definition replace must not clobber layout edits made after
+            // the caller read the definition, since layout saves do not
+            // refresh the workflow update stamp.
+            workflow.layout = stored.layout.clone();
             let mut before = stored.clone();
             before.updated_at = 0;
             let mut after = workflow.clone();
             after.updated_at = 0;
             if before != after {
+                crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
                 crate::definition::draft::preserve_formal_snapshot(
                     ctx,
                     crate::definition::draft::DefinitionKind::Workflow,
@@ -66,7 +72,7 @@ pub async fn replace_workflow(
         Err(crate::ApiError::NotFound { .. }) => {}
         Err(other) => return Err(other),
     }
-    save_workflow(ctx, workflow).await
+    save_workflow(ctx, &workflow).await
 }
 
 /// Formal save that also reports the impact on workflows referencing this
@@ -84,7 +90,7 @@ pub async fn save_workflow_with_impact(
     if let Some(version) = workflow.version.as_deref() {
         super::versioning::parse_business_version(version)?;
     }
-    workflow.updated_at = wf_common::now();
+    workflow.updated_at = wf_common::monotonic_now();
     let warnings =
         crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
     if !warnings.is_empty() {
@@ -233,6 +239,7 @@ pub async fn derive_workflow_from_template(
 /// Roll back a workflow to a saved version.
 pub async fn rollback_workflow(ctx: &ApiContext, id: &str, version: &str) -> crate::ApiResult<()> {
     let template = get_workflow_version(ctx, id, version).await?;
+    crate::workflow::validation::validate_workflow_for_publish(ctx, &template).await?;
     let fallback = format!("pre-rollback-{version}");
     crate::definition::draft::preserve_formal_snapshot(
         ctx,
@@ -279,16 +286,12 @@ pub async fn delete_workflow(ctx: &ApiContext, id: &str) -> crate::ApiResult<boo
         let _ = delete_execution(ctx, &execution.id).await;
     }
 
-    let store = ctx.storage.workflow.store();
-    let prefix = format!("{}:v", id);
-    let versions = store
-        .list(Some(
-            &wf_storage::domain::store::QueryFilter::new().with_id_prefix(&prefix),
-        ))
-        .await?;
-    for (composite_id, _) in versions {
-        let _ = store.delete(&composite_id).await;
-    }
+    crate::definition::draft::delete_all_formal_snapshots(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        id,
+    )
+    .await?;
 
     ctx.storage.workflow.delete(id).await.map_err(Into::into)
 }

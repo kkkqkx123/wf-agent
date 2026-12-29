@@ -28,6 +28,7 @@ pub fn pi_coding_agent_template() -> AgentTemplate {
         name: "Pi-compatible Coding Agent".into(),
         description: "Pi-style coding assistant with all tools directly declared".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: PI_CODING_AGENT_TEMPLATE_ID.into(),
             name: "Pi-compatible Coding Agent".into(),
             description: Some("Pi-style coding assistant with all tools directly declared".into()),

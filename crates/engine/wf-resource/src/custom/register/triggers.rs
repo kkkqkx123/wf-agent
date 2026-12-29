@@ -185,6 +185,8 @@ pub fn register_custom_triggers(
         };
 
         let template = TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: t.name.clone(),
             description: Some(t.description.clone()),
             condition: Some(condition),

@@ -49,6 +49,10 @@ pub struct TurnParams {
     /// `profile_id` once when they differ; single-shot turns leave it
     /// unset.
     pub previous_profile_id: Option<String>,
+    /// Business version of the agent definition to pin this turn to.
+    /// The server loads that snapshot instead of the live template;
+    /// unset follows the live definition.
+    pub definition_version: Option<String>,
     pub approve_prefixes: Vec<String>,
     /// Server-side run budget in milliseconds (`--timeout`).
     pub timeout_ms: Option<u64>,
@@ -116,6 +120,7 @@ impl TurnParams {
                 .generation
                 .as_ref()
                 .map(|generation| serde_json::to_value(generation).unwrap_or(Value::Null)),
+            definition_version: self.definition_version.clone(),
             previous_model: self.previous_profile_id.clone(),
             message: prompt.to_string(),
             images: Some(images),

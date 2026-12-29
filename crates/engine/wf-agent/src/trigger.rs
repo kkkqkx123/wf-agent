@@ -549,6 +549,7 @@ mod tests {
 
     fn child_config(id: &str) -> AgentLoopConfig {
         AgentLoopConfig {
+            definition_version: None,
             file_scope: None,
             agent_id: Id::from(id.to_string()),
             model: "mock".to_string(),

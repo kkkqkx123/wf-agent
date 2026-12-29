@@ -38,6 +38,12 @@ pub async fn save_workflow_version(
             template,
         )
         .await?;
+    crate::definition::draft::opportunistic_prune(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        workflow_id,
+    )
+    .await;
     Ok(())
 }
 
@@ -117,6 +123,7 @@ mod tests {
 
     fn make_workflow(version: Option<&str>) -> WorkflowDefinition {
         WorkflowDefinition {
+            revision: 0,
             id: "wf-v".into(),
             name: "Workflow wf-v".into(),
             description: None,
@@ -124,6 +131,7 @@ mod tests {
             version: version.map(str::to_string),
             nodes: vec![
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -132,6 +140,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),

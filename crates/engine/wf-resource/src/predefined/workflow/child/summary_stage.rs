@@ -29,6 +29,7 @@ pub fn summary_llm_config(compression_prompt: Option<String>, profile_id: Option
 
 pub fn chain_start_node(node_id: &str) -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: node_id.into(),
         node_type: StaticNodeType::StartFromMessage,
         name: Some("Start Fold Summary".into()),
@@ -53,6 +54,7 @@ pub fn chain_llm_node(
     profile_id: Option<String>,
 ) -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: node_id.into(),
         node_type: StaticNodeType::Llm,
         name: Some("Summarize Context".into()),
@@ -66,6 +68,7 @@ pub fn chain_llm_node(
 
 pub fn chain_end_node(node_id: &str) -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: node_id.into(),
         node_type: StaticNodeType::ContinueFromMessage,
         name: Some("Complete Fold Summary".into()),

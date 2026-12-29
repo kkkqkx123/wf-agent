@@ -2,12 +2,14 @@ use super::*;
 
 fn make_workflow() -> WorkflowDefinition {
     WorkflowDefinition {
+        revision: 0,
         id: "wf-1".to_string(),
         name: "Test Workflow".to_string(),
         description: None,
         r#type: None,
         version: None,
         nodes: vec![BaseStaticNode {
+            references: Vec::new(),
             id: "node-1".to_string(),
             node_type: StaticNodeType::Start,
             name: None,
@@ -32,6 +34,7 @@ fn make_workflow() -> WorkflowDefinition {
 fn make_triggered_nodes() -> Vec<BaseStaticNode> {
     vec![
         BaseStaticNode {
+            references: Vec::new(),
             id: "msg-start".to_string(),
             node_type: StaticNodeType::StartFromMessage,
             name: None,
@@ -40,6 +43,7 @@ fn make_triggered_nodes() -> Vec<BaseStaticNode> {
             execution_config: None,
         },
         BaseStaticNode {
+            references: Vec::new(),
             id: "msg-end".to_string(),
             node_type: StaticNodeType::ContinueFromMessage,
             name: None,
@@ -425,6 +429,7 @@ fn test_workflow_variables_validation() {
 fn test_edge_weight_validation() {
     let mut wf = make_workflow();
     wf.nodes.push(BaseStaticNode {
+        references: Vec::new(),
         id: "node-2".to_string(),
         node_type: StaticNodeType::End,
         name: None,

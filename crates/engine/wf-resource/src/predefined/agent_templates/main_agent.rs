@@ -22,6 +22,7 @@ pub fn main_agent_template() -> AgentTemplate {
         name: "Main Agent".into(),
         description: "General-purpose coding assistant with file and shell access".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: MAIN_AGENT_TEMPLATE_ID.into(),
             name: "Main Agent".into(),
             description: Some("General-purpose coding assistant with file and shell access".into()),

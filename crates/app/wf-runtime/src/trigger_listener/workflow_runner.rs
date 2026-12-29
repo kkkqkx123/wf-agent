@@ -33,19 +33,38 @@ use super::write_back::{handle_subworkflow_output, CompressionWriteBackError};
 use super::{ExecutionContextRegistry, TriggerLedger, DEFAULT_TRIGGER_TIMEOUT_MS};
 
 /// Trigger template registry backed by the wf-resource registrar.
+///
+/// With an execution-context registry attached, events carrying a live
+/// execution id see that execution's frozen trigger pins: each pinned
+/// template is substituted with the snapshot instance warmed at graph
+/// resolution, so a pinned execution keeps matching the condition and
+/// action it started with even after the live template moves on.
+/// Execution-less events always see the live set.
 pub struct ResourceTriggerRegistry {
     registries: Arc<ResourceRegistries>,
+    contexts: Option<Arc<ExecutionContextRegistry>>,
 }
 
 impl ResourceTriggerRegistry {
     pub fn new(registries: Arc<ResourceRegistries>) -> Self {
-        Self { registries }
+        Self {
+            registries,
+            contexts: None,
+        }
+    }
+
+    /// Attach the shared execution-context registry that holds per-
+    /// execution trigger pins and the warmed snapshot cache.
+    pub fn with_contexts(mut self, contexts: Arc<ExecutionContextRegistry>) -> Self {
+        self.contexts = Some(contexts);
+        self
     }
 }
 
 impl TriggerTemplateRegistry for ResourceTriggerRegistry {
-    fn templates(&self) -> Vec<TriggerTemplate> {
-        self.registries
+    fn templates(&self, event: &BaseEvent) -> Vec<TriggerTemplate> {
+        let mut templates: Vec<TriggerTemplate> = self
+            .registries
             .trigger_templates
             .list()
             .iter()
@@ -55,7 +74,37 @@ impl TriggerTemplateRegistry for ResourceTriggerRegistry {
                     .get(key)
                     .map(|template| template.as_ref().clone())
             })
-            .collect()
+            .collect();
+        let (Some(contexts), Some(execution_id)) = (&self.contexts, &event.execution_id) else {
+            return templates;
+        };
+        for pin in contexts.trigger_pins_for(execution_id.as_str()) {
+            match contexts.cached_trigger_template(&pin.template_id, &pin.version) {
+                Some(pinned) => {
+                    let position = templates
+                        .iter()
+                        .position(|t| t.source_id.as_deref() == Some(pin.template_id.as_str()))
+                        .or_else(|| templates.iter().position(|t| t.name == pinned.name));
+                    match position {
+                        Some(index) => templates[index] = pinned,
+                        None => templates.push(pinned),
+                    }
+                }
+                None => {
+                    // The pin froze a version graph resolution failed to
+                    // warm (or the cache lost it): fail closed for this
+                    // template only, never fall back to the live one.
+                    tracing::error!(
+                        execution_id = %execution_id,
+                        template_id = %pin.template_id,
+                        version = %pin.version,
+                        "pinned trigger template instance unavailable; skipping template for this execution"
+                    );
+                    templates.retain(|t| t.source_id.as_deref() != Some(pin.template_id.as_str()));
+                }
+            }
+        }
+        templates
     }
 }
 

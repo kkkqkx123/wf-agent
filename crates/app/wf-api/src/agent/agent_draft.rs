@@ -74,6 +74,7 @@ mod tests {
 
     fn draft_agent(id: &str) -> wf_types::agent::AgentDefinition {
         wf_types::agent::AgentDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Draft {id}"),
             description: None,

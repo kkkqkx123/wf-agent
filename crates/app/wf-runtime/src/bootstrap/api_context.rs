@@ -53,6 +53,9 @@ impl Runtime {
             // Share the trigger runtime state registry so API-created
             // checkpoints capture the trigger audit trail.
             ctx = ctx.with_trigger_state_registry(self.trigger_state_registry.clone());
+            // Share the execution-context registry so graph resolution
+            // pins and the trigger listener read the same frozen sets.
+            ctx = ctx.with_execution_contexts(self.execution_contexts.clone());
             // Share the hook handler registry so API-executed agents and
             // workflows fire through the same signal points.
             ctx = ctx.with_hook_handler_registry(self.hook_handler_registry.clone());

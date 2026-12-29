@@ -24,6 +24,8 @@ pub(crate) fn builtin_compression_template() -> TriggerTemplate {
         serde_json::json!(true),
     );
     TriggerTemplate {
+        source_id: None,
+        source_version: None,
         name: BUILTIN_COMPRESSION_TEMPLATE_NAME.to_string(),
         description: Some(
             "Builtin context-compression route: adapter-published handoffs only.".to_string(),
@@ -64,8 +66,8 @@ impl CompressionRoutedRegistry {
 }
 
 impl TriggerTemplateRegistry for CompressionRoutedRegistry {
-    fn templates(&self) -> Vec<TriggerTemplate> {
-        let mut templates = self.inner.templates();
+    fn templates(&self, event: &wf_types::events::BaseEvent) -> Vec<TriggerTemplate> {
+        let mut templates = self.inner.templates(event);
         templates.push(builtin_compression_template());
         templates
     }

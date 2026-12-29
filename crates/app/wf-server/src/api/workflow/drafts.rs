@@ -274,6 +274,7 @@ mod tests {
 
     fn formal_workflow(id: &str) -> wf_api::WorkflowDefinition {
         wf_api::WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {id}"),
             description: None,
@@ -281,6 +282,7 @@ mod tests {
             version: None,
             nodes: vec![
                 wf_api::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -289,6 +291,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_api::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),

@@ -54,6 +54,13 @@ impl FromStr for TriggerExecutionOutcome {
 pub struct TriggerExecutionStorageMetadata {
     pub id: super::super::Id,
     pub trigger_name: String,
+    /// Stored definition the firing template was built from, when it has
+    /// one, with its business version — so each ledger row identifies
+    /// the exact template content that fired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<super::super::Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_version: Option<String>,
     pub trigger_type: String,
     pub event: String,
     pub execution_id: Option<super::super::Id>,

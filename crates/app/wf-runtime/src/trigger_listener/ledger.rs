@@ -94,6 +94,8 @@ pub(crate) async fn record_trigger_execution(
     let metadata = wf_types::TriggerExecutionStorageMetadata {
         id: Id::new(),
         trigger_name: template.name.clone(),
+        template_id: template.source_id.clone(),
+        template_version: template.source_version.clone(),
         trigger_type: "event".to_string(),
         event: event.r#type.as_str().to_string(),
         execution_id: child_execution_id.or_else(|| event.execution_id.clone()),

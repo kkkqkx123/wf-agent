@@ -66,7 +66,7 @@ pub use error_analysis::{
     WorkflowErrorPattern,
 };
 pub use execution_callback::WorkflowExecutionCallback;
-pub use execution_context::{ExecutionContextRegistry, WriteBackError};
+pub use execution_context::{ExecutionContextRegistry, TriggerPin, WriteBackError};
 pub use executor::{WorkflowExecutor, WorkflowRunRequest};
 pub use export::export_graph_text;
 pub use factory::WorkflowExecutionBuilder;

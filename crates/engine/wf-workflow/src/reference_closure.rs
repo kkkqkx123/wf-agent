@@ -912,6 +912,8 @@ mod tests {
         action: wf_types::trigger::TriggerAction,
     ) -> TriggerTemplate {
         TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: name.to_string(),
             description: None,
             condition: None,
@@ -1051,6 +1053,8 @@ mod tests {
     #[test]
     fn trigger_action_no_action_skipped() {
         let ctx = ReferenceContext::new().with_trigger_template(TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "t1".to_string(),
             description: None,
             condition: None,

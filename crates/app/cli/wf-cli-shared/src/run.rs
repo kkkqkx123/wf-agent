@@ -144,6 +144,7 @@ impl RunOptions {
             },
         };
         Ok(TurnParams {
+            definition_version: None,
             agent: self.agent_id.clone(),
             profile_id: self.model.clone(),
             generation,

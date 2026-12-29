@@ -291,6 +291,7 @@ impl WorkflowBuilder {
     fn into_definition(self) -> WorkflowDefinition {
         let now = wf_common::now();
         WorkflowDefinition {
+            revision: 0,
             id: self.id,
             name: self.name,
             description: self.description,

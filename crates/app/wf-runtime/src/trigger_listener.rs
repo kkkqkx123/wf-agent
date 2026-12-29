@@ -322,7 +322,7 @@ fn spawn_listener(deps: ListenerDeps) -> TriggerListenerHandle {
         compression_route,
     } = deps;
     let user_registry: Arc<dyn TriggerTemplateRegistry> =
-        Arc::new(ResourceTriggerRegistry::new(registries.clone()));
+        Arc::new(ResourceTriggerRegistry::new(registries.clone()).with_contexts(contexts.clone()));
     // The route's pipeline shares the listener lifecycle (bus, runner,
     // contexts, shutdown, ledger) and the caller-resolved summary policy.
     let routed_pipeline = compression_route.as_ref().map(|route| {

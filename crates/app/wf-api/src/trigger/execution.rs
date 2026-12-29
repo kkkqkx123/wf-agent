@@ -121,6 +121,8 @@ mod tests {
         triggered_at: i64,
     ) -> TriggerExecutionStorageMetadata {
         TriggerExecutionStorageMetadata {
+            template_id: None,
+            template_version: None,
             id: id.into(),
             trigger_name: trigger_name.into(),
             trigger_type: "webhook".into(),

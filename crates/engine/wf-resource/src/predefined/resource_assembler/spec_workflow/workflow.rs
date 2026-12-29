@@ -45,6 +45,7 @@ fn variable(
 
 fn llm_node(id: &str, name: &str, profile_id: &str, prompt_id: &str) -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: id.into(),
         node_type: StaticNodeType::Llm,
         name: Some(name.into()),
@@ -60,6 +61,7 @@ fn llm_node(id: &str, name: &str, profile_id: &str, prompt_id: &str) -> BaseStat
 
 fn gate_node(id: &str, name: &str, prompt: &str) -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: id.into(),
         node_type: StaticNodeType::UserInteraction,
         name: Some(name.into()),
@@ -128,6 +130,7 @@ pub(crate) fn build_workflow(config: &SpecWorkflowConfig) -> Result<WorkflowTemp
     ];
 
     let mut nodes = vec![BaseStaticNode {
+        references: Vec::new(),
         id: "start".into(),
         node_type: StaticNodeType::Start,
         name: Some("Start".into()),
@@ -245,6 +248,7 @@ pub(crate) fn build_workflow(config: &SpecWorkflowConfig) -> Result<WorkflowTemp
         TASKS_PROMPT_ID,
     ));
     nodes.push(BaseStaticNode {
+        references: Vec::new(),
         id: "tasks_route".into(),
         node_type: StaticNodeType::Route,
         name: Some("Tasks Ready Check".into()),
@@ -280,6 +284,7 @@ pub(crate) fn build_workflow(config: &SpecWorkflowConfig) -> Result<WorkflowTemp
     ));
 
     nodes.push(BaseStaticNode {
+        references: Vec::new(),
         id: "end".into(),
         node_type: StaticNodeType::End,
         name: Some("End".into()),
@@ -303,6 +308,7 @@ pub(crate) fn build_workflow(config: &SpecWorkflowConfig) -> Result<WorkflowTemp
         is_system: Some(true),
         is_published: Some(true),
         definition: WorkflowDefinition {
+            revision: 0,
             id: SPEC_WORKFLOW_ID.into(),
             name: "Spec Workflow".into(),
             description: Some("Spec-driven planning pipeline: specify -> plan -> tasks".into()),

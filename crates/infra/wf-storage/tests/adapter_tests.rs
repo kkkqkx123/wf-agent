@@ -10,6 +10,7 @@ fn make_store(name: &str) -> MemoryStorage {
 fn make_wf(i: u32) -> wf_types::WorkflowDefinition {
     use wf_types::workflow::WorkflowDefinitionType;
     wf_types::WorkflowDefinition {
+        revision: 0,
         id: format!("wf-{}", i),
         name: format!("wf_{}", i),
         description: None,
@@ -141,6 +142,7 @@ async fn test_node_template_adapter_list_by_node_type() {
     let adapter = NodeTemplateStorage::new(make_store("test_nt"));
     adapter
         .save(&wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
             id: "nt-1".into(),
             name: "nt1".into(),
             node_type: "llm".into(),
@@ -156,6 +158,7 @@ async fn test_node_template_adapter_list_by_node_type() {
         .unwrap();
     adapter
         .save(&wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
             id: "nt-2".into(),
             name: "nt2".into(),
             node_type: "code".into(),

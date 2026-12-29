@@ -68,6 +68,7 @@ fn discovery_config_with_general(
     general_description: Option<String>,
 ) -> AgentLoopConfig {
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: "discovery-agent".to_string(),
         model: "mock".to_string(),

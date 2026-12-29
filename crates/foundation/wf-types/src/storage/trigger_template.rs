@@ -29,6 +29,11 @@ pub struct TriggerTemplateStorageMetadata {
     /// cloned. Absent means sourceless; never backfilled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<super::super::workflow::definition::DefinitionDerivation>,
+    /// Optimistic-lock revision assigned by the formal save: one for a new
+    /// row, incremented on every subsequent save. Zero is the unsaved
+    /// state and stays off the wire.
+    #[serde(default, skip_serializing_if = "crate::version::revision_is_zero")]
+    pub revision: u64,
     pub created_at: super::super::Timestamp,
     pub updated_at: super::super::Timestamp,
 }

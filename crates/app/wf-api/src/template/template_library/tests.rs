@@ -19,6 +19,7 @@ fn workflow_template(id: &str, category: &str) -> WorkflowTemplate {
         name: format!("Workflow {}", id),
         description: format!("Description {}", id),
         definition: WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {}", id),
             description: None,
@@ -26,6 +27,7 @@ fn workflow_template(id: &str, category: &str) -> WorkflowTemplate {
             version: Some("1.0.0".into()),
             nodes: vec![
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -34,6 +36,7 @@ fn workflow_template(id: &str, category: &str) -> WorkflowTemplate {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),
@@ -85,6 +88,7 @@ fn agent_template(id: &str, category: &str) -> AgentTemplate {
         name: format!("Agent {}", id),
         description: format!("Description {}", id),
         definition: AgentDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Agent {}", id),
             description: None,
@@ -231,6 +235,31 @@ async fn update_replaces_in_place_and_rejects_missing() {
             .unwrap_err(),
         ApiError::NotFound { .. }
     ));
+}
+
+/// The persist path assigns revision one to a new row and increments it
+/// on every save; a replace carrying any other revision conflicts.
+#[tokio::test]
+async fn agent_revision_advances_and_gates_replace() {
+    let ctx = make_ctx();
+    register_agent_template(&ctx, &agent_template("agent-rev", "analytics"))
+        .await
+        .unwrap();
+    let stored = get_agent_template(&ctx, "agent-rev").unwrap();
+    assert_eq!(stored.definition.revision, 1);
+
+    let mut stale = stored.clone();
+    stale.name = "Stale".into();
+    stale.definition.revision = 0;
+    let err = replace_agent_template(&ctx, &stale).await.unwrap_err();
+    assert!(matches!(err, ApiError::Conflict(_)), "{err:?}");
+
+    let mut update = stored.clone();
+    update.name = "Renamed Agent".into();
+    replace_agent_template(&ctx, &update).await.unwrap();
+    let replaced = get_agent_template(&ctx, "agent-rev").unwrap();
+    assert_eq!(replaced.definition.revision, 2);
+    assert_eq!(replaced.name, "Renamed Agent");
 }
 
 #[tokio::test]

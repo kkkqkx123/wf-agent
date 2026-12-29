@@ -406,6 +406,7 @@ impl InteractiveController {
         let previous_profile_id = self.last_sent_profile_id.take();
         self.last_sent_profile_id = profile_id.clone();
         let params = TurnParams {
+            definition_version: None,
             agent,
             profile_id,
             generation,

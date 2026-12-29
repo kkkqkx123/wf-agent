@@ -77,6 +77,7 @@ impl NodeTemplateBuilder {
     pub async fn register(self, ctx: &ApiContext) -> crate::ApiResult<()> {
         let template = self.build()?;
         let metadata = wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
             description: (!template.description.is_empty()).then_some(template.description),
             created_at: wf_common::now(),
             updated_at: wf_common::now(),

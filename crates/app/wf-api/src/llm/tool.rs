@@ -378,6 +378,7 @@ mod tests {
             .unwrap();
 
         let definition = wf_types::WorkflowDefinition {
+            revision: 0,
             id: "wf-tool-ref".into(),
             name: "Tool Reference Workflow".into(),
             description: None,

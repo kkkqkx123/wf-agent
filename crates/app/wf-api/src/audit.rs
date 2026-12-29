@@ -355,6 +355,7 @@ mod tests {
     async fn agent_persisted_source_fallback() {
         let ctx = make_ctx();
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: wf_types::Id::from("loop-persisted".to_string()),
             definition_id: wf_types::Id::from("agent-x".to_string()),
             execution_type: wf_types::execution::ExecutionType::Agent,

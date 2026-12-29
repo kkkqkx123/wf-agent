@@ -53,6 +53,7 @@ pub fn prefetch_inline_definition_with_tools(
         .map(|name| (*name).to_string())
         .collect::<Vec<_>>();
     AgentDefinition {
+        revision: 0,
         id: "@standard/code-context-prefetch-agent".into(),
         name: "Code Context Prefetch".into(),
         description: Some("Bounded pre-task code evidence collector".into()),
@@ -99,7 +100,7 @@ pub fn prefetch_inline_definition_with_tools(
 }
 
 fn start_node() -> BaseStaticNode {
-    BaseStaticNode {
+    BaseStaticNode { references: Vec::new(),
         id: PREFETCH_START_NODE_ID.into(),
         node_type: StaticNodeType::Start,
         name: Some("Start Prefetch".into()),
@@ -116,6 +117,7 @@ fn agent_node_with_tools(system_prompt: Option<String>, tools: &[&str]) -> BaseS
     let inline = prefetch_inline_definition_with_tools(system_prompt, tools);
     let inline = serde_json::to_value(&inline).expect("inline definition serializes");
     BaseStaticNode {
+        references: Vec::new(),
         id: PREFETCH_AGENT_NODE_ID.into(),
         node_type: StaticNodeType::AgentLoop,
         name: Some("Collect Code Evidence".into()),
@@ -129,6 +131,7 @@ fn agent_node_with_tools(system_prompt: Option<String>, tools: &[&str]) -> BaseS
 
 fn end_node() -> BaseStaticNode {
     BaseStaticNode {
+        references: Vec::new(),
         id: PREFETCH_END_NODE_ID.into(),
         node_type: StaticNodeType::End,
         name: Some("End Prefetch".into()),
@@ -162,7 +165,7 @@ pub fn create_prefetch_workflow_with_tools(
         id: PREFETCH_WORKFLOW_ID.into(),
         name: "Code Context Prefetch Workflow".into(),
         description: "Builtin pre-task subgraph: bounded agent loop gathers task-related code evidence and returns it as the subgraph node output".into(),
-        definition: WorkflowDefinition {
+        definition: WorkflowDefinition { revision: 0,
             id: PREFETCH_WORKFLOW_ID.into(),
             name: "Code Context Prefetch Workflow".into(),
             description: Some(

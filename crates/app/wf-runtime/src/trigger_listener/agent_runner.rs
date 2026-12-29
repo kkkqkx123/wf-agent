@@ -146,6 +146,7 @@ impl TriggerActionRunner for AgentTriggerRunner {
         let writeback = writeback.unwrap_or_default();
 
         let child_config = AgentLoopConfig {
+            definition_version: None,
             file_scope: None,
             agent_id: Id::from(agent_id.clone()),
             model: model.clone().unwrap_or_else(|| "DEFAULT".to_string()),
@@ -390,6 +391,7 @@ impl AgentTriggerRunner {
         let timeout = *timeout;
         let start = wf_common::now();
         let child_config = AgentLoopConfig {
+            definition_version: None,
             file_scope: None,
             agent_id: Id::from(agent_id.clone()),
             model: model.clone().unwrap_or_else(|| "DEFAULT".to_string()),
@@ -545,6 +547,8 @@ mod tests {
         registry.register(parent).expect("parent registers");
         let runner = AgentTriggerRunner::new(executor, registry, CancellationToken::new(), None);
         let template = TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "t".to_string(),
             description: None,
             condition: None,
@@ -653,6 +657,8 @@ mod tests {
             None,
         );
         let template = TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "t".to_string(),
             description: None,
             condition: None,

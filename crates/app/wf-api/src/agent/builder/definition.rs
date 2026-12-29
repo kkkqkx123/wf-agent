@@ -147,6 +147,7 @@ impl AgentDefinitionBuilder<DefNamed> {
     pub fn build(self) -> crate::ApiResult<AgentDefinition> {
         let now = wf_common::now();
         let definition = AgentDefinition {
+            revision: 0,
             id: self.id,
             name: self.name,
             description: self.description,

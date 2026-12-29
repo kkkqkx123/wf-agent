@@ -37,6 +37,7 @@ fn install_compaction_limits() {
 fn config() -> AgentLoopConfig {
     install_compaction_limits();
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: "timeout-agent".to_string(),
         model: "mock".to_string(),

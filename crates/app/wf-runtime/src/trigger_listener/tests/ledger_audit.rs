@@ -40,6 +40,8 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
         &registries.trigger_templates,
         "audit-trigger".to_string(),
         Arc::new(TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "audit-trigger".to_string(),
             description: None,
             condition: Some(wf_types::trigger::TriggerCondition {
@@ -144,6 +146,8 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
 fn hook_agent_trigger_template(name: &str, model: &str) -> TriggerTemplate {
     let ts = wf_common::now();
     TriggerTemplate {
+        source_id: None,
+        source_version: None,
         name: name.to_string(),
         description: None,
         condition: Some(wf_types::trigger::TriggerCondition {

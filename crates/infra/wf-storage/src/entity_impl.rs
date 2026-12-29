@@ -14,9 +14,13 @@ impl Entity for wf_types::WorkflowDefinition {
     }
 
     fn metadata(&self) -> Self::Metadata {
+        // The revision is mirrored into row metadata so a future
+        // conditional-write storage primitive can compare it without
+        // reading the payload; the payload field stays authoritative.
         serde_json::json!({
             "name": self.name,
             "type": self.r#type.as_ref().and_then(|t| serde_json::to_value(t).ok()),
+            "revision": self.revision,
         })
     }
 }
@@ -35,6 +39,7 @@ impl Entity for wf_types::agent::AgentDefinition {
     fn metadata(&self) -> Self::Metadata {
         serde_json::json!({
             "name": self.name,
+            "revision": self.revision,
         })
     }
 }
@@ -244,6 +249,7 @@ impl Entity for wf_types::TriggerTemplateStorageMetadata {
             "triggerType": self.trigger_type,
             "category": self.category,
             "enabled": self.enabled,
+            "revision": self.revision,
         })
     }
 }
@@ -303,6 +309,7 @@ impl Entity for wf_types::NodeTemplateStorageMetadata {
         serde_json::json!({
             "name": self.name,
             "nodeType": self.node_type,
+            "revision": self.revision,
         })
     }
 }

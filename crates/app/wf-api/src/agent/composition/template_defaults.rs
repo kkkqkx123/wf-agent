@@ -144,7 +144,7 @@ fn ensure_runnable(template: &AgentTemplate) -> Result<(), ApiError> {
 pub fn resolve_and_apply(
     env: &PromptEnvironment,
     config: AgentLoopConfig,
-    mut input: wf_tools::callback::AgentLoopInput,
+    input: wf_tools::callback::AgentLoopInput,
 ) -> crate::infra::error::ApiResult<(AgentLoopConfig, wf_tools::callback::AgentLoopInput)> {
     let agent_id = config.agent_id.as_str();
     if agent_id.is_empty() {
@@ -162,8 +162,22 @@ pub fn resolve_and_apply(
         // that suggests a restricted agent was selected.
         return Err(ApiError::not_found("agent_template", agent_id));
     };
-    ensure_runnable(&template)?;
-    let mut applied = apply_template_defaults(config, &template, &mut input);
+    apply_resolved_template(env, config, input, &template)
+}
+
+/// Apply an already-resolved template to a config/input pair: the shared
+/// post-resolution half of [`resolve_and_apply`]. The task boundary uses
+/// it for pinned runs, whose template view is built from a stored
+/// snapshot rather than the live registry, so both paths share one
+/// defaults-and-assembly implementation.
+pub(crate) fn apply_resolved_template(
+    env: &PromptEnvironment,
+    config: AgentLoopConfig,
+    mut input: wf_tools::callback::AgentLoopInput,
+    template: &AgentTemplate,
+) -> crate::infra::error::ApiResult<(AgentLoopConfig, wf_tools::callback::AgentLoopInput)> {
+    ensure_runnable(template)?;
+    let mut applied = apply_template_defaults(config, template, &mut input);
     let agent_config = template.definition.config.as_ref();
     super::prompt::attach_exposure_artifacts(env, &mut applied);
     super::prompt::attach_prompt_assembly(env, agent_config, &mut applied, &mut input);

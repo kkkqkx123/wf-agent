@@ -215,6 +215,10 @@ pub async fn build_reference_context(ctx: &ApiContext) -> ValidationContext {
     }
     if let Ok(stored) = ctx.storage.trigger_template.list(None).await {
         for meta in &stored {
+            // Typed trigger references carry the definition id; the
+            // registry keys templates by name, so both spellings must
+            // resolve as known trigger identities.
+            val_ctx.trigger_ids.insert(meta.id.to_string());
             val_ctx.trigger_ids.insert(meta.name.clone());
             if let (Some(condition_val), Some(action_val)) = (&meta.condition, &meta.action_config)
             {
@@ -227,6 +231,8 @@ pub async fn build_reference_context(ctx: &ApiContext) -> ValidationContext {
                     val_ctx
                         .trigger_templates
                         .push(wf_types::trigger::TriggerTemplate {
+                            source_id: Some(meta.id.clone()),
+                            source_version: meta.version.clone(),
                             name: meta.name.clone(),
                             description: meta.description.clone(),
                             condition: Some(condition),
@@ -249,6 +255,177 @@ pub async fn build_reference_context(ctx: &ApiContext) -> ValidationContext {
     val_ctx
 }
 
+/// Which node types may carry each reference kind. `None` allows the
+/// kind on every node type; the dedicated subgraph handlers are the
+/// only consumers of a sub-workflow reference, so that kind is
+/// restricted to the two node types whose handlers read it.
+const REFERENCE_NODE_TYPES: &[(
+    wf_types::node::NodeReferenceKind,
+    Option<&[wf_types::node::StaticNodeType]>,
+)] = &[
+    (wf_types::node::NodeReferenceKind::NodeTemplate, None),
+    (
+        wf_types::node::NodeReferenceKind::SubWorkflow,
+        Some(&[
+            wf_types::node::StaticNodeType::Subgraph,
+            wf_types::node::StaticNodeType::EmbedGraph,
+        ]),
+    ),
+    (wf_types::node::NodeReferenceKind::TriggeredWorkflow, None),
+    (wf_types::node::NodeReferenceKind::TriggerTemplate, None),
+];
+
+/// Config keys that carry a definition reference in expanded (engine)
+/// form. A stored definition must state references in typed form only;
+/// a residual key whose kind the node does not carry as a typed
+/// reference would silently stop pinning, so publish rejects it.
+const REFERENCE_CONFIG_KEYS: &[(&str, wf_types::node::NodeReferenceKind)] = &[
+    (
+        "template_id",
+        wf_types::node::NodeReferenceKind::NodeTemplate,
+    ),
+    (
+        "node_template_id",
+        wf_types::node::NodeReferenceKind::NodeTemplate,
+    ),
+    (
+        "template_version",
+        wf_types::node::NodeReferenceKind::NodeTemplate,
+    ),
+    (
+        "subgraph_id",
+        wf_types::node::NodeReferenceKind::SubWorkflow,
+    ),
+    ("embed_id", wf_types::node::NodeReferenceKind::SubWorkflow),
+    (
+        "subgraph_version",
+        wf_types::node::NodeReferenceKind::SubWorkflow,
+    ),
+    (
+        "triggered_workflow_id",
+        wf_types::node::NodeReferenceKind::TriggeredWorkflow,
+    ),
+    (
+        "triggered_workflow_version",
+        wf_types::node::NodeReferenceKind::TriggeredWorkflow,
+    ),
+    (
+        "trigger_template_id",
+        wf_types::node::NodeReferenceKind::TriggerTemplate,
+    ),
+    (
+        "trigger_template_version",
+        wf_types::node::NodeReferenceKind::TriggerTemplate,
+    ),
+    (
+        "trigger_id",
+        wf_types::node::NodeReferenceKind::TriggerTemplate,
+    ),
+];
+
+/// Validate the typed references of every node: one reference per kind,
+/// non-empty ids, strict pinned versions, the node-type rule table, and
+/// no residual reference keys hiding in the free-form config.
+pub(crate) fn validate_node_references(workflow: &WorkflowDefinition) -> crate::ApiResult<()> {
+    use wf_types::node::NodeReferenceKind;
+    let mut problems: Vec<String> = Vec::new();
+    for node in &workflow.nodes {
+        let mut present: Vec<NodeReferenceKind> = Vec::new();
+        for reference in &node.references {
+            let kind = reference.kind();
+            if present.contains(&kind) {
+                problems.push(format!(
+                    "node '{}' carries more than one {} reference",
+                    node.id,
+                    kind.as_str()
+                ));
+                continue;
+            }
+            present.push(kind);
+            if reference.id().trim().is_empty() {
+                problems.push(format!(
+                    "node '{}' {} reference has an empty id",
+                    node.id,
+                    kind.as_str()
+                ));
+            }
+            if let Some(version) = reference.version() {
+                if let Err(e) = wf_types::version::parse_business_version(version) {
+                    problems.push(format!(
+                        "node '{}' {} reference: {e}",
+                        node.id,
+                        kind.as_str()
+                    ));
+                }
+            }
+            let allowed = REFERENCE_NODE_TYPES
+                .iter()
+                .find(|(rule_kind, _)| *rule_kind == kind)
+                .and_then(|(_, types)| *types);
+            if let Some(types) = allowed {
+                if !types.contains(&node.node_type) {
+                    problems.push(format!(
+                        "node '{}' ({}) may not carry a {} reference",
+                        node.id,
+                        node.node_type.canonical_name(),
+                        kind.as_str()
+                    ));
+                }
+            }
+        }
+        if let Some(config) = &node.config {
+            scan_residual_reference_keys(config, node, &present, &mut problems);
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(format!(
+            "workflow '{}' has invalid node references: {}",
+            workflow.id,
+            problems.join("; ")
+        )))
+    }
+}
+
+fn scan_residual_reference_keys(
+    value: &serde_json::Value,
+    node: &wf_types::node::BaseStaticNode,
+    present: &[wf_types::node::NodeReferenceKind],
+    problems: &mut Vec<String>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for key in map.keys() {
+                if let Some((_, kind)) = REFERENCE_CONFIG_KEYS
+                    .iter()
+                    .find(|(name, _)| *name == key.as_str())
+                {
+                    if !present.contains(kind) {
+                        let problem = format!(
+                            "node '{}' config carries '{key}' without a typed {} reference; state the reference in the node's references list instead",
+                            node.id,
+                            kind.as_str()
+                        );
+                        if !problems.contains(&problem) {
+                            problems.push(problem);
+                        }
+                    }
+                }
+            }
+            for nested in map.values() {
+                scan_residual_reference_keys(nested, node, present, problems);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for nested in items {
+                scan_residual_reference_keys(nested, node, present, problems);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Formal validation: shape plus graph plus reference closure. Warnings
 /// allow registration; errors reject it. Returns warnings on success.
 pub async fn validate_workflow_for_publish(
@@ -257,6 +434,7 @@ pub async fn validate_workflow_for_publish(
 ) -> crate::ApiResult<Vec<wf_types::ValidationError>> {
     wf_config::processor::workflow::validate_workflow_definition(workflow)
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    validate_node_references(workflow)?;
 
     if let Some(ref config) = workflow.config {
         // Workflow-level initial prompts have no runtime consumer: execution
@@ -428,4 +606,87 @@ pub(crate) fn val_ctx_to_reference_context(val_ctx: &ValidationContext) -> Refer
     }
 
     ref_ctx
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn workflow_with_node(node: serde_json::Value) -> WorkflowDefinition {
+        serde_json::from_value(json!({
+            "id": "wf-refs",
+            "name": "refs",
+            "nodes": [node],
+            "edges": [],
+            "created_at": 0,
+            "updated_at": 0,
+        }))
+        .expect("test workflow parses")
+    }
+
+    #[test]
+    fn residual_config_key_without_typed_reference_is_rejected() {
+        let workflow = workflow_with_node(json!({
+            "id": "n1",
+            "node_type": "LLM",
+            "config": {"template_id": "nt-1", "template_version": "1.0.0"},
+        }));
+        let err = validate_node_references(&workflow).unwrap_err();
+        assert!(
+            matches!(&err, ApiError::Validation(message) if message.contains("without a typed node_template reference")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn typed_reference_with_residual_key_is_accepted() {
+        let workflow = workflow_with_node(json!({
+            "id": "n1",
+            "node_type": "LLM",
+            "config": {"profile_id": "p1"},
+            "references": [{"kind": "node_template", "id": "nt-1", "version": "1.0.0"}],
+        }));
+        validate_node_references(&workflow).expect("typed reference validates");
+    }
+
+    #[test]
+    fn sub_workflow_reference_is_restricted_to_subgraph_nodes() {
+        let workflow = workflow_with_node(json!({
+            "id": "n1",
+            "node_type": "LLM",
+            "references": [{"kind": "sub_workflow", "id": "wf-child"}],
+        }));
+        let err = validate_node_references(&workflow).unwrap_err();
+        assert!(
+            matches!(&err, ApiError::Validation(message) if message.contains("may not carry a sub_workflow reference")),
+            "{err:?}"
+        );
+        let workflow = workflow_with_node(json!({
+            "id": "n1",
+            "node_type": "SUBGRAPH",
+            "references": [{"kind": "sub_workflow", "id": "wf-child", "version": "2.0.0"}],
+        }));
+        validate_node_references(&workflow).expect("subgraph node may carry the reference");
+    }
+
+    #[test]
+    fn duplicate_kind_and_malformed_version_are_rejected() {
+        let workflow = workflow_with_node(json!({
+            "id": "n1",
+            "node_type": "LLM",
+            "references": [
+                {"kind": "trigger_template", "id": "tt-1"},
+                {"kind": "trigger_template", "id": "tt-2", "version": "1.0"},
+            ],
+        }));
+        let err = validate_node_references(&workflow).unwrap_err();
+        let ApiError::Validation(message) = &err else {
+            panic!("expected validation error, got {err:?}");
+        };
+        assert!(
+            message.contains("more than one trigger_template reference"),
+            "{message}"
+        );
+    }
 }

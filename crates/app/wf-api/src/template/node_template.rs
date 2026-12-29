@@ -52,6 +52,16 @@ pub async fn save_node_template(
 ) -> crate::ApiResult<()> {
     validate_template_full(template)?;
     let mut template = template.clone();
+    // The revision continues from the stored row, never from the incoming
+    // document: a snapshot or clone payload carries a stale revision
+    // that must not leak into the formal row.
+    template.revision = ctx
+        .storage
+        .node_template
+        .load(&template.id)
+        .await?
+        .map(|row| row.revision + 1)
+        .unwrap_or(1);
     template.updated_at = wf_common::monotonic_now();
     ctx.storage.node_template.save(&template).await?;
     ctx.registries
@@ -68,7 +78,7 @@ pub async fn save_node_template(
 
 /// Replace the stored node template from the transport surface.
 ///
-/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// The caller echoes back the `revision` it read; a mismatch is a
 /// conflict instead of a silent overwrite. A content-changing replace
 /// first preserves the stored template as a snapshot. Internal trusted
 /// callers keep using [`save_node_template`] directly.
@@ -78,16 +88,18 @@ pub async fn replace_node_template(
 ) -> crate::ApiResult<()> {
     match get_node_template(&ctx.storage, &template.id.to_string()).await {
         Ok(stored) => {
-            if stored.updated_at != template.updated_at {
+            if stored.revision != template.revision {
                 return Err(ApiError::Conflict(format!(
-                    "node template '{}' was modified since it was read; reload before saving",
-                    template.id
+                    "node template '{}' was modified since it was read (expected revision {}, got {}); reload before saving",
+                    template.id, stored.revision, template.revision
                 )));
             }
             let mut before = stored.clone();
             before.updated_at = 0;
+            before.revision = 0;
             let mut after = template.clone();
             after.updated_at = 0;
+            after.revision = 0;
             if before != after {
                 validate_template_full(template)?;
                 crate::definition::draft::preserve_formal_snapshot(
@@ -260,6 +272,7 @@ pub async fn clone_template(
     let source = get_node_template(&ctx.storage, id).await?;
     let now = wf_common::now();
     let cloned = NodeTemplateStorageMetadata {
+        revision: 0,
         id: format!("cloned-{}", wf_common::generate_id()),
         name: new_name.to_string(),
         node_type: source.node_type,
@@ -292,6 +305,7 @@ mod tests {
 
     fn make_template(id: &str, node_type: &str) -> NodeTemplateStorageMetadata {
         NodeTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: format!("template {}", id),
             node_type: node_type.into(),
@@ -346,6 +360,39 @@ mod tests {
 
         assert!(delete_node_template(&ctx, "nt-1").await.unwrap());
         assert!(!delete_node_template(&ctx, "nt-1").await.unwrap());
+    }
+
+    /// The formal save assigns revision one to a new row and increments
+    /// it on every save; a replace carrying any other revision conflicts
+    /// and leaves no preservation snapshot behind.
+    #[tokio::test]
+    async fn revision_advances_and_gates_replace() {
+        let ctx = make_ctx();
+        save_node_template(&ctx, &make_template("nt-rev", "llm"))
+            .await
+            .unwrap();
+        let stored = get_node_template(&ctx.storage, "nt-rev").await.unwrap();
+        assert_eq!(stored.revision, 1);
+
+        let mut stale = stored.clone();
+        stale.name = "stale".into();
+        stale.revision = 0;
+        let err = replace_node_template(&ctx, &stale).await.unwrap_err();
+        assert!(matches!(err, crate::ApiError::Conflict(_)), "{err:?}");
+        assert!(
+            crate::template::node_version::list_node_template_versions(&ctx, "nt-rev")
+                .await
+                .unwrap()
+                .is_empty(),
+            "a conflicted replace leaves no snapshot"
+        );
+
+        let mut update = stored.clone();
+        update.name = "renamed".into();
+        replace_node_template(&ctx, &update).await.unwrap();
+        let replaced = get_node_template(&ctx.storage, "nt-rev").await.unwrap();
+        assert_eq!(replaced.revision, 2);
+        assert_eq!(replaced.name, "renamed");
     }
 
     #[tokio::test]

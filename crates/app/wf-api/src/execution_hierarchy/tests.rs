@@ -82,6 +82,7 @@ fn workflow_record(id: &str, hierarchy: Option<ExecutionHierarchy>) -> wf_types:
 
 fn agent_record(id: &str, hierarchy: Option<ExecutionHierarchy>) -> wf_types::AgentExecution {
     wf_types::AgentExecution {
+        definition_version: None,
         id: Id::from(id.to_string()),
         definition_id: Id::from("agent-1".to_string()),
         execution_type: wf_types::execution::ExecutionType::Agent,

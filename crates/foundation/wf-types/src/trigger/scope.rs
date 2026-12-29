@@ -346,6 +346,8 @@ mod tests {
         mode: Option<TriggerDispatchMode>,
     ) -> TriggerTemplate {
         TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: name.to_string(),
             description: None,
             condition: Some(TriggerCondition {
@@ -593,6 +595,8 @@ mod tests {
     fn subscription_view_excludes_condition_less_templates() {
         let mut templates = vec![template("a", "NODE_COMPLETED", None, None, None, None)];
         templates.push(TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "bare".to_string(),
             description: None,
             condition: None,

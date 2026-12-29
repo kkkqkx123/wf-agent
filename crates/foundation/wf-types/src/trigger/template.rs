@@ -142,6 +142,15 @@ pub fn sort_winners_deterministically(winners: &mut [TriggerTemplate]) {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TriggerTemplate {
     pub name: String,
+    /// Identity of the stored definition this runtime template was built
+    /// from, when it has one. Code-built templates (the builtin
+    /// compression route, predefined fixtures) carry none. Version
+    /// pinning matches and records by this identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<super::super::Id>,
+    /// Business version of the source definition at build time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

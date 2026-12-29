@@ -227,6 +227,7 @@ mod tests {
 
     fn make_definition() -> AgentDefinition {
         AgentDefinition {
+            revision: 0,
             id: "agent-1".to_string(),
             name: "Code Agent".to_string(),
             description: None,

@@ -105,6 +105,8 @@ impl TriggerTemplateBuilder {
     pub fn build(self) -> crate::ApiResult<TriggerTemplate> {
         let now = wf_common::now();
         let template = TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: self.name,
             description: self.description,
             condition: self.condition,
@@ -182,6 +184,7 @@ impl TriggerTemplateBuilder {
             .as_ref()
             .and_then(|c| serde_json::to_value(c).ok());
         let metadata = wf_types::TriggerTemplateStorageMetadata {
+            revision: 0,
             id: wf_types::Id::from(wf_common::generate_id()),
             name: template.name.clone(),
             trigger_type: crate::trigger::template::trigger_type_of(condition_value.as_ref())

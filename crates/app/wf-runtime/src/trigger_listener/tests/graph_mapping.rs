@@ -10,6 +10,7 @@ fn template_with_nodes() -> WorkflowTemplate {
         name: "T Flow".to_string(),
         description: "test".to_string(),
         definition: WorkflowDefinition {
+            revision: 0,
             id: "t_flow".to_string(),
             name: "T Flow".to_string(),
             description: Some("test".to_string()),
@@ -17,6 +18,7 @@ fn template_with_nodes() -> WorkflowTemplate {
             version: None,
             nodes: vec![
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: StaticNodeType::StartFromMessage,
                     name: Some("Start".into()),
@@ -25,6 +27,7 @@ fn template_with_nodes() -> WorkflowTemplate {
                     execution_config: None,
                 },
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "llm".into(),
                     node_type: StaticNodeType::Llm,
                     name: Some("LLM".into()),
@@ -33,6 +36,7 @@ fn template_with_nodes() -> WorkflowTemplate {
                     execution_config: None,
                 },
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: StaticNodeType::ContinueFromMessage,
                     name: Some("End".into()),

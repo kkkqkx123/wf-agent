@@ -232,6 +232,7 @@ mod tests {
     async fn persisted_records_feed_summaries() {
         let storage = StorageContext::new_memory();
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: Id::from("persisted-loop".to_string()),
             definition_id: Id::from("agent-x".to_string()),
             execution_type: wf_types::execution::ExecutionType::Agent,

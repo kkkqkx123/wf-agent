@@ -38,6 +38,13 @@ pub fn parse_business_version(version: &str) -> Result<(u32, u32, u32), String> 
     Ok((numbers[0], numbers[1], numbers[2]))
 }
 
+/// Serialization predicate for definition revisions: revision zero is the
+/// unsaved state and stays off the wire so a freshly built definition
+/// carries no revision claim.
+pub fn revision_is_zero(revision: &u64) -> bool {
+    *revision == 0
+}
+
 /// Validate an optional business version: absent is always valid, present
 /// must parse strictly.
 pub fn validate_business_version(version: Option<&str>) -> Result<(), String> {
@@ -131,6 +138,36 @@ pub struct VersionSummary {
     pub is_current: bool,
 }
 
+/// Retention policy for snapshot pruning of one definition.
+///
+/// Every field is optional and defaults conservatively: release
+/// snapshots are unlimited unless a keep count is stated, automatic
+/// snapshots keep the newest 50 unless stated otherwise, and the
+/// automatic age cap is off unless stated. Protected snapshots (the
+/// current formal version, pinned references, the newest of each
+/// kind) survive every policy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct SnapshotPrunePolicy {
+    /// Release snapshots to keep (newest first); absent means unlimited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_keep: Option<usize>,
+    /// Automatic snapshots to keep (newest first); absent means 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_keep: Option<usize>,
+    /// Maximum automatic snapshot age in milliseconds; absent means no
+    /// age limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_max_age_ms: Option<i64>,
+}
+
+impl SnapshotPrunePolicy {
+    /// Effective automatic keep count under the conservative default.
+    pub fn automatic_keep_limit(&self) -> usize {
+        self.automatic_keep.unwrap_or(50)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +188,12 @@ mod tests {
         }
         assert!(validate_business_version(None).is_ok());
         assert!(validate_business_version(Some("not-a-version")).is_err());
+    }
+
+    #[test]
+    fn revision_zero_is_the_unsaved_state() {
+        assert!(revision_is_zero(&0));
+        assert!(!revision_is_zero(&1));
     }
 
     #[test]

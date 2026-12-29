@@ -73,6 +73,7 @@ pub async fn build_agent_execution(entity: &AgentLoopEntity) -> AgentExecution {
     AgentExecution {
         id: entity.id().clone(),
         definition_id: entity.definition_id().clone(),
+        definition_version: entity.definition_version().map(str::to_string),
         execution_type: wf_types::execution::ExecutionType::Agent,
         status,
         current_iteration: state.current_iteration(),
@@ -153,6 +154,21 @@ mod tests {
 
     fn entity(id: &str) -> AgentLoopEntity {
         AgentLoopEntity::new(Id::from(id.to_string()))
+    }
+
+    /// The pinned definition version frozen at loop entry lands on the
+    /// persisted record; an unpinned entity records no version.
+    #[tokio::test]
+    async fn pinned_version_is_copied_into_the_record() {
+        let pinned = entity("loop-pinned").with_definition_version(Some("1.2.3".into()));
+        assert_eq!(pinned.definition_version(), Some("1.2.3"));
+        let record = build_agent_execution(&pinned).await;
+        assert_eq!(record.definition_version.as_deref(), Some("1.2.3"));
+
+        let live = entity("loop-live");
+        assert_eq!(live.definition_version(), None);
+        let record = build_agent_execution(&live).await;
+        assert_eq!(record.definition_version, None);
     }
 
     #[tokio::test]

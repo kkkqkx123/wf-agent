@@ -904,6 +904,7 @@ async fn finish_turn(
         .session_shape
         .get_or_insert(wf_types::conversation::SessionShape::Linear);
     let record = AgentExecution {
+        definition_version: None,
         id: Id::from(session_id.to_string()),
         definition_id: Id::from(CHAT_SESSION_DEFINITION_ID.to_string()),
         execution_type: ExecutionType::Chat,

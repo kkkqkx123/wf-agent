@@ -11,6 +11,11 @@ use crate::Timestamp;
 pub struct AgentExecution {
     pub id: Id,
     pub definition_id: Id,
+    /// Business version of the definition this run was pinned to, copied
+    /// from the live entity at record build time. Absent for unpinned
+    /// runs. Display and audit only: checkpoint recovery never reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_version: Option<String>,
     /// Which executor produced this run. The agent loop is the default, so a
     /// record written by an agent run needs no explicit marker.
     #[serde(default)]
@@ -58,6 +63,10 @@ impl From<AgentStateSnapshot> for AgentExecution {
         Self {
             id: snapshot.agent_loop_id,
             definition_id: String::new(),
+            definition_version: snapshot
+                .loop_config
+                .as_ref()
+                .and_then(|config| config.definition_version.clone()),
             execution_type: crate::execution::ExecutionType::Agent,
             rerun_of: None,
             status,

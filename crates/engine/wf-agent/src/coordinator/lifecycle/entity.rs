@@ -214,6 +214,7 @@ impl AgentLoopCoordinator {
         let mut entity = AgentLoopEntity::new(agent_loop_id)
             .with_directory(self.directory.clone())
             .with_definition_id(config.agent_id.clone())
+            .with_definition_version(config.definition_version.clone())
             .with_hooks(hooks)
             .with_model(concrete_model)
             .with_generation(frozen_generation)
@@ -514,6 +515,7 @@ mod tests {
 
     fn base_config() -> AgentLoopConfig {
         AgentLoopConfig {
+            definition_version: None,
             agent_id: Id::from("agent-1"),
             model: "mock".to_string(),
             generation: None,

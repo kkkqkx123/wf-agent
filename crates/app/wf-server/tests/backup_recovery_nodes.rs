@@ -42,6 +42,7 @@ fn enable_restore_route() {
 
 fn execution_record(id: &str, directory: &str, status: ExecutionStatus) -> AgentExecution {
     AgentExecution {
+        definition_version: None,
         id: Id::from(id.to_string()),
         definition_id: Id::from("agent-1".to_string()),
         execution_type: ExecutionType::Agent,

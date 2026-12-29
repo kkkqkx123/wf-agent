@@ -57,6 +57,7 @@ fn install_compaction_limits() {
 fn config(max_iterations: u32) -> AgentLoopConfig {
     install_compaction_limits();
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: "agent1".to_string(),
         model: "mock".to_string(),

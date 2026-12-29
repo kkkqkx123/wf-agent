@@ -311,7 +311,9 @@ export class TemplateEditController {
 				id,
 				label: name?.trim() || id,
 				kind,
-				...(templateId ? { config: { template_id: templateId } } : {}),
+				...(templateId
+				? { references: [{ kind: 'node_template', id: templateId }] }
+				: {}),
 			},
 			position,
 		);
@@ -678,7 +680,11 @@ export class TemplateEditController {
 				label: pendingInsert.name || id,
 				kind: pendingInsert.nodeType,
 				...(pendingInsert.sourceTemplateId
-					? { config: { template_id: pendingInsert.sourceTemplateId } }
+					? {
+							references: [
+								{ kind: 'node_template' as const, id: pendingInsert.sourceTemplateId }
+							]
+						}
 					: {}),
 			},
 		];

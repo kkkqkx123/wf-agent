@@ -24,6 +24,7 @@ pub fn explorer_agent_template() -> AgentTemplate {
         name: "Explorer".into(),
         description: "Read-only codebase explorer for specific, well-scoped questions".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: EXPLORER_AGENT_TEMPLATE_ID.into(),
             name: "Explorer".into(),
             description: Some(

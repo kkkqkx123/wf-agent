@@ -115,6 +115,11 @@ pub struct ApiContext {
     /// Trigger runtime state of live workflow executions (which event-driven
     /// triggers fired). Captured into checkpoint `trigger_states` for audit.
     pub trigger_state_registry: Arc<wf_workflow::TriggerStateRegistry>,
+    /// Per-execution trigger version pins and the warmed snapshot
+    /// template cache, shared with the runtime trigger listener so a
+    /// pinned execution keeps firing its frozen template instances.
+    /// Graph resolution registers pins here under the execution id.
+    pub execution_contexts: Arc<wf_workflow::ExecutionContextRegistry>,
     /// Shared hook handler registry: hook points and engine signals of
     /// executions launched through this context fire through it.
     pub hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
@@ -373,6 +378,7 @@ impl ApiContext {
             persistence_bridge: std::sync::Mutex::new(None),
             handlers,
             trigger_state_registry: Arc::new(wf_workflow::TriggerStateRegistry::new()),
+            execution_contexts: Arc::new(wf_workflow::ExecutionContextRegistry::new()),
             hook_handler_registry: None,
             signal_bus: None,
             file_checkpoint_manager: None,
@@ -564,6 +570,17 @@ impl ApiContext {
     /// Set the settings file path ACP entry edits are written to.
     pub fn with_acp_settings_write_path(mut self, path: std::path::PathBuf) -> Self {
         self.acp_settings_write_path = Some(path);
+        self
+    }
+
+    /// Inject the shared execution-context registry (the trigger
+    /// listener reads trigger pins and warmed snapshot templates from
+    /// it; graph resolution writes them).
+    pub fn with_execution_contexts(
+        mut self,
+        contexts: Arc<wf_workflow::ExecutionContextRegistry>,
+    ) -> Self {
+        self.execution_contexts = contexts;
         self
     }
 

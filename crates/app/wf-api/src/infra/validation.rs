@@ -89,6 +89,9 @@ pub async fn build_validation_context(ctx: &ApiContext) -> ValidationContext {
     }
     if let Ok(stored) = ctx.storage.trigger_template.list(None).await {
         for meta in &stored {
+            // Typed trigger references carry the definition id; both
+            // the id and the registry name resolve as known triggers.
+            trigger_ids.insert(meta.id.to_string());
             trigger_ids.insert(meta.name.clone());
         }
     }

@@ -40,6 +40,12 @@ pub struct AgentDefinition {
     pub config: Option<AgentConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<AgentMetadata>,
+    /// Optimistic-lock revision assigned by the formal save: one for a new
+    /// row, incremented on every subsequent save. Zero is the unsaved
+    /// state and stays off the wire. The replace path compares it instead
+    /// of the update stamp, so the lock survives restarts and restores.
+    #[serde(default, skip_serializing_if = "crate::version::revision_is_zero")]
+    pub revision: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

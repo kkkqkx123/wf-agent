@@ -20,6 +20,7 @@ use wf_types::ExecutionStatus;
 
 fn make_workflow(id: &str) -> WorkflowDefinition {
     WorkflowDefinition {
+        revision: 0,
         id: id.into(),
         name: format!("Workflow {}", id),
         description: None,
@@ -27,6 +28,7 @@ fn make_workflow(id: &str) -> WorkflowDefinition {
         version: Some("1.0.0".into()),
         nodes: vec![
             BaseStaticNode {
+                references: Vec::new(),
                 id: "start".into(),
                 node_type: StaticNodeType::Start,
                 name: Some("start".into()),
@@ -35,6 +37,7 @@ fn make_workflow(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "v1".into(),
                 node_type: StaticNodeType::Variable,
                 name: Some("v1".into()),
@@ -46,6 +49,7 @@ fn make_workflow(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "end".into(),
                 node_type: StaticNodeType::End,
                 name: Some("end".into()),

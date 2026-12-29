@@ -36,6 +36,12 @@ pub async fn save_node_template_version(
             template,
         )
         .await?;
+    crate::definition::draft::opportunistic_prune(
+        ctx,
+        crate::definition::draft::DefinitionKind::Node,
+        node_id,
+    )
+    .await;
     Ok(())
 }
 
@@ -184,6 +190,7 @@ mod tests {
 
     fn template(id: &str) -> wf_types::NodeTemplateStorageMetadata {
         wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: format!("template {id}"),
             node_type: "llm".into(),
@@ -274,6 +281,7 @@ mod tests {
             .await
             .unwrap();
         let workflow = wf_types::WorkflowDefinition {
+            revision: 0,
             id: "wf-pin".into(),
             name: "pin".into(),
             description: None,
@@ -284,10 +292,11 @@ mod tests {
                 node_type: wf_types::node::StaticNodeType::Llm,
                 name: None,
                 description: None,
-                config: Some(serde_json::json!({
-                    "template_id": "nt-v",
-                    "template_version": "1.0.0",
-                })),
+                config: None,
+                references: vec![wf_types::node::NodeReference::NodeTemplate {
+                    id: "nt-v".into(),
+                    version: Some("1.0.0".into()),
+                }],
                 execution_config: None,
             }],
             edges: vec![],

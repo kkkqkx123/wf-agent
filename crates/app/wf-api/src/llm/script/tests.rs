@@ -82,12 +82,14 @@ async fn script_delete_reference_check() {
         .unwrap();
 
     let definition = wf_types::WorkflowDefinition {
+        revision: 0,
         id: "wf-ref".into(),
         name: "Reference Workflow".into(),
         description: None,
         r#type: None,
         version: None,
         nodes: vec![wf_types::node::BaseStaticNode {
+            references: Vec::new(),
             id: "n1".into(),
             node_type: StaticNodeType::Script,
             name: None,

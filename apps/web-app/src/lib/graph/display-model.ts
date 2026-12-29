@@ -20,14 +20,32 @@ export interface GraphOverlay {
 	ids: string[];
 }
 
+/** A typed reference from a node to another definition, mirroring the
+ * backend node schema: pinned versions are snapshots, absent versions
+ * follow the live definition. */
+export type NodeReferenceKind =
+	| 'node_template'
+	| 'sub_workflow'
+	| 'triggered_workflow'
+	| 'trigger_template';
+
+export interface NodeReference {
+	kind: NodeReferenceKind;
+	id: string;
+	version?: string;
+}
+
 export interface DisplayNode {
 	id: string;
 	label: string;
 	kind: string;
 	status?: string;
 	iteration?: number;
-	/** Backend node config carried through graph edits, including template references. */
+	/** Backend node config carried through graph edits. Definition
+	 * references never ride here; they travel in `references`. */
 	config?: Record<string, unknown>;
+	/** Typed references to other definitions this node depends on. */
+	references?: NodeReference[];
 	/** Frontend-only group membership; empty means ungrouped. */
 	groupId?: string;
 	/** Human label for the group; falls back to the group id. */

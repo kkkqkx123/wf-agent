@@ -94,6 +94,7 @@ fn handoff_inline_definition(
     let available = tools.to_vec();
     let initial = tools.to_vec();
     AgentDefinition {
+        revision: 0,
         id: id.into(),
         name: name.into(),
         description: Some("Sender-receiver handoff participant with a closed toolset".into()),
@@ -138,7 +139,7 @@ fn handoff_inline_definition(
 }
 
 fn start_node() -> BaseStaticNode {
-    BaseStaticNode {
+    BaseStaticNode { references: Vec::new(),
         id: HANDOFF_START_NODE_ID.into(),
         node_type: StaticNodeType::Start,
         name: Some("Handoff Start".into()),
@@ -159,6 +160,7 @@ fn agent_node(
 ) -> BaseStaticNode {
     let inline = serde_json::to_value(inline).expect("inline definition serializes");
     BaseStaticNode {
+        references: Vec::new(),
         id: node_id.into(),
         node_type: StaticNodeType::AgentLoop,
         name: Some(name.into()),
@@ -203,7 +205,7 @@ fn receiver_node_with_definition(inline: &AgentDefinition) -> BaseStaticNode {
 }
 
 fn end_node() -> BaseStaticNode {
-    BaseStaticNode {
+    BaseStaticNode { references: Vec::new(),
         id: HANDOFF_END_NODE_ID.into(),
         node_type: StaticNodeType::End,
         name: Some("Handoff End".into()),
@@ -283,7 +285,7 @@ pub fn create_handoff_workflow_with_participants(
         id: HANDOFF_WORKFLOW_ID.into(),
         name: "Agent Handoff Workflow".into(),
         description: "Reusable sender-receiver handoff coordination: caller supplied participants, delivery forward plus revision back edge bounded by the revisit budget; subgraph-only, the workflow input carries the task".into(),
-        definition: WorkflowDefinition {
+        definition: WorkflowDefinition { revision: 0,
             id: HANDOFF_WORKFLOW_ID.into(),
             name: "Agent Handoff Workflow".into(),
             description: Some(

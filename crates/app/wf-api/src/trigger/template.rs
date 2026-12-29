@@ -152,6 +152,8 @@ pub async fn search(
 pub fn to_typed(template: &TriggerTemplateStorageMetadata) -> TriggerTemplate {
     TriggerTemplate {
         name: template.name.clone(),
+        source_id: Some(template.id.clone()),
+        source_version: template.version.clone(),
         description: template.description.clone(),
         condition: template
             .condition
@@ -256,6 +258,16 @@ pub(crate) async fn validate_formal_save(
 pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
     validate_formal_save(ctx, template).await?;
     let mut template = template.clone();
+    // The revision continues from the stored row, never from the incoming
+    // document: a snapshot or clone payload carries a stale revision
+    // that must not leak into the formal row.
+    template.revision = ctx
+        .storage
+        .trigger_template
+        .load(&template.id)
+        .await?
+        .map(|row| row.revision + 1)
+        .unwrap_or(1);
     template.updated_at = wf_common::monotonic_now();
     ctx.storage.trigger_template.save(&template).await?;
     ctx.registries.upsert_trigger_template(to_typed(&template));
@@ -264,23 +276,25 @@ pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -
 
 /// Replace the stored trigger template from the transport surface.
 ///
-/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// The caller echoes back the `revision` it read; a mismatch is a
 /// conflict instead of a silent overwrite. A content-changing replace
 /// first preserves the stored template as a snapshot. Internal trusted
 /// callers keep using [`save`] directly.
 pub async fn replace(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
     match get(ctx, &template.id.to_string()).await {
         Ok(stored) => {
-            if stored.updated_at != template.updated_at {
+            if stored.revision != template.revision {
                 return Err(crate::infra::error::ApiError::Conflict(format!(
-                    "trigger template '{}' was modified since it was read; reload before saving",
-                    template.id
+                    "trigger template '{}' was modified since it was read (expected revision {}, got {}); reload before saving",
+                    template.id, stored.revision, template.revision
                 )));
             }
             let mut before = stored.clone();
             before.updated_at = 0;
+            before.revision = 0;
             let mut after = template.clone();
             after.updated_at = 0;
+            after.revision = 0;
             if before != after {
                 validate_formal_save(ctx, template).await?;
                 crate::definition::draft::preserve_formal_snapshot(
@@ -349,6 +363,7 @@ pub async fn clone_template(
     let source = get(ctx, id).await?;
     let now = wf_common::now();
     let cloned = TriggerTemplateStorageMetadata {
+        revision: 0,
         id: format!("cloned-{}", wf_common::generate_id()),
         name: new_name.to_string(),
         trigger_type: source.trigger_type,
@@ -435,6 +450,7 @@ mod tests {
 
     fn make_template(id: &str, trigger_type: &str) -> TriggerTemplateStorageMetadata {
         TriggerTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: format!("template-{id}"),
             trigger_type: trigger_type.into(),
@@ -477,6 +493,37 @@ mod tests {
 
         let matches = search(&ctx, "desc tt-1").await.unwrap();
         assert_eq!(matches.len(), 1);
+    }
+
+    /// The formal save assigns revision one to a new row and increments
+    /// it on every save; a replace carrying any other revision conflicts
+    /// and leaves no preservation snapshot behind.
+    #[tokio::test]
+    async fn revision_advances_and_gates_replace() {
+        let ctx = make_ctx();
+        save(&ctx, &make_template("tt-rev", "event")).await.unwrap();
+        let stored = get(&ctx, "tt-rev").await.unwrap();
+        assert_eq!(stored.revision, 1);
+
+        let mut stale = stored.clone();
+        stale.name = "stale".into();
+        stale.revision = 0;
+        let err = replace(&ctx, &stale).await.unwrap_err();
+        assert!(matches!(err, crate::ApiError::Conflict(_)), "{err:?}");
+        assert!(
+            crate::trigger::version::list_trigger_template_versions(&ctx, "tt-rev")
+                .await
+                .unwrap()
+                .is_empty(),
+            "a conflicted replace leaves no snapshot"
+        );
+
+        let mut update = stored.clone();
+        update.name = "renamed".into();
+        replace(&ctx, &update).await.unwrap();
+        let replaced = get(&ctx, "tt-rev").await.unwrap();
+        assert_eq!(replaced.revision, 2);
+        assert_eq!(replaced.name, "renamed");
     }
 
     #[tokio::test]

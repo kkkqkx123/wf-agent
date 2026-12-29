@@ -34,6 +34,7 @@ fn make_workflow_template(id: &str, name: &str, tags: Option<Vec<String>>) -> Wo
         name: name.to_string(),
         description: "A test workflow".to_string(),
         definition: WorkflowDefinition {
+            revision: 0,
             id: id.to_string(),
             name: name.to_string(),
             description: Some("desc-target".to_string()),

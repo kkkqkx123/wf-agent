@@ -712,6 +712,7 @@ mod tests {
         // forced ephemeral mark, so manual creation must be rejected and
         // the checkpoint chain stays empty.
         let loop_config = wf_types::agent_execution::AgentLoopConfig {
+            definition_version: None,
             agent_id: wf_types::Id::from("agent-1"),
             model: "mock".to_string(),
             generation: None,
@@ -741,6 +742,7 @@ mod tests {
             dynamic_context: None,
         };
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: wf_types::Id::from("loop-eph"),
             definition_id: wf_types::Id::from("agent-1"),
             execution_type: wf_types::execution::ExecutionType::Agent,

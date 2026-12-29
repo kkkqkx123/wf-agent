@@ -287,6 +287,7 @@ pub fn transform_nodes(nodes: &[WorkflowNodeConfig]) -> ConfigResult<Vec<BaseSta
         .iter()
         .map(|node| {
             Ok(BaseStaticNode {
+                references: Vec::new(),
                 id: node.id.clone(),
                 node_type: parse_node_type(&node.node_type, &node.id)?,
                 name: Some(node.name.as_deref().unwrap_or(&node.id).to_string()),

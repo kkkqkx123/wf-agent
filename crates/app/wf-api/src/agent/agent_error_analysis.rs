@@ -365,6 +365,7 @@ mod tests {
     async fn degrades_to_persisted_error_text() {
         let ctx = make_ctx();
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: Id::from("exec-p".to_string()),
             definition_id: Id::from("agent-p".to_string()),
             execution_type: wf_types::execution::ExecutionType::Agent,

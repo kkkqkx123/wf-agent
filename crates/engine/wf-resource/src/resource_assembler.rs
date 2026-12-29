@@ -478,6 +478,7 @@ impl LoopWorkflowBuilder {
 
         let mut nodes = Vec::with_capacity(self.body_nodes.len() + 2);
         nodes.push(BaseStaticNode {
+            references: Vec::new(),
             id: self.loop_start_id.clone(),
             node_type: StaticNodeType::LoopStart,
             name: self.loop_start_name.clone(),
@@ -487,6 +488,7 @@ impl LoopWorkflowBuilder {
         });
         nodes.extend(self.body_nodes);
         nodes.push(BaseStaticNode {
+            references: Vec::new(),
             id: self.loop_end_id.clone(),
             node_type: StaticNodeType::LoopEnd,
             name: self.loop_end_name.clone(),
@@ -1095,6 +1097,8 @@ mod tests {
 
     fn trigger(name: &str) -> TriggerTemplate {
         TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: name.to_string(),
             description: None,
             condition: Some(wf_types::trigger::TriggerCondition {
@@ -1402,6 +1406,7 @@ mod tests {
     #[test]
     fn loop_builder_wires_loop_back_edge() {
         let body = BaseStaticNode {
+            references: Vec::new(),
             id: "work".into(),
             node_type: StaticNodeType::Llm,
             name: None,

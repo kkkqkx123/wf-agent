@@ -27,6 +27,7 @@ use wf_types::workflow::WorkflowDefinition;
 
 fn make_definition(id: &str) -> WorkflowDefinition {
     WorkflowDefinition {
+        revision: 0,
         id: id.into(),
         name: format!("Workflow {}", id),
         description: None,
@@ -34,6 +35,7 @@ fn make_definition(id: &str) -> WorkflowDefinition {
         version: Some("1.0.0".into()),
         nodes: vec![
             BaseStaticNode {
+                references: Vec::new(),
                 id: "start".into(),
                 node_type: StaticNodeType::Start,
                 name: Some("start".into()),
@@ -42,6 +44,7 @@ fn make_definition(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "v1".into(),
                 node_type: StaticNodeType::Variable,
                 name: Some("v1".into()),
@@ -53,6 +56,7 @@ fn make_definition(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "end".into(),
                 node_type: StaticNodeType::End,
                 name: Some("end".into()),
@@ -105,6 +109,7 @@ fn make_definition(id: &str) -> WorkflowDefinition {
 /// mid-execution checkpoint.
 fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
     WorkflowDefinition {
+        revision: 0,
         id: id.into(),
         name: format!("Workflow {}", id),
         description: None,
@@ -112,6 +117,7 @@ fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
         version: Some("1.0.0".into()),
         nodes: vec![
             BaseStaticNode {
+                references: Vec::new(),
                 id: "start".into(),
                 node_type: StaticNodeType::Start,
                 name: Some("start".into()),
@@ -120,6 +126,7 @@ fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "v1".into(),
                 node_type: StaticNodeType::Variable,
                 name: Some("v1".into()),
@@ -131,6 +138,7 @@ fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "v2".into(),
                 node_type: StaticNodeType::Variable,
                 name: Some("v2".into()),
@@ -142,6 +150,7 @@ fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "end".into(),
                 node_type: StaticNodeType::End,
                 name: Some("end".into()),
@@ -1072,6 +1081,103 @@ async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
     }
 }
 
+fn trigger_stored(event_type: &str, version: &str) -> wf_types::TriggerTemplateStorageMetadata {
+    wf_types::TriggerTemplateStorageMetadata {
+        id: "tt-1".into(),
+        name: "guard".into(),
+        trigger_type: "event".into(),
+        description: None,
+        version: Some(version.into()),
+        category: None,
+        tags: None,
+        enabled: true,
+        max_triggers: None,
+        priority: None,
+        dispatch_mode: None,
+        condition: Some(serde_json::json!({"event_type": event_type})),
+        action_config: Some(serde_json::json!({
+            "type": "set_variable",
+            "variable_name": "hit",
+            "value": version,
+        })),
+        derived_from: None,
+        revision: 0,
+        created_at: 1000,
+        updated_at: 1000,
+    }
+}
+
+/// A typed trigger reference pinned to a version freezes that snapshot
+/// at graph resolution: the pin registers under the execution id and
+/// the snapshot instance warms the shared cache, so later live edits
+/// cannot drift the running execution. A missing snapshot fails
+/// resolution outright.
+#[tokio::test]
+async fn pinned_trigger_reference_freezes_snapshot_at_resolution() {
+    use wf_storage::adapter::base::BaseStorageAdapter;
+    use wf_storage::adapter::trigger_template::TriggerTemplateStorageAdapter;
+    let ctx = make_ctx();
+    ctx.storage
+        .trigger_template
+        .save(&trigger_stored("new_event", "2.0.0"))
+        .await
+        .unwrap();
+    ctx.storage
+        .trigger_template
+        .save_version(
+            "tt-1",
+            "1.0.0",
+            wf_types::SnapshotKind::Release,
+            "manual",
+            &trigger_stored("old_event", "1.0.0"),
+        )
+        .await
+        .unwrap();
+
+    let mut parent = make_definition("wf-parent");
+    parent.nodes[1].references = vec![wf_types::node::NodeReference::TriggerTemplate {
+        id: "tt-1".into(),
+        version: Some("1.0.0".into()),
+    }];
+    super::graph::resolve_graph_for_definition(&ctx, "wf-parent", &mut parent, Some("exec-1"))
+        .await
+        .unwrap();
+    let pins = ctx.execution_contexts.trigger_pins_for("exec-1");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].template_id, "tt-1");
+    assert_eq!(pins[0].version, "1.0.0");
+    let cached = ctx
+        .execution_contexts
+        .cached_trigger_template("tt-1", "1.0.0")
+        .expect("snapshot warmed");
+    assert_eq!(cached.source_version.as_deref(), Some("1.0.0"));
+    assert_eq!(
+        cached.condition.as_ref().expect("condition").event_type,
+        "old_event"
+    );
+    ctx.execution_contexts.unregister_trigger_pins("exec-1");
+    assert!(ctx.execution_contexts.trigger_pins_for("exec-1").is_empty());
+
+    // A pinned version with no snapshot fails resolution.
+    let mut parent = make_definition("wf-parent");
+    parent.nodes[1].references = vec![wf_types::node::NodeReference::TriggerTemplate {
+        id: "tt-1".into(),
+        version: Some("9.9.9".into()),
+    }];
+    let err =
+        super::graph::resolve_graph_for_definition(&ctx, "wf-parent", &mut parent, Some("exec-2"))
+            .await
+            .unwrap_err();
+    assert!(
+        matches!(err, ApiError::NotFound { .. }),
+        "missing pinned snapshot must fail resolution: {err:?}"
+    );
+    assert!(
+        ctx.execution_contexts.trigger_pins_for("exec-2").is_empty(),
+        "a failed freeze registers no pins"
+    );
+}
+
 #[tokio::test]
 async fn pinned_subworkflow_reference_freezes_snapshot_graph() {
     let ctx = make_ctx();
@@ -1083,10 +1189,10 @@ async fn pinned_subworkflow_reference_freezes_snapshot_graph() {
 
     let mut parent = make_definition("wf-parent");
     parent.nodes[1].node_type = StaticNodeType::Subgraph;
-    parent.nodes[1].config = Some(serde_json::json!({
-        "subgraph_id": "wf-child",
-        "subgraph_version": "1.0.0",
-    }));
+    parent.nodes[1].references = vec![wf_types::node::NodeReference::SubWorkflow {
+        id: "wf-child".into(),
+        version: Some("1.0.0".into()),
+    }];
     ctx.storage.workflow.save(&parent).await.unwrap();
 
     let graph = super::graph::resolve_graph(&ctx, "wf-parent")
@@ -1112,17 +1218,26 @@ async fn replace_workflow_rejects_stale_writer_and_preserves_prior_state() {
         .await
         .unwrap();
 
+    assert_eq!(stored.revision, 1, "a new formal row starts at revision 1");
     let mut stale = stored.clone();
     stale.name = "Stale writer".into();
-    stale.updated_at += 999_000;
+    stale.revision = 0;
 
-    // A writer that did not read the current state cannot overwrite it.
+    // A writer that did not read the current revision cannot overwrite
+    // it, and the rejected replace leaves no preservation snapshot.
     let err = crate::workflow::definition::replace_workflow(&ctx, &stale)
         .await
         .unwrap_err();
     assert!(
         matches!(err, ApiError::Conflict(_)),
         "stale replace must conflict: {err:?}"
+    );
+    assert!(
+        crate::workflow::list_workflow_versions(&ctx, "wf-replace")
+            .await
+            .unwrap()
+            .is_empty(),
+        "a conflicted replace must not create a prior-state snapshot"
     );
     assert_eq!(
         crate::workflow::definition::get_workflow(&ctx, "wf-replace")
@@ -1138,12 +1253,35 @@ async fn replace_workflow_rejects_stale_writer_and_preserves_prior_state() {
     crate::workflow::definition::replace_workflow(&ctx, &update)
         .await
         .unwrap();
+    let replaced = crate::workflow::definition::get_workflow(&ctx, "wf-replace")
+        .await
+        .unwrap();
+    assert_eq!(replaced.name, "Renamed");
+    assert_eq!(
+        replaced.revision, 2,
+        "a replace advances the revision by one"
+    );
+
+    // A second faithful replace advances again, and replaying the first
+    // revision now conflicts.
+    let mut second = replaced.clone();
+    second.name = "Renamed again".into();
+    crate::workflow::definition::replace_workflow(&ctx, &second)
+        .await
+        .unwrap();
     assert_eq!(
         crate::workflow::definition::get_workflow(&ctx, "wf-replace")
             .await
             .unwrap()
-            .name,
-        "Renamed"
+            .revision,
+        3
+    );
+    let err = crate::workflow::definition::replace_workflow(&ctx, &replaced)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ApiError::Conflict(_)),
+        "replayed revision must conflict: {err:?}"
     );
     let versions = crate::workflow::list_workflow_versions(&ctx, "wf-replace")
         .await

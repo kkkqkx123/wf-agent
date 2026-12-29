@@ -230,6 +230,7 @@ mod tests {
 
     fn draft_agent(id: &str) -> wf_api::AgentDefinition {
         wf_api::AgentDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Draft {id}"),
             description: None,

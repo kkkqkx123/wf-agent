@@ -108,6 +108,7 @@ fn fold_node(
         fold_config["service_base_url"] = json!(url);
     }
     BaseStaticNode {
+        references: Vec::new(),
         id: FOLD_SUMMARY_FOLD_NODE_ID.into(),
         node_type: StaticNodeType::ContextProcessor,
         name: Some("Fold Tool Results".into()),
@@ -158,7 +159,7 @@ fn build_template(
         id: workflow_id.into(),
         name: workflow_name.into(),
         description: "Builtin compression chain: fold tool results -> summarize -> replace original context with summary".into(),
-        definition: WorkflowDefinition {
+        definition: WorkflowDefinition { revision: 0,
             id: workflow_id.into(),
             name: workflow_name.into(),
             description: Some("Fold-then-summarize compression chain".into()),

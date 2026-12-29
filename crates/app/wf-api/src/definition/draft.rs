@@ -472,12 +472,13 @@ pub(crate) async fn delete_all_formal_snapshots(
 /// Whether a saved version is still pinned by a formal reference.
 ///
 /// A workflow version is in use when a stored execution record was
-/// pinned to it, or when any formal workflow references it through a
-/// versioned sub-workflow or triggered-workflow config key. A node
-/// template version is in use when any formal workflow node config
-/// references the template under that version. Agent and trigger
-/// snapshots have no definition-level pinning site, so they are never
-/// in use through this scan.
+/// pinned to it, or when any formal workflow node carries a typed
+/// sub-workflow or triggered-workflow reference pinned to it. A node
+/// template version is in use when any formal workflow node carries a
+/// typed node-template reference pinned to it, and a trigger template
+/// version likewise through typed trigger references. An agent
+/// version is in use when a stored agent execution record was pinned
+/// to it.
 pub(crate) async fn version_pin_in_use(
     ctx: &ApiContext,
     kind: DefinitionKind,
@@ -485,6 +486,7 @@ pub(crate) async fn version_pin_in_use(
     label: &str,
 ) -> ApiResult<bool> {
     use wf_storage::adapter::execution::WorkflowExecutionListOptions;
+    use wf_types::node::NodeReferenceKind;
 
     if kind == DefinitionKind::Workflow {
         let records = crate::workflow::execution::list_executions(
@@ -502,54 +504,167 @@ pub(crate) async fn version_pin_in_use(
             return Ok(true);
         }
     }
-    let pairs: &[(&str, &str)] = match kind {
-        DefinitionKind::Workflow => &[
-            ("subgraph_id", "subgraph_version"),
-            ("embed_id", "subgraph_version"),
-            ("triggered_workflow_id", "triggered_workflow_version"),
-        ],
-        DefinitionKind::Node => &[
-            ("template_id", "template_version"),
-            ("node_template_id", "template_version"),
-        ],
-        DefinitionKind::Agent | DefinitionKind::Trigger => &[],
+    let reference_kind = match kind {
+        DefinitionKind::Workflow => None,
+        DefinitionKind::Node => Some(NodeReferenceKind::NodeTemplate),
+        DefinitionKind::Trigger => Some(NodeReferenceKind::TriggerTemplate),
+        DefinitionKind::Agent => {
+            let records = ctx
+                .storage
+                .agent_execution
+                .list(Some(
+                    wf_storage::adapter::agent_execution::AgentExecutionListOptions {
+                        definition_id_filter: Some(id.to_string()),
+                        ..Default::default()
+                    },
+                ))
+                .await?;
+            return Ok(records
+                .iter()
+                .any(|record| record.definition_version.as_deref() == Some(label)));
+        }
     };
-    if pairs.is_empty() {
-        return Ok(false);
-    }
     let workflows = ctx.storage.workflow.list(None).await?;
     Ok(workflows.iter().any(|workflow| {
         workflow.nodes.iter().any(|node| {
-            node.config
-                .as_ref()
-                .is_some_and(|config| config_pins_version(config, pairs, id, label))
+            node.references.iter().any(|reference| {
+                let kind_matches = match reference_kind {
+                    Some(expected) => reference.kind() == expected,
+                    None => matches!(
+                        reference.kind(),
+                        NodeReferenceKind::SubWorkflow | NodeReferenceKind::TriggeredWorkflow
+                    ),
+                };
+                kind_matches && reference.id() == id && reference.version() == Some(label)
+            })
         })
     }))
 }
 
-/// Recursively check a JSON value for an object carrying both the
-/// reference id key and its version key with the pinned values.
-fn config_pins_version(
-    value: &serde_json::Value,
-    pairs: &[(&str, &str)],
+/// List snapshot summaries of one definition in storage order (newest
+/// first), for pruning.
+async fn list_snapshot_summaries(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+) -> ApiResult<Vec<wf_types::VersionSummary>> {
+    let summaries = match kind {
+        DefinitionKind::Workflow => ctx.storage.workflow.list_versions(id).await?,
+        DefinitionKind::Agent => ctx.storage.agent.list_versions(id).await?,
+        DefinitionKind::Node => ctx.storage.node_template.list_versions(id).await?,
+        DefinitionKind::Trigger => ctx.storage.trigger_template.list_versions(id).await?,
+    };
+    Ok(summaries)
+}
+
+/// Delete one snapshot of one definition.
+async fn delete_snapshot(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
     id: &str,
     label: &str,
-) -> bool {
-    match value {
-        serde_json::Value::Object(map) => {
-            let pinned = pairs.iter().any(|(id_key, version_key)| {
-                map.get(*id_key).and_then(|v| v.as_str()) == Some(id)
-                    && map.get(*version_key).and_then(|v| v.as_str()) == Some(label)
-            });
-            pinned
-                || map
-                    .values()
-                    .any(|nested| config_pins_version(nested, pairs, id, label))
+) -> ApiResult<bool> {
+    let deleted = match kind {
+        DefinitionKind::Workflow => ctx.storage.workflow.delete_version(id, label).await?,
+        DefinitionKind::Agent => ctx.storage.agent.delete_version(id, label).await?,
+        DefinitionKind::Node => ctx.storage.node_template.delete_version(id, label).await?,
+        DefinitionKind::Trigger => {
+            ctx.storage
+                .trigger_template
+                .delete_version(id, label)
+                .await?
         }
-        serde_json::Value::Array(items) => items
-            .iter()
-            .any(|nested| config_pins_version(nested, pairs, id, label)),
-        _ => false,
+    };
+    Ok(deleted)
+}
+
+/// Prune snapshots of one definition under a retention policy.
+///
+/// Summaries arrive newest first. A snapshot is protected — never
+/// deleted — when it is the current formal version, the newest of its
+/// kind, or pinned by a formal reference or execution record. Beyond
+/// the protected set, release snapshots past the keep count and
+/// automatic snapshots past the keep count or age cap are deleted.
+/// Returns the deleted labels in the order they were removed, for
+/// audit; the returned list is exactly what was deleted.
+pub async fn prune_definition_versions(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    policy: &wf_types::SnapshotPrunePolicy,
+) -> ApiResult<Vec<String>> {
+    let summaries = list_snapshot_summaries(ctx, kind, id).await?;
+    if summaries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let current_label = load_formal_snapshot(ctx, kind, id)
+        .await?
+        .and_then(|formal| formal.business_version());
+    let latest_release = summaries
+        .iter()
+        .find(|s| s.snapshot_kind == wf_types::SnapshotKind::Release)
+        .map(|s| s.label.clone());
+    let latest_automatic = summaries
+        .iter()
+        .find(|s| s.snapshot_kind == wf_types::SnapshotKind::Automatic)
+        .map(|s| s.label.clone());
+    let now = wf_common::now();
+    let automatic_keep = policy.automatic_keep_limit();
+    let mut release_seen = 0usize;
+    let mut automatic_seen = 0usize;
+    let mut deleted = Vec::new();
+    for summary in &summaries {
+        let is_latest = (summary.snapshot_kind == wf_types::SnapshotKind::Release
+            && latest_release.as_deref() == Some(summary.label.as_str()))
+            || (summary.snapshot_kind == wf_types::SnapshotKind::Automatic
+                && latest_automatic.as_deref() == Some(summary.label.as_str()));
+        // The newest of a kind is protected but still occupies a keep
+        // slot, so a keep count bounds the total retained per kind;
+        // current-version and pinned snapshots survive on top of it.
+        let protected_other = current_label.as_deref() == Some(summary.label.as_str())
+            || version_pin_in_use(ctx, kind, id, &summary.label).await?;
+        if protected_other && !is_latest {
+            continue;
+        }
+        let deletable = match summary.snapshot_kind {
+            wf_types::SnapshotKind::Release => {
+                release_seen += 1;
+                !is_latest
+                    && match policy.release_keep {
+                        Some(keep) => release_seen > keep,
+                        None => false,
+                    }
+            }
+            wf_types::SnapshotKind::Automatic => {
+                automatic_seen += 1;
+                !is_latest
+                    && (automatic_seen > automatic_keep
+                        || policy
+                            .automatic_max_age_ms
+                            .is_some_and(|max_age| now - summary.snapshot_created_at > max_age))
+            }
+        };
+        if deletable && delete_snapshot(ctx, kind, id, &summary.label).await? {
+            deleted.push(summary.label.clone());
+        }
+    }
+    Ok(deleted)
+}
+
+/// Opportunistic automatic-snapshot trim after a manual release save:
+/// keeps the automatic history bounded without an operator calling
+/// prune. Failures are logged, never raised — the release snapshot
+/// already landed and must not be reported as failed.
+pub(crate) async fn opportunistic_prune(ctx: &ApiContext, kind: DefinitionKind, id: &str) {
+    if let Err(error) =
+        prune_definition_versions(ctx, kind, id, &wf_types::SnapshotPrunePolicy::default()).await
+    {
+        tracing::warn!(
+            kind = kind.as_str(),
+            id = %id,
+            error = %error,
+            "opportunistic snapshot prune failed after manual version save"
+        );
     }
 }
 
@@ -607,5 +722,140 @@ fn is_stale(ctx: &ApiContext, kind: DefinitionKind, id: &str) -> bool {
         // Only workflows carry a graph whose shape can drift from its
         // dependants; every other kind never goes stale on its own.
         DefinitionKind::Agent | DefinitionKind::Node | DefinitionKind::Trigger => false,
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+    use std::sync::Arc;
+    use wf_storage::adapter::workflow::WorkflowStorageAdapter;
+    use wf_storage::context::StorageContext;
+
+    fn workflow(id: &str, version: &str) -> wf_types::WorkflowDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": format!("workflow {id}"),
+            "version": version,
+            "nodes": [
+                {"id": "s", "node_type": "START"},
+                {"id": "e", "node_type": "END"},
+            ],
+            "edges": [
+                {"id": "e1", "source_node_id": "s", "target_node_id": "e", "type": "DEFAULT"},
+            ],
+            "created_at": 1000,
+            "updated_at": 1000,
+        }))
+        .expect("test workflow parses")
+    }
+
+    async fn save_snapshot(
+        ctx: &ApiContext,
+        label: &str,
+        kind: wf_types::SnapshotKind,
+        version: &str,
+    ) {
+        ctx.storage
+            .workflow
+            .save_version(
+                "wf-prune",
+                label,
+                kind,
+                "test",
+                &workflow("wf-prune", version),
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+
+    /// Excess snapshots are deleted exactly as reported; the current
+    /// formal version, pinned versions, and the newest of each kind
+    /// survive every policy, including keep-count zero.
+    #[tokio::test]
+    async fn prune_deletes_excess_and_protects_current_pinned_and_latest() {
+        let ctx = Arc::new(ApiContext::new(
+            StorageContext::new_memory(),
+            std::sync::Arc::new(wf_resource::registry::ResourceRegistries::new()),
+        ));
+        let formal = workflow("wf-prune", "1.0.0");
+        ctx.storage.workflow.save(&formal).await.unwrap();
+        for label in ["0.9.0", "1.0.0", "1.1.0", "2.0.0"] {
+            save_snapshot(&ctx, label, wf_types::SnapshotKind::Release, label).await;
+        }
+        for label in ["auto-1", "auto-2", "auto-3"] {
+            save_snapshot(&ctx, label, wf_types::SnapshotKind::Automatic, "1.0.0").await;
+        }
+        // A second formal workflow pins release 1.1.0.
+        let mut pinner = workflow("wf-pinner", "1.0.0");
+        pinner.nodes[0].references = vec![wf_types::node::NodeReference::SubWorkflow {
+            id: "wf-prune".to_string(),
+            version: Some("1.1.0".to_string()),
+        }];
+        ctx.storage.workflow.save(&pinner).await.unwrap();
+
+        let policy = wf_types::SnapshotPrunePolicy {
+            release_keep: Some(0),
+            automatic_keep: Some(2),
+            automatic_max_age_ms: None,
+        };
+        let deleted =
+            prune_definition_versions(&ctx, DefinitionKind::Workflow, "wf-prune", &policy)
+                .await
+                .unwrap();
+        assert_eq!(deleted.len(), 2, "deleted: {deleted:?}");
+        assert!(deleted.contains(&"0.9.0".to_string()), "{deleted:?}");
+        assert!(deleted.contains(&"auto-1".to_string()), "{deleted:?}");
+
+        let remaining = list_snapshot_summaries(&ctx, DefinitionKind::Workflow, "wf-prune")
+            .await
+            .unwrap();
+        let labels: Vec<&str> = remaining.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["auto-3", "auto-2", "2.0.0", "1.1.0", "1.0.0"],
+            "protected snapshots survive: {labels:?}"
+        );
+
+        // An age cap deletes every unprotected automatic snapshot,
+        // however recent, while the newest automatic stays protected.
+        let aged = wf_types::SnapshotPrunePolicy {
+            release_keep: None,
+            automatic_keep: None,
+            automatic_max_age_ms: Some(-1),
+        };
+        let deleted = prune_definition_versions(&ctx, DefinitionKind::Workflow, "wf-prune", &aged)
+            .await
+            .unwrap();
+        assert_eq!(deleted, vec!["auto-2"]);
+    }
+
+    /// The default policy keeps the newest 50 automatic snapshots (the
+    /// opportunistic trim after manual release saves uses it).
+    #[tokio::test]
+    async fn default_policy_bounds_automatic_snapshots_at_fifty() {
+        let ctx = Arc::new(ApiContext::new(
+            StorageContext::new_memory(),
+            std::sync::Arc::new(wf_resource::registry::ResourceRegistries::new()),
+        ));
+        let formal = workflow("wf-prune", "1.0.0");
+        ctx.storage.workflow.save(&formal).await.unwrap();
+        for index in 0..51 {
+            save_snapshot(
+                &ctx,
+                &format!("auto-{index:03}"),
+                wf_types::SnapshotKind::Automatic,
+                "1.0.0",
+            )
+            .await;
+        }
+        opportunistic_prune(&ctx, DefinitionKind::Workflow, "wf-prune").await;
+        let remaining = list_snapshot_summaries(&ctx, DefinitionKind::Workflow, "wf-prune")
+            .await
+            .unwrap();
+        assert_eq!(remaining.len(), 50);
+        assert_eq!(remaining[0].label, "auto-050");
+        assert_eq!(remaining[49].label, "auto-001");
     }
 }

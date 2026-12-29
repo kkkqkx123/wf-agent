@@ -185,6 +185,7 @@ impl AgentLoopConfigBuilder<LoopConfigured> {
     /// Build the runtime loop config consumed by [`crate::agent::agent_execution::run`].
     pub fn build(self) -> AgentLoopConfig {
         AgentLoopConfig {
+            definition_version: None,
             file_scope: self.file_scope,
             agent_id: self.agent_id,
             model: self.model,

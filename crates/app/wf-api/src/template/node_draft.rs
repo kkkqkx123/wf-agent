@@ -85,6 +85,7 @@ mod tests {
 
     fn draft_template(id: &str) -> wf_types::NodeTemplateStorageMetadata {
         wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: format!("Draft {id}"),
             node_type: "llm".into(),

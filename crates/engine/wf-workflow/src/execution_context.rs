@@ -24,6 +24,16 @@ use wf_types::message::Message;
 
 use crate::message_context;
 
+/// One version pin a live execution carries for a trigger template:
+/// the stored definition id and the business version frozen at graph
+/// resolution. The trigger registry substitutes the cached snapshot
+/// template for the live one while the execution runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerPin {
+    pub template_id: String,
+    pub version: String,
+}
+
 /// Reason a versioned array write-back did not take effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteBackError {
@@ -157,6 +167,16 @@ pub struct ExecutionContextRegistry {
     /// mutate the emitting execution's variables (set_variable, stop/pause,
     /// skip_node).
     variable_maps: DashMap<String, Arc<DashMap<String, Value>>>,
+    /// Trigger template version pins of live executions, keyed by
+    /// execution id. Registered with the execution and dropped when it
+    /// unregisters, so a finished execution never keeps matching on a
+    /// stale pin set.
+    trigger_pins: DashMap<String, Vec<TriggerPin>>,
+    /// Snapshot trigger templates warmed at graph resolution, keyed by
+    /// (definition id, business version). Snapshots are immutable, so
+    /// entries never expire; the trigger registry reads them on the hot
+    /// matching path without touching storage.
+    trigger_templates: DashMap<(String, String), wf_types::trigger::TriggerTemplate>,
 }
 
 impl ExecutionContextRegistry {
@@ -184,6 +204,53 @@ impl ExecutionContextRegistry {
     pub fn unregister(&self, execution_id: &str) {
         self.entries.remove(execution_id);
         self.variable_maps.remove(execution_id);
+        self.trigger_pins.remove(execution_id);
+    }
+
+    /// Register the trigger pins an execution froze at graph resolution.
+    /// Re-registering replaces the set, so a resumed execution re-freezes
+    /// against the current definition.
+    pub fn register_trigger_pins(&self, execution_id: impl Into<String>, pins: Vec<TriggerPin>) {
+        self.trigger_pins.insert(execution_id.into(), pins);
+    }
+
+    /// Drop one execution's trigger pin set without touching its
+    /// variable map or write-back target (execution teardown calls this
+    /// alongside the generic unregister).
+    pub fn unregister_trigger_pins(&self, execution_id: &str) {
+        self.trigger_pins.remove(execution_id);
+    }
+
+    /// The trigger pins registered for a live execution, empty when the
+    /// execution pinned nothing (or is not registered).
+    pub fn trigger_pins_for(&self, execution_id: &str) -> Vec<TriggerPin> {
+        self.trigger_pins
+            .get(execution_id)
+            .map(|entry| entry.clone())
+            .unwrap_or_default()
+    }
+
+    /// Warm the snapshot cache with one pinned trigger template.
+    pub fn cache_trigger_template(
+        &self,
+        template_id: &str,
+        version: &str,
+        template: wf_types::trigger::TriggerTemplate,
+    ) {
+        self.trigger_templates
+            .insert((template_id.to_string(), version.to_string()), template);
+    }
+
+    /// The warmed snapshot template for one pin, when graph resolution
+    /// froze it.
+    pub fn cached_trigger_template(
+        &self,
+        template_id: &str,
+        version: &str,
+    ) -> Option<wf_types::trigger::TriggerTemplate> {
+        self.trigger_templates
+            .get(&(template_id.to_string(), version.to_string()))
+            .map(|entry| entry.clone())
     }
 
     pub fn registered(&self, execution_id: &str) -> bool {

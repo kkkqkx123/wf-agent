@@ -59,7 +59,14 @@ pub async fn save_agent_template_version(
             definition,
         )
         .await
-        .map_err(crate::ApiError::from)
+        .map_err(crate::ApiError::from)?;
+    crate::definition::draft::opportunistic_prune(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent,
+        id,
+    )
+    .await;
+    Ok(())
 }
 
 pub async fn rollback_agent_template(ctx: &ApiContext, id: &str, version: &str) -> ApiResult<()> {
@@ -163,6 +170,7 @@ mod tests {
 
     fn definition(id: &str, version: &str) -> wf_types::agent::AgentDefinition {
         wf_types::agent::AgentDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Agent {id}"),
             description: None,

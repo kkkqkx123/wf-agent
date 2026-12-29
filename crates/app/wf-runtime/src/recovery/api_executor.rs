@@ -235,6 +235,7 @@ mod tests {
     /// leaves genuine mid-execution state behind.
     fn make_multi_step_definition(id: &str) -> WorkflowDefinition {
         WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {}", id),
             description: None,
@@ -244,6 +245,7 @@ mod tests {
             layout: None,
             nodes: vec![
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: StaticNodeType::Start,
                     name: Some("start".into()),
@@ -252,6 +254,7 @@ mod tests {
                     execution_config: None,
                 },
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "v1".into(),
                     node_type: StaticNodeType::Variable,
                     name: Some("v1".into()),
@@ -263,6 +266,7 @@ mod tests {
                     execution_config: None,
                 },
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "v2".into(),
                     node_type: StaticNodeType::Variable,
                     name: Some("v2".into()),
@@ -274,6 +278,7 @@ mod tests {
                     execution_config: None,
                 },
                 BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: StaticNodeType::End,
                     name: Some("end".into()),

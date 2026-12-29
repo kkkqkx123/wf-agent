@@ -218,13 +218,29 @@ pub async fn execute(
         definition.variables.as_deref(),
         definition.input_strict == Some(true),
     )?;
-    let graph =
-        super::graph::resolve_graph_for_definition(ctx, &params.workflow_id, &mut definition)
-            .await?;
-    let hooks = hooks_for_definition(&definition);
+    // The entity spawns before graph resolution so resolution can
+    // register this execution's frozen trigger pins under its id; a
+    // resolution failure unregisters the placeholder again.
     let version = params.version.clone().or(definition.version.clone());
     let entity = spawn_entity(ctx, &params.workflow_id, version, params.directory.clone());
     entity.set_debug_run(params.debug);
+    let graph = match super::graph::resolve_graph_for_definition(
+        ctx,
+        &params.workflow_id,
+        &mut definition,
+        Some(entity.id().as_str()),
+    )
+    .await
+    {
+        Ok(graph) => graph,
+        Err(error) => {
+            ctx.workflow_executions.unregister(entity.id().as_str());
+            ctx.execution_contexts
+                .unregister_trigger_pins(entity.id().as_str());
+            return Err(error);
+        }
+    };
+    let hooks = hooks_for_definition(&definition);
     let options = resolve_options(
         ctx,
         &entity,
@@ -251,6 +267,9 @@ pub async fn execute(
         ),
     )
     .await;
+    // The pin set lives exactly as long as the execution.
+    ctx.execution_contexts
+        .unregister_trigger_pins(entity.id().as_str());
     match result {
         Ok(output) => Ok(output),
         Err(e) => {
@@ -315,13 +334,28 @@ pub async fn stream(
         definition.variables.as_deref(),
         definition.input_strict == Some(true),
     )?;
-    let graph =
-        super::graph::resolve_graph_for_definition(&ctx, &params.workflow_id, &mut definition)
-            .await?;
-    let hooks = hooks_for_definition(&definition);
+    // As in `execute`: spawn first so resolution registers this
+    // execution's trigger pins under its id.
     let version = params.version.clone().or(definition.version.clone());
     let entity = spawn_entity(&ctx, &params.workflow_id, version, params.directory.clone());
     entity.set_debug_run(params.debug);
+    let graph = match super::graph::resolve_graph_for_definition(
+        &ctx,
+        &params.workflow_id,
+        &mut definition,
+        Some(entity.id().as_str()),
+    )
+    .await
+    {
+        Ok(graph) => graph,
+        Err(error) => {
+            ctx.workflow_executions.unregister(entity.id().as_str());
+            ctx.execution_contexts
+                .unregister_trigger_pins(entity.id().as_str());
+            return Err(error);
+        }
+    };
+    let hooks = hooks_for_definition(&definition);
     let execution_id = entity.id().clone();
     let (stream, sink) =
         spawn_execution_stream(Some(ctx.event_bus.clone()), execution_id.to_string());
@@ -365,6 +399,9 @@ pub async fn stream(
                 sink.failed(e.to_string()).await;
             }
         }
+        driver_ctx
+            .execution_contexts
+            .unregister_trigger_pins(&driver_key);
         driver_ctx.release_managed_backends_for(&driver_key).await;
         driver_ctx.execution_tasks.unregister(&driver_key);
     });
@@ -513,8 +550,13 @@ pub async fn resume(
             )])),
         });
     }
-    let graph =
-        super::graph::resolve_graph_for_definition(ctx, &workflow_id, &mut definition).await?;
+    let graph = super::graph::resolve_graph_for_definition(
+        ctx,
+        &workflow_id,
+        &mut definition,
+        Some(execution_id),
+    )
+    .await?;
     let checkpoints_enabled = options.enable_checkpoints.unwrap_or(true);
     let retry_policy = definition
         .config
@@ -559,6 +601,9 @@ pub async fn resume(
     }
 
     let resumed_result = coordinator.execute().await;
+    // The resumed run re-froze its trigger pins at resolution; they end
+    // with this drive, and a later resume freezes them again.
+    ctx.execution_contexts.unregister_trigger_pins(execution_id);
     cleanup_workspace_execution(ctx, &entity);
     match resumed_result {
         Ok(result) => {

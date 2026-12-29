@@ -465,6 +465,7 @@ mod tests {
         started_at: i64,
     ) {
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: wf_types::Id::from(id.to_string()),
             definition_id: wf_types::Id::from("agent-1".to_string()),
             execution_type: wf_types::execution::ExecutionType::Chat,
@@ -497,6 +498,7 @@ mod tests {
         started_at: i64,
     ) {
         let record = wf_types::AgentExecution {
+            definition_version: None,
             id: wf_types::Id::from(id.to_string()),
             definition_id: wf_types::Id::from("agent-1".to_string()),
             execution_type,

@@ -30,12 +30,14 @@ pub async fn save_workflow(
 
 /// Replace the stored workflow from the transport surface.
 ///
-/// The caller echoes back the `updated_at` it read; a mismatch means the
+/// The caller echoes back the `revision` it read; a mismatch means the
 /// stored definition moved since and the replace is rejected as a
-/// conflict instead of silently overwriting the newer content. A
-/// content-changing replace first preserves the stored definition as a
-/// snapshot so the change can be rolled back. Internal trusted callers
-/// keep using [`save_workflow`] directly.
+/// conflict instead of silently overwriting the newer content. The
+/// revision is the only concurrency credential: the update stamp remains
+/// a display and ordering field, because layout saves deliberately leave
+/// it untouched. A content-changing replace first preserves the stored
+/// definition as a snapshot so the change can be rolled back. Internal
+/// trusted callers keep using [`save_workflow`] directly.
 pub async fn replace_workflow(
     ctx: &ApiContext,
     workflow: &WorkflowDefinition,
@@ -43,10 +45,10 @@ pub async fn replace_workflow(
     let mut workflow = workflow.clone();
     match get_workflow(ctx, &workflow.id).await {
         Ok(stored) => {
-            if stored.updated_at != workflow.updated_at {
+            if stored.revision != workflow.revision {
                 return Err(crate::ApiError::Conflict(format!(
-                    "workflow '{}' was modified since it was read; reload before saving",
-                    workflow.id
+                    "workflow '{}' was modified since it was read (expected revision {}, got {}); reload before saving",
+                    workflow.id, stored.revision, workflow.revision
                 )));
             }
             // Layout changes only through the layout endpoint; a whole
@@ -56,8 +58,10 @@ pub async fn replace_workflow(
             workflow.layout = stored.layout.clone();
             let mut before = stored.clone();
             before.updated_at = 0;
+            before.revision = 0;
             let mut after = workflow.clone();
             after.updated_at = 0;
+            after.revision = 0;
             if before != after {
                 crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
                 crate::definition::draft::preserve_formal_snapshot(
@@ -86,6 +90,10 @@ pub async fn save_workflow_with_impact(
     // The stored definition is the record of what the workflow is; a
     // replacement that states no fact of its own keeps the stored one.
     let stored = ctx.storage.workflow.load(&workflow.id).await?;
+    // The revision continues from the stored row, never from the incoming
+    // document: a snapshot, clone or rollback payload carries a stale
+    // revision that must not leak into the formal row.
+    workflow.revision = stored.as_ref().map(|row| row.revision + 1).unwrap_or(1);
     carry_metadata(stored.as_ref(), &mut workflow);
     if let Some(version) = workflow.version.as_deref() {
         super::versioning::parse_business_version(version)?;
@@ -535,6 +543,7 @@ mod tests {
 
     fn make_workflow(id: &str) -> WorkflowDefinition {
         WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {}", id),
             description: None,
@@ -542,6 +551,7 @@ mod tests {
             version: Some("1.0.0".into()),
             nodes: vec![
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -550,6 +560,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),
@@ -593,6 +604,7 @@ mod tests {
 
         let mut wf = make_workflow("wf-bad-node");
         wf.nodes.push(wf_types::node::BaseStaticNode {
+            references: Vec::new(),
             id: "n1".into(),
             node_type: wf_types::node::StaticNodeType::Llm,
             name: Some("llm".into()),
@@ -612,6 +624,7 @@ mod tests {
         wf.nodes.insert(
             1,
             wf_types::node::BaseStaticNode {
+                references: Vec::new(),
                 id: "fork".into(),
                 node_type: wf_types::node::StaticNodeType::Fork,
                 name: Some("fork".into()),
@@ -704,6 +717,9 @@ mod tests {
         rollback_workflow(&ctx, "wf-rb", "1.0.0").await.unwrap();
         let restored = get_workflow(&ctx, "wf-rb").await.unwrap();
         assert_eq!(restored.name, "Workflow wf-rb");
+        // The snapshot payload carries the revision it was saved with;
+        // the formal save continues from the stored row regardless.
+        assert_eq!(restored.revision, 3);
         assert_eq!(
             ctx.registries
                 .workflows
@@ -913,6 +929,35 @@ mod tests {
             versions.iter().any(|v| v.name == "Workflow changed"),
             "pre-rollback current must be preserved as a version"
         );
+    }
+
+    /// Layout is display data written through the storage layer directly:
+    /// it must not advance the revision, so a layout edit never turns a
+    /// faithful replace into a conflict.
+    #[tokio::test]
+    async fn layout_save_keeps_the_revision() {
+        let ctx = make_ctx();
+        save_workflow(&ctx, &make_workflow("wf-layout-rev"))
+            .await
+            .unwrap();
+        let before = get_workflow(&ctx, "wf-layout-rev").await.unwrap();
+        assert_eq!(before.revision, 1);
+        save_workflow_layout(
+            &ctx,
+            "wf-layout-rev",
+            wf_types::WorkflowLayout {
+                positions: std::collections::BTreeMap::from([(
+                    "start".to_string(),
+                    wf_types::workflow::definition::LayoutPoint { x: 10, y: 20 },
+                )]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let after = get_workflow(&ctx, "wf-layout-rev").await.unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert!(after.layout.is_some());
     }
 
     #[tokio::test]

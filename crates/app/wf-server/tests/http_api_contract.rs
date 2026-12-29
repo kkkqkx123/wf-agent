@@ -187,7 +187,7 @@ async fn workflow_node_config_and_layout_round_trip() {
                 "id": "n1",
                 "node_type": "acme.step",
                 "name": "inserted",
-                "config": {"template_id": "nt-script"}
+                "references": [{"kind": "node_template", "id": "nt-script"}]
             },
             {"id": "end", "node_type": "END", "name": "end"}
         ],
@@ -228,7 +228,8 @@ async fn workflow_node_config_and_layout_round_trip() {
         .iter()
         .find(|node| node["id"] == "n1")
         .expect("inserted node");
-    assert_eq!(inserted["config"]["template_id"], "nt-script");
+    assert_eq!(inserted["references"][0]["kind"], "node_template");
+    assert_eq!(inserted["references"][0]["id"], "nt-script");
 
     let (status, _) = call(&app, "DELETE", "/api/v1/workflows/wf-canvas/layout", None).await;
     assert_eq!(status, StatusCode::OK);

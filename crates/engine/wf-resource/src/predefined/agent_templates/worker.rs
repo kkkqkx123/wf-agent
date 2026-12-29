@@ -26,6 +26,7 @@ pub fn worker_agent_template() -> AgentTemplate {
         name: "Worker".into(),
         description: "Execution worker with explicit ownership for production subtasks".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: WORKER_AGENT_TEMPLATE_ID.into(),
             name: "Worker".into(),
             description: Some(

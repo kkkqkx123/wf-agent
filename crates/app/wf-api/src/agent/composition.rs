@@ -18,6 +18,7 @@ pub use prompt_update::{
     request_prompt_update_decision, resolve_run_params_at_task_boundary,
     PersistedPromptUpdateHandler, PROMPT_UPDATE_INTERACTION_TYPE,
 };
+pub(crate) use template_defaults::apply_resolved_template;
 pub use template_defaults::{
     apply_template_defaults, resolve_and_apply, resolve_template, resolve_workflow_context,
 };

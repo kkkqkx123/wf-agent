@@ -48,6 +48,10 @@ pub struct AgentLoopEntity {
     /// Id of the agent definition this loop runs against (the `agent_id` of
     /// the loop config). Distinct from `id`, which is the per-run loop id.
     definition_id: Id,
+    /// Business version of the definition this loop is pinned to, frozen
+    /// at loop entry from the loop config. `None` follows the live
+    /// definition. Copied into the persisted execution record.
+    definition_version: Option<String>,
     pub state: Arc<tokio::sync::RwLock<AgentLoopState>>,
     interruption: InterruptionState,
     conversation: Arc<tokio::sync::RwLock<ConversationSession>>,
@@ -164,6 +168,7 @@ impl AgentLoopEntity {
         Self {
             id,
             definition_id,
+            definition_version: None,
             state: Arc::new(tokio::sync::RwLock::new(AgentLoopState::new())),
             interruption: InterruptionState::new(),
             conversation: Arc::new(tokio::sync::RwLock::new(ConversationSession::new())),
@@ -417,6 +422,19 @@ impl AgentLoopEntity {
     pub fn with_definition_id(mut self, definition_id: Id) -> Self {
         self.definition_id = definition_id;
         self
+    }
+
+    /// Freeze the pinned definition version at loop entry, beside the
+    /// definition id and model freezes.
+    pub fn with_definition_version(mut self, version: Option<String>) -> Self {
+        self.definition_version = version;
+        self
+    }
+
+    /// Pinned definition version frozen at loop entry, when this loop
+    /// runs against a snapshot.
+    pub fn definition_version(&self) -> Option<&str> {
+        self.definition_version.as_deref()
     }
 
     pub fn with_hooks(mut self, hooks: Vec<HookDefinition>) -> Self {

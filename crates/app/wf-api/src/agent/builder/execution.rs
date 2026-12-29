@@ -34,6 +34,14 @@ impl AgentExecutionBuilder {
         self
     }
 
+    /// Pin the run to a stored snapshot version of the config's agent
+    /// definition. The version travels on the params and the config so
+    /// the boundary and the entity freeze see the same pin.
+    pub fn with_definition_version(mut self, version: impl Into<String>) -> Self {
+        self.config.definition_version = Some(version.into());
+        self
+    }
+
     /// Attach structured image payload to the opening turn.
     pub fn with_images(mut self, images: Vec<wf_types::message::UserImageInput>) -> Self {
         self.images = images;
@@ -60,11 +68,10 @@ impl AgentExecutionBuilder {
             conversation: Vec::new(),
             images: self.images,
         };
-        let params = crate::agent::composition::resolve_run_params_at_task_boundary(
-            ctx,
-            RunAgentLoopParams::new(self.config.clone(), input),
-        )
-        .await?;
+        let mut params = RunAgentLoopParams::new(self.config.clone(), input);
+        params.definition_version = self.config.definition_version.clone();
+        let params =
+            crate::agent::composition::resolve_run_params_at_task_boundary(ctx, params).await?;
         let output = crate::agent::agent_execution::run(ctx, params).await?;
         if let Some(callback) = &self.on_completed {
             callback(&output.agent_loop_id.to_string());

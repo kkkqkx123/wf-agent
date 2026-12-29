@@ -20,6 +20,15 @@ pub async fn resume_from_checkpoint(
     // Ownership follows the lineage, not the requesting directory.
     if let Ok(Some(source)) = ctx.storage.agent_execution.load(agent_loop_id).await {
         params.directory = source.directory.clone();
+        // A forked run inherits the source run's definition pin for
+        // reporting when the caller did not state one; the checkpoint
+        // snapshot remains the sole authority for what resumes.
+        if params.definition_version.is_none() && params.config.definition_version.is_none() {
+            if let Some(version) = source.definition_version.clone() {
+                params.definition_version = Some(version.clone());
+                params.config.definition_version = Some(version);
+            }
+        }
     }
     gate_agent_config(ctx, &params.config)?;
     let state_manager =

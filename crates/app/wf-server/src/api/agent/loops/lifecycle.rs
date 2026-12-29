@@ -23,6 +23,12 @@ use crate::sse::{execution_frames, sse_response};
 pub struct RunAgentLoopBody {
     #[serde(default)]
     agent_id: String,
+    /// Business version of the agent definition to pin this run to. The
+    /// task boundary loads that snapshot instead of the live template;
+    /// absent follows the live definition. Builtin templates cannot be
+    /// pinned and are rejected with a validation error.
+    #[serde(default)]
+    definition_version: Option<String>,
     /// LLM profile id serving the run. The field name is the historic
     /// transport spelling; the value is a profile id, never a provider
     /// model name. Empty or `default` resolves through the agent template.
@@ -171,6 +177,7 @@ pub(crate) async fn params_from_body(
         })?),
     };
     let config = wf_api::AgentLoopConfig {
+        definition_version: None,
         // The request directory anchors the run only when the body
         // carries no explicit file scope, so explicit values always win.
         file_scope: body.file_scope.or_else(|| Some(scope_file_scope(scope))),
@@ -224,11 +231,11 @@ pub(crate) async fn params_from_body(
         conversation: body.conversation.unwrap_or_default(),
         images,
     };
-    let mut params = wf_api::agent::composition::resolve_run_params_at_task_boundary(
-        &state.ctx,
-        wf_api::agent::agent_execution::RunAgentLoopParams::new(config, input),
-    )
-    .await?;
+    let mut run_params = wf_api::agent::agent_execution::RunAgentLoopParams::new(config, input);
+    run_params.definition_version = body.definition_version.clone();
+    let mut params =
+        wf_api::agent::composition::resolve_run_params_at_task_boundary(&state.ctx, run_params)
+            .await?;
 
     for message in mention_messages {
         // Supplemental context from inline mentions.

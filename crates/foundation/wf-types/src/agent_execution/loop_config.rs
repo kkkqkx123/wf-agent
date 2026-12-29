@@ -64,6 +64,13 @@ impl From<&crate::agent::AgentHookConfig> for HookConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentLoopConfig {
     pub agent_id: Id,
+    /// Business version of the agent definition this loop is pinned to,
+    /// when the run was started against a snapshot. Frozen into the
+    /// entity at loop entry like the model, and persisted with the
+    /// config so records and checkpoints can report it. Absent means
+    /// the loop follows the live definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_version: Option<String>,
     /// LLM profile id serving this loop. The field name is the historic
     /// transport spelling; the value is always a profile id, never a
     /// provider model name.

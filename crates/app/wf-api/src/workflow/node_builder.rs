@@ -17,7 +17,7 @@ use wf_types::node::configs::{
     SubgraphNodeConfig, SyncNodeConfig, UserInteractionNodeConfig, VariableNodeConfig,
     VariableNodeType,
 };
-use wf_types::node::{BaseStaticNode, NodeExecutionConfig, StaticNodeType};
+use wf_types::node::{BaseStaticNode, NodeExecutionConfig, NodeReference, StaticNodeType};
 
 /// Marker: the node type has not been assigned yet.
 #[derive(Debug)]
@@ -36,6 +36,7 @@ pub struct NodeBuilder<S> {
     name: Option<String>,
     description: Option<String>,
     config: Value,
+    references: Vec<NodeReference>,
     execution_config: Option<NodeExecutionConfig>,
     _marker: PhantomData<S>,
 }
@@ -49,6 +50,7 @@ impl NodeBuilder<NoType> {
             name: None,
             description: None,
             config: Value::Object(Default::default()),
+            references: Vec::new(),
             execution_config: None,
             _marker: PhantomData,
         }
@@ -62,6 +64,7 @@ impl NodeBuilder<NoType> {
             name: self.name,
             description: self.description,
             config: self.config,
+            references: self.references,
             execution_config: self.execution_config,
             _marker: PhantomData,
         }
@@ -254,19 +257,33 @@ impl NodeBuilder<NoType> {
             .with_config(to_value(config))
     }
 
-    /// SUBGRAPH node referencing another workflow.
+    /// SUBGRAPH node referencing another workflow. The reference is
+    /// typed: it lands in the node's reference list, and graph
+    /// conversion expands it into the `subgraph_id` config key the
+    /// engine handler reads.
     pub fn subgraph(id: impl Into<String>, subgraph_id: impl Into<String>) -> NodeBuilder<Typed> {
         let config = SubgraphNodeConfig {
-            subgraph_id: Some(subgraph_id.into()),
+            subgraph_id: None,
             embed_id: None,
             async_: None,
             on_child_error: None,
             variable_inputs: None,
             variable_outputs: None,
         };
+        // The typed config struct serializes its id fields even when
+        // unset; drop them so the built config carries no reference keys.
+        let mut value = to_value(config);
+        if let Value::Object(map) = &mut value {
+            map.remove("subgraph_id");
+            map.remove("embed_id");
+        }
         Self::new(id)
             .type_(StaticNodeType::Subgraph)
-            .with_config(to_value(config))
+            .with_config(value)
+            .with_reference(NodeReference::SubWorkflow {
+                id: subgraph_id.into(),
+                version: None,
+            })
     }
 
     /// USER_INTERACTION node pausing for external input.
@@ -327,6 +344,14 @@ impl<S> NodeBuilder<S> {
     /// Set the node config.
     pub fn with_config(mut self, config: Value) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Add a typed reference to another definition. References are the
+    /// only durable form of a definition dependency; the matching
+    /// config keys are expansion output and never hand-written.
+    pub fn with_reference(mut self, reference: NodeReference) -> Self {
+        self.references.push(reference);
         self
     }
 
@@ -391,6 +416,7 @@ impl NodeBuilder<Typed> {
             name: self.name.or(Some(self.id)),
             description: self.description,
             config: Some(self.config),
+            references: self.references,
             execution_config: self.execution_config,
         }
     }
@@ -450,8 +476,16 @@ mod tests {
         let node = NodeBuilder::subgraph("sg", "child")
             .with_subgraph_on_child_error("ignore")
             .build();
-        let config = node.config.unwrap();
-        assert_eq!(config["subgraph_id"], "child");
+        // The child reference is typed, never a hand-written config key;
+        // graph conversion expands it into `subgraph_id` for the engine.
+        assert_eq!(node.references.len(), 1);
+        assert_eq!(node.references[0].id(), "child");
+        assert_eq!(
+            node.references[0].kind(),
+            wf_types::node::NodeReferenceKind::SubWorkflow
+        );
+        let config = node.config.clone().unwrap();
+        assert!(config.get("subgraph_id").is_none());
         assert_eq!(config["on_child_error"], "ignore");
 
         let node = NodeBuilder::subgraph("sg", "child").build();

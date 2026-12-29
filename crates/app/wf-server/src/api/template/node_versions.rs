@@ -26,6 +26,10 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/templates/node/{id}/versions/increment",
             post(handle_increment_version),
         )
+        .route(
+            "/templates/node/{id}/versions/prune",
+            post(handle_prune_versions),
+        )
         .route("/templates/node/{id}/rollback", post(handle_rollback))
 }
 
@@ -219,6 +223,38 @@ pub(crate) async fn handle_increment_version(
     .await
     {
         Ok(version) => ok(version).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// Prune node template snapshots under a retention policy. Protected
+/// snapshots (current formal version, pinned references, newest of
+/// each kind) always survive; the response lists exactly the labels
+/// that were deleted.
+#[utoipa::path(
+    post,
+    path = "/api/v1/templates/node/{id}/versions/prune",
+    operation_id = "post_templates_node_id_versions_prune",
+    tag = "template",
+    params(IdPath),
+    request_body = wf_types::SnapshotPrunePolicy,
+    responses((status = 200, description = "Deleted snapshot labels", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_prune_versions(
+    State(state): State<ApiState>,
+    Path(path): Path<IdPath>,
+    Json(policy): Json<wf_types::SnapshotPrunePolicy>,
+) -> impl IntoResponse {
+    match wf_api::definition::draft::prune_definition_versions(
+        &state.ctx,
+        wf_api::definition::draft::DefinitionKind::Node,
+        &path.id,
+        &policy,
+    )
+    .await
+    {
+        Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
     }
 }

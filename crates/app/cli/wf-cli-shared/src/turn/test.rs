@@ -43,6 +43,7 @@ fn validate_workflow_input_value_gates_shapes() {
 #[test]
 fn agent_body_carries_prompt_and_conversation() {
     let params = TurnParams {
+        definition_version: None,
         agent: Some("ag".into()),
         profile_id: Some("fast".into()),
         generation: None,
@@ -69,6 +70,7 @@ fn agent_body_carries_prompt_and_conversation() {
 #[test]
 fn agent_body_passes_raw_text_for_server_wash() {
     let params = TurnParams {
+        definition_version: None,
         agent: None,
         profile_id: None,
         generation: None,
@@ -91,6 +93,7 @@ fn agent_body_passes_raw_text_for_server_wash() {
 #[test]
 fn agent_body_carries_context() {
     let params = TurnParams {
+        definition_version: None,
         agent: None,
         profile_id: None,
         generation: None,
@@ -112,6 +115,7 @@ fn agent_body_carries_context() {
 #[test]
 fn agent_body_carries_images_as_structured_payload() {
     let params = TurnParams {
+        definition_version: None,
         agent: None,
         profile_id: None,
         generation: None,
@@ -204,6 +208,7 @@ fn attachment_files_load_truncate_and_reject_binary() {
 #[test]
 fn agent_body_carries_attachments_as_structured_payload() {
     let params = TurnParams {
+        definition_version: None,
         agent: None,
         profile_id: None,
         generation: None,
@@ -330,6 +335,7 @@ fn agent_context_rejects_non_objects_and_merges_file() {
 #[test]
 fn agent_body_carries_profile_id_and_generation_override() {
     let params = TurnParams {
+        definition_version: None,
         agent: None,
         profile_id: Some("fast".into()),
         generation: Some(generation_with_thinking(

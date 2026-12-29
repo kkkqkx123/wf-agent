@@ -38,6 +38,8 @@ mod tests {
 
     fn template(name: &str, enabled: Option<bool>) -> TriggerTemplate {
         TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: name.into(),
             description: None,
             condition: None,

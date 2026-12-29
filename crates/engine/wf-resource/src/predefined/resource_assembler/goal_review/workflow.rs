@@ -123,6 +123,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
         .build_inline();
 
     let start_node = BaseStaticNode {
+        references: Vec::new(),
         id: "start".into(),
         node_type: StaticNodeType::Start,
         name: Some("Start".into()),
@@ -188,6 +189,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
         .loop_back_edge_id("e7")
         .body_nodes(vec![
             BaseStaticNode {
+                references: Vec::new(),
                 id: "task_planner".into(),
                 node_type: StaticNodeType::Llm,
                 name: Some("Task Planner".into()),
@@ -200,6 +202,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "executor_agent".into(),
                 node_type: StaticNodeType::AgentLoop,
                 name: Some("Executor Agent".into()),
@@ -216,6 +219,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
                 execution_config: None,
             },
             BaseStaticNode {
+                references: Vec::new(),
                 id: "reviewer_agent".into(),
                 node_type: StaticNodeType::AgentLoop,
                 name: Some("Reviewer Agent".into()),
@@ -257,6 +261,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
 
     nodes.insert(0, start_node);
     nodes.push(BaseStaticNode {
+        references: Vec::new(),
         id: "end".into(),
         node_type: StaticNodeType::End,
         name: Some("End".into()),
@@ -289,6 +294,7 @@ pub(crate) fn build_workflow(config: &GoalReviewConfig) -> Result<WorkflowTempla
         description: "Goal-driven review loop: planner -> executor -> reviewer -> loop check"
             .into(),
         definition: WorkflowDefinition {
+            revision: 0,
             id: GOAL_REVIEW_WORKFLOW_ID.into(),
             name: "Goal Review Agent Workflow".into(),
             description: Some(

@@ -106,6 +106,17 @@ fn template_definition(template: &AgentTemplate) -> AgentDefinition {
 /// write path every agent mutation funnels through.
 async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> ApiResult<()> {
     let mut definition = definition.clone();
+    // The revision continues from the stored row, never from the incoming
+    // document: a snapshot or rollback payload carries a stale revision
+    // that must not leak into the formal row.
+    definition.revision = ctx
+        .storage
+        .agent
+        .load(&definition.id)
+        .await
+        .map_err(crate::ApiError::from)?
+        .map(|row| row.revision + 1)
+        .unwrap_or(1);
     definition.updated_at = wf_common::monotonic_now();
     ctx.storage
         .agent
@@ -267,7 +278,7 @@ pub async fn update_agent_template(ctx: &ApiContext, template: &AgentTemplate) -
 
 /// Replace the stored agent definition from the transport surface.
 ///
-/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// The caller echoes back the `revision` it read; a mismatch is a
 /// conflict instead of a silent overwrite. A content-changing replace
 /// first preserves the stored definition as a snapshot. Templates that
 /// exist only as registry seeds have no stored row to lock or preserve
@@ -276,16 +287,18 @@ pub async fn replace_agent_template(ctx: &ApiContext, template: &AgentTemplate) 
     let incoming = template_definition(template);
     match load_definition(ctx, &template.id.to_string()).await {
         Ok(stored) => {
-            if stored.updated_at != incoming.updated_at {
+            if stored.revision != incoming.revision {
                 return Err(ApiError::Conflict(format!(
-                    "agent template '{}' was modified since it was read; reload before saving",
-                    template.id
+                    "agent template '{}' was modified since it was read (expected revision {}, got {}); reload before saving",
+                    template.id, stored.revision, incoming.revision
                 )));
             }
             let mut before = stored.clone();
             before.updated_at = 0;
+            before.revision = 0;
             let mut after = incoming;
             after.updated_at = 0;
+            after.revision = 0;
             if before != after {
                 validate_agent_template_definition(ctx, template)
                     .await

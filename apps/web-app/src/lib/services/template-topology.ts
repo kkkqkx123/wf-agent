@@ -1,5 +1,5 @@
 import { backendEdgeType } from '#lib/graph/display-model';
-import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
+import type { DisplayEdge, DisplayNode, NodeReference, NodeReferenceKind } from '#lib/graph/display-model';
 import { DEFAULT_NODE_TYPE } from '#lib/graph/node-kind';
 import { asRecordList } from '#lib/services/graph';
 import type { KeyValue, TemplateKind } from '#lib/types/models';
@@ -7,6 +7,36 @@ import type { KeyValue, TemplateKind } from '#lib/types/models';
 function field(record: Record<string, unknown>, key: string, fallback: string): string {
 	const value = record[key];
 	return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+const REFERENCE_KINDS: ReadonlySet<string> = new Set([
+	'node_template',
+	'sub_workflow',
+	'triggered_workflow',
+	'trigger_template'
+]);
+
+/** Typed node references carried beside the config; malformed entries
+ * are dropped rather than guessed at. */
+function nodeReferences(record: Record<string, unknown>): NodeReference[] | undefined {
+	const raw = record.references;
+	if (!Array.isArray(raw)) return undefined;
+	const references: NodeReference[] = [];
+	for (const entry of raw) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+		const item = entry as Record<string, unknown>;
+		const kind = item.kind;
+		const id = item.id;
+		if (typeof kind !== 'string' || !REFERENCE_KINDS.has(kind)) continue;
+		if (typeof id !== 'string' || id === '') continue;
+		const version = item.version;
+		references.push({
+			kind: kind as NodeReferenceKind,
+			id,
+			...(typeof version === 'string' && version !== '' ? { version } : {})
+		});
+	}
+	return references.length > 0 ? references : undefined;
 }
 
 function nodeConfig(record: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -39,11 +69,13 @@ export function parseTemplateTopology(value: unknown): TemplateTopology {
 	return {
 		nodes: asRecordList(target.nodes).map((node, index) => {
 			const config = nodeConfig(node);
+			const references = nodeReferences(node);
 			return {
 				id: field(node, 'id', `node-${index}`),
 				label: field(node, 'name', field(node, 'id', `node-${index}`)),
 				kind: field(node, 'node_type', DEFAULT_NODE_TYPE),
 				...(config ? { config } : {}),
+				...(references ? { references } : {}),
 			};
 		}),
 		edges: asRecordList(target.edges)
@@ -95,6 +127,7 @@ export function mergeTemplateGraph(
 			node_type: node.kind,
 			name: node.label,
 			...(node.config ? { config: node.config } : {}),
+			...(node.references ? { references: node.references } : {}),
 		};
 	});
 	const nextEdges = edges.map((edge, index) => {

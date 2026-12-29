@@ -957,6 +957,7 @@ mod tests {
 
     fn agent(id: &str) -> AgentExecution {
         AgentExecution {
+            definition_version: None,
             id: Id::from(id.to_string()),
             definition_id: Id::from("agent-1".to_string()),
             execution_type: ExecutionType::Agent,

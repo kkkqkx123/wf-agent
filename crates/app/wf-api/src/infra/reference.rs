@@ -110,8 +110,8 @@ pub async fn check_references(
     Ok(references)
 }
 
-/// Scan all stored workflows for nodes whose config references `trigger_id`
-/// or `trigger_template_id` matching `resource_id` or its name.
+/// Scan all stored workflows for nodes whose typed trigger reference
+/// matches `resource_id` or the template's name.
 async fn collect_trigger_delete_references(
     ctx: &wf_storage::context::StorageContext,
     resource_id: &str,
@@ -130,7 +130,6 @@ async fn collect_trigger_delete_references(
                 | wf_types::node::StaticNodeType::End
         )
     };
-    let config_keys = &["trigger_id", "trigger_template_id"];
     let mut references = Vec::new();
     let workflows = ctx.workflow.list(None).await?;
     for workflow in &workflows {
@@ -138,15 +137,11 @@ async fn collect_trigger_delete_references(
             if !is_trigger_node(node) {
                 continue;
             }
-            let Some(config) = &node.config else {
-                continue;
-            };
-            let referenced = config_keys.iter().any(|key| {
-                config
-                    .get(*key)
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|value| candidates.iter().any(|c| c == value))
-            });
+            let referenced = node
+                .references
+                .iter()
+                .filter(|r| r.kind() == wf_types::node::NodeReferenceKind::TriggerTemplate)
+                .any(|r| candidates.iter().any(|c| c.as_str() == r.id()));
             if referenced {
                 references.push(DeleteReference {
                     workflow_id: workflow.id.to_string(),
@@ -248,6 +243,7 @@ mod tests {
 
     fn make_workflow(id: &str, tool_id: &str) -> wf_types::WorkflowDefinition {
         wf_types::WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {id}"),
             description: None,
@@ -327,6 +323,7 @@ mod tests {
 
     fn make_trigger_template(id: &str, name: &str) -> wf_types::TriggerTemplateStorageMetadata {
         wf_types::TriggerTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: name.into(),
             trigger_type: "event".into(),
@@ -354,6 +351,7 @@ mod tests {
         use wf_types::node::BaseStaticNode;
         use wf_types::node::StaticNodeType;
         wf_types::WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {id}"),
             description: None,
@@ -364,9 +362,11 @@ mod tests {
                 node_type: StaticNodeType::Start,
                 name: None,
                 description: None,
-                config: Some(serde_json::json!({
-                    "trigger_template_id": trigger_template_id
-                })),
+                config: None,
+                references: vec![wf_types::node::NodeReference::TriggerTemplate {
+                    id: trigger_template_id.to_string(),
+                    version: None,
+                }],
                 execution_config: None,
             }],
             edges: vec![],

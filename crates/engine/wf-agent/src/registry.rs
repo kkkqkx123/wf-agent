@@ -388,6 +388,7 @@ mod tests {
     /// has no config; the register guard distinguishes the two by this field.
     async fn make_real_entity(id: &str, status: ExecutionStatus) -> Arc<AgentLoopEntity> {
         let config = wf_types::agent_execution::AgentLoopConfig {
+            definition_version: None,
             agent_id: Id::from("agent-1"),
             model: "mock".to_string(),
             generation: None,

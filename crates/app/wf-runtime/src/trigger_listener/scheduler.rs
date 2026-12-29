@@ -130,6 +130,11 @@ pub struct SchedulerDeps {
 
 struct ScheduleEntry {
     name: String,
+    /// Stored definition identity of the scheduled template, when it
+    /// was built from one, so ticks can report which template version
+    /// fired.
+    source_id: Option<wf_types::Id>,
+    source_version: Option<String>,
     spec: ScheduleSpec,
     parsed: CronSchedule,
 }
@@ -166,6 +171,8 @@ fn snapshot_schedules(registries: &Arc<ResourceRegistries>) -> Vec<ScheduleEntry
         match spec.validate(&template.name) {
             Ok(parsed) => entries.push(ScheduleEntry {
                 name: template.name.clone(),
+                source_id: template.source_id.clone(),
+                source_version: template.source_version.clone(),
                 spec,
                 parsed,
             }),
@@ -197,6 +204,21 @@ fn publish_tick(
         ("cron".to_string(), serde_json::json!(entry.spec.cron)),
         (FIRE_ID_METADATA_KEY.to_string(), serde_json::json!(fire_id)),
     ]);
+    // Identity accounting only: scheduler templates are never pinned
+    // (nothing declares a pin on their behalf), but every tick reports
+    // which live template version fired.
+    if let Some(source_id) = &entry.source_id {
+        metadata.insert(
+            "template_id".to_string(),
+            serde_json::json!(source_id.to_string()),
+        );
+    }
+    if let Some(source_version) = &entry.source_version {
+        metadata.insert(
+            "template_version".to_string(),
+            serde_json::json!(source_version),
+        );
+    }
     if let ScheduleTarget::Create {
         input: Some(input), ..
     } = &entry.spec.target

@@ -29,6 +29,7 @@ fn workflow_record(id: &str) -> WorkflowExecution {
 
 fn agent_record(id: &str) -> AgentExecution {
     AgentExecution {
+        definition_version: None,
         id: id.to_string(),
         definition_id: "agent-def-1".to_string(),
         execution_type: wf_types::execution::ExecutionType::Agent,

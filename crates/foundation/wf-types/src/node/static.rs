@@ -195,6 +195,118 @@ impl<'de> Deserialize<'de> for StaticNodeType {
     }
 }
 
+/// Which definition kind a [`NodeReference`] points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NodeReferenceKind {
+    NodeTemplate,
+    SubWorkflow,
+    TriggeredWorkflow,
+    TriggerTemplate,
+}
+
+impl NodeReferenceKind {
+    /// Stable wire name of the reference kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NodeTemplate => "node_template",
+            Self::SubWorkflow => "sub_workflow",
+            Self::TriggeredWorkflow => "triggered_workflow",
+            Self::TriggerTemplate => "trigger_template",
+        }
+    }
+}
+
+/// A typed reference from a static node to another definition.
+///
+/// References live beside the free-form node `config`, never inside it:
+/// graph conversion expands them into the config keys the engine
+/// handlers read, and every application-layer scan (publish validation,
+/// dependency reporting, deletion protection, version pinning) reads
+/// this list instead of hunting keys in the config blob. A version, when
+/// present, pins the reference to that snapshot of the target
+/// definition; without one the reference follows the live definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NodeReference {
+    NodeTemplate {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    SubWorkflow {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    TriggeredWorkflow {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    TriggerTemplate {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+}
+
+impl NodeReference {
+    /// The kind of definition this reference points at.
+    pub fn kind(&self) -> NodeReferenceKind {
+        match self {
+            Self::NodeTemplate { .. } => NodeReferenceKind::NodeTemplate,
+            Self::SubWorkflow { .. } => NodeReferenceKind::SubWorkflow,
+            Self::TriggeredWorkflow { .. } => NodeReferenceKind::TriggeredWorkflow,
+            Self::TriggerTemplate { .. } => NodeReferenceKind::TriggerTemplate,
+        }
+    }
+
+    /// Identifier of the referenced definition. After pinning this is the
+    /// composite `{id}:v{version}` key the engine registries resolve.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::NodeTemplate { id, .. }
+            | Self::SubWorkflow { id, .. }
+            | Self::TriggeredWorkflow { id, .. }
+            | Self::TriggerTemplate { id, .. } => id,
+        }
+    }
+
+    /// Pinned business version of the referenced definition, when the
+    /// reference carries one.
+    pub fn version(&self) -> Option<&str> {
+        match self {
+            Self::NodeTemplate { version, .. }
+            | Self::SubWorkflow { version, .. }
+            | Self::TriggeredWorkflow { version, .. }
+            | Self::TriggerTemplate { version, .. } => version.as_deref(),
+        }
+    }
+
+    /// The reference as pinned and rewritten by graph resolution: the
+    /// composite key replaces the plain id and the version is consumed.
+    pub fn pinned_to(&self, composite_id: String) -> Self {
+        match self {
+            Self::NodeTemplate { .. } => Self::NodeTemplate {
+                id: composite_id,
+                version: None,
+            },
+            Self::SubWorkflow { .. } => Self::SubWorkflow {
+                id: composite_id,
+                version: None,
+            },
+            Self::TriggeredWorkflow { .. } => Self::TriggeredWorkflow {
+                id: composite_id,
+                version: None,
+            },
+            Self::TriggerTemplate { .. } => Self::TriggerTemplate {
+                id: composite_id,
+                version: None,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BaseStaticNode {
     pub id: super::super::Id,
@@ -202,8 +314,20 @@ pub struct BaseStaticNode {
     pub name: Option<String>,
     pub description: Option<String>,
     pub config: Option<serde_json::Value>,
+    /// Typed references to other definitions this node depends on. Empty
+    /// for the overwhelmingly common node that references nothing; the
+    /// field stays off the wire while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<NodeReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution_config: Option<super::NodeExecutionConfig>,
+}
+
+impl BaseStaticNode {
+    /// The node's typed reference of one kind, when it carries one.
+    pub fn reference(&self, kind: NodeReferenceKind) -> Option<&NodeReference> {
+        self.references.iter().find(|r| r.kind() == kind)
+    }
 }
 
 #[cfg(test)]

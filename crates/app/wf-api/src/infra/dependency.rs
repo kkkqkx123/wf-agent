@@ -122,6 +122,32 @@ fn node_matches(
     id: &str,
 ) -> Vec<(String, String)> {
     let mut hits = Vec::new();
+    // Typed references are stated beside the config, so they match even
+    // on a config-less node.
+    {
+        use wf_types::node::NodeReferenceKind;
+        let reference_field = |field: &str| format!("nodes.{}.references.{}", node.id, field);
+        let mut typed_hit = |want: NodeReferenceKind, field: &'static str| {
+            if node
+                .references
+                .iter()
+                .any(|r| r.kind() == want && r.id() == id)
+            {
+                hits.push((node.id.clone(), reference_field(field)));
+            }
+        };
+        match kind {
+            DependencyKind::SubWorkflow => {
+                typed_hit(NodeReferenceKind::SubWorkflow, "sub_workflow")
+            }
+            DependencyKind::Trigger => {
+                typed_hit(NodeReferenceKind::TriggerTemplate, "trigger_template");
+                typed_hit(NodeReferenceKind::TriggeredWorkflow, "triggered_workflow");
+            }
+            DependencyKind::Node => typed_hit(NodeReferenceKind::NodeTemplate, "node_template"),
+            _ => {}
+        }
+    }
     let Some(config) = node.config.as_ref() else {
         return hits;
     };
@@ -179,27 +205,10 @@ fn node_matches(
                 hits.push((node.id.clone(), node_field("script_name")));
             }
         }
-        DependencyKind::SubWorkflow => {
-            for key in ["subgraph_id", "embed_id"] {
-                if config_string(config, key).as_deref() == Some(id) {
-                    hits.push((node.id.clone(), node_field(key)));
-                }
-            }
-        }
-        DependencyKind::Trigger => {
-            for key in ["trigger_id", "trigger_template_id", "triggered_workflow_id"] {
-                if config_string(config, key).as_deref() == Some(id) {
-                    hits.push((node.id.clone(), node_field(key)));
-                }
-            }
-        }
-        DependencyKind::Node => {
-            for key in ["template_id", "node_template_id"] {
-                if config_string(config, key).as_deref() == Some(id) {
-                    hits.push((node.id.clone(), node_field(key)));
-                }
-            }
-        }
+        // SubWorkflow, Trigger and Node dependencies are stated as typed
+        // references and matched above; the config blob carries no
+        // reference keys of its own anymore.
+        DependencyKind::SubWorkflow | DependencyKind::Trigger | DependencyKind::Node => {}
     }
     hits
 }
@@ -636,6 +645,7 @@ mod tests {
 
     fn workflow_with_profile(id: &str, profile: &str) -> wf_types::WorkflowDefinition {
         wf_types::WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: format!("Workflow {id}"),
             description: None,
@@ -643,6 +653,7 @@ mod tests {
             version: None,
             nodes: vec![
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -651,6 +662,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "llm-1".into(),
                     node_type: wf_types::node::StaticNodeType::Llm,
                     name: Some("llm".into()),
@@ -659,6 +671,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),

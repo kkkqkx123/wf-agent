@@ -27,6 +27,8 @@ async fn agent_hook_trigger_runs_nested_agent_and_writes_back() {
         &registries.trigger_templates,
         "on_agent_hook".to_string(),
         Arc::new(TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "on_agent_hook".to_string(),
             description: Some("run a nested agent on hook".to_string()),
             condition: Some(TriggerCondition {
@@ -138,6 +140,8 @@ async fn nested_agent_uses_anchor_snapshot_and_publishes_conversation_writeback(
         &registries.trigger_templates,
         "on_iteration".to_string(),
         Arc::new(TriggerTemplate {
+            source_id: None,
+            source_version: None,
             name: "on_iteration".to_string(),
             description: Some("run a nested agent on an iteration boundary".to_string()),
             condition: Some(TriggerCondition {

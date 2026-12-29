@@ -437,6 +437,7 @@ pub async fn record_session_with_binding(
         base_context.workspace_binding = Some(binding);
     }
     let record = AgentExecution {
+        definition_version: None,
         id: Id::from(session_id.to_string()),
         definition_id: Id::from(crate::chat::CHAT_SESSION_DEFINITION_ID.to_string()),
         execution_type: wf_types::execution::ExecutionType::Chat,

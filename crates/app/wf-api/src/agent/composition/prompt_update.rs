@@ -29,7 +29,7 @@ use wf_types::UserInteractionStorageMetadata;
 use crate::agent::agent_execution::RunAgentLoopParams;
 use crate::entity::user_interaction::AgentUserInteractionEventRecord;
 use crate::infra::context::{ApiContext, PromptUpdateDeferrals};
-use crate::infra::error::ApiResult;
+use crate::infra::error::{ApiError, ApiResult};
 
 /// Interaction type recorded for prompt update confirmations.
 pub const PROMPT_UPDATE_INTERACTION_TYPE: &str = "prompt_update";
@@ -358,6 +358,17 @@ pub async fn resolve_run_params_at_task_boundary(
     ctx: &ApiContext,
     params: RunAgentLoopParams,
 ) -> ApiResult<RunAgentLoopParams> {
+    // A pinned run resolves its template from the stored snapshot at
+    // this boundary and never participates in prompt-update adoption:
+    // the pin is frozen for the whole loop, so no live-template header
+    // can be adopted mid-conversation.
+    let pinned_version = params
+        .definition_version
+        .clone()
+        .or_else(|| params.config.definition_version.clone());
+    if let Some(version) = pinned_version {
+        return resolve_pinned_run_params(ctx, params, &version).await;
+    }
     let config = ctx.resolved_prompt_update_config();
     let policy = config.resolved_policy();
     let active_before = stable_header_text(&params.input.conversation);
@@ -484,6 +495,55 @@ pub async fn resolve_run_params_at_task_boundary(
             wf_execution_shared::agent_prompt::remove_stable_header(&mut params.input.conversation);
         }
     }
+    Ok(params)
+}
+
+/// Resolve run params for a definition-pinned run.
+///
+/// The pinned snapshot is loaded from storage, composed into the same
+/// template view the live registry would produce (governance fields
+/// from the snapshot's own metadata, never the live entry), and applied
+/// through the shared post-resolution path. Builtin templates have no
+/// stored snapshot and are rejected explicitly instead of silently
+/// falling back to the live template; a missing snapshot fails the run
+/// before execution starts.
+async fn resolve_pinned_run_params(
+    ctx: &ApiContext,
+    mut params: RunAgentLoopParams,
+    version: &str,
+) -> ApiResult<RunAgentLoopParams> {
+    wf_types::version::parse_business_version(version).map_err(ApiError::Validation)?;
+    let agent_id = params.config.agent_id.to_string();
+    if agent_id.is_empty() || agent_id == super::MAIN_AGENT_TEMPLATE_ID {
+        return Err(ApiError::Validation(format!(
+            "agent '{agent_id}' is a builtin template without stored snapshots and cannot be pinned to version '{version}'"
+        )));
+    }
+    let snapshot =
+        crate::template::template_library::get_agent_template_version(ctx, &agent_id, version)
+            .await?;
+    let mut template = crate::template::template_library::library_entry(&ctx.registries, &snapshot);
+    let metadata = snapshot.metadata.as_ref();
+    template.is_public = metadata.and_then(|m| m.is_public);
+    template.is_system = metadata.and_then(|m| m.is_system);
+    template.enabled = metadata.and_then(|m| m.enabled);
+    template.is_published = metadata.and_then(|m| m.published);
+    let env = wf_execution_shared::agent_prompt::PromptEnvironment::new(
+        Some(ctx.registries.as_ref()),
+        Some(ctx.tool_registry.as_ref()),
+        ctx.metrics.as_deref(),
+    )
+    .with_prompt_update_policy(PromptUpdatePolicy::Snapshot);
+    let (config, input) = super::apply_resolved_template(
+        &env,
+        params.config.clone(),
+        params.input.clone(),
+        &template,
+    )?;
+    params.config = config;
+    params.input = input;
+    params.definition_version = Some(version.to_string());
+    params.config.definition_version = Some(version.to_string());
     Ok(params)
 }
 
@@ -682,6 +742,7 @@ mod tests {
 
     fn loop_config(agent_id: &str) -> wf_tools::callback::AgentLoopConfig {
         wf_tools::callback::AgentLoopConfig {
+            definition_version: None,
             file_scope: None,
             agent_id: Id::from(agent_id.to_string()),
             model: "mock".into(),
@@ -923,6 +984,92 @@ mod tests {
         assert_eq!(
             conversation_session_key(std::slice::from_ref(&message), &None),
             "conversation:msg-1"
+        );
+    }
+
+    fn pinned_definition(max_iterations: u32) -> wf_types::agent::AgentDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id": "agent-pin",
+            "name": "Pinned agent",
+            "version": "1.0.0",
+            "config": {"profile_id": "pinned-profile", "max_iterations": max_iterations},
+            "created_at": 1000,
+            "updated_at": 1000,
+        }))
+        .expect("test definition parses")
+    }
+
+    /// A pinned run resolves from the stored snapshot even when the live
+    /// formal definition has moved on, and freezes the version into both
+    /// the params and the loop config.
+    #[tokio::test]
+    async fn pinned_run_resolves_from_snapshot_and_freezes_version() {
+        use wf_storage::adapter::agent::AgentStorageAdapter;
+        use wf_storage::adapter::base::BaseStorageAdapter;
+        let ctx = boundary_ctx(PromptUpdatePolicy::Auto, PromptUpdateConfig::default());
+        let snapshot = pinned_definition(7);
+        ctx.storage.agent.save(&pinned_definition(3)).await.unwrap();
+        ctx.storage
+            .agent
+            .save_version(
+                "agent-pin",
+                "1.0.0",
+                wf_types::SnapshotKind::Release,
+                "manual",
+                &snapshot,
+            )
+            .await
+            .unwrap();
+
+        let mut params = boundary_params();
+        params.config = loop_config("agent-pin");
+        params.definition_version = Some("1.0.0".into());
+        let resolved = resolve_run_params_at_task_boundary(&ctx, params)
+            .await
+            .unwrap();
+        assert_eq!(resolved.config.max_iterations, Some(7));
+        assert_eq!(resolved.definition_version.as_deref(), Some("1.0.0"));
+        assert_eq!(resolved.config.definition_version.as_deref(), Some("1.0.0"));
+        // The active header is untouched: a pinned run never adopts.
+        assert_eq!(resolved.input.conversation[0].text_content(), "old header");
+    }
+
+    #[tokio::test]
+    async fn pinned_run_rejects_missing_snapshot_and_builtin() {
+        let ctx = boundary_ctx(PromptUpdatePolicy::Snapshot, PromptUpdateConfig::default());
+
+        let mut params = boundary_params();
+        params.config = loop_config("agent-pin");
+        params.definition_version = Some("9.9.9".into());
+        let err = resolve_run_params_at_task_boundary(&ctx, params)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ApiError::NotFound { .. }),
+            "missing snapshot must fail before execution: {err:?}"
+        );
+
+        // The builtin main agent has no stored snapshot: pinning it is a
+        // validation error, never a silent fall back to the live view.
+        let mut params = boundary_params();
+        params.definition_version = Some("1.0.0".into());
+        let err = resolve_run_params_at_task_boundary(&ctx, params)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ApiError::Validation(message) if message.contains("cannot be pinned")),
+            "{err:?}"
+        );
+
+        let mut params = boundary_params();
+        params.config = loop_config("agent-pin");
+        params.definition_version = Some("1.0".into());
+        let err = resolve_run_params_at_task_boundary(&ctx, params)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ApiError::Validation(_)),
+            "malformed version must be rejected: {err:?}"
         );
     }
 }

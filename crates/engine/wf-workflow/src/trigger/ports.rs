@@ -16,8 +16,15 @@ use crate::error::WorkflowResult;
 /// Lookup source for trigger templates. Implemented by wf-runtime over the
 /// wf-resource registrar, where the predefined templates are registered.
 pub trait TriggerTemplateRegistry: Send + Sync {
-    /// All enabled trigger templates to match events against.
-    fn templates(&self) -> Vec<TriggerTemplate>;
+    /// All enabled trigger templates to match `event` against.
+    ///
+    /// The event travels with the lookup so implementations serving a
+    /// live execution can substitute version-pinned templates for that
+    /// execution: the listener holds the event during selection, and
+    /// pinning is frozen per execution id at graph resolution, never
+    /// loaded here. Events without an execution id (cold starts) always
+    /// see the live set.
+    fn templates(&self, event: &BaseEvent) -> Vec<TriggerTemplate>;
 }
 
 /// Executes a triggered sub-workflow and returns its final output.

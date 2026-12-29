@@ -56,6 +56,10 @@ pub struct AgentExecutionSummary {
     /// without consulting the live registry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition_id: Option<String>,
+    /// Business version of the definition this run is pinned to, when it
+    /// was started against a snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition_version: Option<String>,
     /// Conversation shape of a chat session, absent for agent runs and for
     /// chat records that have not served a turn yet.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +119,7 @@ pub async fn summaries(
             parent_execution_id,
             rerun_of: record.rerun_of.clone().map(|id| id.to_string()),
             definition_id,
+            definition_version: record.definition_version.clone(),
             directory: record.directory.clone(),
             session_shape: record
                 .context
@@ -270,6 +275,7 @@ async fn live_records(
                 parent_execution_id: entity.parent_execution_id().map(|p| p.to_string()),
                 rerun_of: None,
                 definition_id: Some(entity.definition_id().to_string()),
+                definition_version: entity.definition_version().map(str::to_string),
                 directory: entity.directory(),
                 session_shape: None,
             });

@@ -36,6 +36,12 @@ pub async fn save_trigger_template_version(
             template,
         )
         .await?;
+    crate::definition::draft::opportunistic_prune(
+        ctx,
+        crate::definition::draft::DefinitionKind::Trigger,
+        trigger_id,
+    )
+    .await;
     Ok(())
 }
 
@@ -182,6 +188,7 @@ mod tests {
 
     fn template(id: &str) -> wf_types::TriggerTemplateStorageMetadata {
         wf_types::TriggerTemplateStorageMetadata {
+            revision: 0,
             id: id.into(),
             name: format!("template-{id}"),
             trigger_type: "event".into(),

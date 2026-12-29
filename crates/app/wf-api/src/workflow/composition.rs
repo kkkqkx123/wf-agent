@@ -104,6 +104,7 @@ mod tests {
         checkpoints: Option<bool>,
     ) -> wf_types::workflow::WorkflowDefinition {
         wf_types::workflow::WorkflowDefinition {
+            revision: 0,
             id: "wf-1".into(),
             name: "wf".into(),
             description: None,

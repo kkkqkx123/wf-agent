@@ -11,6 +11,7 @@ use wf_tools::registry::ToolRegistry;
 
 fn base_config() -> AgentLoopConfig {
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: "agent-1".to_string(),
         model: "mock".to_string(),

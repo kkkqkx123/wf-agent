@@ -304,6 +304,8 @@ async fn record_compression_execution(
         return;
     };
     let metadata = wf_types::TriggerExecutionStorageMetadata {
+        template_id: None,
+        template_version: None,
         id: Id::new(),
         trigger_name: super::COMPRESSION_SERVICE_HANDLER_NAME.to_string(),
         trigger_type: "hook_handler".to_string(),

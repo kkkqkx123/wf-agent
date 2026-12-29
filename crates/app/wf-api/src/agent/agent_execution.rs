@@ -77,6 +77,12 @@ pub struct RunAgentLoopParams {
     /// history from this profile to `config.model` once when the two
     /// differ; `None` (single-shot callers) imports history verbatim.
     pub previous_model: Option<String>,
+    /// Business version of the agent definition to pin this run to. The
+    /// task boundary loads that snapshot instead of the live template
+    /// and freezes the version into the run config and execution
+    /// record; `None` follows the live definition. A caller may also
+    /// state the pin on `config.definition_version` directly.
+    pub definition_version: Option<String>,
 }
 
 impl RunAgentLoopParams {
@@ -90,6 +96,7 @@ impl RunAgentLoopParams {
             approval_handler: None,
             directory: None,
             previous_model: None,
+            definition_version: None,
         }
     }
 }
@@ -102,6 +109,7 @@ impl std::fmt::Debug for RunAgentLoopParams {
             .field("agent_loop_id", &self.agent_loop_id)
             .field("approval_options", &self.approval_options.is_some())
             .field("approval_handler", &self.approval_handler.is_some())
+            .field("definition_version", &self.definition_version)
             .finish()
     }
 }

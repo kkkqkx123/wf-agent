@@ -58,6 +58,7 @@ fn gateway_with(mock: Arc<MockLlmClient>) -> Arc<LlmGateway> {
 
 fn config(max_iterations: u32) -> AgentLoopConfig {
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: "agent1".to_string(),
         model: "mock".to_string(),

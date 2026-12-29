@@ -13,6 +13,7 @@ pub fn goal_review_executor() -> AgentTemplate {
         name: "Goal Review Executor".into(),
         description: "Executor agent for goal-driven review loop with full file toolset".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: GOAL_REVIEW_EXECUTOR_TEMPLATE_ID.into(),
             name: "Goal Review Executor".into(),
             description: Some("Executor agent for goal-driven review loop".into()),
@@ -83,6 +84,7 @@ pub fn goal_review_reviewer() -> AgentTemplate {
         name: "Goal Review Reviewer".into(),
         description: "Reviewer agent for goal-driven review loop with read-only toolset".into(),
         definition: AgentDefinition {
+            revision: 0,
             id: GOAL_REVIEW_REVIEWER_TEMPLATE_ID.into(),
             name: "Goal Review Reviewer".into(),
             description: Some("Reviewer agent for goal-driven review loop".into()),

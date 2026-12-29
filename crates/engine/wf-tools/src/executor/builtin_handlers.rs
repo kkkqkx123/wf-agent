@@ -149,6 +149,7 @@ impl BuiltinToolHandler for CallAgentHandler {
         };
 
         let config = AgentLoopConfig {
+            definition_version: None,
             agent_id: params.agent_id,
             model: params.agent_profile_id,
             generation: None,

@@ -172,6 +172,7 @@ mod tests {
         metadata: Option<WorkflowMetadata>,
     ) -> WorkflowDefinition {
         WorkflowDefinition {
+            revision: 0,
             id: id.into(),
             name: name.into(),
             description: description.map(String::from),
@@ -179,6 +180,7 @@ mod tests {
             version: Some("1.0.0".into()),
             nodes: vec![
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "start".into(),
                     node_type: wf_types::node::StaticNodeType::Start,
                     name: Some("start".into()),
@@ -187,6 +189,7 @@ mod tests {
                     execution_config: None,
                 },
                 wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
                     id: "end".into(),
                     node_type: wf_types::node::StaticNodeType::End,
                     name: Some("end".into()),

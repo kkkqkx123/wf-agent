@@ -283,6 +283,7 @@ impl AgentLoopHandler {
         );
 
         let loop_config = AgentLoopConfig {
+            definition_version: None,
             file_scope: ctx.file_scope.as_ref().map(|s| {
                 wf_types::config::file_scope::ExecutionFileScope {
                     conflict_mode_overrides: None,

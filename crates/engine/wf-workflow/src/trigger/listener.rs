@@ -33,6 +33,18 @@ use crate::trigger::matcher::{candidates, is_cold_start, match_key};
 use crate::trigger::ports::{TriggerActionRunner, TriggerTemplateRegistry};
 use crate::trigger::subscription::{subscribed_types, EventFanIn};
 
+/// One-line identity of a firing template for logs: its source
+/// definition id and business version when it was built from one, so a
+/// pinned firing is distinguishable from a live one.
+fn template_identity(template: &TriggerTemplate) -> String {
+    match (&template.source_id, &template.source_version) {
+        (Some(id), Some(version)) => format!("{id}@v{version}"),
+        (Some(id), None) => id.to_string(),
+        (None, Some(version)) => format!("v{version}"),
+        (None, None) => "builtin".to_string(),
+    }
+}
+
 /// A matched trigger template and its source event, ready for dispatch.
 struct TriggerMatch {
     template: TriggerTemplate,
@@ -84,7 +96,20 @@ impl TriggerEventListener {
         runner: Arc<dyn TriggerActionRunner>,
         shutdown: CancellationToken,
     ) -> Self {
-        let interested_types = subscribed_types(&registry.templates());
+        // Subscription discovery is execution-less by construction: it
+        // only needs the live template set's event types, and a pinned
+        // template subscribes to the same types as its live source.
+        let cold_event = BaseEvent {
+            id: wf_types::Id::new(),
+            r#type: EventType::NodeCustomEvent,
+            timestamp: 0,
+            workflow_id: None,
+            execution_id: None,
+            agent_loop_id: None,
+            event_name: None,
+            metadata: None,
+        };
+        let interested_types = subscribed_types(&registry.templates(&cold_event));
         Self {
             bus,
             registry,
@@ -205,7 +230,7 @@ impl TriggerEventListener {
     /// Run the pipeline for one event: candidate matching, scope
     /// arbitration, then mapping the winners to dispatchable matches.
     fn select_templates(&self, event: &BaseEvent) -> Vec<TriggerMatch> {
-        let templates = self.registry.templates();
+        let templates = self.registry.templates(event);
         let winners = arbitrate(&candidates(&templates, event), event, &self.runtime_limits);
         if winners.is_empty() {
             self.log_no_match(&templates, event);
@@ -341,11 +366,20 @@ impl TriggerEventListener {
             tokio::select! {
                 outcome = run => {
                     if let Err(e) = outcome {
-                        warn!("Trigger '{}' failed: {}", template.name, e);
+                        warn!(
+                            "Trigger '{}' ({}) failed: {}",
+                            template.name,
+                            template_identity(&template),
+                            e
+                        );
                     }
                 }
                 _ = shutdown.cancelled() => {
-                    debug!("Trigger '{}' aborted at shutdown", template.name);
+                    debug!(
+                        "Trigger '{}' ({}) aborted at shutdown",
+                        template.name,
+                        template_identity(&template)
+                    );
                 }
             }
             listener.governor.release(&key);
@@ -438,7 +472,7 @@ mod tests {
     struct StaticRegistry(Vec<TriggerTemplate>);
 
     impl TriggerTemplateRegistry for StaticRegistry {
-        fn templates(&self) -> Vec<TriggerTemplate> {
+        fn templates(&self, _event: &BaseEvent) -> Vec<TriggerTemplate> {
             self.0.clone()
         }
     }

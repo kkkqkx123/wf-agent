@@ -47,6 +47,7 @@ async fn runs_agent_loop_to_completion() {
         &ctx,
         RunAgentLoopParams::new(
             AgentLoopConfig {
+                definition_version: None,
                 file_scope: None,
                 agent_id: wf_types::Id::from("agent-1".to_string()),
                 model: "mock".to_string(),
@@ -136,6 +137,7 @@ async fn persisted_agent_execution_readable_after_restart() {
         &ctx1,
         RunAgentLoopParams::new(
             AgentLoopConfig {
+                definition_version: None,
                 file_scope: None,
                 agent_id: wf_types::Id::from("agent-persist".to_string()),
                 model: "mock".to_string(),
@@ -204,6 +206,7 @@ async fn streams_agent_loop_events() {
         ctx.clone(),
         RunAgentLoopParams::new(
             AgentLoopConfig {
+                definition_version: None,
                 file_scope: None,
                 agent_id: wf_types::Id::from("agent-2".to_string()),
                 model: "mock".to_string(),
@@ -292,6 +295,7 @@ async fn pause_resume_cancel_control_handles() {
 
 fn resume_config() -> AgentLoopConfig {
     AgentLoopConfig {
+        definition_version: None,
         file_scope: None,
         agent_id: wf_types::Id::from("agent-resume".to_string()),
         model: "mock".to_string(),

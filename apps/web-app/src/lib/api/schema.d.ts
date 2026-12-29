@@ -313,6 +313,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-definitions/{id}/versions/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune agent definition snapshots under a retention policy.
+         *     Protected snapshots (current formal version, pinned execution
+         *     records, newest of each kind) always survive; the response lists
+         *     exactly the labels that were deleted.
+         */
+        post: operations["post_agent_definitions_id_versions_prune"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-definitions/{id}/versions/{version}": {
         parameters: {
             query?: never;
@@ -9411,6 +9433,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/templates/node/{id}/versions/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune node template snapshots under a retention policy. Protected
+         *     snapshots (current formal version, pinned references, newest of
+         *     each kind) always survive; the response lists exactly the labels
+         *     that were deleted.
+         */
+        post: operations["post_templates_node_id_versions_prune"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/templates/node/{id}/versions/{version}": {
         parameters: {
             query?: never;
@@ -9750,6 +9794,28 @@ export interface paths {
          *     requested level, and saves the updated template.
          */
         post: operations["post_templates_trigger_id_versions_increment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/trigger/{id}/versions/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune trigger template snapshots under a retention policy.
+         *     Protected snapshots (current formal version, pinned references,
+         *     newest of each kind) always survive; the response lists exactly
+         *     the labels that were deleted.
+         */
+        post: operations["post_templates_trigger_id_versions_prune"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11188,6 +11254,28 @@ export interface paths {
          *     preserving the pre-update definition as a named version.
          */
         post: operations["handle_increment_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workflows/{id}/versions/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune workflow snapshots under a retention policy. Protected
+         *     snapshots (current formal version, pinned references, newest of
+         *     each kind) always survive; the response lists exactly the labels
+         *     that were deleted.
+         */
+        post: operations["post_workflows_id_versions_prune"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16306,6 +16394,13 @@ export interface components {
              */
             context_schema?: unknown[] | null;
             conversation?: unknown[] | null;
+            /**
+             * @description Business version of the agent definition to pin this run to. The
+             *     task boundary loads that snapshot instead of the live template;
+             *     absent follows the live definition. Builtin templates cannot be
+             *     pinned and are rejected with a validation error.
+             */
+            definition_version?: string | null;
             discoverable_tool_names?: string[] | null;
             enable_general_tool?: boolean | null;
             enable_token_tracking?: boolean | null;
@@ -16428,6 +16523,28 @@ export interface components {
         };
         ShellsView: {
             shells: string[];
+        };
+        /**
+         * @description Retention policy for snapshot pruning of one definition.
+         *
+         *     Every field is optional and defaults conservatively: release
+         *     snapshots are unlimited unless a keep count is stated, automatic
+         *     snapshots keep the newest 50 unless stated otherwise, and the
+         *     automatic age cap is off unless stated. Protected snapshots (the
+         *     current formal version, pinned references, the newest of each
+         *     kind) survive every policy.
+         */
+        SnapshotPrunePolicy: {
+            /** @description Automatic snapshots to keep (newest first); absent means 50. */
+            automatic_keep?: number | null;
+            /**
+             * Format: int64
+             * @description Maximum automatic snapshot age in milliseconds; absent means no
+             *     age limit.
+             */
+            automatic_max_age_ms?: number | null;
+            /** @description Release snapshots to keep (newest first); absent means unlimited. */
+            release_keep?: number | null;
         };
         /**
          * @description Wire view of one starter. The domain type stays out of the OpenAPI
@@ -18732,6 +18849,85 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_agent_definitions_id_versions_prune: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotPrunePolicy"];
+            };
+        };
+        responses: {
+            /** @description Deleted snapshot labels */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many requests: rate limit exceeded (see Retry-After) */
             429: {
@@ -64965,6 +65161,85 @@ export interface operations {
             };
         };
     };
+    post_templates_node_id_versions_prune: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotPrunePolicy"];
+            };
+        };
+        responses: {
+            /** @description Deleted snapshot labels */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_templates_node_id_versions_version: {
         parameters: {
             query?: never;
@@ -67080,6 +67355,85 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_templates_trigger_id_versions_prune: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotPrunePolicy"];
+            };
+        };
+        responses: {
+            /** @description Deleted snapshot labels */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many requests: rate limit exceeded (see Retry-After) */
             429: {
@@ -75050,6 +75404,85 @@ export interface operations {
         };
         responses: {
             /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_workflows_id_versions_prune: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotPrunePolicy"];
+            };
+        };
+        responses: {
+            /** @description Deleted snapshot labels */
             200: {
                 headers: {
                     [name: string]: unknown;

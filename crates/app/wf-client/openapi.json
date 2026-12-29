@@ -1755,6 +1755,87 @@
         ]
       }
     },
+    "/api/v1/agent-definitions/{id}/versions/prune": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Prune agent definition snapshots under a retention policy.\nProtected snapshots (current formal version, pinned execution\nrecords, newest of each kind) always survive; the response lists\nexactly the labels that were deleted.",
+        "operationId": "post_agent_definitions_id_versions_prune",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotPrunePolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted snapshot labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/agent-definitions/{id}/versions/{version}": {
       "get": {
         "tags": [
@@ -46561,6 +46642,87 @@
         ]
       }
     },
+    "/api/v1/templates/node/{id}/versions/prune": {
+      "post": {
+        "tags": [
+          "template"
+        ],
+        "summary": "Prune node template snapshots under a retention policy. Protected\nsnapshots (current formal version, pinned references, newest of\neach kind) always survive; the response lists exactly the labels\nthat were deleted.",
+        "operationId": "post_templates_node_id_versions_prune",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotPrunePolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted snapshot labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/templates/node/{id}/versions/{version}": {
       "get": {
         "tags": [
@@ -48634,6 +48796,87 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/templates/trigger/{id}/versions/prune": {
+      "post": {
+        "tags": [
+          "template"
+        ],
+        "summary": "Prune trigger template snapshots under a retention policy.\nProtected snapshots (current formal version, pinned references,\nnewest of each kind) always survive; the response lists exactly\nthe labels that were deleted.",
+        "operationId": "post_templates_trigger_id_versions_prune",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotPrunePolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted snapshot labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
           },
           "429": {
             "description": "Too many requests: rate limit exceeded (see Retry-After)"
@@ -56650,6 +56893,87 @@
         "responses": {
           "200": {
             "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workflows/{id}/versions/prune": {
+      "post": {
+        "tags": [
+          "workflow"
+        ],
+        "summary": "Prune workflow snapshots under a retention policy. Protected\nsnapshots (current formal version, pinned references, newest of\neach kind) always survive; the response lists exactly the labels\nthat were deleted.",
+        "operationId": "post_workflows_id_versions_prune",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotPrunePolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted snapshot labels",
             "content": {
               "application/json": {
                 "schema": {
@@ -73604,6 +73928,13 @@
             ],
             "items": {}
           },
+          "definition_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Business version of the agent definition to pin this run to. The\ntask boundary loads that snapshot instead of the live template;\nabsent follows the live definition. Builtin templates cannot be\npinned and are rejected with a validation error."
+          },
           "discoverable_tool_names": {
             "type": [
               "array",
@@ -73963,6 +74294,36 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "SnapshotPrunePolicy": {
+        "type": "object",
+        "description": "Retention policy for snapshot pruning of one definition.\n\nEvery field is optional and defaults conservatively: release\nsnapshots are unlimited unless a keep count is stated, automatic\nsnapshots keep the newest 50 unless stated otherwise, and the\nautomatic age cap is off unless stated. Protected snapshots (the\ncurrent formal version, pinned references, the newest of each\nkind) survive every policy.",
+        "properties": {
+          "automatic_keep": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Automatic snapshots to keep (newest first); absent means 50.",
+            "minimum": 0
+          },
+          "automatic_max_age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Maximum automatic snapshot age in milliseconds; absent means no\nage limit."
+          },
+          "release_keep": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Release snapshots to keep (newest first); absent means unlimited.",
+            "minimum": 0
           }
         }
       },

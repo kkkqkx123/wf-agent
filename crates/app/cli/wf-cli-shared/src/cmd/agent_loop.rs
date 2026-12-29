@@ -60,6 +60,7 @@ async fn dispatch(
         None => serde_json::Map::new(),
     };
     let params = TurnParams {
+        definition_version: None,
         agent: agent.clone(),
         profile_id: model.clone(),
         generation: None,

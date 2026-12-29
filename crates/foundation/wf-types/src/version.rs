@@ -1,0 +1,124 @@
+//! Business versioning shared by every definition kind.
+//!
+//! The version field of a definition is a strict MAJOR.MINOR.PATCH label
+//! used only as a business tag; it never affects checkpoint format or
+//! storage schema versions. Anything that is not exactly three numeric
+//! segments is rejected instead of coerced, so malformed input can never
+//! slip through as a different version.
+
+use serde::{Deserialize, Serialize};
+
+/// Semantic version increment strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionStrategy {
+    Patch,
+    Minor,
+    Major,
+}
+
+/// Parse a strict MAJOR.MINOR.PATCH business version.
+pub fn parse_business_version(version: &str) -> Result<(u32, u32, u32), String> {
+    let parts: Vec<&str> = version.split('.').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "invalid business version: '{version}', expected MAJOR.MINOR.PATCH"
+        ));
+    }
+    let mut numbers = [0u32; 3];
+    for (index, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            return Err(format!(
+                "invalid business version: '{version}', expected MAJOR.MINOR.PATCH"
+            ));
+        }
+        numbers[index] = part.parse::<u32>().map_err(|_| {
+            format!("invalid business version: '{version}', expected MAJOR.MINOR.PATCH")
+        })?;
+    }
+    Ok((numbers[0], numbers[1], numbers[2]))
+}
+
+/// Validate an optional business version: absent is always valid, present
+/// must parse strictly.
+pub fn validate_business_version(version: Option<&str>) -> Result<(), String> {
+    match version {
+        None => Ok(()),
+        Some(value) => parse_business_version(value).map(|_| ()),
+    }
+}
+
+/// Auto-increment a strict semver string by the given strategy.
+pub fn auto_increment_version(
+    current_version: &str,
+    strategy: VersionStrategy,
+) -> Result<String, String> {
+    let (major, minor, patch) = parse_business_version(current_version)?;
+    let bump = |value: u32| -> Result<u32, String> {
+        value.checked_add(1).ok_or_else(|| {
+            format!("business version '{current_version}' cannot be incremented further")
+        })
+    };
+    let (major, minor, patch) = match strategy {
+        VersionStrategy::Major => (bump(major)?, 0, 0),
+        VersionStrategy::Minor => (major, bump(minor)?, 0),
+        VersionStrategy::Patch => (major, minor, bump(patch)?),
+    };
+    Ok(format!("{major}.{minor}.{patch}"))
+}
+
+/// One saved snapshot of a formal definition, described without loading its
+/// full content. The label is the snapshot identity callers pass back to
+/// the single-version read, rollback and delete operations.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VersionSummary {
+    /// Snapshot label: a business version for release snapshots, or a
+    /// system label (for example a pre-update preservation stamp) for
+    /// automatically saved prior states.
+    pub label: String,
+    /// Snapshot creation time in milliseconds since the Unix epoch, as
+    /// recorded by the storage layer when the snapshot was written.
+    pub snapshot_created_at: i64,
+    /// SHA-256 hex digest of the stored snapshot bytes.
+    pub content_hash: Option<String>,
+    /// Definition name at snapshot time.
+    pub name: String,
+    /// Definition author at snapshot time, when the kind carries one.
+    pub author: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_parse_accepts_three_numeric_segments() {
+        assert_eq!(parse_business_version("1.2.3"), Ok((1, 2, 3)));
+        assert_eq!(parse_business_version("0.0.0"), Ok((0, 0, 0)));
+    }
+
+    #[test]
+    fn strict_parse_rejects_coercible_shapes() {
+        for bad in ["", "v2", "1.2", "1.2.3.4", "1..3", "1.2.x", "-1.0.0", "1.2.3 "] {
+            assert!(parse_business_version(bad).is_err(), "{bad:?}");
+        }
+        assert!(validate_business_version(None).is_ok());
+        assert!(validate_business_version(Some("not-a-version")).is_err());
+    }
+
+    #[test]
+    fn increment_resets_lower_segments() {
+        assert_eq!(
+            auto_increment_version("1.2.3", VersionStrategy::Patch).unwrap(),
+            "1.2.4"
+        );
+        assert_eq!(
+            auto_increment_version("1.2.3", VersionStrategy::Minor).unwrap(),
+            "1.3.0"
+        );
+        assert_eq!(
+            auto_increment_version("1.2.3", VersionStrategy::Major).unwrap(),
+            "2.0.0"
+        );
+        assert!(auto_increment_version("4294967295.0.0", VersionStrategy::Major).is_err());
+    }
+}

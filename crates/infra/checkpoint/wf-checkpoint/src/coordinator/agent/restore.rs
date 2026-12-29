@@ -7,12 +7,12 @@ use checkpoint_state::state::{AgentCheckpoint, AgentCheckpointStateManager};
 use std::sync::Arc;
 
 impl AgentCheckpointCoordinator {
-    /// Load the checkpoint blob and bring it to the current format version.
-    pub(super) async fn load_migrated(
+    /// Load the checkpoint blob after checking its format version.
+    pub(super) async fn load_version_checked(
         &self,
         checkpoint_id: &str,
     ) -> Result<AgentCheckpoint, CheckpointError> {
-        crate::coordinator::migration::load_migrated(
+        crate::coordinator::migration::load_version_checked(
             &self.state_manager,
             &self.version_manager,
             checkpoint_id,

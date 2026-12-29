@@ -66,9 +66,7 @@ pub trait TriggerTemplateStorageAdapter:
     fn list_versions<'a>(
         &'a self,
         trigger_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<wf_types::TriggerTemplateStorageMetadata>, StorageError>>
-           + Send
-           + 'a;
+    ) -> impl Future<Output = Result<Vec<wf_types::VersionSummary>, StorageError>> + Send + 'a;
 
     fn load_version<'a>(
         &'a self,

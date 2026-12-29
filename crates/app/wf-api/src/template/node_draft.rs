@@ -89,6 +89,8 @@ mod tests {
             name: format!("Draft {id}"),
             node_type: "llm".into(),
             description: None,
+            version: None,
+            default_config: None,
             derived_from: None,
             created_at: wf_common::now(),
             updated_at: wf_common::now(),

@@ -80,31 +80,29 @@ export function registerWorkflows(router: MockRouter): void {
 					: workflowDetail;
 		return camelToSnakeDeep(detail.graph);
 	});
-	router.on('GET', '/api/v1/workflows/{id}/versions', () => {
-		return camelToSnakeDeep([
-			{
-				version: 12,
-				created_at: '',
-				author: 'platform',
-				note: 'Nightly build bump',
-				current: true,
-			},
-			{
-				version: 11,
-				created_at: '',
-				author: 'platform',
-				note: 'Reorganise test matrix',
-				current: false,
-			},
-			{
-				version: 10,
-				created_at: '',
-				author: 'sre',
-				note: 'Tighten sandbox defaults',
-				current: false,
-			},
-		]);
-	});
+	router.on('GET', '/api/v1/workflows/{id}/versions', () => [
+		{
+			label: '1.2.0',
+			snapshot_created_at: FIXTURE_EPOCH,
+			content_hash: null,
+			name: 'Nightly build bump',
+			author: 'platform',
+		},
+		{
+			label: '1.1.0',
+			snapshot_created_at: FIXTURE_EPOCH - 86_400_000,
+			content_hash: null,
+			name: 'Reorganise test matrix',
+			author: 'platform',
+		},
+		{
+			label: '1.0.0',
+			snapshot_created_at: FIXTURE_EPOCH - 2 * 86_400_000,
+			content_hash: null,
+			name: 'Tighten sandbox defaults',
+			author: 'sre',
+		},
+	]);
 	router.on('GET', '/api/v1/workflows/{id}/graph/nodes', () => {
 		return camelToSnakeDeep(
 			workflowDetail.graph.nodes.map((node) => ({
@@ -198,7 +196,7 @@ export function registerWorkflows(router: MockRouter): void {
 			category: typeof definition.category === 'string' ? definition.category : '',
 			tags: Array.isArray(definition.tags) ? (definition.tags as string[]) : [],
 			author: typeof definition.author === 'string' ? definition.author : 'preview',
-			version: 1,
+			version: '1.0.0',
 			status: 'active',
 			nodeCount: Array.isArray(definition.nodes) ? definition.nodes.length : 0,
 			edgeCount: Array.isArray(definition.edges) ? definition.edges.length : 0,

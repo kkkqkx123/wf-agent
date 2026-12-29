@@ -34,6 +34,62 @@ use crate::domain::store::{QueryFilter, Store, StoreExt};
 use crate::error::StorageError;
 use crate::store::entity_store::EntityStore;
 
+/// Build one version summary from a stored snapshot row. The label comes
+/// from the row metadata written at save time; the composite id is the
+/// fallback identity when metadata lacks it.
+fn version_summary(prefix: &str, id: &str, metadata: &Value) -> wf_types::VersionSummary {
+    let label = metadata
+        .get("version")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| id.strip_prefix(prefix).unwrap_or(id).to_string());
+    wf_types::VersionSummary {
+        label,
+        snapshot_created_at: metadata
+            .get("snapshotCreatedAt")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        content_hash: metadata
+            .get("contentHash")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        name: metadata
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        author: metadata
+            .get("author")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+/// Order summaries newest first, with the label as a deterministic
+/// tiebreak for snapshots written in the same millisecond.
+fn sort_version_summaries(summaries: &mut [wf_types::VersionSummary]) {
+    summaries.sort_by(|a, b| {
+        b.snapshot_created_at
+            .cmp(&a.snapshot_created_at)
+            .then_with(|| b.label.cmp(&a.label))
+    });
+}
+
+/// Snapshots are immutable: refuse to store over an existing composite
+/// identity instead of silently replacing the saved content.
+async fn ensure_snapshot_absent<S: Store>(
+    store: &S,
+    composite_id: &str,
+) -> Result<(), StorageError> {
+    if store.exists(composite_id).await? {
+        return Err(StorageError::AlreadyExists {
+            id: composite_id.to_string(),
+        });
+    }
+    Ok(())
+}
+
 // ─── WorkflowStorageAdapter ───
 
 impl<S: Store + StoreExt> WorkflowStorageAdapter for WorkflowStorage<S> {
@@ -61,6 +117,7 @@ impl<S: Store + StoreExt> WorkflowStorageAdapter for WorkflowStorage<S> {
         template: &wf_types::WorkflowDefinition,
     ) -> Result<(), StorageError> {
         let composite_id = format!("{}:v{}", workflow_id, version);
+        ensure_snapshot_absent(self.store(), &composite_id).await?;
         let data = serde_json::to_vec(template)?;
         let metadata = serde_json::json!({
             "entityType": <wf_types::WorkflowDefinition as crate::domain::Entity>::entity_type(),
@@ -68,6 +125,9 @@ impl<S: Store + StoreExt> WorkflowStorageAdapter for WorkflowStorage<S> {
             "version": version,
             "compressed": false,
             "name": template.name,
+            "author": template.metadata.as_ref().and_then(|m| m.author.clone()).unwrap_or_default(),
+            "snapshotCreatedAt": chrono::Utc::now().timestamp_millis(),
+            "contentHash": crate::util::hash::compute_hash(&data),
         });
         self.store().save(&composite_id, &data, &metadata).await
     }
@@ -75,10 +135,16 @@ impl<S: Store + StoreExt> WorkflowStorageAdapter for WorkflowStorage<S> {
     async fn list_versions(
         &self,
         workflow_id: &str,
-    ) -> Result<Vec<wf_types::WorkflowDefinition>, StorageError> {
+    ) -> Result<Vec<wf_types::VersionSummary>, StorageError> {
         let prefix = format!("{}:v", workflow_id);
         let filter = QueryFilter::new().with_id_prefix(&prefix);
-        self.entity_store.list(Some(&filter)).await
+        let rows = self.store().list(Some(&filter)).await?;
+        let mut summaries: Vec<wf_types::VersionSummary> = rows
+            .iter()
+            .map(|(id, metadata)| version_summary(&prefix, id, metadata))
+            .collect();
+        sort_version_summaries(&mut summaries);
+        Ok(summaries)
     }
 
     async fn load_version(
@@ -108,6 +174,7 @@ impl<S: Store + StoreExt> AgentStorageAdapter for AgentStorage<S> {
         definition: &wf_types::agent::AgentDefinition,
     ) -> Result<(), StorageError> {
         let composite_id = format!("{}:v{}", agent_id, version);
+        ensure_snapshot_absent(self.store(), &composite_id).await?;
         let data = serde_json::to_vec(definition)?;
         let metadata = serde_json::json!({
             "entityType": "agent_definition",
@@ -115,6 +182,9 @@ impl<S: Store + StoreExt> AgentStorageAdapter for AgentStorage<S> {
             "version": version,
             "compressed": false,
             "name": definition.name,
+            "author": definition.metadata.as_ref().and_then(|m| m.author.clone()).unwrap_or_default(),
+            "snapshotCreatedAt": chrono::Utc::now().timestamp_millis(),
+            "contentHash": crate::util::hash::compute_hash(&data),
         });
         self.store().save(&composite_id, &data, &metadata).await
     }
@@ -122,10 +192,16 @@ impl<S: Store + StoreExt> AgentStorageAdapter for AgentStorage<S> {
     async fn list_versions(
         &self,
         agent_id: &str,
-    ) -> Result<Vec<wf_types::agent::AgentDefinition>, StorageError> {
+    ) -> Result<Vec<wf_types::VersionSummary>, StorageError> {
         let prefix = format!("{}:v", agent_id);
         let filter = QueryFilter::new().with_id_prefix(&prefix);
-        self.entity_store.list(Some(&filter)).await
+        let rows = self.store().list(Some(&filter)).await?;
+        let mut summaries: Vec<wf_types::VersionSummary> = rows
+            .iter()
+            .map(|(id, metadata)| version_summary(&prefix, id, metadata))
+            .collect();
+        sort_version_summaries(&mut summaries);
+        Ok(summaries)
     }
 
     async fn load_version(
@@ -433,6 +509,7 @@ impl<S: Store + StoreExt> NodeTemplateStorageAdapter for NodeTemplateStorage<S> 
         template: &wf_types::NodeTemplateStorageMetadata,
     ) -> Result<(), StorageError> {
         let composite_id = format!("{}:v{}", node_id, version);
+        ensure_snapshot_absent(self.store(), &composite_id).await?;
         let data = serde_json::to_vec(template)?;
         let metadata = serde_json::json!({
             "entityType": <wf_types::NodeTemplateStorageMetadata as crate::domain::Entity>::entity_type(),
@@ -440,6 +517,8 @@ impl<S: Store + StoreExt> NodeTemplateStorageAdapter for NodeTemplateStorage<S> 
             "version": version,
             "compressed": false,
             "name": template.name,
+            "snapshotCreatedAt": chrono::Utc::now().timestamp_millis(),
+            "contentHash": crate::util::hash::compute_hash(&data),
         });
         self.store().save(&composite_id, &data, &metadata).await
     }
@@ -447,10 +526,16 @@ impl<S: Store + StoreExt> NodeTemplateStorageAdapter for NodeTemplateStorage<S> 
     async fn list_versions(
         &self,
         node_id: &str,
-    ) -> Result<Vec<wf_types::NodeTemplateStorageMetadata>, StorageError> {
+    ) -> Result<Vec<wf_types::VersionSummary>, StorageError> {
         let prefix = format!("{}:v", node_id);
         let filter = QueryFilter::new().with_id_prefix(&prefix);
-        self.entity_store.list(Some(&filter)).await
+        let rows = self.store().list(Some(&filter)).await?;
+        let mut summaries: Vec<wf_types::VersionSummary> = rows
+            .iter()
+            .map(|(id, metadata)| version_summary(&prefix, id, metadata))
+            .collect();
+        sort_version_summaries(&mut summaries);
+        Ok(summaries)
     }
 
     async fn load_version(
@@ -757,6 +842,7 @@ impl<S: Store + StoreExt> TriggerTemplateStorageAdapter for TriggerTemplateStora
         template: &wf_types::TriggerTemplateStorageMetadata,
     ) -> Result<(), StorageError> {
         let composite_id = format!("{}:v{}", trigger_id, version);
+        ensure_snapshot_absent(self.store(), &composite_id).await?;
         let data = serde_json::to_vec(template)?;
         let metadata = serde_json::json!({
             "entityType": <wf_types::TriggerTemplateStorageMetadata as crate::domain::Entity>::entity_type(),
@@ -764,6 +850,8 @@ impl<S: Store + StoreExt> TriggerTemplateStorageAdapter for TriggerTemplateStora
             "version": version,
             "compressed": false,
             "name": template.name,
+            "snapshotCreatedAt": chrono::Utc::now().timestamp_millis(),
+            "contentHash": crate::util::hash::compute_hash(&data),
         });
         self.store().save(&composite_id, &data, &metadata).await
     }
@@ -771,10 +859,16 @@ impl<S: Store + StoreExt> TriggerTemplateStorageAdapter for TriggerTemplateStora
     async fn list_versions(
         &self,
         trigger_id: &str,
-    ) -> Result<Vec<wf_types::TriggerTemplateStorageMetadata>, StorageError> {
+    ) -> Result<Vec<wf_types::VersionSummary>, StorageError> {
         let prefix = format!("{}:v", trigger_id);
         let filter = QueryFilter::new().with_id_prefix(&prefix);
-        self.entity_store.list(Some(&filter)).await
+        let rows = self.store().list(Some(&filter)).await?;
+        let mut summaries: Vec<wf_types::VersionSummary> = rows
+            .iter()
+            .map(|(id, metadata)| version_summary(&prefix, id, metadata))
+            .collect();
+        sort_version_summaries(&mut summaries);
+        Ok(summaries)
     }
 
     async fn load_version(

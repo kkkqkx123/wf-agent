@@ -620,7 +620,8 @@ impl Runtime {
                         name: template.name,
                         description: template.description.unwrap_or_default(),
                         node_type: template.node_type,
-                        default_config: None,
+                        default_config: template.default_config,
+                        version: template.version,
                     };
                     if let Err(e) = registries
                         .node_templates

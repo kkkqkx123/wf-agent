@@ -1,16 +1,30 @@
-//! Node template version management: save, load, list versions.
+//! Node template version management: manual release snapshots, single
+//! version reads and listings. Automatic preservation of a prior formal
+//! state lives in the shared definition lifecycle, not here.
 
 use wf_storage::adapter::node_template::NodeTemplateStorageAdapter;
 
 use crate::ApiContext;
 
-/// Persist a version snapshot of the formal node template in place.
+/// Save a manual release snapshot of a node template.
+///
+/// The label must be a strict business version equal to the template's
+/// own version, and the template must pass the formal-save gate.
+/// Snapshots are immutable, so an existing label is a conflict.
 pub async fn save_node_template_version(
     ctx: &ApiContext,
     node_id: &str,
     version: &str,
     template: &wf_types::NodeTemplateStorageMetadata,
 ) -> crate::ApiResult<()> {
+    wf_types::version::parse_business_version(version).map_err(crate::ApiError::Validation)?;
+    if template.version.as_deref() != Some(version) {
+        return Err(crate::ApiError::Validation(format!(
+            "version label '{version}' must equal the node template version '{}'",
+            template.version.as_deref().unwrap_or("<none>")
+        )));
+    }
+    crate::template::node_template::validate_template_full(template)?;
     ctx.storage
         .node_template
         .save_version(node_id, version, template)
@@ -38,7 +52,7 @@ pub async fn get_node_template_version(
 pub async fn list_node_template_versions(
     ctx: &ApiContext,
     node_id: &str,
-) -> crate::ApiResult<Vec<wf_types::NodeTemplateStorageMetadata>> {
+) -> crate::ApiResult<Vec<wf_types::VersionSummary>> {
     ctx.storage
         .node_template
         .list_versions(node_id)
@@ -53,18 +67,14 @@ pub async fn rollback_node_template(
     version: &str,
 ) -> crate::ApiResult<()> {
     let template = get_node_template_version(ctx, node_id, version).await?;
-
-    if let Ok(current) =
-        crate::template::node_template::get_node_template(&ctx.storage, node_id).await
-    {
-        let base = format!("pre-rollback-{}", version);
-        let label = match get_node_template_version(ctx, node_id, &base).await {
-            Err(crate::ApiError::NotFound { .. }) => base,
-            Ok(_) => format!("{}-{}", base, wf_common::now()),
-            Err(other) => return Err(other),
-        };
-        save_node_template_version(ctx, node_id, &label, &current).await?;
-    }
+    let fallback = format!("pre-rollback-{version}");
+    crate::definition::draft::preserve_formal_snapshot(
+        ctx,
+        crate::definition::draft::DefinitionKind::Node,
+        node_id,
+        &fallback,
+    )
+    .await?;
 
     crate::template::node_template::save_node_template(ctx, &template).await?;
     Ok(())
@@ -106,6 +116,8 @@ mod tests {
             name: format!("template {id}"),
             node_type: "llm".into(),
             description: None,
+            version: Some("1.0.0".into()),
+            default_config: None,
             derived_from: None,
             created_at: wf_common::now(),
             updated_at: wf_common::now(),
@@ -118,7 +130,7 @@ mod tests {
         crate::template::node_template::save_node_template(&ctx, &template("nt-v"))
             .await
             .unwrap();
-        save_node_template_version(&ctx, "nt-v", "1", &template("nt-v"))
+        save_node_template_version(&ctx, "nt-v", "1.0.0", &template("nt-v"))
             .await
             .unwrap();
 
@@ -128,7 +140,7 @@ mod tests {
             .await
             .unwrap();
 
-        rollback_node_template(&ctx, "nt-v", "1").await.unwrap();
+        rollback_node_template(&ctx, "nt-v", "1.0.0").await.unwrap();
         let restored = crate::template::node_template::get_node_template(&ctx.storage, "nt-v")
             .await
             .unwrap();

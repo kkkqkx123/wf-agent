@@ -16,16 +16,15 @@ fn validate_template(template: &NodeTemplateStorageMetadata) -> crate::ApiResult
     if template.node_type.trim().is_empty() {
         return Err(ApiError::Validation("node_type: required".to_string()));
     }
+    wf_types::validate_business_version(template.version.as_deref())
+        .map_err(ApiError::Validation)?;
     Ok(())
 }
 
-/// Save a node template to storage and upsert it into the shared registry.
-///
-/// Single write entry so the HTTP surface never drifts from the runtime.
-/// The dry-run validator runs as the final gate: a template that fails it
-/// is rejected without touching storage or the registry.
-pub async fn save_node_template(
-    ctx: &crate::infra::context::ApiContext,
+/// The full formal-save validation gate, shared by the formal save and by
+/// manual version snapshots so a snapshot can never hold a document the
+/// formal save would reject.
+pub(crate) fn validate_template_full(
     template: &NodeTemplateStorageMetadata,
 ) -> crate::ApiResult<()> {
     validate_template(template)?;
@@ -39,16 +38,70 @@ pub async fn save_node_template(
             .join("; ");
         return Err(ApiError::Validation(detail));
     }
-    ctx.storage.node_template.save(template).await?;
+    Ok(())
+}
+
+/// Save a node template to storage and upsert it into the shared registry.
+///
+/// Single write entry so the HTTP surface never drifts from the runtime.
+/// The dry-run validator runs as the final gate: a template that fails it
+/// is rejected without touching storage or the registry.
+pub async fn save_node_template(
+    ctx: &crate::infra::context::ApiContext,
+    template: &NodeTemplateStorageMetadata,
+) -> crate::ApiResult<()> {
+    validate_template_full(template)?;
+    let mut template = template.clone();
+    template.updated_at = wf_common::now();
+    ctx.storage.node_template.save(&template).await?;
     ctx.registries
         .upsert_node_template(wf_types::workflow::node_template::NodeTemplate {
             id: template.id.to_string(),
             name: template.name.clone(),
             description: template.description.clone().unwrap_or_default(),
             node_type: template.node_type.clone(),
-            default_config: None,
+            default_config: template.default_config.clone(),
+            version: template.version.clone(),
         });
     Ok(())
+}
+
+/// Replace the stored node template from the transport surface.
+///
+/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// conflict instead of a silent overwrite. A content-changing replace
+/// first preserves the stored template as a snapshot. Internal trusted
+/// callers keep using [`save_node_template`] directly.
+pub async fn replace_node_template(
+    ctx: &crate::infra::context::ApiContext,
+    template: &NodeTemplateStorageMetadata,
+) -> crate::ApiResult<()> {
+    match get_node_template(&ctx.storage, &template.id.to_string()).await {
+        Ok(stored) => {
+            if stored.updated_at != template.updated_at {
+                return Err(ApiError::Conflict(format!(
+                    "node template '{}' was modified since it was read; reload before saving",
+                    template.id
+                )));
+            }
+            let mut before = stored.clone();
+            before.updated_at = 0;
+            let mut after = template.clone();
+            after.updated_at = 0;
+            if before != after {
+                crate::definition::draft::preserve_formal_snapshot(
+                    ctx,
+                    crate::definition::draft::DefinitionKind::Node,
+                    &template.id.to_string(),
+                    "pre-update",
+                )
+                .await?;
+            }
+        }
+        Err(ApiError::NotFound { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    save_node_template(ctx, template).await
 }
 
 pub async fn get_node_template(
@@ -129,7 +182,8 @@ pub fn validate_node_template_dry_run(
         name: template.name.clone(),
         description: template.description.clone().unwrap_or_default(),
         node_type: template.node_type.clone(),
-        default_config: None,
+        default_config: template.default_config.clone(),
+        version: template.version.clone(),
     };
     if let Err(e) = wf_config::processor::node_template::validate_node_template(&typed) {
         result.push_error(wf_types::ValidationError::new("template", e.to_string()));
@@ -223,6 +277,8 @@ pub async fn clone_template(
         name: new_name.to_string(),
         node_type: source.node_type,
         description: source.description,
+        version: source.version,
+        default_config: source.default_config,
         derived_from: Some(wf_types::workflow::definition::DefinitionDerivation::new(
             "node", id, now,
         )),
@@ -253,6 +309,8 @@ mod tests {
             name: format!("template {}", id),
             node_type: node_type.into(),
             description: None,
+            version: None,
+            default_config: None,
             created_at: 1000,
             updated_at: 1000,
 
@@ -273,6 +331,7 @@ mod tests {
                     description: "plugin-owned".into(),
                     node_type: "acme.step".into(),
                     default_config: None,
+                    version: None,
                 }),
             )
             .expect("registry insert must succeed");

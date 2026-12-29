@@ -1071,3 +1071,85 @@ async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
         other => panic!("expected validation error, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn pinned_subworkflow_reference_freezes_snapshot_graph() {
+    let ctx = make_ctx();
+    let child = make_definition("wf-child");
+    ctx.storage.workflow.save(&child).await.unwrap();
+    crate::workflow::version::save_workflow_version(&ctx, "wf-child", "1.0.0", &child)
+        .await
+        .unwrap();
+
+    let mut parent = make_definition("wf-parent");
+    parent.nodes[1].node_type = StaticNodeType::Subgraph;
+    parent.nodes[1].config = Some(serde_json::json!({
+        "subgraph_id": "wf-child",
+        "subgraph_version": "1.0.0",
+    }));
+    ctx.storage.workflow.save(&parent).await.unwrap();
+
+    let graph = super::graph::resolve_graph(&ctx, "wf-parent")
+        .await
+        .unwrap();
+    let subgraph = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == "v1")
+        .expect("subgraph node remains in the resolved graph");
+    assert_eq!(subgraph.inner["subgraph_id"], "wf-child:v1.0.0");
+    assert!(subgraph.inner.get("subgraph_version").is_none());
+    assert!(wf_workflow::registry::lookup_graph("wf-child:v1.0.0").is_some());
+}
+
+#[tokio::test]
+async fn replace_workflow_rejects_stale_writer_and_preserves_prior_state() {
+    let ctx = make_ctx();
+    crate::workflow::definition::save_workflow(&ctx, &make_definition("wf-replace"))
+        .await
+        .unwrap();
+    let stored = crate::workflow::definition::get_workflow(&ctx, "wf-replace")
+        .await
+        .unwrap();
+
+    let mut stale = stored.clone();
+    stale.name = "Stale writer".into();
+    stale.updated_at += 999_000;
+
+    // A writer that did not read the current state cannot overwrite it.
+    let err = crate::workflow::definition::replace_workflow(&ctx, &stale)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ApiError::Conflict(_)),
+        "stale replace must conflict: {err:?}"
+    );
+    assert_eq!(
+        crate::workflow::definition::get_workflow(&ctx, "wf-replace")
+            .await
+            .unwrap()
+            .name,
+        "Workflow wf-replace"
+    );
+
+    // A faithful replace preserves the prior state as a snapshot first.
+    let mut update = stored.clone();
+    update.name = "Renamed".into();
+    crate::workflow::definition::replace_workflow(&ctx, &update)
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::workflow::definition::get_workflow(&ctx, "wf-replace")
+            .await
+            .unwrap()
+            .name,
+        "Renamed"
+    );
+    let versions = crate::workflow::list_workflow_versions(&ctx, "wf-replace")
+        .await
+        .unwrap();
+    assert!(
+        versions.iter().any(|v| v.name == "Workflow wf-replace"),
+        "prior state must be preserved: {versions:?}"
+    );
+}

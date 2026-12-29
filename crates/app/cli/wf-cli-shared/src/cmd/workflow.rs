@@ -614,23 +614,24 @@ pub(crate) async fn run_with_client(
                     .await?;
                 let mut versions = data.as_array().cloned().unwrap_or_default();
                 versions.sort_by(|a, b| {
-                    a.get("version")
-                        .and_then(|v| v.as_str())
-                        .cmp(&b.get("version").and_then(|v| v.as_str()))
+                    a.get("snapshot_created_at")
+                        .and_then(|v| v.as_i64())
+                        .cmp(&b.get("snapshot_created_at").and_then(|v| v.as_i64()))
                         .then_with(|| {
-                            a.get("updated_at")
-                                .and_then(|v| v.as_i64())
-                                .cmp(&b.get("updated_at").and_then(|v| v.as_i64()))
+                            a.get("label")
+                                .and_then(|v| v.as_str())
+                                .cmp(&b.get("label").and_then(|v| v.as_str()))
                         })
                 });
                 let entries: Vec<serde_json::Value> = versions
                     .iter()
                     .map(|v| {
                         serde_json::json!({
-                            "version": v.get("version"),
-                            "id": v.get("id"),
+                            "version": v.get("label"),
                             "name": v.get("name"),
-                            "updatedAt": v.get("updated_at"),
+                            "author": v.get("author"),
+                            "contentHash": v.get("content_hash"),
+                            "snapshotCreatedAt": v.get("snapshot_created_at"),
                         })
                     })
                     .collect();

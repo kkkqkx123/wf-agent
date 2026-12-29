@@ -145,6 +145,8 @@ async fn test_node_template_adapter_list_by_node_type() {
             name: "nt1".into(),
             node_type: "llm".into(),
             description: None,
+            version: None,
+            default_config: None,
             created_at: 1000,
             updated_at: 1000,
 
@@ -158,6 +160,8 @@ async fn test_node_template_adapter_list_by_node_type() {
             name: "nt2".into(),
             node_type: "code".into(),
             description: None,
+            version: None,
+            default_config: None,
             created_at: 1001,
             updated_at: 1001,
 
@@ -268,6 +272,17 @@ async fn test_workflow_versions() {
 
     let versions = adapter.list_versions("wf-1").await.unwrap();
     assert_eq!(versions.len(), 2);
+    let mut labels: Vec<&str> = versions.iter().map(|v| v.label.as_str()).collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["1", "2"]);
+    assert!(versions
+        .iter()
+        .all(|v| v.content_hash.as_deref().is_some_and(|h| h.len() == 64)));
+    let duplicate = adapter.save_version("wf-1", "1", &wf1).await.unwrap_err();
+    assert!(matches!(
+        duplicate,
+        wf_storage::error::StorageError::AlreadyExists { .. }
+    ));
     assert_eq!(
         adapter.load_version("wf-1", "1").await.unwrap().unwrap().id,
         "wf-1"

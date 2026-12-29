@@ -9,6 +9,9 @@ pub struct TriggerTemplateStorageMetadata {
     /// `event` | `condition` | `schedule`.
     pub trigger_type: String,
     pub description: Option<String>,
+    /// Business version label of the template, when it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub category: Option<String>,
     pub tags: Option<Vec<String>>,
     pub enabled: bool,

@@ -18,6 +18,7 @@ pub mod todo;
 pub mod tool_description;
 pub mod user_config;
 pub mod validation;
+pub mod version;
 pub mod workspace_collaboration;
 
 pub mod agent;
@@ -58,6 +59,7 @@ pub use todo::*;
 pub use tool_description::*;
 pub use user_config::*;
 pub use validation::*;
+pub use version::*;
 
 pub use agent_execution::AgentExecution;
 pub use conversation::ConversationTree;

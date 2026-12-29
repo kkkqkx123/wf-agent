@@ -146,7 +146,7 @@ pub(crate) async fn handle_update_workflow(
     Json(mut workflow): Json<WorkflowDefinition>,
 ) -> impl IntoResponse {
     workflow.id = path.id;
-    match wf_api::workflow::save_workflow(&state.ctx, &workflow).await {
+    match wf_api::workflow::replace_workflow(&state.ctx, &workflow).await {
         Ok(()) => ok(workflow.id).into_response(),
         Err(e) => error_response(e),
     }

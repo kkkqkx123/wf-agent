@@ -53,7 +53,7 @@ pub trait WorkflowStorageAdapter:
     fn list_versions<'a>(
         &'a self,
         workflow_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<wf_types::WorkflowDefinition>, StorageError>> + Send + 'a;
+    ) -> impl Future<Output = Result<Vec<wf_types::VersionSummary>, StorageError>> + Send + 'a;
 
     fn load_version<'a>(
         &'a self,

@@ -41,7 +41,7 @@ pub trait AgentStorageAdapter:
         &'a self,
         agent_id: &'a str,
     ) -> impl std::future::Future<
-        Output = Result<Vec<wf_types::agent::AgentDefinition>, crate::error::StorageError>,
+        Output = Result<Vec<wf_types::VersionSummary>, crate::error::StorageError>,
     > + Send
            + 'a;
 

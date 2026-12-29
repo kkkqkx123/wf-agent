@@ -193,9 +193,13 @@ fn node_matches(
                 }
             }
         }
-        // Node templates are leaf definitions: workflow nodes carry no
-        // template-id reference, so no dependent locations are tracked.
-        DependencyKind::Node => {}
+        DependencyKind::Node => {
+            for key in ["template_id", "node_template_id"] {
+                if config_string(config, key).as_deref() == Some(id) {
+                    hits.push((node.id.clone(), node_field(key)));
+                }
+            }
+        }
     }
     hits
 }

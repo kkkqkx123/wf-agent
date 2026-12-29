@@ -67,6 +67,7 @@ mod tests {
             description: "Reviews code".to_string(),
             node_type: "LLM".to_string(),
             default_config: None,
+            version: None,
         }
     }
 
@@ -119,6 +120,7 @@ mod tests {
             description: String::new(),
             node_type: "LLM".to_string(),
             default_config: Some(serde_json::json!({"profile_id": "valid-profile"})),
+            version: None,
         };
         assert!(validate_node_template(&template).is_ok());
     }
@@ -131,6 +133,7 @@ mod tests {
             description: String::new(),
             node_type: "LLM".to_string(),
             default_config: Some(serde_json::json!({})),
+            version: None,
         };
         assert!(validate_node_template(&template).is_err());
     }

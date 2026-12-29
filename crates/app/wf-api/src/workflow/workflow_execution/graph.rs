@@ -49,7 +49,8 @@ pub async fn resolve_graph_for_definition(
             "workflow is marked stale after an upstream change; revalidation runs before execution"
         );
     }
-    crate::template::composition::apply_templates_to_definition(definition, &ctx.registries);
+    crate::template::composition::apply_templates_to_definition(ctx, definition).await?;
+    pin_referenced_workflow_versions(ctx, definition).await?;
     let graph = definition_to_graph(definition);
     let val_ctx = crate::workflow::validation::build_reference_context(ctx).await;
     let ref_ctx = crate::workflow::validation::val_ctx_to_reference_context(&val_ctx);
@@ -92,6 +93,84 @@ pub async fn resolve_graph_for_definition(
         )));
     }
     Ok(validated.into_inner())
+}
+
+/// Freeze sub-workflow references that carry a pinned version.
+///
+/// A node config may state `subgraph_version` next to `subgraph_id` or
+/// `embed_id`, or `triggered_workflow_version` next to
+/// `triggered_workflow_id`. Each such reference loads the pinned
+/// snapshot, recursively freezes its own references, registers the
+/// resulting graph under the composite `{id}:v{version}` key the engine
+/// handlers look up, and rewrites the config id to that key. References
+/// without a version keep resolving through the live graph registry.
+/// A reference cycle through pinned versions is a validation error.
+async fn pin_referenced_workflow_versions(
+    ctx: &ApiContext,
+    definition: &mut wf_types::workflow::WorkflowDefinition,
+) -> crate::infra::error::ApiResult<()> {
+    let mut stack: Vec<String> = vec![definition.id.to_string()];
+    for node in &mut definition.nodes {
+        if let Some(config) = node.config.as_mut() {
+            pin_value_references(ctx, config, &mut stack).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn pin_value_references(
+    ctx: &ApiContext,
+    value: &mut Value,
+    stack: &mut Vec<String>,
+) -> crate::infra::error::ApiResult<()> {
+    match value {
+        Value::Object(map) => {
+            let reference = [
+                ("triggered_workflow_id", "triggered_workflow_version"),
+                ("subgraph_id", "subgraph_version"),
+                ("embed_id", "subgraph_version"),
+            ]
+            .iter()
+            .find_map(|(id_key, version_key)| {
+                let target = map.get(*id_key)?.as_str()?.to_string();
+                let version = map.get(*version_key)?.as_str()?.to_string();
+                Some((target, version, id_key.to_string(), version_key.to_string()))
+            });
+            if let Some((target, version, id_key, version_key)) = reference {
+                let composite = format!("{target}:v{version}");
+                if stack.contains(&composite) {
+                    return Err(ApiError::Validation(format!(
+                        "pinned sub-workflow reference cycle at '{composite}'"
+                    )));
+                }
+                let mut child =
+                    crate::workflow::version::get_workflow_version(ctx, &target, &version).await?;
+                crate::template::composition::apply_templates_to_definition(ctx, &mut child)
+                    .await?;
+                stack.push(composite.clone());
+                for child_node in &mut child.nodes {
+                    if let Some(child_config) = child_node.config.as_mut() {
+                        Box::pin(pin_value_references(ctx, child_config, stack)).await?;
+                    }
+                }
+                stack.pop();
+                wf_workflow::register_graph(&composite, definition_to_graph(&child));
+                map.insert(id_key, Value::String(composite));
+                map.remove(&version_key);
+            }
+            for nested in map.values_mut() {
+                Box::pin(pin_value_references(ctx, nested, stack)).await?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for nested in items {
+                Box::pin(pin_value_references(ctx, nested, stack)).await?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Convert a stored [`WorkflowDefinition`](wf_types::workflow::WorkflowDefinition) into an executable graph.

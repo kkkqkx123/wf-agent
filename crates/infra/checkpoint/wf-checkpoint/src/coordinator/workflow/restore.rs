@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 impl WorkflowCheckpointCoordinator {
     /// Load a checkpoint blob and bring it to the current format version.
-    pub(super) async fn load_migrated(
+    pub(super) async fn load_version_checked(
         &self,
         checkpoint_id: &str,
     ) -> Result<WorkflowCheckpoint, CheckpointError> {
-        crate::coordinator::migration::load_migrated(
+        crate::coordinator::migration::load_version_checked(
             &self.state_manager,
             &self.version_manager,
             checkpoint_id,

@@ -13,7 +13,11 @@
 //! draft" without either side re-implementing them.
 
 use serde::Serialize;
+use wf_storage::adapter::agent::AgentStorageAdapter;
 use wf_storage::adapter::base::BaseStorageAdapter;
+use wf_storage::adapter::node_template::NodeTemplateStorageAdapter;
+use wf_storage::adapter::trigger_template::TriggerTemplateStorageAdapter;
+use wf_storage::adapter::workflow::WorkflowStorageAdapter;
 use wf_types::ValidationError;
 
 use crate::infra::context::ApiContext;
@@ -109,6 +113,153 @@ pub async fn delete_draft(ctx: &ApiContext, kind: DefinitionKind, id: &str) -> A
     }
 }
 
+/// One formal definition loaded for snapshot preservation.
+enum FormalSnapshot {
+    Workflow(Box<wf_types::WorkflowDefinition>),
+    Agent(Box<wf_types::agent::AgentDefinition>),
+    Node(wf_types::NodeTemplateStorageMetadata),
+    Trigger(wf_types::TriggerTemplateStorageMetadata),
+}
+
+impl FormalSnapshot {
+    fn business_version(&self) -> Option<String> {
+        match self {
+            Self::Workflow(definition) => definition.version.clone(),
+            Self::Agent(definition) => definition.version.clone(),
+            Self::Node(definition) => definition.version.clone(),
+            Self::Trigger(definition) => definition.version.clone(),
+        }
+    }
+}
+
+async fn load_formal_snapshot(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+) -> ApiResult<Option<FormalSnapshot>> {
+    match kind {
+        DefinitionKind::Workflow => Ok(ctx
+            .storage
+            .workflow
+            .load(id)
+            .await?
+            .map(|definition| FormalSnapshot::Workflow(Box::new(definition)))),
+        DefinitionKind::Agent => Ok(ctx
+            .storage
+            .agent
+            .load(id)
+            .await?
+            .map(|definition| FormalSnapshot::Agent(Box::new(definition)))),
+        DefinitionKind::Node => Ok(ctx
+            .storage
+            .node_template
+            .load(id)
+            .await?
+            .map(FormalSnapshot::Node)),
+        DefinitionKind::Trigger => Ok(ctx
+            .storage
+            .trigger_template
+            .load(id)
+            .await?
+            .map(FormalSnapshot::Trigger)),
+    }
+}
+
+async fn snapshot_exists(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    label: &str,
+) -> ApiResult<bool> {
+    match kind {
+        DefinitionKind::Workflow => Ok(ctx
+            .storage
+            .workflow
+            .load_version(id, label)
+            .await?
+            .is_some()),
+        DefinitionKind::Agent => Ok(ctx.storage.agent.load_version(id, label).await?.is_some()),
+        DefinitionKind::Node => Ok(ctx
+            .storage
+            .node_template
+            .load_version(id, label)
+            .await?
+            .is_some()),
+        DefinitionKind::Trigger => Ok(ctx
+            .storage
+            .trigger_template
+            .load_version(id, label)
+            .await?
+            .is_some()),
+    }
+}
+
+async fn save_formal_snapshot(
+    ctx: &ApiContext,
+    id: &str,
+    label: &str,
+    snapshot: &FormalSnapshot,
+) -> ApiResult<()> {
+    match snapshot {
+        FormalSnapshot::Workflow(definition) => {
+            ctx.storage
+                .workflow
+                .save_version(id, label, definition)
+                .await?
+        }
+        FormalSnapshot::Agent(definition) => {
+            ctx.storage
+                .agent
+                .save_version(id, label, definition)
+                .await?
+        }
+        FormalSnapshot::Node(definition) => {
+            ctx.storage
+                .node_template
+                .save_version(id, label, definition)
+                .await?
+        }
+        FormalSnapshot::Trigger(definition) => {
+            ctx.storage
+                .trigger_template
+                .save_version(id, label, definition)
+                .await?
+        }
+    }
+    Ok(())
+}
+
+/// Preserve the current formal definition as an immutable snapshot so an
+/// impending replacement can be undone.
+///
+/// The preferred label is the formal definition's own business version
+/// when it carries one, otherwise a timestamped system label built from
+/// `fallback`. A label that is already taken is made unique with a
+/// timestamp and counter suffix instead of overwriting the existing
+/// snapshot. A kind with no formal definition yet has nothing to
+/// preserve and succeeds as a no-op; storage failures are propagated.
+pub(crate) async fn preserve_formal_snapshot(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    fallback: &str,
+) -> ApiResult<()> {
+    let Some(formal) = load_formal_snapshot(ctx, kind, id).await? else {
+        return Ok(());
+    };
+    let base = formal
+        .business_version()
+        .unwrap_or_else(|| format!("{fallback}-{}", wf_common::now()));
+    let stamp = wf_common::now();
+    let mut candidate = base.clone();
+    let mut counter = 0u32;
+    while snapshot_exists(ctx, kind, id, &candidate).await? {
+        counter += 1;
+        candidate = format!("{base}-{stamp}-{counter}");
+    }
+    save_formal_snapshot(ctx, id, &candidate, &formal).await
+}
+
 /// Complete validation preview for promotion.
 ///
 /// The returned issues are the ones that do not block the promotion; a draft
@@ -185,7 +336,7 @@ pub async fn promote_draft(
             // definition rather than a second one.
             let owner = crate::workflow::draft::draft_owner_id(ctx, id).await?;
             draft.id = owner.clone();
-            snapshot_workflow_version(ctx, &owner).await;
+            preserve_formal_snapshot(ctx, DefinitionKind::Workflow, &owner, "pre-promote").await?;
             let impact =
                 crate::workflow::definition::save_workflow_with_impact(ctx, &draft).await?;
             let _ = delete_draft(ctx, kind, id).await;
@@ -196,7 +347,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Agent => {
             let draft = crate::agent::agent_draft::get_draft(ctx, id).await?;
-            snapshot_agent_version(ctx, id).await;
+            preserve_formal_snapshot(ctx, DefinitionKind::Agent, id, "pre-promote").await?;
             let warnings = crate::agent::save_agent_template(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
                 ctx,
@@ -209,7 +360,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Node => {
             let draft = crate::template::node_draft::get_draft(ctx, id).await?;
-            snapshot_node_version(ctx, id).await;
+            preserve_formal_snapshot(ctx, DefinitionKind::Node, id, "pre-promote").await?;
             crate::template::node_template::save_node_template(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
                 ctx,
@@ -225,7 +376,7 @@ pub async fn promote_draft(
         }
         DefinitionKind::Trigger => {
             let draft = crate::trigger::trigger_draft::get_draft(ctx, id).await?;
-            snapshot_trigger_version(ctx, id).await;
+            preserve_formal_snapshot(ctx, DefinitionKind::Trigger, id, "pre-promote").await?;
             crate::trigger::template::save(ctx, &draft).await?;
             let impact = crate::infra::dependency::check_update_impact(
                 ctx,
@@ -262,61 +413,4 @@ fn is_stale(ctx: &ApiContext, kind: DefinitionKind, id: &str) -> bool {
         // dependants; every other kind never goes stale on its own.
         DefinitionKind::Agent | DefinitionKind::Node | DefinitionKind::Trigger => false,
     }
-}
-
-/// Snapshot the formal workflow in place, so the promotion can be undone.
-///
-/// A workflow that has never been saved has no version to snapshot; that is
-/// not an error, it only means there is nothing to roll back to.
-async fn snapshot_workflow_version(ctx: &ApiContext, id: &str) {
-    let Ok(current) = crate::workflow::definition::get_workflow(ctx, id).await else {
-        return;
-    };
-    let label = current
-        .version
-        .clone()
-        .unwrap_or_else(|| format!("pre-promote-{}", wf_common::now()));
-    let _ = crate::workflow::version::save_workflow_version(ctx, id, &label, &current).await;
-}
-
-/// Snapshot the formal agent definition in place, so the promotion can be
-/// undone.
-async fn snapshot_agent_version(ctx: &ApiContext, id: &str) {
-    let Ok(view) = crate::template::template_library::get_agent_template(ctx, id) else {
-        return;
-    };
-    let label = view
-        .definition
-        .version
-        .clone()
-        .unwrap_or_else(|| format!("pre-promote-{}", wf_common::now()));
-    let _ = crate::template::template_library::save_agent_template_version(
-        ctx,
-        id,
-        &label,
-        &view.definition,
-    )
-    .await;
-}
-
-/// Snapshot the formal node template in place, so the promotion can be
-/// undone.
-async fn snapshot_node_version(ctx: &ApiContext, id: &str) {
-    let Ok(current) = crate::template::node_template::get_node_template(&ctx.storage, id).await
-    else {
-        return;
-    };
-    let label = format!("pre-promote-{}", wf_common::now());
-    let _ =
-        crate::template::node_version::save_node_template_version(ctx, id, &label, &current).await;
-}
-
-/// Snapshot the formal trigger template in place, so the promotion can be
-/// undone.
-async fn snapshot_trigger_version(ctx: &ApiContext, id: &str) {
-    let Ok(current) = crate::trigger::template::get(ctx, id).await else {
-        return;
-    };
-    let label = format!("pre-promote-{}", wf_common::now());
-    let _ = crate::trigger::version::save_trigger_template_version(ctx, id, &label, &current).await;
 }

@@ -2,13 +2,21 @@
 //!
 //! Nodes carry no template reference in the static schema, so the reference
 //! travels inside the node config blob under `template_id` (or the legacy
-//! `node_template_id` key). Template `default_config` supplies defaults under
-//! explicit node keys: explicit node fields always win. Only JSON objects
-//! merge; non-object defaults apply solely when the node has no config.
+//! `node_template_id` key), optionally pinned with `template_version`.
+//! Template `default_config` supplies defaults under explicit node keys:
+//! explicit node fields always win. Only JSON objects merge; non-object
+//! defaults apply solely when the node has no config.
 
 use wf_core::registry::Registry;
 use wf_resource::registry::ResourceRegistries;
+use wf_storage::adapter::node_template::NodeTemplateStorageAdapter;
 use wf_types::workflow::NodeTemplate;
+
+use crate::infra::context::ApiContext;
+use crate::infra::error::{ApiError, ApiResult};
+
+/// Config key carrying the pinned node template version.
+pub const TEMPLATE_VERSION_KEY: &str = "template_version";
 
 /// Config keys inspected for a node template reference, in order.
 pub const NODE_TEMPLATE_KEYS: &[&str] = &["template_id", "node_template_id"];
@@ -41,7 +49,8 @@ fn merge_under(explicit: &serde_json::Value, defaults: &serde_json::Value) -> se
         (serde_json::Value::Object(explicit_map), serde_json::Value::Object(default_map)) => {
             let mut merged = default_map.clone();
             for (key, value) in explicit_map {
-                if key == "template_id" || key == "node_template_id" {
+                if key == "template_id" || key == "node_template_id" || key == TEMPLATE_VERSION_KEY
+                {
                     continue;
                 }
                 let merged_value = match merged.get(key) {
@@ -56,21 +65,67 @@ fn merge_under(explicit: &serde_json::Value, defaults: &serde_json::Value) -> se
     }
 }
 
-/// Apply registered node template defaults to every node in a workflow
-/// definition whose config carries a template reference. Nodes without a
-/// reference or with an unknown id are left untouched.
-pub fn apply_templates_to_definition(
+/// Apply node template defaults to every node in a workflow definition
+/// whose config carries a template reference.
+///
+/// A reference pinned with `template_version` resolves from the stored
+/// snapshot of that version, so later template edits cannot drift the
+/// resolved config. An unpinned reference resolves from the live
+/// registry. An unknown template id or a missing pinned snapshot is a
+/// validation error: the reference was stated explicitly, so resolution
+/// must not silently keep the unexpanded config.
+pub async fn apply_templates_to_definition(
+    ctx: &ApiContext,
     definition: &mut wf_types::workflow::WorkflowDefinition,
-    regs: &ResourceRegistries,
-) {
+) -> ApiResult<()> {
     for node in &mut definition.nodes {
         let template_id = extract_template_id(node.config.as_ref());
         let Some(template_id) = template_id else {
             continue;
         };
         let explicit = node.config.clone().unwrap_or(serde_json::Value::Null);
-        node.config = Some(resolve_node_config(regs, &template_id, &explicit));
+        let pinned_version = explicit
+            .get(TEMPLATE_VERSION_KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let template =
+            resolve_referenced_template(ctx, &template_id, pinned_version.as_deref()).await?;
+        node.config = Some(apply_node_template_defaults(&explicit, &template));
     }
+    Ok(())
+}
+
+/// Load the node template one node config references, pinned to a stored
+/// version when the config states one.
+async fn resolve_referenced_template(
+    ctx: &ApiContext,
+    template_id: &str,
+    pinned_version: Option<&str>,
+) -> ApiResult<NodeTemplate> {
+    if let Some(label) = pinned_version {
+        wf_types::version::parse_business_version(label).map_err(ApiError::Validation)?;
+        let stored = ctx
+            .storage
+            .node_template
+            .load_version(template_id, label)
+            .await?
+            .ok_or_else(|| {
+                crate::not_found("node_template_version", &format!("{template_id}:v{label}"))
+            })?;
+        return Ok(NodeTemplate {
+            id: stored.id.to_string(),
+            name: stored.name,
+            description: stored.description.unwrap_or_default(),
+            node_type: stored.node_type,
+            default_config: stored.default_config,
+            version: stored.version,
+        });
+    }
+    ctx.registries
+        .node_templates
+        .get(template_id)
+        .map(|template| template.as_ref().clone())
+        .ok_or_else(|| ApiError::Validation(format!("node template '{template_id}' not found")))
 }
 
 /// Resolve a node config against the registry: unknown template ids leave the
@@ -105,6 +160,7 @@ mod tests {
                 "profile_id": "default",
                 "generation": {"temperature": 0.2},
             })),
+            version: None,
         }
     }
 
@@ -151,14 +207,9 @@ mod tests {
         assert_eq!(resolved["generation"]["temperature"], 0.2);
     }
 
-    #[test]
-    fn definition_nodes_without_reference_are_untouched() {
+    fn definition_with_template_node() -> wf_types::workflow::WorkflowDefinition {
         use wf_types::node::{BaseStaticNode, StaticNodeType};
-        let regs = ResourceRegistries::new();
-        regs.node_templates
-            .register("nt-llm".into(), std::sync::Arc::new(node_template()))
-            .expect("register");
-        let mut definition = wf_types::workflow::WorkflowDefinition {
+        wf_types::workflow::WorkflowDefinition {
             id: "wf-1".into(),
             name: "wf".into(),
             description: None,
@@ -196,8 +247,27 @@ mod tests {
             available_tools: None,
             hooks: None,
             layout: None,
-        };
-        apply_templates_to_definition(&mut definition, &regs);
+        }
+    }
+
+    fn make_ctx() -> crate::ApiContext {
+        crate::ApiContext::new(
+            wf_storage::context::StorageContext::new_memory(),
+            std::sync::Arc::new(ResourceRegistries::new()),
+        )
+    }
+
+    #[tokio::test]
+    async fn definition_nodes_without_reference_are_untouched() {
+        let ctx = make_ctx();
+        ctx.registries
+            .node_templates
+            .register("nt-llm".into(), std::sync::Arc::new(node_template()))
+            .expect("register");
+        let mut definition = definition_with_template_node();
+        apply_templates_to_definition(&ctx, &mut definition)
+            .await
+            .unwrap();
         assert_eq!(
             definition.nodes[0].config.as_ref().unwrap()["profile_id"],
             "mock"
@@ -210,5 +280,51 @@ mod tests {
             definition.nodes[1].config.as_ref().unwrap()["profile_id"],
             "keep"
         );
+    }
+
+    #[tokio::test]
+    async fn unknown_template_reference_fails_resolution() {
+        let ctx = make_ctx();
+        let mut definition = definition_with_template_node();
+        let err = apply_templates_to_definition(&ctx, &mut definition)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, crate::ApiError::Validation(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn pinned_template_version_resolves_from_snapshot() {
+        let ctx = make_ctx();
+        let stored = wf_types::NodeTemplateStorageMetadata {
+            id: "nt-llm".into(),
+            name: "llm".into(),
+            node_type: "LLM".into(),
+            description: None,
+            version: Some("1.0.0".into()),
+            default_config: Some(serde_json::json!({
+                "profile_id": "pinned-default",
+                "generation": {"temperature": 0.9},
+            })),
+            derived_from: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        ctx.storage
+            .node_template
+            .save_version("nt-llm", "1.0.0", &stored)
+            .await
+            .unwrap();
+        let mut definition = definition_with_template_node();
+        definition.nodes[0].config = Some(serde_json::json!({
+            "template_id": "nt-llm",
+            "template_version": "1.0.0",
+        }));
+        apply_templates_to_definition(&ctx, &mut definition)
+            .await
+            .unwrap();
+        let config = definition.nodes[0].config.as_ref().unwrap();
+        assert_eq!(config["profile_id"], "pinned-default");
+        assert_eq!(config["generation"]["temperature"], 0.9);
+        assert!(config.get("template_version").is_none());
     }
 }

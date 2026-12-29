@@ -105,12 +105,14 @@ fn template_definition(template: &AgentTemplate) -> AgentDefinition {
 /// Persist an agent definition and refresh its registry view. The single
 /// write path every agent mutation funnels through.
 async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> ApiResult<()> {
+    let mut definition = definition.clone();
+    definition.updated_at = wf_common::now();
     ctx.storage
         .agent
-        .save(definition)
+        .save(&definition)
         .await
         .map_err(crate::ApiError::from)?;
-    let entry = library_entry(&ctx.registries, definition);
+    let entry = library_entry(&ctx.registries, &definition);
     ctx.registries
         .agent_templates
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
@@ -120,7 +122,12 @@ async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> A
 /// Validate a bare definition through the template gate by probing it with
 /// no wrapper facts, so definition-only writes face the same gate as
 /// template writes.
-async fn validate_definition(ctx: &ApiContext, definition: &AgentDefinition) -> ApiResult<()> {
+pub(crate) async fn validate_definition(
+    ctx: &ApiContext,
+    definition: &AgentDefinition,
+) -> ApiResult<()> {
+    wf_types::validate_business_version(definition.version.as_deref())
+        .map_err(ApiError::Validation)?;
     let probe = AgentTemplate {
         id: definition.id.clone(),
         name: definition.name.clone(),
@@ -250,6 +257,43 @@ pub async fn update_agent_template(ctx: &ApiContext, template: &AgentTemplate) -
         .map(|_| ())?;
     let definition = template_definition(template);
     persist_definition(ctx, &definition).await
+}
+
+/// Replace the stored agent definition from the transport surface.
+///
+/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// conflict instead of a silent overwrite. A content-changing replace
+/// first preserves the stored definition as a snapshot. Templates that
+/// exist only as registry seeds have no stored row to lock or preserve
+/// and go straight to [`update_agent_template`].
+pub async fn replace_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
+    let incoming = template_definition(template);
+    match load_definition(ctx, &template.id.to_string()).await {
+        Ok(stored) => {
+            if stored.updated_at != incoming.updated_at {
+                return Err(ApiError::Conflict(format!(
+                    "agent template '{}' was modified since it was read; reload before saving",
+                    template.id
+                )));
+            }
+            let mut before = stored.clone();
+            before.updated_at = 0;
+            let mut after = incoming;
+            after.updated_at = 0;
+            if before != after {
+                crate::definition::draft::preserve_formal_snapshot(
+                    ctx,
+                    crate::definition::draft::DefinitionKind::Agent,
+                    &template.id.to_string(),
+                    "pre-update",
+                )
+                .await?;
+            }
+        }
+        Err(ApiError::NotFound { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    update_agent_template(ctx, template).await
 }
 
 /// Publish an agent to the template library. The published mark is written

@@ -331,6 +331,7 @@ mod tests {
             name: name.into(),
             trigger_type: "event".into(),
             description: None,
+            version: None,
             category: None,
             tags: None,
             enabled: true,

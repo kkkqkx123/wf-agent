@@ -169,6 +169,9 @@ impl From<StorageError> for ApiError {
             } => ApiError::Conflict(format!(
                 "record [{id}] is inconsistent: expected {expected}, actual {actual}"
             )),
+            StorageError::AlreadyExists { id } => {
+                ApiError::Conflict(format!("record [{id}] already exists"))
+            }
             other => ApiError::Storage(other),
         }
     }

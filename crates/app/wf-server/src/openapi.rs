@@ -313,6 +313,7 @@ use utoipa::OpenApi;
         crate::api::workflow::durable_tasks::handle_durable_task_graph,
         crate::api::workflow::versions::handle_list_versions,
         crate::api::workflow::versions::handle_get_version,
+        crate::api::workflow::versions::handle_delete_version,
         crate::api::workflow::versions::handle_save_version,
         crate::api::workflow::versions::handle_increment_version,
         crate::api::workflow::versions::handle_rollback_workflow,

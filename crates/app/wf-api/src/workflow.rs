@@ -38,10 +38,10 @@ pub use assembly::{
 
 pub use definition::{
     carry_metadata, clone_workflow, delete_workflow, derive_workflow_from_template, get_workflow,
-    library_entry, library_facts, list_workflows, publish_workflow, reset_workflow_layout,
-    rollback_workflow, save_workflow, save_workflow_layout, save_workflow_with_impact,
-    set_published, unpublish_workflow, update_workflow_metadata, upsert_workflow_registry,
-    workflow_exists, LibraryFacts,
+    library_entry, library_facts, list_workflows, publish_workflow, replace_workflow,
+    reset_workflow_layout, rollback_workflow, save_workflow, save_workflow_layout,
+    save_workflow_with_impact, set_published, unpublish_workflow, update_workflow_metadata,
+    upsert_workflow_registry, workflow_exists, LibraryFacts,
 };
 pub use durable::{
     create_durable_task_workflow, durable_task_references, expand_durable_task, list_durable_tasks,
@@ -69,7 +69,9 @@ pub use variable::{
 pub use variable_injection::{
     list_variable_injections, remove_variable_injection, submit_variable_injection,
 };
-pub use version::{get_workflow_version, list_workflow_versions, save_workflow_version};
+pub use version::{
+    delete_workflow_version, get_workflow_version, list_workflow_versions, save_workflow_version,
+};
 pub use versioning::{
     auto_increment_version, create_versioned_update, VersionStrategy, WorkflowChanges,
 };

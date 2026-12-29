@@ -44,7 +44,7 @@ pub trait NodeTemplateStorageAdapter:
     fn list_versions<'a>(
         &'a self,
         node_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<wf_types::NodeTemplateStorageMetadata>, StorageError>> + Send + 'a;
+    ) -> impl Future<Output = Result<Vec<wf_types::VersionSummary>, StorageError>> + Send + 'a;
 
     fn load_version<'a>(
         &'a self,

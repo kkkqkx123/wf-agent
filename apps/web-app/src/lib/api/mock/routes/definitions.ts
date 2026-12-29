@@ -156,7 +156,14 @@ export function registerDefinitions(router: MockRouter): void {
 		});
 
 		router.on('GET', `/api/v1/templates/${kind}/{id}/versions`, (params) => {
-			return versionStore[kind][params.id] ?? templateVersionRecords[kind];
+			const rows = versionStore[kind][params.id] ?? templateVersionRecords[kind];
+			return rows.map((row) => ({
+				label: row.version,
+				snapshot_created_at: row.created_at,
+				content_hash: null,
+				name: row.name,
+				author: row.metadata?.author ?? '',
+			}));
 		});
 		router.on('GET', `/api/v1/templates/${kind}/{id}/versions/{version}`, (params) => {
 			const rows = versionStore[kind][params.id] ?? templateVersionRecords[kind];
@@ -295,7 +302,13 @@ export function registerDefinitions(router: MockRouter): void {
 
 	// ---------- agent versions ----------
 	router.on('GET', '/api/v1/agent-definitions/{id}/versions', () =>
-		camelToSnakeDeep(AGENT_VERSIONS),
+		AGENT_VERSIONS.map((row) => ({
+			label: row.version,
+			snapshot_created_at: row.updated_at,
+			content_hash: null,
+			name: row.name,
+			author: '',
+		})),
 	);
 	router.on('GET', '/api/v1/agent-definitions/{id}/versions/{version}', () =>
 		camelToSnakeDeep(AGENT_VERSIONS[0]),

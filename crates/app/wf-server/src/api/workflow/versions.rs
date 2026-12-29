@@ -23,7 +23,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         )
         .route(
             "/workflows/{id}/versions/{version}",
-            get(handle_get_version),
+            get(handle_get_version).delete(handle_delete_version),
         )
         .route(
             "/workflows/{id}/versions/increment",
@@ -64,6 +64,24 @@ pub(crate) async fn handle_get_version(
 ) -> impl IntoResponse {
     match wf_api::workflow::get_workflow_version(&state.ctx, &path.id, &path.version).await {
         Ok(version) => ok(version).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/workflows/{id}/versions/{version}",
+    tag = "workflow",
+    params(IdVersionPath),
+    responses((status = 200, description = "Version deleted"), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    security(("api_key" = []))
+)]
+pub(crate) async fn handle_delete_version(
+    State(state): State<ApiState>,
+    Path(path): Path<IdVersionPath>,
+) -> impl IntoResponse {
+    match wf_api::workflow::delete_workflow_version(&state.ctx, &path.id, &path.version).await {
+        Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
     }
 }

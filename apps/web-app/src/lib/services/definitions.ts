@@ -334,23 +334,21 @@ export async function promoteDefinitionDraft(
 
 // ── versions ─────────────────────────────────────────────────────
 
-/** A saved agent version is a bare definition; every other kind wraps
- * one in a template-shaped row. */
+/** The server lists snapshots newest-first as summaries carrying the
+ * snapshot label; the label is the identity every other version
+ * operation addresses, so a missing label is an error, never a guess. */
 function toVersion(kind: DefinitionKind, value: unknown, index: number): DefinitionVersion {
 	const row = isRecord(value) ? value : {};
-	const definition = kind === 'agent' ? row : (row.definition ?? row);
-	const payload = isRecord(definition) ? definition : {};
-	const version =
-		typeof payload.version === 'string' && payload.version ? payload.version : `v${index + 1}`;
-	const metadata = isRecord(payload.metadata) ? payload.metadata : {};
+	const label = typeof row.label === 'string' ? row.label : '';
+	if (!label) throw new Error('Server returned a version summary without a label');
 	return {
 		kind,
-		version,
-		createdAt: toIso(payload.created_at ?? payload.updated_at),
-		author: typeof metadata.author === 'string' ? metadata.author : '',
-		note: String(payload.name ?? row.name ?? ''),
+		version: label,
+		createdAt: toIso(row.snapshot_created_at),
+		author: typeof row.author === 'string' ? row.author : '',
+		note: typeof row.name === 'string' ? row.name : '',
 		current: index === 0,
-		definition: payload,
+		contentHash: typeof row.content_hash === 'string' ? row.content_hash : null,
 	};
 }
 

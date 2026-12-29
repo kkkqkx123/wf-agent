@@ -1,16 +1,30 @@
-//! Trigger template version management: save, load, list versions.
+//! Trigger template version management: manual release snapshots,
+//! single version reads and listings. Automatic preservation of a prior
+//! formal state lives in the shared definition lifecycle, not here.
 
 use wf_storage::adapter::trigger_template::TriggerTemplateStorageAdapter;
 
 use crate::infra::context::ApiContext;
 
-/// Persist a version snapshot of the formal trigger template in place.
+/// Save a manual release snapshot of a trigger template.
+///
+/// The label must be a strict business version equal to the template's
+/// own version, and the template must pass the formal-save gate.
+/// Snapshots are immutable, so an existing label is a conflict.
 pub async fn save_trigger_template_version(
     ctx: &ApiContext,
     trigger_id: &str,
     version: &str,
     template: &wf_types::TriggerTemplateStorageMetadata,
 ) -> crate::ApiResult<()> {
+    wf_types::version::parse_business_version(version).map_err(crate::ApiError::Validation)?;
+    if template.version.as_deref() != Some(version) {
+        return Err(crate::ApiError::Validation(format!(
+            "version label '{version}' must equal the trigger template version '{}'",
+            template.version.as_deref().unwrap_or("<none>")
+        )));
+    }
+    crate::trigger::template::validate_formal_save(ctx, template).await?;
     ctx.storage
         .trigger_template
         .save_version(trigger_id, version, template)
@@ -38,7 +52,7 @@ pub async fn get_trigger_template_version(
 pub async fn list_trigger_template_versions(
     ctx: &ApiContext,
     trigger_id: &str,
-) -> crate::ApiResult<Vec<wf_types::TriggerTemplateStorageMetadata>> {
+) -> crate::ApiResult<Vec<wf_types::VersionSummary>> {
     ctx.storage
         .trigger_template
         .list_versions(trigger_id)
@@ -53,16 +67,14 @@ pub async fn rollback_trigger_template(
     version: &str,
 ) -> crate::ApiResult<()> {
     let template = get_trigger_template_version(ctx, trigger_id, version).await?;
-
-    if let Ok(current) = crate::trigger::template::get(ctx, trigger_id).await {
-        let base = format!("pre-rollback-{}", version);
-        let label = match get_trigger_template_version(ctx, trigger_id, &base).await {
-            Err(crate::ApiError::NotFound { .. }) => base,
-            Ok(_) => format!("{}-{}", base, wf_common::now()),
-            Err(other) => return Err(other),
-        };
-        save_trigger_template_version(ctx, trigger_id, &label, &current).await?;
-    }
+    let fallback = format!("pre-rollback-{version}");
+    crate::definition::draft::preserve_formal_snapshot(
+        ctx,
+        crate::definition::draft::DefinitionKind::Trigger,
+        trigger_id,
+        &fallback,
+    )
+    .await?;
 
     crate::trigger::template::save(ctx, &template).await?;
     Ok(())
@@ -102,6 +114,7 @@ mod tests {
             name: format!("template-{id}"),
             trigger_type: "event".into(),
             description: None,
+            version: Some("1.0.0".into()),
             category: None,
             tags: None,
             enabled: true,
@@ -122,7 +135,7 @@ mod tests {
         crate::trigger::template::save(&ctx, &template("tt-v"))
             .await
             .unwrap();
-        save_trigger_template_version(&ctx, "tt-v", "1", &template("tt-v"))
+        save_trigger_template_version(&ctx, "tt-v", "1.0.0", &template("tt-v"))
             .await
             .unwrap();
 
@@ -132,7 +145,9 @@ mod tests {
             .await
             .unwrap();
 
-        rollback_trigger_template(&ctx, "tt-v", "1").await.unwrap();
+        rollback_trigger_template(&ctx, "tt-v", "1.0.0")
+            .await
+            .unwrap();
         let restored = crate::trigger::template::get(&ctx, "tt-v").await.unwrap();
         assert_eq!(restored.name, "template-tt-v");
 

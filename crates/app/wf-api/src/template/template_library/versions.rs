@@ -8,7 +8,7 @@ use super::*;
 pub async fn list_agent_template_versions(
     ctx: &ApiContext,
     id: &str,
-) -> ApiResult<Vec<wf_types::agent::AgentDefinition>> {
+) -> ApiResult<Vec<wf_types::VersionSummary>> {
     // Versions are stored rows: storage existence alone allows the read so
     // a missing registry view cannot hide saved versions.
     load_definition(ctx, id).await?;
@@ -38,6 +38,14 @@ pub async fn save_agent_template_version(
     version: &str,
     definition: &wf_types::agent::AgentDefinition,
 ) -> ApiResult<()> {
+    wf_types::version::parse_business_version(version).map_err(crate::ApiError::Validation)?;
+    if definition.version.as_deref() != Some(version) {
+        return Err(crate::ApiError::Validation(format!(
+            "version label '{version}' must equal the agent version '{}'",
+            definition.version.as_deref().unwrap_or("<none>")
+        )));
+    }
+    super::agent_templates::validate_definition(ctx, definition).await?;
     ctx.storage
         .agent
         .save_version(id, version, definition)
@@ -47,18 +55,14 @@ pub async fn save_agent_template_version(
 
 pub async fn rollback_agent_template(ctx: &ApiContext, id: &str, version: &str) -> ApiResult<()> {
     let definition = get_agent_template_version(ctx, id, version).await?;
-    if let Ok(current) = load_definition(ctx, id).await {
-        let base = current
-            .version
-            .clone()
-            .unwrap_or_else(|| format!("pre-rollback-{}", version));
-        let label = match get_agent_template_version(ctx, id, &base).await {
-            Err(crate::ApiError::NotFound { .. }) => base,
-            Ok(_) => format!("{}-{}", base, wf_common::now()),
-            Err(other) => return Err(other),
-        };
-        let _ = ctx.storage.agent.save_version(id, &label, &current).await;
-    }
+    let fallback = format!("pre-rollback-{version}");
+    crate::definition::draft::preserve_formal_snapshot(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent,
+        id,
+        &fallback,
+    )
+    .await?;
     update_agent_definition(ctx, &definition).await?;
     Ok(())
 }

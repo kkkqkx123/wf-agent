@@ -7,7 +7,6 @@
 
 use serde_json::Value;
 
-use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::workflow::node_template::NodeTemplate;
 
 use crate::infra::context::ApiContext;
@@ -20,6 +19,7 @@ pub struct NodeTemplateBuilder {
     description: String,
     node_type: String,
     default_config: Option<Value>,
+    version: Option<String>,
 }
 
 impl NodeTemplateBuilder {
@@ -35,12 +35,19 @@ impl NodeTemplateBuilder {
             node_type: node_type.into(),
             description: String::new(),
             default_config: None,
+            version: None,
         }
     }
 
     /// Set the template description.
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
+        self
+    }
+
+    /// Set the business version label carried by the template.
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
         self
     }
 
@@ -58,6 +65,7 @@ impl NodeTemplateBuilder {
             description: self.description,
             node_type: self.node_type,
             default_config: self.default_config,
+            version: self.version,
         };
         wf_config::processor::node_template::validate_node_template(&template)
             .map_err(crate::ApiError::from)?;
@@ -69,19 +77,17 @@ impl NodeTemplateBuilder {
     pub async fn register(self, ctx: &ApiContext) -> crate::ApiResult<()> {
         let template = self.build()?;
         let metadata = wf_types::NodeTemplateStorageMetadata {
-            id: template.id.clone(),
-            name: template.name.clone(),
-            node_type: template.node_type.clone(),
-            description: (!template.description.is_empty()).then_some(template.description.clone()),
+            description: (!template.description.is_empty()).then_some(template.description),
             created_at: wf_common::now(),
             updated_at: wf_common::now(),
-
             derived_from: None,
+            id: template.id,
+            name: template.name,
+            node_type: template.node_type,
+            version: template.version,
+            default_config: template.default_config,
         };
-        ctx.storage.node_template.save(&metadata).await?;
-        ctx.registries
-            .register_node_template(template)
-            .map_err(crate::ApiError::Conflict)?;
+        crate::template::node_template::save_node_template(ctx, &metadata).await?;
         Ok(())
     }
 }
@@ -92,6 +98,7 @@ mod tests {
     use std::sync::Arc;
     use wf_core::registry::Registry;
     use wf_resource::registry::ResourceRegistries;
+    use wf_storage::adapter::base::BaseStorageAdapter;
     use wf_storage::context::StorageContext;
 
     fn make_ctx() -> Arc<ApiContext> {

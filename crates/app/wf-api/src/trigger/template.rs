@@ -189,12 +189,16 @@ pub async fn validate_dry_run(
     Ok(validator.validate(&typed))
 }
 
-/// Register or overwrite a trigger template.
-///
-/// The competition scopes of the merged registry set are checked before
-/// anything is persisted: a scope violation rejects the save without
-/// touching storage or the registry.
-pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
+/// The formal-save entry gate for a trigger template, shared by the
+/// formal save and by manual version snapshots: required fields, a
+/// strict business version when present, and the competition scopes of
+/// the merged registry set. The full reference-closure validator runs
+/// read-only in the dry-run endpoint and as the promotion gate, so
+/// incomplete templates remain storable while promotion stays strict.
+pub(crate) async fn validate_formal_save(
+    ctx: &ApiContext,
+    template: &TriggerTemplateStorageMetadata,
+) -> ApiResult<()> {
     if template.name.trim().is_empty() {
         return Err(crate::infra::error::ApiError::Validation(
             "name: required".to_string(),
@@ -205,11 +209,8 @@ pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -
             "trigger_type: required".to_string(),
         ));
     }
-    // Formal save keeps the entry gate it always had: required fields plus
-    // the competition scopes of the merged registry set. The full
-    // reference-closure validator runs read-only in the dry-run endpoint
-    // and as the promotion gate, so incomplete templates remain storable
-    // while promotion stays strict.
+    wf_types::validate_business_version(template.version.as_deref())
+        .map_err(crate::infra::error::ApiError::Validation)?;
     let incoming = to_typed(template);
     {
         use wf_core::registry::Registry;
@@ -244,10 +245,56 @@ pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -
             }
         }
     }
-    ctx.storage.trigger_template.save(template).await?;
-    let trigger_template = incoming;
-    ctx.registries.upsert_trigger_template(trigger_template);
     Ok(())
+}
+
+/// Register or overwrite a trigger template.
+///
+/// The competition scopes of the merged registry set are checked before
+/// anything is persisted: a scope violation rejects the save without
+/// touching storage or the registry.
+pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
+    validate_formal_save(ctx, template).await?;
+    let mut template = template.clone();
+    template.updated_at = wf_common::now();
+    ctx.storage.trigger_template.save(&template).await?;
+    ctx.registries.upsert_trigger_template(to_typed(&template));
+    Ok(())
+}
+
+/// Replace the stored trigger template from the transport surface.
+///
+/// The caller echoes back the `updated_at` it read; a mismatch is a
+/// conflict instead of a silent overwrite. A content-changing replace
+/// first preserves the stored template as a snapshot. Internal trusted
+/// callers keep using [`save`] directly.
+pub async fn replace(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
+    match get(ctx, &template.id.to_string()).await {
+        Ok(stored) => {
+            if stored.updated_at != template.updated_at {
+                return Err(crate::infra::error::ApiError::Conflict(format!(
+                    "trigger template '{}' was modified since it was read; reload before saving",
+                    template.id
+                )));
+            }
+            let mut before = stored.clone();
+            before.updated_at = 0;
+            let mut after = template.clone();
+            after.updated_at = 0;
+            if before != after {
+                crate::definition::draft::preserve_formal_snapshot(
+                    ctx,
+                    crate::definition::draft::DefinitionKind::Trigger,
+                    &template.id.to_string(),
+                    "pre-update",
+                )
+                .await?;
+            }
+        }
+        Err(crate::infra::error::ApiError::NotFound { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    save(ctx, template).await
 }
 
 pub async fn get(ctx: &ApiContext, id: &str) -> ApiResult<TriggerTemplateStorageMetadata> {
@@ -319,6 +366,7 @@ pub async fn clone_template(
         name: new_name.to_string(),
         trigger_type: source.trigger_type,
         description: source.description,
+        version: source.version,
         category: source.category,
         tags: source.tags,
         enabled: source.enabled,
@@ -404,6 +452,7 @@ mod tests {
             name: format!("template-{id}"),
             trigger_type: trigger_type.into(),
             description: Some(format!("desc {id}")),
+            version: None,
             category: Some("infra".into()),
             tags: Some(vec!["tag-a".into()]),
             enabled: true,

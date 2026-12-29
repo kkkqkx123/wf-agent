@@ -225,6 +225,11 @@ pub enum StorageError {
     #[error("Storage state error: expected {expected}, actual {actual}")]
     StateError { expected: String, actual: String },
 
+    /// A record that must be written at most once (a version snapshot)
+    /// already exists under the same identity.
+    #[error("Storage record already exists: {id}")]
+    AlreadyExists { id: String },
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 }

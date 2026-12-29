@@ -224,7 +224,7 @@ pub(crate) async fn handle_update_agent_template(
     Json(mut template): Json<wf_api::AgentTemplate>,
 ) -> impl IntoResponse {
     template.id = wf_api::Id::from(path.id.clone());
-    match wf_api::template::template_library::update_agent_template(&state.ctx, &template).await {
+    match wf_api::template::template_library::replace_agent_template(&state.ctx, &template).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
     }

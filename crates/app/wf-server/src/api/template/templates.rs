@@ -184,7 +184,7 @@ pub(crate) async fn handle_update_node_template(
     Json(mut template): Json<NodeTemplateStorageMetadata>,
 ) -> impl IntoResponse {
     template.id = wf_api::Id::from(path.id.clone());
-    match wf_api::template::node_template::save_node_template(&state.ctx, &template).await {
+    match wf_api::template::node_template::replace_node_template(&state.ctx, &template).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
     }
@@ -373,7 +373,7 @@ pub(crate) async fn handle_update_trigger_template(
     Json(mut template): Json<TriggerTemplateStorageMetadata>,
 ) -> impl IntoResponse {
     template.id = wf_api::Id::from(path.id.clone());
-    match wf_api::trigger::template::save(&state.ctx, &template).await {
+    match wf_api::trigger::template::replace(&state.ctx, &template).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
     }

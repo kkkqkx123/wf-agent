@@ -6,13 +6,7 @@ use wf_types::workflow::WorkflowMetadata;
 
 use crate::ApiContext;
 
-/// Semantic version increment strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VersionStrategy {
-    Patch,
-    Minor,
-    Major,
-}
+pub use wf_types::version::VersionStrategy;
 
 /// Field-level changes applied by versioned update.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -26,29 +20,11 @@ pub struct WorkflowChanges {
     pub version: Option<String>,
 }
 
-/// Parse a strict MAJOR.MINOR.PATCH business version. Anything else is
-/// rejected instead of coerced so malformed input can never slip through.
+/// Parse a strict MAJOR.MINOR.PATCH business version into the API error
+/// surface. Anything else is rejected instead of coerced so malformed
+/// input can never slip through.
 pub fn parse_business_version(version: &str) -> crate::ApiResult<(u32, u32, u32)> {
-    let parts: Vec<&str> = version.split('.').collect();
-    if parts.len() != 3 {
-        return Err(crate::ApiError::Validation(format!(
-            "invalid workflow version: '{version}', expected MAJOR.MINOR.PATCH"
-        )));
-    }
-    let mut numbers = [0u32; 3];
-    for (index, part) in parts.iter().enumerate() {
-        if part.is_empty() {
-            return Err(crate::ApiError::Validation(format!(
-                "invalid workflow version: '{version}', expected MAJOR.MINOR.PATCH"
-            )));
-        }
-        numbers[index] = part.parse::<u32>().map_err(|_| {
-            crate::ApiError::Validation(format!(
-                "invalid workflow version: '{version}', expected MAJOR.MINOR.PATCH"
-            ))
-        })?;
-    }
-    Ok((numbers[0], numbers[1], numbers[2]))
+    wf_types::version::parse_business_version(version).map_err(crate::ApiError::Validation)
 }
 
 /// Create a versioned update of a workflow. Returns the new version.
@@ -62,12 +38,13 @@ pub async fn create_versioned_update(
     let current = super::definition::get_workflow(ctx, workflow_id).await?;
 
     if keep_original {
-        let base = current
-            .version
-            .clone()
-            .unwrap_or_else(|| "pre-update".to_string());
-        let label = unique_version_label(ctx, workflow_id, &base).await?;
-        super::version::save_workflow_version(ctx, workflow_id, &label, &current).await?;
+        crate::definition::draft::preserve_formal_snapshot(
+            ctx,
+            crate::definition::draft::DefinitionKind::Workflow,
+            workflow_id,
+            "pre-update",
+        )
+        .await?;
     }
 
     let mut updated = current.clone();
@@ -86,13 +63,39 @@ pub async fn create_versioned_update(
     if let Some(edges) = &changes.edges {
         updated.edges = edges.clone();
     }
-    let new_version = match &changes.version {
+    let (mut new_version, explicit) = match &changes.version {
         Some(version) => {
             parse_business_version(version)?;
-            version.clone()
+            (version.clone(), true)
         }
-        None => auto_increment_version(current.version.as_deref().unwrap_or("0.0.0"), strategy)?,
+        None => (
+            wf_types::version::auto_increment_version(
+                current.version.as_deref().unwrap_or("0.0.0"),
+                strategy,
+            )
+            .map_err(crate::ApiError::Validation)?,
+            false,
+        ),
     };
+    // A release label already taken by a snapshot must not be reused for
+    // different content: an explicit label is a conflict, while a
+    // generated label keeps stepping until it reaches a free one.
+    loop {
+        match super::version::get_workflow_version(ctx, workflow_id, &new_version).await {
+            Ok(_) => {
+                if explicit {
+                    return Err(crate::ApiError::Conflict(format!(
+                        "workflow version '{new_version}' already has a saved snapshot"
+                    )));
+                }
+                new_version =
+                    wf_types::version::auto_increment_version(&new_version, VersionStrategy::Patch)
+                        .map_err(crate::ApiError::Validation)?;
+            }
+            Err(crate::ApiError::NotFound { .. }) => break,
+            Err(other) => return Err(other),
+        }
+    }
     updated.version = Some(new_version.clone());
     updated.updated_at = wf_common::now();
 
@@ -100,42 +103,13 @@ pub async fn create_versioned_update(
     Ok(new_version)
 }
 
-/// Resolve a preservation label that never overwrites an existing snapshot.
-/// The preferred label is used when free; otherwise a timestamp suffix
-/// makes it unique.
-async fn unique_version_label(
-    ctx: &ApiContext,
-    workflow_id: &str,
-    base: &str,
-) -> crate::ApiResult<String> {
-    match super::version::get_workflow_version(ctx, workflow_id, base).await {
-        Err(crate::ApiError::NotFound { .. }) => Ok(base.to_string()),
-        Ok(_) => Ok(format!("{}-{}", base, wf_common::now())),
-        Err(other) => Err(other),
-    }
-}
-
 /// Auto-increment a strict semver string.
 pub fn auto_increment_version(
     current_version: &str,
     strategy: VersionStrategy,
 ) -> crate::ApiResult<String> {
-    let (mut major, mut minor, mut patch) = parse_business_version(current_version)?;
-    match strategy {
-        VersionStrategy::Major => {
-            major += 1;
-            minor = 0;
-            patch = 0;
-        }
-        VersionStrategy::Minor => {
-            minor += 1;
-            patch = 0;
-        }
-        VersionStrategy::Patch => {
-            patch += 1;
-        }
-    }
-    Ok(format!("{major}.{minor}.{patch}"))
+    wf_types::version::auto_increment_version(current_version, strategy)
+        .map_err(crate::ApiError::Validation)
 }
 
 #[cfg(test)]
@@ -220,18 +194,9 @@ mod tests {
             auto_increment_version("1.2.3", VersionStrategy::Major).unwrap(),
             "2.0.0"
         );
-        assert!(matches!(
-            auto_increment_version("", VersionStrategy::Patch).unwrap_err(),
-            crate::ApiError::Validation(_)
-        ));
-        assert!(matches!(
-            auto_increment_version("v2", VersionStrategy::Minor).unwrap_err(),
-            crate::ApiError::Validation(_)
-        ));
-        assert!(matches!(
-            auto_increment_version("1.2", VersionStrategy::Patch).unwrap_err(),
-            crate::ApiError::Validation(_)
-        ));
+        assert!(auto_increment_version("", VersionStrategy::Patch).is_err());
+        assert!(auto_increment_version("v2", VersionStrategy::Minor).is_err());
+        assert!(auto_increment_version("1.2", VersionStrategy::Patch).is_err());
     }
 
     #[tokio::test]
@@ -325,5 +290,46 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, crate::ApiError::NotFound { .. }));
+    }
+
+    #[tokio::test]
+    async fn generated_version_skips_taken_snapshot_labels() {
+        let ctx = make_ctx();
+        save_workflow(&ctx, &make_workflow("wf-ver-skip"))
+            .await
+            .unwrap();
+        let mut taken = make_workflow("wf-ver-skip");
+        taken.version = Some("1.0.1".into());
+        crate::workflow::version::save_workflow_version(&ctx, "wf-ver-skip", "1.0.1", &taken)
+            .await
+            .unwrap();
+
+        let explicit = create_versioned_update(
+            &ctx,
+            "wf-ver-skip",
+            VersionStrategy::Patch,
+            &WorkflowChanges {
+                version: Some("1.0.1".into()),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(explicit, crate::ApiError::Conflict(_)),
+            "{explicit:?}"
+        );
+
+        let generated = create_versioned_update(
+            &ctx,
+            "wf-ver-skip",
+            VersionStrategy::Patch,
+            &WorkflowChanges::default(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(generated, "1.0.2");
     }
 }

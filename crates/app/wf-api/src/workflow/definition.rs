@@ -16,7 +16,7 @@ use wf_types::workflow::{WorkflowMetadata, WorkflowTemplate};
 use wf_types::WorkflowDefinition;
 
 use crate::workflow::execution::delete_execution;
-use crate::workflow::version::{get_workflow_version, save_workflow_version};
+use crate::workflow::version::get_workflow_version;
 use crate::{not_found, ApiContext};
 
 /// Persist a workflow and keep the execution registry in sync.
@@ -27,6 +27,46 @@ pub async fn save_workflow(
     workflow: &WorkflowDefinition,
 ) -> crate::ApiResult<()> {
     save_workflow_with_impact(ctx, workflow).await.map(|_| ())
+}
+
+/// Replace the stored workflow from the transport surface.
+///
+/// The caller echoes back the `updated_at` it read; a mismatch means the
+/// stored definition moved since and the replace is rejected as a
+/// conflict instead of silently overwriting the newer content. A
+/// content-changing replace first preserves the stored definition as a
+/// snapshot so the change can be rolled back. Internal trusted callers
+/// keep using [`save_workflow`] directly.
+pub async fn replace_workflow(
+    ctx: &ApiContext,
+    workflow: &WorkflowDefinition,
+) -> crate::ApiResult<()> {
+    match get_workflow(ctx, &workflow.id).await {
+        Ok(stored) => {
+            if stored.updated_at != workflow.updated_at {
+                return Err(crate::ApiError::Conflict(format!(
+                    "workflow '{}' was modified since it was read; reload before saving",
+                    workflow.id
+                )));
+            }
+            let mut before = stored.clone();
+            before.updated_at = 0;
+            let mut after = workflow.clone();
+            after.updated_at = 0;
+            if before != after {
+                crate::definition::draft::preserve_formal_snapshot(
+                    ctx,
+                    crate::definition::draft::DefinitionKind::Workflow,
+                    &workflow.id.to_string(),
+                    "pre-update",
+                )
+                .await?;
+            }
+        }
+        Err(crate::ApiError::NotFound { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    save_workflow(ctx, workflow).await
 }
 
 /// Formal save that also reports the impact on workflows referencing this
@@ -44,6 +84,7 @@ pub async fn save_workflow_with_impact(
     if let Some(version) = workflow.version.as_deref() {
         super::versioning::parse_business_version(version)?;
     }
+    workflow.updated_at = wf_common::now();
     let warnings =
         crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
     if !warnings.is_empty() {
@@ -192,20 +233,14 @@ pub async fn derive_workflow_from_template(
 /// Roll back a workflow to a saved version.
 pub async fn rollback_workflow(ctx: &ApiContext, id: &str, version: &str) -> crate::ApiResult<()> {
     let template = get_workflow_version(ctx, id, version).await?;
-
-    if let Ok(current) = get_workflow(ctx, id).await {
-        let base = current
-            .version
-            .clone()
-            .unwrap_or_else(|| format!("pre-rollback-{}", version));
-        let label = match get_workflow_version(ctx, id, &base).await {
-            Err(crate::ApiError::NotFound { .. }) => base,
-            Ok(_) => format!("{}-{}", base, wf_common::now()),
-            Err(other) => return Err(other),
-        };
-        save_workflow_version(ctx, id, &label, &current).await?;
-    }
-
+    let fallback = format!("pre-rollback-{version}");
+    crate::definition::draft::preserve_formal_snapshot(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        id,
+        &fallback,
+    )
+    .await?;
     save_workflow(ctx, &template).await?;
     Ok(())
 }
@@ -655,7 +690,7 @@ mod tests {
     async fn test_rollback_workflow() {
         let ctx = make_ctx();
         save_workflow(&ctx, &make_workflow("wf-rb")).await.unwrap();
-        save_ver(&ctx, "wf-rb", "0.9", &make_workflow("wf-rb"))
+        save_ver(&ctx, "wf-rb", "1.0.0", &make_workflow("wf-rb"))
             .await
             .unwrap();
 
@@ -663,7 +698,7 @@ mod tests {
         current.name = "Workflow changed".into();
         save_workflow(&ctx, &current).await.unwrap();
 
-        rollback_workflow(&ctx, "wf-rb", "0.9").await.unwrap();
+        rollback_workflow(&ctx, "wf-rb", "1.0.0").await.unwrap();
         let restored = get_workflow(&ctx, "wf-rb").await.unwrap();
         assert_eq!(restored.name, "Workflow wf-rb");
         assert_eq!(
@@ -825,7 +860,7 @@ mod tests {
             )
             .await
             .unwrap();
-        save_ver(&ctx, "wf-cascade", "0.1", &make_workflow("wf-cascade"))
+        save_ver(&ctx, "wf-cascade", "1.0.0", &make_workflow("wf-cascade"))
             .await
             .unwrap();
 
@@ -849,14 +884,14 @@ mod tests {
     async fn test_rollback_preserves_previous_current_version() {
         let ctx = make_ctx();
         save_workflow(&ctx, &make_workflow("wf-rb2")).await.unwrap();
-        save_ver(&ctx, "wf-rb2", "0.8", &make_workflow("wf-rb2"))
+        save_ver(&ctx, "wf-rb2", "1.0.0", &make_workflow("wf-rb2"))
             .await
             .unwrap();
 
         let mut current = make_workflow("wf-rb2");
         current.name = "Workflow changed".into();
         save_workflow(&ctx, &current).await.unwrap();
-        rollback_workflow(&ctx, "wf-rb2", "0.8").await.unwrap();
+        rollback_workflow(&ctx, "wf-rb2", "1.0.0").await.unwrap();
 
         let restored = get_workflow(&ctx, "wf-rb2").await.unwrap();
         assert_eq!(restored.name, "Workflow wf-rb2");

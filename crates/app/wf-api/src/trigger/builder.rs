@@ -187,6 +187,7 @@ impl TriggerTemplateBuilder {
             trigger_type: crate::trigger::template::trigger_type_of(condition_value.as_ref())
                 .to_string(),
             description: template.description.clone(),
+            version: None,
             category: None,
             tags: None,
             enabled: template.enabled.unwrap_or(true),

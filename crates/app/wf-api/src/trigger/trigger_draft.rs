@@ -94,6 +94,7 @@ mod tests {
             name: format!("draft-{id}"),
             trigger_type: "event".into(),
             description: None,
+            version: None,
             category: None,
             tags: None,
             enabled: true,

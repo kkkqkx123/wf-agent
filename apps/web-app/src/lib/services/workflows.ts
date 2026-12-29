@@ -53,13 +53,10 @@ interface WorkflowDto {
  * fields the list view reads from it. */
 type WorkflowDetailDoc = WorkflowDto & WorkflowDefinitionDoc;
 
-function parseVersion(value: string | number | undefined, fallback: number): number {
-	if (typeof value === 'number') return value;
-	if (typeof value === 'string') {
-		const parsed = parseInt(value, 10);
-		return Number.isNaN(parsed) ? fallback : parsed;
-	}
-	return fallback;
+function versionLabel(value: string | number | undefined): string {
+	if (typeof value === 'string' && value) return value;
+	if (typeof value === 'number') return String(value);
+	return '0.0.0';
 }
 
 function toIso(value: number | string | null | undefined): string {
@@ -88,7 +85,7 @@ function toWorkflow(d: WorkflowDto): Workflow {
 		category: d.category ?? '',
 		tags: d.tags ?? [],
 		author: d.author ?? '',
-		version: parseVersion(d.version, 1),
+		version: versionLabel(d.version),
 		status: d.status ?? 'active',
 		nodeCount: d.node_count ?? 0,
 		edgeCount: d.edge_count ?? 0,

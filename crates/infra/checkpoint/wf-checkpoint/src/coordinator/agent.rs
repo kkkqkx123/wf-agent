@@ -593,7 +593,7 @@ impl CheckpointCoordinator for AgentCheckpointCoordinator {
                 });
             }
         }
-        let checkpoint = self.load_migrated(checkpoint_id).await?;
+        let checkpoint = self.load_version_checked(checkpoint_id).await?;
         self.validate_checkpoint(&checkpoint).await?;
 
         let mut entity = match checkpoint.r#type {

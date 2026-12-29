@@ -366,9 +366,18 @@ mod tests {
                 directory: None,
             },
         )
-        .await
-        .expect("partial run completes");
-        let execution_id = partial.execution_id.to_string();
+        .await;
+        assert!(
+            partial.is_err(),
+            "step budget exhaustion stops the partial run after v1"
+        );
+        let records = ctx.storage.workflow_execution.list(None).await.unwrap();
+        let execution_id = records
+            .iter()
+            .find(|record| record.workflow_id == "wf-rec-1")
+            .expect("partial run persisted its execution record")
+            .id
+            .to_string();
 
         // Simulate a crash mid-run: the persisted record is flipped back to
         // Running with its checkpoints still on the store.

@@ -480,7 +480,9 @@ async fn workflow_search_and_versioned_update_via_api() {
         .is_empty());
 
     // Sanity: saved versions remain intact after the versioned updates.
-    save_workflow_version(&ctx, "wf-audit", "0.5", &make_workflow("wf-audit"))
+    let mut historical = make_workflow("wf-audit");
+    historical.version = Some("0.5.0".into());
+    save_workflow_version(&ctx, "wf-audit", "0.5.0", &historical)
         .await
         .unwrap();
     let versions = wf_api::workflow::list_workflow_versions(&ctx, "wf-audit")

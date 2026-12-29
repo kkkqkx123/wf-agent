@@ -332,14 +332,15 @@ export interface DefinitionDraft {
 /** One saved version of a formal definition. */
 export interface DefinitionVersion {
 	kind: DefinitionKind;
+	/** Snapshot label, exactly as the server recorded it. */
 	version: string;
 	createdAt: string;
 	author: string;
 	note: string;
-	/** The newest version is the one in place now. */
+	/** The newest snapshot (first in the server list) marks current state. */
 	current: boolean;
-	/** The definition as it was saved. */
-	definition: Record<string, unknown>;
+	/** Content hash of the saved definition, when the server reported one. */
+	contentHash: string | null;
 }
 
 export interface Workflow {
@@ -349,7 +350,7 @@ export interface Workflow {
 	category: string;
 	tags: string[];
 	author: string;
-	version: number;
+	version: string;
 	status: string;
 	nodeCount: number;
 	edgeCount: number;

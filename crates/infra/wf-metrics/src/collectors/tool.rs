@@ -34,17 +34,14 @@ impl ToolMetricsCollector {
         &self.inner
     }
 
-    pub fn record_tool_call_start(&self, tool_name: &str, execution_id: &str) {
-        self.inner.increment_counter(
-            tool_metrics::CALL_COUNT,
-            labels(&[("tool", tool_name), ("execution_id", execution_id)]),
-        );
+    pub fn record_tool_call_start(&self, tool_name: &str) {
+        self.inner
+            .increment_counter(tool_metrics::CALL_COUNT, labels(&[("tool", tool_name)]));
     }
 
     pub fn record_tool_call_complete(
         &self,
         tool_name: &str,
-        execution_id: &str,
         success: bool,
         duration_ms: f64,
         parameter_size: u64,
@@ -52,7 +49,6 @@ impl ToolMetricsCollector {
     ) {
         let labels = labels(&[
             ("tool", tool_name),
-            ("execution_id", execution_id),
             ("success", if success { "true" } else { "false" }),
         ]);
         self.inner
@@ -66,14 +62,10 @@ impl ToolMetricsCollector {
             .set_gauge(tool_metrics::RESULT_SIZE, result_size as f64, labels);
     }
 
-    pub fn record_tool_call_error(&self, tool_name: &str, execution_id: &str, error_type: &str) {
+    pub fn record_tool_call_error(&self, tool_name: &str, error_type: &str) {
         self.inner.increment_counter(
             tool_metrics::ERROR_COUNT,
-            labels(&[
-                ("tool", tool_name),
-                ("execution_id", execution_id),
-                ("error_type", error_type),
-            ]),
+            labels(&[("tool", tool_name), ("error_type", error_type)]),
         );
     }
 
@@ -277,8 +269,8 @@ mod tests {
     #[test]
     fn records_tool_calls() {
         let c = collector();
-        c.record_tool_call_start("http", "exec-1");
-        c.record_tool_call_complete("http", "exec-1", true, 120.0, 50, 1024);
+        c.record_tool_call_start("http");
+        c.record_tool_call_complete("http", true, 120.0, 50, 1024);
         let stats = c.usage_stats();
         assert_eq!(stats.total, 1);
         assert_eq!(stats.success, 1);
@@ -289,8 +281,8 @@ mod tests {
     #[test]
     fn records_tool_errors() {
         let c = collector();
-        c.record_tool_call_start("http", "exec-1");
-        c.record_tool_call_error("http", "exec-1", "timeout");
+        c.record_tool_call_start("http");
+        c.record_tool_call_error("http", "timeout");
         let stats = c.usage_stats();
         assert_eq!(stats.total, 1);
         assert_eq!(stats.failure, 1);
@@ -300,7 +292,7 @@ mod tests {
     #[test]
     fn records_sizes() {
         let c = collector();
-        c.record_tool_call_complete("http", "exec-1", true, 10.0, 100, 2048);
+        c.record_tool_call_complete("http", true, 10.0, 100, 2048);
         let size = c
             .inner
             .query(&crate::metric::MetricFilter {

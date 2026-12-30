@@ -75,10 +75,10 @@ fn alert_counters_increment_in_original_collector() {
     use wf_metrics::collector::CollectorConfig;
     use wf_metrics::CheckpointMetricsCollector;
     let collector = CheckpointMetricsCollector::new(CollectorConfig::default());
-    collector.record_async_projection_failure("loop-1");
-    collector.record_persistence_backlog("loop-1");
-    collector.record_persistence_failure("loop-1");
-    collector.record_cleanup_skip("loop-1");
+    collector.record_async_projection_failure();
+    collector.record_persistence_backlog();
+    collector.record_persistence_failure();
+    collector.record_cleanup_skip();
     let stats = collector.usage_stats();
     assert_eq!(stats.async_projection_failures, 1);
     assert_eq!(stats.persistence_backlog, 1);

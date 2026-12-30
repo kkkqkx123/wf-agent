@@ -54,9 +54,9 @@ impl FileCheckpointManager {
         let duration_ms = start.elapsed().as_millis() as f64;
         if let Some(ref metrics) = self.checkpoint_metrics() {
             match &result {
-                Ok(Some(_)) => metrics.record_load(entity_id, duration_ms, true),
+                Ok(Some(_)) => metrics.record_load(duration_ms, true),
                 Ok(None) => {}
-                Err(_) => metrics.record_load(entity_id, duration_ms, false),
+                Err(_) => metrics.record_load(duration_ms, false),
             }
         }
         result

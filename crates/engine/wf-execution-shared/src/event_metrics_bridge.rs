@@ -54,21 +54,12 @@ impl EventMetricsBridge {
                 .and_then(|m| m.get("source").and_then(|v| v.as_str()))
                 .unwrap_or("event")
                 .to_string();
-            self.registry
-                .error()
-                .record_error(error_type, &source, event.execution_id.as_deref());
-            if let Some(ref execution_id) = event.execution_id {
-                self.registry
-                    .error()
-                    .record_affected_execution(execution_id);
-            }
+            self.registry.error().record_error(error_type, &source);
         }
 
-        self.registry.event().record_event(
-            &format!("{:?}", event.r#type),
-            event.execution_id.as_deref(),
-            event.workflow_id.as_deref(),
-        );
+        self.registry
+            .event()
+            .record_event(&format!("{:?}", event.r#type), event.workflow_id.as_deref());
     }
 }
 

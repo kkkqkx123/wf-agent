@@ -34,7 +34,6 @@ pub struct NodeTypePerformance {
 pub struct NodeExecutionRecord<'a> {
     pub node_id: &'a str,
     pub node_type: &'a str,
-    pub execution_id: &'a str,
     pub success: bool,
     pub duration_ms: f64,
     pub input_size: u64,
@@ -71,7 +70,6 @@ impl NodeMetricsCollector {
         let mut l = vec![
             ("node_id", record.node_id),
             ("node_type", record.node_type),
-            ("execution_id", record.execution_id),
             ("success", if record.success { "true" } else { "false" }),
         ];
         if let Some(t) = record.error_type {
@@ -352,7 +350,6 @@ mod tests {
         c.record_execution(NodeExecutionRecord {
             node_id: "node-1",
             node_type: "Llm",
-            execution_id: "exec-1",
             success: true,
             duration_ms: 30.0,
             input_size: 100,
@@ -372,7 +369,6 @@ mod tests {
         c.record_execution(NodeExecutionRecord {
             node_id: "node-1",
             node_type: "Script",
-            execution_id: "exec-1",
             success: false,
             duration_ms: 5.0,
             input_size: 10,
@@ -392,11 +388,10 @@ mod tests {
     #[test]
     fn node_type_performance_aggregates_by_type() {
         let c = collector();
-        for (execution_id, duration) in [("e1", 10.0), ("e2", 20.0), ("e3", 30.0)] {
+        for duration in [10.0, 20.0, 30.0] {
             c.record_execution(NodeExecutionRecord {
                 node_id: "n1",
                 node_type: "Llm",
-                execution_id,
                 success: true,
                 duration_ms: duration,
                 input_size: 1,
@@ -407,7 +402,6 @@ mod tests {
         c.record_execution(NodeExecutionRecord {
             node_id: "n2",
             node_type: "Script",
-            execution_id: "e4",
             success: false,
             duration_ms: 5.0,
             input_size: 1,

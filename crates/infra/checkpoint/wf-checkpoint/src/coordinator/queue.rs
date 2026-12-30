@@ -30,7 +30,7 @@ pub async fn push_persistence_handle(
             "persistence queue full; awaiting backlog",
         );
         if let Some(metrics) = metrics {
-            metrics.record_persistence_backlog(entity_id);
+            metrics.record_persistence_backlog();
         }
         let backlog: Vec<_> = std::mem::take(&mut *guard);
         drop(guard);
@@ -45,7 +45,7 @@ pub async fn push_persistence_handle(
                     &format!("persistence task panicked: {join_err}"),
                 );
                 if let Some(metrics) = metrics {
-                    metrics.record_persistence_failure(entity_id);
+                    metrics.record_persistence_failure();
                 }
             }
         }
@@ -76,7 +76,7 @@ pub async fn drain_persistence_handles(
                 &format!("persistence task panicked: {join_err}"),
             );
             if let Some(metrics) = metrics {
-                metrics.record_persistence_failure(entity_id);
+                metrics.record_persistence_failure();
             }
         }
     }

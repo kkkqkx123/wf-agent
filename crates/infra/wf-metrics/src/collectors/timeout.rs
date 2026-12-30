@@ -35,54 +35,44 @@ impl TimeoutMetricsCollector {
     }
 
     /// Record a timeout registration with its configured duration.
-    pub fn record_registration(&self, tag: &str, duration_ms: f64, execution_id: &str) {
-        self.inner.increment_counter(
-            timeout_metrics::REGISTRATION_COUNT,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
-        );
+    pub fn record_registration(&self, tag: &str, duration_ms: f64) {
+        self.inner
+            .increment_counter(timeout_metrics::REGISTRATION_COUNT, labels(&[("tag", tag)]));
         self.inner.observe_histogram(
             timeout_metrics::DURATION_CONFIGURED,
             duration_ms,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
+            labels(&[("tag", tag)]),
         );
     }
 
     /// Record a timeout expiration with the actual elapsed duration.
-    pub fn record_expiration(&self, tag: &str, actual_ms: f64, execution_id: &str) {
-        self.inner.increment_counter(
-            timeout_metrics::EXPIRATION_COUNT,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
-        );
+    pub fn record_expiration(&self, tag: &str, actual_ms: f64) {
+        self.inner
+            .increment_counter(timeout_metrics::EXPIRATION_COUNT, labels(&[("tag", tag)]));
         self.inner.observe_histogram(
             timeout_metrics::DURATION_ACTUAL,
             actual_ms,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
+            labels(&[("tag", tag)]),
         );
     }
 
     /// Record a timeout cancellation with a categorical reason.
-    pub fn record_cancellation(&self, tag: &str, reason: &str, execution_id: &str) {
+    pub fn record_cancellation(&self, tag: &str, reason: &str) {
         self.inner.increment_counter(
             timeout_metrics::CANCELLATION_COUNT,
-            labels(&[
-                ("tag", tag),
-                ("reason", reason),
-                ("execution_id", execution_id),
-            ]),
+            labels(&[("tag", tag), ("reason", reason)]),
         );
     }
 
     /// Record a timeout warning (e.g. near expiry notification) with the
     /// remaining time.
-    pub fn record_warning(&self, tag: &str, remaining_ms: f64, execution_id: &str) {
-        self.inner.increment_counter(
-            timeout_metrics::WARNING_COUNT,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
-        );
+    pub fn record_warning(&self, tag: &str, remaining_ms: f64) {
+        self.inner
+            .increment_counter(timeout_metrics::WARNING_COUNT, labels(&[("tag", tag)]));
         self.inner.set_gauge(
             timeout_metrics::WARNING_REMAINING_TIME,
             remaining_ms,
-            labels(&[("tag", tag), ("execution_id", execution_id)]),
+            labels(&[("tag", tag)]),
         );
     }
 
@@ -151,10 +141,10 @@ mod tests {
     #[test]
     fn records_registration_expiration_and_cancellation() {
         let c = collector();
-        c.record_registration("tool", 1000.0, "exec-1");
-        c.record_expiration("tool", 1001.0, "exec-1");
-        c.record_cancellation("tool", "user", "exec-1");
-        c.record_warning("tool", 200.0, "exec-1");
+        c.record_registration("tool", 1000.0);
+        c.record_expiration("tool", 1001.0);
+        c.record_cancellation("tool", "user");
+        c.record_warning("tool", 200.0);
 
         let stats = c.stats();
         assert_eq!(stats.registration_count, 1);
@@ -168,7 +158,7 @@ mod tests {
     #[test]
     fn exports_prometheus() {
         let c = collector();
-        c.record_expiration("tool", 500.0, "exec-1");
+        c.record_expiration("tool", 500.0);
         let text = c.to_prometheus();
         assert!(text.contains(timeout_metrics::EXPIRATION_COUNT));
         assert!(text.contains(timeout_metrics::DURATION_ACTUAL));

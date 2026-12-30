@@ -211,7 +211,6 @@ impl WorkflowCoordinator {
                         metrics.timeout().record_expiration(
                             "workflow_wall_clock",
                             (now() - self.start_time) as f64,
-                            &entity.id().to_string(),
                         );
                         metrics
                             .workflow()

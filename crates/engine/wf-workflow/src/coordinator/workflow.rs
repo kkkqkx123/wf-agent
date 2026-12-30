@@ -225,11 +225,9 @@ impl WorkflowCoordinator {
         if let Some(max_execution_time) = ctx.options.max_execution_time {
             if max_execution_time > 0 {
                 if let Some(ref metrics) = ctx.metrics {
-                    metrics.timeout().record_registration(
-                        "workflow_wall_clock",
-                        max_execution_time as f64,
-                        &ctx.execution_id.to_string(),
-                    );
+                    metrics
+                        .timeout()
+                        .record_registration("workflow_wall_clock", max_execution_time as f64);
                 }
             }
         }

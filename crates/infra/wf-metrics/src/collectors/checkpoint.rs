@@ -44,36 +44,28 @@ impl CheckpointMetricsCollector {
     }
 
     /// Record a completed checkpoint creation.
-    pub fn record_creation(
-        &self,
-        entity_id: &str,
-        duration_ms: f64,
-        size_bytes: u64,
-        is_full: bool,
-    ) {
+    pub fn record_creation(&self, duration_ms: f64, size_bytes: u64, is_full: bool) {
         let kind = if is_full { "full" } else { "delta" };
         self.inner.increment_counter(
             checkpoint_metrics::CREATION_COUNT,
-            labels(&[("entity_id", entity_id), ("kind", kind)]),
+            labels(&[("kind", kind)]),
         );
         self.inner.observe_histogram(
             checkpoint_metrics::CREATION_DURATION,
             duration_ms,
-            labels(&[("entity_id", entity_id), ("kind", kind)]),
+            labels(&[("kind", kind)]),
         );
         self.inner.set_gauge(
             checkpoint_metrics::CREATION_SIZE,
             size_bytes as f64,
-            labels(&[("entity_id", entity_id), ("kind", kind)]),
+            labels(&[("kind", kind)]),
         );
     }
 
     /// Record a failed checkpoint creation attempt.
-    pub fn record_creation_failure(&self, entity_id: &str) {
-        self.inner.increment_counter(
-            checkpoint_metrics::CREATION_FAILURE_COUNT,
-            labels(&[("entity_id", entity_id)]),
-        );
+    pub fn record_creation_failure(&self) {
+        self.inner
+            .increment_counter(checkpoint_metrics::CREATION_FAILURE_COUNT, labels(&[]));
     }
 
     /// Record a checkpoint cleanup run. Deleted checkpoints accumulate in
@@ -97,66 +89,52 @@ impl CheckpointMetricsCollector {
     }
 
     /// Record a checkpoint load with its outcome.
-    pub fn record_load(&self, entity_id: &str, duration_ms: f64, success: bool) {
+    pub fn record_load(&self, duration_ms: f64, success: bool) {
         self.inner.increment_counter(
             checkpoint_metrics::LOAD_COUNT,
-            labels(&[
-                ("entity_id", entity_id),
-                ("success", if success { "true" } else { "false" }),
-            ]),
+            labels(&[("success", if success { "true" } else { "false" })]),
         );
-        self.inner.observe_histogram(
-            checkpoint_metrics::LOAD_DURATION,
-            duration_ms,
-            labels(&[("entity_id", entity_id)]),
-        );
+        self.inner
+            .observe_histogram(checkpoint_metrics::LOAD_DURATION, duration_ms, labels(&[]));
         if !success {
-            self.inner.increment_counter(
-                checkpoint_metrics::LOAD_FAILURE_COUNT,
-                labels(&[("entity_id", entity_id)]),
-            );
+            self.inner
+                .increment_counter(checkpoint_metrics::LOAD_FAILURE_COUNT, labels(&[]));
         }
     }
 
     /// Record the current delta chain length for an entity.
-    pub fn record_chain_length(&self, entity_id: &str, chain_length: u64) {
+    pub fn record_chain_length(&self, chain_length: u64) {
         self.inner.set_gauge(
             checkpoint_metrics::CHAIN_LENGTH,
             chain_length as f64,
-            labels(&[("entity_id", entity_id)]),
+            labels(&[]),
         );
     }
 
     /// Record an async projection failure (best-effort file projection).
-    pub fn record_async_projection_failure(&self, entity_id: &str) {
+    pub fn record_async_projection_failure(&self) {
         self.inner.increment_counter(
             checkpoint_metrics::ASYNC_PROJECTION_FAILURE_COUNT,
-            labels(&[("entity_id", entity_id)]),
+            labels(&[]),
         );
     }
 
     /// Record a persistence queue backlog drain (queue full, awaiting backlog).
-    pub fn record_persistence_backlog(&self, entity_id: &str) {
-        self.inner.increment_counter(
-            checkpoint_metrics::PERSISTENCE_BACKLOG_COUNT,
-            labels(&[("entity_id", entity_id)]),
-        );
+    pub fn record_persistence_backlog(&self) {
+        self.inner
+            .increment_counter(checkpoint_metrics::PERSISTENCE_BACKLOG_COUNT, labels(&[]));
     }
 
     /// Record a persistence task failure (panicked or failed projection).
-    pub fn record_persistence_failure(&self, entity_id: &str) {
-        self.inner.increment_counter(
-            checkpoint_metrics::PERSISTENCE_FAILURE_COUNT,
-            labels(&[("entity_id", entity_id)]),
-        );
+    pub fn record_persistence_failure(&self) {
+        self.inner
+            .increment_counter(checkpoint_metrics::PERSISTENCE_FAILURE_COUNT, labels(&[]));
     }
 
     /// Record a cleanup race skip (target cleaned up before write-back).
-    pub fn record_cleanup_skip(&self, entity_id: &str) {
-        self.inner.increment_counter(
-            checkpoint_metrics::CLEANUP_SKIP_COUNT,
-            labels(&[("entity_id", entity_id)]),
-        );
+    pub fn record_cleanup_skip(&self) {
+        self.inner
+            .increment_counter(checkpoint_metrics::CLEANUP_SKIP_COUNT, labels(&[]));
     }
 
     pub fn usage_stats(&self) -> CheckpointUsageStats {
@@ -240,13 +218,13 @@ mod tests {
     #[test]
     fn records_creation_cleanup_load_and_chain() {
         let c = collector();
-        c.record_creation("exec-1", 12.0, 1024, true);
-        c.record_creation("exec-1", 8.0, 512, true);
-        c.record_creation_failure("exec-1");
+        c.record_creation(12.0, 1024, true);
+        c.record_creation(8.0, 512, true);
+        c.record_creation_failure();
         c.record_cleanup(3, 2048, 5.0);
-        c.record_load("exec-1", 4.0, true);
-        c.record_load("exec-1", 6.0, false);
-        c.record_chain_length("exec-1", 7);
+        c.record_load(4.0, true);
+        c.record_load(6.0, false);
+        c.record_chain_length(7);
 
         let stats = c.usage_stats();
         assert_eq!(stats.creation_count, 2);
@@ -261,7 +239,7 @@ mod tests {
     #[test]
     fn exports_prometheus() {
         let c = collector();
-        c.record_creation("exec-1", 12.0, 1024, true);
+        c.record_creation(12.0, 1024, true);
         let text = c.to_prometheus();
         assert!(text.contains(checkpoint_metrics::CREATION_COUNT));
         assert!(text.contains(checkpoint_metrics::CREATION_DURATION));

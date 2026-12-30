@@ -616,8 +616,8 @@ mod tests {
         registry.deploy_jobs().record_submit("alpha");
         registry.workflow().record_execution_start("wf-1");
         registry.node().record_execution_start("n1", "Llm");
-        registry.event().record_event("NodeStarted", None, None);
-        registry.tool().record_tool_call_start("http", "exec-1");
+        registry.event().record_event("NodeStarted", None);
+        registry.tool().record_tool_call_start("http");
         registry
             .token()
             .record_token_usage(&crate::collectors::TokenUsageRecord {
@@ -627,26 +627,22 @@ mod tests {
                 reported_total_tokens: 15,
                 ..Default::default()
             });
-        registry.error().record_error("llm", "agent", None);
+        registry.error().record_error("llm", "agent");
         registry.agent().record_execution_start("default");
         registry.agent_loop().record_iteration(100.0);
         registry.config().record_access();
         registry.resource().record_memory_usage(1024);
         registry
             .subgraph()
-            .record_execution_complete("sg-1", "exec-1", true, 10.0, None);
+            .record_execution_complete("sg-1", true, 10.0, None);
         registry
             .template()
             .record_render_complete("system.main", 10.0, true, &[]);
         registry
             .retry_budget()
             .record_budget_consumption(1, 50, crate::labels(&[]));
-        registry
-            .timeout()
-            .record_registration("tool", 1000.0, "exec-1");
-        registry
-            .checkpoint()
-            .record_creation("exec-1", 10.0, 1024, true);
+        registry.timeout().record_registration("tool", 1000.0);
+        registry.checkpoint().record_creation(10.0, 1024, true);
         registry.compaction().record_plan_emitted("plan", false);
         registry
             .http()

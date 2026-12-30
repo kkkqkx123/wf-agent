@@ -90,7 +90,6 @@ mod tests {
             .record_execution(wf_metrics::collectors::node::NodeExecutionRecord {
                 node_id: "n1",
                 node_type: "Llm",
-                execution_id: "e1",
                 success: true,
                 duration_ms: 30.0,
                 input_size: 10,
@@ -102,8 +101,8 @@ mod tests {
             .agent()
             .record_execution_complete("default", true, 100.0);
         registry.agent_loop().record_iteration(50.0);
-        registry.error().record_error("llm", "agent", Some("e1"));
-        registry.tool().record_tool_call_start("http", "e1");
+        registry.error().record_error("llm", "agent");
+        registry.tool().record_tool_call_start("http");
         registry
             .token()
             .record_token_usage(&wf_metrics::collectors::TokenUsageRecord {
@@ -121,12 +120,8 @@ mod tests {
             });
         registry.config().record_access();
         registry.resource().record_memory_usage(1024);
-        registry
-            .event()
-            .record_event("NodeStarted", Some("e1"), Some("wf-1"));
-        registry
-            .event()
-            .record_event("NodeCompleted", Some("e1"), Some("wf-1"));
+        registry.event().record_event("NodeStarted", Some("wf-1"));
+        registry.event().record_event("NodeCompleted", Some("wf-1"));
         registry
     }
 
@@ -184,7 +179,6 @@ mod tests {
             .record_execution(wf_metrics::collectors::node::NodeExecutionRecord {
                 node_id: "n2",
                 node_type: "Script",
-                execution_id: "e1",
                 success: true,
                 duration_ms: 5.0,
                 input_size: 1,
@@ -196,7 +190,6 @@ mod tests {
             .record_execution(wf_metrics::collectors::node::NodeExecutionRecord {
                 node_id: "n3",
                 node_type: "Llm",
-                execution_id: "e2",
                 success: true,
                 duration_ms: 5.0,
                 input_size: 1,

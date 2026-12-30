@@ -23,30 +23,25 @@ impl SubgraphMetricsCollector {
     }
 
     /// Record the start of a subgraph execution (depth = nesting level).
-    pub fn record_execution_start(&self, subgraph_id: &str, execution_id: &str, depth: u32) {
+    pub fn record_execution_start(&self, subgraph_id: &str, depth: u32) {
         self.inner.increment_counter(
             subgraph_metrics::EXECUTION_COUNT,
-            labels(&[("subgraph_id", subgraph_id), ("execution_id", execution_id)]),
+            labels(&[("subgraph_id", subgraph_id)]),
         );
-        self.inner.observe_histogram(
-            subgraph_metrics::NESTED_DEPTH,
-            depth as f64,
-            labels(&[("execution_id", execution_id)]),
-        );
+        self.inner
+            .observe_histogram(subgraph_metrics::NESTED_DEPTH, depth as f64, labels(&[]));
     }
 
     /// Record the completion of a subgraph execution.
     pub fn record_execution_complete(
         &self,
         subgraph_id: &str,
-        execution_id: &str,
         success: bool,
         duration_ms: f64,
         error_type: Option<&str>,
     ) {
         let mut l = vec![
             ("subgraph_id", subgraph_id),
-            ("execution_id", execution_id),
             ("success", if success { "true" } else { "false" }),
         ];
         if let Some(t) = error_type {
@@ -101,8 +96,8 @@ mod tests {
     #[test]
     fn records_execution_lifecycle() {
         let c = collector();
-        c.record_execution_start("sg-1", "exec-1", 1);
-        c.record_execution_complete("sg-1", "exec-1", true, 120.0, None);
+        c.record_execution_start("sg-1", 1);
+        c.record_execution_complete("sg-1", true, 120.0, None);
         assert_eq!(counter_total(&c, subgraph_metrics::EXECUTION_COUNT), 1.0);
         assert_eq!(counter_total(&c, subgraph_metrics::SUCCESS_COUNT), 1.0);
         assert_eq!(counter_total(&c, subgraph_metrics::FAILURE_COUNT), 0.0);
@@ -111,15 +106,15 @@ mod tests {
     #[test]
     fn records_failures_with_error_type() {
         let c = collector();
-        c.record_execution_start("sg-1", "exec-1", 2);
-        c.record_execution_complete("sg-1", "exec-1", false, 30.0, Some("timeout"));
+        c.record_execution_start("sg-1", 2);
+        c.record_execution_complete("sg-1", false, 30.0, Some("timeout"));
         assert_eq!(counter_total(&c, subgraph_metrics::FAILURE_COUNT), 1.0);
     }
 
     #[test]
     fn duration_is_a_persistable_histogram() {
         let c = collector();
-        c.record_execution_complete("sg-1", "exec-1", true, 100.0, None);
+        c.record_execution_complete("sg-1", true, 100.0, None);
         let metric = c
             .inner
             .latest_snapshots(&MetricFilter {

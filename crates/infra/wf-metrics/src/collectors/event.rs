@@ -30,16 +30,8 @@ impl EventMetricsCollector {
         &self.inner
     }
 
-    pub fn record_event(
-        &self,
-        event_type: &str,
-        execution_id: Option<&str>,
-        workflow_id: Option<&str>,
-    ) {
+    pub fn record_event(&self, event_type: &str, workflow_id: Option<&str>) {
         let mut pairs = vec![("event_type", event_type)];
-        if let Some(exec_id) = execution_id {
-            pairs.push(("execution_id", exec_id));
-        }
         if let Some(wf_id) = workflow_id {
             pairs.push(("workflow_id", wf_id));
         }
@@ -132,9 +124,9 @@ mod tests {
     #[test]
     fn records_and_groups_events() {
         let c = collector();
-        c.record_event("NodeStarted", Some("exec-1"), Some("wf-1"));
-        c.record_event("NodeCompleted", Some("exec-1"), Some("wf-1"));
-        c.record_event("NodeStarted", Some("exec-2"), Some("wf-1"));
+        c.record_event("NodeStarted", Some("wf-1"));
+        c.record_event("NodeCompleted", Some("wf-1"));
+        c.record_event("NodeStarted", Some("wf-1"));
         let stats = c.stats();
         assert_eq!(stats.total, 3);
         assert_eq!(stats.by_type.get("NodeStarted"), Some(&2));

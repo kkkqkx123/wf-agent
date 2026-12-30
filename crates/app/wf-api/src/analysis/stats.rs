@@ -264,7 +264,6 @@ mod tests {
         registry.node().record_execution(NodeExecutionRecord {
             node_id: "n1",
             node_type: "Llm",
-            execution_id: "e1",
             success: true,
             duration_ms: 5.0,
             input_size: 1,
@@ -274,7 +273,6 @@ mod tests {
         registry.node().record_execution(NodeExecutionRecord {
             node_id: "n2",
             node_type: "Script",
-            execution_id: "e2",
             success: true,
             duration_ms: 3.0,
             input_size: 1,
@@ -289,17 +287,13 @@ mod tests {
         registry
             .agent()
             .record_execution_complete("profile-b", true, 10.0);
-        registry.tool().record_tool_call_start("http", "e1");
+        registry.tool().record_tool_call_start("http");
         registry
             .tool()
-            .record_tool_call_complete("http", "e1", true, 2.0, 10, 20);
-        registry.error().record_error("llm", "agent", Some("e1"));
-        registry
-            .event()
-            .record_event("NodeStarted", Some("e1"), Some("wf-1"));
-        registry
-            .event()
-            .record_event("NodeCompleted", Some("e1"), Some("wf-1"));
+            .record_tool_call_complete("http", true, 2.0, 10, 20);
+        registry.error().record_error("llm", "agent");
+        registry.event().record_event("NodeStarted", Some("wf-1"));
+        registry.event().record_event("NodeCompleted", Some("wf-1"));
         registry
     }
 

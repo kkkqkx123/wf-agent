@@ -296,9 +296,7 @@ pub async fn execute(
             .error
             .unwrap_or_else(|| "script execution failed".into());
         if let Some(metrics) = ctx.metrics.as_ref() {
-            metrics
-                .error()
-                .record_error("script_execution", "script", None);
+            metrics.error().record_error("script_execution", "script");
             metrics
                 .template()
                 .record_error(&params.name, "execution_failed", &[]);

@@ -98,9 +98,8 @@ impl AgentExecutionCoordinator {
             Some(max) if max > 0 => {
                 let interruption = entity.interruption().clone();
                 let timeout_flag = entity.timeout_flag();
-                let execution_id = entity.id().to_string();
                 if let Some(ref metrics) = timeout_metrics {
-                    metrics.record_registration("agent_wall_clock", max as f64, &execution_id);
+                    metrics.record_registration("agent_wall_clock", max as f64);
                 }
                 let registered_at = std::time::Instant::now();
                 let fire_metrics = timeout_metrics.clone();
@@ -116,7 +115,6 @@ impl AgentExecutionCoordinator {
                             metrics.record_expiration(
                                 "agent_wall_clock",
                                 registered_at.elapsed().as_millis() as f64,
-                                &execution_id,
                             );
                         }
                         timeout_flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -135,11 +133,7 @@ impl AgentExecutionCoordinator {
             handle.cancel();
             if outcome.is_ok() {
                 if let Some(ref metrics) = timeout_metrics {
-                    metrics.record_cancellation(
-                        "agent_wall_clock",
-                        "complete",
-                        &entity.id().to_string(),
-                    );
+                    metrics.record_cancellation("agent_wall_clock", "complete");
                 }
             }
         }

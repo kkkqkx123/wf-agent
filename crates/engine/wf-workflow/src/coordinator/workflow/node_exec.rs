@@ -185,13 +185,8 @@ impl WorkflowCoordinator {
         match timeout_dur {
             Some(tout_dur) => {
                 let timeout_metrics = self.ctx.metrics.as_ref().map(|m| m.timeout());
-                let execution_id = self.ctx.execution_id.to_string();
                 if let Some(ref metrics) = timeout_metrics {
-                    metrics.record_registration(
-                        "workflow_node",
-                        tout_dur.as_millis() as f64,
-                        &execution_id,
-                    );
+                    metrics.record_registration("workflow_node", tout_dur.as_millis() as f64);
                 }
                 let node_start = wf_common::now();
                 let budget_ms = tout_dur.as_millis().min(u64::MAX as u128) as u64;
@@ -235,13 +230,12 @@ impl WorkflowCoordinator {
                             metrics.record_expiration(
                                 "workflow_node",
                                 (wf_common::now() - node_start) as f64,
-                                &execution_id,
                             );
                         }
                     }
                     Ok(_) => {
                         if let Some(ref metrics) = timeout_metrics {
-                            metrics.record_cancellation("workflow_node", "complete", &execution_id);
+                            metrics.record_cancellation("workflow_node", "complete");
                         }
                     }
                 }
@@ -390,7 +384,6 @@ impl WorkflowCoordinator {
             node_metrics.record_execution(MetricsNodeExecutionRecord {
                 node_id,
                 node_type: node_type_str,
-                execution_id: &self.ctx.execution_id,
                 success: true,
                 duration_ms: node_duration_ms,
                 input_size: json_size(&node_ctx.input),
@@ -476,7 +469,6 @@ impl WorkflowCoordinator {
             node_metrics.record_execution(MetricsNodeExecutionRecord {
                 node_id,
                 node_type: node_type_str,
-                execution_id: &self.ctx.execution_id,
                 success: false,
                 duration_ms: node_duration_ms,
                 input_size: json_size(&node_ctx.input),

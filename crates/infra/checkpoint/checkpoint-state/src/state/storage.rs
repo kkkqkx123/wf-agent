@@ -184,12 +184,11 @@ where
 
         if let Some(ref metrics) = self.metrics {
             metrics.record_creation(
-                entity_id,
                 start.elapsed().as_millis() as f64,
                 data.len() as u64,
                 is_full,
             );
-            metrics.record_chain_length(entity_id, (chain_position.unwrap_or(0) + 1) as u64);
+            metrics.record_chain_length((chain_position.unwrap_or(0) + 1) as u64);
         }
 
         Ok(())
@@ -223,13 +222,13 @@ where
             result => {
                 let Some((data, _)) = result? else {
                     if let Some(ref metrics) = self.metrics {
-                        metrics.record_load(id, start.elapsed().as_millis() as f64, false);
+                        metrics.record_load(start.elapsed().as_millis() as f64, false);
                     }
                     return Ok(None);
                 };
                 let checkpoint = CheckpointSerializer::auto_deserialize(&data)?;
                 if let Some(ref metrics) = self.metrics {
-                    metrics.record_load(id, start.elapsed().as_millis() as f64, true);
+                    metrics.record_load(start.elapsed().as_millis() as f64, true);
                 }
                 Ok(Some(checkpoint))
             }

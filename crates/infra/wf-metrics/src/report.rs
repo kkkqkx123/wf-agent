@@ -491,14 +491,13 @@ mod tests {
             .record_execution(crate::collectors::node::NodeExecutionRecord {
                 node_id: "n1",
                 node_type: "Llm",
-                execution_id: "e1",
                 success: true,
                 duration_ms: 30.0,
                 input_size: 10,
                 output_size: 20,
                 error_type: None,
             });
-        registry.error().record_error("llm", "agent", None);
+        registry.error().record_error("llm", "agent");
         registry.agent().record_execution_start("default");
         registry
     }
@@ -528,9 +527,7 @@ mod tests {
     async fn report_detects_anomalies() {
         let registry = MetricsRegistry::new();
         for i in 0..101 {
-            registry
-                .error()
-                .record_error("llm", "agent", Some(&format!("e{i}")));
+            registry.error().record_error("llm", "agent");
         }
         let report = generate_report(&registry, &ReportOptions::default()).await;
         assert!(report
@@ -636,9 +633,7 @@ mod tests {
         // 4 errors stays under the default threshold (100)...
         let default_registry = MetricsRegistry::new();
         for i in 0..4 {
-            default_registry
-                .error()
-                .record_error("llm", "agent", Some(&format!("e{i}")));
+            default_registry.error().record_error("llm", "agent");
         }
         let default_report = generate_report(&default_registry, &ReportOptions::default()).await;
         assert!(!default_report
@@ -657,9 +652,7 @@ mod tests {
             ..Default::default()
         });
         for i in 0..4 {
-            configured
-                .error()
-                .record_error("llm", "agent", Some(&format!("e{i}")));
+            configured.error().record_error("llm", "agent");
         }
         let report = generate_report(&configured, &ReportOptions::default()).await;
         assert!(report

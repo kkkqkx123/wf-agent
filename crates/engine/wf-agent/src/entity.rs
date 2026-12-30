@@ -955,10 +955,9 @@ impl AgentLoopEntity {
         let interruption = self.interruption.clone();
         let timeout_expired = self.timeout_expired.clone();
         let agent_loop_id = self.id.clone();
-        let execution_id = self.id.to_string();
         let metrics = self.timeout_metrics.clone();
         if let Some(ref metrics) = metrics {
-            metrics.record_registration("agent_pause", max_pause as f64, &execution_id);
+            metrics.record_registration("agent_pause", max_pause as f64);
         }
         let registered_at = std::time::Instant::now();
         let handle = self.timeout_manager.register(
@@ -974,7 +973,6 @@ impl AgentLoopEntity {
                     metrics.record_expiration(
                         "agent_pause",
                         registered_at.elapsed().as_millis() as f64,
-                        &execution_id,
                     );
                 }
                 timeout_expired.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -988,7 +986,7 @@ impl AgentLoopEntity {
         let had_handle = self.clear_pause_timeout();
         if had_handle {
             if let Some(ref metrics) = self.timeout_metrics {
-                metrics.record_cancellation("agent_pause", "resume", &self.id.to_string());
+                metrics.record_cancellation("agent_pause", "resume");
             }
         }
     }

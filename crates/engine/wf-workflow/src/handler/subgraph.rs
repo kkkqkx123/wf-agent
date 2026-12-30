@@ -204,7 +204,7 @@ pub(crate) async fn execute_subgraph(
     let subgraph_metrics = ctx.metrics.as_ref().map(|m| m.subgraph());
     let depth = child_manager.depth();
     if let Some(metrics) = &subgraph_metrics {
-        metrics.record_execution_start(&ctx.node_id, &ctx.execution_id, depth);
+        metrics.record_execution_start(&ctx.node_id, depth);
     }
     let start = wf_common::now();
 
@@ -322,7 +322,6 @@ pub(crate) async fn execute_subgraph(
                     if let Some(metrics) = &subgraph_metrics {
                         metrics.record_execution_complete(
                             &ctx.node_id,
-                            &ctx.execution_id,
                             true,
                             (wf_common::now() - start) as f64,
                             Some("subgraph_ignored"),
@@ -333,7 +332,6 @@ pub(crate) async fn execute_subgraph(
                 if let Some(metrics) = &subgraph_metrics {
                     metrics.record_execution_complete(
                         &ctx.node_id,
-                        &ctx.execution_id,
                         false,
                         (wf_common::now() - start) as f64,
                         Some("subgraph_failed"),
@@ -382,7 +380,6 @@ pub(crate) async fn execute_subgraph(
             if let Some(metrics) = &subgraph_metrics {
                 metrics.record_execution_complete(
                     &ctx.node_id,
-                    &ctx.execution_id,
                     true,
                     (wf_common::now() - start) as f64,
                     None,

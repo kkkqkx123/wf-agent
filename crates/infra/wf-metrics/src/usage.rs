@@ -100,6 +100,23 @@ impl UsageMetricsCollector {
         totals
     }
 
+    /// Total observation count per label value for a histogram series.
+    ///
+    /// Histogram snapshots carry the cumulative `count` of their series, so
+    /// summing them per label value yields the real action frequency.
+    fn histogram_counts(&self, name: &str, label_key: &str) -> HashMap<String, u64> {
+        let mut totals: HashMap<String, u64> = HashMap::new();
+        for metric in self.inner.latest_snapshots(&MetricFilter {
+            name: Some(name.to_string()),
+            ..MetricFilter::default()
+        }) {
+            if let Some(value) = metric.labels.get(label_key) {
+                *totals.entry(value.clone()).or_insert(0) += metric.count;
+            }
+        }
+        totals
+    }
+
     fn histogram_averages(&self, name: &str, label_key: &str) -> HashMap<String, f64> {
         let mut sums: HashMap<String, (f64, u64)> = HashMap::new();
         for metric in self.inner.latest_snapshots(&MetricFilter {
@@ -124,11 +141,7 @@ impl UsageMetricsCollector {
     pub fn stats(&self) -> UsageStats {
         UsageStats {
             screen_switches: self.counter_totals(usage_metrics::SCREEN_SWITCH, "screen"),
-            action_counts: self
-                .histogram_averages(usage_metrics::ACTION_DURATION, "action")
-                .keys()
-                .map(|action| (action.clone(), 0))
-                .collect(),
+            action_counts: self.histogram_counts(usage_metrics::ACTION_DURATION, "action"),
             avg_action_duration_ms: self
                 .histogram_averages(usage_metrics::ACTION_DURATION, "action"),
             error_counts: self.counter_totals(usage_metrics::ERROR_TYPE, "error_type"),
@@ -170,6 +183,7 @@ mod tests {
         c.record_action_duration("search", 30.0);
         let stats = c.stats();
         assert_eq!(stats.avg_action_duration_ms.get("search"), Some(&20.0));
+        assert_eq!(stats.action_counts.get("search"), Some(&2));
     }
 
     #[test]

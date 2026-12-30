@@ -20,13 +20,13 @@ impl FileCheckpointManager {
         match &result {
             Ok((_, chain_length, is_full)) => {
                 if let Some(metrics) = self.checkpoint_metrics() {
-                    metrics.record_creation(entity_id, duration_ms, size_bytes, *is_full);
-                    metrics.record_chain_length(entity_id, *chain_length);
+                    metrics.record_creation(duration_ms, size_bytes, *is_full);
+                    metrics.record_chain_length(*chain_length);
                 }
             }
             Err(_) => {
                 if let Some(metrics) = self.checkpoint_metrics() {
-                    metrics.record_creation_failure(entity_id);
+                    metrics.record_creation_failure();
                 }
             }
         }
@@ -77,7 +77,7 @@ impl FileCheckpointManager {
         };
         if result.is_err() {
             if let Some(metrics) = self.checkpoint_metrics() {
-                metrics.record_async_projection_failure(entity_id);
+                metrics.record_async_projection_failure();
             }
         }
         result

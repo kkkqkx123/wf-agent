@@ -30,13 +30,11 @@ impl ErrorMetricsCollector {
         &self.inner
     }
 
-    pub fn record_error(&self, error_type: &str, source: &str, execution_id: Option<&str>) {
-        let mut pairs = vec![("error_type", error_type), ("source", source)];
-        if let Some(exec_id) = execution_id {
-            pairs.push(("execution_id", exec_id));
-        }
-        self.inner
-            .increment_counter(error_metrics::OCCURRENCE_COUNT, labels(&pairs));
+    pub fn record_error(&self, error_type: &str, source: &str) {
+        self.inner.increment_counter(
+            error_metrics::OCCURRENCE_COUNT,
+            labels(&[("error_type", error_type), ("source", source)]),
+        );
     }
 
     pub fn record_recovery(&self, source: &str, success: bool) {
@@ -49,11 +47,9 @@ impl ErrorMetricsCollector {
         );
     }
 
-    pub fn record_affected_execution(&self, execution_id: &str) {
-        self.inner.increment_counter(
-            error_metrics::AFFECTED_EXECUTIONS,
-            labels(&[("execution_id", execution_id)]),
-        );
+    pub fn record_affected_execution(&self) {
+        self.inner
+            .increment_counter(error_metrics::AFFECTED_EXECUTIONS, labels(&[]));
     }
 
     pub fn stats(&self) -> ErrorStats {
@@ -118,10 +114,10 @@ mod tests {
     #[test]
     fn records_errors_and_recovery() {
         let c = collector();
-        c.record_error("llm", "agent", Some("exec-1"));
-        c.record_error("tool", "agent", Some("exec-1"));
+        c.record_error("llm", "agent");
+        c.record_error("tool", "agent");
         c.record_recovery("agent", true);
-        c.record_affected_execution("exec-1");
+        c.record_affected_execution();
         let stats = c.stats();
         assert_eq!(stats.total, 2);
         assert_eq!(stats.recovered, 1);

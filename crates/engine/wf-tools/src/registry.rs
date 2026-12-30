@@ -321,10 +321,9 @@ impl ToolRegistry {
         context: &crate::executor::trait_def::ToolExecutionContext,
     ) -> ToolResult<wf_types::tool::ToolExecutionResult> {
         let tool_metrics = self.tool_metrics();
-        let execution_id = context.execution_id.to_string();
         let parameter_size = parameters.to_string().len() as u64;
         if let Some(ref metrics) = tool_metrics {
-            metrics.record_tool_call_start(tool_id, &execution_id);
+            metrics.record_tool_call_start(tool_id);
         }
         let start = std::time::Instant::now();
 
@@ -335,7 +334,7 @@ impl ToolRegistry {
             Ok(tool) => tool,
             Err(e) => {
                 if let Some(ref metrics) = tool_metrics {
-                    metrics.record_tool_call_error(tool_id, &execution_id, "not_found");
+                    metrics.record_tool_call_error(tool_id, "not_found");
                 }
                 return Err(e);
             }
@@ -343,7 +342,7 @@ impl ToolRegistry {
 
         if tool.enabled == Some(false) {
             if let Some(ref metrics) = tool_metrics {
-                metrics.record_tool_call_error(tool_id, &execution_id, "disabled");
+                metrics.record_tool_call_error(tool_id, "disabled");
             }
             return Err(ToolError::ExecutionFailed {
                 tool_id: tool_id.to_string(),
@@ -355,7 +354,7 @@ impl ToolRegistry {
             Ok(executor) => executor,
             Err(e) => {
                 if let Some(ref metrics) = tool_metrics {
-                    metrics.record_tool_call_error(tool_id, &execution_id, "no_executor");
+                    metrics.record_tool_call_error(tool_id, "no_executor");
                 }
                 return Err(e);
             }
@@ -390,7 +389,6 @@ impl ToolRegistry {
                     if result.success {
                         metrics.record_tool_call_complete(
                             tool_id,
-                            &execution_id,
                             true,
                             duration_ms(),
                             parameter_size,
@@ -399,7 +397,6 @@ impl ToolRegistry {
                     } else {
                         metrics.record_tool_call_error(
                             tool_id,
-                            &execution_id,
                             result.error.as_deref().unwrap_or("failed"),
                         );
                     }
@@ -408,7 +405,7 @@ impl ToolRegistry {
             }
             Err(e) => {
                 if let Some(ref metrics) = tool_metrics {
-                    metrics.record_tool_call_error(tool_id, &execution_id, error_type(&e));
+                    metrics.record_tool_call_error(tool_id, error_type(&e));
                 }
                 Err(e)
             }

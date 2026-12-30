@@ -242,7 +242,7 @@ pub async fn enqueue_persistence_scoped(
                         &format!("deferred file checkpoint creation failed: {err}"),
                     );
                     if let Some(metrics) = metrics.as_ref() {
-                        metrics.record_persistence_failure(&entity_id_for_task);
+                        metrics.record_persistence_failure();
                     }
                 }
             }

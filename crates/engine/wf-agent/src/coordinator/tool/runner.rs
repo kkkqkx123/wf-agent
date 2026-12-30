@@ -106,7 +106,7 @@ pub(crate) async fn run_tool(
 
     if !is_proxy {
         if let Some(ref metrics) = ctx.metrics {
-            metrics.tool().record_tool_call_start(&tool_name, entity_id);
+            metrics.tool().record_tool_call_start(&tool_name);
         }
     }
     emit_progress(&ctx.progress_tx, &tc.id, ToolProgressStatus::Started, None);
@@ -116,7 +116,7 @@ pub(crate) async fn run_tool(
         if let Some(ref metrics) = ctx.metrics {
             metrics
                 .tool()
-                .record_tool_call_error(&tool_name, entity_id, "not_found");
+                .record_tool_call_error(&tool_name, "not_found");
         }
         emit_progress(&ctx.progress_tx, &tc.id, ToolProgressStatus::Failed, None);
         let error = ToolError::NotFound(tool_name.clone());
@@ -365,7 +365,6 @@ pub(crate) async fn run_tool(
                 Ok(Ok(tool_result)) if tool_result.success => {
                     metrics.tool().record_tool_call_complete(
                         &tool_name,
-                        entity_id,
                         true,
                         duration_ms,
                         parameter_size,
@@ -375,7 +374,6 @@ pub(crate) async fn run_tool(
                 Ok(Ok(_)) => {
                     metrics.tool().record_tool_call_complete(
                         &tool_name,
-                        entity_id,
                         false,
                         duration_ms,
                         parameter_size,
@@ -383,7 +381,6 @@ pub(crate) async fn run_tool(
                     );
                     metrics.tool().record_tool_call_error(
                         &tool_name,
-                        entity_id,
                         failure
                             .as_ref()
                             .map(|failure| failure.code.as_str())
@@ -394,7 +391,6 @@ pub(crate) async fn run_tool(
                 Ok(Err(e)) => {
                     metrics.tool().record_tool_call_complete(
                         &tool_name,
-                        entity_id,
                         false,
                         duration_ms,
                         parameter_size,
@@ -402,7 +398,6 @@ pub(crate) async fn run_tool(
                     );
                     metrics.tool().record_tool_call_error(
                         &tool_name,
-                        entity_id,
                         failure
                             .as_ref()
                             .map(|failure| failure.code.as_str())
@@ -413,15 +408,12 @@ pub(crate) async fn run_tool(
                 Err(_) => {
                     metrics.tool().record_tool_call_complete(
                         &tool_name,
-                        entity_id,
                         false,
                         duration_ms,
                         parameter_size,
                         0,
                     );
-                    metrics
-                        .tool()
-                        .record_tool_call_error(&tool_name, entity_id, "timeout");
+                    metrics.tool().record_tool_call_error(&tool_name, "timeout");
                     tracing::warn!(tool = %tool_name, "tool call timed out after {}ms", timeout_ms);
                 }
             }

@@ -68,7 +68,6 @@ impl ChildDiscovery {
                 };
                 if let Some(metrics) = metrics {
                     metrics.record_load(
-                        child_id,
                         start.elapsed().as_millis() as f64,
                         matches!(result, ChildDiscoveryResult::Success { .. }),
                     );

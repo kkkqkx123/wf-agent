@@ -379,8 +379,8 @@ mod tests {
         registry
             .workflow()
             .record_execution_complete("wf-1", None, true, 10.0, None);
-        registry.event().record_event("NodeStarted", None, None);
-        registry.error().record_error("llm", "agent", None);
+        registry.event().record_event("NodeStarted", None);
+        registry.error().record_error("llm", "agent");
         let text = crate::formatter::format_registry_prometheus(&registry);
         // Counters carry the Prometheus `_total` suffix and a readable HELP
         // description (M7), never the placeholder `{name} counter metric`.

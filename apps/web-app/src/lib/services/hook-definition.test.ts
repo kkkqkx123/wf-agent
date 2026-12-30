@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	definitionHooks,
-	parseDefinitionHooks,
-	withDefinitionHooks,
-} from './hook-definition';
+import { definitionHooks, parseDefinitionHooks, withDefinitionHooks } from './hook-definition';
 
 describe('hook definition storage paths', () => {
 	it('reads workflow hooks from the top level', () => {
@@ -17,6 +13,7 @@ describe('hook definition storage paths', () => {
 			priority: 0,
 			enabled: true,
 			createCheckpoint: false,
+			sourceIndex: 0,
 		});
 	});
 
@@ -40,6 +37,7 @@ describe('hook definition storage paths', () => {
 				priority: 2,
 				enabled: false,
 				createCheckpoint: true,
+				sourceIndex: 0,
 			},
 		]);
 		const hooks = next.hooks as Array<Record<string, unknown>>;
@@ -64,6 +62,7 @@ describe('hook definition storage paths', () => {
 				priority: 0,
 				enabled: true,
 				createCheckpoint: false,
+				sourceIndex: -1,
 			},
 		]);
 		expect(withHooks.config).toEqual({ hooks: [{ hook_type: 'AFTER_AGENT' }] });
@@ -77,5 +76,23 @@ describe('hook definition storage paths', () => {
 		});
 		expect(views).toHaveLength(1);
 		expect(views[0]?.hookType).toBe('ON_ERROR');
+		expect(views[0]?.sourceIndex).toBe(2);
+	});
+
+	it('keeps unedited entry keys with their own entry after a deletion', () => {
+		const def = {
+			hooks: [
+				{ hook_type: 'BEFORE_EXECUTE', handler: 'guard', event_payload: { first: true } },
+				{ hook_type: 'AFTER_EXECUTE', handler: 'audit', event_payload: { second: true } },
+			],
+		};
+		const views = parseDefinitionHooks('workflow', def);
+		// Remove the first entry in the form; the remaining entry must keep
+		// its own payload instead of inheriting the removed entry's.
+		const next = withDefinitionHooks('workflow', def, views.slice(1));
+		const hooks = next.hooks as Array<Record<string, unknown>>;
+		expect(hooks).toEqual([
+			{ hook_type: 'AFTER_EXECUTE', handler: 'audit', event_payload: { second: true } },
+		]);
 	});
 });

@@ -5,7 +5,8 @@ import { issueTargetsNode } from '#lib/graph/execution-projection';
 import type { DisplayNode } from '#lib/graph/display-model';
 import type { TemplateKind } from '#lib/types/models';
 import { definitionHooks } from '#lib/services/hook-definition';
-import { hookAllowsTrigger, isKnownHookPoint } from '#lib/services/hook-vocabulary';
+import { hookAllowsTrigger, hookFamilyOf, isKnownHookPoint } from '#lib/services/hook-vocabulary';
+import { isColdStartAction, isReservedTriggerAction } from '#lib/services/trigger-vocabulary';
 
 /**
  * Unified validation issue shared by the template drawer, the workflow
@@ -40,6 +41,66 @@ function textOf(record: Record<string, unknown>, key: string): string {
 	return typeof value === 'string' ? value : '';
 }
 
+/** Empty or duplicate entries in a stored string-key list. */
+function stringKeyChecks(value: unknown, field: string): FieldCheck[] {
+	const checks: FieldCheck[] = [];
+	if (!Array.isArray(value)) return checks;
+	const seen = new Set<string>();
+	let reportedEmpty = false;
+	for (const item of value) {
+		if (typeof item !== 'string') continue;
+		if (item.trim() === '') {
+			if (!reportedEmpty) {
+				checks.push({ field, message: `${field}: keys must not be empty` });
+				reportedEmpty = true;
+			}
+			continue;
+		}
+		if (seen.has(item)) {
+			checks.push({ field, message: `${field}: duplicate key '${item}'` });
+		}
+		seen.add(item);
+	}
+	return checks;
+}
+
+/**
+ * Structural check of a hook payload template value, mirroring the
+ * backend syntax gate: unclosed or empty `{{ }}` expressions and a
+ * stray close are rejected. Path grammar inside an expression stays
+ * with the server gate.
+ */
+function payloadTemplateProblem(value: unknown): string | null {
+	if (typeof value === 'string') {
+		let rest = value;
+		for (;;) {
+			const start = rest.indexOf('{{');
+			if (start === -1) break;
+			const after = rest.slice(start + 2);
+			const end = after.indexOf('}}');
+			if (end === -1) return 'contains an unclosed template expression';
+			if (after.slice(0, end).trim() === '') return 'contains an empty template expression';
+			rest = after.slice(end + 2);
+		}
+		if (rest.includes('}}')) return 'contains a stray template close without open';
+		return null;
+	}
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			const problem = payloadTemplateProblem(item);
+			if (problem) return problem;
+		}
+		return null;
+	}
+	if (value && typeof value === 'object') {
+		for (const item of Object.values(value as Record<string, unknown>)) {
+			const problem = payloadTemplateProblem(item);
+			if (problem) return problem;
+		}
+	}
+	return null;
+}
+
 /**
  * Local mirrors of the trigger rejections the server compile gate would
  * raise from stable vocabulary alone: producer target pairing, hook
@@ -49,6 +110,21 @@ function textOf(record: Record<string, unknown>, key: string): string {
  */
 function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
 	const checks: FieldCheck[] = [];
+	const action = asRecord(record.action_config);
+	const actionType = textOf(action, 'action_type');
+	if (isReservedTriggerAction(actionType)) {
+		checks.push({
+			field: 'action_config.action_type',
+			message:
+				'action_config.action_type: execute_context_compression is reserved for the builtin compression route',
+		});
+	}
+	if (record.enabled === true && actionType.trim() === '') {
+		checks.push({
+			field: 'action_config',
+			message: 'action_config: required for an enabled template',
+		});
+	}
 	const producer = asRecord(record.producer);
 	const hasProducer = typeof record.producer === 'object' && record.producer !== null;
 	if (hasProducer) {
@@ -89,6 +165,24 @@ function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
 					message: 'producer.spec.auth.token: required for token auth',
 				});
 			}
+			checks.push(...stringKeyChecks(spec.input_mapping, 'producer.spec.input_mapping'));
+		}
+		if (actionType !== '') {
+			const coldStart = isColdStartAction(actionType);
+			if (targetKind === 'create' && !coldStart) {
+				checks.push({
+					field: 'producer.spec.target',
+					message:
+						'producer.spec.target: a create target requires a cold-start action (execute_workflow or execute_agent)',
+				});
+			}
+			if (targetKind === 'execution_scoped' && coldStart) {
+				checks.push({
+					field: 'producer.spec.target',
+					message:
+						'producer.spec.target: an execution-scoped target requires a contextual action; cold-start actions need a create target',
+				});
+			}
 		}
 		return checks;
 	}
@@ -122,6 +216,13 @@ function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
 			message: 'condition.event_name: required when event_type is NODE_CUSTOM_EVENT',
 		});
 	}
+	if ('execution_prefix' in condition && textOf(condition, 'execution_prefix').trim() === '') {
+		checks.push({
+			field: 'condition.execution_prefix',
+			message: 'condition.execution_prefix: must not be empty when declared',
+		});
+	}
+	checks.push(...stringKeyChecks(condition.metadata_exists, 'condition.metadata_exists'));
 	if (eventType === 'HOOK_TRIGGERED') {
 		const metadata = asRecord(condition.metadata);
 		const hookRaw = metadata.hook_type;
@@ -131,7 +232,21 @@ function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
 				: Array.isArray(hookRaw)
 					? hookRaw.filter((item): item is string => typeof item === 'string')
 					: [];
-		if (hookTypes.some((hookType) => !hookAllowsTrigger(hookType))) {
+		if ('hook_type' in metadata) {
+			const shaped =
+				typeof hookRaw === 'string'
+					? hookRaw.trim() !== ''
+					: Array.isArray(hookRaw) &&
+						hookRaw.length > 0 &&
+						hookRaw.every((item) => typeof item === 'string' && item.trim() !== '');
+			if (!shaped) {
+				checks.push({
+					field: 'condition.metadata.hook_type',
+					message: 'condition.metadata.hook_type: must be a hook name or a list of hook names',
+				});
+			}
+		}
+		if (hookTypes.some((hookType) => hookType !== '' && !hookAllowsTrigger(hookType))) {
 			checks.push({
 				field: 'condition.metadata.hook_type',
 				message:
@@ -143,7 +258,8 @@ function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
 }
 
 /** Local mirrors of the canonical hook rejections: known point names,
- * non-negative priority and a non-blank handler name when one is set. */
+ * agent family membership, non-negative priority, a non-blank handler
+ * name when one is set, and payload template structure. */
 function hookSemanticChecks(kind: TemplateKind, record: Record<string, unknown>): FieldCheck[] {
 	const checks: FieldCheck[] = [];
 	for (const entry of definitionHooks(kind, record)) {
@@ -155,6 +271,16 @@ function hookSemanticChecks(kind: TemplateKind, record: Record<string, unknown>)
 				field: 'hooks',
 				message: `hooks: unknown hook_type '${hookType}'`,
 			});
+		} else if (kind === 'agent' && hookFamilyOf(hookType) !== 'agent') {
+			checks.push({
+				field: 'hooks',
+				message: `hooks: hook_type '${hookType}' is not an agent hook point`,
+			});
+		}
+		const payloadValue = 'event_payload' in hook ? hook.event_payload : hook.payload;
+		const payloadProblem = payloadTemplateProblem(payloadValue);
+		if (payloadProblem) {
+			checks.push({ field: 'hooks', message: `hooks: payload ${payloadProblem}` });
 		}
 		if (typeof hook.priority === 'number' && hook.priority < 0) {
 			checks.push({ field: 'hooks', message: 'hooks: priority must be >= 0' });

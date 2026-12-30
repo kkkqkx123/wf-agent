@@ -86,6 +86,40 @@ export function isGateHook(hookType: string): boolean {
 }
 
 /**
+ * Effect category of a hook point, mirroring the backend classification:
+ * request points decide whether the guarded step runs and need a sync
+ * handler, mutated points can change in-step state, observable points
+ * are loss-tolerant without one. Unknown names default to observable.
+ */
+export type HookEffect = 'observable' | 'request' | 'mutated';
+
+export function hookEffectOf(hookType: string): HookEffect {
+	if (INTERNAL_SIGNAL_TYPES.includes(hookType as (typeof INTERNAL_SIGNAL_TYPES)[number])) {
+		return 'request';
+	}
+	if (
+		hookType === 'BEFORE_CHAT_TURN' ||
+		hookType === 'BEFORE_TITLE_GENERATION' ||
+		hookType === 'BEFORE_RECAP_GENERATION'
+	) {
+		return 'request';
+	}
+	if (hookType === 'ON_ERROR' || hookType === 'WORKFLOW_BEFORE' || hookType === 'WORKFLOW_AFTER') {
+		return 'mutated';
+	}
+	return 'observable';
+}
+
+/**
+ * Whether a sync handler is required for the point to be fully wired.
+ * A trigger rule matching the audit event only observes asynchronously
+ * after the fire, so it never substitutes for synchronous handling.
+ */
+export function hookRequiresHandler(hookType: string): boolean {
+	return hookEffectOf(hookType) !== 'observable';
+}
+
+/**
  * Whether a trigger template may subscribe to this point through the
  * `HOOK_TRIGGERED` audit event. Internal signals and every `BEFORE_*`
  * point are closed: trigger actions run asynchronously after the fire
@@ -99,9 +133,8 @@ export function hookAllowsTrigger(hookType: string): boolean {
 }
 
 /** Known points a trigger template may legally subscribe to. */
-export const TRIGGER_OPEN_HOOK_TYPES: readonly string[] = ALL_KNOWN_HOOK_TYPES.filter(
-	hookAllowsTrigger,
-);
+export const TRIGGER_OPEN_HOOK_TYPES: readonly string[] =
+	ALL_KNOWN_HOOK_TYPES.filter(hookAllowsTrigger);
 
 /** Points offered by the definition editor for the given template kind. */
 export function hookTypesForKind(kind: 'workflow' | 'agent'): readonly string[] {

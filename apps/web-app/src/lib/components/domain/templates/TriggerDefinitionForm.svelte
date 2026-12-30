@@ -14,7 +14,7 @@
 		type TriggerProducerView,
 	} from '#lib/services/trigger-definition';
 	import { TRIGGER_OPEN_HOOK_TYPES } from '#lib/services/hook-vocabulary';
-	import { actionTargetField, TRIGGER_ACTION_TYPES } from '#lib/services/trigger-vocabulary';
+	import { actionTargetField, USER_TRIGGER_ACTION_TYPES } from '#lib/services/trigger-vocabulary';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -45,14 +45,27 @@
 		{ value: 'create', label: t('domain.triggerForm.targetCreate') },
 		{ value: 'execution_scoped', label: t('domain.triggerForm.targetScoped') },
 	];
-	const hookTypeOptions = TRIGGER_OPEN_HOOK_TYPES.map((hookType) => ({
-		value: hookType,
-		label: hookType,
-	}));
-	const actionOptions = TRIGGER_ACTION_TYPES.map((actionType) => ({
-		value: actionType,
-		label: actionType,
-	}));
+	// Stored points outside the trigger-open set stay selectable so an
+	// existing subscription is never silently dropped by an unrelated edit.
+	const hookTypeOptions = $derived.by(() => [
+		...TRIGGER_OPEN_HOOK_TYPES,
+		...view.condition.hookTypes.filter((hookType) => !TRIGGER_OPEN_HOOK_TYPES.includes(hookType)),
+	]);
+	// The reserved builtin action stays visible when a stored definition
+	// already carries it; it is simply never offered as a new choice.
+	const actionOptions = $derived.by(() => {
+		const options: Array<{ value: string; label: string }> = USER_TRIGGER_ACTION_TYPES.map(
+			(actionType) => ({
+				value: actionType,
+				label: actionType,
+			}),
+		);
+		const current = view.action.actionType;
+		if (current !== '' && !(USER_TRIGGER_ACTION_TYPES as readonly string[]).includes(current)) {
+			options.push({ value: current, label: current });
+		}
+		return options;
+	});
 
 	function commitProducer(patch: Partial<TriggerProducerView>): void {
 		onchange(withTriggerProducer(definition, { ...view.producer, ...patch }));
@@ -60,8 +73,18 @@
 
 	function commitCondition(patch: Partial<TriggerConditionView>): void {
 		const next = { ...view.condition, ...patch };
-		if (next.eventType !== 'HOOK_TRIGGERED') next.hookType = '';
+		if (next.eventType !== 'HOOK_TRIGGERED') next.hookTypes = [];
 		onchange(withTriggerCondition(definition, next));
+	}
+
+	function toggleHookType(hookType: string, selected: boolean): void {
+		const current = view.condition.hookTypes;
+		const hookTypes = selected
+			? current.includes(hookType)
+				? current
+				: [...current, hookType]
+			: current.filter((item) => item !== hookType);
+		commitCondition({ hookTypes });
 	}
 
 	function commitAction(patch: Partial<TriggerActionView>): void {
@@ -82,7 +105,9 @@
 
 <div class="mt-4 space-y-4 border-t border-border pt-3">
 	<div>
-		<p class="mb-2 text-caption font-medium text-foreground">{t('domain.triggerForm.producerTitle')}</p>
+		<p class="mb-2 text-caption font-medium text-foreground">
+			{t('domain.triggerForm.producerTitle')}
+		</p>
 		<Select
 			size="sm"
 			label={t('domain.triggerForm.producerKind')}
@@ -185,7 +210,9 @@
 	</div>
 
 	<div>
-		<p class="mb-2 text-caption font-medium text-foreground">{t('domain.triggerForm.conditionTitle')}</p>
+		<p class="mb-2 text-caption font-medium text-foreground">
+			{t('domain.triggerForm.conditionTitle')}
+		</p>
 		{#if view.producer.kind !== 'event'}
 			<p class="text-micro text-muted-foreground">
 				{t('domain.triggerForm.derivedCondition')}
@@ -207,15 +234,21 @@
 					oninput={(event) => commitCondition({ eventName: inputValue(event) })}
 				/>
 				{#if view.condition.eventType === 'HOOK_TRIGGERED'}
-					<Select
-						size="sm"
-						label={t('domain.triggerForm.hookType')}
-						value={view.condition.hookType}
-						options={hookTypeOptions}
-						placeholder={t('domain.triggerForm.hookTypePlaceholder')}
-						onchange={(hookType) => commitCondition({ hookType })}
-					/>
-					<p class="text-micro text-muted-foreground">{t('domain.triggerForm.hookTypeNote')}</p>
+					<div class="space-y-1">
+						<span class="text-caption text-muted-foreground">
+							{t('domain.triggerForm.hookType')}
+						</span>
+						<div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
+							{#each hookTypeOptions as hookType (hookType)}
+								<Checkbox
+									label={hookType}
+									checked={view.condition.hookTypes.includes(hookType)}
+									onchange={(checked) => toggleHookType(hookType, checked)}
+								/>
+							{/each}
+						</div>
+						<p class="text-micro text-muted-foreground">{t('domain.triggerForm.hookTypeNote')}</p>
+					</div>
 				{/if}
 				<Input
 					size="sm"
@@ -232,15 +265,16 @@
 					size="sm"
 					label={t('domain.triggerForm.metadataExists')}
 					value={view.condition.metadataExists.join(', ')}
-					oninput={(event) =>
-						commitCondition({ metadataExists: commaList(inputValue(event)) })}
+					oninput={(event) => commitCondition({ metadataExists: commaList(inputValue(event)) })}
 				/>
 			</div>
 		{/if}
 	</div>
 
 	<div>
-		<p class="mb-2 text-caption font-medium text-foreground">{t('domain.triggerForm.actionTitle')}</p>
+		<p class="mb-2 text-caption font-medium text-foreground">
+			{t('domain.triggerForm.actionTitle')}
+		</p>
 		<div class="space-y-2">
 			<Select
 				size="sm"

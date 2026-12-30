@@ -36,7 +36,10 @@ describe('trigger definition parse', () => {
 	});
 
 	it('defaults an absent producer to an event subscription', () => {
-		const view = parseTriggerDefinition({ name: 'plain', condition: { event_type: 'AGENT_COMPLETED' } });
+		const view = parseTriggerDefinition({
+			name: 'plain',
+			condition: { event_type: 'AGENT_COMPLETED' },
+		});
 		expect(view.producer.kind).toBe('event');
 		expect(view.producer.enabled).toBe(true);
 		expect(view.producer.misfire).toBe('skip');
@@ -74,6 +77,24 @@ describe('trigger producer builder', () => {
 		expect(producer.spec.misfire).toBeUndefined();
 	});
 
+	it('preserves unedited producer target fields such as the creation input', () => {
+		const def = {
+			name: 'deployer',
+			producer: {
+				kind: 'webhook',
+				spec: { target: { kind: 'create', agent_id: 'a1', input: { region: 'eu' } } },
+			},
+		};
+		const view = parseTriggerDefinition(def).producer;
+		const next = withTriggerProducer(def, { ...view, authMode: 'token', authToken: 's3cret' });
+		const producer = next.producer as { spec: Record<string, unknown> };
+		expect(producer.spec.target).toEqual({
+			kind: 'create',
+			agent_id: 'a1',
+			input: { region: 'eu' },
+		});
+	});
+
 	it('removes the producer when switching back to an event subscription', () => {
 		const view = parseTriggerDefinition(scheduleDefinition).producer;
 		const next = withTriggerProducer(scheduleDefinition, { ...view, kind: 'event' });
@@ -95,12 +116,36 @@ describe('trigger condition builder', () => {
 			eventName: '',
 			expression: '',
 			executionPrefix: '',
-			hookType: 'AFTER_TOOL_CALL',
+			hookTypes: ['AFTER_TOOL_CALL'],
 			metadataExists: [],
 		});
 		expect(next.condition).toEqual({
 			event_type: 'HOOK_TRIGGERED',
 			metadata: { execution_id: 'exec-1', hook_type: 'AFTER_TOOL_CALL' },
+		});
+	});
+
+	it('keeps multi-point hook subscriptions as an array and single points as a string', () => {
+		const def = {
+			name: 'observer',
+			condition: {
+				event_type: 'HOOK_TRIGGERED',
+				metadata: { hook_type: ['AFTER_TOOL_CALL', 'AFTER_AGENT'] },
+			},
+		};
+		const parsed = parseTriggerDefinition(def);
+		expect(parsed.condition.hookTypes).toEqual(['AFTER_TOOL_CALL', 'AFTER_AGENT']);
+		// An unrelated condition edit must not drop the subscription.
+		const next = withTriggerCondition(def, { ...parsed.condition, executionPrefix: 'exec-' });
+		expect(next.condition).toEqual({
+			event_type: 'HOOK_TRIGGERED',
+			execution_prefix: 'exec-',
+			metadata: { hook_type: ['AFTER_TOOL_CALL', 'AFTER_AGENT'] },
+		});
+		const single = withTriggerCondition(def, { ...parsed.condition, hookTypes: ['AFTER_AGENT'] });
+		expect(single.condition).toEqual({
+			event_type: 'HOOK_TRIGGERED',
+			metadata: { hook_type: 'AFTER_AGENT' },
 		});
 	});
 
@@ -110,7 +155,7 @@ describe('trigger condition builder', () => {
 			eventName: '',
 			expression: '',
 			executionPrefix: '',
-			hookType: '',
+			hookTypes: [],
 			metadataExists: [],
 		});
 		expect(next).toEqual(scheduleDefinition);
@@ -121,7 +166,12 @@ describe('trigger action builder', () => {
 	it('uses the triggered workflow identifier key for subworkflow actions', () => {
 		const next = withTriggerAction(
 			{ action_config: { action_type: 'execute_workflow', workflow_id: 'old', timeout: 5 } },
-			{ actionType: 'execute_triggered_subworkflow', workflowId: 'child-wf', agentId: '', scriptName: '' },
+			{
+				actionType: 'execute_triggered_subworkflow',
+				workflowId: 'child-wf',
+				agentId: '',
+				scriptName: '',
+			},
 		);
 		expect(next.action_config).toEqual({
 			action_type: 'execute_triggered_subworkflow',

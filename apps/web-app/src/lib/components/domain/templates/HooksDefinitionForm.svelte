@@ -6,11 +6,17 @@
 	import NumberInput from '#lib/ui/components/NumberInput.svelte';
 	import Select from '#lib/ui/components/Select.svelte';
 	import {
+		NEW_HOOK_SOURCE_INDEX,
 		parseDefinitionHooks,
 		withDefinitionHooks,
 		type HookEntryView,
 	} from '#lib/services/hook-definition';
-	import { hookAllowsTrigger, hookTypesForKind } from '#lib/services/hook-vocabulary';
+	import {
+		hookAllowsTrigger,
+		hookRequiresHandler,
+		hookTypesForKind,
+		isGateHook,
+	} from '#lib/services/hook-vocabulary';
 	import type { TemplateKind } from '#lib/types/models';
 	import { t } from '#lib/i18n';
 
@@ -23,7 +29,9 @@
 	let { kind, definition, onchange }: Props = $props();
 
 	const entries = $derived(parseDefinitionHooks(kind, definition));
-	const familyPoints = $derived(kind === 'workflow' ? hookTypesForKind('workflow') : hookTypesForKind('agent'));
+	const familyPoints = $derived(
+		kind === 'workflow' ? hookTypesForKind('workflow') : hookTypesForKind('agent'),
+	);
 
 	function commit(next: HookEntryView[]): void {
 		onchange(withDefinitionHooks(kind, definition, next));
@@ -48,6 +56,7 @@
 				priority: 0,
 				enabled: true,
 				createCheckpoint: false,
+				sourceIndex: NEW_HOOK_SOURCE_INDEX,
 			},
 		]);
 	}
@@ -80,7 +89,12 @@
 				<span class="text-caption text-muted-foreground">
 					{t('domain.hooksForm.entry', { index: index + 1 })}
 				</span>
-				<Button variant="ghost" size="sm" title={t('domain.hooksForm.remove')} onclick={() => remove(index)}>
+				<Button
+					variant="ghost"
+					size="sm"
+					title={t('domain.hooksForm.remove')}
+					onclick={() => remove(index)}
+				>
 					<Icon name="trash" size="sm" />
 				</Button>
 			</div>
@@ -101,6 +115,11 @@
 			/>
 			{#if !hookAllowsTrigger(entry.hookType) && entry.handler === ''}
 				<p class="text-micro text-warning">{t('domain.hooksForm.closedWithoutHandler')}</p>
+			{:else if hookRequiresHandler(entry.hookType) && entry.handler === ''}
+				<p class="text-micro text-warning">{t('domain.hooksForm.needsHandler')}</p>
+			{/if}
+			{#if isGateHook(entry.hookType)}
+				<p class="text-micro text-muted-foreground">{t('domain.hooksForm.gateNote')}</p>
 			{/if}
 			<div class="grid grid-cols-2 gap-2">
 				<NumberInput

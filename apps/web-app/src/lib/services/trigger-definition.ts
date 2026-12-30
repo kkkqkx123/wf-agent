@@ -1,7 +1,4 @@
-import {
-	actionTargetField,
-	type TriggerProducerKind,
-} from '#lib/services/trigger-vocabulary';
+import { actionTargetField, type TriggerProducerKind } from '#lib/services/trigger-vocabulary';
 
 /**
  * Structured view of a stored trigger definition and its immutable
@@ -35,8 +32,12 @@ export interface TriggerConditionView {
 	eventName: string;
 	expression: string;
 	executionPrefix: string;
-	/** Single hook point subscribed through the HOOK_TRIGGERED audit event. */
-	hookType: string;
+	/**
+	 * Hook points subscribed through the HOOK_TRIGGERED audit event. The
+	 * backend matches any listed point, so the stored value may be a plain
+	 * string or a string array; the view always holds the full set.
+	 */
+	hookTypes: string[];
 	metadataExists: string[];
 }
 
@@ -107,8 +108,7 @@ export function parseTriggerDefinition(definition: unknown): TriggerDefinitionVi
 	return {
 		producer: {
 			...DEFAULT_PRODUCER,
-			kind:
-				producerKind === 'schedule' || producerKind === 'webhook' ? producerKind : 'event',
+			kind: producerKind === 'schedule' || producerKind === 'webhook' ? producerKind : 'event',
 			cron: textField(spec, 'cron'),
 			tz: textField(spec, 'tz'),
 			misfire: textField(spec, 'misfire') || 'skip',
@@ -125,26 +125,27 @@ export function parseTriggerDefinition(definition: unknown): TriggerDefinitionVi
 			eventName: textField(condition, 'event_name'),
 			expression: textField(condition, 'condition'),
 			executionPrefix: textField(condition, 'execution_prefix'),
-			hookType:
+			hookTypes:
 				typeof hookRaw === 'string'
-					? hookRaw
-					: Array.isArray(hookRaw) && hookRaw.length === 1 && typeof hookRaw[0] === 'string'
-						? hookRaw[0]
-						: '',
+					? hookRaw === ''
+						? []
+						: [hookRaw]
+					: stringList(hookRaw).filter((item) => item !== ''),
 			metadataExists: stringList(condition.metadata_exists),
 		},
 		action: {
 			actionType: textField(action, 'action_type'),
-			workflowId:
-				textField(action, 'workflow_id') || textField(action, 'triggered_workflow_id'),
+			workflowId: textField(action, 'workflow_id') || textField(action, 'triggered_workflow_id'),
 			agentId: textField(action, 'agent_id'),
 			scriptName: textField(action, 'script_name'),
 		},
 	};
 }
 
-function targetRecord(view: TriggerProducerView): Record<string, unknown> {
-	const target: Record<string, unknown> = { kind: view.targetKind };
+function targetRecord(view: TriggerProducerView, existing?: unknown): Record<string, unknown> {
+	// Merge over the stored target so fields the form does not edit (the
+	// creation input payload) survive a producer edit untouched.
+	const target: Record<string, unknown> = { ...asRecord(existing), kind: view.targetKind };
 	setOrDelete(target, 'workflow_id', view.workflowId);
 	setOrDelete(target, 'agent_id', view.agentId);
 	return target;
@@ -173,7 +174,7 @@ export function withTriggerProducer(
 		setOrDelete(spec, 'tz', view.tz);
 		setOrDelete(spec, 'misfire', view.misfire === 'skip' ? undefined : view.misfire);
 		spec.enabled = view.enabled;
-		spec.target = targetRecord({ ...view, targetKind: 'create' });
+		spec.target = targetRecord({ ...view, targetKind: 'create' }, existing.target);
 		delete spec.auth;
 		delete spec.input_mapping;
 	} else {
@@ -181,7 +182,7 @@ export function withTriggerProducer(
 		if (view.authMode === 'token') setOrDelete(auth, 'token', view.authToken);
 		spec.auth = auth;
 		setOrDelete(spec, 'input_mapping', view.inputMapping);
-		spec.target = targetRecord(view);
+		spec.target = targetRecord(view, existing.target);
 		delete spec.cron;
 		delete spec.tz;
 		delete spec.misfire;
@@ -193,7 +194,10 @@ export function withTriggerProducer(
 }
 
 /** The condition a producer derives; shown read-only in the form. */
-export function derivedProducerCondition(definition: unknown): { eventType: string; eventName: string } {
+export function derivedProducerCondition(definition: unknown): {
+	eventType: string;
+	eventName: string;
+} {
 	const def = asRecord(definition);
 	return { eventType: 'NODE_CUSTOM_EVENT', eventName: textField(def, 'name') };
 }
@@ -215,7 +219,15 @@ export function withTriggerCondition(
 	setOrDelete(condition, 'execution_prefix', view.executionPrefix);
 	setOrDelete(condition, 'metadata_exists', view.metadataExists);
 	const metadata: Record<string, unknown> = { ...asRecord(condition.metadata) };
-	setOrDelete(metadata, 'hook_type', view.hookType === '' ? undefined : view.hookType);
+	setOrDelete(
+		metadata,
+		'hook_type',
+		view.hookTypes.length === 0
+			? undefined
+			: view.hookTypes.length === 1
+				? view.hookTypes[0]
+				: [...view.hookTypes],
+	);
 	setOrDelete(condition, 'metadata', Object.keys(metadata).length === 0 ? undefined : metadata);
 	if (Object.keys(condition).length === 0) {
 		delete def.condition;

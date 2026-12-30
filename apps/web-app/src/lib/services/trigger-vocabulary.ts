@@ -1,8 +1,10 @@
 /**
  * Trigger action and producer vocabulary, mirroring the backend
- * `TriggerAction` and `TriggerProducer` shapes. The action list is the
- * closed set the definition editor offers; execution-context support
- * decides which actions the editor may pair with message-node use.
+ * `TriggerAction` and `TriggerProducer` shapes. The full action list is
+ * the decode vocabulary for ledger rows; the editor offers only the user
+ * subset, because the builtin compression action is reserved for the
+ * code-built compression template and user configuration carrying it is
+ * rejected at load time.
  */
 import type { TriggerActionType } from '#lib/types/models';
 
@@ -26,6 +28,22 @@ export const TRIGGER_ACTION_TYPES = [
 	'execute_agent',
 	'execute_context_compression',
 ] as const;
+
+/**
+ * Reserved action owned by the builtin compression route. Present in the
+ * decode vocabulary so builtin ledger rows read correctly, but never
+ * offered by the definition editor.
+ */
+export const RESERVED_TRIGGER_ACTION_TYPES: readonly string[] = ['execute_context_compression'];
+
+/** Actions a user trigger template may carry; the reserved builtin action is excluded. */
+export const USER_TRIGGER_ACTION_TYPES: readonly TriggerActionType[] = TRIGGER_ACTION_TYPES.filter(
+	(actionType) => !RESERVED_TRIGGER_ACTION_TYPES.includes(actionType),
+);
+
+export function isReservedTriggerAction(actionType: string): boolean {
+	return RESERVED_TRIGGER_ACTION_TYPES.includes(actionType);
+}
 
 /** Actions that cold-start a fresh run without an emitting execution. */
 export const COLD_START_ACTION_TYPES: readonly string[] = ['execute_workflow', 'execute_agent'];

@@ -6,7 +6,9 @@ import {
 	INTERNAL_SIGNAL_TYPES,
 	WORKFLOW_HOOK_TYPES,
 	hookAllowsTrigger,
+	hookEffectOf,
 	hookFamilyOf,
+	hookRequiresHandler,
 	hookTypesForKind,
 	isGateHook,
 	isKnownHookPoint,
@@ -45,7 +47,13 @@ describe('hook vocabulary', () => {
 			expect(hookAllowsTrigger(point), point).toBe(false);
 			expect(TRIGGER_OPEN_HOOK_TYPES).not.toContain(point);
 		}
-		for (const point of ['AFTER_ITERATION', 'AFTER_TOOL_CALL', 'AFTER_EXECUTE', 'ON_ERROR', 'SUBAGENT_START']) {
+		for (const point of [
+			'AFTER_ITERATION',
+			'AFTER_TOOL_CALL',
+			'AFTER_EXECUTE',
+			'ON_ERROR',
+			'SUBAGENT_START',
+		]) {
 			expect(hookAllowsTrigger(point), point).toBe(true);
 		}
 	});
@@ -55,6 +63,21 @@ describe('hook vocabulary', () => {
 		expect(isGateHook('BEFORE_EXECUTE')).toBe(true);
 		expect(isGateHook('BEFORE_TOOL_CALL')).toBe(true);
 		expect(isGateHook('AFTER_TOOL_CALL')).toBe(false);
+	});
+
+	it('classifies effect categories and handler requirements', () => {
+		expect(hookEffectOf('AFTER_TOOL_CALL')).toBe('observable');
+		expect(hookEffectOf('BEFORE_EXECUTE')).toBe('observable');
+		expect(hookRequiresHandler('AFTER_TOOL_CALL')).toBe(false);
+		expect(hookEffectOf('ON_ERROR')).toBe('mutated');
+		expect(hookEffectOf('WORKFLOW_BEFORE')).toBe('mutated');
+		expect(hookEffectOf('WORKFLOW_AFTER')).toBe('mutated');
+		expect(hookRequiresHandler('ON_ERROR')).toBe(true);
+		expect(hookEffectOf('BEFORE_CHAT_TURN')).toBe('request');
+		expect(hookEffectOf('BEFORE_TITLE_GENERATION')).toBe('request');
+		expect(hookEffectOf('CONTEXT_COMPRESSION_REQUESTED')).toBe('request');
+		expect(hookRequiresHandler('CONTEXT_COMPRESSION_REQUESTED')).toBe(true);
+		expect(hookEffectOf('SOME_FUTURE_HOOK')).toBe('observable');
 	});
 
 	it('offers each definition kind its own family', () => {

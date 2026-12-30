@@ -15,7 +15,17 @@ export interface HookEntryView {
 	priority: number;
 	enabled: boolean;
 	createCheckpoint: boolean;
+	/**
+	 * Index of this entry in the stored hooks array it was parsed from;
+	 * -1 for entries created in the form. Write-back merges over the raw
+	 * entry at this identity, so deleting or reordering entries never
+	 * grafts one entry's unedited keys onto another.
+	 */
+	sourceIndex: number;
 }
+
+/** Source marker for an entry created in the form, with no stored raw entry. */
+export const NEW_HOOK_SOURCE_INDEX = -1;
 
 function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === 'object' && !Array.isArray(value)
@@ -44,7 +54,9 @@ export function definitionHooks(kind: TemplateKind, definition: unknown): unknow
 /** Parse stored hook entries into editable views; malformed entries drop. */
 export function parseDefinitionHooks(kind: TemplateKind, definition: unknown): HookEntryView[] {
 	const views: HookEntryView[] = [];
-	for (const entry of definitionHooks(kind, definition)) {
+	const raw = definitionHooks(kind, definition);
+	for (let index = 0; index < raw.length; index++) {
+		const entry = raw[index];
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
 		const record = entry as Record<string, unknown>;
 		views.push({
@@ -54,6 +66,7 @@ export function parseDefinitionHooks(kind: TemplateKind, definition: unknown): H
 			priority: typeof record.priority === 'number' ? record.priority : 0,
 			enabled: record.enabled !== false,
 			createCheckpoint: record.create_checkpoint === true,
+			sourceIndex: index,
 		});
 	}
 	return views;
@@ -92,9 +105,11 @@ function entryRecord(existing: unknown, view: HookEntryView): Record<string, unk
 
 /**
  * Write hook entries back to the kind's storage path. Entry views are
- * merged over the raw entry at the same index so keys the form does not
- * edit (payload, checkpoint description) survive; an empty list removes
- * the field, matching the backend's optional arrays.
+ * merged over the raw entry they were parsed from (their sourceIndex)
+ * so keys the form does not edit (payload, checkpoint description)
+ * survive under their own entry; an empty list removes the field,
+ * matching the backend's optional arrays. Malformed stored entries
+ * have no view and drop out on the first write-back.
  */
 export function withDefinitionHooks(
 	kind: TemplateKind,
@@ -103,7 +118,9 @@ export function withDefinitionHooks(
 ): Record<string, unknown> {
 	const def = { ...asRecord(definition) };
 	const existing = definitionHooks(kind, definition);
-	const entries = views.map((view, index) => entryRecord(existing[index], view));
+	const entries = views.map((view) =>
+		entryRecord(view.sourceIndex >= 0 ? existing[view.sourceIndex] : undefined, view),
+	);
 	if (kind === 'agent') {
 		const config: Record<string, unknown> = { ...asRecord(def.config) };
 		if (entries.length === 0) {

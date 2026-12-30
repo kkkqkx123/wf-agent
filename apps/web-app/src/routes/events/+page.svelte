@@ -24,7 +24,12 @@
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { CursorPagedList } from '#lib/stores/paged-list.svelte';
 	import { SectionLoader } from '#lib/stores/section-loader.svelte';
-	import { formatDateTime, formatNumber, formatRelativeTime } from '#lib/utils/format';
+	import {
+		formatDateTime,
+		formatDuration,
+		formatNumber,
+		formatRelativeTime,
+	} from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 	import { message, t } from '#lib/i18n';
 
@@ -328,6 +333,19 @@
 										{#each event.hook.vetoReasons as reason, reasonIndex (reasonIndex)}
 											<p class="mt-1 text-micro text-destructive">{reason}</p>
 										{/each}
+										{#if event.hook.eventCategory || event.hook.durationMs !== null}
+											<p class="mt-1 text-micro text-muted-foreground">
+												{#if event.hook.eventCategory}
+													<span class="font-mono">{event.hook.eventCategory}</span>
+												{/if}
+												{#if event.hook.eventCategory && event.hook.durationMs !== null}
+													<span class="px-1">·</span>
+												{/if}
+												{#if event.hook.durationMs !== null}
+													<span>{formatDuration(event.hook.durationMs)}</span>
+												{/if}
+											</p>
+										{/if}
 									{/if}
 									<p class="mt-1 text-micro text-muted-foreground">
 										{formatDateTime(event.at)}

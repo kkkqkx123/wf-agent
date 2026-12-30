@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+	RESERVED_TRIGGER_ACTION_TYPES,
 	TRIGGER_ACTION_TYPES,
+	USER_TRIGGER_ACTION_TYPES,
 	actionTargetField,
 	isColdStartAction,
 	isMessageNodeRejectedAction,
+	isReservedTriggerAction,
 	isTriggerActionType,
 	MESSAGE_NODE_REJECTED_ACTION_TYPES,
 } from './trigger-vocabulary';
@@ -14,6 +17,15 @@ describe('trigger vocabulary', () => {
 		expect(new Set(TRIGGER_ACTION_TYPES).size).toBe(15);
 		expect(TRIGGER_ACTION_TYPES).toContain('execute_triggered_agent_execution');
 		expect(TRIGGER_ACTION_TYPES).toContain('execute_context_compression');
+	});
+
+	it('excludes the reserved builtin action from the user-offered subset', () => {
+		expect(RESERVED_TRIGGER_ACTION_TYPES).toEqual(['execute_context_compression']);
+		expect(USER_TRIGGER_ACTION_TYPES).toHaveLength(14);
+		expect(USER_TRIGGER_ACTION_TYPES).not.toContain('execute_context_compression');
+		expect(USER_TRIGGER_ACTION_TYPES).toContain('execute_workflow');
+		expect(isReservedTriggerAction('execute_context_compression')).toBe(true);
+		expect(isReservedTriggerAction('execute_workflow')).toBe(false);
 	});
 
 	it('marks the cold-start and message-node-rejected sets', () => {
